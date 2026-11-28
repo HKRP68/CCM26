@@ -461,6 +461,18 @@ class StudioMatchBroadcast(Base):
     )
 
 
+class StudioMatchPicker(Base):
+    """The current Telegram picker and retired Over Cards for one official match chat."""
+    __tablename__ = "studio_match_pickers"
+
+    match_kind = Column(String(12), primary_key=True)
+    match_id = Column(Integer, primary_key=True)
+    chat_id = Column(BigInteger, primary_key=True)
+    version = Column(Integer, nullable=False)
+    message_id = Column(BigInteger)
+    over_key = Column(String(24))
+
+
 class StudioLobbyCard(Base):
     """A group message reflecting the last delivered version of a shared lobby."""
     __tablename__ = "studio_lobby_cards"

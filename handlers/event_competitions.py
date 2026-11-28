@@ -13,6 +13,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_session
 from models_events import StudioCompetition, StudioFixtureResult, StudioParticipant
 from services import cipl_picks as picks, event_studio as studio, event_studio_competition as play
+from services import event_studio_broadcast as broadcast
 from services import event_studio_objectives as goals, event_studio_play as legacy, rich_message as rich
 from services.economy_transactions import reserve_miniapp_action
 from services import event_rich as ER
@@ -270,7 +271,7 @@ def _setup_panel(panel, selected=()):
     return "\n".join(lines), controls, None
 
 
-def _match(db, user, fixture_id, now, *, private, manage=False):
+def _match(db, user, fixture_id, now, *, private, manage=False, delivery=None):
     from handlers.event_studio import _match_panel
 
     row, room, event, config = play._fixture(db, fixture_id)
@@ -278,6 +279,8 @@ def _match(db, user, fixture_id, now, *, private, manage=False):
     if not row.state:
         raise ValueError("This fixture has no live checkpoint.")
     result = db.get(StudioFixtureResult, row.id)
+    if delivery is not None and not manage:
+        delivery.append(broadcast.MatchPicker.from_state("competition", row.id, row.version, row.state, bool(result)))
     state = {**row.state, "is_private": private,
              "competition_batting_callback": f"ec:bat:{row.id}:{row.version}:n"}
     status = play._fixture_view(row, result, actor, config, now, event, True)
@@ -299,7 +302,8 @@ def _match(db, user, fixture_id, now, *, private, manage=False):
             return _button(label, "fixture", row.id)
         return _button(label, verb, row.id, row.version)
 
-    panel = _match_panel(summary, status, state, button=button, public_id=public_id, manage=manage)
+    panel = _match_panel(summary, status, state, button=button, public_id=public_id, manage=manage,
+                         separate_innings_break=bool(delivery and state.get("event_last_over")))
     if manage:
         return panel[0], panel[1], None
     text, controls, blocks = panel
@@ -321,7 +325,7 @@ def _legacy_joined(db, user, event_id, now, section):
     return ER.panel(blocks, buttons)
 
 
-def _dispatch(telegram_id, chat_id, private, parts, drafts):
+def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None):
     from handlers.event_studio import _user
 
     now = datetime.utcnow()
@@ -428,7 +432,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
             view = play.dashboard(db, user, event_id, now)
             fixture = next((f for f in view.get("fixtures", []) if f["personal"] and not f["result"]), None)
             if fixture and fixture["status"] == "in_progress":
-                return _match(db, user, fixture["id"], now, private=True)
+                return _match(db, user, fixture["id"], now, private=True, delivery=delivery)
             return event_panel(db, user, event_id, now)
         if action == "joined":
             entries = [event for event in legacy.list_events(db, user, now)
@@ -443,7 +447,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                     view = play.dashboard(db, user, entries[0]["id"], now)
                     fixture = next((f for f in view.get("fixtures", []) if f["personal"] and not f["result"]), None)
                     if fixture and fixture["status"] == "in_progress" and private:
-                        return _match(db, user, fixture["id"], now, private=True)
+                        return _match(db, user, fixture["id"], now, private=True, delivery=delivery)
                     section = "home"
                 return event_panel(db, user, entries[0]["id"], now, private=private, section=section)
             return "Choose a joined Live Event.", [
@@ -528,7 +532,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
         if action in ("fixture", "setup"):
             model, _, _, _ = play._fixture(db, fixture)
             if model.state:
-                return _match(db, user, fixture, now, private=private)
+                return _match(db, user, fixture, now, private=private, delivery=delivery)
             current = play.setup(db, user, fixture, now)
             local = drafts.setdefault(fixture, [])
             if action == "setup":
@@ -554,7 +558,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                     db.commit()
                     if current["status"] == "in_progress":
                         drafts.pop(fixture, None)
-                        return _match(db, user, fixture, now, private=private)
+                        return _match(db, user, fixture, now, private=private, delivery=delivery)
             return _setup_panel(current, local)
         version = int(parts[2]) if len(parts) > 2 else None
         if action == "manage":
@@ -565,7 +569,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
         if action == "bat":
             return _batting(db, user, fixture, version, parts[3:], now, private)
         if action == "impact":
-            return _impact(db, user, fixture, version, parts[3:], now, private)
+            return _impact(db, user, fixture, version, parts[3:], now, private, delivery=delivery)
         if action == "pick":
             kinds = {"a": picks.PICK_BAT_APPROACH, "b": picks.PICK_BOWLER, "p": picks.PICK_BOWL_APPROACH,
                      "n": picks.PICK_NEW_BATSMAN, "c": "continue"}
@@ -580,10 +584,10 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
         except studio.ExecutionUnavailable:
             db.commit()
             raise
-        return _match(db, user, fixture, now, private=private)
+        return _match(db, user, fixture, now, private=private, delivery=delivery)
 
 
-def _impact(db, user, fixture, version, values, now, private):
+def _impact(db, user, fixture, version, values, now, private, *, delivery=None):
     from services import impact_player
     from handlers.cipl_play import _impact_label, impact_batting_slots
     row, room, _, _ = play._fixture(db, fixture)
@@ -612,7 +616,7 @@ def _impact(db, user, fixture, version, values, now, private):
         play.action(db, user, fixture, version, "impact", {"inRosterId": incoming, "outRosterId": outgoing,
                                                           "batPosition": position}, now, source="chat")
         db.commit()
-        return _match(db, user, fixture, now, private=private)
+        return _match(db, user, fixture, now, private=private, delivery=delivery)
     return text, [*rows, [_button("Cancel", "fixture", fixture)]], None
 
 
@@ -655,32 +659,35 @@ def _batting(db, user, fixture, version, values, now, private):
     return text, [list(line) for line in keyboard.inline_keyboard], None
 
 
-async def send_timeout_prompt(bot, fixture, *, previous_captain=None):
+async def send_timeout_prompt(bot, fixture, *, skip_chat=None):
     from models import User
     from models_events import StudioParticipant
 
     def load():
         with get_session() as db:
             row, room, event, _ = play._fixture(db, fixture)
-            if (row.status != "in_progress" or row.state["play_mode"] != "chat"
+            if (not row.state or row.state["play_mode"] != "chat"
                     or row.state.get("event_paused") or event.status == "paused"):
-                return None
-            team = play._actor(row.state)
-            entrant = db.scalar(select(StudioParticipant).filter_by(competition_id=room.id, team_key=team))
-            if not entrant or not entrant.user_id:
-                return None
-            captain = db.get(User, entrant.user_id)
-            if (captain.telegram_id == previous_captain or captain.is_banned
-                    or captain.dm_blocked and room.chat_id is None):
-                return None
-            destination = room.chat_id or captain.telegram_id
-            return destination, _match(db, captain, fixture, datetime.utcnow(), private=room.chat_id is None)
+                return []
+            teams = (play._actor(row.state),) if row.status == "in_progress" else (row.home, row.away)
+            captains = db.scalars(select(User).join(StudioParticipant, StudioParticipant.user_id == User.id).where(
+                StudioParticipant.competition_id == room.id, StudioParticipant.team_key.in_(teams),
+                User.is_banned.is_(False))).all()
+            prompts = {}
+            for captain in captains:
+                if not room.chat_id and captain.dm_blocked:
+                    continue
+                destination = room.chat_id or captain.telegram_id
+                if destination == skip_chat or destination in prompts:
+                    continue
+                delivery = []
+                panel = _match(db, captain, fixture, datetime.utcnow(), private=room.chat_id is None, delivery=delivery)
+                prompts[destination] = (delivery[0], panel)
+            return prompts.items()
 
     try:
-        response = await asyncio.to_thread(load)
-        if response:
-            chat, (text, buttons, blocks) = response
-            await rich.send_rich_message(bot, chat, blocks, text, reply_markup=InlineKeyboardMarkup(buttons))
+        for chat, (picker, (text, buttons, blocks)) in await asyncio.to_thread(load):
+            await broadcast.present_picker(bot, chat, picker, text, buttons, blocks or ER.from_html(text))
     except Exception:
         logger.exception("Unable to send the next prompt for competition fixture %s", fixture)
 
@@ -695,16 +702,23 @@ async def _show(update, context, parts, *, edit=False):
             photo = await asyncio.to_thread(_award_photo, user.id, int(parts[1]), parts[2] if len(parts) > 2 else "champion")
             await update.effective_message.reply_photo(photo)
             return
+        delivery = []
         text, buttons, blocks = await asyncio.to_thread(
-            _dispatch, user.id, chat.id, chat.type == "private", parts, context.user_data.setdefault("competition_xi", {}))
+            _dispatch, user.id, chat.id, chat.type == "private", parts,
+            context.user_data.setdefault("competition_xi", {}), delivery)
         blocks = blocks or ER.from_html(text)
         markup = InlineKeyboardMarkup(buttons) if buttons else None
         action = parts[0]
-        if action in ("fixture", "setup", "pick", "switch", "resume") and len(parts) > 1:
-            from services import event_studio_broadcast as broadcast
-            await broadcast.send_due(context.bot, "competition", int(parts[1]), cards_only=True)
-            if chat.type == "private" and (action == "pick" or action == "setup" and len(parts) > 3 and parts[3] == "start"):
-                await send_timeout_prompt(context.bot, int(parts[1]), previous_captain=user.id)
+        if delivery:
+            picker = delivery[0]
+            started = action == "setup" and parts[3] == "start"
+            source = update.callback_query.message if edit and action in (
+                "setup", "pick", "pause", "switch", "resume", "abandon", "impact") else None
+            await broadcast.present_picker(context.bot, chat.id, picker, text, buttons, blocks,
+                                           source_id=source.message_id if source else None, replace_source=started)
+            if action in ("pick", "abandon") or started:
+                await send_timeout_prompt(context.bot, picker.match_id, skip_chat=chat.id)
+            return
         if not (chat.type == "private") and action in ("ask_start", "ask_cancel", "invite_code"):
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
             return

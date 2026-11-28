@@ -1,22 +1,39 @@
 """Capture canonical CIPL presentation and deliver it from an Events outbox."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
 import logging
 from types import SimpleNamespace
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import aliased
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
 from database import get_session
-from models_events import StudioMatchBroadcast
+from models_events import StudioMatchBroadcast, StudioMatchPicker
 from services import cipl_match, event_rich as E, milestones, rich_message as R, score_projection
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=2)
 MEDIA_COOLDOWNS = {}
+OVER_CARD_SECONDS = 2
+_picker_locks = WeakKeyDictionary()
+
+
+@dataclass(frozen=True)
+class MatchPicker:
+    kind: str
+    match_id: int
+    version: int
+    over_key: str | None
+    finished: bool
+
+    @classmethod
+    def from_state(cls, kind, match_id, version, state, finished):
+        return cls(kind, match_id, version, (state.get("event_last_over") or {}).get("key"), finished)
 
 
 def _capture(state, source, **payload):
@@ -107,7 +124,7 @@ def enqueue(db, match_kind, match_id, state, destinations, now):
                                        chat_id=chat, payload=payload, due_at=now))
 
 
-def _reserve(match_kind=None, match_id=None, *, cards_only=False):
+def _reserve(match_kind=None, match_id=None, *, cards_only=False, chat_id=None, before_break=False):
     from services.event_studio import lock
 
     now = datetime.utcnow()
@@ -124,8 +141,12 @@ def _reserve(match_kind=None, match_id=None, *, cards_only=False):
              .order_by(item.id).limit(1))
     if cards_only:
         query = query.where(item.payload["text"].as_string().is_not(None))
+    if before_break:
+        query = query.where(or_(item.source == "intro", item.source.startswith("over:")))
     if match_kind:
         query = query.where(item.match_kind == match_kind, item.match_id == match_id)
+    if chat_id is not None:
+        query = query.where(item.chat_id == chat_id)
     with get_session() as db:
         key = db.scalar(query)
         row = lock(db, item, key, skip_locked=True) if key else None
@@ -153,11 +174,12 @@ def _record(key, attempt, message_id=None, *, retry=None, failure=None):
             db.commit()
 
 
-async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=False):
+async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=False, chat_id=None, before_break=False):
     from services.event_media_service import fire_event_media
 
     for _ in range(limit):
-        item = await asyncio.to_thread(_reserve, match_kind, match_id, cards_only=cards_only)
+        item = await asyncio.to_thread(_reserve, match_kind, match_id, cards_only=cards_only,
+                                       chat_id=chat_id, before_break=before_break)
         if not item:
             return
         key, chat, payload, attempt = item
@@ -181,3 +203,93 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
             await asyncio.to_thread(_record, key, attempt, failure="unconfirmed_delivery")
         else:
             await asyncio.to_thread(_record, key, attempt, message_id)
+
+
+def _picker_receipts(picker, chat_id):
+    with get_session() as db:
+        current = db.get(StudioMatchPicker, (picker.kind, picker.match_id, chat_id))
+        sources = ["result"] if picker.finished else []
+        if picker.over_key and (current is None or current.over_key != picker.over_key or picker.finished):
+            sources.append(f"over:{picker.over_key}")
+        receipts = db.scalars(select(StudioMatchBroadcast).filter_by(
+            match_kind=picker.kind, match_id=picker.match_id, chat_id=chat_id
+        ).where(StudioMatchBroadcast.source.in_(sources))).all() if sources else []
+        return (current.version, current.message_id, current.over_key) if current else (-1, None, None), {
+            row.source: (row.message_id, row.delivered_at) for row in receipts if row.delivered_at and row.message_id
+        }
+
+
+def _save_picker(picker, chat_id, message_id):
+    with get_session() as db:
+        key = (picker.kind, picker.match_id, chat_id)
+        current = db.get(StudioMatchPicker, key, with_for_update=True)
+        if current is None:
+            db.add(StudioMatchPicker(match_kind=picker.kind, match_id=picker.match_id, chat_id=chat_id,
+                                    version=picker.version, message_id=message_id, over_key=picker.over_key))
+        elif current.version <= picker.version:
+            current.version, current.message_id, current.over_key = picker.version, message_id, picker.over_key
+        db.commit()
+
+
+async def _delete_card(bot, chat_id, message_id):
+    try:
+        await bot.delete_message(chat_id, message_id)
+    except BadRequest as exc:
+        if "not found" not in str(exc).lower():
+            logger.warning("Could not remove Live Event card %s: %s", message_id, exc)
+    except Exception:
+        logger.warning("Could not remove Live Event card %s", message_id, exc_info=True)
+
+
+async def present_picker(bot, chat_id, picker, text, buttons, blocks, *, source_id=None, replace_source=False):
+    """Edit within an over and rotate the Telegram messages when that over is played."""
+    from telegram import InlineKeyboardMarkup
+
+    key = (picker.kind, picker.match_id, chat_id)
+    loop = asyncio.get_running_loop()
+    locks = _picker_locks.get(loop)
+    if locks is None:
+        locks = _picker_locks[loop] = tuple(asyncio.Lock() for _ in range(64))
+    async with locks[hash(key) % len(locks)]:
+        scope = {"cards_only": True, "chat_id": chat_id}
+        await send_due(bot, picker.kind, picker.match_id, before_break=True, **scope)
+        (version, tracked, last_over), receipts = await asyncio.to_thread(_picker_receipts, picker, chat_id)
+        if version > picker.version or picker.finished and version == picker.version and tracked is None:
+            return
+        current = tracked or source_id
+        if replace_source and not tracked and source_id:
+            await _delete_card(bot, chat_id, source_id)
+            current = None
+        if picker.finished or picker.over_key != last_over:
+            over = receipts.get(f"over:{picker.over_key}")
+            if over:
+                _, delivered_at = over
+                delay = OVER_CARD_SECONDS - max(0, (datetime.utcnow() - delivered_at).total_seconds())
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            for message_id in dict.fromkeys(filter(None, (current, over[0] if over else None))):
+                await _delete_card(bot, chat_id, message_id)
+            current = None
+        await send_due(bot, picker.kind, picker.match_id, **scope)
+
+        if picker.finished:
+            _, receipts = await asyncio.to_thread(_picker_receipts, picker, chat_id)
+            if "result" in receipts:
+                await asyncio.to_thread(_save_picker, picker, chat_id, None)
+                return
+
+        markup = InlineKeyboardMarkup(buttons) if buttons else None
+        if current:
+            if not await R.edit_rich_message(bot, chat_id, current, blocks, reply_markup=markup, fallback_text=text):
+                try:
+                    with R.legacy_delivery():
+                        await bot.edit_message_text(text, chat_id=chat_id, message_id=current,
+                                                    parse_mode="HTML", reply_markup=markup)
+                except BadRequest as exc:
+                    if "not modified" not in str(exc).lower():
+                        await _delete_card(bot, chat_id, current)
+                        current = None
+        if current is None:
+            sent = await R.send_rich_message(bot, chat_id, blocks, text, reply_markup=markup)
+            current = sent.message_id
+        await asyncio.to_thread(_save_picker, picker, chat_id, current)

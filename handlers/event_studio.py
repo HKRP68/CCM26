@@ -85,7 +85,7 @@ def _list(events, kind=None):
     return "\n\n".join(lines), buttons
 
 
-def _match_panel(event, game, state, *, manage=False, button=_button, public_id=None):
+def _match_panel(event, game, state, *, manage=False, button=_button, public_id=None, separate_innings_break=False):
     from handlers import cipl_play as cipl
     from services import cipl_match, match_controls
     from services.bot_captain import difficulty_label
@@ -120,14 +120,13 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
             elif stage in (picks.PICK_ACTION[picks.PICK_BAT_APPROACH], picks.PICK_ACTION[picks.PICK_BOWL_APPROACH]):
                 batting = stage == picks.PICK_ACTION[picks.PICK_BAT_APPROACH]
                 text, buttons, blocks = cipl.approach_prompt(state, batting, picked("a" if batting else "p"))
+            if stage == A_INNINGS_BREAK:  # Checkpoints created before chat advanced automatically.
+                buttons.append([button("Continue", "pick", *identifiers, "c", 0)])
             if (state["innings"] == 2 and not state.get("event_moment")
-                    and cipl_match.balls_bowled(state) == 0):
+                    and not separate_innings_break and cipl_match.balls_bowled(state) == 0):
                 break_blocks, break_text = cipl.innings_break_card(state)
-                if stage == A_INNINGS_BREAK:  # Checkpoints created before chat advanced automatically.
-                    buttons.append([button("Continue", "pick", *identifiers, "c", 0)])
                 text = f"{break_text}\n\n{text}"
-                if blocks:
-                    blocks = break_blocks + blocks
+                blocks = break_blocks + (blocks or [])
         if not text:
             text, blocks = cipl._approach_card(state), cipl._approach_card_blocks(state)
 
@@ -482,7 +481,7 @@ def _progress_panel(db, user, event, section):
     return ER.panel(blocks, buttons)
 
 
-def _dispatch(telegram_id, parts=None, kind=None, drafts=None):
+def _dispatch(telegram_id, parts=None, kind=None, drafts=None, delivery=None):
     with get_session() as db:
         user = _user(db, telegram_id)
         now = datetime.utcnow()
@@ -641,7 +640,12 @@ def _dispatch(telegram_id, parts=None, kind=None, drafts=None):
             if game["score"] and state and not state.get("event_next_action"):
                 entry = db.get(StudioEnrollment, row.enrollment_id)
                 state = play._checkpoint(row, entry, user)
-            return _match_panel(event, game, state, manage=action == "manage")
+            if delivery is not None and state and event["kind"] == "live" and action != "manage":
+                from services.event_studio_broadcast import MatchPicker
+
+                delivery.append(MatchPicker.from_state("campaign", row.id, row.version, state, bool(game["result"])))
+            return _match_panel(event, game, state, manage=action == "manage",
+                                separate_innings_break=bool(delivery and state.get("event_last_over")))
         return _event_panel(event)
 
 
@@ -724,10 +728,16 @@ async def handle_match_command(update, context, action):
         event_id, version = await asyncio.to_thread(_target_match, update.effective_user.id, game_id, action)
         panel_action = {"clear": "confirm", "manage": "manage"}.get(action, "match")
         parts = [panel_action, str(event_id), str(game_id), str(version)]
-        panel = await asyncio.to_thread(_dispatch, update.effective_user.id, parts)
+        delivery = []
+        panel = await asyncio.to_thread(_dispatch, update.effective_user.id, parts, delivery=delivery)
         text, buttons, *render = panel
         markup = InlineKeyboardMarkup(buttons) if buttons else None
-        if render:
+        if delivery:
+            from services import event_studio_broadcast as broadcast
+
+            await broadcast.present_picker(context.bot, update.effective_chat.id, delivery[0], text, buttons,
+                                           render[0] if render and render[0] else ER.from_html(text))
+        elif render:
             await rich.send_rich_message(context.bot, update.effective_chat.id, render[0], text, reply_markup=markup)
         else:
             await update.effective_message.reply_text(text, reply_markup=markup)
@@ -744,12 +754,19 @@ async def handle_match_command(update, context, action):
 
 async def send_timeout_prompt(bot, telegram_id, event_id, game_id, version):
     try:
+        delivery = []
         panel = await asyncio.to_thread(
-            _dispatch, telegram_id, ["timeout", str(event_id), str(game_id), str(version)])
+            _dispatch, telegram_id, ["timeout", str(event_id), str(game_id), str(version)], delivery=delivery)
         if panel:
             text, buttons, *render = panel
-            await rich.send_rich_message(bot, telegram_id, render[0] if render else None, text,
-                                         reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
+            if delivery:
+                from services import event_studio_broadcast as broadcast
+
+                await broadcast.present_picker(bot, telegram_id, delivery[0], text, buttons,
+                                               render[0] if render and render[0] else ER.from_html(text))
+            else:
+                await rich.send_rich_message(bot, telegram_id, render[0] if render else None, text,
+                                             reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
     except Exception:
         logger.exception("events: could not refresh the chat picker for match %s", game_id)
 
@@ -769,18 +786,23 @@ async def callback(update, context):
     if toss:
         flipping.add(toss_key)
     try:
+        delivery = []
         try:
             panel = await asyncio.to_thread(_dispatch, update.effective_user.id, parts,
-                                            drafts=context.user_data.setdefault("event_xi", {}))
+                                            drafts=context.user_data.setdefault("event_xi", {}), delivery=delivery)
         except studio.Conflict:
             if parts[0] not in ("pick", "pause", "resume", "switch", "bat", "imp_use"):
                 raise
             panel = await asyncio.to_thread(_dispatch, update.effective_user.id,
-                                            ["match", *parts[1:3]])
+                                            ["match", *parts[1:3]], delivery=delivery)
         text, buttons, *render = panel
-        if parts[0] in ("launch", "pick", "match", "resume", "switch") and len(parts) >= 3:
+        if delivery:
             from services import event_studio_broadcast as broadcast
-            await broadcast.send_due(context.bot, "campaign", int(parts[2]), cards_only=True)
+
+            await broadcast.present_picker(context.bot, query.message.chat_id, delivery[0], text, buttons,
+                                           render[0] if render and render[0] else ER.from_html(text),
+                                           source_id=query.message.message_id, replace_source=parts[0] == "launch")
+            return
         if toss:
             from services.match_broadcast import animate_coin_toss, reveal_toss_result
             markup = InlineKeyboardMarkup(buttons)

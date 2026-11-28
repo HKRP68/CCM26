@@ -8,6 +8,7 @@ from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from sqlalchemy import select
 from telegram import InlineKeyboardButton
 
@@ -15,7 +16,7 @@ from engine import match_random
 from handlers import cipl_play, event_competitions as telegram
 from models import User
 from models_events import (StudioCompetition, StudioFixture, StudioFixtureResult, StudioLobbyCard,
-                           StudioMatchBroadcast, StudioParticipant)
+                           StudioMatchBroadcast, StudioMatchPicker, StudioParticipant)
 from services import cipl_match, cipl_picks as picks, event_studio as studio, event_studio_competition as play
 from services import event_studio_broadcast as broadcast, event_studio_lobby_card as lobby_card
 from tests.test_event_competitions import _new, _users
@@ -133,16 +134,109 @@ def test_shared_group_message_survives_lobby_restart_claim_race_and_expiry(sessi
         assert sum(part.user_id is None for part in play._entries(db, room)) == 2
 
 
-def _setup(db, fixture, captains, now, source):
+def _setup(db, fixture, captains, now, source, *, decision="bat"):
     for user in captains:
         play.setup(db, user, fixture.id, now, action="ready", version=fixture.version)
     host = captains[0]
     play.setup(db, host, fixture.id, now, action="coin", value="heads", version=fixture.version)
-    play.setup(db, host, fixture.id, now, action="elect", value="bat", version=fixture.version)
+    play.setup(db, host, fixture.id, now, action="elect", value=decision, version=fixture.version)
     for user in captains:
         panel = play.setup(db, user, fixture.id, now)
         play.setup(db, user, fixture.id, now, action="xi", value=panel["default_xi"], version=fixture.version)
     play.setup(db, host, fixture.id, now, action="start", version=fixture.version, source=source)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "decision"), [("solo", "bowl"), ("solo", "bat"), ("multi", "bowl")])
+@pytest.mark.parametrize("format", ["T20", "ODI"])
+async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(sessions, monkeypatch, mode, decision, format):
+    from services import rich_message as rich
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(rich.config, "RICH_TEXT_ENABLED", False)
+    with sessions() as db:
+        event = _new(db, format=format)
+        host, guest = _users(db)
+        chat = -691 if mode == "multi" else host.telegram_id
+        room = play.create(db, host, event.id, mode, "team-0", NOW, chat_id=chat if mode == "multi" else None)
+        if mode == "multi":
+            play.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", chat_id=chat)
+        fixture = db.scalar(select(StudioFixture).filter_by(competition_id=room.id))
+        captains = (host, guest) if mode == "multi" else (host,)
+        now = max(clock.utcnow(), fixture.opens_at)
+        _setup(db, fixture, captains, now, "chat", decision=decision)
+        fixture_id, bowler_tg, batter_tg = fixture.id, host.telegram_id, guest.telegram_id
+        db.commit()
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    operations, visible = [], {}
+
+    class RecordingBot(BotTranscript):
+        async def send_message(self, chat_id, text, **options):
+            message = await super().send_message(chat_id, text, **options)
+            operations.append(("send", message.message_id))
+            visible[message.message_id] = message
+            return message
+
+        async def edit_message_text(self, text, *, message_id, **options):
+            operations.append(("edit", message_id))
+            visible[message_id].text = text
+            visible[message_id].reply_markup = options["reply_markup"]
+
+        async def delete_message(self, chat_id, message_id):
+            operations.append(("delete", message_id))
+            del visible[message_id]
+
+    bot = RecordingBot()
+    context = SimpleNamespace(bot=bot, user_data={})
+
+    def update(user, message=None, callback_data=None):
+        return SimpleNamespace(effective_chat=SimpleNamespace(id=chat, type="group" if mode == "multi" else "private"),
+                               effective_user=SimpleNamespace(id=user),
+                               effective_message=SimpleNamespace(reply_text=AsyncMock()),
+                               callback_query=SimpleNamespace(message=message, data=callback_data, answer=AsyncMock()))
+
+    async def pick(message, captain, code):
+        prefix = f"ec:pick:{fixture_id}:"
+        choice = next(button.callback_data for row in message.reply_markup.inline_keyboard for button in row
+                      if button.callback_data and button.callback_data.startswith(prefix)
+                      and button.callback_data.split(":")[4] == code)
+        turn = update(captain, message, choice)
+        await telegram.callback(turn, context)
+        turn.effective_message.reply_text.assert_not_called()
+
+    await telegram._show(update(bowler_tg), context, ["fixture", str(fixture_id)])
+    intro, picker = bot.sent
+    expected = "batting approach" if decision == "bat" else "pick your bowler"
+    assert "Playing XI" in intro.text and expected in picker.text.lower()
+    if decision == "bat":
+        await pick(picker, bowler_tg, "a")
+        while len(bot.sent) == 2:
+            assert operations[-1] == ("edit", picker.message_id)
+            await pick(picker, bowler_tg, "n")
+    else:
+        await pick(picker, bowler_tg, "b")
+        assert operations[-1] == ("edit", picker.message_id) and "bowling approach" in picker.text.lower()
+        await pick(picker, bowler_tg, "p")
+        if mode == "multi":
+            assert operations[-1] == ("edit", picker.message_id) and "batting approach" in picker.text.lower()
+            await pick(picker, batter_tg, "a")
+    recap, next_picker = bot.sent[-2:]
+    assert "End of Over 1" in recap.text
+    assert expected in next_picker.text.lower()
+    assert operations[-4:] == [("send", recap.message_id), ("delete", picker.message_id),
+                              ("delete", recap.message_id), ("send", next_picker.message_id)]
+    assert set(visible) == {intro.message_id, next_picker.message_id}
+
+    with sessions() as db:
+        receipt = db.scalar(select(StudioMatchBroadcast).filter_by(match_id=fixture_id, source="over:1-1", chat_id=chat))
+        assert receipt.message_id == recap.message_id and receipt.delivered_at
+        assert db.get(StudioMatchPicker, ("competition", fixture_id, chat)).message_id == next_picker.message_id
+    await telegram._show(update(bowler_tg), context, ["fixture", str(fixture_id)])
+    assert operations[-1] == ("edit", next_picker.message_id)
+    assert set(visible) == {intro.message_id, next_picker.message_id}
 
 
 def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart(sessions, monkeypatch):
