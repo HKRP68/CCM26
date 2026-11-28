@@ -9,7 +9,7 @@ from secrets import token_hex
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import defer, joinedload
 
-from models import UserRoster
+from models import User, UserRoster
 from models_events import (
     StudioAudit, StudioEnrollment, StudioEntitlement, StudioEvent, StudioGame, StudioResult, StudioRevision, StudioXPJob,
 )
@@ -479,6 +479,11 @@ def _launch(db, game, event, entry, config, xis, user, clock, *, source, toss, c
     state["user_names"] = {str(user.telegram_id): user.username or user.first_name or "Player"}
     _bind_actor(state, entry.team_key, user.telegram_id)
     cricket.prepare_pick(state, game.seed, game.step, entry.team_key)
+    if config["kind"] == "live":
+        from services import event_studio_broadcast as broadcast
+        state["event_broadcast"] = True
+        broadcast.introduction(state)
+        broadcast.enqueue(db, "campaign", game.id, state, [user.telegram_id], now)
     game.state = state
     game.version += 1
 
@@ -593,6 +598,8 @@ def _expire(db, game, entry, config, now):
 
 
 def _apply_pick(db, game, entry, config, state, kind, value, clock=None, *, now=None):
+    if config["kind"] == "live":
+        state["event_broadcast"] = True
     stage = state.get("event_next_action")
     if kind == "continue" and stage != A_INNINGS_BREAK:
         raise ValueError("The innings break is already over.")
@@ -619,6 +626,10 @@ def _apply_pick(db, game, entry, config, state, kind, value, clock=None, *, now=
     if not terminal and now > game.due_at:
         _expire(db, game, entry, config, now)
         return
+    if state.get("_event_broadcasts"):
+        from services import event_studio_broadcast as broadcast
+        chat = db.scalar(select(User.telegram_id).where(User.id == entry.user_id, User.dm_blocked.is_(False)))
+        broadcast.enqueue(db, "campaign", game.id, state, [chat], now)
     game.state = state
     if (kind not in (picks.PICK_BOWLER, "continue") and
             (terminal or state.get("event_next_action") != picks.PICK_ACTION[picks.PICK_NEW_BATSMAN])):

@@ -163,6 +163,9 @@ async def _tick(context):
     from services import event_studio_award_media, event_studio_predictor
     await asyncio.to_thread(event_studio_predictor.sweep)
     await asyncio.to_thread(event_studio_award_media.sweep)
+    from services import event_studio_broadcast, event_studio_lobby_card
+    await event_studio_broadcast.send_due(context.bot, cards_only=True)
+    await event_studio_lobby_card.send_due(context.bot)
     for prompt in prompts:
         if prompt[0] == "competition":
             from handlers.event_competitions import send_timeout_prompt as send_shared_prompt
@@ -173,6 +176,7 @@ async def _tick(context):
     await _send_competition_notices(context.bot)
     from services.event_studio_group import send_due
     await send_due(context.bot)
+    await event_studio_broadcast.send_due(context.bot)
     from services import competition_collection, competition_operations, competition_rankings
     await asyncio.to_thread(competition_rankings.sweep)
     await asyncio.to_thread(competition_collection.sweep)

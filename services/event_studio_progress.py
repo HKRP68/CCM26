@@ -1,5 +1,7 @@
 """Readonly stats, competitive standings and trophies derived from official results."""
 
+from collections import Counter
+
 from sqlalchemy import case, func, select
 
 from models_events import StudioEnrollment, StudioGame, StudioResult
@@ -36,34 +38,47 @@ def contribution(state, team):
 
 def player_stats(rows):
     batting, bowling = {}, {}
+    appearances = Counter()
     for _, result in rows:
         if not result or result.kind not in ("completed", "success", "failed"):
             continue
-        for player in result.detail.get("performance", []):
-            pid = player["player_id"]
-            name = {"name": player["name"], "version": player["version"]}
+        performance = result.detail.get("performance", [])
+        appearances.update({(player["player_id"], player["version"]) for player in performance})
+        for player in performance:
+            pid = player["player_id"], player["version"]
+            name = {"name": player["name"], "version": player["version"], "player_id": pid[0]}
             bat, bowl = player.get("batting", {}), player.get("bowling", {})
             if bat.get("batted") or bat.get("balls") or bat.get("out") or bat.get("runs"):
                 entry = batting.setdefault(pid, {**name, "innings": 0, "runs": 0, "balls": 0,
-                                                  "fours": 0, "sixes": 0, "out": 0, "high": 0})
+                                                  "fours": 0, "sixes": 0, "out": 0, "high": 0,
+                                                  "fifties": 0, "centuries": 0})
                 entry["innings"] += 1
                 entry["high"] = max(entry["high"], bat["runs"])
+                entry["fifties"] += 50 <= bat["runs"] < 100
+                entry["centuries"] += bat["runs"] >= 100
                 for key in ("runs", "balls", "fours", "sixes", "out"):
                     entry[key] += bat[key]
             if bowl.get("balls") or bowl.get("runs") or bowl.get("wickets"):
                 entry = bowling.setdefault(pid, {**name, "innings": 0, "runs": 0, "balls": 0,
-                                                  "wickets": 0, "maidens": 0, "best": [0, 0]})
+                                                  "wickets": 0, "maidens": 0, "dots": 0, "best": [0, 0]})
                 entry["innings"] += 1
                 figures = [bowl["wickets"], bowl["runs"]]
                 if entry["innings"] == 1 or (figures[0], -figures[1]) > (entry["best"][0], -entry["best"][1]):
                     entry["best"] = figures
                 for key in ("runs", "balls", "wickets", "maidens"):
                     entry[key] += bowl[key]
-    for row in batting.values():
+                entry["dots"] = entry["dots"] + bowl["dots"] if entry["dots"] is not None and "dots" in bowl else None
+    for pid, row in batting.items():
+        row["matches"] = appearances[pid]
+        row["not_outs"] = row["innings"] - row["out"]
         row["average"] = round(row["runs"] / row["out"], 2) if row["out"] else None
         row["strike_rate"] = round(100 * row["runs"] / row["balls"], 2) if row["balls"] else None
-    for row in bowling.values():
+    for pid, row in bowling.items():
+        row["matches"] = appearances[pid]
         row["economy"] = round(6 * row["runs"] / row["balls"], 2) if row["balls"] else None
+        row["average"] = round(row["runs"] / row["wickets"], 2) if row["wickets"] else None
+        row["strike_rate"] = round(row["balls"] / row["wickets"], 2) if row["wickets"] else None
+        row["overs"] = f'{row["balls"] // 6}.{row["balls"] % 6}'
     return {"batting": sorted(batting.values(), key=lambda row: (-row["runs"], row["name"])),
             "bowling": sorted(bowling.values(), key=lambda row: (-row["wickets"], row["name"]))}
 

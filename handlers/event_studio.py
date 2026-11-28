@@ -15,6 +15,7 @@ from database import get_session
 from models import User
 from models_events import StudioEnrollment, StudioGame
 from services import cipl_picks as picks, impact_player, rich_message as rich
+from services import event_rich as ER
 from services.match_state_store import A_INNINGS_BREAK
 from services import event_studio as studio, event_studio_play as play
 from services.economy_transactions import reserve_miniapp_action
@@ -350,6 +351,8 @@ def _event_panel(event):
     buttons = []
     if event["description"]:
         lines.append(event["description"][:600])
+    if not event["joined"] and event.get("entry_requirement"):
+        lines.append(f'Entry · {event["entry_requirement"]}')
     if event.get("moment"):
         moment = event["moment"]
         lines.append(f'Start at {moment["start_runs"]}/{moment["start_wickets"]} after {moment["start_over"]} overs.')
@@ -369,7 +372,9 @@ def _event_panel(event):
     if not event["joined"] and event["can_join"]:
         lines.append("Your team and track are locked on joining. Choose a track.")
         for mode in event["modes"]:
-            buttons.append([_button("Tournament Team · Hard" if mode == "tournament_team" else "Own Roster · Hard++",
+            lines.append("Join Team uses the published franchise squad." if mode == "tournament_team" else
+                         "Join Own Roster uses your eligible player cards.")
+            buttons.append([_button("Join Team" if mode == "tournament_team" else "Join Own Roster",
                                     "teams", event_id, mode)])
     if event["joined"]:
         lines.append(event["team"])
@@ -409,7 +414,7 @@ def _event_panel(event):
         claimable = sum(reward["status"] == "claimable" for reward in rewards)
         if event.get("table"):
             buttons.append([_button("Personal standings", "table", event_id)])
-        buttons.append([_button("Stats and leaderboard", "stats", event_id),
+        buttons.append([_button("Objectives", "objectives", event_id), _button("Stats", "stats", event_id),
                         _button("Rewards", "rewards", event_id)])
         if claimable:
             buttons.append([_button(f"Claim rewards ({claimable})", "claim", event_id)])
@@ -425,41 +430,56 @@ def _event_panel(event):
 def _progress_panel(db, user, event, section):
     event_id = event["id"]
     buttons = [[_button("Back to event", "show", event_id)]]
-    lines = [event["name"]]
+    blocks = [ER.title(event["name"])]
     if section == "table":
-        lines.append("Personal standings")
-        for index, row in enumerate(event["table"], 1):
-            lines.append(f'{index}. {row["name"][:40]} · {row["points"]} pts · '
-                         f'{row["won"]}W {row["lost"]}L · NRR {row["nrr"]:+.3f}')
+        blocks.append(rich.heading("Personal standings"))
+        blocks.append(ER.grid(["#", "Team", "P", "W", "L", "T", "Pts", "NRR"],
+            [[index, ER.name(row["name"], 28), row["played"], row["won"], row["lost"], row["tied"],
+              row["points"], f'{row["nrr"]:+.3f}'] for index, row in enumerate(event["table"], 1)]))
     elif section == "rewards":
-        lines.append("Rewards")
-        labels = {"coins": "Coins", "gems": "Gems", "quest_points": "Quest Points"}
-        for row in event["rewards"][-20:]:
-            assets = ", ".join(f"{amount:,} {labels.get(asset, asset)}"
-                               for asset, amount in row["assets"].items())
-            lines.append(f'{row["status"].capitalize()} · {assets}')
+        blocks.append(rich.heading("Rewards"))
+        milestones = event.get("milestones", [])
+        if milestones:
+            blocks.append(ER.grid(["Stars", "Free", "Diamond"], [
+                [row["stars"], ER.assets(row.get("free")), ER.assets(row.get("diamond"))] for row in milestones[:8]]))
+        if event["rewards"]:
+            blocks.append(ER.grid(["Earned reward", "Status"], [
+                [ER.assets(row["assets"]), row["status"].title()] for row in event["rewards"][-10:]]))
         if not event["rewards"]:
-            lines.append("Earned wallet rewards will appear here.")
+            blocks.append(rich.paragraph("Earned wallet rewards will appear here."))
         if any(row["status"] == "claimable" for row in event["rewards"]):
             buttons.insert(0, [_button("Claim all", "claim", event_id)])
+    elif section == "objectives":
+        blocks.append(rich.heading("Per-match objectives"))
+        blocks.append(ER.label("Earned stars", event["total_stars"]))
+        for game in [game for game in event["games"] if game["personal"]][-5:]:
+            status = game.get("result") or game.get("score") or {}
+            data = status.get("objectives", [])
+            if data:
+                blocks.append(rich.details(f'Round {game["round"]}' if game["round"] else f'Attempt {game["attempt"]}', [
+                    rich.paragraph([rich.bold(row["title"]), "  ",
+                        ER.bar(float(row["measured"]) / max(1, float(row["threshold"]))),
+                        f' {row["measured"]}/{row["threshold"]} · 1 ★']) for row in data[:6]], is_open=True))
+        if len(blocks) == 3:
+            blocks.append(ER.grid(["Objective", "Target", "Stars"],
+                                  [[row["title"], row["threshold"], 1] for row in event.get("objectives", [])[:8]]))
     else:
         data = play.progression(db, user, event_id)
-        lines.append("Track leaderboard")
-        for row in data["leaderboard"][:10]:
-            lines.append(f'{row["rank"]}. {row["name"]} · {row["wins"]} wins · {row["stars"]} stars')
-        if not data["leaderboard"]:
-            lines.append("Official results will appear here.")
+        blocks.append(rich.heading("Track leaderboard"))
+        if data["leaderboard"]:
+            blocks.append(ER.grid(["#", "Manager", "Wins", "Stars"], [
+                [row["rank"], ER.name(row["name"]), row["wins"], row["stars"]] for row in data["leaderboard"][:10]]))
+        else:
+            blocks.append(rich.paragraph("Official results will appear here."))
         stats = data["stats"]
         if stats:
             if stats["batting"]:
-                lines.append("Leading batters")
-                for player in stats["batting"][:5]:
-                    lines.append(f'{player["name"][:45]} · {player["runs"]} runs')
+                blocks.append(ER.grid(["Batter", "Runs", "Average", "Strike rate"], [
+                    [ER.name(row["name"]), row["runs"], row["average"], row["strike_rate"]] for row in stats["batting"][:5]]))
             if stats["bowling"]:
-                lines.append("Leading bowlers")
-                for player in stats["bowling"][:5]:
-                    lines.append(f'{player["name"][:45]} · {player["wickets"]} wickets')
-    return "\n".join(lines), buttons
+                blocks.append(ER.grid(["Bowler", "Wickets", "Overs", "Economy"], [
+                    [ER.name(row["name"]), row["wickets"], row["overs"], row["economy"]] for row in stats["bowling"][:5]]))
+    return ER.panel(blocks, buttons)
 
 
 def _dispatch(telegram_id, parts=None, kind=None, drafts=None):
@@ -573,14 +593,35 @@ def _dispatch(telegram_id, parts=None, kind=None, drafts=None):
             play.claim(db, user, event_id, None, now)
         db.commit()
         event = play.detail(db, user, event_id, datetime.utcnow())
-        if action == "teams" and not event["joined"] and event["can_join"] and parts[2] in event["modes"]:
-            buttons = [[_button(f'Join as {team["name"][:44]}', "join", event_id, parts[2], idx)]
+        if action in ("teams", "team_preview") and not event["joined"] and event["can_join"] and parts[2] in event["modes"]:
+            mode = parts[2]
+            config = play._published(db, event_id)[1]
+            if action == "team_preview":
+                idx = _part(parts, 3, "team index")
+                if not 0 <= idx < len(event["teams"]):
+                    raise StaleControl("team index is outside the published team list")
+                team = config["snapshot"][event["teams"][idx]["key"]]
+                blocks = [ER.title(team["name"])]
+                if event.get("entry_requirement"):
+                    blocks.append(ER.label("Entry", event["entry_requirement"]))
+                if team.get("logo_url"):
+                    blocks.insert(0, ER.photo(team["logo_url"]))
+                if mode == "tournament_team":
+                    blocks.append(ER.grid(["Published player", "Role", "OVR"], [
+                        [ER.name(row["name"], 32), row["category"], row["rating"]] for row in team["default_xi"]]))
+                else:
+                    blocks.append(rich.paragraph("You represent this franchise with your eligible roster cards."))
+                blocks.append(rich.paragraph("Your choice is fixed for this campaign."))
+                return ER.panel(blocks, [[_button("Confirm franchise", "join", event_id, mode, idx)],
+                                        [_button("Back", "teams", event_id, mode)]])
+            buttons = [[_button(ER.name(team["name"], 36), "team_preview", event_id, mode, idx)]
                        for idx, team in enumerate(event["teams"])]
             buttons.append([_button("Back", "show", event_id)])
-            return "Choose a team and confirm enrollment. Your choice is permanent for this campaign.", buttons
+            return ER.panel([ER.title(event["name"]), rich.heading("Choose your franchise"),
+                             rich.paragraph("Review the franchise before confirming enrollment.")], buttons)
         if action in ("match", "confirm", "timeout", "manage"):
             game_id = _part(parts, 2, "game id")
-        if action in ("table", "stats", "rewards") and event["joined"]:
+        if action in ("table", "stats", "rewards", "objectives") and event["joined"]:
             return _progress_panel(db, user, event, action)
         if game_id:
             game = next((game for game in event.get("games", []) if game["id"] == game_id and game["personal"]), None)
@@ -634,16 +675,18 @@ async def command(update, context):
                 await update.effective_message.reply_text(str(exc))
                 return
     try:
-        text, buttons = await asyncio.to_thread(_dispatch, update.effective_user.id, kind=KINDS.get(name))
+        text, buttons, *render = await asyncio.to_thread(_dispatch, update.effective_user.id, kind=KINDS.get(name))
     except ValueError as exc:
-        text, buttons = str(exc), []
+        text, buttons, render = str(exc), [], []
     except StaleControl as exc:
         logger.info("events: stale control for %s: %s", update.effective_user.id, exc)
-        text, buttons = STALE_TEXT, []
+        text, buttons, render = STALE_TEXT, [], []
     except Exception:
         logger.exception("events: could not render /%s for %s", name, update.effective_user.id)
-        text, buttons = BROKEN_TEXT, []
-    await update.effective_message.reply_text(text, reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
+        text, buttons, render = BROKEN_TEXT, [], []
+    markup = InlineKeyboardMarkup(buttons) if buttons else None
+    await rich.reply_rich(update.effective_message, render[0] if render else ER.from_html(escape(text)),
+                           text if render else escape(text), reply_markup=markup)
 
 
 def _target_match(telegram_id, game_id, action):
@@ -735,13 +778,16 @@ async def callback(update, context):
             panel = await asyncio.to_thread(_dispatch, update.effective_user.id,
                                             ["match", *parts[1:3]])
         text, buttons, *render = panel
+        if parts[0] in ("launch", "pick", "match", "resume", "switch") and len(parts) >= 3:
+            from services import event_studio_broadcast as broadcast
+            await broadcast.send_due(context.bot, "campaign", int(parts[2]), cards_only=True)
         if toss:
             from services.match_broadcast import animate_coin_toss, reveal_toss_result
             markup = InlineKeyboardMarkup(buttons)
             await animate_coin_toss(lambda frame: query.edit_message_text(frame, parse_mode="HTML"))
-            if not await reveal_toss_result(lambda: query.edit_message_text(
-                    text, reply_markup=markup, parse_mode="HTML")):
-                await query.message.reply_text(text, reply_markup=markup, parse_mode="HTML")
+            if not await reveal_toss_result(lambda: rich.edit_rich(
+                    query, render[0] if render and render[0] else ER.from_html(text), text, reply_markup=markup)):
+                await rich.reply_rich(query.message, ER.from_html(text), text, reply_markup=markup)
             return
     except ValueError as exc:
         await query.message.reply_text(str(exc))
@@ -760,17 +806,11 @@ async def callback(update, context):
     finally:
         if toss:
             flipping.discard(toss_key)
-    from telegram.error import BadRequest
-    try:
-        markup = InlineKeyboardMarkup(buttons)
-        if render and render[0] and await rich.edit_rich_message(context.bot, query.message.chat_id,
-                                                    query.message.message_id, render[0],
-                                                    reply_markup=markup, fallback_text=text):
-            return
-        await query.edit_message_text(text, reply_markup=markup, parse_mode="HTML" if render else None)
-    except BadRequest as exc:
-        if "message is not modified" not in str(exc).lower():
-            raise
+    markup = InlineKeyboardMarkup(buttons) if buttons else None
+    fallback = text if render else escape(text)
+    blocks = render[0] if render and render[0] else ER.from_html(fallback)
+    if not await rich.edit_rich(query, blocks, fallback, reply_markup=markup):
+        await rich.reply_rich(query.message, blocks, fallback, reply_markup=markup)
 
 
 async def quickselect_reply(update, context):

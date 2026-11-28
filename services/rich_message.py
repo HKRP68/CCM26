@@ -466,6 +466,7 @@ async def _request_rich(
     fallback_markup=None,
     post=None,
     retry_html=True,
+    strict_transport=False,
 ):
     post = post or getattr(bot, "_post", None)
     if not post or not rich_text_enabled(bot, endpoint):
@@ -502,9 +503,13 @@ async def _request_rich(
             if "not modified" in str(retry_exc).lower():
                 return True
             _transport_failure(bot, endpoint, retry_exc)
+            if strict_transport and _uncertain(retry_exc):
+                raise
             return None
     except Exception as exc:
         _transport_failure(bot, endpoint, exc)
+        if strict_transport and _uncertain(exc):
+            raise
         return None
     state = _state(bot, endpoint)
     state["retry_after"] = state["unsupported_until"] = 0.0
@@ -513,6 +518,10 @@ async def _request_rich(
 
         register_rich_message_owner(result, payload)
     return result
+
+
+def _uncertain(exc):
+    return isinstance(exc, (asyncio.TimeoutError, NetworkError, RetryAfter)) and not isinstance(exc, BadRequest)
 
 
 def _transport_failure(bot, endpoint, exc):
@@ -555,6 +564,7 @@ async def _post_rich(
     *,
     fallback_text=None,
     native_buttons=False,
+    strict_transport=False,
     **options,
 ):
     if not (blocks or fallback_text) or not rich_text_enabled(bot):
@@ -580,13 +590,19 @@ async def _post_rich(
         payload,
         fallback_text=fallback_text,
         fallback_markup=reply_markup,
+        strict_transport=strict_transport,
     )
     if result is None:
         return None
     try:
-        return Message.de_json(result, bot)
+        sent = Message.de_json(result, bot)
+        if strict_transport and sent is None:
+            raise TelegramError("Native send returned no delivery receipt.")
+        return sent
     except Exception:
         logger.warning("Unable to decode rich-message response", exc_info=True)
+        if strict_transport:
+            raise
         return None
 
 
@@ -599,6 +615,7 @@ async def send_rich_message(
     reply_markup=None,
     reply_to_message_id=None,
     native_buttons=False,
+    strict_transport=False,
     **kwargs,
 ):
     """Send ``blocks`` as a rich message, or ``fallback_text`` as HTML.
@@ -632,6 +649,7 @@ async def send_rich_message(
         reply_to_message_id,
         fallback_text=fallback_text,
         native_buttons=native_buttons,
+        strict_transport=strict_transport,
         **native_options,
     )
     if sent is not None:
@@ -659,7 +677,7 @@ async def send_rich_message(
 
 
 async def edit_rich_message(
-    bot, chat_id, message_id, blocks, *, reply_markup=None, fallback_text=None
+    bot, chat_id, message_id, blocks, *, reply_markup=None, fallback_text=None, strict_transport=False
 ) -> bool:
     if not (blocks or fallback_text) or not rich_text_enabled(bot, "editMessageText"):
         return False
@@ -680,6 +698,7 @@ async def edit_rich_message(
         payload,
         fallback_text=fallback_text,
         fallback_markup=reply_markup,
+        strict_transport=strict_transport,
         retry_html=not any(
             block.get("type") in ("photo", "animation", "video", "document", "audio")
             for block in (blocks or [])

@@ -528,11 +528,16 @@ function renderOverSummary(lo) {
   const box = document.getElementById('over-playback');
   if (!box || !lo) return;
   box.classList.remove('hidden');
+  const comparison = lo.comparison;
   box.innerHTML = `
     <div class="op-head">
       <span class="op-title">End of ${unitWord()} ${escHtml(lo.overNo)}</span>
       <span class="op-score">${escHtml(lo.runs)} run${lo.runs === 1 ? '' : 's'}${lo.wickets ? ` · ${escHtml(lo.wickets)} wkt${lo.wickets === 1 ? '' : 's'}` : ''}</span>
     </div>
     ${overStripHtml(lo.timeline)}
+    ${lo.score ? `<div class="op-fig">${escHtml(lo.batting)} ${escHtml(lo.score)} (${escHtml(lo.overs)}) · CRR ${escHtml(Number(lo.currentRunRate).toFixed(2))}${lo.projected == null ? '' : ` · Projected ${lo.projectionApproximate ? '~' : ''}${escHtml(lo.projected)}`}</div>` : ''}
+    ${(lo.batters || []).map(row => `<div class="op-fig">${escHtml(row.name)} · ${escHtml(row.runs)} (${escHtml(row.balls)}b)</div>`).join('')}
+    ${lo.chase?.runs_required > 0 ? `<div class="op-fig">Need ${escHtml(lo.chase.runs_required)} off ${escHtml(lo.chase.balls_remaining)} · RRR ${escHtml(Number(lo.chase.rrr).toFixed(2))}</div>` : ''}
+    ${comparison ? `<div class="op-fig">At ${escHtml(comparison.stage)} ${unitWord()}s · ${escHtml(comparison.inn1.runs)}/${escHtml(comparison.inn1.wkts)} vs ${escHtml(comparison.inn2.runs)}/${escHtml(comparison.inn2.wkts)}</div>` : ''}
     ${lo.bowler ? `<div class="op-fig">🎳 ${escHtml(lo.bowler)}${lo.bowlerFigures ? ` · ${escHtml(lo.bowlerFigures)}` : ''}</div>` : ''}`;
 }

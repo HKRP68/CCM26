@@ -656,6 +656,12 @@ const EventHub = (() => {
     root.append(intro);
 
     if (!event.joined) {
+      if (event.entry_requirement) intro.append(element('p', `Entry · ${event.entry_requirement}`, 'ev-meta'));
+      const confirmEntry = () => !Object.keys(event.entry_fee || {}).length ||
+        window.confirm(`Confirm tournament entry · ${event.entry_requirement}?`);
+      for (const reason of Object.values(event.mode_reasons || {})) {
+        if (reason) intro.append(element('p', reason, 'ev-meta'));
+      }
       if (event.registration_open) {
         for (const mode of event.modes) {
           const choices = detailsCard(mode === 'solo' ? 'Join Solo' : 'Join Multi', root);
@@ -665,10 +671,12 @@ const EventHub = (() => {
               {value: 'public', text: 'Public · listed in Events Hub'}], 'Lobby visibility');
             choices.append(control.field);
             visibility = control.control;
+            if (event.lobby_visibility && event.lobby_visibility !== 'context') visibility.value = event.lobby_visibility;
           }
           if (event.template === 'mystery') {
             choices.append(element('p', 'Your franchise will be assigned and stays fixed through registration.'));
             choices.append(liveAction('Join with random franchise', async () => {
+              if (!confirmEntry()) return;
               await request('/competitions/' + event.id, {action: 'create', mode, consent: true, visibility: visibility?.value});
               await load(event.id);
             }));
@@ -684,13 +692,14 @@ const EventHub = (() => {
             card.append(element('p', [team.venue, team.ovr + ' OVR'].filter(Boolean).join(' · '), 'ev-meta'));
             for (const player of team.squad) card.append(element('p', `${player.name} · ${player.category} · ${player.rating}`, 'ev-meta'));
             card.append(liveAction('Confirm ' + team.name, async () => {
+              if (!confirmEntry()) return;
               await request('/competitions/' + event.id, {action: 'create', mode, team: team.key, visibility: visibility?.value});
               await load(event.id);
             }));
           }
         }
-        lobbyEntry(root);
       } else intro.append(element('p', 'Enrollment is closed.'));
+      lobbyEntry(root);
       const objectives = detailsCard(`Tournament objectives · ${event.maximum} stars`, root);
       for (const obj of event.objectives) objectives.append(element('p', `${obj.title} ${obj.comparator || '≥'} ${obj.target} · ${obj.stars} ★`));
       renderRewardRoad(event, 0);
@@ -1015,15 +1024,23 @@ const EventHub = (() => {
         if (lobby.my_team) panel.append(button('Open tournament', () => load(lobby.event_id)));
         return;
       }
-      timerLabel = element('p', `${lobby.ai_count} AI managers if started now · ${duration(lobby.join_until)}`);
+      const filling = lobby.ai_fill === false ? 'All franchises need human managers' : `${lobby.ai_count} AI managers if started now`;
+      timerLabel = element('p', `${filling} · ${duration(lobby.join_until)}`);
       panel.append(timerLabel, timeNode(lobby.join_until, lobby.timezone));
+      if (lobby.entry_requirement) panel.append(element('p', `Entry · ${lobby.entry_requirement}`, 'ev-meta'));
+      const entryConfirmation = !lobby.my_team && Object.keys(lobby.entry_fee || {}).length
+        ? `Confirm tournament entry · ${lobby.entry_requirement}?` : '';
+      const humans = lobby.teams.filter(team => team.owner).length;
+      if (lobby.maximum != null) panel.append(element('p', `${humans}/${lobby.maximum} human managers`, 'ev-meta'));
+      const hasSeat = lobby.maximum == null || humans < lobby.maximum;
       const features = lobby.features;
       if (features?.ready) panel.append(element('p',
         `${title(features.visibility)} · ${features.ready_count} ready${features.host ? ' · Host ' + features.host : ''}`, 'ev-meta'));
       if (lobby.invite) {
         panel.append(element('p', 'Lobby code ' + lobby.invite));
         if (navigator.clipboard) panel.append(button('Copy code', () => navigator.clipboard.writeText(lobby.invite)));
-        if (navigator.share) panel.append(button('Share lobby', () => navigator.share(lobby.invite_url ? {url: lobby.invite_url, title: lobby.name} : {text: 'Join my CCM26 Live Event with lobby code ' + lobby.invite})));
+        if (navigator.share) panel.append(button('Invite Players', () => navigator.share(lobby.invite_url ? {url: lobby.invite_url, title: lobby.name} : {text: 'Join my CCM26 Live Event with lobby code ' + lobby.invite})));
+        else if (lobby.invite_url && navigator.clipboard) panel.append(button('Copy invitation link', () => navigator.clipboard.writeText(lobby.invite_url)));
       }
       const op = (text, action, team, confirm = false, consent = false) => liveAction(text, async () => {
         if (confirm && !window.confirm(confirm)) return;
@@ -1040,12 +1057,14 @@ const EventHub = (() => {
       });
       for (const team of lobby.teams) {
         const row = element('p', `${team.name} · ${team.owner || 'Open'}${team.ready ? ' · Ready' : ''}`);
-        if (lobby.can_join && !team.owner && !features?.mystery) row.append(op('Claim seat', 'claim', team.key));
+        if (lobby.can_join && (hasSeat || lobby.my_team) && !team.owner && !features?.mystery) {
+          row.append(op('Claim seat', 'claim', team.key, entryConfirmation));
+        }
         panel.append(row);
       }
-      if (lobby.can_join && !lobby.my_team && features?.mystery) {
+      if (lobby.can_join && hasSeat && !lobby.my_team && features?.mystery) {
         panel.append(op('Join with random franchise', 'claim', null,
-          'Accept a randomly assigned franchise for this tournament?', true));
+          entryConfirmation || 'Accept a randomly assigned franchise for this tournament?', true));
       }
       if (lobby.can_join && lobby.my_team && features?.ready) {
         const mine = lobby.teams.find(team => team.key === lobby.my_team);
@@ -1058,7 +1077,9 @@ const EventHub = (() => {
       }
       if (lobby.can_join && lobby.my_team && !lobby.is_host && !features?.mystery) panel.append(op('Release my team', 'release'));
       if (lobby.is_host) {
-        if (lobby.can_join && lobby.early_start && lobby.teams.filter(team => team.owner).length >= lobby.minimum) panel.append(op('Start Now', 'start', null, `Start with ${lobby.ai_count} AI managers?`));
+        if (lobby.can_join && lobby.early_start && humans >= lobby.minimum && (lobby.ai_fill !== false || lobby.ai_count === 0)) {
+          panel.append(op('Start Tournament', 'start', null, `Start with ${lobby.ai_count} AI managers?`));
+        }
         panel.append(op('Close lobby', 'cancel', null, 'Close registration and release all seats?'));
       }
     }

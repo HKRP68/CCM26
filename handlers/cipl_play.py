@@ -4692,6 +4692,8 @@ def _render_over_summary(state, summary):
     n_line = _bat_line(non_striker, bs)
     mo = summary["momentum_shift"]
     arrow = "📈" if mo > 1 else ("📉" if mo < -1 else "➖")
+    bowler_name = html.escape(summary["bowler"]["name"])
+    batting_team = html.escape(state["bat_team_name"])
     # Neither captain's approach is shown here, and that now includes the bot's.
     # The summary used to print "Bot's plan: ..." after every over on the grounds
     # that there was no opponent to keep it from — but the player IS the
@@ -4699,20 +4701,20 @@ def _render_over_summary(state, summary):
     # written down and countered. Its plans are hidden for exactly the reason a
     # human's are.
     lines = [
-        f"<b>End of {_unit_word(state, cap=True)} {summary['over_no']}</b> — {summary['bowler']['name']}",
+        f"<b>End of {_unit_word(state, cap=True)} {summary['over_no']}</b> — {bowler_name}",
         f"Timeline: {timeline}",
         f"This {_unit_word(state)}: <b>{summary['over_runs']}</b> run(s), "
         f"{summary['over_wickets']} wkt(s)",
         "",
-        f"🏏 <b>{state['bat_team_name']}</b> {cipl_match.format_score(state)} "
+        f"🏏 <b>{batting_team}</b> {cipl_match.format_score(state)} "
         f"({_progress(state)})",
         f"• {s_line}",
         f"• {n_line}",
     ]
     if _partnership_bonus(state):
         lines.append(_partnership_line(state))
-    lines.extend([f"🎳 {summary['bowler']['name']}: {summary['bowler_figures']}",
-                  f"{arrow} Momentum: {state['bat_team_name']}"])
+    lines.extend([f"🎳 {bowler_name}: {summary['bowler_figures']}",
+                  f"{arrow} Momentum: {batting_team}"])
     # Approach Interaction System flavour — the name of the special combination
     # the two picks made, or the match-up's one-line character.
     #

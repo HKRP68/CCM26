@@ -9,26 +9,25 @@ import logging
 
 from sqlalchemy import select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import BadRequest
 
 from database import get_session
 from models_events import StudioCompetition, StudioFixtureResult, StudioParticipant
 from services import cipl_picks as picks, event_studio as studio, event_studio_competition as play
 from services import event_studio_objectives as goals, event_studio_play as legacy, rich_message as rich
 from services.economy_transactions import reserve_miniapp_action
-from services.event_studio_award_media import LABELS as AWARDS
+from services import event_rich as ER
 from services.miniapp_buttons import miniapp_button
 
 logger = logging.getLogger(__name__)
 OWNER_ACTIONS = frozenset({"browser", "open", "close", "teams", "confirm_team", "create", "invite_help",
-                           "panel", "joined", "next_fixture"})
+                           "panel", "joined", "next_fixture", "catalog", "career"})
 _LOCAL_CONTROL_SECRET = token_bytes(32)
 SECTIONS = {
     "myevent": "home", "eventfixtures": "fixtures", "eventobjectives": "objectives", "eventtable": "table",
-    "eventqualification": "table", "eventstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
+    "eventqualification": "qual", "eventstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
     "eventclaim": "claim", "eventnews": "news", "eventhistory": "history", "eventawards": "history",
+    "trophies": "history", "manager": "manager", "eventdressing": "dressing",
     "eventshop": "shop", "starshop": "shop",
-    "trophies": "history", "manager": "manager",
 }
 
 
@@ -60,7 +59,10 @@ def _browser(db, user, telegram_id, index, now, private):
     rows = play.browser(db, user, now)
     if not rows:
         launch = miniapp_button("Open Events Hub", "events", is_private=private)
-        return "No Live Events are open right now.", [[launch]] if launch else [], None
+        buttons = [[_button("Joined and other events", "catalog", telegram_id)]]
+        if launch:
+            buttons.append([launch])
+        return "No Live Events are open right now.", buttons, None
     idx = index % len(rows)
     event, config = rows[idx]
     new = goals.tournament(config)
@@ -68,292 +70,125 @@ def _browser(db, user, telegram_id, index, now, private):
     summary = legacy.event_summary(event, config, joined, now)
     zone = config["timezone"]
     from services.event_studio_schedule import utc_text
-    cutoff = _when(utc_text(legacy._cutoff(event, config)), zone)
-    mode_names = [m.title() for m in config["competition"]["modes"] if play.mode_enabled(config, m)] if new else ["Solo"]
-    days = (event.closes_at - event.opens_at).total_seconds() / 86400
-    teams = ", ".join(team["name"] for team in config["snapshot"].values())
-    lines = [event.name, f'{config["format"]} · {len(config["fixtures"])} fixtures · {days:.1f} days',
-             teams, f'{" / ".join(mode_names) or "Registration unavailable"} · AI {(config.get("difficulty") or "hard").title()}',
-             f'Enrollment closes {cutoff} · Event closes {_when(summary["closes_at"], zone)}']
-    if joined:
-        lines.append("Already joined")
+    mode_names = [label for mode, label in (("solo", "Solo"), ("multi", "Multiplayer"))
+                  if not play.mode_reason(config, mode)] if new else [
+                      "Tournament Team" if key == "tournament_team" else "Own Roster" for key in config["mode"]]
+    registration = "Joined" if joined else "Open" if summary["can_join"] and mode_names else "Closed"
+    blocks = [ER.title(event.name), ER.label("Registration", registration),
+              ER.grid(["Format", "Teams", "Fixtures"], [[config["format"], len(config["snapshot"]), len(config["fixtures"])]]),
+              ER.label("Opens", ER.date(summary["opens_at"], zone)),
+              ER.label("Closes", ER.date(summary["closes_at"], zone)),
+              ER.label("Registration closes", ER.date(utc_text(legacy._cutoff(event, config)), zone)),
+              ER.label("Modes", " · ".join(mode_names) or "Unavailable")]
+    if summary.get("entry_requirement"):
+        blocks.append(ER.label("Entry", summary["entry_requirement"]))
     if new:
-        lines.append(f'{goals.max_stars(config)} maximum stars')
-        lines.extend(f'{obj.get("title") or goals.METRICS[obj["metric"]]} {obj.get("comparator", "≥")} {obj["target"]} · {obj["stars"]} ★'
-                     for obj in goals.active_rows(config)[:4])
-    elif config["objectives"]:
-        lines.extend(f'{legacy.rules.OBJECTIVES[obj["key"]][0]} · {obj["threshold"]}' for obj in config["objectives"])
+        blocks.append(ER.label("Maximum stars", f'{goals.max_stars(config)} ★'))
+    else:
+        maximum = sum(len(legacy.rules.fixture_rules(config, row["key"])["objectives"])
+                      for row in config["fixtures"])
+        blocks.append(ER.label("Stars on the published schedule", f"{maximum} ★"))
     if config["milestones"]:
-        lines.append("Reward milestones · " + " / ".join(str(row["stars"]) for row in config["milestones"]) + " ★")
-        for milestone in config["milestones"][:4]:
-            diamond = ", ".join(f"{amount} {asset.replace('_', ' ')}" for asset, amount in milestone.get("diamond", {}).items() if amount)
-            free = ", ".join(f"{amount} {asset.replace('_', ' ')}" for asset, amount in milestone.get("free", {}).items() if amount)
-            if free or diamond:
-                lines.append(f'{milestone["stars"]} ★ · Free {free or "—"} · Diamond {diamond or "—"}')
-    buttons = []
-    if joined or summary["can_join"] and mode_names:
-        buttons.append(_button("Resume" if joined else "Join", "open", telegram_id, event.id, idx))
-    buttons.extend((_button("Next", "browser", telegram_id, idx + 1), _button("Close", "close", telegram_id)))
-    blocks = [rich.heading(lines[0]), *(rich.paragraph(line) for line in lines[1:])]
+        from services.event_studio_items import previews
+        reward_rows = []
+        for milestone in config["milestones"][:3]:
+            items = previews(config, milestone) if config.get("inventory_snapshot") else {}
+            reward_rows.append([milestone["stars"], ER.assets(milestone.get("free"), items.get("free", [])),
+                                ER.assets(milestone.get("diamond"), items.get("diamond", []))])
+        blocks.append(rich.details("Featured rewards", [ER.grid(["Stars", "Free", "Diamond"], reward_rows)], is_open=True))
     if config.get("banner_url"):
-        blocks.insert(0, {"type": "photo", "photo": {"type": "photo", "media": config["banner_url"]}})
-    return "\n".join(escape(line) for line in lines), [buttons], blocks
+        blocks.insert(0, ER.photo(config["banner_url"]))
+    return ER.panel(blocks, [
+        [_button("Continue Event" if joined else "Join", "open", telegram_id, event.id, idx),
+         _button("Next", "browser", telegram_id, idx + 1), _button("Close", "close", telegram_id)],
+        [_button("Joined and other events", "catalog", telegram_id)],
+    ])
 
 
 def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
+    from handlers import event_competition_cards as cards
+
+    section = section or "home"
     if not private and section in ("rewards", "claim", "manager", "shop"):
-        link = miniapp_button("Open your rewards", f"events_{event_id}", is_private=False)
-        return "Open this section in a private chat or the Mini App.", [[link]] if link else [], None
-    view = play.dashboard(db, user, event_id, now,
-                          news_page=max(0, page) if section == "news" else 0, news_limit=6)
-    if not private and (view.get("room", {}).get("features", {}).get("visibility") == "private"):
+        link = miniapp_button("Open privately", f"events_{event_id}", is_private=False)
+        return ER.panel([rich.paragraph("Open this section in a private chat or the Mini App.")],
+                        [[link]] if link else [])
+    view = play.dashboard(db, user, event_id, now, news_page=max(0, min(page, 100)) if section == "news" else 0,
+                          news_limit=5)
+    room = view.get("room", {})
+    if not private and (room.get("features") or {}).get("visibility") == "private":
         link = miniapp_button("Open your event", f"events_{event_id}", is_private=False)
-        return "Open your private tournament in the Mini App or in a private chat.", [[link]] if link else [], None
-    rows, lines = [], [f'<b>{escape(view["name"])}</b>']
-    if section == "home":
-        section = None
-    def section_button(label, section, page=0):
-        return _button(label, "panel", user.telegram_id, event_id, section, page)
+        return ER.panel([rich.paragraph("Open your private tournament in the Mini App or a private chat.")],
+                        [[link]] if link else [])
+
+    def nav(label, target, index=0):
+        return _button(label, "panel", user.telegram_id, event_id, target, index)
 
     if not view["joined"]:
-        if view["registration_open"]:
-            rows.extend([_button("Join Solo" if mode == "solo" else "Join Multi", "teams", user.telegram_id, event_id, mode)]
-                        for mode in view["modes"])
-            rows.append([_button("Join Existing Lobby", "invite_help", user.telegram_id)])
-        else:
-            lines.append("Enrollment is closed.")
+        blocks = [ER.title(view["name"]), rich.heading("Join Event")]
+        if view.get("banner"):
+            blocks.insert(0, ER.photo(view["banner"]))
+        if view.get("entry_requirement"):
+            blocks.append(ER.label("Entry", view["entry_requirement"]))
+        rows = []
+        for mode, label, note in (("solo", "Join Solo", "Choose one published franchise. AI runs the other teams."),
+                                  ("multi", "Join Team", "Host a shared tournament and invite other franchise managers.")):
+            reason = view["mode_reasons"][mode]
+            blocks.append(ER.label(label, reason or note))
+            if not reason and view["registration_open"]:
+                rows.append([_button(label, "teams", user.telegram_id, event_id, mode)])
+        blocks.append(ER.label("Join Existing Lobby", "Enter with an invitation or find a public lobby."))
+        rows.append([_button("Join Existing Lobby", "invite_help", user.telegram_id)])
+        if not view["registration_open"]:
+            blocks.append(ER.label("Registration", "Closed"))
         rows.append([_button("Back", "browser", user.telegram_id, 0)])
-    elif view["room"]["status"] == "lobby":
-        return _lobby_panel(view["room"], now, private)
+    elif room["status"] == "lobby":
+        return _lobby_panel(room, now, private)
     else:
-        stand = view["my_standing"]
-        team = next(team for team in view["teams"] if team["key"] == view["team"])
-        lines.append(f'{escape(team["name"])} · {stand["points"]} points · NRR {stand["nrr"]:+.3f} · {view["remaining"]} left')
-        if view["form"]:
-            lines.append("Recent form · " + " ".join(view["form"]))
-        if view["trophy"]:
-            lines.append(f'🏆 {escape(view["trophy"])}')
-        if section == "fixtures":
-            start = max(0, page) * 8
-            for fixture in view["fixtures"][start:start + 8]:
-                lines.append(_fixture_line(fixture, view["timezone"]))
-                if fixture["personal"] and (fixture["can_start"] or fixture["status"] == "in_progress" or
-                                            (fixture["result"] or {}).get("kind") == "completed"):
-                    rows.append([_button(f'Round {fixture["round"]} · Open', "fixture", fixture["id"])])
-            if start:
-                rows.append([_button("Previous", "panel", user.telegram_id, event_id, "fixtures", page - 1)])
-            if start + 8 < len(view["fixtures"]):
-                rows.append([_button("Next", "panel", user.telegram_id, event_id, "fixtures", page + 1)])
-        elif section == "table":
-            lines.extend(f'{idx}. {escape(row["name"])} · {row["points"]} pts · NRR {row["nrr"]:+.3f}'
-                         for idx, row in enumerate(view["standings"], 1))
-            for series in view.get("tour_series", []):
-                status = series["winner_name"] or ("Drawn" if series["complete"] else "Upcoming")
-                lines.append(f'{escape(series["country"])} · {escape(status)}')
-            if view.get("qualification"):
-                lines.append("Playoff qualification")
-                prediction = view.get("qualification_estimate")
-                for row in view["qualification"]:
-                    chance = prediction["teams"].get(row["team"]) if prediction else None
-                    hint = f' · {chance["percent"]}% estimated' if chance else ""
-                    lines.append(f'{escape(row["name"])} · {row["status"].title()} · max {row["max_points"]} pts{hint}')
-                scenario = view.get("qualification_scenario")
-                if scenario:
-                    status = "guarantees qualification" if scenario["guaranteed"] else "depends on other results or tiebreakers"
-                    lines.append(f'Win {scenario["wins_needed_for_scenario"]} remaining league matches for {scenario["points"]} pts · {status}')
-                if prediction:
-                    lines.append(escape(prediction["model"]))
-        elif section == "squad":
-            lines.extend(f'{escape(p["name"])} · {escape(p["category"])} · {p["rating"]}' for p in team["squad"])
-            dressing = view.get("dressing_room")
-            if dressing:
-                unity = dressing["unity"]
-                lines.append(f'Morale {dressing["morale"]}/100 · Unity {unity if unity is not None else "—"}')
-                lines.append("Recent form · last five appearances per player")
-                for player in dressing["players"][:12]:
-                    if player["appearances"]:
-                        lines.append(f'{escape(player["name"])} · {player["appearances"]} apps · {player["runs"]} runs · {player["wickets"]} wkts')
-        elif section == "news":
-            if "news" not in view:
-                lines.append("News is unavailable for this event.")
-            elif not view["news"]["items"]:
-                lines.append("Match reports appear here once fixtures settle.")
-            else:
-                feed = view["news"]
-                for story in feed["items"]:
-                    lines.extend((f'<b>{escape(story["title"])}</b>', escape(story["summary"])))
-                if page > 0:
-                    rows.append([section_button("Previous", "news", page - 1)])
-                if feed["has_more"]:
-                    rows.append([section_button("Next", "news", page + 1)])
-        elif section == "history":
-            honour = view.get("honour_board")
-            if honour and honour.get("champion_name"):
-                lines.append(f'Champion · {escape(honour["champion_name"])}')
-                if honour.get("runner_up"):
-                    lines.append(f'Runner-up · {escape(honour["runner_up"])}')
-            if honour and honour["awards"]:
-                for metric, winners in honour["awards"].items():
-                    for player in winners[:3]:
-                        lines.append(f'{AWARDS.get(metric, metric)} · {escape(player["name"])} · {escape(str(player["value"]))}')
-            else:
-                lines.append("No finalized awards are available for this event.")
-            if honour and honour.get("media_ready"):
-                if private and honour.get("champion_name"):
-                    rows.append([_button("View champion graphic", "award_art", event_id)])
-                lines.append("Open the Mini App for player award graphics.")
-            if private:
-                for edition in view.get("dynasty_history", [])[:6]:
-                    title = " · Champion" if edition["title"] else ""
-                    lines.append(f'{escape(edition["event"])} · {edition["wins"]}/{edition["played"]} wins{title}')
-            if private and view.get("trophies"):
-                lines.append("Trophy cabinet")
-                lines.extend(f'{escape(t["event"])} · {escape(t["team"])} · {t["mode"].title()} {t["format"]}'
-                             for t in view["trophies"][:8])
-        elif section == "manager":
-            profile = view.get("manager")
-            if not profile:
-                lines.append("Manager profiles are unavailable for this event.")
-            else:
-                lines.append(f'{profile["rank"]} · {profile["xp"]} Manager XP')
-                for mode in profile["modes"]:
-                    lines.append(f'{mode["mode"].title()} {mode["format"]} · {mode["wins"]}W {mode["losses"]}L {mode["ties"]}T · {mode["titles"]} titles')
-                    if mode["win_rate"] is not None:
-                        lines.append(f'{mode["win_rate"]}% wins over {mode["completed_matches"]} completed matches')
-                for rating in profile["ratings"]:
-                    lines.append(f'{rating["format"]} PvP {rating["strength_band"]} · {rating["rating"]} · {rating["games"]} matches'
-                                 + (" · Provisional" if rating["provisional"] else ""))
-        elif section == "claim":
-            rows.append([section_button("Claim Stars", "objectives"), section_button("Claim Rewards", "rewards")])
-        elif section == "stats":
-            lines.extend(f'{escape(row["name"])} · {row["runs"]} runs'
-                         for row in view["statistics"]["batting"][:8])
-            lines.extend(f'{escape(row["name"])} · {row["wickets"]} wickets'
-                         for row in view["statistics"]["bowling"][:8])
-            lines.append("Solo leaderboard" if view["room"]["kind"] == "solo" else "Multiplayer leaderboard")
-            lines.extend(f'{row["rank"]}. {escape(row["name"])} · {row["stars"]} ★' for row in view["leaderboard"][:10])
-        elif section == "objectives":
-            stars = view["stars"]
-            lines.append(f'{stars["earned"]} earned · {stars["unclaimed"]} ready · {stars["claimed"]}/{stars["maximum"]} claimed')
-            statuses = {"ready": "Ready to claim", "claimed": "Claimed", "expired": "Expired",
-                        "locked": "Locked", "in_progress": "In progress"}
-            start = max(0, page) * 6
-            for obj in stars["objectives"][start:start + 6]:
-                lines.append(f'{escape(obj["title"])} · {obj["measured"]}/{obj["target"]} · {obj["stars"]} ★ · {statuses[obj["status"]]}')
-                if obj["status"] == "ready" and private:
-                    lines.append(f'Claim by {_when(obj["expires_at"], view["timezone"])}')
-                    rows.append([_button("Claim Star · " + obj["id"], "star", event_id, obj["id"])])
-            if start:
-                rows.append([section_button("Previous", "objectives", page - 1)])
-            if start + 6 < len(stars["objectives"]):
-                rows.append([section_button("Next", "objectives", page + 1)])
-            if stars["unclaimed"] and private:
-                rows.insert(0, [_button("Claim All Stars", "stars", event_id)])
-        elif section == "rewards":
-            if view["tier"]:
-                lines.append(f'{view["tier"].title()} tier · fixed at first eligibility')
-            road = view.get("event_pass")
-            if road:
-                lines.append(f'{road["claimed"]} claimed stars · Claims close {_when(road["expires_at"], view["timezone"])}')
-                lines.append("Diamond replaces Free at the time a milestone unlocks.")
-            for milestone in (road or view)["milestones"]:
-                status = "Unlocked" if view["stars"]["claimed"] >= milestone["stars"] else "Locked"
-                lines.append(f'{milestone["stars"]} ★ · {milestone.get("state", status).title()}')
-                for tier, items in milestone.get("item_preview", {}).items():
-                    if items:
-                        lines.append(f'{tier.title()} · ' + escape(", ".join(items)))
-            for reward in view["rewards"][-12:]:
-                parts = [f"{amount} {key.replace('_', ' ')}" for key, amount in reward["assets"].items()] + reward.get("items", [])
-                assets = escape(", ".join(parts))
-                lines.append(f'{assets} · {reward["status"].title()} · {_when(reward["expires_at"], view["timezone"])}')
-                if reward["status"] == "claimable":
-                    rows.append([_button("Claim Reward", "wallet", event_id, reward["id"])])
-            if any(r["status"] == "claimable" for r in view["rewards"]):
-                rows.insert(0, [_button("Claim All Rewards", "wallet", event_id)])
-        elif section == "shop":
-            shop = view.get("star_shop")
-            if not shop:
-                lines.append("This event has no Star Shop.")
-            else:
-                lines.append(f'{shop["claimed"]} stars claimed · {shop["spent"]} spent · '
-                             f'<b>{shop["available"]} to spend</b>')
-                lines.append("Spending never reduces your claimed total or your place on the board.")
-                for item in shop["entries"]:
-                    detail = [f'{item["cost"]} ★', escape(item["name"])]
-                    if item.get("label"):
-                        detail.append(escape(item["label"]))
-                    if item["tier"]:
-                        detail.append(f'{item["tier"].title()} only')
-                    if item["remaining"] is not None:
-                        detail.append(f'{item["remaining"]} left')
-                    if item["purchased"]:
-                        detail.append(f'bought {item["purchased"]} of {item["per_user"]}')
-                    lines.append(" · ".join(detail))
-                    if item["available"] and private:
-                        rows.append([_button(f'Buy {item["name"]}'[:60], "shopbuy", event_id, item["id"])])
-        else:
-            upcoming = next((f for f in view["fixtures"] if f["personal"] and f["result"] is None), None)
-            if upcoming:
-                lines.append("Next match")
-                lines.append(_fixture_line(upcoming, view["timezone"]))
-                if upcoming["can_start"] or upcoming["status"] == "in_progress":
-                    rows.append([_button("Next Match", "fixture", upcoming["id"])])
-            if view.get("star_shop"):
-                rows.append([section_button("Star Shop", "shop")])
-            for group in (("Fixtures", "Standings", "Squad"), ("Objectives", "Rewards", "Statistics")):
-                section_codes = {"standings": "table", "statistics": "stats"}
-                rows.append([_button(name, "panel", user.telegram_id, event_id, section_codes.get(name.lower(), name.lower()), 0)
-                             for name in group])
-            optional = [section_button(label, code) for key, label, code in (
-                ("news", "News", "news"), ("honour_board", "Honour Board", "history"),
-                ("manager", "Manager", "manager")) if key in view]
-            if "dynasty_history" in view and "honour_board" not in view:
-                optional.append(section_button("Franchise history", "history"))
-            if optional:
-                rows.append(optional)
-        if section:
-            rows.append([_button("Back to event", "panel", user.telegram_id, event_id, "home", 0)])
+        blocks, rows = cards.render(view, section, page, nav, _button, private=private)
     hub = miniapp_button("Open in Mini App", f"events_{event_id}", is_private=private)
     if hub:
         rows.append([hub])
-    return "\n".join(lines), rows, None
+    return ER.panel(blocks, rows)
 
 
-def _fixture_line(fixture, zone):
-    home, away = fixture["home"] or "Qualifier", fixture["away"] or "Qualifier"
-    result = fixture["result"]
-    outcome = escape(result["winner"]) + " won" if result and result["winner"] else fixture["status"].replace("_", " ")
-    return (f'R{fixture["round"]} · {escape(home)} v {escape(away)} · {outcome} · '
-            f'Opens {_when(fixture["opens_at"], zone)} · Deadline {_when(fixture["deadline"], zone)}')
-
-
-def _lobby_panel(lobby, now, private, invite=None):
+def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
     from services.event_studio_schedule import utc_instant
 
     room = lobby["id"]
-    lines = [f'<b>{escape(lobby["name"])} · Multiplayer lobby</b>']
+    blocks = [ER.title(lobby["name"]), rich.heading("Multiplayer lobby"),
+              rich.paragraph([rich.bold("Lobby ID "), rich.code(str(room))])]
     rows = []
     if lobby["status"] == "lobby":
         left = max(0, int((utc_instant(lobby["join_until"], "UTC") - now).total_seconds()))
-        lines.append(f'Registration closes {_when(lobby["join_until"], lobby["timezone"])} · {left // 60}m {left % 60}s left')
-        lines.append(f'{lobby["ai_count"]} AI managers if started now')
-        for team in lobby["teams"]:
-            lines.append(f'{escape(team["name"])} · {escape(team["owner"] or "Open")}')
+        blocks.append(ER.label("Registration deadline", f'{ER.date(lobby["join_until"], lobby["timezone"])} · {left // 60}m {left % 60}s left'))
+        filled = sum(bool(t["owner"]) for t in lobby["teams"])
+        blocks.append(ER.label("Seats", f'{filled}/{lobby["maximum"]} human managers · {len(lobby["teams"]) - filled} unclaimed'))
+        blocks.append(ER.label("AI slots", lobby["ai_count"] if lobby["ai_fill"] else "Disabled"))
+        if lobby.get("entry_requirement"):
+            blocks.append(ER.label("Entry", lobby["entry_requirement"]))
+        blocks.append(ER.grid(["Franchise", "Manager", "Status"], [
+            [ER.name(team["name"], 35), ER.name(team["owner"], 25) if team["owner"] else "—",
+             "Ready" if team["ready"] else "Occupied" if team["owner"] else "Available"]
+            for team in lobby["teams"]]))
         access = invite or "-"
         features = lobby.get("features", {})
+        if features.get("host"):
+            blocks.insert(3, ER.label("Host", features["host"]))
         if features.get("ready"):
-            lines.append(f'{features["visibility"].title()} · {features["ready_count"]} ready')
-            if features["host"]:
-                lines.append(f'Host · {escape(features["host"])}')
+            blocks.append(ER.label("Ready", f'{features["ready_count"]} · {features["visibility"].title()}'))
         if lobby["can_join"]:
             if features.get("mystery"):
-                if not lobby["my_team"]:
+                if (shared or not lobby["my_team"]) and filled < lobby["maximum"]:
                     rows.append([_button("Join with random franchise", "mseat", room, access)])
             else:
-                rows.extend([_button(team["name"], "seat", room, idx, access)]
-                            for idx, team in enumerate(lobby["teams"]) if team["owner"] is None)
+                if filled < lobby["maximum"] or not shared and lobby["my_team"]:
+                    rows.extend([_button(ER.name(team["name"], 34), "seat", room, idx, access)]
+                                for idx, team in enumerate(lobby["teams"]) if team["owner"] is None)
             # Group cards are shared. Authorization for host-only actions is server-side.
-            if lobby["my_team"] and features.get("ready"):
+            if shared and features.get("ready"):
+                rows.append([_button("Mark ready", "ready", room, lobby["version"])])
+            if not shared and lobby["my_team"] and features.get("ready"):
                 mine = next(t for t in lobby["teams"] if t["key"] == lobby["my_team"])
                 rows.append([_button("Cancel ready" if mine["ready"] else "Mark ready",
                                      "unready" if mine["ready"] else "ready", room, lobby["version"])])
@@ -366,28 +201,34 @@ def _lobby_panel(lobby, now, private, invite=None):
             if not features.get("mystery") and ((lobby["my_team"] and not lobby["is_host"]) or not private):
                 rows.append([_button("Release my team", "release", room, access)])
         if lobby["is_host"] or not private:
-            if lobby["can_join"] and lobby["early_start"] and sum(bool(t["owner"]) for t in lobby["teams"]) >= lobby["minimum"]:
-                rows.append([_button("Start Now", "ask_start", room, lobby["version"])])
+            if (lobby["can_join"] and lobby["early_start"] and filled >= lobby["minimum"]
+                    and (lobby["ai_fill"] or lobby["ai_count"] == 0)):
+                rows.append([_button("Start Tournament", "ask_start", room, lobby["version"])])
             rows.append([_button("Close lobby", "ask_cancel", room, lobby["version"])])
-        if lobby["is_host"] and private and lobby["invite"]:
-            code = lobby["invite"]
-            lines.append(f'Lobby code <code>{code}</code>')
+        if lobby["invite"] and (private and lobby["is_host"] or shared and features.get("visibility") != "private"):
+            if private:
+                blocks.append(rich.paragraph([rich.bold("Lobby code "), rich.code(lobby["invite"])]))
             if lobby["invite_url"]:
                 from urllib.parse import urlencode
                 share = urlencode({"url": lobby["invite_url"], "text": "Join my CCM26 Live Event"})
-                rows.append([InlineKeyboardButton("Invite friends", url=f"https://t.me/share/url?{share}")])
+                rows.append([InlineKeyboardButton("Invite Players", url=f"https://t.me/share/url?{share}")])
+            else:
+                rows.append([_button("Invite Players", "invite_code", room, access)])
         rows.append([_button("Refresh lobby", "room", room, access)])
     else:
-        lines.append("Tournament started" if lobby["status"] in ("running", "completed") else "Lobby closed")
+        blocks.append(rich.paragraph("Tournament started" if lobby["status"] in ("running", "completed") else "Lobby closed"))
         if lobby["status"] in ("running", "completed"):
             rows.append([_button("Open tournament", "dash", lobby["event_id"])])
-    return "\n".join(lines), rows, None
+    return ER.panel(blocks, rows)
 
 
 def _setup_panel(panel, selected=()):
+    from handlers.challenge import start_match_buttons, toss_call_buttons, toss_decision_buttons
+
     row, version = panel["id"], panel["version"]
     team = panel["team"]
     lines = [f'<b>{escape(team["name"])} v {escape(panel["opponent"])}</b>']
+    lines.append(escape(" · ".join(filter(None, (panel["format"], panel["pitch"], panel["venue"])))))
     if panel.get("ai_manager"):
         profile = panel["ai_manager"]
         lines.append(escape(f'{profile["name"]} · {profile["summary"]}'))
@@ -400,16 +241,16 @@ def _setup_panel(panel, selected=()):
     elif not panel["all_ready"]:
         lines.append("Waiting for the other captain.")
     elif not toss and panel["can_call"]:
-        controls.append([control("Heads", "coin", "heads"), control("Tails", "coin", "tails")])
+        controls.extend(toss_call_buttons(lambda label, call: control(label, "coin", call)))
     elif not toss:
         lines.append("Waiting for the coin call.")
     elif not toss["decision"] and panel["won_toss"]:
         lines.append(f'🪙 {toss["coin"].title()} · You won the toss.')
-        controls.append([control("🏏 Bat First", "elect", "bat"), control("🎳 Bowl First", "elect", "bowl")])
+        controls.extend(toss_decision_buttons(lambda label, decision: control(label, "elect", decision)))
     elif not toss["decision"]:
         lines.append("Waiting for the toss winner.")
     elif not panel["confirmed_xi"]:
-        lines.append(f'Toss winner chose to {toss["decision"]}. Select your Playing XI in batting order.')
+        lines.append(f'{escape(panel["toss_winner_name"])} chose to {toss["decision"]}. Select your Playing XI in batting order.')
         controls.append([control("Confirm XI" if panel["fixed_xi"] else "Use suggested XI", "default")])
         if not panel["fixed_xi"]:
             players = team["squad"]
@@ -420,7 +261,7 @@ def _setup_panel(panel, selected=()):
             if len(selected) == 11:
                 controls.append([control("✅ Confirm XI", "xi")])
     elif panel["all_confirmed"]:
-        controls.append([control("Start Match", "start")])
+        controls.extend(start_match_buttons(lambda label: control(label, "start")))
     else:
         lines.append("Waiting for the other Playing XI.")
     if panel["confirmed_xi"] and not panel["fixed_xi"]:
@@ -467,6 +308,19 @@ def _match(db, user, fixture_id, now, *, private, manage=False):
     return text, controls, blocks
 
 
+def _legacy_joined(db, user, event_id, now, section):
+    from handlers.event_studio import _event_panel, _progress_panel
+
+    data = legacy.detail(db, user, event_id, now)
+    if data["joined"] and section in ("objectives", "table", "stats", "rewards"):
+        return _progress_panel(db, user, data, section)
+    text, buttons = _event_panel(data)
+    blocks = ER.from_html(escape(text))
+    if data.get("banner_url"):
+        blocks.insert(0, ER.photo(data["banner_url"]))
+    return ER.panel(blocks, buttons)
+
+
 def _dispatch(telegram_id, chat_id, private, parts, drafts):
     from handlers.event_studio import _user
 
@@ -477,7 +331,7 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
         if action in OWNER_ACTIONS and not _is_owner(parts[1], telegram_id):
             raise ValueError("Open your own /event menu.")
         if action in ("create", "seat", "mseat", "release", "start", "cancel", "ready", "unready", "offer_host",
-                      "accept_host", "stars", "star", "wallet"):
+                      "accept_host", "stars", "star", "wallet", "sb"):
             delay = reserve_miniapp_action(db, user)
             db.commit()
             if delay:
@@ -486,6 +340,20 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
             return _browser(db, user, telegram_id, int(parts[2]), now, private)
         if action == "close":
             return "Live Events browser closed.", [], None
+        if action == "career":
+            from handlers.event_competition_cards import career
+            if not private:
+                raise ValueError("Open your Manager Career in a private chat.")
+            blocks = career(play.manager.profile(db, user))
+            return ER.panel(blocks, [[_button("My event", "joined", telegram_id, "home"),
+                                      _button("Refresh", "career", telegram_id)]])
+        if action == "catalog":
+            from handlers.event_studio import _list
+            if private:
+                text, buttons = _list(legacy.list_events(db, user, now))
+                return escape(text), buttons, None
+            link = miniapp_button("Open Events Hub", "events", is_private=False)
+            return "Open /myevents in private chat for joined campaigns, Cricket Moments and Boss Battles.", [[link]] if link else [], None
         if action == "invite_help":
             rooms = play.public_lobbies(db, user, now)
             if rooms:
@@ -496,10 +364,8 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
             event_id = int(parts[2] if action != "dash" else parts[1])
             event, config = legacy._published(db, event_id)
             if not goals.tournament(config):
-                from handlers.event_studio import _event_panel
                 if private:
-                    text, buttons = _event_panel(legacy.detail(db, user, event_id, now))
-                    return escape(text), buttons, None
+                    return _legacy_joined(db, user, event_id, now, parts[3] if action == "panel" else "home")
                 link = miniapp_button("Open in Mini App", f"events_{event_id}", is_private=False)
                 return "Open this Live Event in the Mini App or in a private chat.", [[link]] if link else [], None
             return event_panel(db, user, event_id, now, private=private,
@@ -508,11 +374,17 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
         if action in ("teams", "confirm_team", "create"):
             event_id, mode = int(parts[2]), parts[3]
             view = play.dashboard(db, user, event_id, now)
+            reason = view["mode_reasons"].get(mode)
+            if mode not in ("solo", "multi") or reason or not view["registration_open"]:
+                raise ValueError(reason or "Enrollment is closed.")
             if view.get("template") == "mystery":
                 if action == "teams":
-                    return "Your franchise is assigned when you join and stays fixed.", [
+                    blocks = [rich.paragraph("Your franchise is assigned when you join and stays fixed.")]
+                    if view.get("entry_requirement"):
+                        blocks.append(ER.label("Entry", view["entry_requirement"]))
+                    return ER.panel(blocks, [
                         [_button("Join with random franchise", "create", telegram_id, event_id, mode, "random")],
-                        [_button("Back", "open", telegram_id, event_id, 0)]], None
+                        [_button("Back", "open", telegram_id, event_id, 0)]])
                 if action != "create" or parts[4] != "random":
                     raise ValueError("Confirm the Mystery Tournament assignment.")
                 play.create(db, user, event_id, mode, None, now, consent=True,
@@ -520,24 +392,32 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                 db.commit()
                 return event_panel(db, user, event_id, now, private=private)
             if action == "teams":
-                rows = [[_button(team["name"], "confirm_team", telegram_id, event_id, mode, idx)]
-                        for idx, team in enumerate(view["teams"]) if team["eligible"]]
+                teams = [(idx, team) for idx, team in enumerate(view["teams"]) if team["eligible"]]
+                rows = [[_button(ER.name(team["name"], 32), "confirm_team", telegram_id, event_id, mode, idx)]
+                        for idx, team in teams]
                 rows.append([_button("Back", "open", telegram_id, event_id, 0)])
-                return "Choose your franchise.", rows, None
+                return ER.panel([ER.title(view["name"]), rich.heading("Choose your franchise"),
+                    ER.grid(["Franchise", "Squad", "OVR"], [[ER.name(team["name"], 34), len(team["squad"]), team["ovr"]]
+                                                          for _, team in teams])], rows)
             index = int(parts[4])
+            if not 0 <= index < len(view["teams"]):
+                raise ValueError("Choose a franchise from the current list.")
             team = view["teams"][index]
             if action == "confirm_team":
-                lines = [f'<b>{escape(team["name"])}</b> · {team["ovr"]} OVR']
+                blocks = [ER.title(team["name"]), ER.label("Squad rating", f'{team["ovr"]} OVR')]
+                if view.get("entry_requirement"):
+                    blocks.append(ER.label("Entry", view["entry_requirement"]))
                 if team["venue"]:
-                    lines.append(escape(team["venue"]))
-                lines.extend(f'{escape(p["name"])} · {escape(p["category"])} · {p["rating"]}' for p in team["squad"])
+                    blocks.append(ER.label("Venue", team["venue"]))
+                squad = [[ER.name(row["name"], 34), row["category"], row["rating"]] for row in team["squad"]]
+                blocks.append(ER.grid(["Player", "Role", "OVR"], squad[:11]))
+                if len(squad) > 11:
+                    blocks.append(rich.details("More squad members", [ER.grid(["Player", "Role", "OVR"], squad[11:])]))
                 rows = [[_button("Confirm franchise", "create", telegram_id, event_id, mode, index)],
                         [_button("Back", "teams", telegram_id, event_id, mode)]]
-                blocks = None
                 if team["crest"]:
-                    from services.rich_layout import lines_from_html
-                    blocks = [{"type": "photo", "photo": {"type": "photo", "media": team["crest"]}}, *(rich.paragraph(line) for line in lines_from_html("\n".join(lines)))]
-                return "\n".join(lines), rows, blocks or None
+                    blocks.insert(0, ER.photo(team["crest"]))
+                return ER.panel(blocks, rows)
             play.create(db, user, event_id, mode, team["key"], now, chat_id=None if private else chat_id, clock=datetime.utcnow)
             db.commit()
             return event_panel(db, user, event_id, now, private=private)
@@ -552,11 +432,13 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
             return event_panel(db, user, event_id, now)
         if action == "joined":
             entries = [event for event in legacy.list_events(db, user, now)
-                       if event["competition"] and event["joined"]]
+                       if event["joined"] and (event["competition"] or private and event["kind"] == "live" and parts[2] != "play")]
             if not entries:
                 return _browser(db, user, telegram_id, 0, now, private)
             section = parts[2]
             if len(entries) == 1:
+                if not entries[0]["competition"]:
+                    return _legacy_joined(db, user, entries[0]["id"], now, section)
                 if section == "play":
                     view = play.dashboard(db, user, entries[0]["id"], now)
                     fixture = next((f for f in view.get("fixtures", []) if f["personal"] and not f["result"]), None)
@@ -568,13 +450,16 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                 [_button(entry["name"], "next_fixture", telegram_id, entry["id"]) if section == "play"
                  else _button(entry["name"], "panel", telegram_id, entry["id"], section, 0)]
                 for entry in entries[:20]], None
-        if action in ("room", "seat", "mseat", "release", "invite", "start", "cancel", "ask_start", "ask_cancel",
+        if action in ("room", "seat", "mseat", "release", "invite", "invite_code", "start", "cancel", "ask_start", "ask_cancel",
                       "ready", "unready", "accept_host", "offer_host"):
             invite = parts[1] if action == "invite" else parts[-1] if action in ("room", "seat", "mseat", "release") and parts[-1] != "-" else None
             room = play._by_invite(db, invite) if action == "invite" else int(parts[1])
             view = play.lobby(db, user, room, invite=invite, chat_id=chat_id if not private else None, now=now)
             if not private and view.get("features", {}).get("visibility") == "private":
                 return "Open that invitation in a private chat or the Mini App.", [], None
+            if action == "invite_code":
+                return (f'Invite players with /eventjoin <code>{view["invite"]}</code>.' if view["invite"]
+                        else "Only the host can share this invitation."), [], None
             if action.startswith("ask_"):
                 if not view["is_host"]:
                     raise ValueError("Only the lobby host can do that.")
@@ -591,15 +476,34 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                                          consent=action == "mseat", clock=datetime.utcnow)
                 db.commit()
             return _lobby_panel(view, now, private, invite=invite)
-        if action == "shopbuy":
+        if action in ("shopbuy", "sp", "sb"):
             if not private:
                 raise ValueError("Open your private chat or the Mini App to spend stars.")
             event_id = int(parts[1])
-            receipt = play.buy_star_reward(db, user, event_id, parts[2], now, clock=datetime.utcnow)
+            shop = play.dashboard(db, user, event_id, now).get("star_shop")
+            if not shop:
+                raise ValueError("The Star Shop is unavailable for this event.")
+            entries = shop["entries"]
+            index = (next((idx for idx, entry in enumerate(entries) if entry["id"] == ":".join(parts[2:])), -1)
+                     if action == "shopbuy" else int(parts[2]))
+            if action != "sb":
+                if not 0 <= index < len(entries) or not entries[index]["available"]:
+                    raise ValueError("Open the Star Shop to see which rewards are available.")
+                entry = entries[index]
+                return ER.panel([ER.title(entry["name"]), ER.label("Price", f'{entry["cost"]} ★'),
+                                 ER.label("Available balance", f'{shop["available"]} ★')], [
+                    [_button(f'Confirm · {entry["cost"]} ★', "sb", event_id, index,
+                             entry["purchased"], _owner_token(telegram_id))],
+                    [_button("Back", "panel", telegram_id, event_id, "shop", 0)]])
+            if (not 0 <= index < len(entries) or not parts[4].isascii()
+                    or not compare_digest(parts[4], _owner_token(telegram_id))):
+                raise ValueError("Open your own Star Shop to confirm a reward.")
+            receipt = play.buy_star_reward(db, user, event_id, entries[index]["id"], now,
+                                           clock=datetime.utcnow, expected_purchases=int(parts[3]))
             db.commit()
             panel = event_panel(db, user, event_id, now, private=private, section="shop")
-            spent = f'Spent {receipt["stars"]} ★ · {receipt["available"]} left to spend'
-            return f"{panel[0]}\n{spent}\nClaim it under Rewards.", panel[1], panel[2]
+            return ER.panel([ER.label("Stars spent", f'{receipt["stars"]} ★'),
+                             rich.paragraph("Claim your purchase under Rewards."), rich.divider(), *panel[2]], panel[1])
         if action in ("stars", "star", "wallet"):
             if not private:
                 raise ValueError("Open your private chat or the Mini App to claim stars and rewards.")
@@ -613,10 +517,12 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                 numbers = ", ".join(str(number) for number in receipt["wallet_receipts"][-12:])
                 balances = " · ".join(f"{amount:,} {key.replace('_', ' ')}" for key, amount in receipt["balances"].items())
                 items = receipt.get("items", [])
-                awarded = "\n" + escape(", ".join(item["name"] for item in items[-8:])) if items else ""
+                confirmation = [rich.heading("Rewards claimed"), ER.label("Receipts", numbers), ER.label("Wallet", balances)]
+                if items:
+                    confirmation.append(ER.label("Items", ", ".join(item["name"] for item in items[-8:])))
                 if any(item["kind"] == "pack" for item in items):
-                    awarded += "\nOpen earned packs with /openpack."
-                return f"{panel[0]}\nReceipts {numbers}\nWallet {balances}{awarded}", panel[1], panel[2]
+                    confirmation.append(rich.paragraph(["Open earned packs with ", rich.code("/openpack"), "."]))
+                return ER.panel(confirmation + [rich.divider()] + panel[2], panel[1])
             return panel
         fixture = int(parts[1])
         if action in ("fixture", "setup"):
@@ -749,21 +655,23 @@ def _batting(db, user, fixture, version, values, now, private):
     return text, [list(line) for line in keyboard.inline_keyboard], None
 
 
-async def send_timeout_prompt(bot, fixture):
+async def send_timeout_prompt(bot, fixture, *, previous_captain=None):
     from models import User
     from models_events import StudioParticipant
 
     def load():
         with get_session() as db:
             row, room, event, _ = play._fixture(db, fixture)
-            if row.state["play_mode"] != "chat" or row.state.get("event_paused") or event.status == "paused":
+            if (row.status != "in_progress" or row.state["play_mode"] != "chat"
+                    or row.state.get("event_paused") or event.status == "paused"):
                 return None
             team = play._actor(row.state)
             entrant = db.scalar(select(StudioParticipant).filter_by(competition_id=room.id, team_key=team))
             if not entrant or not entrant.user_id:
                 return None
             captain = db.get(User, entrant.user_id)
-            if captain.is_banned or captain.dm_blocked and room.chat_id is None:
+            if (captain.telegram_id == previous_captain or captain.is_banned
+                    or captain.dm_blocked and room.chat_id is None):
                 return None
             destination = room.chat_id or captain.telegram_id
             return destination, _match(db, captain, fixture, datetime.utcnow(), private=room.chat_id is None)
@@ -784,38 +692,44 @@ async def _show(update, context, parts, *, edit=False):
         if parts[0] == "award_art":
             if chat.type != "private":
                 raise ValueError("Open the graphic in your private chat or Mini App.")
-            photo = await asyncio.to_thread(_champion_photo, user.id, int(parts[1]))
+            photo = await asyncio.to_thread(_award_photo, user.id, int(parts[1]), parts[2] if len(parts) > 2 else "champion")
             await update.effective_message.reply_photo(photo)
             return
         text, buttons, blocks = await asyncio.to_thread(
             _dispatch, user.id, chat.id, chat.type == "private", parts, context.user_data.setdefault("competition_xi", {}))
-        markup = InlineKeyboardMarkup(buttons)
+        blocks = blocks or ER.from_html(text)
+        markup = InlineKeyboardMarkup(buttons) if buttons else None
+        action = parts[0]
+        if action in ("fixture", "setup", "pick", "switch", "resume") and len(parts) > 1:
+            from services import event_studio_broadcast as broadcast
+            await broadcast.send_due(context.bot, "competition", int(parts[1]), cards_only=True)
+            if chat.type == "private" and (action == "pick" or action == "setup" and len(parts) > 3 and parts[3] == "start"):
+                await send_timeout_prompt(context.bot, int(parts[1]), previous_captain=user.id)
+        if not (chat.type == "private") and action in ("ask_start", "ask_cancel", "invite_code"):
+            await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
+            return
         room_button = next((b.callback_data for row in buttons for b in row
                             if (b.callback_data or "").startswith("ec:room:")), None)
-        if chat.type != "private" and room_button and parts[0] == "create":
-            sent = await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
-            if sent is not None:
-                await asyncio.to_thread(_save_message, int(room_button.split(":")[2]), chat.id, sent.message_id)
-            return
+        if chat.type != "private":
+            from services import event_studio_lobby_card as group_card
+            room_id = (int(room_button.split(":")[2]) if room_button and action == "create" else int(parts[1])
+                       if action in ("room", "seat", "mseat", "release", "start", "cancel", "ready", "unready",
+                                     "offer_host", "accept_host") else None)
+            if room_id and await asyncio.to_thread(group_card.is_hosting_card, room_id, chat.id):
+                updated = await group_card.send_due(context.bot, room_id, chat.id, refresh=action == "room")
+                if not updated and not edit and action == "room":
+                    await update.effective_message.reply_text("Use the registration card already posted in this group.")
+                return
         if edit:
-            message = update.callback_query.message
             if parts[0] == "setup" and parts[3] == "coin":
                 from services.match_broadcast import animate_coin_toss
                 await animate_coin_toss(lambda frame: update.callback_query.edit_message_text(frame, parse_mode="HTML"))
-            if blocks and await rich.edit_rich_message(context.bot, chat.id, message.message_id, blocks,
-                                                       fallback_text=text, reply_markup=markup):
+            if await rich.edit_rich(update.callback_query, blocks, text, reply_markup=markup):
                 return
-            try:
-                await update.callback_query.edit_message_text(text, parse_mode="HTML", reply_markup=markup)
-            except BadRequest as exc:
-                if "not modified" not in str(exc).lower():
-                    if "no text" not in str(exc).lower():
-                        raise
-                    await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
+            await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
         else:
-            sent = await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
-            if parts[0] == "room" and chat.type != "private" and sent is not None:
-                await asyncio.to_thread(_save_message, int(parts[1]), chat.id, sent.message_id)
+            await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup,
+                                         native_buttons=action in ("browser", "open", "panel", "teams"))
     except studio.Conflict as exc:
         await update.effective_message.reply_text(str(exc))
         if parts[0] in ("seat", "start", "cancel", "ready", "unready", "accept_host", "offer_host"):
@@ -830,7 +744,7 @@ async def _show(update, context, parts, *, edit=False):
         await update.effective_message.reply_text("The event screen could not load. Try /event again.")
 
 
-def _champion_photo(telegram_id, event_id):
+def _award_photo(telegram_id, event_id, key):
     from base64 import b64decode
     from handlers.event_studio import _user
     from models_events import StudioAwardMedia
@@ -840,15 +754,9 @@ def _champion_photo(telegram_id, event_id):
         event = play._event(db, event_id)
         member = play.membership(db, event, user.id)
         media = db.get(StudioAwardMedia, member.competition_id) if member else None
-        if not media or not media.images or "champion" not in media.images:
-            raise ValueError("This championship graphic is not available.")
-        return b64decode(media.images["champion"])
-
-
-def _save_message(room, chat_id, message_id):
-    with get_session() as db:
-        play.save_lobby_message(db, room, chat_id, message_id)
-        db.commit()
+        if not media or not media.images or key not in media.images:
+            raise ValueError("This award graphic is not available.")
+        return b64decode(media.images[key])
 
 
 async def command(update, context):
@@ -878,12 +786,16 @@ async def command(update, context):
             await _show(update, context, ["room", str(room), "-"] if room else
                         ["browser" if name == "eventjoin" else "invite_help", str(telegram_id), "0"])
     elif name == "eventhelp":
-        await update.effective_message.reply_text(
-            "/event — browse Live Events\n/myevent — open a joined event\n"
-            "/eventjoin [code] — join an event or use an invite\n/eventroom — view your lobby\n"
-            "/eventplay — open or resume a fixture\n"
-            "/eventobjectives — view and claim stars\n/eventclaim — open claims in private\n"
-            "Open your event dashboard to see which other sections are available.")
+        blocks = [ER.title("Live Events"), ER.grid(["Command", "Use"], [
+            [rich.code(command_name), description] for command_name, description in (
+                ("/event", "Browse current Live Events"), ("/myevent", "Open your tournament dashboard"),
+                ("/eventjoin", "Use an invite or find a lobby"), ("/eventroom", "Check your registration"),
+                ("/eventplay", "Play or resume a match"), ("/eventobjectives", "Track and claim stars"))])]
+        rows = [[_button("Browse events", "browser", telegram_id, 0), _button("My event", "joined", telegram_id, "home")]]
+        await rich.send_rich_message(context.bot, update.effective_chat.id, blocks, ER.compatibility_html(blocks),
+                                     reply_markup=InlineKeyboardMarkup(rows))
+    elif name == "manager" and not args:
+        await _show(update, context, ["career", str(telegram_id)])
     elif name in SECTIONS:
         if args and args[0].isdigit():
             await _show(update, context, ["panel", str(telegram_id), args[0], SECTIONS[name], "0"])

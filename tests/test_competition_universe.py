@@ -434,6 +434,6 @@ def _verify_signed_routes():
     rejected = client.post("/competitions/operations", data={"action": "dry_run"})
     assert rejected.status_code == 302 and rejected.location.endswith("/login")
     assert "Persistent Cup" in render(1000, "directory")[0]
-    assert "recorded fixtures" in render(1000, "live", instance=1)[0]
+    assert "recorded fixtures" in render(1000, "live", instance=1)[0].lower()
     with pytest.raises(ValueError, match="private"):
         render(1000, "collection", private=False)

@@ -93,7 +93,7 @@ def profile(db, user):
         totals["xp"] += entry.xp
         totals["completed_events"] += entry.source in ("completion", "title")
         totals["titles"] += entry.source == "title"
-    rank = max((level for level in LEVELS if level[0] <= xp))[1]
+    floor, rank = max(level for level in LEVELS if level[0] <= xp)
     after = next((level[0] for level in LEVELS if level[0] > xp), None)
     competitions = db.execute(select(StudioParticipant, StudioCompetition, StudioRevision.config)
                        .join(StudioCompetition, StudioCompetition.id == StudioParticipant.competition_id)
@@ -139,7 +139,7 @@ def profile(db, user):
         ratings.append({"format": fmt, "rating": value, "games": games, "provisional": games < 10,
                         "strength_band": f"{band}–{band + 9} OVR"})
 
-    return {"xp": xp, "rank": rank, "next_xp": after, "ratings": ratings,
+    return {"xp": xp, "rank": rank, "rank_xp": floor, "next_xp": after, "ratings": ratings,
             "modes": [{"mode": mode, "format": fmt, **counts} for (mode, fmt), counts in sorted(modes.items())]}
 
 

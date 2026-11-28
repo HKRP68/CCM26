@@ -51,6 +51,45 @@ def test_buying_spends_stars_without_reducing_the_claimed_total(sessions):
         assert reward.assets == {"coins": 1000} and reward.source == "shop:coins10:1"
 
 
+def test_telegram_shop_requires_confirmation_and_cannot_reuse_it(sessions, monkeypatch):
+    from datetime import datetime
+
+    from handlers import event_competitions as chat
+
+    class Clock(datetime):
+        @classmethod
+        def utcnow(cls):
+            return NOW
+
+    monkeypatch.setattr(chat, "get_session", sessions)
+    monkeypatch.setattr(chat, "datetime", Clock)
+    with sessions() as db:
+        event, user, _ = _enter(db, _config(db, {**COINS, "cost": 2, "id": "🏏:" * 12}))
+        event_id, owner = event.id, user.telegram_id
+        db.commit()
+
+    def dispatch(*args):
+        return chat._dispatch(owner, owner, True, args, {})
+
+    html, rows, _ = dispatch("panel", chat._owner_token(owner), str(event_id), "shop", "0")
+    assert "Star Shop" in html and "1000 Coins" in html
+    buy = next(key.callback_data for row in rows for key in row if key.callback_data.startswith("ec:sp:"))
+    assert len(buy.encode()) <= 64
+    _, rows, _ = dispatch(*buy.split(":")[1:])
+    assert rows[0][0].text.startswith("Confirm")
+    confirm = rows[0][0].callback_data
+    assert len(confirm.encode()) <= 64
+    with sessions() as db:
+        assert db.scalar(select(func.count(StudioStarPurchase.id))) == 0
+
+    html, _, _ = dispatch(*confirm.split(":")[1:])
+    assert "Stars spent" in html
+    with pytest.raises(ValueError, match="already been used"):
+        dispatch(*confirm.split(":")[1:])
+    with sessions() as db:
+        assert db.scalar(select(func.count(StudioStarPurchase.id))) == 1
+
+
 def test_the_purchase_pays_out_through_the_ordinary_claim_path(sessions):
     with sessions() as db:
         event, user, entrant = _enter(db, _config(db, COINS))
@@ -175,9 +214,11 @@ def test_the_telegram_panel_lists_the_shop_and_offers_a_buy_button(sessions):
     from handlers import event_competitions as handler
     with sessions() as db:
         event, user, entrant = _enter(db, _config(db, {**COINS, "cost": 1, "per_user": 2}))
-        text, rows, _ = handler.event_panel(db, user, event.id, NOW, section="shop")
-        assert "4 stars claimed" in text and "0 spent" in text
-        assert "4 to spend" in text
+        text, rows, blocks = handler.event_panel(db, user, event.id, NOW, section="shop")
+        balance = next(block["cells"] for block in blocks if block["type"] == "table")
+        assert [[cell["text"] for cell in row] for row in balance] == [
+            ["Available ★", "Claimed", "Spent"], ["4", "4", "0"]]
+        assert "4 · 4 · 0" in text
         assert "1000 Coins" in text
         buttons = [button for row in rows for button in row]
         assert any("Buy 1000 Coins" in button.text for button in buttons), [b.text for b in buttons]

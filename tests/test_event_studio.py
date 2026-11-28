@@ -1664,7 +1664,7 @@ def test_opening_a_joined_live_event_lists_future_fixtures_with_their_window(ses
         assert "Opens " in text and "Deadline " in text
         assert "Objectives" in text
         assert any(b.startswith("Set up round") for b in labels), labels
-        assert "Stats and leaderboard" in labels and "Rewards" in labels
+        assert "Stats" in labels and "Rewards" in labels
         assert "Personal standings" in labels
 
         # Every future fixture names its two sides and its window.

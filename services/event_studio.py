@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from engine import pitch_registry
 from models import ChallengeLeague, ChallengeTeam, Player
-from models_events import StudioEvent, StudioRevision
+from models_events import StudioAudit, StudioEvent, StudioRevision
 from services import event_studio_rules as rules, event_studio_schedule as schedule
 from services import event_studio_objectives as tournament_goals
 from services.challenge_team_io import team_values
@@ -56,6 +56,16 @@ def allowed(kind, key="T20"):
     return True
 
 
+def missing_rollout(kind, key):
+    names = ("PUBLISH", key, {"live": "LIVE", "moment": "MOMENTS", "boss": "BOSSES"}.get(kind))
+    missing = [f"EVENT_STUDIO_{name}" for name in names if name and not flag(name)]
+    if key == "ODI":
+        from engine.realism.odi import enabled
+        if not enabled():
+            missing.append("CMU_ODI_APPROACH_ENABLED")
+    return missing
+
+
 def flag(key):
     return os.getenv(f"EVENT_STUDIO_{key}", "").strip().lower() in ("1", "true", "yes")
 
@@ -92,6 +102,7 @@ def defaults():
         "objective_scope": "fixture", "objective_preset": "balanced", "tournament_objectives": [], "objective_ladders": None, "ladder_generator": {},
         "competition": {"modes": ["solo", "multi"], "registration_minutes": 60,
                         "early_start": True, "auto_start_full": True, "min_humans": 1, "match_rewards": True,
+                        "max_humans": 0, "ai_fill": True, "lobby_visibility": "context",
                         "double_no_show_points": 0, "event_pass": False,
                         "dressing_room": False, "management_cap": 0, "management_weights": {}, "news": False, "news_upset_gap": 5, "manager_profile": False,
                         "competitive_rating": False, "rating_k": 24, "manager_xp_cap": 500, "manager_xp_weights": {},
@@ -284,11 +295,18 @@ def normalize(raw):
             raise ValueError("Enable Solo, Multiplayer, or both.")
         rules.integer(settings["registration_minutes"], "Registration minutes", 60, 60)
         rules.integer(settings["min_humans"], "Minimum humans", 1, 16)
+        rules.integer(settings["max_humans"], "Maximum humans", 0, 16)
+        if settings["max_humans"] and settings["max_humans"] < settings["min_humans"]:
+            raise ValueError("Maximum human managers must cover the minimum.")
+        if settings["lobby_visibility"] not in ("context", "public", "private"):
+            raise ValueError("Choose a supported lobby visibility.")
+        if settings["lobby_visibility"] != "context" and not settings["lobby_v2"]:
+            raise ValueError("Enable public and private lobby controls before setting a visibility default.")
         rules.integer(settings["double_no_show_points"], "Double no-show points", 0, 20)
         toggles = ("early_start", "auto_start_full", "match_rewards", "event_pass", "dressing_room", "news",
                    "manager_profile", "competitive_rating", "qualification", "honour_board",
                    "lobby_v2", "group_engagement", "world_rankings", "analytics", "collection_book",
-                   "star_shop")
+                   "star_shop", "ai_fill")
         if any(type(settings[key]) is not bool for key in toggles):
             raise ValueError("Competition features must be enabled or disabled.")
         rules.integer(settings["management_cap"], "Dressing Room rating cap", 0, 1)
@@ -741,7 +759,11 @@ def create(db, name, slug, actor, initial=None):
     event = StudioEvent(name=name.strip(), slug=slug)
     db.add(event)
     db.flush()
-    _record(db, event, actor, "create", normalize(initial if initial is not None else {**defaults(), "objective_scope": "tournament"}))
+    if initial is None:
+        initial = defaults()
+        initial["objective_scope"] = "tournament"
+        initial["competition"]["lobby_v2"] = True
+    _record(db, event, actor, "create", normalize(initial))
     return event
 
 
@@ -750,6 +772,22 @@ def save(db, event, expected, config, actor, action="save"):
         raise Conflict("The draft changed. Reload it before saving.")
     event.draft_number += 1
     return _record(db, event, actor, action, normalize(config))
+
+
+def upgraded_edition(db, source, name, slug, actor):
+    published = revision(db, source, published=True) if source.published_number else None
+    if not published or published.config["kind"] != "live" or tournament_goals.tournament(published.config):
+        raise ValueError("Choose a published legacy Live Event to create an upgraded edition.")
+    config = deepcopy({key: value for key, value in published.config.items() if key in defaults()})
+    config.update(objective_scope="tournament", opens_at="", closes_at="", mode=["tournament_team"],
+                  fixtures=[], fixture_overrides={}, generation={}, objectives=[], objectives_locked=False)
+    config["competition"] = defaults()["competition"]
+    config["competition"]["lobby_v2"] = True
+    config["rotation"] = defaults()["rotation"]
+    event = create(db, name, slug, actor, config)
+    db.add(StudioAudit(event_id=event.id, actor=actor, action="upgrade_edition",
+                       detail={"source": source.id, "revision": published.number}))
+    return event
 
 
 def validate_publish(db, config, now):
@@ -781,8 +819,12 @@ def validate_publish(db, config, now):
         if "multi" in modes:
             if config["schedule"]["preset"] == "survival":
                 raise ValueError("Multiplayer requires a shared schedule. Survival is Solo only.")
-            if config["competition"]["min_humans"] > min(config["max_users"], len(config["teams"])):
+            settings = config["competition"]
+            capacity = min(config["max_users"], len(config["teams"]), settings["max_humans"] or len(config["teams"]))
+            if settings["min_humans"] > capacity:
                 raise ValueError("The minimum human count exceeds the team or event capacity.")
+            if not settings["ai_fill"] and capacity < len(config["teams"]):
+                raise ValueError("Without AI filling, Multiplayer requires room for one human per franchise.")
             earliest = min(schedule.utc_instant(row["deadline"], config["timezone"]) for row in config["fixtures"])
             if earliest - max(opens, now) <= timedelta(minutes=90):
                 raise ValueError("Allow 60 minutes of registration and at least 30 minutes to play the first fixture.")
@@ -866,22 +908,27 @@ def validate_publish(db, config, now):
     return context, opens, closes, maximum
 
 
-def publish(db, event, expected, actor, now):
-    if event is None or event.status != "draft" or expected != event.draft_number:
-        raise Conflict("The draft changed. Reload it before publishing.")
-    config = revision(db, event).config
+def check_publication_rollout(config):
     if not allowed(config["kind"], config["format"]):
-        raise ValueError("Publishing is disabled for this mode or format.")
+        missing = missing_rollout(config["kind"], config["format"])
+        raise ValueError("Publishing is disabled until " + ", ".join(missing or ["a qualified format adapter"]) + " is enabled.")
     if tournament_goals.tournament(config):
-        from services.event_studio_competition import mode_enabled
+        from services.event_studio_competition import mode_enabled, mode_reason
         if not any(mode_enabled(config, mode) for mode in ("solo", "multi")):
-            raise ValueError("Enable Solo or qualify this format for Multiplayer before publishing.")
+            raise ValueError(mode_reason(config, "multi"))
     if (("own_roster" in config["mode"] and config.get("difficulty") is None)
             or config.get("difficulty") == "hard_plus"
             or any(row.get("difficulty") == "hard_plus" for row in config["fixture_overrides"].values())
             or ("own_roster" in config["mode"] and any("difficulty" in row and row["difficulty"] is None
                                                        for row in config["fixture_overrides"].values()))) and not flag("HARD_PLUS"):
         raise ValueError("Own Roster publication requires the Hard++ staging flag. Calibration has yet to establish a tactical win-rate improvement.")
+
+
+def publish(db, event, expected, actor, now):
+    if event is None or event.status != "draft" or expected != event.draft_number:
+        raise Conflict("The draft changed. Reload it before publishing.")
+    config = revision(db, event).config
+    check_publication_rollout(config)
     frozen, opens, closes, maximum = validate_publish(db, config, now)
     editions = rotation_editions(frozen, opens, closes, maximum)
     first = _publish_revision(db, event, *editions[0], actor, now)

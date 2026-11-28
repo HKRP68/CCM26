@@ -343,7 +343,7 @@ def test_telegram_browser_is_owned_and_group_lobby_is_shared(sessions, monkeypat
     with pytest.raises(ValueError, match="your own"):
         screen(guest_id, "browser", host_id, 1)
     text, rows, _ = screen(host_id, "open", host_id, event_id)
-    assert [row[0].text for row in rows[:3]] == ["Join Solo", "Join Multi", "Join Existing Lobby"]
+    assert [row[0].text for row in rows[:3]] == ["Join Solo", "Join Team", "Join Existing Lobby"]
     text, rows, _ = screen(host_id, "create", host_id, event_id, "multi", 0)
     assert "Multiplayer lobby" in text
     data = next(b.callback_data for row in rows for b in row if b.callback_data.startswith("ec:seat:"))

@@ -108,6 +108,7 @@
         <label>Duplicate an event <select name="copy_event"><option value="">Choose an event</option>
           {% for item in events %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
         </select></label>
+        <label class="inline"><input type="checkbox" name="upgrade_edition" value="1"> Make a new tournament edition from a published legacy event</label>
         <label>Or paste a versioned JSON export <textarea name="import_config" spellcheck="false"></textarea></label>
         {{ json_example('{\n  "schema_version": 1,\n  "kind": "live",\n  "format": "T20",\n  "timezone": "Asia/Kolkata",\n  "opens_at": "2026-12-01T09:00",\n  "closes_at": "2026-12-25T23:00",\n  "teams": [],\n  "schedule": {"preset": "round_robin", "legs": 2}\n}',
            'Use Export configuration on an existing event to get a complete, valid export.') }}
@@ -435,12 +436,20 @@
             <label>Maximum participants <input type="number" min="1" max="5000" data-config-path="max_users"></label>
             <label>Multiplayer registration minutes <input type="number" min="60" max="60" data-config-path="competition.registration_minutes"></label>
             <label>Minimum human managers <input type="number" min="1" max="16" data-config-path="competition.min_humans"></label>
+            <label>Maximum human managers (0 = all franchises) <input type="number" min="0" max="16" data-config-path="competition.max_humans"></label>
+            <label class="inline"><input type="checkbox" data-config-path="competition.ai_fill"> Fill unclaimed franchises with AI</label>
             <label class="inline"><input type="checkbox" data-config-path="competition.early_start"> Let hosts start early</label>
             <label class="inline"><input type="checkbox" data-config-path="competition.auto_start_full"> Start when all franchises are claimed</label>
             <label class="inline"><input type="checkbox" data-config-path="competition.lobby_v2"> Offer public and private lobbies</label>
+            <label>Default lobby visibility<select data-config-path="competition.lobby_visibility">
+              <option value="context">Based on chat or host choice</option>
+              <option value="public">Public</option>
+              <option value="private">Private</option>
+            </select></label>
           </div>
-          <p class="studio-hint">Entry is free and one entry per user per event. Lobby capacity
-            equals the number of published teams, and squad size and the overseas limit come from
+          {% if multi_reason %}<p class="studio-hint" role="status">Multiplayer · {{ multi_reason }}</p>{% endif %}
+          <p class="studio-hint">Lobby capacity also depends on the published teams and event limit.
+            Squad size and the overseas limit come from
             the squad eligibility rules on the Event step.</p>
           <details><summary>Participation track keys</summary>
             <label>Tracks<textarea data-config-path="mode" data-value-type="json" class="short" spellcheck="false"></textarea></label>
@@ -718,6 +727,9 @@
         </section>
         <section class="studio-panel" data-step="publish" hidden>
           <h3>Review and publish</h3>
+          {% if rollout_missing %}
+          <p role="status">Enable the following deployment settings to publish this event · {{ rollout_missing | join(', ') }}</p>
+          {% endif %}
           <div class="studio-scroll" role="region" aria-label="Event summary" tabindex="0">
             <table><tbody data-studio-summary></tbody></table>
           </div>
@@ -748,6 +760,26 @@
     </form>
     {% else %}
     <section class="studio-panel"><h3>Operations</h3>
+      {% if activity and (activity.card_failures or activity.lobby_card_failures) %}
+      <details><summary>Telegram card delivery incidents</summary>
+        <ul>
+          {% for scope, id, source, failure in activity.card_failures %}
+          <li>{{ scope|title }} match {{ id }} · {{ source }} · {{ failure|replace('_', ' ') }}</li>
+          {% endfor %}
+          {% for id, failure in activity.lobby_card_failures %}
+          <li>Registration lobby {{ id }} · {{ failure|replace('_', ' ') }}</li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endif %}
+      {% if config.kind == 'live' and config.objective_scope != 'tournament' %}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>New edition name <input name="edition_name" maxlength="120" required></label>
+        <label>New edition slug <input name="edition_slug" maxlength="40" pattern="[a-z0-9][a-z0-9_-]*" required></label>
+        <button class="btn btn-ghost" name="action" value="upgrade_edition">Create upgraded tournament draft</button>
+      </form>
+      {% endif %}
       {% if event.status in ('scheduled', 'live', 'paused', 'closing', 'completed') %}
       <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -170,6 +170,11 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
     pause = human is not None and state["bat_team_id"] == human
     if state.get("event_pvp"):
         pause = False  # Standard CIPL PvP brings in the next batter in XI order.
+    presentation = state.get("event_broadcast") and not moment
+    if presentation:
+        from handlers import cipl_play as cipl
+        from services import event_studio_broadcast as broadcast, milestones
+        before = state.pop("event_over_milestones", None) or milestones.snapshot(state)
     with match_random.use(rng_for(seed, f"delivery:{step}:{state.get('_rng_tick', 0)}")):
         while True:
             summary = match.simulate_over(state, pause_on_wicket=pause,
@@ -179,10 +184,14 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
             if not summary.get("delivery_paused"):
                 break
         if summary.get("paused"):
+            if presentation:
+                state["event_over_milestones"] = before
             state["event_next_action"] = picks.PICK_ACTION[picks.PICK_NEW_BATSMAN]
             return None
         if human is not None and not state.get("event_pvp"):
             captain.observe_over(state, summary)
+        if presentation and summary.get("over_timeline"):
+            broadcast.over(state, summary, before)
         if moment:
             if match.is_innings_over(state):
                 if moment["goal_type"] == "chase":
@@ -193,8 +202,13 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
                 return "failed"
         elif match.is_innings_over(state):
             if state["innings"] == 2:
+                if presentation:
+                    broadcast.result(state)
                 return "completed"
+            scorecard = cipl._innings_scorecard(state, innings_label="1st Innings") if presentation else None
             match.end_first_innings(state)
+            if presentation:
+                broadcast.innings_break(state, scorecard)
             if human is not None:
                 state["event_next_action"] = A_INNINGS_BREAK
                 return None

@@ -4,14 +4,14 @@ from datetime import datetime
 import json
 
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from database import get_session
 from models import ChallengeLeague, Player, User
 from models_events import (
     StudioAudit, StudioAwardMedia, StudioCompetition, StudioEnrollment, StudioEntitlement, StudioEvent, StudioFixture,
-    StudioGame, StudioGroupNotice, StudioParticipant, StudioRevision, StudioStarClaim,
+    StudioGame, StudioGroupNotice, StudioLobbyCard, StudioMatchBroadcast, StudioParticipant, StudioRevision, StudioStarClaim,
 )
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
@@ -66,6 +66,23 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                     StudioEntitlement.enrollment_id.in_(entries)).group_by(
                         StudioEntitlement.claimed_at.is_not(None))).all(),
             }
+            if current["kind"] == "live":
+                personal = select(StudioGame.id).where(StudioGame.enrollment_id.in_(entries))
+                shared = (select(StudioFixture.id).join(StudioCompetition)
+                          .where(StudioCompetition.event_id == event.id))
+                events_activity["card_failures"] = db.execute(
+                    select(StudioMatchBroadcast.match_kind, StudioMatchBroadcast.match_id,
+                           StudioMatchBroadcast.source, StudioMatchBroadcast.failure)
+                    .where(StudioMatchBroadcast.failure.is_not(None),
+                           or_(and_(StudioMatchBroadcast.match_kind == "campaign",
+                                    StudioMatchBroadcast.match_id.in_(personal)),
+                               and_(StudioMatchBroadcast.match_kind == "competition",
+                                    StudioMatchBroadcast.match_id.in_(shared))))
+                    .order_by(StudioMatchBroadcast.id.desc()).limit(20)).all()
+                events_activity["lobby_card_failures"] = db.execute(
+                    select(StudioLobbyCard.competition_id, StudioLobbyCard.failure).join(StudioCompetition)
+                    .where(StudioCompetition.event_id == event.id, StudioLobbyCard.failure.is_not(None))
+                    .order_by(StudioLobbyCard.competition_id.desc()).limit(20)).all()
             if goals.tournament(current):
                 events_activity["competitions"] = db.execute(
                     select(StudioCompetition, func.count(StudioParticipant.id),
@@ -114,6 +131,8 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                            news_preview=_news_preview(db, event, current),
                            objective_metrics=goals.METRICS, objective_max=goals.max_stars(current),
                            objective_warnings=goals.warnings(current),
+                           rollout_missing=studio.missing_rollout(current["kind"], current["format"]),
+                           multi_reason=competitions.mode_reason(current, "multi"),
                            multi_enabled=competitions.mode_enabled(current, "multi"))
 
 
@@ -198,6 +217,7 @@ def _change(db, event, expected, action):
         return regenerated, {"key": action, "old_fixtures": len(config["fixtures"]),
                              "old_max": liability(config)}
     elif action == "validate":
+        studio.check_publication_rollout(config)
         frozen, opens, closes, maximum = studio.validate_publish(db, config, datetime.utcnow())
         editions = studio.rotation_editions(frozen, opens, closes, maximum)
         return config, {"key": "validate", "maximum": maximum,
@@ -226,6 +246,12 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     source = db.get(StudioEvent, int(copy))
                     if source is None:
                         raise ValueError("Source event was not found.")
+                    if request.form.get("upgrade_edition"):
+                        event = studio.upgraded_edition(db, source, request.form.get("name"),
+                                                        request.form.get("slug", ""), _actor())
+                        db.commit()
+                        flash("Upgraded draft created. Set new dates, generate fixtures and objectives, then validate.", "info")
+                        return redirect(url_for("admin_event_studio_detail", event_id=event.id))
                     raw = studio.revision(db, source).config
                     initial = {key: value for key, value in raw.items() if key in studio.defaults()}
                 elif imported:
@@ -271,6 +297,12 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             try:
                 event = studio.lock(db, StudioEvent, event_id)
                 action = request.form.get("action")
+                if action == "upgrade_edition":
+                    edition = studio.upgraded_edition(db, event, request.form.get("edition_name"),
+                                                      request.form.get("edition_slug", ""), _actor())
+                    db.commit()
+                    flash("Upgraded draft created. Set new dates, generate fixtures and objectives, then validate.", "info")
+                    return redirect(url_for("admin_event_studio_detail", event_id=edition.id))
                 if action in ("close_lobby", "retry_fixture", "void_fixture", "extend_fixture"):
                     competitions.administer(db, event_id, _actor(), "extend" if action == "extend_fixture" else action,
                                             int(request.form["target_id"]), request.form.get("reason", ""),

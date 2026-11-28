@@ -1085,6 +1085,15 @@ def _approach_last_over(state, my_role=None):
     plan, no "🔒 Hidden" placeholder, no match-up name or flavour line, for
     human-vs-human and bot matches alike.
     """
+    recap = state.get("event_last_over")
+    if recap:
+        same_innings = recap["innings"] == state.get("innings", 1)
+        bat_uid = state.get("bat_team_id") if same_innings else state.get("bowl_team_id")
+        side = {"batting": "bat", "bowling": "bowl"}.get(my_role)
+        if side and not same_innings:
+            side = "bowl" if side == "bat" else "bat"
+        return {**recap, "viewerSide": side,
+                "botBatted": state.get("bot_user_id") is not None and bat_uid == state["bot_user_id"]}
     log = state.get("approach_log") or state.get("inn1_approach_log") or []
     if not log:
         return None

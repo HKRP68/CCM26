@@ -436,3 +436,38 @@ class StudioStarPurchase(Base):
     # One row per purchase of an entry by a participant, so a retried request can
     # never buy the same thing twice.
     __table_args__ = (UniqueConstraint("participant_id", "entry_id", "sequence"),)
+
+
+class StudioMatchBroadcast(Base):
+    """A committed CIPL card or highlight, delivered independently of the picker."""
+    __tablename__ = "studio_match_broadcasts"
+
+    id = Column(Integer, primary_key=True)
+    match_kind = Column(String(12), nullable=False)
+    match_id = Column(Integer, nullable=False)
+    source = Column(String(48), nullable=False)
+    chat_id = Column(BigInteger, nullable=False)
+    payload = Column(JSON, nullable=False)
+    due_at = Column(DateTime, nullable=False)
+    leased_until = Column(DateTime)
+    delivered_at = Column(DateTime)
+    message_id = Column(BigInteger)
+    attempts = Column(Integer, nullable=False, default=0)
+    failure = Column(String(60))
+
+    __table_args__ = (
+        UniqueConstraint("match_kind", "match_id", "source", "chat_id"),
+        Index("ix_studio_match_broadcast_due", "delivered_at", "failure", "due_at"),
+    )
+
+
+class StudioLobbyCard(Base):
+    """A group message reflecting the last delivered version of a shared lobby."""
+    __tablename__ = "studio_lobby_cards"
+
+    competition_id = Column(Integer, ForeignKey("studio_competitions.id"), primary_key=True)
+    delivered_version = Column(Integer, nullable=False, default=0)
+    due_at = Column(DateTime, nullable=False, index=True)
+    leased_until = Column(DateTime)
+    attempts = Column(Integer, nullable=False, default=0)
+    failure = Column(String(60))

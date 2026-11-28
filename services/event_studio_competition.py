@@ -16,9 +16,10 @@ from models import User
 from models_events import (
     StudioAudit, StudioAwardMedia, StudioCompetition, StudioCompetitionNotice, StudioCompetitionReward, StudioCompetitionXP,
     StudioContribution, StudioEnrollment, StudioEvent, StudioFixture, StudioFixtureResult,
-    StudioHonourSnapshot, StudioLobbyPolicy, StudioParticipant, StudioRevision, StudioStarClaim, StudioTeamPerformance,
+    StudioHonourSnapshot, StudioLobbyCard, StudioLobbyPolicy, StudioParticipant, StudioRevision, StudioStarClaim, StudioTeamPerformance,
 )
 from services import competition_ai, event_studio_brackets as brackets
+from services import event_studio_broadcast as broadcast
 from services import cipl_picks as picks, event_studio as studio, event_studio_cricket as cricket
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
@@ -40,6 +41,24 @@ def mode_enabled(config, mode):
         return False
     return mode == "solo" or (studio.flag("MULTIPLAYER") and
                               (config["format"] != "ODI" or studio.flag("MULTIPLAYER_ODI")))
+
+
+def mode_reason(config, mode):
+    name = "Solo" if mode == "solo" else "Multiplayer"
+    if mode not in config["competition"]["modes"]:
+        return f"{name} is disabled in this event’s published settings."
+    missing = studio.missing_rollout("live", config["format"])
+    if mode == "multi":
+        missing.extend(f"EVENT_STUDIO_{key}" for key in
+                       (("MULTIPLAYER", "MULTIPLAYER_ODI") if config["format"] == "ODI" else ("MULTIPLAYER",))
+                       if not studio.flag(key))
+        if config["schedule"]["preset"] == "survival":
+            return "Survival League is available in Solo."
+    return f"{name} is unavailable until {', '.join(missing)} is enabled." if missing else None
+
+
+def _human_capacity(config):
+    return min(config["max_users"], len(config["snapshot"]), config["competition"].get("max_humans") or len(config["snapshot"]))
 
 
 def _audit(db, event_id, actor, action, now, **detail):
@@ -117,6 +136,8 @@ def _reserve(db, event, config, competition, user, team, now, *, consent=False):
     if prior:
         prior.team_key = team
         return prior
+    if competition.kind == "multi" and len(_entries(db, competition)) >= _human_capacity(config):
+        raise ValueError("This lobby has reached its human manager capacity.")
     cap = db.scalar(select(func.count(StudioParticipant.id)).where(
         StudioParticipant.event_id == event.id, StudioParticipant.revision == event.published_number,
         StudioParticipant.user_id.is_not(None)))
@@ -145,15 +166,20 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
         raise studio.Conflict("You already have an entry in this event.")
     if db.scalar(select(StudioEnrollment.id).filter_by(event_id=event.id, user_id=user.id)):
         raise studio.Conflict("You already have a legacy entry in this event.")
-    if not mode_enabled(config, mode) or not _registration_open(event, config, now):
-        raise ValueError("This competition mode is unavailable for registration.")
+    if mode not in ("solo", "multi") or not goals.tournament(config):
+        raise ValueError("Choose a participation mode for this Live Event.")
+    reason = mode_reason(config, mode)
+    if reason or not _registration_open(event, config, now):
+        raise ValueError(reason or "Enrollment is closed.")
     until = now + timedelta(minutes=config["competition"]["registration_minutes"]) if mode == "multi" else now
     if mode == "multi" and until + FIRST_FIXTURE_BUFFER > legacy._cutoff(event, config):
         raise ValueError("There is not enough time for the full registration hour and first fixture.")
     use_policy = mode == "multi" and config["competition"].get("lobby_v2")
     if visibility is not None and (not use_policy or visibility not in ("public", "private")):
         raise ValueError("Choose a supported lobby visibility.")
-    visibility = visibility or ("public" if chat_id is not None else "private")
+    default_visibility = config["competition"].get("lobby_visibility", "context")
+    visibility = visibility or (default_visibility if default_visibility != "context" else
+                                "public" if chat_id is not None and mode == "multi" else "private")
     if use_policy and visibility == "private":
         chat_id = None
     competition = StudioCompetition(event_id=event.id, revision=event.published_number,
@@ -166,6 +192,8 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
         policy = StudioLobbyPolicy(competition_id=competition.id, visibility=visibility, invite_nonce=token_hex(12))
         competition.invite = _invite_hash(_lobby_code(policy))
         db.add(policy)
+    if competition.chat_id is not None and mode == "multi":
+        db.add(StudioLobbyCard(competition_id=competition.id, due_at=now))
     entry = _reserve(db, event, config, competition, user, team, now, consent=consent)
     _audit(db, event.id, user.id, "competition_created", now, competition=competition.id, mode=mode, team=entry.team_key)
     if mode == "solo":
@@ -180,6 +208,8 @@ def _room(db, room_id, *, write=False):
     event = _event(db, row.event_id, lock=write)
     if write:
         row = studio.lock(db, StudioCompetition, row.id)
+        if row.kind == "multi" and row.chat_id and row.status == "lobby" and not db.get(StudioLobbyCard, row.id):
+            db.add(StudioLobbyCard(competition_id=row.id, due_at=row.created_at))
     return row, event, _config(db, row)
 
 
@@ -241,18 +271,22 @@ def _lobby_view(db, row, event, config, actor, user, now):
         .where(User.id.in_([p.user_id for p in entries.values() if p.user_id])))}
     policy = db.get(StudioLobbyPolicy, row.id)
     ready = set(policy.ready) if policy else set()
-    invite = (_lobby_code(policy) if policy else row.invite) if user.id == row.host_id and row.status == "lobby" else None
+    invite = (_lobby_code(policy) if policy else row.invite) if (
+        row.status == "lobby" and (user.id == row.host_id or policy and policy.visibility == "public")) else None
     username = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
     return {"id": row.id, "event_id": event.id, "name": event.name, "kind": row.kind, "status": row.status,
             "invite_url": f"https://t.me/{username}?start=eventlobby_{invite}" if invite and username else None,
-            "version": row.version, "invite": invite,
+            "version": row.version, "invite": invite, "maximum": _human_capacity(config),
+            "entry_fee": paid_entry.fee(config), "entry_requirement": paid_entry.describe(config),
+            "ai_fill": config["competition"].get("ai_fill", True),
             "features": {"ready": bool(policy), "visibility": policy.visibility if policy else None,
                          "ready_count": len(ready), "host": names.get(row.host_id),
                          "mystery": config["schedule"].get("template") == "mystery",
                          "transfer_pending": bool(policy and actor and policy.transfer_to == actor.team_key)},
             "join_until": schedule.utc_text(row.join_until), "timezone": config["timezone"],
             "is_host": row.host_id == user.id, "my_team": actor.team_key if actor else None,
-            "can_join": row.status == "lobby" and now < row.join_until and _registration_open(event, config, now),
+            "can_join": row.status == "lobby" and now < row.join_until and _registration_open(event, config, now)
+                        and mode_enabled(config, "multi"),
             "early_start": config["competition"]["early_start"], "minimum": config["competition"]["min_humans"],
             "ai_count": len(config["snapshot"]) - sum(bool(p.user_id) for p in entries.values()),
             "teams": [{"key": key, "name": team["name"], "owner": names.get(entries[key].user_id) if key in entries else None,
@@ -269,6 +303,8 @@ def change_lobby(db, user, room_id, action, now, *, team=None, invite=None, chat
         if action == "claim" and actor or action == "start" and row.host_id == user.id and row.started_at:
             return _lobby_view(db, row, event, config, actor, user, now)
         raise studio.Conflict("Registration has ended.")
+    if action == "claim" and not mode_enabled(config, "multi"):
+        raise ValueError(mode_reason(config, "multi"))
     if action != "cancel" and (now >= row.join_until or not _registration_open(event, config, now)):
         raise ValueError("Registration is no longer open.")
     if action not in ("claim", "release") and version != row.version:
@@ -351,6 +387,8 @@ def _start(db, row, event, config, now):
         raise ValueError(f"At least {minimum} human franchise manager(s), including the host, must claim seats.")
     owned = {part.team_key for part in humans}
     ai_teams = config["snapshot"].keys() - owned
+    if row.kind == "multi" and ai_teams and not config["competition"].get("ai_fill", True):
+        raise ValueError("AI filling is disabled. Start after all franchises are claimed.")
     competition_ai.assign(db, row, config, ai_teams)
     for key in ai_teams:
         db.add(StudioParticipant(competition_id=row.id, event_id=event.id, revision=row.revision,
@@ -387,8 +425,10 @@ def expire_lobby(db, room_id, now, *, clock=None):
     now = clock() if clock else now
     if row.status != "lobby" or now < row.join_until or event.status == "paused":
         return
+    humans = len(_entries(db, row))
     if (event.status not in studio.OPEN_STATUSES or now >= legacy._cutoff(event, config)
-            or len(_entries(db, row)) < config["competition"]["min_humans"]):
+            or humans < config["competition"]["min_humans"]
+            or not config["competition"].get("ai_fill", True) and humans < len(config["snapshot"])):
         _cancel(db, row, now)
         group.enqueue(db, row, config, "lobby:cancelled", f"{event.name}: registration closed without a start.", now)
         _audit(db, event.id, "system", "registration_expired", now, competition=row.id)
@@ -458,6 +498,7 @@ def _setup_view(db, room, row, config, actor, managers):
     opponent = row.away if team == row.home else row.home
     pins = competition_ai.pins(db, room, sides=(opponent,)) if config.get("ai_manager_seed") else {}
     toss = state.get("toss")
+    conditions = rules.fixture_rules(config, row.fixture_key)
     return {"id": row.id, "version": row.version, "status": row.status,
             "ready": team in state.get("ready", ()), "all_ready": set(managers) <= set(state.get("ready", ())),
             "can_call": state.get("caller") == team, "toss": toss, "won_toss": bool(toss and toss["winner"] == team),
@@ -465,6 +506,8 @@ def _setup_view(db, room, row, config, actor, managers):
             "team": cards, "fixed_xi": "xi" in config["snapshot"][team],
             "default_xi": [p["roster_id"] for p in config["snapshot"][team]["default_xi"]],
             "opponent": config["snapshot"][opponent]["name"],
+            "format": config["format"], "pitch": conditions.get("pitch"), "venue": conditions.get("venue"),
+            "toss_winner_name": config["snapshot"][toss["winner"]]["name"] if toss else None,
             "ai_manager": competition_ai.public(*pins[opponent]) if opponent in pins else None,
             "manager_count": len(managers), "deadline": schedule.utc_text(row.deadline)}
 
@@ -587,10 +630,13 @@ def _launch(db, row, room, event, config, managers, now, source):
     if len(managers) == 2:
         state.update(is_bot_match=False, is_vsbot=False, bot_user_id=None, event_pvp=True)
     state.update(event_match_key=f"competition-{row.id}", event_human_teams=list(managers), play_mode=source,
-                 is_private=True, user_names={str(p.telegram_id): p.first_name or p.username or "Captain" for p in users.values()})
+                 is_private=room.chat_id is None, event_broadcast=True,
+                 user_names={str(p.telegram_id): p.first_name or p.username or "Captain" for p in users.values()})
     state["bat_user_tg"] = users[state["bat_team_id"]].telegram_id if state["bat_team_id"] in users else None
     state["bowl_user_tg"] = users[state["bowl_team_id"]].telegram_id if state["bowl_team_id"] in users else None
     cricket.prepare_pick(state, row.seed, row.step, human)
+    broadcast.introduction(state)
+    _queue_cards(db, row, room, state, now)
     row.state, row.started_at, row.status = state, now, "in_progress"
     row.due_at = min(event.closes_at, row.deadline + legacy._grace(config, row.fixture_key))
     row.version += 1
@@ -626,8 +672,21 @@ def _actor(state):
                                               picks.PICK_ACTION[picks.PICK_NEW_BATSMAN]) else state["bowl_team_id"]
 
 
+def _queue_cards(db, row, room, state, now):
+    if not state.get("_event_broadcasts"):
+        return
+    if room.chat_id:
+        chats = [room.chat_id]
+    else:
+        ids = [manager.user_id for manager in _managers(db, room, row).values()]
+        chats = db.scalars(select(User.telegram_id).where(User.id.in_(ids), User.dm_blocked.is_(False),
+                                                        User.is_banned.is_(False))).all()
+    broadcast.enqueue(db, "competition", row.id, state, chats, now)
+
+
 def _apply(db, row, room, event, config, state, kind, value, now):
     human = state["event_human_teams"][0]
+    state["event_broadcast"] = True
     stage = state["event_next_action"]
     if kind == "continue":
         if stage != A_INNINGS_BREAK:
@@ -655,6 +714,7 @@ def _apply(db, row, room, event, config, state, kind, value, now):
     if terminal:
         try:
             with db.begin_nested():
+                _queue_cards(db, row, room, state, now)
                 row.state = state
                 row.failure_at = row.failure_type = None
                 row.step += advance
@@ -663,6 +723,7 @@ def _apply(db, row, room, event, config, state, kind, value, now):
             note_failure(db, row.id, now, exc)
             raise studio.ExecutionUnavailable("The result could not be recorded. The previous turn is saved.") from exc
     else:
+        _queue_cards(db, row, room, state, now)
         row.state = state
         row.failure_at = row.failure_type = None
         row.step += advance
@@ -920,7 +981,7 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
     _audit(db, event.id, "system", "fixture_result", now, fixture=row.id, winner=winner, kind=kind, reason=reason)
 
 
-def buy_star_reward(db, user, event_id, entry_id, now, *, clock=None):
+def buy_star_reward(db, user, event_id, entry_id, now, *, clock=None, expected_purchases=None):
     """Spend claimed stars on one Star Shop reward.
 
     Runs under the same event and participant locks the star claim path takes, so a
@@ -939,6 +1000,8 @@ def buy_star_reward(db, user, event_id, entry_id, now, *, clock=None):
     expires = event.closes_at + timedelta(days=config["claim_days"])
     if expires <= now:
         raise ValueError("The reward claim window for this event has closed.")
+    if expected_purchases is not None and star_shop.bought(db, entrant.id, entry_id) != expected_purchases:
+        raise ValueError("This confirmation has already been used. Open the Star Shop to continue.")
     tier = _tier(db, entrant)
     row = star_shop.purchase(db, config, entrant, entry_id, tier, now,
                              grant=lambda name, assets, paid_tier:
@@ -1130,6 +1193,7 @@ def note_failure(db, fixture_id, now, error):
 
 def _fixture_view(row, result, entrant, config, now, event, round_open, *, managers=None):
     template = rules.fixture_rows(config)[row.fixture_key]
+    conditions = rules.fixture_rules(config, row.fixture_key, {row.fixture_key: template})
     team = entrant.team_key
     names = config["snapshot"]
     personal = team in (row.home, row.away)
@@ -1137,6 +1201,8 @@ def _fixture_view(row, result, entrant, config, now, event, round_open, *, manag
     return {"id": row.id, "key": row.fixture_key, "version": row.version, "status": status,
             "home": names[row.home]["name"] if row.home else None, "away": names[row.away]["name"] if row.away else None,
             "home_key": row.home, "away_key": row.away, "round": template["round"], "stage": template["stage"],
+            "venue": conditions.get("venue"), "pitch": conditions.get("pitch"),
+            "dependencies": [template["home"], template["away"]] if template["stage"] == "playoff" else [],
             "personal": personal, "opens_at": schedule.utc_text(row.opens_at),
             "deadline": schedule.utc_text(row.deadline), "cutoff": schedule.utc_text(row.due_at if row.started_at else row.deadline),
             "can_start": personal and status == "scheduled" and round_open and _window(event, row, now),
@@ -1181,11 +1247,15 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
             "open": schedule.utc_text(event.opens_at), "close": schedule.utc_text(event.closes_at),
             "enroll_until": schedule.utc_text(legacy._cutoff(event, config)), "fixture_count": len(config["fixtures"]),
             "difficulty": config.get("difficulty") or "hard", "maximum": max_stars,
+            "entry_fee": paid_entry.fee(config), "entry_requirement": paid_entry.describe(config),
             "registration_open": _registration_open(event, config, now),
             "lobby_v2": config["competition"].get("lobby_v2", False),
             "template": config["schedule"].get("template") or None,
             "previous_edition": config.get("previous_edition"),
+            "progressive_objectives": bool(config.get("objective_ladders")),
             "modes": [mode for mode in config["competition"]["modes"] if mode_enabled(config, mode)],
+            "mode_reasons": {mode: mode_reason(config, mode) for mode in ("solo", "multi")},
+            "lobby_visibility": config["competition"].get("lobby_visibility", "context"),
             "objectives": [{**obj, "title": obj.get("title") or goals.METRICS[obj["metric"]]}
                            for obj in goals.active_rows(config)],
             "milestones": sorted(config["milestones"], key=lambda m: m["stars"]),
@@ -1392,10 +1462,7 @@ def browser(db, user, now):
     rows = db.execute(select(StudioEvent, StudioRevision).join(StudioRevision, and_(
         StudioEvent.id == StudioRevision.event_id, StudioEvent.published_number == StudioRevision.number))
         .where(StudioEvent.status.in_(studio.OPEN_STATUSES), StudioEvent.opens_at <= now, StudioEvent.closes_at > now)).all()
-    published = [(event, rev.config) for event, rev in rows
-                 if rev.config["kind"] == "live" and studio.allowed("live", rev.config["format"])
-                 and (not goals.tournament(rev.config) or any(mode_enabled(rev.config, mode)
-                      for mode in ("solo", "multi")) or membership(db, event, user.id))]
+    published = [(event, rev.config) for event, rev in rows if rev.config["kind"] == "live"]
     return sorted(published, key=lambda pair: (not pair[1].get("featured"), pair[0].closes_at, pair[0].id))
 
 
