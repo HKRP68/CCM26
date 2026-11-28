@@ -144,22 +144,16 @@ def submit(state, seed, step, human, kind, value):
 
 
 def apply_pick(state, seed, step, human, kind, selected):
+    picks.apply(state, kind, selected)
     if kind == picks.PICK_BOWLER:
-        state["current_bowler"] = selected
         if not state.get("event_pvp"):
             with match_random.use(rng_for(seed, f"captain:{step}")):
                 state["batting_approach"] = captain.pick_batting_approach(state)
         state["event_next_action"] = picks.PICK_ACTION[picks.PICK_BOWL_APPROACH]
         return None
-    if kind == picks.PICK_NEW_BATSMAN:
-        match.bring_in_batsman(state, selected["roster_id"])
-    elif kind == picks.PICK_BAT_APPROACH:
-        state["batting_approach"] = selected
-    else:
-        state["bowling_approach"] = selected
-        if state.get("event_pvp"):
-            state["event_next_action"] = picks.PICK_ACTION[picks.PICK_BAT_APPROACH]
-            return None
+    if kind == picks.PICK_BOWL_APPROACH and state.get("event_pvp"):
+        state["event_next_action"] = picks.PICK_ACTION[picks.PICK_BAT_APPROACH]
+        return None
     return resolve_over(state, seed, step, human=human, moment=state.get("event_moment"))
 
 
@@ -167,9 +161,7 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
     spec = FORMATS.get(state["ball_format"])
     if not spec or state.get("event_engine_version") != spec["engine"]:
         raise RuntimeError("This match requires an unavailable engine version.")
-    pause = human is not None and state["bat_team_id"] == human
-    if state.get("event_pvp"):
-        pause = False  # Standard CIPL PvP brings in the next batter in XI order.
+    pause = human is not None and picks.human_picks_batsman(state)
     presentation = state.get("event_broadcast") and not moment
     if presentation:
         from handlers import cipl_play as cipl

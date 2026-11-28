@@ -3,7 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from html import escape
+from io import BytesIO
 import logging
 from types import SimpleNamespace
 from weakref import WeakKeyDictionary
@@ -15,6 +15,7 @@ from telegram.error import BadRequest, Forbidden, RetryAfter
 from database import get_session
 from models_events import StudioMatchBroadcast, StudioMatchPicker
 from services import cipl_match, event_rich as E, milestones, rich_message as R, score_projection
+from services.match_state_store import A_PICK_BAT_APPROACH
 
 logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=2)
@@ -30,29 +31,41 @@ class MatchPicker:
     version: int
     over_key: str | None
     finished: bool
+    bot_bowler: tuple[str, list] | None = None
 
     @classmethod
     def from_state(cls, kind, match_id, version, state, finished):
-        return cls(kind, match_id, version, (state.get("event_last_over") or {}).get("key"), finished)
+        from handlers import cipl_play as cipl
+
+        announce_bowler = (not finished and state.get("play_mode") == "chat" and not state.get("event_paused")
+                           and state.get("event_next_action") == A_PICK_BAT_APPROACH and state.get("current_bowler")
+                           and cipl._bot_bowls(state))
+        lead = cipl.bot_bowler_card(state) if announce_bowler else None
+        return cls(kind, match_id, version, (state.get("event_last_over") or {}).get("key"), finished, lead)
 
 
 def _capture(state, source, **payload):
     if payload.get("text") and "blocks" not in payload:
         payload["blocks"] = E.from_html(payload["text"])
+    if state.get("match_id") and (payload.get("text") or "summary" in payload):
+        payload["watch_match"] = state.get("event_match_key") or f"event-{state['match_id']}"
     state.setdefault("_event_broadcasts", []).append((source, payload))
 
 
-def introduction(state):
+def introduction(state, tournament_name):
+    from handlers.cipl_play import match_start_card
+    from services.match_rich import playing_xi_blocks
+
     sides = [(state["bat_team_id"], state["bat_team_name"], state["bat_xi"]),
              (state["bowl_team_id"], state["bowl_team_name"], state["bowl_xi"])]
     winner = next(label for key, label, _ in sides if key == state["toss_winner"])
-    lines = [f'<b>{escape(sides[0][1])} v {escape(sides[1][1])}</b>',
-             f'{escape(cipl_match.format_label(state))} · {escape(state["pitch_type"])} pitch',
-             f'🪙 <b>Toss</b> · {escape(winner)} chose to {escape(state["toss_decision"])}.']
+    blocks, text = match_start_card({**state, "tournament_name": tournament_name})
+    teams = [E.label("🪙 Toss", f'{winner} chose to {state["toss_decision"]}.')]
     for _, name, xi in sides:
-        lines += ["", f'<b>{escape(name)} Playing XI</b>']
-        lines += [f'{index}. {escape(player["name"])}' for index, player in enumerate(xi, 1)]
-    _capture(state, "intro", text="\n".join(lines))
+        teams.extend(playing_xi_blocks(name, xi, name_of=lambda player: player["name"],
+                                      detail_of=lambda player: player.get("category", "")) or [])
+    _capture(state, "intro", text=f"{text}\n\n{E.compatibility_html(teams)}",
+             blocks=[*(blocks or E.from_html(text)), R.details("Toss and Playing XIs", teams)])
 
 
 def over(state, summary, before):
@@ -76,18 +89,7 @@ def over(state, summary, before):
         "projectionApproximate": bool(projection and projection.get("approximate")),
         "chase": cipl_match.chase(state), "comparison": score_projection.compare_innings(state),
     }
-    text = cipl._render_over_summary(state, summary)
-    lines = [text, cipl._rate_line_html(state)]
-    comparison = cipl._comparison_collapsible_html(state)
-    if comparison:
-        lines.append(comparison)
-    commentary = cipl._commentary_block(state)
-    if commentary:
-        # A legal over can contain many extras. Leave room for the actual card.
-        if len(commentary) > 1800:
-            commentary = commentary[:1700].rsplit("\n", 1)[0] + '…"\n</blockquote>'
-        lines.append(commentary)
-    _capture(state, f"over:{key}", text="\n".join(lines))
+    _capture(state, f"over:{key}", text=cipl.completed_over_card(state, summary))
     common = milestones.match_context(state)
     for index, ball in enumerate(balls):
         event = "wicket" if ball["isWicket"] else ball.get("eventKey")
@@ -109,11 +111,24 @@ def innings_break(state, scorecard):
 
 
 def result(state):
-    from handlers.cipl_play import _completion_text, match_result_line
+    from handlers.cipl_play import _completion_text, _summary_caption, cipl_summary_payload, match_result_line
 
     final = cipl_match.compute_result(state)
-    text = _completion_text(state, final, match_result_line(final))
-    _capture(state, "result", text=text)
+    line = match_result_line(final)
+    _capture(state, "result", text=_completion_text(state, final, line))
+    try:
+        summary = cipl_summary_payload(dict(state), final)
+        _capture(state, "summary", summary=summary, caption=_summary_caption(state, line))
+    except Exception:
+        logger.exception("Could not build Live Event scorecard graphic for match %s", state.get("match_id"))
+
+
+def _render_summary(payload):
+    from services.scorecard_delivery import CARD_SUMMARY, render_card
+    from services.tg_storage_service import local_assets_only
+
+    with local_assets_only():
+        return render_card(CARD_SUMMARY, payload)
 
 
 def enqueue(db, match_kind, match_id, state, destinations, now):
@@ -134,13 +149,13 @@ def _reserve(match_kind=None, match_id=None, *, cards_only=False, chat_id=None, 
                               earlier.chat_id == item.chat_id, earlier.id < item.id,
                               earlier.delivered_at.is_(None), earlier.failure.is_(None))
     if cards_only:
-        previous = previous.where(earlier.payload["text"].as_string().is_not(None))
+        previous = previous.where(or_(earlier.payload["text"].as_string().is_not(None), earlier.source == "summary"))
     query = (select(item.id).where(item.delivered_at.is_(None), item.failure.is_(None), item.due_at <= now,
                                    or_(item.leased_until.is_(None), item.leased_until <= now),
                                    ~previous)
              .order_by(item.id).limit(1))
     if cards_only:
-        query = query.where(item.payload["text"].as_string().is_not(None))
+        query = query.where(or_(item.payload["text"].as_string().is_not(None), item.source == "summary"))
     if before_break:
         query = query.where(or_(item.source == "intro", item.source.startswith("over:")))
     if match_kind:
@@ -176,6 +191,7 @@ def _record(key, attempt, message_id=None, *, retry=None, failure=None):
 
 async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=False, chat_id=None, before_break=False):
     from services.event_media_service import fire_event_media
+    from services.match_broadcast import play_match_keyboard
 
     for _ in range(limit):
         item = await asyncio.to_thread(_reserve, match_kind, match_id, cards_only=cards_only,
@@ -184,13 +200,25 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
             return
         key, chat, payload, attempt = item
         try:
+            route = payload.get("watch_match")
+            markup = play_match_keyboard(route, chat_id=chat, is_private=chat > 0, label="📺 Watch Match") if route else None
             if "media" in payload:
                 await fire_event_media(SimpleNamespace(bot=bot, bot_data=MEDIA_COOLDOWNS), chat, payload["media"],
                                        fields=payload["fields"], cooldown=payload["media"] in ("four", "six", "wicket"))
                 message_id = None
+            elif "summary" in payload:
+                png = await asyncio.to_thread(_render_summary, payload["summary"])
+                if not png:
+                    await asyncio.to_thread(_record, key, attempt, failure="summary_render_failed")
+                    continue
+                photo = BytesIO(png)
+                photo.name = "match-summary.png"
+                message = await bot.send_photo(chat, photo, caption=payload["caption"], parse_mode="HTML",
+                                               reply_markup=markup)
+                message_id = message.message_id
             else:
                 message = await R.send_rich_message(bot, chat, payload.get("blocks") or E.from_html(payload["text"]),
-                                                    payload["text"], strict_transport=True)
+                                                    payload["text"], strict_transport=True, reply_markup=markup)
                 message_id = message.message_id
         except RetryAfter as exc:
             delay = exc.retry_after if isinstance(exc.retry_after, timedelta) else timedelta(seconds=exc.retry_after)
@@ -279,6 +307,14 @@ async def present_picker(bot, chat_id, picker, text, buttons, blocks, *, source_
                 return
 
         markup = InlineKeyboardMarkup(buttons) if buttons else None
+        if current is None and buttons and picker.bot_bowler:
+            from handlers.cipl_play import BOT_THINK_DELAY
+
+            lead_text, lead_blocks = picker.bot_bowler
+            lead = await R.send_rich_message(bot, chat_id, lead_blocks, lead_text)
+            current = lead.message_id
+            await asyncio.to_thread(_save_picker, picker, chat_id, current)
+            await asyncio.sleep(BOT_THINK_DELAY)
         if current:
             if not await R.edit_rich_message(bot, chat_id, current, blocks, reply_markup=markup, fallback_text=text):
                 try:

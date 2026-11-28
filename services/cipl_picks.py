@@ -23,6 +23,11 @@ ALREADY_CHOSEN = {
     PICK_BAT_APPROACH: "Already chosen.",
     PICK_NEW_BATSMAN: "The new batsman is already in.",
 }
+PICK_FIELD = {
+    PICK_BOWLER: "current_bowler",
+    PICK_BOWL_APPROACH: "bowling_approach",
+    PICK_BAT_APPROACH: "batting_approach",
+}
 
 
 def validate(state, next_action, kind, value):
@@ -47,3 +52,16 @@ def validate(state, next_action, kind, value):
     if not 0 <= value < len(options):
         raise ValueError("Invalid approach.")
     return options[value][0]
+
+
+def apply(state, kind, selected):
+    """Apply a validated choice before the match advances to its next turn."""
+    if kind == PICK_NEW_BATSMAN:
+        return cipl_match.bring_in_batsman(state, selected["roster_id"])
+    state[PICK_FIELD[kind]] = selected
+
+
+def human_picks_batsman(state):
+    """Only stop for an incoming-batter pick when a human bats against AI."""
+    bot = state.get("bot_user_id")
+    return bool(state.get("is_bot_match") and (bot is None or state["bat_team_id"] != bot))

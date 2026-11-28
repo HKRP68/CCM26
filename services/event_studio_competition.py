@@ -635,7 +635,7 @@ def _launch(db, row, room, event, config, managers, now, source):
     state["bat_user_tg"] = users[state["bat_team_id"]].telegram_id if state["bat_team_id"] in users else None
     state["bowl_user_tg"] = users[state["bowl_team_id"]].telegram_id if state["bowl_team_id"] in users else None
     cricket.prepare_pick(state, row.seed, row.step, human)
-    broadcast.introduction(state)
+    broadcast.introduction(state, event.name)
     _queue_cards(db, row, room, state, now)
     row.state, row.started_at, row.status = state, now, "in_progress"
     row.due_at = min(event.closes_at, row.deadline + legacy._grace(config, row.fixture_key))

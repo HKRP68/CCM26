@@ -100,6 +100,8 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
     score = game.get("score") or {}
     choices = score.get("choices")
     result = game.get("result")
+    live_board = bool(state and state.get("event_broadcast") and choices and not result
+                      and not game["event_paused"] and game["play_mode"] == "chat")
     text, blocks = "", None
 
     if state:
@@ -174,11 +176,15 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
         tools.extend(cipl._miniapp_row(state) or [])
     tools.append([button("Back to event", "show", event["id"])])
     if manage:
+        if state and state.get("event_broadcast"):
+            return "\n".join([match_controls.TITLE, header, *lines]), [
+                *tools, [button("Back to match", "match", *identifiers[:2])]]
         return match_controls.TITLE, [*tools, [button("Back to match", "match", *identifiers[:2])]]
 
-    text = "\n\n".join(filter(None, (text, f"<b>{escape(header)}</b>\n" + "\n".join(map(escape, lines)))))
-    if blocks:
-        blocks += [rich.heading(header, size=3), *(rich.paragraph(line) for line in lines)]
+    if not live_board:
+        text = "\n\n".join(filter(None, (text, f"<b>{escape(header)}</b>\n" + "\n".join(map(escape, lines)))))
+        if blocks:
+            blocks += [rich.heading(header, size=3), *(rich.paragraph(line) for line in lines)]
     match_id = public_id or f"event-{game['id']}"
     blocks, text = match_controls.attach(
         {"match_id": match_id, "chat_id": 0}, text, blocks, tools,

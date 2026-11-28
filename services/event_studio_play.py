@@ -482,7 +482,7 @@ def _launch(db, game, event, entry, config, xis, user, clock, *, source, toss, c
     if config["kind"] == "live":
         from services import event_studio_broadcast as broadcast
         state["event_broadcast"] = True
-        broadcast.introduction(state)
+        broadcast.introduction(state, event.name)
         broadcast.enqueue(db, "campaign", game.id, state, [user.telegram_id], now)
     game.state = state
     game.version += 1

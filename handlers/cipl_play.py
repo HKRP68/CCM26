@@ -66,7 +66,8 @@ from services import concussion_substitute as medical
 from services import milestones
 from services.cipl_picks import (
     PICK_ACTION as _PICK_ACTION, PICK_BAT_APPROACH, PICK_BOWL_APPROACH,
-    PICK_BOWLER, PICK_NEW_BATSMAN, validate as validate_cipl_pick,
+    PICK_BOWLER, PICK_NEW_BATSMAN, apply as apply_cipl_pick,
+    human_picks_batsman as _human_picks_batsman, validate as validate_cipl_pick,
 )
 from services import rich_message as R
 from engine.approach_modifiers import (
@@ -2478,10 +2479,9 @@ async def _cleanup_setup_and_announce(context, state, draft):
         except Exception:
             pass  # message too old / not deletable — leave it
 
-    text = _match_start_announcement(state)
     try:
-        from services.match_rich import match_start_blocks
-        blocks, text = _with_match_controls(state, text, match_start_blocks(state, text))
+        blocks, text = match_start_card(state)
+        blocks, text = _with_match_controls(state, text, blocks)
         sent = await R.send_rich_message(
             context.bot, chat_id, blocks, text)
     except Exception:
@@ -2539,6 +2539,7 @@ def _match_start_announcement(state):
                    else f"{overs} overs · ODI rules" if state.get("ball_format") == "ODI"
                    else f"{overs} overs")
     rule = "━" * 15
+    official = state.get("official_event")
     # Compact live-conditions strip (weather · temp · dew) from the Pitch Report.
     cond = state.get("conditions") or {}
     cond_line = ""
@@ -2560,7 +2561,7 @@ def _match_start_announcement(state):
             from services.bot_captain import difficulty_label, persona_label
             bot_line = (f"🤖 <b>Bot captain:</b> {html.escape(persona_label(state))}"
                         f" • {html.escape(difficulty_label(state))}"
-                        f" • <i>unranked</i>\n"
+                        + ("\n" if official else " • <i>unranked</i>\n")
                         + ("📱 <b>Played in the Mini App</b> — tap 🎮 Play in Mini App\n"
                            if _app_mode(state) else
                            "💬 <b>Played here in the chat</b>\n"))
@@ -2582,12 +2583,18 @@ def _match_start_announcement(state):
         f"{rule}\n"
         f"{bat_emoji} <b>{bat}</b>   vs   {bowl_emoji} <b>{bowl}</b>\n"
         f"📺 Live scorecard, commentary &amp; XI inside\n"
-        f"⏸️ /pause saves the match for later"
-        + ("" if _is_bot_match(state) else
-           " · 📱 /playapp plays it in the Mini App with private plans")
+        + ("" if official else "⏸️ /pause saves the match for later"
+           + ("" if _is_bot_match(state) else " · 📱 /playapp plays it in the Mini App with private plans"))
         + "\n\n"
         f"👇 Tap <b>Watch Match</b> to follow the action live"
-        + "\n\n" + start_guide_html(app_only=_app_mode(state)))
+        + ("" if official else "\n\n" + start_guide_html(app_only=_app_mode(state))))
+
+
+def match_start_card(state):
+    from services.match_rich import match_start_blocks
+
+    text = _match_start_announcement(state)
+    return match_start_blocks(state, text), text
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -2786,6 +2793,15 @@ async def _bot_take_the_ball(context, mid, state):
         await asyncio.sleep(BOT_THINK_DELAY)
         await _prompt_bowl_approach(context, mid, state)
         return
+    text, blocks = bot_bowler_card(state)
+    await _new_action_message(context, state, text, None, extras=False, blocks=blocks)
+    await asyncio.sleep(BOT_THINK_DELAY)
+    await _prompt_bowl_approach(context, mid, state)
+
+
+def bot_bowler_card(state):
+    """The AI captain's chosen bowler, before the human's batting options."""
+    bowler = state["current_bowler"]
     advice = ""
     if cipl_match.odi_approach.is_odi(state):
         workload = cipl_match.odi_approach.bowler_workload(state, bowler)
@@ -2798,19 +2814,13 @@ async def _bot_take_the_ball(context, mid, state):
             f"({cipl_match.display_rating(bowler, 'bowl_rating')}) for "
             f"{_unit_word(state)} {state['current_over']}…"
             + (f"\n{html.escape(advice)}" if advice else ""))
-    # No extras on this one: it is the bot's "hands the ball to X" note, not a
-    # prompt anyone acts on, and the human's approach prompt that follows it
-    # carries View Match + Impact Player.
     blocks = _approach_card_blocks(state, [[
         "🤖 ", R.bold(str(state.get('bowl_team_name', 'Bot'))),
         " hands the ball to ", R.bold(str(bowler['name'])),
         f" ({cipl_match.display_rating(bowler, 'bowl_rating')}) for "
         f"{_unit_word(state)} {state['current_over']}…"]
         ] + ([[advice]] if advice else []))
-    await _new_action_message(context, state, text, None, extras=False,
-                              blocks=blocks)
-    await asyncio.sleep(BOT_THINK_DELAY)
-    await _prompt_bowl_approach(context, mid, state)
+    return text, blocks
 
 
 def approach_prompt(state, batting, button, *, auto=False):
@@ -2932,15 +2942,6 @@ async def _maybe_rain(context, mid, state):
 # who walks in (bot matches). The over waits, then carries on.
 # ════════════════════════════════════════════════════════════════════
 
-def _human_picks_batsman(state):
-    """Should a wicket this over stop for the batting captain's pick?
-
-    Only in a practice match against the AI, and only when the human is the one
-    batting — the bot sends its batsmen in batting order without a pause.
-    """
-    return _is_bot_match(state) and not _bot_bats(state)
-
-
 def _over_strip(timeline, bpu=6):
     """``1 · 4 · W · _ · _`` — the over so far, with the balls still to come."""
     marks = [str(t) for t in (timeline or [])]
@@ -3011,13 +3012,14 @@ async def _prompt_new_batsman(context, mid, state, summary=None):
                                  A_PICK_CIPL_NEW_BATSMAN)
 
 
-async def _send_in_batsman(context, mid, state, roster_id=None):
+async def _send_in_batsman(context, mid, state, selected=None):
     """Put the chosen (or next-in-order) batsman in and bowl the rest of the over.
 
     Call with the match lock held.
     """
     if cipl_match.needs_new_batsman(state):
-        if cipl_match.bring_in_batsman(state, roster_id) is None:
+        player = apply_cipl_pick(state, PICK_NEW_BATSMAN, selected) if selected is not None else None
+        if player is None:
             cipl_match.bring_in_batsman(state)
         await _ss(context, mid, state)
     await _run_over(context, mid, state)
@@ -3526,22 +3528,21 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
                 logger.debug("cipl pick acknowledgement failed", exc_info=True)
         _cancel_timer(context, mid)
 
+        if kind != PICK_NEW_BATSMAN:
+            apply_cipl_pick(state, kind, selected)
         if kind == PICK_BOWLER:
-            state["current_bowler"] = selected
             try:
                 await _ss(context, mid, state)
                 await _prompt_bowl_approach(context, mid, state)
             except Exception:
                 await _recover_from_error(context, mid, "bowling-approach prompt")
         elif kind == PICK_BOWL_APPROACH:
-            state["bowling_approach"] = selected
             try:
                 await _ss(context, mid, state)
                 await _prompt_bat_approach(context, mid, state)
             except Exception:
                 await _recover_from_error(context, mid, "batting-approach prompt")
         elif kind == PICK_BAT_APPROACH:
-            state["batting_approach"] = selected
             try:
                 await _ss(context, mid, state)
                 await _run_over(context, mid, state)
@@ -3549,7 +3550,7 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
                 await _recover_from_error(context, mid, "over simulation")
         else:
             try:
-                await _send_in_batsman(context, mid, state, value)
+                await _send_in_batsman(context, mid, state, selected)
             except Exception:
                 await _recover_from_error(context, mid, "over resume")
     return True, None
@@ -4564,7 +4565,7 @@ async def _run_over(context, mid, state):
         # next /rcl would bowl another over.
         try:
             await _post_tracked(context, state,
-                                _render_over_summary(state, summary),
+                                completed_over_card(state, summary),
                                 keyboard=_between_overs_row(state, mid),
                                 legacy=True)
             await _clear_final_ball(context, state)
@@ -4786,6 +4787,20 @@ def _render_over_summary(state, summary):
         lines.append(f"🩺 {html.escape(str(rec.get('team') or 'Team'))}: "
                      f"{html.escape(str(rec.get('in_player') or 'Reserve'))} -CS "
                      f"for {html.escape(str(rec.get('out_player') or 'Injured player'))}")
+    return "\n".join(lines)
+
+
+def completed_over_card(state, summary):
+    """The recap shown between Approach pickers in both competitions."""
+    lines = [_render_over_summary(state, summary), _rate_line_html(state)]
+    comparison = _comparison_collapsible_html(state)
+    if comparison:
+        lines.append(comparison)
+    commentary = _commentary_block(state)
+    if len(commentary) > 1800:
+        commentary = commentary[:1700].rsplit("\n", 1)[0] + '…"\n</blockquote>'
+    if commentary:
+        lines.append(commentary)
     return "\n".join(lines)
 
 
@@ -6450,8 +6465,8 @@ def _summary_caption(state, result_line):
             lines.append(f"🏟️ {html.escape(str(stadium))} • {overs_label}")
         if _is_bot_match(state):
             from services.bot_captain import persona_label
-            lines.append(f"🤖 Bot captain: <b>{html.escape(persona_label(state))}</b> "
-                         f"• <i>unranked practice</i>")
+            lines.append(f"🤖 Bot captain: <b>{html.escape(persona_label(state))}</b>"
+                         + ("" if state.get("official_event") else " • <i>unranked practice</i>"))
     except Exception:
         logger.exception("cipl summary caption build failed for match %s",
                          state.get("match_id"))
@@ -6505,7 +6520,17 @@ def _build_cipl_summary_image(state, result):
     except Exception:
         logger.exception("match summary card unavailable for cipl")
         return None
+    payload = cipl_summary_payload(state, result)
+    state["_summary_payload"] = payload
+    # The initial card must never wait for remote artwork restoration. Local
+    # and database assets still render; /lastscorecard can restore missing art.
+    from services.tg_storage_service import local_assets_only
+    with local_assets_only():
+        return scorecard_delivery.render_card(scorecard_delivery.CARD_SUMMARY, payload)
 
+
+def cipl_summary_payload(state, result):
+    """Build the scorecard graphic data from the two finished CIPL innings."""
     _bpu = cipl_match.balls_per_unit(state)
     inn1_bats, inn1_bowls = _summary_rows(
         state.get("inn1_bat_stats", {}), state.get("inn1_bat_xi", []),
@@ -6565,13 +6590,14 @@ def _build_cipl_summary_image(state, result):
     # its franchise's crest rather than whatever its manager set with
     # /setteamlogo. ``render_card`` resolves the visuals from these.
     inn1_uid = inn2_uid = None
-    try:
-        inn1_uid = _cipl_team_user_id(state, inn1_team)
-        inn2_uid = _cipl_team_user_id(state, inn2_team)
-    except Exception:
-        logger.exception("cipl summary team lookup failed — drawing plain")
+    if not state.get("official_event"):
+        try:
+            inn1_uid = _cipl_team_user_id(state, inn1_team)
+            inn2_uid = _cipl_team_user_id(state, inn2_team)
+        except Exception:
+            logger.exception("cipl summary team lookup failed — drawing plain")
 
-    payload = {
+    return {
         "inn1_team": inn1_label,
         "inn1_runs": state.get("inn1_runs", 0),
         "inn1_wickets": state.get("inn1_wickets", 0),
@@ -6593,7 +6619,7 @@ def _build_cipl_summary_image(state, result):
             "inn1": {"team": inn1_label, "batters": inn1_bats, "bowlers": inn1_bowls},
             "inn2": {"team": inn2_label, "batters": inn2_bats, "bowlers": inn2_bowls},
         },
-        "match_no": state.get("match_id"),
+        "match_no": _display_match_id(state),
         # Identity: read by render_card's branding lookup, never drawn.
         "inn1_brand_team": inn1_team,
         "inn2_brand_team": inn2_team,
@@ -6605,12 +6631,6 @@ def _build_cipl_summary_image(state, result):
         "inn1_challenge_team_id": _cipl_challenge_team_id(state, inn1_uid),
         "inn2_challenge_team_id": _cipl_challenge_team_id(state, inn2_uid),
     }
-    state["_summary_payload"] = payload
-    # The initial card must never wait for remote artwork restoration. Local
-    # and database assets still render; /lastscorecard can restore missing art.
-    from services.tg_storage_service import local_assets_only
-    with local_assets_only():
-        return scorecard_delivery.render_card(scorecard_delivery.CARD_SUMMARY, payload)
 
 
 def _innings_scorecard(state, innings_label=""):

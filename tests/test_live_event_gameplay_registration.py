@@ -155,6 +155,7 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
     clock = bind_services(monkeypatch, sessions)
     monkeypatch.setattr(play, "randbelow", lambda _: 0)
     monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(cipl_play, "BOT_THINK_DELAY", 0)
     monkeypatch.setattr(rich.config, "RICH_TEXT_ENABLED", False)
     with sessions() as db:
         event = _new(db, format=format)
@@ -168,16 +169,19 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
         now = max(clock.utcnow(), fixture.opens_at)
         _setup(db, fixture, captains, now, "chat", decision=decision)
         fixture_id, bowler_tg, batter_tg = fixture.id, host.telegram_id, guest.telegram_id
+        assert cipl_play.is_cipl_state(fixture.state)
+        expected_bot_card = cipl_play.bot_bowler_card(fixture.state)[0] if decision == "bat" else None
         db.commit()
     monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
 
-    operations, visible = [], {}
+    operations, visible, original_text = [], {}, {}
 
     class RecordingBot(BotTranscript):
         async def send_message(self, chat_id, text, **options):
             message = await super().send_message(chat_id, text, **options)
             operations.append(("send", message.message_id))
             visible[message.message_id] = message
+            original_text[message.message_id] = text
             return message
 
         async def edit_message_text(self, text, *, message_id, **options):
@@ -211,7 +215,12 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
     intro, picker = bot.sent
     expected = "batting approach" if decision == "bat" else "pick your bowler"
     assert "Playing XI" in intro.text and expected in picker.text.lower()
+    assert "Play until" not in picker.text
+    manage = telegram._dispatch(bowler_tg, chat, mode == "solo", ["manage", str(fixture_id)], {})
+    assert "Play until" in manage[0]
     if decision == "bat":
+        assert original_text[picker.message_id] == expected_bot_card
+        assert operations[-2:] == [("send", picker.message_id), ("edit", picker.message_id)]
         await pick(picker, bowler_tg, "a")
         while len(bot.sent) == 2:
             assert operations[-1] == ("edit", picker.message_id)
@@ -226,8 +235,12 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
     recap, next_picker = bot.sent[-2:]
     assert "End of Over 1" in recap.text
     assert expected in next_picker.text.lower()
-    assert operations[-4:] == [("send", recap.message_id), ("delete", picker.message_id),
-                              ("delete", recap.message_id), ("send", next_picker.message_id)]
+    transition = [("send", recap.message_id), ("delete", picker.message_id),
+                  ("delete", recap.message_id), ("send", next_picker.message_id)]
+    if decision == "bat":
+        assert "hands the ball to" in original_text[next_picker.message_id]
+        transition.append(("edit", next_picker.message_id))
+    assert operations[-len(transition):] == transition
     assert set(visible) == {intro.message_id, next_picker.message_id}
 
     with sessions() as db:
@@ -240,7 +253,12 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
 
 
 def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart(sessions, monkeypatch):
+    from PIL import Image
+    from services import card_identity
+
     clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setenv("MINIAPP_NAME", "play")
+    monkeypatch.setattr(card_identity, "open_session", sessions)
     monkeypatch.setattr(play, "randbelow", lambda _: 0)
     monkeypatch.setattr(play, "token_hex", lambda n: "e" * (2 * n))
     with sessions() as db:
@@ -251,6 +269,7 @@ def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_resta
         fixture = db.scalar(select(StudioFixture).filter_by(competition_id=room.id))
         now = max(NOW, fixture.opens_at)
         _setup(db, fixture, (first, second), now, "chat")
+        _, ordinary_intro = cipl_play.match_start_card({**fixture.state, "tournament_name": event.name})
         captains = {"team-0": first, "team-1": second}
         ordinary = None
         innings_break_seen = False
@@ -311,32 +330,51 @@ def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_resta
         records = db.scalars(select(StudioMatchBroadcast).filter_by(match_id=fixture_id, match_kind="competition")
                              .order_by(StudioMatchBroadcast.id)).all()
         keys = [row.source for row in records]
-        assert keys[0] == "intro" and keys[-1] == "result"
+        assert keys[0] == "intro" and keys[-2:] == ["result", "summary"]
+        assert records[0].payload["text"].startswith(ordinary_intro)
         assert len(set(keys)) == len(keys)
         first_over = next(row for row in records if row.source == "over:1-1")
-        assert first_over.payload["text"].startswith(ordinary_card)
+        assert first_over.payload["text"] == ordinary_card
         assert "COMMENTARY" in first_over.payload["text"] and "CRR" in first_over.payload["text"]
         assert keys.index("innings:1") > max(index for index, key in enumerate(keys) if key.startswith("over:1-"))
         assert "1st Innings" in next(row for row in records if row.source == "innings:1").payload["text"]
         assert any(key.startswith("over:2-") for key in keys)
         fixture = db.get(StudioFixture, fixture_id)
         final = cipl_match.compute_result(fixture.state)
-        assert records[-1].payload["text"] == cipl_play._completion_text(
+        assert records[-2].payload["text"] == cipl_play._completion_text(
             fixture.state, final, cipl_play.match_result_line(final))
+        assert records[-1].payload["summary"] == cipl_play.cipl_summary_payload(dict(fixture.state), final)
         assert len([key for key in keys if key.startswith("over:")]) == len(fixture.state["inn1_approach_log"]) + len(fixture.state["approach_log"])
 
     media = AsyncMock(return_value=True)
     monkeypatch.setattr("services.event_media_service.fire_event_media", media)
     bot = BotTranscript()
-    asyncio.run(broadcast.send_due(bot, "competition", fixture_id, limit=500))
+
+    async def send_photo(chat, photo, *, caption, parse_mode, reply_markup):
+        with Image.open(photo) as image:
+            assert image.format == "PNG"
+            image.verify()
+        assert chat == -789 and "Match Summary" in caption and parse_mode == "HTML"
+        assert f"startapp=cricket_competition-{fixture_id}_{chat}" in reply_markup.inline_keyboard[0][0].url
+        return SimpleNamespace(message_id=1000)
+
+    bot.send_photo = AsyncMock(side_effect=send_photo)
+    asyncio.run(broadcast.send_due(bot, "competition", fixture_id, limit=500, cards_only=True))
     transcript = [item.text for item in bot.sent]
     assert any("Playing XI" in text and "Toss" in text for text in transcript)
     assert any("INNINGS BREAK" in text for text in transcript)
     assert "Match Over" in transcript[-1]
-    assert media.await_count > 0
+    media.assert_not_awaited()
+    bot.send_photo.assert_awaited_once()
     count = len(transcript)
     asyncio.run(broadcast.send_due(bot, "competition", fixture_id, limit=500))
     assert len(bot.sent) == count
+    assert media.await_count > 0
+    bot.send_photo.assert_awaited_once()
+    with sessions() as db:
+        photo = db.scalar(select(StudioMatchBroadcast).filter_by(
+            match_kind="competition", match_id=fixture_id, source="summary"))
+        assert photo.message_id == 1000 and photo.delivered_at
     assert bot.edits == []
 
 
