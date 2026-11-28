@@ -1007,6 +1007,135 @@
     awardsRoot.append(hint);
   }
 
+  /* ---- Star Shop ---------------------------------------------------------- */
+
+  const shopRoot = form.querySelector('[data-shop-editor]');
+  const MAX_SHOP = 40;
+  const SHOP_KINDS = [['coins', 'Coins'], ['gems', 'Gems'], ['quest_points', 'Quest Points'],
+                      ['pack', 'Player pack'], ['player', 'Specific card'],
+                      ['random_player', 'Random card']];
+  // The fields each reward type carries, beyond the ones every entry has.
+  const SHOP_FIELDS = {
+    coins: ['amount'], gems: ['amount'], quest_points: ['amount'],
+    pack: ['pack_id'], player: ['player_id'],
+    random_player: ['min_rating', 'max_rating', 'version', 'country', 'category', 'gender'],
+  };
+  const SHOP_LABELS = {
+    amount: 'Quantity', pack_id: 'Pack ID', player_id: 'Card ID',
+    min_rating: 'Minimum OVR', max_rating: 'Maximum OVR', version: 'Version',
+    country: 'Country', category: 'Category', gender: 'Gender',
+  };
+
+  function shopRows(config) {
+    return Array.isArray(config.star_shop) ? config.star_shop : [];
+  }
+
+  function shopId(rows) {
+    const used = new Set(rows.map(row => row?.id));
+    let index = rows.length + 1;
+    while (used.has(`reward-${index}`)) index += 1;
+    return `reward-${index}`;
+  }
+
+  function drawShop(config) {
+    if (!shopRoot) return;
+    const rows = shopRows(config);
+    const add = form.querySelector('[data-shop-add]');
+    if (add) add.disabled = rows.length >= MAX_SHOP;
+    if (settled.has('shop')) return;
+    shopRoot.replaceChildren();
+    if (!config.competition?.star_shop) {
+      const off = document.createElement('p');
+      off.className = 'studio-hint';
+      off.textContent = 'The Star Shop is off. Tick it above to stock one.';
+      shopRoot.append(off);
+      return;
+    }
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No Star Shop rewards yet. Add one below.';
+      shopRoot.append(empty);
+      return;
+    }
+    for (const [index, row] of rows.entries()) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const box = document.createElement('details');
+      box.className = 'studio-panel';
+      box.open = rows.length <= 6;
+      const title = document.createElement('summary');
+      title.textContent = `${row.cost ?? '?'} ★ · ${row.name || row.id || 'Unnamed reward'}`;
+      box.append(title);
+      const grid = document.createElement('div');
+      grid.className = 'studio-grid';
+      box.append(grid);
+      const save = () => commit(config, {editing: 'shop'});
+      cell(grid, 'Reward name', 'text', row.name, value => {
+        row.name = value;
+        save();
+      }, {maxLength: 80});
+      cell(grid, 'Star cost', 'number', row.cost, value => {
+        row.cost = value ?? 1;
+        save();
+      }, {min: 1, max: 10000});
+      cell(grid, 'Reward type', 'text', row.kind, value => {
+        // Switching type drops the fields the old one carried, so the entry stays valid.
+        for (const field of SHOP_FIELDS[row.kind] ?? []) delete row[field];
+        row.kind = value;
+        if (SHOP_FIELDS[value]?.includes('amount')) row.amount = row.amount ?? 1;
+        if (value === 'random_player') {
+          row.min_rating = row.min_rating ?? 80;
+          row.max_rating = row.max_rating ?? 85;
+        }
+        commit(config);
+      }, {options: SHOP_KINDS});
+      cell(grid, 'Maximum purchases per player', 'number', row.per_user ?? 1, value => {
+        row.per_user = value ?? 1;
+        save();
+      }, {min: 1, max: 1000});
+      cell(grid, 'Total stock (0 is unlimited)', 'number', row.stock ?? 0, value => {
+        row.stock = value ?? 0;
+        save();
+      }, {min: 0, max: 1000000});
+      cell(grid, 'Eligibility', 'text', row.tier ?? '', value => {
+        if (value) row.tier = value;
+        else delete row.tier;
+        save();
+      }, {options: [['', 'Free and Diamond'], ['free', 'Free only'], ['diamond', 'Diamond only']]});
+      for (const field of SHOP_FIELDS[row.kind] ?? []) {
+        const numeric = ['amount', 'pack_id', 'player_id', 'min_rating', 'max_rating'].includes(field);
+        cell(grid, SHOP_LABELS[field], numeric ? 'number' : 'text', row[field] ?? '', value => {
+          if (value === '' || value === null) delete row[field];
+          else row[field] = value;
+          save();
+        }, numeric ? {min: 1, max: field.endsWith('rating') ? 200 : 1000000} : {maxLength: 60});
+      }
+      const actions = document.createElement('div');
+      actions.className = 'studio-toolbar';
+      box.append(actions);
+      button(actions, 'Remove reward', () => {
+        config.star_shop = rows.filter((_, position) => position !== index);
+        commit(config);
+      });
+      shopRoot.append(box);
+    }
+  }
+
+  form.querySelector('[data-shop-add]')?.addEventListener('click', () => {
+    let config;
+    try {
+      config = readSource();
+    } catch (_error) {
+      showError(source, 'Correct the JSON in Full configuration before adding a reward.');
+      return;
+    }
+    const rows = shopRows(config);
+    if (rows.length >= MAX_SHOP) return;
+    config.star_shop = [...rows, {id: shopId(rows), name: 'New reward', cost: 10,
+                                  kind: 'coins', amount: 1000, per_user: 1, stock: 0, tier: ''}];
+    config.competition = {...config.competition, star_shop: true};
+    commit(config);
+  });
+
   /* ---- Participation modes ----------------------------------------------- */
 
   /* Three independent checkboxes over two stored lists: Solo and Multiplayer are
@@ -1069,9 +1198,7 @@
 
   /* ---- Entry requirement -------------------------------------------------- */
 
-  function drawEntry(config) {
-    const note = form.querySelector('[data-entry-summary]');
-    if (!note) return;
+  function entryLine(config) {
     const settings = config.entry ?? {};
     const parts = [];
     for (const [asset, name] of [['coins', 'coins'], ['gems', 'gems']]) {
@@ -1079,9 +1206,14 @@
     }
     const tier = settings.membership;
     const cost = parts.length ? parts.join(' and ') : '';
-    note.textContent = !cost && !tier ? 'Free to enter, open to everyone.'
+    return !cost && !tier ? 'Free to enter, open to everyone.'
       : `Entrants pay ${cost || 'nothing'}`
         + (tier ? ` and need ${tier[0].toUpperCase() + tier.slice(1)} membership or above.` : '.');
+  }
+
+  function drawEntry(config) {
+    const note = form.querySelector('[data-entry-summary]');
+    if (note) note.textContent = entryLine(config);
   }
 
   /* ---- Playing days ------------------------------------------------------ */
@@ -1222,6 +1354,12 @@
       ['Maximum stars', stars || 0],
       ['Event Pass', config.competition?.event_pass
         ? `${(config.milestones ?? []).length} milestone(s)` : 'Disabled'],
+      ['Star Shop', config.competition?.star_shop
+        ? `${shopRows(config).length} reward(s)` : 'Disabled'],
+      ['Tournament awards', Object.keys(config.awards ?? {}).length
+        ? `${Object.keys(config.awards).length} award(s), `
+          + (config.awards_exclusive ? 'exclusive' : 'cumulative') : 'None'],
+      ['Entry', entryLine(config)],
     ];
     body.replaceChildren();
     for (const [name, value] of entries) {
@@ -1464,6 +1602,7 @@
     drawModes(config);
     drawEntry(config);
     drawAwards(config);
+    drawShop(config);
     drawWindow(config);
     drawSummary(config);
     markInvalidSteps();

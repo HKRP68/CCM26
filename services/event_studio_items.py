@@ -62,6 +62,12 @@ def liability(config):
         tier_counts = [Counter(KINDS[item["kind"]] for item in row.get(tier + "_items", ())) for tier in TIERS]
         for asset in total:
             total[asset] += config["max_users"] * max(count[asset] for count in tier_counts)
+    # The event-wide caps are event-wide: what the Star Shop can hand out counts too,
+    # bounded by its stock and by the stars that can ever exist.
+    from services import event_studio_star_shop as star_shop
+    shop = star_shop.liability(config)
+    for asset in total:
+        total[asset] += shop[asset]
     return total
 
 

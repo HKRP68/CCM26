@@ -23,6 +23,7 @@ from services import cipl_picks as picks, event_studio as studio, event_studio_c
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
 from services import event_studio_awards as awards, event_studio_entry as paid_entry
+from services import event_studio_star_shop as star_shop
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
 from services import event_studio_progress as progression, event_studio_rules as rules, event_studio_schedule as schedule
 from services.activity_service import log_activity
@@ -919,6 +920,39 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
     _audit(db, event.id, "system", "fixture_result", now, fixture=row.id, winner=winner, kind=kind, reason=reason)
 
 
+def buy_star_reward(db, user, event_id, entry_id, now, *, clock=None):
+    """Spend claimed stars on one Star Shop reward.
+
+    Runs under the same event and participant locks the star claim path takes, so a
+    player's balance and an entry's stock cannot be read stale between the check and
+    the write. The reward itself is an ordinary competition reward, claimed afterwards
+    through the usual wallet path with its usual roster and pack capacity checks.
+    """
+    event = _event(db, event_id, lock=True)
+    entrant = membership(db, event, user.id)
+    if not entrant:
+        raise ValueError("Your tournament entry is unavailable.")
+    room = studio.lock(db, StudioCompetition, entrant.competition_id)
+    entrant = studio.lock(db, StudioParticipant, entrant.id)
+    now = clock() if clock else now
+    config = _config(db, room)
+    expires = event.closes_at + timedelta(days=config["claim_days"])
+    if expires <= now:
+        raise ValueError("The reward claim window for this event has closed.")
+    tier = _tier(db, entrant)
+    row = star_shop.purchase(db, config, entrant, entry_id, tier, now,
+                             grant=lambda name, assets, paid_tier:
+                                 _reward(db, entrant, name, assets, expires, tier=paid_tier))
+    reward = db.scalar(select(StudioCompetitionReward).filter_by(
+        participant_id=entrant.id, source=star_shop.source(entry_id, row.sequence)))
+    if reward is not None:
+        row.reward_id = reward.id
+    _audit(db, event.id, user.id, "star_purchase", now, participant=entrant.id,
+           entry=entry_id, stars=row.stars, reward=row.reward_id)
+    return {"purchase": row.id, "reward": row.reward_id, "stars": row.stars,
+            **star_shop.view(db, config, entrant, tier)}
+
+
 def claim(db, user, event_id, now, *, objective_id=None, reward_id=None, wallet=False, clock=None):
     _entrant(user)
     event = _event(db, event_id, lock=True)
@@ -1208,6 +1242,8 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
     if event_pass.enabled(config):
         view["event_pass"] = event_pass.view(config, entrant, view["rewards"],
                                               event.closes_at + timedelta(days=config["claim_days"]), now)
+    if star_shop.enabled(config):
+        view["star_shop"] = star_shop.view(db, config, entrant, _tier(db, entrant))
     settings = config["competition"]
     from services import competition_sources as universe
     view["universe_analytics"] = universe.enabled(universe.LIVE) and universe.flag("ANALYTICS")

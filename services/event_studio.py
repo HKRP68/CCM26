@@ -86,7 +86,7 @@ def defaults():
                      "venue_countries": [], "template": "", "rest_minutes": 60, "grand_final_reset": True, "previous_event_id": 0, "tour": []},
         "moment": {"side": "bat", "start_over": 16, "overs": 4, "goal": 35, "seed": 0, "goal_type": "segment",
                    "checkpoint": None, "objective_baseline": "earned"},
-        "awards": {}, "awards_exclusive": False,
+        "awards": {}, "awards_exclusive": False, "star_shop": [],
         "fixtures": [], "fixture_overrides": {}, "objectives": [], "rewards": {}, "reward_locks": [],
         "objectives_locked": False, "milestones": [],
         "objective_scope": "fixture", "objective_preset": "balanced", "tournament_objectives": [], "objective_ladders": None, "ladder_generator": {},
@@ -97,7 +97,7 @@ def defaults():
                         "competitive_rating": False, "rating_k": 24, "manager_xp_cap": 500, "manager_xp_weights": {},
                         "qualification": False, "predictor_samples": 0, "honour_board": False,
                         "lobby_v2": False, "group_engagement": False, "world_rankings": False, "analytics": False,
-                        "collection_book": True},
+                        "collection_book": True, "star_shop": False},
         "ai_managers": {"enabled": False, "blend": .12, "allowlist": [], "franchises": {}},
         "pass_inventory": {"packs": 0, "cards": 0, "auto_free": [], "auto_diamond": []},
         "budget": {"coins": 0, "gems": 0, "quest_points": 0}, "generation": {},
@@ -261,8 +261,10 @@ def normalize(raw):
     rules.integer(moment["goal"], "Moment target", 1, 6 * 6 * moment["overs"] if moment["side"] == "bat" else 10)
     rules.integer(moment["seed"], "Moment prefix seed", 0, 2**32 - 1)
     from services import event_studio_awards as awards, event_studio_entry as entry
+    from services import event_studio_star_shop as star_shop
     entry.validate(config)
     awards.validate(config)
+    star_shop.validate(config)
     _validate_team_inputs(config["teams"])
     _validate_fixture_fields(config["fixtures"])
     if config["objective_ladders"] is not None and not isinstance(config["objective_ladders"], dict):
@@ -285,7 +287,8 @@ def normalize(raw):
         rules.integer(settings["double_no_show_points"], "Double no-show points", 0, 20)
         toggles = ("early_start", "auto_start_full", "match_rewards", "event_pass", "dressing_room", "news",
                    "manager_profile", "competitive_rating", "qualification", "honour_board",
-                   "lobby_v2", "group_engagement", "world_rankings", "analytics", "collection_book")
+                   "lobby_v2", "group_engagement", "world_rankings", "analytics", "collection_book",
+                   "star_shop")
         if any(type(settings[key]) is not bool for key in toggles):
             raise ValueError("Competition features must be enabled or disabled.")
         rules.integer(settings["management_cap"], "Dressing Room rating cap", 0, 1)
@@ -787,7 +790,14 @@ def validate_publish(db, config, now):
     from services import event_studio_items, event_studio_pass
     event_studio_pass.validate(config)
     event_studio_items.validate(config)
+    from services import event_studio_star_shop as star_shop
     inventory_snapshot = event_studio_items.freeze(db, config) if event_studio_pass.enabled(config) else {}
+    shop_snapshot = star_shop.freeze(db, config) if star_shop.enabled(config) else {}
+    if shop_snapshot:
+        # One snapshot, two stockists. Their bundle IDs cannot collide: a milestone or
+        # award ID never starts "shop:".
+        inventory_snapshot = {"items": {**inventory_snapshot.get("items", {}), **shop_snapshot["items"]},
+                              "salt": inventory_snapshot.get("salt") or shop_snapshot["salt"]}
 
     frozen = snapshot_teams(db, config)
     pitches = {config["pitch"],

@@ -64,6 +64,60 @@ reversed, so team totals differ by at most one game. Leave **League games per te
 for the default halfway point between one and two round robins, or set it to the average
 you want.
 
+### Entry, awards and the Star Shop
+
+**Entry** is free and open unless the Participation step says otherwise. A fee in coins,
+gems or both is charged in the same transaction that reserves the seat, with a
+conditional update per asset as the final affordability check, so an entrant who cannot
+cover the whole fee pays none of it and gets no entry; switching franchises afterwards
+never charges again. A membership requirement is checked against the *active* tier, so a
+lapsed subscription does not admit anyone. One entry per user per event is a database
+constraint on `studio_participants` and `studio_event_enrollments`, not a setting; a
+repeating event gives one entry per edition.
+
+**Tournament awards** are paid once when a tournament finishes, decided by the same
+Honour Board snapshot players are shown, so a reward can never disagree with the
+published record. They need the Honour Board enabled. Each award has its own reward
+source, and settlement skips what a participant already holds, so finalizing twice
+changes nothing.
+
+| Award | Won by |
+| --- | --- |
+| Champion, Runner-up | The snapshot's champion and the side it beat |
+| Playoff qualification | Reaching any playoff-stage fixture |
+| Tournament completion | Still holding a seat when the tournament finished |
+| MVP, Player of the Final, Winning Captain | The manager whose franchise fielded them |
+| Orange Cap, Purple Cap, Most Sixes, Most Fours | The manager whose franchise fielded them |
+| All objectives completed | Every objective's stars claimed |
+| Fair Play | Played, and never recorded as the offender on a forfeit |
+
+Awards are **cumulative** by default — a manager is paid every award they win — or
+**exclusive**, paying only the most senior, in the order of the table above. Each award
+has a Free and a Diamond track, and Diamond may never pay less than Free. Packs and cards
+attach through the same `free_items`/`diamond_items` lists the Event Pass uses.
+
+**The Star Shop** sells rewards for claimed stars. Spending never reduces
+`claimed_stars`: that stays the historical total the Event Pass unlocks against and the
+leaderboard ranks by, and what a player spends is recorded as purchases in
+`studio_star_purchases`, so the balance they can spend is the difference. Buying can
+therefore never cost someone a milestone they had already reached or a place on the
+board.
+
+Each entry has a name, a star cost, a type (coins, gems, Quest Points, a pack, a specific
+card, or a random card filtered by rating range, version, country, category and gender), a
+maximum per player, and a total stock across the event — `0` means unlimited. An entry
+can be sold to everyone, to Free players only, or to Diamond members only. A random
+card's pool is pinned at publication, so it draws from a fixed set however the catalogue
+changes afterwards.
+
+A purchase is bounded three ways under the event row lock: the player's own balance, the
+per-player maximum, and the event-wide stock. What it hands over becomes an ordinary
+competition reward, claimed through the usual path with its usual roster and pack
+capacity checks. Packs and cards the shop can sell count against the event-wide pack and
+card caps on the Rewards step, so publishing a shop that could exceed them is refused.
+
+The Event Pass and the Star Shop are independent: enable either, both or neither.
+
 Stadium Data (`/conditions`) groups its grounds into one collapsible per country, so an edit to a country's grounds does not mean scanning the whole list. The country is free text on a ground, with a list of the spellings already in use; spellings are folded when grouping, so `UAE` and `United Arab Emirates` stay one country.
 
 Team JSON accepts the Challenge Data field names, for example:

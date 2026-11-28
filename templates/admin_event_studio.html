@@ -631,6 +631,23 @@
                'Up to 20 rows. Event Pass rows require a unique id. Use locked: true to keep a milestone during regeneration and bonus: true for a playoff-dependent threshold. Diamond must award at least the Free amount for each asset.') }}
           </details>
 
+          <h3>Star Shop</h3>
+          <label class="inline" data-tournament-objectives><input type="checkbox" data-config-path="competition.star_shop">
+            Offer a Star Shop</label>
+          <p class="studio-hint">Players spend claimed stars here. Spending never reduces the
+            claimed total the Event Pass unlocks against or the leaderboard ranks by, so the shop
+            can never cost someone a milestone they had already reached. Pick Event Pass only,
+            Star Shop only, both or neither — nothing requires the other.</p>
+          <div data-shop-editor></div>
+          <div class="studio-toolbar">
+            <button type="button" class="btn btn-ghost" data-shop-add>Add Star Reward</button>
+          </div>
+          <details><summary>Edit the Star Shop as JSON</summary>
+            <label>Star Shop rewards<textarea data-config-path="star_shop" data-value-type="json" class="short" spellcheck="false"></textarea></label>
+            {{ json_example('[\n  {"id": "coins10", "name": "1000 Coins", "cost": 10, "kind": "coins",\n   "amount": 1000, "per_user": 3, "stock": 0, "tier": ""},\n  {"id": "gold", "name": "Gold Pack", "cost": 50, "kind": "pack", "pack_id": 1,\n   "per_user": 1, "stock": 100, "tier": "diamond"},\n  {"id": "star85", "name": "Random 85 OVR", "cost": 70, "kind": "random_player",\n   "min_rating": 85, "max_rating": 85, "country": "India", "gender": "Male",\n   "per_user": 1, "stock": 0, "tier": ""}\n]',
+               'A stock of 0 means unlimited. Leave tier empty to sell to everyone. A random card may also filter on version and category; the pool is pinned at publication.') }}
+          </details>
+
           <h3>Community rewards</h3>
           <div class="studio-grid">
             <label>Community XP for eligible completion <input type="number" min="0" max="100" data-config-path="community.completion_xp"></label>
@@ -704,6 +721,13 @@
           <div class="studio-scroll" role="region" aria-label="Event summary" tabindex="0">
             <table><tbody data-studio-summary></tbody></table>
           </div>
+          {% if shop_maximum and (shop_maximum.coins or shop_maximum.gems or shop_maximum.quest_points or shop_maximum.packs or shop_maximum.cards) %}
+          <p>The Star Shop can hand out at most {{ shop_maximum.coins }} coins,
+            {{ shop_maximum.gems }} gems, {{ shop_maximum.quest_points }} Quest Points,
+            {{ shop_maximum.packs }} packs and {{ shop_maximum.cards }} cards on top of this,
+            bounded by each reward's stock and by the stars the objectives can award. Its packs
+            and cards already count against the event-wide caps below.</p>
+          {% endif %}
           <p>Maximum reward expenditure is <strong>{{ maximum.coins }}</strong> coins,
             <strong>{{ maximum.gems }}</strong> gems, <strong>{{ maximum.quest_points }}</strong>
             Quest Points, {{ inventory_maximum.packs }} packs and {{ inventory_maximum.cards }}

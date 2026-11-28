@@ -413,3 +413,26 @@ class StudioAIManager(Base):
     profile_key = Column(String(30), nullable=False)
     profile_version = Column(Integer, nullable=False)
     assignment_seed = Column(String(64), nullable=False)
+
+
+class StudioStarPurchase(Base):
+    """One Star Shop purchase, and the permanent receipt for the stars it spent.
+
+    ``StudioParticipant.claimed_stars`` is never reduced: it is the historical record
+    the Event Pass and the leaderboard read. Spending is counted here instead, and the
+    available balance is the difference.
+    """
+    __tablename__ = "studio_star_purchases"
+
+    id = Column(Integer, primary_key=True)
+    participant_id = Column(Integer, ForeignKey("studio_participants.id"), nullable=False, index=True)
+    event_id = Column(Integer, ForeignKey("studio_events.id"), nullable=False, index=True)
+    entry_id = Column(String(40), nullable=False)
+    sequence = Column(Integer, nullable=False)
+    stars = Column(Integer, nullable=False)
+    reward_id = Column(Integer, ForeignKey("studio_competition_rewards.id"))
+    created_at = Column(DateTime, nullable=False)
+
+    # One row per purchase of an entry by a participant, so a retried request can
+    # never buy the same thing twice.
+    __table_args__ = (UniqueConstraint("participant_id", "entry_id", "sequence"),)

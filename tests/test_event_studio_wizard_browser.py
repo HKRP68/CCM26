@@ -278,12 +278,39 @@ def test_the_entry_step_states_the_fee_and_membership(studio_page):
     assert _config(page)["entry"] == {"coins": 1500, "gems": 0, "membership": "diamond"}
 
 
+def test_the_star_shop_editor_adds_and_retypes_a_reward(studio_page):
+    page = studio_page()
+    page.click('[data-step-to="rewards"]')
+    page.wait_for_timeout(200)
+    assert "Star Shop is off" in page.locator('[data-shop-editor]').inner_text()
+    page.click('[data-shop-add]')
+    page.wait_for_timeout(200)
+    config = _config(page)
+    assert config["competition"]["star_shop"] is True
+    assert config["star_shop"][0]["kind"] == "coins"
+    assert config["star_shop"][0]["amount"] == 1000
+
+    # Switching the reward type drops the old type's fields and seeds the new one's.
+    card = page.locator('[data-shop-editor] details').first
+    card.locator('select').nth(0).select_option("random_player")
+    page.wait_for_timeout(250)
+    entry = _config(page)["star_shop"][0]
+    assert entry["kind"] == "random_player"
+    assert "amount" not in entry
+    assert entry["min_rating"] == 80 and entry["max_rating"] == 85
+
+    page.locator('[data-shop-editor] button', has_text="Remove reward").first.click()
+    page.wait_for_timeout(200)
+    assert _config(page)["star_shop"] == []
+
+
 def test_the_review_step_summarises_the_draft(studio_page):
     page = studio_page()
     page.click('[data-step-to="publish"]')
     page.wait_for_timeout(200)
     summary = page.locator('[data-studio-summary]').inner_text()
     for heading in ("Event name", "Teams", "Total fixtures", "Event duration",
-                    "Participation modes", "Maximum participants", "Maximum stars"):
+                    "Participation modes", "Maximum participants", "Maximum stars",
+                    "Star Shop", "Tournament awards", "Entry"):
         assert heading.upper() in summary.upper(), heading
     assert "9 (6 league, 3 playoff)" in summary

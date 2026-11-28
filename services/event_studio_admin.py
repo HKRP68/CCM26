@@ -97,6 +97,7 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                                                           for member in members]
     clean_config = {key: value for key, value in current.items() if key in studio.defaults()}
     from services.event_studio_items import liability as inventory_liability
+    from services.event_studio_star_shop import liability as shop_liability
     from services.pitch_report import WEATHERS
     return render_template("admin_event_studio.html", events=events, event=event, config=current,
                            config_json=json.dumps(clean_config, indent=2, ensure_ascii=False),
@@ -105,6 +106,7 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
                            history=history, stale=studio.stale(current), preview=preview, error=error,
                            inventory_maximum=inventory_liability(current),
+                           shop_maximum=shop_liability(current),
                            activity=events_activity, audit=audit, maximum=liability(current),
                            pitches=[pitch for pitch in studio.PITCHES if pitch not in studio.LEGACY_PITCHES],
                            weathers=WEATHERS, stadium_countries=_stadium_countries(),
@@ -527,7 +529,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
     def webapp_event_competition(event_id):
         def dispatch(db, user, body, now):
             action = body.get("action")
-            if action in ("create", "claim_stars", "claim_rewards"):
+            if action in ("create", "claim_stars", "claim_rewards", "buy_star_reward"):
                 limit_action(db, user)
             if action == "create":
                 competitions.create(db, user, event_id, body.get("mode"), body.get("team"), now, visibility=body.get("visibility"), consent=body.get("consent") is True, clock=datetime.utcnow)
@@ -535,6 +537,9 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 receipt = competitions.claim(db, user, event_id, now, objective_id=body.get("objective_id"),
                                              reward_id=body.get("reward_id"), wallet=action == "claim_rewards", clock=datetime.utcnow)
                 return receipt
+            elif action == "buy_star_reward":
+                return competitions.buy_star_reward(db, user, event_id, body.get("entry_id"), now,
+                                                    clock=datetime.utcnow)
             elif action:
                 raise ValueError("Unknown competition action.")
             return {"competition": competitions.dashboard(db, user, event_id, now)}

@@ -27,6 +27,7 @@ SECTIONS = {
     "myevent": "home", "eventfixtures": "fixtures", "eventobjectives": "objectives", "eventtable": "table",
     "eventqualification": "table", "eventstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
     "eventclaim": "claim", "eventnews": "news", "eventhistory": "history", "eventawards": "history",
+    "eventshop": "shop", "starshop": "shop",
     "trophies": "history", "manager": "manager",
 }
 
@@ -100,7 +101,7 @@ def _browser(db, user, telegram_id, index, now, private):
 
 
 def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
-    if not private and section in ("rewards", "claim", "manager"):
+    if not private and section in ("rewards", "claim", "manager", "shop"):
         link = miniapp_button("Open your rewards", f"events_{event_id}", is_private=False)
         return "Open this section in a private chat or the Mini App.", [[link]] if link else [], None
     view = play.dashboard(db, user, event_id, now,
@@ -269,6 +270,27 @@ def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
                     rows.append([_button("Claim Reward", "wallet", event_id, reward["id"])])
             if any(r["status"] == "claimable" for r in view["rewards"]):
                 rows.insert(0, [_button("Claim All Rewards", "wallet", event_id)])
+        elif section == "shop":
+            shop = view.get("star_shop")
+            if not shop:
+                lines.append("This event has no Star Shop.")
+            else:
+                lines.append(f'{shop["claimed"]} stars claimed · {shop["spent"]} spent · '
+                             f'<b>{shop["available"]} to spend</b>')
+                lines.append("Spending never reduces your claimed total or your place on the board.")
+                for item in shop["entries"]:
+                    detail = [f'{item["cost"]} ★', escape(item["name"])]
+                    if item.get("label"):
+                        detail.append(escape(item["label"]))
+                    if item["tier"]:
+                        detail.append(f'{item["tier"].title()} only')
+                    if item["remaining"] is not None:
+                        detail.append(f'{item["remaining"]} left')
+                    if item["purchased"]:
+                        detail.append(f'bought {item["purchased"]} of {item["per_user"]}')
+                    lines.append(" · ".join(detail))
+                    if item["available"] and private:
+                        rows.append([_button(f'Buy {item["name"]}'[:60], "shopbuy", event_id, item["id"])])
         else:
             upcoming = next((f for f in view["fixtures"] if f["personal"] and f["result"] is None), None)
             if upcoming:
@@ -276,6 +298,8 @@ def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
                 lines.append(_fixture_line(upcoming, view["timezone"]))
                 if upcoming["can_start"] or upcoming["status"] == "in_progress":
                     rows.append([_button("Next Match", "fixture", upcoming["id"])])
+            if view.get("star_shop"):
+                rows.append([section_button("Star Shop", "shop")])
             for group in (("Fixtures", "Standings", "Squad"), ("Objectives", "Rewards", "Statistics")):
                 section_codes = {"standings": "table", "statistics": "stats"}
                 rows.append([_button(name, "panel", user.telegram_id, event_id, section_codes.get(name.lower(), name.lower()), 0)
@@ -567,6 +591,15 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts):
                                          consent=action == "mseat", clock=datetime.utcnow)
                 db.commit()
             return _lobby_panel(view, now, private, invite=invite)
+        if action == "shopbuy":
+            if not private:
+                raise ValueError("Open your private chat or the Mini App to spend stars.")
+            event_id = int(parts[1])
+            receipt = play.buy_star_reward(db, user, event_id, parts[2], now, clock=datetime.utcnow)
+            db.commit()
+            panel = event_panel(db, user, event_id, now, private=private, section="shop")
+            spent = f'Spent {receipt["stars"]} ★ · {receipt["available"]} left to spend'
+            return f"{panel[0]}\n{spent}\nClaim it under Rewards.", panel[1], panel[2]
         if action in ("stars", "star", "wallet"):
             if not private:
                 raise ValueError("Open your private chat or the Mini App to claim stars and rewards.")
