@@ -16,6 +16,20 @@ from services.event_studio_rules import TIERS, integer
 KINDS = {"pack": "packs", "player": "cards", "random_player": "cards"}
 
 
+def bundles(config):
+    """``(bundle_id, row)`` for everything that may carry pack or card items.
+
+    A milestone ID is a bare slug and an award ID is prefixed ``award:``, so the two
+    namespaces can never collide in the frozen snapshot.
+    """
+    for row in config.get("milestones", []):
+        if isinstance(row, dict) and "id" in row:
+            yield row["id"], row
+    for key, row in (config.get("awards") or {}).items():
+        if isinstance(row, dict):
+            yield f"award:{key}", row
+
+
 def validate_items(items):
     if not isinstance(items, list) or len(items) > 8:
         raise ValueError("Enter up to eight items per reward track.")
@@ -44,7 +58,7 @@ def validate_items(items):
 
 def liability(config):
     total = dict.fromkeys(("packs", "cards"), 0)
-    for row in config["milestones"]:
+    for _, row in bundles(config):
         tier_counts = [Counter(KINDS[item["kind"]] for item in row.get(tier + "_items", ())) for tier in TIERS]
         for asset in total:
             total[asset] += config["max_users"] * max(count[asset] for count in tier_counts)
@@ -63,6 +77,10 @@ def validate(config, *, require_budget=True):
             items = row.get(tier + "_items", [])
             validate_items(items)
             has_items |= bool(items)
+    for row in (config.get("awards") or {}).values():
+        if isinstance(row, dict):
+            for tier in TIERS:
+                validate_items(row.get(tier + "_items", []))
     for tier in TIERS:
         validate_items(settings.get("auto_" + tier, []))
         has_items |= bool(settings.get("auto_" + tier))
@@ -98,10 +116,10 @@ def _player_query():
 def freeze(db, config):
     """Pin the card pool and display labels at publication. Pack opening uses its existing definition."""
     frozen = {}
-    for row in config["milestones"]:
+    for bundle_id, row in bundles(config):
         for tier in TIERS:
             for index, item in enumerate(row.get(tier + "_items", [])):
-                key = f'{row["id"]}:{tier}:{index}'
+                key = f'{bundle_id}:{tier}:{index}'
                 kind = item["kind"]
                 if kind == "pack":
                     pack = db.get(Pack, item["pack_id"])
@@ -129,11 +147,16 @@ def freeze(db, config):
 
 
 def bundle(config, entrant, milestone, tier):
-    assets = dict(milestone.get(tier, {}))
+    return bundle_for(config, entrant, milestone["id"], milestone, tier)
+
+
+def bundle_for(config, entrant, bundle_id, row, tier):
+    """The assets one bundle pays, with its frozen pack and card items resolved."""
+    assets = dict(row.get(tier) or {})
     frozen = config.get("inventory_snapshot") or {}
     items = []
-    for index, _ in enumerate(milestone.get(tier + "_items", [])):
-        key = f'{milestone["id"]}:{tier}:{index}'
+    for index, _ in enumerate(row.get(tier + "_items", [])):
+        key = f'{bundle_id}:{tier}:{index}'
         item = dict(frozen["items"][key])
         if item["kind"] == "random_player":
             pool = item.pop("pool")

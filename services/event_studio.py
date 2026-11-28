@@ -70,6 +70,7 @@ def defaults():
         "schema_version": 1, "kind": "live", "challenge_style": "full", "format": "T20", "timezone": "Asia/Kolkata",
         "description": "", "banner_url": "", "featured": False, "opens_at": "", "closes_at": "",
         "max_users": 500, "mode": ["tournament_team"], "teams": [],
+        "entry": {"coins": 0, "gems": 0, "membership": ""},
         "min_overseas": 0, "max_overseas": 11, "gender": None, "home_country": "",
         "pitch": "Hard", "venue": "", "weather": "", "difficulty": None, "impact_player": False, "claim_days": 7, "attempts": 3,
         "points": {"win": 2, "loss": 0, "tie": 1, "no_result": 1},
@@ -85,6 +86,7 @@ def defaults():
                      "venue_countries": [], "template": "", "rest_minutes": 60, "grand_final_reset": True, "previous_event_id": 0, "tour": []},
         "moment": {"side": "bat", "start_over": 16, "overs": 4, "goal": 35, "seed": 0, "goal_type": "segment",
                    "checkpoint": None, "objective_baseline": "earned"},
+        "awards": {}, "awards_exclusive": False,
         "fixtures": [], "fixture_overrides": {}, "objectives": [], "rewards": {}, "reward_locks": [],
         "objectives_locked": False, "milestones": [],
         "objective_scope": "fixture", "objective_preset": "balanced", "tournament_objectives": [], "objective_ladders": None, "ladder_generator": {},
@@ -94,7 +96,8 @@ def defaults():
                         "dressing_room": False, "management_cap": 0, "management_weights": {}, "news": False, "news_upset_gap": 5, "manager_profile": False,
                         "competitive_rating": False, "rating_k": 24, "manager_xp_cap": 500, "manager_xp_weights": {},
                         "qualification": False, "predictor_samples": 0, "honour_board": False,
-                        "lobby_v2": False, "group_engagement": False, "world_rankings": False, "analytics": False},
+                        "lobby_v2": False, "group_engagement": False, "world_rankings": False, "analytics": False,
+                        "collection_book": True},
         "ai_managers": {"enabled": False, "blend": .12, "allowlist": [], "franchises": {}},
         "pass_inventory": {"packs": 0, "cards": 0, "auto_free": [], "auto_diamond": []},
         "budget": {"coins": 0, "gems": 0, "quest_points": 0}, "generation": {},
@@ -122,11 +125,11 @@ def normalize(raw):
         raw = {key: value for key, value in raw.items() if key not in LEGACY_KEYS}
     if not isinstance(raw, dict) or set(raw) - set(config):
         raise ValueError("Import contains unsupported fields.")
-    for key in ("schedule", "moment", "points", "community", "rotation", "notifications", "chapter", "competition", "pass_inventory", "ai_managers"):
+    for key in ("schedule", "moment", "points", "community", "rotation", "notifications", "chapter", "competition", "pass_inventory", "ai_managers", "entry"):
         if key in raw and (not isinstance(raw[key], dict) or set(raw[key]) - set(config[key])):
             raise ValueError(f"{key}: unsupported fields.")
         config[key].update(raw.get(key, {}))
-    config.update({key: value for key, value in raw.items() if key not in ("schedule", "moment", "points", "community", "rotation", "notifications", "chapter", "competition", "pass_inventory", "ai_managers")})
+    config.update({key: value for key, value in raw.items() if key not in ("schedule", "moment", "points", "community", "rotation", "notifications", "chapter", "competition", "pass_inventory", "ai_managers", "entry")})
     if type(config["schema_version"]) is not int or config["schema_version"] != 1:
         raise ValueError("Unsupported event schema version.")
     for key in ("description", "banner_url", "timezone", "kind", "format", "opens_at", "closes_at",
@@ -257,6 +260,9 @@ def normalize(raw):
     rules.integer(moment["overs"], "Moment play window", 1, max_overs - moment["start_over"])
     rules.integer(moment["goal"], "Moment target", 1, 6 * 6 * moment["overs"] if moment["side"] == "bat" else 10)
     rules.integer(moment["seed"], "Moment prefix seed", 0, 2**32 - 1)
+    from services import event_studio_awards as awards, event_studio_entry as entry
+    entry.validate(config)
+    awards.validate(config)
     _validate_team_inputs(config["teams"])
     _validate_fixture_fields(config["fixtures"])
     if config["objective_ladders"] is not None and not isinstance(config["objective_ladders"], dict):
@@ -279,7 +285,7 @@ def normalize(raw):
         rules.integer(settings["double_no_show_points"], "Double no-show points", 0, 20)
         toggles = ("early_start", "auto_start_full", "match_rewards", "event_pass", "dressing_room", "news",
                    "manager_profile", "competitive_rating", "qualification", "honour_board",
-                   "lobby_v2", "group_engagement", "world_rankings", "analytics")
+                   "lobby_v2", "group_engagement", "world_rankings", "analytics", "collection_book")
         if any(type(settings[key]) is not bool for key in toggles):
             raise ValueError("Competition features must be enabled or disabled.")
         rules.integer(settings["management_cap"], "Dressing Room rating cap", 0, 1)

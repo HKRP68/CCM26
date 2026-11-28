@@ -17,6 +17,16 @@ CAP = 15_000
 VERSION = 1
 
 
+def _collects(config):
+    """Whether a Live Event's results belong in the Collection Book.
+
+    Absent means yes. Every event published before the setting existed earned its
+    collectibles under the old rule, and a sync revokes whatever it stops collecting,
+    so reading a missing key as off would take those honours away.
+    """
+    return (config.get("competition") or {}).get("collection_book", True)
+
+
 def _live(db):
     query = (select(StudioParticipant.id, StudioParticipant.user_id, StudioParticipant.team_key,
                     StudioCompetition.id, StudioCompetition.kind, StudioCompetition.revision,
@@ -35,6 +45,8 @@ def _live(db):
     if len(rows) > CAP:
         raise ValueError("Collection scan exceeded the safe rebuild size.")
     for _, user, team, room, kind, rev, event_id, title, snapshot, config in rows:
+        if not _collects(config):
+            continue
         data = snapshot.detail
         award = ("champion" if data.get("champion") == team else
                  "runner_up" if data.get("runner_up_key") == team else None)
@@ -61,6 +73,8 @@ def _live_participation(db):
         raise ValueError("Collection participation scan exceeded the safe rebuild size.")
     result = {}
     for member, room, title, config, date in rows:
+        if not _collects(config):
+            continue
         key = sources.LIVE, room.id, member.user_id, "participation", "official-match:v1"
         result[key] = (room.event_id, {"name": title, "event_id": room.event_id, "mode": room.kind,
                         "format": config["format"], "role": "verified manager",

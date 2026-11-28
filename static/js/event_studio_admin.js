@@ -949,6 +949,64 @@
     rewardsRoot.append(note);
   }
 
+  /* ---- Tournament awards -------------------------------------------------- */
+
+  const awardsRoot = form.querySelector('[data-awards-editor]');
+  // Seniority order, matching services/event_studio_awards.py: an exclusive event
+  // pays only the first award a manager wins.
+  const AWARDS = [
+    ['champion', 'Champion'], ['runner_up', 'Runner-up'],
+    ['qualified', 'Playoff qualification'], ['completion', 'Tournament completion'],
+    ['mvp', 'MVP'], ['orange_cap', 'Orange Cap'], ['purple_cap', 'Purple Cap'],
+    ['player_of_final', 'Player of the Final'], ['winning_captain', 'Winning Captain'],
+    ['most_sixes', 'Most Sixes'], ['most_fours', 'Most Fours'],
+    ['all_objectives', 'All objectives completed'], ['fair_play', 'Fair Play'],
+  ];
+
+  function drawAwards(config) {
+    const note = form.querySelector('[data-awards-mode]');
+    if (note) {
+      note.textContent = config.awards_exclusive
+        ? 'Exclusive: a manager who wins several is paid the highest one only, in the order below.'
+        : 'Cumulative: a manager is paid every award they win.';
+    }
+    if (!awardsRoot || settled.has('awards')) return;
+    awardsRoot.replaceChildren();
+    const rows = (config.awards && typeof config.awards === 'object') ? config.awards : {};
+    const scroll = document.createElement('div');
+    scroll.className = 'studio-scroll';
+    awardsRoot.append(scroll);
+    const body = table(scroll, ['Award', 'Free coins', 'Free gems', 'Free QP',
+                                'Diamond coins', 'Diamond gems', 'Diamond QP'], 'studio-fixtures');
+    for (const [key, title] of AWARDS) {
+      const line = body.insertRow();
+      text(line, title);
+      for (const [tier] of TIERS) {
+        for (const [asset] of ASSETS) {
+          cell(line.insertCell(), '', 'number', rows[key]?.[tier]?.[asset], value => {
+            const all = {...config.awards};
+            const award = {...(all[key] ?? {})};
+            const track = {...(award[tier] ?? {})};
+            if (value) track[asset] = value;
+            else delete track[asset];
+            if (Object.keys(track).length) award[tier] = track;
+            else delete award[tier];
+            // An award with nothing in either track is not configured at all.
+            if (Object.keys(award).length) all[key] = award;
+            else delete all[key];
+            config.awards = all;
+            commit(config, {editing: 'awards'});
+          }, {min: 0, max: 1000000});
+        }
+      }
+    }
+    const hint = document.createElement('p');
+    hint.className = 'studio-hint';
+    hint.textContent = 'Leave a row empty to not pay that award. Diamond must match or beat '
+      + 'Free for every asset. Packs and cards go in the JSON editor below.';
+    awardsRoot.append(hint);
+  }
+
   /* ---- Participation modes ----------------------------------------------- */
 
   /* Three independent checkboxes over two stored lists: Solo and Multiplayer are
@@ -1007,6 +1065,23 @@
       }
       commit(config);
     });
+  }
+
+  /* ---- Entry requirement -------------------------------------------------- */
+
+  function drawEntry(config) {
+    const note = form.querySelector('[data-entry-summary]');
+    if (!note) return;
+    const settings = config.entry ?? {};
+    const parts = [];
+    for (const [asset, name] of [['coins', 'coins'], ['gems', 'gems']]) {
+      if (settings[asset]) parts.push(`${Number(settings[asset]).toLocaleString()} ${name}`);
+    }
+    const tier = settings.membership;
+    const cost = parts.length ? parts.join(' and ') : '';
+    note.textContent = !cost && !tier ? 'Free to enter, open to everyone.'
+      : `Entrants pay ${cost || 'nothing'}`
+        + (tier ? ` and need ${tier[0].toUpperCase() + tier.slice(1)} membership or above.` : '.');
   }
 
   /* ---- Playing days ------------------------------------------------------ */
@@ -1387,6 +1462,8 @@
     drawObjectives(config);
     drawRewards(config);
     drawModes(config);
+    drawEntry(config);
+    drawAwards(config);
     drawWindow(config);
     drawSummary(config);
     markInvalidSteps();

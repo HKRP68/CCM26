@@ -22,6 +22,7 @@ from services import competition_ai, event_studio_brackets as brackets
 from services import cipl_picks as picks, event_studio as studio, event_studio_cricket as cricket
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
+from services import event_studio_awards as awards, event_studio_entry as paid_entry
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
 from services import event_studio_progress as progression, event_studio_rules as rules, event_studio_schedule as schedule
 from services.activity_service import log_activity
@@ -120,6 +121,9 @@ def _reserve(db, event, config, competition, user, team, now, *, consent=False):
         StudioParticipant.user_id.is_not(None)))
     if cap >= config["max_users"]:
         raise ValueError("This event has reached its participant capacity.")
+    # The last thing before the seat exists: a refused membership or an unaffordable
+    # fee raises here, and switching franchises above never charges twice.
+    paid_entry.admit(db, user, config, event.id, now)
     entry = StudioParticipant(competition_id=competition.id, event_id=event.id, revision=competition.revision,
                               user_id=user.id, team_key=team, joined_at=now)
     db.add(entry)
@@ -749,6 +753,34 @@ def _reward(db, entrant, source, assets, expires, *, tier=None):
                                        tier=tier or entrant.reward_tier, assets=assets, expires_at=expires))
 
 
+def _settle_awards(db, event, room, config, snapshot, rows, now):
+    """Pay every configured tournament award once, from the published snapshot.
+
+    Each award has its own reward source, so the uniqueness already on
+    studio_competition_rewards makes a repeated finalization a no-op rather than a
+    second payout.
+    """
+    expires = event.closes_at + timedelta(days=config["claim_days"])
+    for entrant in _entries(db, room):
+        if entrant.user_id is None:
+            continue
+        tier = _tier(db, entrant)
+        # Skip what this participant already holds rather than letting the unique
+        # constraint raise: a second settlement must change nothing, not abort.
+        already = set(db.scalars(select(StudioCompetitionReward.source)
+                                 .filter_by(participant_id=entrant.id)))
+
+        def pay(name, assets, paid_tier, *, held=already, member=entrant):
+            if name not in held:
+                held.add(name)
+                _reward(db, member, name, assets, expires, tier=paid_tier)
+
+        earned = awards.settle(db, config, entrant, snapshot, rows, tier, pay)
+        if earned:
+            _audit(db, event.id, "system", "awards_settled", now,
+                   participant=entrant.id, awards=earned, tier=tier)
+
+
 def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None, offender=None):
     if db.get(StudioFixtureResult, row.id):
         return
@@ -871,6 +903,8 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
                 snapshot = insights.finalize_honours(db, room, config, rows, board, now)
                 if snapshot and snapshot["champion_name"]:
                     finale = f'{event.name} has finished. Champion: {snapshot["champion_name"]}.'
+                if snapshot and awards.enabled(config):
+                    _settle_awards(db, event, room, config, snapshot, rows, now)
             if settings.get("manager_profile"):
                 for entry in _entries(db, room):
                     if entry.user_id is None or not _contributions(db, entry):

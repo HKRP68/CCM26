@@ -15,6 +15,7 @@ from models_events import (
 )
 from services import cipl_picks as picks, event_studio as studio, event_studio_cricket as cricket
 from services.match_state_store import A_INNINGS_BREAK
+from services import event_studio_entry as entry_rules
 from services import event_studio_notices as notices
 from services import event_studio_progress as progress, event_studio_rules as rules, event_studio_schedule as schedule
 from services.activity_service import log_activity
@@ -74,7 +75,11 @@ def event_summary(event, config, joined, now):
             "availability": (event.status if event.status in ("paused", "cancelled") else "upcoming" if now < event.opens_at
                              else "closed" if now >= event.closes_at else "live"), "joined": joined,
             "can_join": (event.status in studio.OPEN_STATUSES and event.opens_at <= now < _cutoff(event, config)
-                         and studio.allowed(config["kind"], config["format"])), "timezone": config["timezone"]}
+                         and studio.allowed(config["kind"], config["format"])), "timezone": config["timezone"],
+            # What it costs to enter and who may, so a browser can say so before
+            # anyone taps Join rather than refusing them afterwards.
+            "entry_fee": entry_rules.fee(config), "entry_membership": entry_rules.membership(config),
+            "entry_requirement": entry_rules.describe(config)}
 
 
 def _published(db, event_id):
@@ -147,6 +152,10 @@ def join(db, user, event_id, team_key, mode, now):
         for player in roster:
             player["traits"] = traits.get(player["roster_id"], [])
         studio.best_xi(roster, config)
+    # Membership and the entry fee are settled before the enrollment exists, in this
+    # same transaction, so a refused or unaffordable entry leaves nothing behind.
+    from services import event_studio_entry as paid_entry
+    paid_entry.admit(db, user, config, event.id, now)
     entry = StudioEnrollment(event_id=event.id, user_id=user.id, revision=event.published_number,
                              team_key=team_key, mode=mode, roster=roster, joined_at=now)
     db.add(entry)

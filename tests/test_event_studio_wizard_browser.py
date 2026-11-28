@@ -241,6 +241,43 @@ def test_the_objective_and_reward_editors_write_the_stored_shapes(studio_page):
     assert _config(page)["rewards"]["free"]["win"]["coins"] == 1500
 
 
+def test_the_award_table_writes_both_tracks(studio_page):
+    page = studio_page()
+    page.click('[data-step-to="rewards"]')
+    page.wait_for_timeout(200)
+    rows = page.locator('[data-awards-editor] tbody tr')
+    assert rows.count() == 13  # Every award the specification lists.
+    champion = rows.first
+    champion.locator('input').first.fill("5000")          # Free coins
+    champion.locator('input').first.dispatch_event("change")
+    champion.locator('input').nth(3).fill("9000")         # Diamond coins
+    champion.locator('input').nth(3).dispatch_event("change")
+    page.wait_for_timeout(150)
+    assert _config(page)["awards"]["champion"] == {"free": {"coins": 5000},
+                                                   "diamond": {"coins": 9000}}
+    # Clearing both tracks removes the award rather than leaving an empty bundle.
+    champion.locator('input').first.fill("")
+    champion.locator('input').first.dispatch_event("change")
+    champion.locator('input').nth(3).fill("")
+    champion.locator('input').nth(3).dispatch_event("change")
+    page.wait_for_timeout(150)
+    assert "champion" not in _config(page)["awards"]
+
+
+def test_the_entry_step_states_the_fee_and_membership(studio_page):
+    page = studio_page()
+    page.click('[data-step-to="participation"]')
+    page.wait_for_timeout(150)
+    assert "Free to enter" in page.locator('[data-entry-summary]').inner_text()
+    page.locator('[data-config-path="entry.coins"]').fill("1500")
+    page.locator('[data-config-path="entry.coins"]').dispatch_event("input")
+    page.select_option('[data-config-path="entry.membership"]', "diamond")
+    page.wait_for_timeout(150)
+    note = page.locator('[data-entry-summary]').inner_text()
+    assert "1,500 coins" in note and "Diamond" in note
+    assert _config(page)["entry"] == {"coins": 1500, "gems": 0, "membership": "diamond"}
+
+
 def test_the_review_step_summarises_the_draft(studio_page):
     page = studio_page()
     page.click('[data-step-to="publish"]')

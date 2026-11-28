@@ -412,6 +412,24 @@
           </div>
           <p data-mode-warning role="status"></p>
 
+          <h3>Entry</h3>
+          <p>Entry is free unless you set a fee. A fee is charged in the same transaction
+            that reserves the seat, so an entrant who cannot cover it pays nothing and
+            gets no entry.</p>
+          <div class="studio-grid">
+            <label>Coins entry fee <input type="number" min="0" max="2000000000" data-config-path="entry.coins"></label>
+            <label>Gems entry fee <input type="number" min="0" max="2000000000" data-config-path="entry.gems"></label>
+            <label>Membership required<select data-config-path="entry.membership">
+              <option value="">Open to everyone</option>
+              {% for tier in ('rookie', 'bronze', 'silver', 'platinum', 'diamond') %}
+              <option value="{{ tier }}">{{ tier|capitalize }} and above</option>
+              {% endfor %}
+            </select></label>
+          </div>
+          <p data-entry-summary role="status" class="studio-hint"></p>
+          <p class="studio-hint">One entry per user per event, enforced by the database rather
+            than a setting. A repeating event gives one entry per edition.</p>
+
           <h3>Participation rules</h3>
           <div class="studio-grid">
             <label>Maximum participants <input type="number" min="1" max="5000" data-config-path="max_users"></label>
@@ -571,6 +589,21 @@
                'Live Events award win, loss and tie. A Moment or Boss Battle awards success. Diamond must match or beat Free for every asset.') }}
           </details>
 
+          <h3>Tournament rewards</h3>
+          <p>Paid once when the tournament finishes, from the same Honour Board snapshot
+            players are shown, so a reward can never disagree with the published record.
+            A player award — the caps, MVP, Player of the Final, Winning Captain — pays the
+            manager whose franchise fielded that player.</p>
+          <label class="inline"><input type="checkbox" data-config-path="awards_exclusive">
+            Pay only the most senior award a manager wins (exclusive)</label>
+          <p class="studio-hint" data-awards-mode></p>
+          <div data-awards-editor></div>
+          <details><summary>Edit tournament rewards as JSON</summary>
+            <label>Award bundles<textarea data-config-path="awards" data-value-type="json" class="short" spellcheck="false"></textarea></label>
+            {{ json_example('{\n  "champion": {"free": {"coins": 5000}, "diamond": {"coins": 10000, "gems": 20}},\n  "orange_cap": {"free": {"gems": 5}, "diamond": {"gems": 10},\n                 "diamond_items": [{"kind": "pack", "pack_id": 1}]}\n}',
+               'Keyed by award. Each track takes coins, gems and quest_points, plus free_items and diamond_items for packs and cards. Diamond must match or beat Free for every asset. Awards require the Honour Board.') }}
+          </details>
+
           <h3>Event Pass and star milestones</h3>
           <label class="inline" data-tournament-objectives><input type="checkbox" data-config-path="competition.event_pass"> Offer an Event Pass</label>
           <p class="studio-hint">Event Pass rewards unlock at claimed-star milestones without
@@ -616,7 +649,8 @@
                  ('dressing_room', 'Dressing Room'), ('news', 'Tournament News'), ('manager_profile', 'Manager XP'),
                  ('competitive_rating', 'Multiplayer Elo'), ('qualification', 'Qualification Centre'),
                  ('honour_board', 'Honour Board'), ('group_engagement', 'Hosting group notices'),
-                 ('world_rankings', 'Public room World Rankings'), ('analytics', 'Tournament Analytics')) %}
+                 ('world_rankings', 'Public room World Rankings'), ('analytics', 'Tournament Analytics'),
+                 ('collection_book', 'Collection Book')) %}
               <label class="inline"><input type="checkbox" data-config-path="competition.{{ key }}"> {{ title }}</label>
               {% endfor %}
             </div>
@@ -634,7 +668,9 @@
             </details>
             <p class="studio-hint">Rankings, analytics and collections are shared with Challenge
               League Tournaments, and multiplayer Elo is kept separate from solo play so the two
-              are never ranked against each other.</p>
+              are never ranked against each other. The Collection Book records this event's
+              champions and runners-up when the Honour Board is on, and every verified manager's
+              participation either way; turning it off keeps this event out of it entirely.</p>
           </fieldset>
           {{ step_nav(back='rewards', forward='advanced') }}
         </section>
