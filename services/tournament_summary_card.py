@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
+from config import LEGACY_TOURNAMENT_SEASON
 from services import match_summary_card as base
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def header_palette(colour):
 
 @lru_cache(maxsize=2)
 def original_html(variant=1):
-    """The attached HTML is stored byte-for-byte, including its embedded artwork."""
+    """Load the supplied layout and embedded artwork."""
     return (TEMPLATE_TYPE2 if variant == 2 else TEMPLATE).read_text(encoding="utf-8")
 
 
@@ -121,8 +122,21 @@ def _view_data(data, variant=1):
     margin = re.sub(r"^won\s+by\b", "WIN BY", margin, flags=re.I)
     if margin.lower().startswith("by "):
         margin = "WIN " + margin
-    return dict(innings=innings, tournament=str(data.get("tournament_name") or "TOURNAMENT"),
-                brand=str(data.get("header_right") or ("PREVIEW" if data.get("preview") else "CMU")),
+    season_number = data.get("season_number")
+    season = f"SEASON {season_number}" if season_number is not None else ""
+    tournament = ""
+    name = ""
+    if season:
+        # Older tournament names sometimes included a season label themselves.
+        name = re.sub(r"\s*(?:[·•–—-]\s*)?\b(?:season\s+|s)\d+\b", "",
+                      str(data.get("tournament_name") or ""), flags=re.I).strip(" ·•–—-")
+        tournament = f"{name or 'CMU'} · Season {season_number}"
+        if name.upper() == "CMU":
+            name = ""
+    brand_name = "PREVIEW" if data.get("preview") else "CMU"
+    brand = data.get("header_right") or (f"{brand_name} S{season_number}" if season else "")
+    return dict(innings=innings, tournament=tournament, tournament_name=name,
+                season=season, brand=brand,
                 match=f"MATCH {data['match_no']}" if data.get("match_no") is not None else "MATCH SUMMARY",
                 stadium=str(data.get("stadium") or "—"), pitch=str(pitch or "—").upper(),
                 overs_label="BALLS" if data.get("is_hundred") else "OVERS",
@@ -179,7 +193,7 @@ def generate_tournament_summary(data, *, variant=1):
     except Exception:
         logger.exception("Original HTML summary export failed; install Chromium or set SCORECARD_CHROMIUM_EXECUTABLE")
         return None
-def preview_payload(teams=(), *, tournament_name="CMU · SEASON 5", variant=1):
+def preview_payload(teams=(), *, tournament_name="CMU", season_number=LEGACY_TOURNAMENT_SEASON, variant=1):
     """Explicitly labelled sample data for the admin preview and design tools."""
     if variant == 2:
         raw = json.loads(re.search(r'id="match-data">(.*?)</script>', original_html(2), re.S)[1])
@@ -188,7 +202,8 @@ def preview_payload(teams=(), *, tournament_name="CMU · SEASON 5", variant=1):
         p = dict(inn1_team=names[0], inn1_runs=186, inn1_wickets=6, inn1_overs="20.0",
                  inn2_team=names[1], inn2_runs=172, inn2_wickets=8, inn2_overs="20.0",
                  winner_name=names[0], win_margin_text="by 14 runs", overs_total=20,
-                 tournament_name=tournament_name, match_no=1, stadium=raw["stadium"],
+                 tournament_name=tournament_name, season_number=season_number,
+                 match_no=1, stadium=raw["stadium"],
                  pitch_type=raw["pitch"], potm_name="BEN STOKES", potm_team=names[0],
                  potm_stats="68 (42) · 2/35 (4 OVERS)", potm_runs=68, potm_balls=42,
                  potm_wickets=2, potm_conceded=35, potm_overs="4", special_graphics=True,
@@ -215,6 +230,7 @@ def preview_payload(teams=(), *, tournament_name="CMU · SEASON 5", variant=1):
         inn2_team=b, inn2_runs=199, inn2_wickets=6, inn2_overs="19.4",
         winner_name=b, win_margin_text="by 4 wickets", overs_total=20,
         match_no=20, stadium="MCG, Melbourne", tournament_name=tournament_name,
+        season_number=season_number,
         potm_name="Max Bryant", potm_team=b, potm_stats="48* (26)",
         potm_runs=48, potm_balls=26, potm_fours=4, potm_sixes=2,
         inn1_color="#007f4b", inn2_color="#00cfd9", special_graphics=True,

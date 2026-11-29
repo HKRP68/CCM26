@@ -10,6 +10,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///cricket_bot.db")
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
+# The original summary artwork used this season before matches stored one.
+LEGACY_TOURNAMENT_SEASON = 5
+
 # Bot API 10.4 rich messages (native tables, headings, collapsible/button blocks) for
 # bot-wide text delivery — see services/rich_message_defaults.py. Every rich send
 # falls back to the surface's HTML, so turning this off is always safe; set it

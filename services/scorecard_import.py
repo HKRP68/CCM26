@@ -944,6 +944,8 @@ def record_import(session, plan):
     """
     import json
     from datetime import datetime
+    from config import LEGACY_TOURNAMENT_SEASON
+    from models import Tournament
     from services import tournament_service
 
     fixture = plan["fixture"]
@@ -954,6 +956,8 @@ def record_import(session, plan):
     if fixture.status == "completed" and fixture.is_simulated:
         tournament_service._retract_simulated(session, fixture)
     fixture.status = "completed"
+    tour = session.get(Tournament, fixture.tournament_id)
+    fixture.season_number = tour.season_number if tour else LEGACY_TOURNAMENT_SEASON
     fixture.is_simulated = False
     fixture.replay_claimed_at = None
     fixture.match_id = None            # not a bot-played match
@@ -980,9 +984,7 @@ def record_import(session, plan):
                          fixture.tournament_id)
 
     if fixture.stage == "final" and fixture.winner_team_id:
-        from models import Tournament
-        tournament_service._champion_news(
-            session, session.get(Tournament, fixture.tournament_id), fixture)
+        tournament_service._champion_news(session, tour, fixture)
 
     logger.info("Imported written scorecard onto fixture %s (winner_team=%s, "
                 "%s player lines)", fixture.id, plan["winner_team_id"],

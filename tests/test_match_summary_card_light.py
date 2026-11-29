@@ -91,6 +91,19 @@ class RenderTests(unittest.TestCase):
         image = Image.open(io.BytesIO(self._render()))
         self.assertEqual(image.size, (card.CANVAS_W, card.CANVAS_H))
 
+    def test_season_number_uses_the_existing_match_header(self):
+        from unittest.mock import patch
+
+        for season_number in (12, None):
+            with patch.object(card, '_draw_text', wraps=card._draw_text) as draw_text:
+                self._render(season_number=season_number)
+            label = next(call.args[2] for call in draw_text.call_args_list
+                         if 'MATCH 98' in call.args[2])
+            expected = 'MATCH 98   •   SINGAPORE NATIONAL STADIUM'
+            if season_number:
+                expected = f'SEASON {season_number}   •   {expected}'
+            self.assertEqual(label, expected)
+
     def test_it_renders_with_both_crests(self):
         self._render(inn1_logo_png=_png(), inn2_logo_png=_png((200, 260)))
 

@@ -1,4 +1,4 @@
-"""The supplied HTML stays intact while match data and readable colours change."""
+"""Match data and season branding bind to the supplied HTML layouts."""
 
 import hashlib
 import io
@@ -21,7 +21,7 @@ def bound_data(html):
 class OriginalHTMLTests(unittest.TestCase):
     def test_type2_template_is_preserved_and_uses_runs_wickets(self):
         self.assertEqual(hashlib.sha256(card.TEMPLATE_TYPE2.read_bytes()).hexdigest(),
-                         'e0f9121a5af808942fc44702b4d0cfabec4a224a7e294f177cb450e1b32f47a9')
+                         'c369e16f61cc3d468e1c5f7fa03f7dbdb3f4ac85cca7fbe6dc00b350790effac')
         self.assertEqual(card.build_tournament_summary_html(variant=2), card.original_html(2))
         view = bound_data(card.build_tournament_summary_html(card.preview_payload(variant=2), variant=2))
         self.assertEqual(view['innings'][0]['score'], '186-6')
@@ -29,9 +29,9 @@ class OriginalHTMLTests(unittest.TestCase):
         self.assertEqual(view['innings'][0]['palette']['team'], '#650626')
         self.assertTrue(view['innings'][1]['batters'][0]['impact'])
 
-    def test_the_supplied_template_is_preserved_byte_for_byte(self):
+    def test_the_supplied_template_with_season_placeholders_is_preserved(self):
         self.assertEqual(hashlib.sha256(card.TEMPLATE.read_bytes()).hexdigest(),
-                         '38758bd92de0fb8733291052fbd1f1fd5e5909fc3fb4d20f87975dba98c38c2b')
+                         '24d11fd252d1ec4564404c20c82cac4ff72f4fff5f5971bc076566a6b71b777f')
         self.assertEqual(card.build_tournament_summary_html(), card.original_html())
 
     def test_actual_scores_and_badges_bind_to_the_existing_layout(self):
@@ -43,7 +43,7 @@ class OriginalHTMLTests(unittest.TestCase):
         self.assertTrue(data['innings'][1]['batters'][0]['potm'])
         self.assertTrue(data['innings'][1]['batters'][2]['impact'])
         self.assertEqual(data['figures'], '48*(26)')
-        self.assertIn('class="season-ribbon"', html)
+        self.assertIn('class="season-ribbon" hidden', html)
         self.assertIn('class="winner-inner"', html)
         self.assertIn('class="potm-strip-inner"', html)
         self.assertNotIn('TOP PERFORMERS', html)
@@ -80,6 +80,40 @@ class ReadabilityTests(unittest.TestCase):
 
 
 class OriginalHTMLExportTests(unittest.TestCase):
+    def test_both_html_variants_only_show_season_branding_for_tournaments(self):
+        import shutil
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch(executable_path=shutil.which('chromium'), headless=True,
+                                              args=['--no-sandbox'])
+            try:
+                for variant in (1, 2):
+                    page = browser.new_page(viewport={'width': 1536, 'height': 1024})
+                    payload = card.preview_payload(variant=variant, season_number=12)
+                    payload['tournament_name'] = 'CMU Season 5'
+                    page.set_content(card.build_tournament_summary_html(payload, variant=variant))
+                    self.assertIn('Season 12', page.title())
+                    if variant == 1:
+                        self.assertEqual(page.locator('.season-ribbon').inner_text(), 'SEASON 12')
+                        self.assertEqual(page.locator('.brand-right').inner_text(), 'CMU S12')
+                    else:
+                        self.assertEqual(page.locator('[data-bind="header"]').text_content(),
+                                         'CMU SEASON 12 • MATCH 1')
+
+                    payload.pop('season_number')
+                    page.goto('about:blank')
+                    page.set_content(card.build_tournament_summary_html(payload, variant=variant))
+                    self.assertNotIn('Season', page.title())
+                    if variant == 1:
+                        self.assertFalse(page.locator('.season-ribbon').is_visible())
+                        self.assertFalse(page.locator('.brand-right').is_visible())
+                    else:
+                        self.assertEqual(page.locator('[data-bind="header"]').text_content(), 'MATCH 1')
+                    page.close()
+            finally:
+                browser.close()
+
     def test_type2_browser_handles_long_names_and_highlights_on_either_side(self):
         import copy
         import shutil

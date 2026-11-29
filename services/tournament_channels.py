@@ -229,7 +229,10 @@ async def publish_match(context, state, result, *, photo=None, super_over=None):
             if not image:
                 try:
                     from handlers.cipl_play import _build_cipl_summary_image
-                    image = _build_cipl_summary_image(dict(state), result)
+                    summary_state = dict(state)
+                    if fixture.season_number is not None:
+                        summary_state['tournament_season_number'] = fixture.season_number
+                    image = _build_cipl_summary_image(summary_state, result)
                 except Exception:
                     logger.exception('Channel summary render failed for match %s', state.get('match_id'))
             extra = super_over_image(super_over) if super_over else None
@@ -353,7 +356,7 @@ def queue_fixture_result(session, fixture):
             inn1_runs=fixture.inn1_runs, inn1_wickets=fixture.inn1_wickets, inn1_overs=_overs(fixture.inn1_balls),
             inn2_runs=fixture.inn2_runs, inn2_wickets=fixture.inn2_wickets, inn2_overs=_overs(fixture.inn2_balls),
             winner_name=result['winner'] or 'Match Tied', win_margin_text=fixture.result_text or '',
-            overs_total=tour.overs, tournament_id=tour.id,
+            overs_total=tour.overs, tournament_id=tour.id, season_number=fixture.season_number,
             match_no=fixture.match_no, stadium=fixture.venue, pitch_type=fixture.pitch_type))
     except Exception:
         logger.exception('Manual match summary render failed for fixture %s', fixture.id)

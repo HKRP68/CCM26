@@ -6,6 +6,7 @@ from sqlalchemy import (
     JSON, LargeBinary, Text, UniqueConstraint, text
 )
 from sqlalchemy.orm import relationship
+from config import LEGACY_TOURNAMENT_SEASON
 from database import Base
 
 
@@ -535,6 +536,8 @@ class Match(Base):
     # tournament statistics.
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="SET NULL"),
                            nullable=True, index=True)
+    # Season branding captured at match launch for later summary renders.
+    tournament_season_number = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     expires_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
@@ -3047,6 +3050,8 @@ class Tournament(Base):
     special_graphics_enabled = Column(Boolean, default=False, server_default=text("false"),
                                       nullable=False)
     special_graphics_type = Column(Integer, default=1, server_default=text("1"), nullable=False)
+    season_number = Column(Integer, default=LEGACY_TOURNAMENT_SEASON,
+                           server_default=str(LEGACY_TOURNAMENT_SEASON), nullable=False)
 
     # League-stage structure (the new driver; legacy ``format`` is kept untouched).
     #   single_rr  – one round-robin across all teams
@@ -3357,6 +3362,8 @@ class TournamentMatch(Base):
                            nullable=False, index=True)
     match_id = Column(Integer, ForeignKey("matches.id", ondelete="SET NULL"),
                       nullable=True, index=True)
+    # Also covers manual/imported fixtures that have no Match row.
+    season_number = Column(Integer, nullable=True)
     team1_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True)
     team2_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True)
     winner_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="SET NULL"), nullable=True)

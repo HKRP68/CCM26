@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CMU S5 | Match Summary 01</title>
+<title>CMU | Match Summary 01</title>
 <style>
   *{box-sizing:border-box}
   html,body{margin:0;min-height:100%;background:#021025}
@@ -33,7 +33,7 @@
 </head>
 <body>
 <!-- Edit the match-data JSON at the bottom; the SVG text is updated automatically. -->
-<svg class="graphic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1024" role="img" aria-label="CMU Season 5 match summary with match scores, highlighted impact player and player of the match">
+<svg class="graphic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1024" role="img" aria-label="CMU match summary with match scores, highlighted impact player and player of the match">
 <style>svg text{font-family:Arial,Helvetica,sans-serif;paint-order:stroke;letter-spacing:-.4px}
   .title{font-size:80px;font-weight:1000;fill:#f6f8ff;font-style:italic;letter-spacing:1.5px;filter:url(#titleShadow)}
   .subtitle{font-size:31px;font-weight:900;font-style:italic;fill:#001a3a;letter-spacing:.2px}
@@ -89,7 +89,7 @@
 <!-- season banner -->
 <path d="M560 78 H1102 L1074 112 H534Z" fill="url(#cyan)"/>
 <path d="M542 78 L515 111 M556 78 L529 111 M1129 78 L1101 111 M1144 78 L1116 111" fill="none" stroke="#13c8ff" stroke-width="5"/>
-<text x="815" y="104" text-anchor="middle" class="subtitle" data-bind="header">CMU SEASON 5 • MATCH 01</text>
+<text x="815" y="104" text-anchor="middle" class="subtitle" data-bind="header">MATCH 01</text>
 <!-- pitch and stadium pill -->
 <path d="M421 124 H1260 Q1290 124 1280 145 L1268 163 Q1264 173 1252 173 H407 Q388 172 394 155 L404 136 Q409 124 421 124Z" fill="#09204c" fill-opacity=".86" stroke="#12dcff" stroke-width="3"/>
 <path d="M876 133 V164" stroke="#ffe17e" stroke-width="3"/>
@@ -219,7 +219,7 @@
 <text x="903" y="976" class="potm-stat"><tspan data-bind="potmBat">68 (42)</tspan><tspan fill="#fff">  &amp;  </tspan><tspan data-bind="potmBowl">2-35 (4)</tspan></text>
 </svg>
 <script type="application/json" id="match-data">{
-  "season": "CMU SEASON 5",
+  "season": "",
   "number": "MATCH 01",
   "stadium": "RIVERFRONT ARENA, AHMEDABAD",
   "pitch": "BATTING FRIENDLY",
@@ -333,7 +333,7 @@
   // To reuse this design for the next match, edit ONLY the JSON above.
   // The left-hand rows are batting; right-hand rows are opposition bowling.
   const match = JSON.parse(document.getElementById('match-data').textContent);
-  const lookup = (path) => path === 'header' ? `${match.season} • ${match.number}` : path.split('.').reduce((o,k) => o?.[k], match);
+  const lookup = (path) => path === 'header' ? [match.season, match.number].filter(Boolean).join(' • ') : path.split('.').reduce((o,k) => o?.[k], match);
   document.querySelectorAll('[data-bind]').forEach(el => {
     const value = lookup(el.dataset.bind);
     if (value !== undefined && value !== null) el.textContent = value;

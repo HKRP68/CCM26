@@ -25,6 +25,7 @@ import logging
 from datetime import datetime
 from types import SimpleNamespace
 
+from config import LEGACY_TOURNAMENT_SEASON
 from models import (
     Tournament, TournamentGroup, TournamentTeam, TournamentMatch,
     TournamentPlayerStats, ChallengeLeague, ChallengeTeam,
@@ -1365,6 +1366,7 @@ def delete_tournament_match(session, tournament_match_id):
         tm.is_simulated = False
         tm.replay_claimed_at = None
         tm.match_id = None
+        tm.season_number = None
         tm.winner_team_id = None
         tm.result_text = None
         tm.inn1_runs = tm.inn1_wickets = tm.inn1_balls = None
@@ -1455,6 +1457,7 @@ def record_manual_result(session, fixture_id, *,
     from services.tournament_prize_splits import lock_splits
     lock_splits(session, tour)
     tm.status = "completed"
+    tm.season_number = tour.season_number if tour else LEGACY_TOURNAMENT_SEASON
     tm.is_simulated = False  # simulate_fixture marks its own result afterwards
     tm.winner_team_id = win_id
     tm.result_type = "no_result" if ws == "no_result" else "tie" if win_id is None else "win"
@@ -1863,6 +1866,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
             completed_at=datetime.utcnow(),
         )
         session.add(tm)
+
+    tm.season_number = state.get("tournament_season_number") or LEGACY_TOURNAMENT_SEASON
 
     # Rebuild standings + per-player aggregates from all recorded matches (incl.
     # this one). Flush so the new match row is visible to the rebuild queries.

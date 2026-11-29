@@ -6,7 +6,7 @@ import time
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
-from config import DATABASE_URL
+from config import DATABASE_URL, LEGACY_TOURNAMENT_SEASON
 
 connect_args = {}
 if "sqlite" in DATABASE_URL:
@@ -736,6 +736,7 @@ def _migrate_add_columns():
         "subscription_activated_at": "TIMESTAMP",
     }
     new_match_cols = {
+        "tournament_season_number": "INTEGER",
         "winner_id": "INTEGER",
         "loser_id": "INTEGER",
         "margin_type": "VARCHAR(20)",
@@ -862,11 +863,13 @@ def _migrate_add_columns():
     _try_add("tournaments", "schedule_generated", "BOOLEAN DEFAULT FALSE")
     _try_add("tournaments", "special_graphics_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
     _try_add("tournaments", "special_graphics_type", "INTEGER NOT NULL DEFAULT 1")
+    _try_add("tournaments", "season_number", f"INTEGER NOT NULL DEFAULT {LEGACY_TOURNAMENT_SEASON}")
     _try_add("tournaments", "knockout_type", "VARCHAR(30)")
     _try_add("tournaments", "knockout_config_json", "TEXT")
     _try_add("tournaments", "knockout_generated", "BOOLEAN DEFAULT FALSE")
     _try_add("tournament_teams", "group_id", "INTEGER")
     _try_add("tournament_matches", "status", "VARCHAR(20) DEFAULT 'completed'")
+    _try_add("tournament_matches", "season_number", "INTEGER")
     _try_add("tournament_matches", "group_id", "INTEGER")
     _try_add("tournament_matches", "round_no", "INTEGER DEFAULT 0")
     _try_add("tournament_matches", "league_phase", "INTEGER")

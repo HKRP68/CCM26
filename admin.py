@@ -11202,6 +11202,8 @@ def _build_match_summary_image(match, sc, result_text, arena, pom,
                         or _dt.utcnow()).isoformat(),
             is_spectator=bool(arena.get("is_spectator")),
             match_no=match.id,
+            tournament_id=getattr(match, "tournament_id", None),
+            season_number=getattr(match, "tournament_season_number", None),
         )
         # Archived before the render for the same reason the innings cards are:
         # a summary that fails here is still replayable with /lastscorecard.
@@ -18193,6 +18195,13 @@ def admin_tournament_detail(tournament_id):
                     choice = request.form.get("special_graphics_enabled")
                     if choice not in ("0", "1", "2"):
                         raise ValueError("Choose standard or special tournament graphics.")
+                    season = request.form.get("season_number")
+                    if season is not None:
+                        season = season.strip().lstrip("0")
+                        if (not re.fullmatch(r"[0-9]{1,10}", season)
+                                or int(season) > 2_147_483_647):
+                            raise ValueError("Enter a positive whole number for the season.")
+                        t.season_number = int(season)
                     enabled = choice != "0"
                     variant = 2 if choice == "2" else 1
                     if (bool(t.special_graphics_enabled) != enabled or
@@ -18201,8 +18210,9 @@ def admin_tournament_detail(tournament_id):
                         invalidate_tournament_summary_cache(db, t.id)
                     t.special_graphics_enabled = enabled
                     t.special_graphics_type = variant
+                    design = f"special type {variant}" if enabled else "standard"
                     log_admin(db, "tournament_graphics", "tournament", t.id,
-                              f"special type {variant}" if enabled else "standard")
+                              f"{design}, season {t.season_number}")
                     flash("Tournament match-summary graphics saved.", "success")
                 elif action == "save_fixture_release":
                     _save_tournament_fixture_release(db, t)
@@ -18999,7 +19009,8 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
                  .order_by(TournamentTeam.sort_order, TournamentTeam.id).limit(2).all())
         variant = (2 if request.args.get("variant") == "2" else 1
                    if request.args.get("variant") == "1" else tour.special_graphics_type)
-        payload = preview_payload(teams, tournament_name=tour.name, variant=variant)
+        payload = preview_payload(teams, tournament_name=tour.name,
+                                  season_number=tour.season_number, variant=variant)
         payload.update(summary_visuals(
             db, inn1_team=payload["inn1_team"], inn2_team=payload["inn2_team"],
             tournament_id=tour.id,

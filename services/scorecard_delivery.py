@@ -34,7 +34,8 @@ names, rows, fall of wickets, extras. It deliberately does **not** store the
 admin-tunable accent colours, the text settings, or the teams' logos: those are
 all re-read live in :func:`render_card`, so a card redrawn next month follows
 the theme the admins have now and the crest the team has now, rather than the
-ones in force when the match was played.
+ones in force when the match was played. The season number is match data and
+is kept with the summary for replay.
 """
 
 import asyncio
@@ -43,6 +44,8 @@ import json
 import logging
 
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter, TimedOut
+
+from config import LEGACY_TOURNAMENT_SEASON
 
 logger = logging.getLogger(__name__)
 
@@ -372,6 +375,8 @@ def render_card(card_type, payload):
             return generate(**_accepted_kwargs(generate, payload))
         if card_type == CARD_SUMMARY:
             from services.match_summary_card import generate_match_summary
+            if payload.get("tournament_id") and payload.get("season_number") is None:
+                payload["season_number"] = LEGACY_TOURNAMENT_SEASON
             # A drawn team name can carry a label (" (Bot)") that no crest is
             # filed under; a mode that adds one stores the clean name beside it.
             payload.update(_summary_style(
@@ -439,6 +444,30 @@ def invalidate_tournament_summary_cache(session, tournament_id):
     ).update({MatchScorecardImage.file_id: None}, synchronize_session=False)
 
 
+def _restore_summary_season(session, match_id, payload):
+    """Fill the season of an older or innings-derived summary from its match."""
+    if "season_number" in payload:
+        return
+    from models import Match, TournamentMatch
+    match = session.get(Match, match_id)
+    tournament_id = payload.get("tournament_id") or (match.tournament_id if match else None)
+    season = match.tournament_season_number if match else None
+    if season is None:
+        # Older linked fixtures may predate the tournament columns on Match.
+        fixtures = (session.query(TournamentMatch.tournament_id, TournamentMatch.season_number)
+                    .filter_by(match_id=match_id))
+        if tournament_id is not None:
+            fixtures = fixtures.filter_by(tournament_id=tournament_id)
+        fixture = fixtures.order_by(TournamentMatch.id).first()
+        if fixture:
+            tournament_id, season = fixture
+    if tournament_id is not None:
+        payload["tournament_id"] = tournament_id
+        season = season if season is not None else LEGACY_TOURNAMENT_SEASON
+    if season is not None:
+        payload["season_number"] = season
+
+
 def record_cards(match_id, chat_id, cards):
     """Persist render-ready payloads for one or more cards of a match.
 
@@ -471,8 +500,10 @@ def record_cards(match_id, chat_id, cards):
                            MatchScorecardImage.innings == innings,
                            MatchScorecardImage.card_type == card_type)
                    .first())
-            payload_json = json.dumps(card.get("payload") or {},
-                                      separators=(",", ":"), default=str)
+            payload = dict(card.get("payload") or {})
+            if card_type == CARD_SUMMARY:
+                _restore_summary_season(session, match_id, payload)
+            payload_json = json.dumps(payload, separators=(",", ":"), default=str)
             caption = _fit_caption(card.get("caption"))
             order = _sort_key(card)
             sort_order = order[0] * 10 + order[1]
@@ -584,6 +615,8 @@ def load_cards(match_id, session=None):
                 logger.exception("scorecard payload for match %s card %s is "
                                  "not valid JSON", match_id, row.id)
                 payload = {}
+            if row.card_type == CARD_SUMMARY and isinstance(payload, dict):
+                _restore_summary_season(session, match_id, payload)
             out.append({
                 "match_id": row.match_id,
                 "chat_id": row.chat_id,

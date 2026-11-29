@@ -462,6 +462,11 @@ def _build_super_over_card(so):
         win_uid = so.get("_winner_uid")
         win_name = so["teams"][win_uid]["name"] if win_uid in so["teams"] else ""
         margin = so.get("_margin_text", "won the Super Over")
+        main_state = so.get("main_state") or {}
+        season_number = main_state.get("tournament_season_number")
+        if season_number is None and main_state.get("tournament_id"):
+            from config import LEGACY_TOURNAMENT_SEASON
+            season_number = LEGACY_TOURNAMENT_SEASON
 
         # Each innings carries the owning user's id, so both crests and both
         # team colours resolve directly. This card calls the generator itself
@@ -497,6 +502,7 @@ def _build_super_over_card(so):
                 "inn2": {"team": b["team"], "batters": b["batters"], "bowlers": b["bowlers"]},
             },
             match_no=so.get("mid"),
+            season_number=season_number,
             header_left="SUPER", header_right=(f"OVER {so['so_number']}" if so.get("so_number", 1) > 1 else "OVER"),
             text_settings=text_settings,
         )

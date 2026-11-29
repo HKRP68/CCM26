@@ -613,6 +613,7 @@ def mark_bot_match(state, bot_user_id, difficulty=None, play_mode=None):
                          state.get("match_id"))
     # A practice match must never touch a tournament table or a tour series.
     state["tournament_id"] = None
+    state.pop("tournament_season_number", None)
     state["tournament_team_by_user"] = {}
     state["tournament_tteam_by_user"] = {}
     state["reserved_fixture_id"] = None
@@ -1975,6 +1976,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         # An official tournament match is recorded against the active tournament.
         # The same two teams may meet any number of times in a tournament.
         tournament_id = None
+        season_number = None
         if draft.get("is_tournament") and draft.get("tournament_id"):
             tid = draft.get("tournament_id")
             from services.challenge_squad import team_id_for_players
@@ -2002,6 +2004,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                                 "pick a fit XI.")
                     return
             tournament_id = tid
+            season_number = _tour.season_number if _tour else None
             draft["tournament_team_by_user"] = {host.id: host_cid, target.id: target_cid}
             # For a fixture-gated tournament, atomically reserve this pair's open
             # fixture (scheduled → live) so a concurrent draft in another chat can't
@@ -2160,6 +2163,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             chat_id=draft["chat_id"], created_at=datetime.utcnow(),
             expires_at=datetime.utcnow() + timedelta(seconds=expire_seconds),
             tournament_id=tournament_id,
+            tournament_season_number=season_number,
         )
         session.add(match)
         # CL Tour: bind this Match to its series slot (marks the slot 'playing')
@@ -2205,6 +2209,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         # Remembered so a later tap (and the failure path below) can tell whether
         # the launch actually produced a playable board — see _live_cipl_state.
         draft["match_id"] = match.id
+        draft["tournament_season_number"] = season_number
         match_obj = SimpleMatch(match.id, match.overs, match.stadium)
         pitch_type = match.pitch_type
     except Exception:
@@ -2386,6 +2391,7 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
     # the active Challenge League Tournament when it completes.
     if draft:
         state["tournament_id"] = draft.get("tournament_id")
+        state["tournament_season_number"] = draft.get("tournament_season_number")
         state["mid_match_injury_chance"] = medical.chance_percent(draft.get("mid_match_injury_chance"))
         state["tournament_team_by_user"] = draft.get("tournament_team_by_user") or {}
         state["reserved_fixture_id"] = draft.get("reserved_fixture_id")
@@ -6724,6 +6730,7 @@ def cipl_summary_payload(state, result):
         "inn2_user_id": inn2_uid,
         "league_key": state.get("league_key"),
         "tournament_id": state.get("tournament_id"),
+        "season_number": state.get("tournament_season_number"),
         "inn1_challenge_team_id": _cipl_challenge_team_id(state, inn1_uid),
         "inn2_challenge_team_id": _cipl_challenge_team_id(state, inn2_uid),
         # A Live Event side's crest: the published revision's own URL, since it

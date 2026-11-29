@@ -4,10 +4,12 @@
   const ns = 'http://www.w3.org/2000/svg';
   const node = key => svg.querySelector(`[data-bind="${key}"]`);
   const put = (key, value) => {const el = node(key); el.textContent = value; return el;};
-  const fit = (el, width, minimum=16) => {
+  const fit = (el, width, minimum=16, suffix='') => {
     let size = parseFloat(getComputedStyle(el).fontSize);
     while (el.getComputedTextLength() > width && size > minimum) el.style.fontSize = `${--size}px`;
-    while (el.getComputedTextLength() > width && el.textContent.length > 4) el.textContent = el.textContent.slice(0,-2)+'…';
+    while (el.getComputedTextLength() > width && el.textContent.length > suffix.length + 4) {
+      el.textContent = el.textContent.slice(0, -suffix.length - 2) + '…' + suffix;
+    }
   };
   const make = (tag, attrs, text) => {
     const el = document.createElementNS(ns, tag);
@@ -20,9 +22,11 @@
       stop.setAttribute('stop-color',colours[Math.min(colours.length-1,Math.round(i*(colours.length-1)/(stops.length-1||1)))]);
     });
   };
-  put('header', `${data.tournament} • ${data.match}`);
+  const seasonHeader = data.tournament_name ? `${data.season} · ${data.tournament_name}` : `CMU ${data.season}`;
+  const matchSuffix = ` • ${data.match}`;
+  const heading = put('header', data.season ? seasonHeader + matchSuffix : data.match);
   put('stadium',data.stadium.toUpperCase());put('pitch',data.pitch);
-  fit(node('header'),520,17);fit(node('stadium'),345,13);fit(node('pitch'),275,13);
+  fit(heading,520,17,data.season ? matchSuffix : '');fit(node('stadium'),345,13);fit(node('pitch'),275,13);
   svg.querySelector('#impact-highlight')?.remove();
   data.innings.forEach((innings,index) => {
     const key = index ? 'teamB' : 'teamA', p = innings.palette;
@@ -88,6 +92,6 @@
     el.style.cursor='text';
     el.addEventListener('dblclick',()=>{const value=window.prompt('Edit preview text',el.textContent);if(value!==null)el.textContent=value;});
   });
-  document.title=`${data.tournament} — ${data.match} — Spacial Type 2`;
-  svg.setAttribute('aria-label',`${data.tournament} ${data.match} summary, Spacial Type 2`);
+  document.title = [data.tournament, data.match, 'Spacial Type 2'].filter(Boolean).join(' — ');
+  svg.setAttribute('aria-label', [data.tournament, `${data.match} summary`, 'Spacial Type 2'].filter(Boolean).join(', '));
 })();

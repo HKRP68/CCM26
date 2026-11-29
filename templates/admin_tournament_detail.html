@@ -119,9 +119,13 @@
           <option value="2" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type == 2 else '' }}>Spacial Type 2 · Team colours</option>
         </select>
       </div>
+      <div>
+        <label for="summary-season-number">Season Number</label>
+        <input type="number" name="season_number" id="summary-season-number" min="1" max="2147483647" step="1" value="{{ t.season_number }}" required>
+      </div>
       <div style="align-self:end;"><button class="btn btn-primary" type="submit">Save graphics</button></div>
     </form>
-    <p style="color:var(--muted);font-size:.82rem;">Applies to this tournament's new summaries and scorecards rendered again with /lastscorecard. Team colours and crests come from the participating teams. Existing Telegram images keep their original appearance.</p>
+    <p style="color:var(--muted);font-size:.82rem;">The season number applies to new matches. Replayed summaries use the match's original season number and the selected design. Team colours and crests come from the participating teams.</p>
     <details>
       <summary style="cursor:pointer;">Preview special graphics with your teams</summary>
       <p style="color:var(--muted);font-size:.82rem;">Sample scores and players; previewing does not change your tournament.</p>

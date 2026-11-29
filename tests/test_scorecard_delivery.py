@@ -613,6 +613,40 @@ class PersistenceTests(unittest.TestCase):
     def test_a_chat_with_no_matches_reports_none(self):
         self.assertIsNone(sd.latest_match_id_for_chat(-4004))
 
+    def test_replaying_summaries_keeps_the_match_season_after_settings_change(self):
+        import json
+        from database import get_session
+        from models import Match, MatchScorecardImage, Tournament, TournamentMatch
+
+        with get_session() as session:
+            tour = Tournament(name="Replay Cup", season_number=8)
+            session.add(tour)
+            session.flush()
+            played = Match(user1_id=1, user2_id=2, tournament_id=tour.id,
+                           tournament_season_number=tour.season_number)
+            legacy = Match(user1_id=1, user2_id=2)
+            session.add_all([played, legacy])
+            session.flush()
+            session.add(TournamentMatch(tournament_id=tour.id, match_id=legacy.id))
+            legacy_payload = sd.derive_summary_payload(_innings_cards(legacy.id))
+            session.add(MatchScorecardImage(match_id=legacy.id, innings=0, card_type="summary",
+                                            payload_json=json.dumps(legacy_payload)))
+            played_id, legacy_id = played.id, legacy.id
+            session.commit()
+
+            # Rebuild the first summary from innings alone, as /lastscorecard can do.
+            sd.record_cards(played_id, -1001, _innings_cards(played_id))
+            tour.season_number = 13
+            session.commit()
+        rebuilt = sd.ensure_summary_card(played_id, sd.load_cards(played_id))[-1]
+        legacy_card = sd.load_cards(legacy_id)[0]
+        with unittest.mock.patch('services.match_summary_card.generate_match_summary',
+                                 autospec=True, return_value=b'png') as render, \
+             unittest.mock.patch.object(sd, '_summary_style', return_value={}):
+            for archived, season in ((rebuilt, 8), (legacy_card, 5)):
+                self.assertEqual(sd.render_card('summary', archived['payload']), b'png')
+                self.assertEqual(render.call_args.kwargs['season_number'], season)
+
     def test_a_payload_that_is_not_valid_json_yields_an_empty_dict(self):
         """A corrupted row must not take the whole replay down — the other
         cards of that match are still deliverable."""

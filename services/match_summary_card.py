@@ -559,7 +559,7 @@ def _initials(name, limit=3):
 # ══════════════════════════════════════════════════════════════════════
 
 def _draw_header(img, draw, ts, *, match_no, stadium, header_left, header_right,
-                 tagline, theme=NORMAL):
+                 tagline, theme=NORMAL, season_number=None):
     festive = theme != NORMAL
     palette = theme_definition(theme)
     header_ink = palette.ink
@@ -613,6 +613,8 @@ def _draw_header(img, draw, ts, *, match_no, stadium, header_left, header_right,
     venue = _txt(ts, "match_no", f"MATCH {match_no}" if match_no else "MATCH")
     place = _txt(ts, "stadium", (stadium or "").strip())
     label = f"{venue}   •   {place}".upper() if place else venue.upper()
+    if season_number is not None:
+        label = f"SEASON {season_number}   •   {label}"
     x0, y0, x1, y1 = PILL
     label = _fit(draw, label, pill_font, (x1 - x0) - 74, 8)
     width = max(_tracked_w(draw, label, pill_font, 2.4) + 74, 300)
@@ -1374,6 +1376,7 @@ def generate_match_summary(*,
     special_graphics=False,
     special_graphics_type=1,
     tournament_name=None,
+    season_number=None,
 ) -> bytes | None:
     """Render the match summary card. Returns PNG bytes or ``None`` on failure.
 
@@ -1409,7 +1412,7 @@ def generate_match_summary(*,
                             if isinstance(match_date, datetime) else "")
         _draw_header(img, draw, ts, match_no=match_no, stadium=venue,
                      header_left=header_left, header_right=header_right,
-                     tagline=tagline, theme=theme)
+                     tagline=tagline, theme=theme, season_number=season_number)
         if conditions:
             _draw_conditions_strip(img, draw, ts, HEADER_H + STRIP_GAP, conditions)
 

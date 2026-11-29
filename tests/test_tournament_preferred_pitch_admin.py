@@ -196,6 +196,19 @@ class PreferredPitchAdminTests(unittest.TestCase):
         self.assertTrue(t.special_graphics_enabled)
         self.assertIn("Special tournament graphics", body)
 
+    def test_season_number_is_saved_and_used_by_the_tournament_preview(self):
+        t = self.create()
+        self.assertIn('name="season_number"', self.detail(t))
+        data = {"action": "save_graphics", "special_graphics_enabled": "0"}
+        self.detail(t, {**data, "season_number": "12"})
+        self.assertEqual(t.season_number, 12)
+        self.detail(t, {**data, "season_number": "2.5"})
+        self.assertEqual(t.season_number, 12)
+        for variant in (1, 2):
+            response = self.client.get(f"/tournaments/{t.id}/summary-preview.html?variant={variant}")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('"season": "SEASON 12"', response.get_data(as_text=True))
+
     def test_type2_can_be_selected_and_previewed_without_changing_type1(self):
         import io
         from PIL import Image

@@ -2438,6 +2438,7 @@ async def _launch_match(context, draft, decision, winner_side):
         # Match row, so the reservation and the match can never diverge.
         lpt = draft.get("lpt") or None
         tournament_id = None
+        season_number = None
         if lpt and not fixed_guest:
             from services import lp_tournament_service as _lpt
             tour = _lpt.get_tournament(session, lpt["tournament_id"])
@@ -2456,6 +2457,7 @@ async def _launch_match(context, draft, decision, winner_side):
                     "Nothing was recorded — start it again when it's playable.")
                 return
             tournament_id = tour.id
+            season_number = tour.season_number
             from services import concussion_substitute as medical
             draft["mid_match_injury_chance"] = medical.chance_for(tour)
             draft["lpt_reserved_fixture_id"] = fixture_id
@@ -2492,6 +2494,7 @@ async def _launch_match(context, draft, decision, winner_side):
             chat_id=draft["chat_id"], created_at=datetime.utcnow(),
             expires_at=datetime.utcnow() + timedelta(seconds=MATCH_EXPIRE),
             tournament_id=tournament_id,
+            tournament_season_number=season_number,
         )
         session.add(match)
         # Bind the reserved Lets Play fixture to this Match in the same
@@ -2556,6 +2559,7 @@ async def _launch_match(context, draft, decision, winner_side):
     # ChallengeTeam to resolve it through.
     if lpt and not _fixed_guest(draft):
         state["tournament_id"] = tournament_id
+        state["tournament_season_number"] = season_number
         from services import concussion_substitute as medical
         state["mid_match_injury_chance"] = medical.chance_percent(draft.get("mid_match_injury_chance"))
         state["tournament_tteam_by_user"] = {

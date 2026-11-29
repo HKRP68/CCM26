@@ -41,9 +41,11 @@
       fitText(name, row.clientWidth - reserved, 16);
     });
   };
-  document.title = `${data.tournament} — ${data.match} Summary`;
-  setText('.season-ribbon > span', data.tournament);
-  setText('.brand-right', data.brand);
+  document.title = [data.tournament, `${data.match} Summary`].filter(Boolean).join(' — ');
+  const season = setText('.season-ribbon > span', [data.season, data.tournament_name].filter(Boolean).join(' · '));
+  season.parentElement.hidden = !data.season;
+  const brand = setText('.brand-right', data.brand);
+  brand.hidden = !data.brand;
   setText('.meta .match', data.match);
   setText('.meta .stadium [contenteditable]', data.stadium.toUpperCase());
   setText('.meta .pitch strong', data.pitch);
@@ -79,11 +81,11 @@
     const small = document.createElement('small'); small.textContent = '(' + balls; figures.append(small);
   }
   fitText(figures, 260, 18);
-  fitText(document.querySelector('.season-ribbon > span'), 310, 14);
-  fitText(document.querySelector('.brand-right'), 260, 14);
+  if (data.season) fitText(season, 310, 14);
+  if (data.brand) fitText(brand, 260, 14);
   fitText(document.querySelector('.meta .stadium [contenteditable]'), 290, 13);
   fitText(document.querySelector('.meta .match'), 164, 15);
   fitText(document.querySelector('.meta .pitch strong'), 110, 15);
   if (!window.CMU_SUMMARY_EDITABLE) document.querySelectorAll('[contenteditable]').forEach(node => node.contentEditable = 'false');
-  document.getElementById('viewport').setAttribute('aria-label', `${data.tournament} match summary, 16 by 9 aspect ratio`);
+  document.getElementById('viewport').setAttribute('aria-label', `${document.title}, 16 by 9 aspect ratio`);
 })();

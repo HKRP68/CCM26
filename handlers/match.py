@@ -7016,6 +7016,7 @@ async def _end_innings(ctx, mid):
                 "inn2_user_id": inn2_uid,
                 "tournament_id": (inn1_event.get("tournament_id")
                                   or inn2_event.get("tournament_id")),
+                "season_number": s.get("tournament_season_number"),
                 "league_key": (inn1_event.get("league_key")
                                or inn2_event.get("league_key")),
                 "inn1_tournament_team_id": inn1_event.get("tournament_team_id"),
