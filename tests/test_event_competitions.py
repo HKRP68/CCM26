@@ -343,18 +343,30 @@ def test_telegram_browser_is_owned_and_group_lobby_is_shared(sessions, monkeypat
         db.commit()
     def screen(user, *parts):
         return chat._dispatch(user, -77, False, [str(part) for part in parts], {})
-    text, rows, _ = screen(host_id, "browser", host_id, 0)
-    assert "Summer Cup" in text and "Unpublished" not in text
-    assert [button.text for button in rows[0]] == ["Join", "Next", "Close"]
+    def tap(user, panel, label):
+        data = next(b.callback_data for row in panel[1] for b in row if b.text == label)
+        return screen(user, *data.split(":")[1:])
+
+    browser = screen(host_id, "browser", host_id, 0)
+    assert "Summer Cup" in browser[0] and "Unpublished" not in browser[0]
+    assert [button.text for button in browser[1][1]] == ["Previous", "Next"]
     with pytest.raises(ValueError, match="your own"):
         screen(guest_id, "browser", host_id, 1)
-    text, rows, _ = screen(host_id, "open", host_id, event_id)
-    assert [row[0].text for row in rows[:3]] == ["Join Solo", "Join Team", "Join Existing Lobby"]
-    text, rows, _ = screen(host_id, "create", host_id, event_id, "multi", 0)
-    assert "Multiplayer lobby" in text
-    data = next(b.callback_data for row in rows for b in row if b.callback_data.startswith("ec:seat:"))
-    text, rows, _ = screen(guest_id, *data.split(":")[1:])
-    assert "Tournament started" in text
+    tutorial = tap(host_id, browser, "Join Event")
+    menu = tap(host_id, tutorial, "Skip")
+    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Team Multiplayer", "Join Existing Lobby"]
+    team = tap(host_id, menu, "Team Multiplayer")
+    selected = tap(host_id, team, "Select Team")
+    review = tap(host_id, selected, "Confirm Team")
+    welcome = tap(host_id, review, "Confirm Enrollment")
+    room = tap(host_id, welcome, "Registration Lobby")
+    assert "Multiplayer lobby" in room[0]
+    seat = next(b.text for row in room[1] for b in row if b.callback_data.startswith("ec:seat:"))
+    review = tap(guest_id, room, seat)
+    welcome = tap(guest_id, review, "Confirm Enrollment")
+    assert "Welcome" in welcome[0]
+    with sessions() as db:
+        assert db.scalar(select(StudioCompetition.status).filter_by(event_id=event_id)) == "running"
 
 
 def test_authenticated_competition_routes(tmp_path):

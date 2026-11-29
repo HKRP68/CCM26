@@ -76,14 +76,21 @@ def test_shared_group_message_survives_lobby_restart_claim_race_and_expiry(sessi
     # All aliases enter this same handler, then the owner-bound browser hands
     # franchise buttons in the hosting group to any eligible manager.
     monkeypatch.setattr(clock, "utcnow", classmethod(lambda cls: NOW))
-    browser = telegram._dispatch(host_tg, host_chat, False, ["browser", str(host_tg), "0"], {})
-    assert [button.text for button in browser[1][0]] == ["Join", "Next", "Close"]
-    join = browser[1][0][0].callback_data.split(":")[1:]
-    menu = telegram._dispatch(host_tg, host_chat, False, join, {})
-    assert [row[0].text for row in menu[1][:3]] == ["Join Solo", "Join Team", "Join Existing Lobby"]
-    teams = telegram._dispatch(host_tg, host_chat, False, menu[1][1][0].callback_data.split(":")[1:], {})
-    confirm = telegram._dispatch(host_tg, host_chat, False, teams[1][0][0].callback_data.split(":")[1:], {})
-    telegram._dispatch(host_tg, host_chat, False, confirm[1][0][0].callback_data.split(":")[1:], {})
+    def host_press(parts):
+        return telegram._dispatch(host_tg, host_chat, False, parts, {})
+
+    def control(panel, label):
+        return next(button.callback_data.split(":")[1:] for row in panel[1] for button in row if button.text == label)
+
+    browser = host_press(["browser", str(host_tg), "0"])
+    assert [button.text for button in browser[1][1]] == ["Previous", "Next"]
+    tutorial = host_press(control(browser, "Join Event"))
+    menu = host_press(control(tutorial, "Skip"))
+    assert [row[0].text for row in menu[1][:3]] == ["Solo", "Team Multiplayer", "Join Existing Lobby"]
+    teams = host_press(control(menu, "Team Multiplayer"))
+    selected = host_press(control(teams, "Select Team"))
+    confirm = host_press(control(selected, "Confirm Team"))
+    host_press(control(confirm, "Confirm Enrollment"))
     with sessions() as db:
         room = db.scalar(select(StudioCompetition).filter_by(event_id=event_id))
         room_id = room.id
@@ -108,7 +115,8 @@ def test_shared_group_message_survives_lobby_restart_claim_race_and_expiry(sessi
     def claim(tg):
         barrier.wait(timeout=10)
         try:
-            telegram._dispatch(tg, host_chat, False, seat, {})
+            review = telegram._dispatch(tg, host_chat, False, seat, {})
+            telegram._dispatch(tg, host_chat, False, control(review, "Confirm Enrollment"), {})
             return True
         except (studio.Conflict, ValueError):
             return False
@@ -437,15 +445,21 @@ def _seed_restart():
         bot = BotTranscript()
         asyncio.run(telegram.command(update, SimpleNamespace(args=[], user_data={}, bot=bot)))
         assert len(bot.sent) == 1
-        assert [button.text for button in bot.sent[0].reply_markup.inline_keyboard[0]] == ["Join", "Next", "Close"]
+        assert bot.sent[0].reply_markup.inline_keyboard[0][0].text == "Join Event"
     def press(*parts):
         return telegram._dispatch(host, host, True, list(map(str, parts)), {})
+    def tap(panel, label):
+        button = next(button for row in panel[1] for button in row if button.text == label)
+        return press(*button.callback_data.split(":")[1:])
+
     browser = press("browser", host, 0)
-    menu = press(*browser[1][0][0].callback_data.split(":")[1:])
-    assert "EVENT_STUDIO_MULTIPLAYER" in menu[0]
-    teams = press(*menu[1][0][0].callback_data.split(":")[1:])
-    preview = press(*teams[1][0][0].callback_data.split(":")[1:])
-    dash = press(*preview[1][0][0].callback_data.split(":")[1:])
+    tutorial = tap(browser, "Join Event")
+    viewer = tap(tutorial, "Skip")
+    assert "Enrollment · Team" in viewer[0]
+    selection = tap(viewer, "Select Team")
+    preview = tap(selection, "Confirm Team")
+    welcome = tap(preview, "Confirm Enrollment")
+    dash = tap(welcome, "Tournament Hub")
     assert any(button.text == "Play Next Match" for row in dash[1] for button in row)
 
     with get_session() as db:

@@ -254,7 +254,7 @@ def public_lobbies(db, user, now):
         .where(StudioLobbyPolicy.visibility == "public", StudioCompetition.status == "lobby",
                StudioCompetition.join_until > now, StudioEvent.status.in_(studio.OPEN_STATUSES))
         .order_by(StudioCompetition.join_until, StudioCompetition.id).limit(30)).all()
-    return [{"id": room.id, "name": event.name, "closes_at": schedule.utc_text(room.join_until)}
+    return [{"id": room.id, "event_id": event.id, "name": event.name, "closes_at": schedule.utc_text(room.join_until)}
             for room, event in rows if _registration_open(event, _config(db, room), now)]
 
 

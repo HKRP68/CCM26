@@ -503,11 +503,21 @@ def _dispatch(telegram_id, parts=None, kind=None, drafts=None, delivery=None):
             db.commit()
         event_id = _part(parts, 1, "event id")
         game_id = None
-        if action == "show":
+        if action in ("show", "teams", "team_preview", "join"):
             event, config = play._published(db, event_id)
-            if config.get("objective_scope") == "tournament":
-                from handlers.event_competitions import event_panel
-                return event_panel(db, user, event_id, now)
+            if config["kind"] == "live":
+                from handlers.event_competitions import _enroll_panel, _open_enrollment, event_panel
+
+                if config.get("objective_scope") == "tournament":
+                    return event_panel(db, user, event_id, now)
+                if not play._enrollment(db, event_id, user.id):
+                    if action == "show":
+                        return _open_enrollment(db, user, event_id, now, private=True)
+                    index = _part(parts, 3, "team index") if action != "teams" else 0
+                    step = {"teams": "teams", "team_preview": "selected", "join": "review"}[action]
+                    return _enroll_panel(db, user, event, config, now, parts[2], step, index)
+                if action == "join":
+                    action = "show"
         if action == "join":
             event = play.detail(db, user, event_id, now)
             choice = _part(parts, 3, "team")

@@ -7,6 +7,14 @@ from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, Integer,
 from database import Base
 
 
+class StudioTelegramTutorial(Base):
+    __tablename__ = "studio_telegram_tutorials"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True,
+                     autoincrement=False)
+    completed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class StudioEvent(Base):
     __tablename__ = "studio_events"
 
