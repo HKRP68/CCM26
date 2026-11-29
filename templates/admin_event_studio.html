@@ -8,6 +8,11 @@
 :root:not([data-theme="dark"]) .studio .btn-primary {background: var(--brand-dark)}
 .studio .btn-ghost, .studio label.inline {color: var(--studio-muted)}
 .studio .btn-ghost:hover {color: var(--text)}
+.studio .studio-danger {color: var(--studio-error); border: 1px solid currentColor}
+.studio .studio-danger:hover {text-decoration: underline}
+.studio .studio-delete-confirm {max-width: 19rem; margin-block: 1rem}
+.studio .studio-deletion-impact {margin-block: .5rem 1rem; padding-inline-start: 1.2rem}
+.studio .studio-deletion-impact li {margin-block: .3rem}
 .studio [role="alert"] {white-space: pre-line}
 .studio p {max-width: 72ch; color: var(--studio-muted)}
 .studio label:not(.inline) {color: var(--studio-muted)}
@@ -96,7 +101,54 @@
   <p><a href="{{ url_for('admin_competition_operations') }}">Competition Operations</a></p>
   {% endif %}
   {% if error %}<p class="studio-panel" role="alert">{{ error }}</p>{% endif %}
-  {% if not event %}
+  {% if deletion_review %}
+    <section class="studio-panel" aria-labelledby="deletion-heading">
+      <h3 id="deletion-heading">{{ 'Recently Deleted' if removal else 'Delete Event' }}</h3>
+      {% if removal %}
+        <p>Deleted {{ removal.removed_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ removal.removed_by }}. Previous status: {{ status_labels[removal.previous_label] }}.</p>
+      {% else %}
+        <p>Current status: {{ status_labels[impact.dashboard_status] }}.</p>
+      {% endif %}
+      <h4>Deletion impact</h4>
+      <ul class="studio-deletion-impact">
+        <li>{{ impact.participants }} participants · {{ impact.competitions }} shared competition rooms</li>
+        <li>{{ impact.matches }} matches, {{ impact.unresolved }} unfinished, and {{ impact.results }} recorded results</li>
+        <li>{{ impact.earned_rewards }} claimable rewards and {{ impact.earned_star_claims }} claimable star awards to settle</li>
+        <li>{{ impact.coins_paid }} coins and {{ impact.gems_paid }} gems paid in entry fees</li>
+        <li>{{ impact.coins_refund }} coins and {{ impact.gems_refund }} gems in applicable entry-fee refunds</li>
+        {% if impact.linked_events %}<li>{{ impact.linked_events }} published events link to this edition</li>{% endif %}
+      </ul>
+      {% if active_deletion %}<p>Deleting this event stops unfinished matches, closes registration and stops scheduled jobs. If you later restore it, it returns as Cancelled.</p>{% endif %}
+      {% if removal %}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
+        <button class="btn btn-primary" name="action" value="restore">Restore Event</button>
+      </form>
+      {% else %}
+      <h4>Soft Delete</h4>
+      <p>Move this event to Recently Deleted and hide it from players. Historical statistics and reward records remain available for reference.</p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
+        <input type="hidden" name="impact" value="{{ impact_key }}">
+        <label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm soft delete</label>
+        <div class="studio-toolbar"><button class="btn btn-ghost studio-danger" name="action" value="soft">Soft Delete</button></div>
+      </form>
+      {% endif %}
+      <h4>Permanent Delete</h4>
+      <p>Erase the event, fixtures, statistics, and event-specific reward records. Wallet transaction history and items already granted to players are kept.</p>
+      {% if impact.linked_events %}<p>Linked editions stay in place. Prerequisites and previous-edition eligibility may stop working once this edition’s results are erased.</p>{% endif %}
+      <p><strong>This action is irreversible.</strong></p>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
+        <input type="hidden" name="impact" value="{{ impact_key }}">
+        <label class="studio-delete-confirm">Type DELETE to confirm <input name="confirm" pattern="DELETE" required autocomplete="off" spellcheck="false"></label>
+        <button class="btn btn-ghost studio-danger" name="action" value="permanent">Permanently Delete Event</button>
+      </form>
+    </section>
+  {% elif not event %}
     <form class="studio-panel" method="post" id="create-event">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Create New Event</h3>
@@ -117,7 +169,7 @@
       </details>
       <div class="studio-toolbar"><button class="btn btn-primary">Create New Event</button></div>
     </form>
-    <section class="studio-panel"><h3>Events</h3>
+    <section class="studio-panel" aria-labelledby="studio-events-heading"><h3 id="studio-events-heading">Events</h3>
       <form method="get" class="studio-toolbar">
         <label>Search events <input type="search" name="q" value="{{ event_query }}" placeholder="Name or slug"></label>
         <label>Status <select name="status"><option value="">All statuses</option>
@@ -135,7 +187,7 @@
             <a href="{{ url }}{% if item.status != 'draft' %}#edit-event{% endif %}">Edit</a>
             <a href="{{ url }}">View Details</a>
             <a href="{{ url_for('admin_event_studio', copy=item.id) }}#create-event">Duplicate</a>
-            {% if item.status == 'draft' %}<a href="{{ url }}#delete-draft">Delete</a>{% endif %}
+            <a href="{{ url_for('admin_event_studio_deletion', event_id=item.id) }}">Delete</a>
             {% if item.status in ('scheduled','live','paused','closing') %}
               {% if item.status != 'closing' %}<a href="{{ url }}#lifecycle">{{ 'Resume' if item.status == 'paused' else 'Pause' }}</a>{% endif %}
               <a href="{{ url }}#extend-event">Extend Deadline</a>
@@ -147,6 +199,26 @@
       {% endfor %}</tbody></table></div>
       {% else %}<p>{{ 'No events match the filters.' if event_query or status_filter else 'There are no event drafts yet.' }}</p>{% endif %}
     </section>
+    <section class="studio-panel" id="recently-deleted" aria-labelledby="recently-deleted-heading">
+      <h3 id="recently-deleted-heading">Recently Deleted</h3>
+      {% if removed %}
+      <div class="studio-scroll" tabindex="0" role="region" aria-label="Recently deleted events">
+        <table><thead><tr><th scope="col">Name</th><th scope="col">Previous status</th><th scope="col">Deleted (UTC)</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{% for item, removal in removed %}
+          {% set deletion_url = url_for('admin_event_studio_deletion', event_id=item.id) %}
+          <tr><td>{{ item.name }}</td><td>{{ status_labels[removal.previous_label] }}</td><td>{{ removal.removed_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td><div class="studio-toolbar">
+            <form method="post" action="{{ deletion_url }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="revision" value="{{ item.draft_number }}">
+              <button class="btn btn-ghost btn-sm" name="action" value="restore" aria-label="Restore {{ item.name }}">Restore</button>
+            </form>
+            <a href="{{ deletion_url }}" aria-label="Permanently delete {{ item.name }}">Permanent Delete</a>
+          </div></td></tr>
+        {% endfor %}</tbody></table>
+      </div>
+      {% else %}<p>No events in Recently Deleted.</p>{% endif %}
+    </section>
   {% else %}
     <div class="studio-toolbar"><span>{{ event_labels[event.id] }} · Revision {{ event.draft_number }}</span>
       {% if event.status == 'draft' and not preview %}
@@ -154,6 +226,7 @@
       <button form="studio-draft" class="btn btn-ghost" name="action" value="all">Auto Build Event</button>
       {% endif %}
       <a href="{{ url_for('admin_event_studio_export', event_id=event.id) }}" class="btn btn-ghost">Export configuration</a>
+      <a href="{{ url_for('admin_event_studio_deletion', event_id=event.id) }}" class="btn btn-ghost">Delete Event</a>
     </div>
     {% if stale %}<p role="status">Configuration changed. Review and regenerate {{ stale|join(', ') }} before publishing.</p>{% endif %}
     {% if preview %}
@@ -828,14 +901,6 @@
         </section>
       </div>
     </form>
-    <details id="delete-draft" class="studio-panel"><summary>Delete unused draft</summary>
-      <form method="post">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="revision" value="{{ event.draft_number }}">
-        <label class="inline"><input type="checkbox" name="confirm" value="yes" required> Permanently delete this draft and its revisions</label>
-        <button class="btn btn-ghost" name="action" value="delete_draft">Delete draft</button>
-      </form>
-    </details>
     {% else %}
     <section class="studio-panel" id="edit-event"><h3>Edit published event</h3>
       <form method="post">

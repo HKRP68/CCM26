@@ -65,7 +65,7 @@ def monitor(db, now):
 
 def _template(db, template_id):
     event = db.get(StudioEvent, template_id)
-    if event is None or event.published_number is None:
+    if event is None or event.published_number is None or event.status == "deleted":
         raise ValueError("Select an approved, published Live Event template.")
     source = db.get(StudioRevision, (event.id, event.published_number))
     if source.config["kind"] != "live":
@@ -139,7 +139,9 @@ def queue(db, template_id, first, weeks, count, actor, reason, now):
 def retry(db, job_id, now):
     if not sources.enabled(sources.LIVE) or not sources.flag("ROTATION"):
         raise ValueError("Competition draft rotation is disabled.")
-    job = studio.lock(db, CompetitionRotation, job_id)
+    template_id = db.scalar(select(CompetitionRotation.template_id).where(CompetitionRotation.id == job_id))
+    event = studio.lock(db, StudioEvent, template_id) if template_id is not None else None
+    job = studio.lock(db, CompetitionRotation, job_id) if event and event.status != "deleted" else None
     if job is None or job.status != "failed" or job.draft_id is not None or job.opens_at <= now:
         raise ValueError("Choose a failed rotation with a future opening date.")
     job.status, job.due_at, job.attempts = "queued", now, 0
@@ -151,16 +153,18 @@ def sweep(now=None):
         return
     now = now or datetime.utcnow()
     with get_session() as db:
-        ids = db.scalars(select(CompetitionRotation.id).where(CompetitionRotation.status == "queued",
+        ids = db.execute(select(CompetitionRotation.id, CompetitionRotation.template_id).where(CompetitionRotation.status == "queued",
                          CompetitionRotation.due_at <= now).order_by(CompetitionRotation.due_at).limit(2)).all()
-    for key in ids:
+    for key, template_id in ids:
         with get_session() as db:
+            event = studio.lock(db, StudioEvent, template_id, skip_locked=True)
+            if event is None or event.status == "deleted":
+                continue
             job = studio.lock(db, CompetitionRotation, key, skip_locked=True)
             if not job or job.status != "queued" or job.due_at > now:
                 continue
             try:
                 with db.begin_nested():
-                    event = db.get(StudioEvent, job.template_id)
                     source = db.get(StudioRevision, (job.template_id, job.revision))
                     config = _config(source.config, job.opens_at)
                     if not studio.allowed("live", config["format"]):

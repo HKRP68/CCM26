@@ -22,7 +22,7 @@ def _reserve(room_id, chat_id, *, refresh=False):
     from services import event_studio_competition as play
 
     now = datetime.utcnow()
-    query = (select(StudioCompetition.id).join(StudioLobbyCard)
+    query = (select(StudioCompetition.id, StudioCompetition.event_id).join(StudioLobbyCard)
              .where(StudioCompetition.chat_id.is_not(None), StudioLobbyCard.failure.is_(None),
                     StudioLobbyCard.due_at <= now,
                     or_(StudioLobbyCard.leased_until.is_(None), StudioLobbyCard.leased_until <= now))
@@ -32,15 +32,20 @@ def _reserve(room_id, chat_id, *, refresh=False):
     if not refresh:
         query = query.where(StudioLobbyCard.delivered_version != StudioCompetition.version)
     with get_session() as db:
-        key = db.scalar(query)
-        room = studio.lock(db, StudioCompetition, key, skip_locked=True) if key else None
+        candidate = db.execute(query).first()
+        if not candidate:
+            return None
+        key, event_id = candidate
+        event = studio.lock(db, StudioEvent, event_id, skip_locked=True)
+        if not event or event.status == "deleted":
+            return None
+        room = studio.lock(db, StudioCompetition, key, skip_locked=True)
         if not room:
             return None
         card = db.get(StudioLobbyCard, room.id)
         if card.failure or (not refresh and card.delivered_version == room.version) or card.due_at > now or (
                 card.leased_until and card.leased_until > now):
             return None
-        event = db.get(StudioEvent, room.event_id)
         host = db.get(User, room.host_id)
         actor = play._human_side(db, room, host.id)
         view = play._lobby_view(db, room, event, play._config(db, room), actor, host, now)

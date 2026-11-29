@@ -348,3 +348,33 @@ def test_json_preview_is_saved_separately_from_generation(studio_page):
     assert page.locator('[data-studio-save-status]').inner_text() == "Saved"
     page.reload()
     assert _config(page)["fixtures"][0]["home"] == "team-0"
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_delete_restore_and_permanently_delete_in_the_dashboard(studio_page, width, tmp_path):
+    page = studio_page()
+    page.set_viewport_size({"width": width, "height": 950})
+    detail_url = page.url
+    page.get_by_role("link", name="All events").click()
+    page.get_by_text("Manage", exact=True).click()
+    page.get_by_role("link", name="Delete", exact=True).click()
+    assert page.get_by_role("heading", name="Deletion impact").is_visible()
+    assert page.get_by_text("0 matches, 0 unfinished, and 0 recorded results").is_visible()
+    assert page.locator("body").evaluate("(body) => body.scrollWidth <= window.innerWidth")
+    page.screenshot(path=str(tmp_path / f"deletion-{width}.png"), full_page=True, animations="disabled")
+    page.get_by_role("checkbox", name="Confirm soft delete").check()
+    page.get_by_role("button", name="Soft Delete").click()
+    deleted = page.get_by_role("region", name="Recently deleted events")
+    assert deleted.get_by_text("Summer Cup").is_visible()
+    assert page.get_by_role("link", name="Summer Cup", exact=True).count() == 0
+    deleted.get_by_role("button", name="Restore Summer Cup").click()
+    assert page.get_by_role("link", name="Summer Cup", exact=True).is_visible()
+    page.goto(detail_url)
+    page.get_by_role("link", name="Delete Event").click()
+    page.get_by_role("textbox", name="Type DELETE to confirm").fill("yes")
+    page.get_by_role("button", name="Permanently Delete Event").click()
+    assert page.get_by_role("heading", name="Deletion impact").is_visible()
+    page.get_by_role("textbox", name="Type DELETE to confirm").fill("DELETE")
+    page.get_by_role("button", name="Permanently Delete Event").click()
+    assert page.get_by_text("No events in Recently Deleted.").is_visible()
+    assert page.request.get(detail_url).status == 404

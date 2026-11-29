@@ -24,6 +24,14 @@ unplayed fixtures have editable windows with overlap, rest and dependency valida
 
 Fixture reminder delivery is opt-in per event and uses the account's existing notification preferences and quiet-hours policy. The default authored offsets are six hours and one hour before the fixture's start deadline. Each notification has a durable lease and receipt. Transport errors retry up to three times, and a lost Telegram acknowledgement can result in a repeated notification. Finished and already-started fixtures do not send start reminders.
 
+## Delete and restore an event
+
+Open **Manage → Delete** on any Event Studio edition and review the affected participants, matches, rewards, fees, refunds and linked editions. **Soft Delete** hides the event from the player browser and moves it to **Recently Deleted**. Historical results and reward receipts remain available. **Restore** returns the event to the main list. An edition whose play was stopped by deletion returns as **Cancelled**. Its old matches stay stopped.
+
+**Permanent Delete** also works from **Recently Deleted**. Type `DELETE` on the impact screen to erase the edition and its event-specific records. Wallet transactions, granted cards and packs, and the administrator's deletion audit are retained. Linked editions stay in place. Their eligibility rules may depend on results slated for removal.
+
+Deletion settles unexpired earned rewards and eligible entry-fee refunds before committing. If settlement fails, the event and its finances stay unchanged and the impact screen reports the failure. The existing startup bootstrap creates the tables used by Recently Deleted and SQLite ID retention.
+
 ## Qualification evidence
 
 The final main-based smoke calibration used synthetic XIs with matched seeds and surfaces. The T20 smoke covered balanced and aggressive opposition strategies. The ODI smoke also included a defensive strategy. Each policy recorded zero consecutive-over or quota violations. The sample did not establish an improvement for Hard++; the Own Roster publication switch stays off by default.

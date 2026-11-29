@@ -1,5 +1,27 @@
 # AI handover
 
+## Event Studio deletion and restore
+
+Development branch: `codex/event-studio-deletion`. Based on GitHub main at `c0d4099`.
+
+- `services/event_studio_deletion.py` implements reviewed soft delete, restore, and permanent deletion. It serializes play and payout changes with the existing locks, settles earned claims, refunds eligible charges, stops background work, and purges edition-scoped rows in foreign-key order. An active event restores as Cancelled. The shared audit and wallet ledgers, master cards, and granted inventory survive a purge.
+- `models_events.py` adds the Recently Deleted record and preserves SQLite IDs after physical deletion. Normal startup creates both tables. Studio workers, rotation and player APIs respect deletion. Historical statistics still resolve after soft delete.
+- The Studio admin route and template expose both choices, require an up-to-date impact review and typed confirmation for permanent deletion, and show Recently Deleted with Restore. `docs/event-operations.md` describes settlement and recovery.
+- The pre-change baseline at `3428036` ran the Studio, wizard, entry, competitions, gameplay/registration, Phase 2 and browser suites. It recorded 173 passes and one failure in `test_telegram_replaces_each_completed_over_with_a_fresh_picker[T20-solo-bowl]`, which saw a random dropped-catch card instead of the expected over recap.
+- The focused SQLite run passed 29 tests, including both Chromium viewport cases. The full wizard browser suite passed 16 tests. A PostgreSQL 16 container passed all 21 deletion tests, including rollback when an earned reward would exceed wallet capacity.
+- The expanded regression run against `a6393ab` passed 203 tests and found one stale Telegram over-card expectation. The card regression reproduced its expected output again on clean `c0d4099`, which restored the classic renderer. The deletion branch uses that newer base.
+
+Verification used `/workspace/CCM26/.venv/bin/python`, system Chromium and a disposable PostgreSQL 16 container. Commands:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio_deletion.py tests/test_event_studio_wizard.py tests/test_event_studio_wizard_browser.py -k 'not browser or delete_restore'
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio_wizard_browser.py
+CCM26_EVENT_TEST_POSTGRES=<disposable-postgres-url> python -m pytest -q --asyncio-mode=auto tests/test_event_studio_deletion.py
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio_deletion.py tests/test_event_studio.py tests/test_event_studio_wizard.py tests/test_event_studio_entry.py tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_events_phase2.py tests/test_competition_universe.py tests/test_live_event_statistics.py tests/test_live_event_statistics_dispatch.py
+```
+
+After deployment, the next environmental check is to verify the two tables created by startup and exercise deletion on a disposable staging edition through the authenticated admin panel.
+
 ## Restore the Approach layout from before `da213a7`
 
 The shared card again uses the heading, bordered score and player tables,

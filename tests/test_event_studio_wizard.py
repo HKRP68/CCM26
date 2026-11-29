@@ -75,22 +75,45 @@ class StudioWizardScreenTests(unittest.TestCase):
         self.assertEqual(missing, [], f"settings still unreachable from the form: {missing}")
 
 
-    def test_unused_draft_deletion_requires_admin_confirmation_and_records_audit(self):
+    def test_permanent_deletion_requires_admin_confirmation_and_current_impact(self):
         from models import AdminLog
         from models_events import StudioEvent
 
         event_id = self.event.id
-        url = f"/events/studio/{event_id}"
-        request = {"action": "delete_draft", "revision": self.event.draft_number}
+        url = f"/events/studio/{event_id}/deletion"
+        page = self.client.get(url).get_data(as_text=True)
+        impact = re.search(r'name="impact" value="([^"]+)"', page)[1]
+        request = {"action": "permanent", "revision": self.event.draft_number, "impact": impact}
         anonymous = self.admin.app.test_client()
-        self.assertEqual(anonymous.post(url, data={**request, "confirm": "yes"}).status_code, 302)
+        self.assertEqual(anonymous.post(url, data={**request, "confirm": "DELETE"}).status_code, 302)
         self.assertEqual(self.client.post(url, data=request).status_code, 400)
-        self.assertEqual(self.client.post(url, data={**request, "confirm": "yes"}).status_code, 302)
+        self.assertEqual(self.client.post(url, data={**request, "confirm": "yes"}).status_code, 400)
+        stale = {**request, "confirm": "DELETE", "impact": "stale"}
+        self.assertEqual(self.client.post(url, data=stale).status_code, 409)
+        self.assertEqual(self.client.post(url, data={**request, "confirm": "DELETE"}).status_code, 302)
         self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, data={**request, "confirm": "DELETE"}).status_code, 404)
         self.db.expire_all()
         self.assertIsNone(self.db.get(StudioEvent, event_id))
-        self.assertEqual(self.db.query(AdminLog).filter_by(action="event_studio_delete_draft",
+        self.assertEqual(self.db.query(AdminLog).filter_by(action="event_studio_delete_permanent",
                                                           target_id=event_id).count(), 1)
+
+    def test_soft_deleted_draft_only_appears_in_recently_deleted_until_restored(self):
+        event_id = self.event.id
+        url = f"/events/studio/{event_id}/deletion"
+        review = self.client.get(url).get_data(as_text=True)
+        impact = re.search(r'name="impact" value="([^"]+)"', review)[1]
+        revision = self.event.draft_number
+        result = self.client.post(url, data={"action": "soft", "revision": revision,
+                                            "impact": impact, "confirm": "yes"}, follow_redirects=True)
+        dashboard = result.get_data(as_text=True)
+        current, deleted = dashboard.split('id="recently-deleted"', 1)
+        self.assertNotIn("Summer Cup", current)
+        self.assertIn("Summer Cup", deleted)
+        self.assertEqual(self.client.get(f"/events/studio/{event_id}/export").status_code, 404)
+        self.assertEqual(self.client.post(url, data={"action": "restore", "revision": revision}).status_code, 409)
+        self.assertEqual(self.client.post(url, data={"action": "restore", "revision": revision + 1}).status_code, 302)
+        self.assertIn("Summer Cup", self.client.get("/events/studio").get_data(as_text=True).split('id="recently-deleted"')[0])
 
 
 # The creation flow from the specification, in order.

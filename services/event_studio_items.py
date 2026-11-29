@@ -174,12 +174,12 @@ def bundle_for(config, entrant, bundle_id, row, tier):
     return assets
 
 
-def grant(db, account, reward, now):
+def grant(db, account, reward, now, *, allow_overflow=False):
     items = reward.assets.get("items", [])
     counts = Counter(item["kind"] for item in items)
-    if counts["player"] and (account.roster_count or 0) + counts["player"] > MAX_ROSTER:
+    if not allow_overflow and counts["player"] and (account.roster_count or 0) + counts["player"] > MAX_ROSTER:
         raise ValueError("Free roster slots to claim these Event Pass cards. Your reward remains available.")
-    if counts["pack"]:
+    if not allow_overflow and counts["pack"]:
         owned = db.scalar(select(func.count(UnopenedPack.id)).filter_by(user_id=account.id))
         if owned + counts["pack"] > pack_service.MAX_INVENTORY:
             raise ValueError("Open existing packs to make room for this Event Pass reward.")

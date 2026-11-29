@@ -9,7 +9,8 @@ from random import Random
 from sqlalchemy import select, update
 
 from database import get_session
-from models_events import StudioCompetition, StudioQualificationJob
+from models_events import StudioCompetition, StudioEvent, StudioQualificationJob
+from services import event_studio as studio
 from services import event_studio_insights as insights, event_studio_play as legacy, event_studio_rules as rules
 from services.event_studio_schedule import utc_text
 
@@ -90,12 +91,17 @@ def sweep(now=None, *, limit=4):
 
     now = now or datetime.utcnow()
     with get_session() as db:
-        ids = db.scalars(select(StudioQualificationJob.competition_id).where(
+        ids = db.execute(select(StudioQualificationJob.competition_id, StudioCompetition.event_id).join(StudioCompetition).where(
             StudioQualificationJob.result_version != StudioQualificationJob.computed_version,
             StudioQualificationJob.due_at <= now).order_by(StudioQualificationJob.due_at).limit(limit)).all()
-    for room_id in ids:
+    for room_id, event_id in ids:
         with get_session() as db:
+            event = studio.lock(db, StudioEvent, event_id, skip_locked=True)
+            if not event or event.status == "deleted":
+                continue
             job = db.get(StudioQualificationJob, room_id)
+            if not job or job.result_version == job.computed_version:
+                continue
             version = job.result_version
             try:
                 room = db.get(StudioCompetition, room_id)

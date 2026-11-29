@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, select
 
-from models_events import StudioEnrollment, StudioHonourSnapshot, StudioLobbyPolicy, StudioRevision, StudioTeamPerformance
+from models_events import (StudioCompetition, StudioEnrollment, StudioHonourSnapshot, StudioLobbyPolicy,
+                           StudioRevision, StudioTeamPerformance)
 from services import cipl_match, event_studio_rules as rules, t20_championship_rich as boards
 from services import t20_championship_stats as stats, tournament_mvp as mvp
 from services.tournament_service import _apply_line, _collect_player_lines
@@ -258,11 +259,12 @@ def scope(db, user, event_id):
     """Resolve the viewer's membership before reading any fixture or profile."""
     from services import event_studio_competition as competition, event_studio_play as legacy
 
-    event = competition._event(db, event_id)
+    event = competition._event(db, event_id, include_deleted=True)
     competition._entrant(user)
     entrant = competition.membership(db, event, user.id)
     if entrant:
-        room, _, config = competition._room(db, entrant.competition_id)
+        room = db.get(StudioCompetition, entrant.competition_id)
+        config = competition._config(db, room)
         policy = db.get(StudioLobbyPolicy, room.id)
         return SimpleNamespace(event=event, config=config, rows=competition._rows(db, room),
                                humans={p.team_key for p in competition._entries(db, room) if p.user_id is not None},

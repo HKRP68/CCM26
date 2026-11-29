@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint
+from sqlalchemy import event as sqlalchemy_event, func, select, update
 
 from database import Base
 
@@ -43,6 +44,24 @@ class StudioAdminState(Base):
     completed = Column(JSON, nullable=False, default=list)
     incomplete = Column(JSON, nullable=False, default=dict)
     presentation = Column(JSON, nullable=False, default=dict)
+
+
+class StudioRemovedEvent(Base):
+    __tablename__ = "studio_removed_events"
+
+    event_id = Column(Integer, ForeignKey("studio_events.id"), primary_key=True, autoincrement=False)
+    previous_status = Column(String(20), nullable=False)
+    previous_label = Column(String(20), nullable=False)
+    removed_at = Column(DateTime, nullable=False, index=True)
+    removed_by = Column(String(100), nullable=False)
+
+
+class StudioIdFloor(Base):
+    """Preserve SQLite IDs used by saved links, queued jobs and wallet receipts."""
+    __tablename__ = "studio_id_floors"
+
+    table_name = Column(String(64), primary_key=True)
+    last_id = Column(Integer, nullable=False)
 
 
 class StudioEntryReceipt(Base):
@@ -528,3 +547,25 @@ class StudioLobbyCard(Base):
     leased_until = Column(DateTime)
     attempts = Column(Integer, nullable=False, default=0)
     failure = Column(String(60))
+
+
+STUDIO_EXTERNAL_IDS = (StudioEvent, StudioEnrollment, StudioGame, StudioCompetition, StudioParticipant,
+                       StudioFixture, StudioEntitlement, StudioCompetitionReward, StudioNotice,
+                       StudioLifecycleNotice, StudioGroupNotice, StudioMatchBroadcast)
+
+
+def _assign_sqlite_id(mapper, connection, row):
+    if connection.dialect.name != "sqlite" or row.id is not None:
+        return
+    table = mapper.local_table
+    key = StudioIdFloor.table_name == table.name
+    # Once an ID has been purged, automatic SQLite row IDs can reuse it. Keep
+    # assigning above both the saved high-water mark and all current rows.
+    result = connection.execute(update(StudioIdFloor).where(key).values(last_id=func.max(
+        StudioIdFloor.last_id, select(func.coalesce(func.max(table.c.id), 0)).scalar_subquery()) + 1))
+    if result.rowcount:
+        row.id = connection.scalar(select(StudioIdFloor.last_id).where(key))
+
+
+for _model in STUDIO_EXTERNAL_IDS:
+    sqlalchemy_event.listen(_model, "before_insert", _assign_sqlite_id)

@@ -13,7 +13,8 @@ from sqlalchemy.orm import aliased
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
 from database import get_session
-from models_events import StudioMatchBroadcast, StudioMatchPicker
+from models_events import (StudioCompetition, StudioEnrollment, StudioEvent, StudioFixture, StudioGame,
+                           StudioMatchBroadcast, StudioMatchPicker)
 from services import cipl_match, event_rich as E, milestones, rich_message as R, score_projection
 from services.match_state_store import A_PICK_BAT_APPROACH
 
@@ -344,7 +345,16 @@ def _picker_receipts(picker, chat_id):
 
 
 def _save_picker(picker, chat_id, message_id):
+    from services.event_studio import lock
+
     with get_session() as db:
+        if picker.kind == "campaign":
+            event_id = db.scalar(select(StudioEnrollment.event_id).join(StudioGame).where(StudioGame.id == picker.match_id))
+        else:
+            event_id = db.scalar(select(StudioCompetition.event_id).join(StudioFixture).where(StudioFixture.id == picker.match_id))
+        event = lock(db, StudioEvent, event_id) if event_id is not None else None
+        if not event or event.status == "deleted":
+            return
         key = (picker.kind, picker.match_id, chat_id)
         current = db.get(StudioMatchPicker, key, with_for_update=True)
         if current is None:

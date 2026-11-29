@@ -54,8 +54,8 @@ def reserve(db, now):
         elif db.get_bind().dialect.name == "sqlite":
             db.execute(update(StudioGroupNotice).where(StudioGroupNotice.id == key)
                        .values(attempts=StudioGroupNotice.attempts))
-        row = db.get(StudioGroupNotice, key, populate_existing=True)
-        if row.sent_at or row.failed_at or row.due_at > now or row.leased_at and row.leased_at > now - LEASE:
+        row = db.get(StudioGroupNotice, key, populate_existing=True, with_for_update=True)
+        if not row or row.sent_at or row.failed_at or row.due_at > now or row.leased_at and row.leased_at > now - LEASE:
             continue
         room = db.get(StudioCompetition, row.competition_id)
         event = db.get(StudioEvent, room.event_id)
@@ -69,7 +69,7 @@ def reserve(db, now):
             if revised > now:
                 row.due_at = revised
                 return None
-        if row.expires_at <= now or room.chat_id != row.chat_id or (event.status == "cancelled"
+        if event.status == "deleted" or row.expires_at <= now or room.chat_id != row.chat_id or (event.status == "cancelled"
                 and row.source != "lobby:cancelled") or row.attempts >= MAX_ATTEMPTS:
             row.failed_at = now
             return None

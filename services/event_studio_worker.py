@@ -91,67 +91,69 @@ def _sweep_competitions(clock, limit):
     return prompts
 
 
-def _sweep_competition_xp(now):
-    from models_events import StudioCompetitionXP, StudioParticipant
+def settle_xp(db, job, user_id, source, now, *, skip_banned=False):
+    """Settle completed play through the same ledger used by the worker."""
     from services.community_hooks import on_event_match_completed
     from services.economy_transactions import lock_user_for_update
-    from sqlalchemy import update
+
+    job.attempts += 1
+    account = lock_user_for_update(db, db.get(User, user_id))
+    outcome = ({"reason": "banned"} if skip_banned and account.is_banned else
+               on_event_match_completed(db, user_id, amount=job.amount, limit=job.daily_limit,
+                                        now=now, source=source))
+    if outcome["reason"] in ("error", "duplicate_race"):
+        raise ValueError("Community XP could not be credited. Try again shortly.")
+    job.outcome, job.processed_at = outcome["reason"], now
+
+
+def _sweep_competition_xp(now):
+    from models_events import StudioCompetitionXP, StudioParticipant
 
     with get_session() as db:
-        jobs = db.execute(select(StudioCompetitionXP.fixture_id, StudioCompetitionXP.participant_id)
+        jobs = db.execute(select(StudioCompetitionXP.fixture_id, StudioCompetitionXP.participant_id,
+                                 StudioParticipant.event_id)
+                          .join(StudioParticipant, StudioParticipant.id == StudioCompetitionXP.participant_id)
                           .where(StudioCompetitionXP.processed_at.is_(None), StudioCompetitionXP.due_at <= now)
                           .order_by(StudioCompetitionXP.due_at).limit(20)).all()
-    for fixture, participant in jobs:
+    for fixture, participant, event_id in jobs:
         with get_session() as db:
-            conditions = (StudioCompetitionXP.fixture_id == fixture, StudioCompetitionXP.participant_id == participant)
-            if db.get_bind().dialect.name == "sqlite":
-                db.execute(update(StudioCompetitionXP).where(*conditions).values(attempts=StudioCompetitionXP.attempts))
-            job = db.scalar(select(StudioCompetitionXP).where(*conditions).with_for_update(skip_locked=True))
+            event = studio.lock(db, StudioEvent, event_id, skip_locked=True)
+            if event is None or event.status == "deleted":
+                continue
+            job = db.get(StudioCompetitionXP, (fixture, participant), populate_existing=True)
             if not job or job.processed_at or job.due_at > now:
                 continue
             user_id = db.get(StudioParticipant, participant).user_id
-            job.attempts += 1
             try:
                 with db.begin_nested():
-                    account = lock_user_for_update(db, db.get(User, user_id))
-                    award = ({"reason": "banned"} if account.is_banned else
-                             on_event_match_completed(db, user_id, amount=job.amount, limit=job.daily_limit,
-                                                      now=now, source=f"studio-competition:{fixture}"))
-                    if award["reason"] in ("error", "duplicate_race"):
-                        raise RuntimeError("Competition XP needs retry.")
-                job.outcome, job.processed_at = award["reason"], now
+                    settle_xp(db, job, user_id, f"studio-competition:{fixture}", now, skip_banned=True)
             except Exception:
                 logger.exception("Competition XP failed for fixture %s", fixture)
+                job.attempts += 1
                 job.due_at = now + timedelta(minutes=min(60, 2**min(job.attempts, 6)))
             db.commit()
 
-def _sweep_community(now):
-    from services.community_hooks import on_event_match_completed
-    from services.economy_transactions import lock_user_for_update
 
+def _sweep_community(now):
     with get_session() as db:
-        jobs = db.scalars(select(StudioXPJob.id).where(StudioXPJob.processed_at.is_(None),
-                          StudioXPJob.due_at <= now).order_by(StudioXPJob.due_at, StudioXPJob.id).limit(20)).all()
-    for job_id in jobs:
+        jobs = db.execute(select(StudioXPJob.id, StudioEnrollment.event_id).join(StudioEnrollment)
+                          .where(StudioXPJob.processed_at.is_(None), StudioXPJob.due_at <= now)
+                          .order_by(StudioXPJob.due_at, StudioXPJob.id).limit(20)).all()
+    for job_id, event_id in jobs:
         with get_session() as db:
-            job = studio.lock(db, StudioXPJob, job_id, skip_locked=True)
+            event = studio.lock(db, StudioEvent, event_id, skip_locked=True)
+            if event is None or event.status == "deleted":
+                continue
+            job = db.get(StudioXPJob, job_id, populate_existing=True)
             if job is None or job.processed_at or job.due_at > now:
                 continue
             entry = db.get(StudioEnrollment, job.enrollment_id)
-            job.attempts += 1
             try:
                 with db.begin_nested():
-                    user = db.get(User, entry.user_id)
-                    lock_user_for_update(db, user)
-                    outcome = on_event_match_completed(
-                        db, user.id, amount=job.amount, limit=job.daily_limit, now=now,
-                        source=f"studio:{entry.id}:{job.source}")
-                    if outcome["reason"] in ("error", "duplicate_race"):
-                        raise RuntimeError("Community XP transaction needs retry.")
-                job.outcome = outcome["reason"]
-                job.processed_at = now
+                    settle_xp(db, job, entry.user_id, f"studio:{entry.id}:{job.source}", now)
             except Exception:
                 logger.exception("Events Studio Community XP job failed for job %s", job_id)
+                job.attempts += 1
                 job.due_at = now + timedelta(minutes=min(60, 2**min(job.attempts, 6)))
             db.commit()
 
@@ -228,7 +230,9 @@ async def _send_lifecycle_notices(bot):
 
     def sent(notice_id):
         with get_session() as db:
-            studio.lock(db, StudioLifecycleNotice, notice_id).sent_at = datetime.utcnow()
+            notice = studio.lock(db, StudioLifecycleNotice, notice_id)
+            if notice:
+                notice.sent_at = datetime.utcnow()
             db.commit()
 
     for notice_id, telegram_id, message in await asyncio.to_thread(reserve):

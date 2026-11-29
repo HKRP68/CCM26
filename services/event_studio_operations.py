@@ -3,9 +3,9 @@
 from copy import deepcopy
 from datetime import timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 
-from models import ActivityLog, AdminLog, User
+from models import ActivityLog, User
 from models_events import (StudioAdminState, StudioAudit, StudioCompetition, StudioCompetitionReward,
                            StudioEnrollment, StudioEntitlement, StudioEntryReceipt, StudioEvent, StudioFixture,
                            StudioGame, StudioLifecycleNotice, StudioParticipant, StudioRevision)
@@ -143,17 +143,6 @@ def save_schedule(db, event, expected, config, actor, confirmed, *, schedule_onl
     saved.last_step = "schedule"
 
 
-def delete_draft(db, event, actor):
-    if (event.status != "draft" or event.published_number or participants(db, event) or _rooms(event, db).first()
-            or _saved_fee_rows(db, event.id)):
-        raise ValueError("Only unused drafts can be deleted permanently.")
-    for table in (StudioAdminState, StudioAudit, StudioRevision):
-        db.execute(delete(table).where(table.event_id == event.id))
-    db.add(AdminLog(action="event_studio_delete_draft", target_type="studio_event", target_id=event.id,
-                    target_name=event.name, detail=actor))
-    db.delete(event)
-
-
 def participants(db, event):
     existing = set(db.scalars(select(StudioEnrollment.user_id).where(StudioEnrollment.event_id == event.id)))
     existing.update(db.scalars(select(StudioParticipant.user_id).where(
@@ -223,6 +212,8 @@ def refund(db, event, now):
             continue
         user = lock_user_for_update(db, db.get(User, row.user_id))
         coins, gems = row.assets.get("coins", 0), row.assets.get("gems", 0)
+        if max((user.total_coins or 0) + coins, (user.total_gems or 0) + gems) > 2_147_483_647:
+            raise ValueError(f"The refund for user {user.id} would exceed wallet capacity.")
         user.total_coins = (user.total_coins or 0) + coins
         user.total_gems = (user.total_gems or 0) + gems
         receipt = log_activity(db, user.id, "event_cancellation_refund",

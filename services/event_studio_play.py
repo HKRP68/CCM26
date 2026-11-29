@@ -54,7 +54,8 @@ def list_events(db, user, now):
     joined = {row.event_id for row in db.scalars(select(StudioEnrollment)
                                                .filter_by(user_id=user.id))}
     joined.update(db.scalars(select(StudioParticipant.event_id).filter_by(user_id=user.id)))
-    events = db.scalars(select(StudioEvent).where(StudioEvent.published_number.is_not(None))
+    events = db.scalars(select(StudioEvent).where(StudioEvent.published_number.is_not(None),
+                                               StudioEvent.status != "deleted")
                         .where(((StudioEvent.closes_at > now) & (StudioEvent.status.notin_(("cancelled", "archived"))))
                                | StudioEvent.id.in_(joined))
                         .order_by(StudioEvent.opens_at, StudioEvent.id).limit(100))
@@ -83,9 +84,9 @@ def event_summary(event, config, joined, now):
             "entry_requirement": entry_rules.describe(config)}
 
 
-def _published(db, event_id):
-    event = db.get(StudioEvent, event_id)
-    if event is None or not event.published_number:
+def _published(db, event_id, *, write=False):
+    event = studio.lock(db, StudioEvent, event_id) if write else db.get(StudioEvent, event_id)
+    if event is None or not event.published_number or event.status == "deleted":
         raise ValueError("Event is unavailable.")
     from services.event_studio_operations import public_config
     return event, public_config(db, event, studio.revision(db, event, published=True).config)
@@ -124,7 +125,7 @@ def _boss_progress(db, event_id, config):
 
 def join(db, user, event_id, team_key, mode, now):
     event = studio.lock(db, StudioEvent, event_id)
-    if event is None or not event.published_number:
+    if event is None or not event.published_number or event.status == "deleted":
         raise ValueError("Event is unavailable.")
     previous = _enrollment(db, event.id, user.id)
     if previous:
@@ -218,7 +219,9 @@ def _ownership(db, user_id, game_id):
     if entry is None:
         raise ValueError("Game is unavailable.")
     game = studio.lock(db, StudioGame, game_id)
-    event = db.get(StudioEvent, entry.event_id)
+    event = db.get(StudioEvent, entry.event_id, populate_existing=True)
+    if game is None or event is None or event.status == "deleted":
+        raise ValueError("Game is unavailable.")
     if event.status == "paused":
         raise ValueError("The event is paused. Resume this game after play reopens.")
     config = db.get(StudioRevision, (entry.event_id, entry.revision)).config
@@ -278,7 +281,7 @@ def setup_fixture(db, user, event_id, game_id, previous_attempt, now, *,
         key = game.fixture_key
         entry = studio.lock(db, StudioEnrollment, entry.id)
     else:
-        event, config = _published(db, event_id)
+        event, config = _published(db, event_id, write=True)
         entry = _enrollment(db, event_id, user.id)
         if not entry or config["kind"] == "live" or rules.is_moment(config):
             raise ValueError("This challenge has no full-match setup.")
@@ -409,7 +412,7 @@ def start_fixture(db, user, game_id, selected, clock=None, *, source="chat",
 
 def start_attempt(db, user, event_id, previous_attempt, clock=None, *, source="chat", selected=None,
                   decision=None, captain_id=None, require_toss=False, require_confirmed=False):
-    event, config = _published(db, event_id)
+    event, config = _published(db, event_id, write=True)
     entry = _enrollment(db, event.id, user.id)
     if not entry or config["kind"] == "live":
         raise ValueError("Join the challenge before starting an attempt.")
@@ -776,6 +779,12 @@ def abandon(db, user, game_id, version, clock=None):
 
 
 def claim(db, user, event_id, reward_id, now):
+    _published(db, event_id, write=True)
+    return settle_rewards(db, user, event_id, reward_id, now)
+
+
+def settle_rewards(db, user, event_id, reward_id, now):
+    """Credit earned entitlements with the event already locked."""
     entry = _enrollment(db, event_id, user.id)
     if not entry:
         raise ValueError("Reward is unavailable.")
@@ -1039,8 +1048,9 @@ def game_view(game, result, human, now, config, *, paused=False, track="tourname
 
 def owned_game(db, user, game_id):
     return db.execute(select(StudioGame, StudioEnrollment).join(
-        StudioEnrollment, StudioGame.enrollment_id == StudioEnrollment.id)
+        StudioEnrollment, StudioGame.enrollment_id == StudioEnrollment.id).join(StudioEvent)
         .where(StudioGame.id == game_id, StudioEnrollment.user_id == user.id,
+               StudioEvent.status != "deleted",
                (StudioGame.home == StudioEnrollment.team_key) | (StudioGame.away == StudioEnrollment.team_key))
     ).one_or_none()
 
@@ -1058,6 +1068,8 @@ def arena(db, user, game_id, now):
     if not game.state or entry.team_key not in (game.home, game.away):
         raise ValueError("Match is unavailable.")
     event = db.get(StudioEvent, entry.event_id)
+    if event is None or event.status == "deleted":
+        raise ValueError("Match is unavailable.")
     result = db.get(StudioResult, game.id)
     config = db.get(StudioRevision, (entry.event_id, entry.revision)).config
     details = game_view(game, result, entry.team_key, now, config, paused=event.status == "paused", track=entry.mode)
@@ -1204,7 +1216,7 @@ def _shift_deadlines(db, event, game_ids, shift, actor, reason, now, *, reopen=F
     event.delay_seconds += int(shift.total_seconds())
 
 
-def operate(db, event, action, actor, reason, now, *, extension_hours=None, expected_impact=None):
+def operate(db, event, action, actor, reason, now, *, extension_hours=None, expected_impact=None, notify=True):
     """Log bounded lifecycle operations without rewriting an official result."""
     reason = reason.strip()
     if not reason or len(reason) > 500:
@@ -1238,14 +1250,15 @@ def operate(db, event, action, actor, reason, now, *, extension_hours=None, expe
         if previous == "closing" and now < event.closes_at:
             event.status = "live"
     elif action == "cancel" and previous in ("scheduled", "live", "paused", "closing"):
-        recipients = operations.participants(db, event)
-        operations.queue_notice(db, event, "cancel", now, recipients=recipients)
+        if notify:
+            operations.queue_notice(db, event, "cancel", now)
         pending = db.scalars(select(StudioGame).options(defer(StudioGame.state), defer(StudioGame.seed))
                              .where(StudioGame.id.in_(game_ids)).order_by(StudioGame.id).with_for_update()).all()
         if expected_impact is not None and expected_impact != studio.digest(operations.impact(db, event)):
             raise studio.Conflict("The cancellation impact changed. Review it and confirm again.")
         for game in pending:
             game.status = "cancelled"
+            game.next_pick_at = None
             game.version += 1
             db.add(StudioResult(game_id=game.id, kind="cancelled", winner=None,
                                 detail={"reason": "event_cancelled"}, recorded_at=now))

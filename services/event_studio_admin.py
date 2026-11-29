@@ -11,11 +11,13 @@ from database import get_session
 from models import ChallengeLeague, Player, User
 from models_events import (
     StudioAudit, StudioAwardMedia, StudioCompetition, StudioEnrollment, StudioEntitlement, StudioEvent, StudioFixture,
-    StudioGame, StudioGroupNotice, StudioLobbyCard, StudioMatchBroadcast, StudioParticipant, StudioRevision, StudioStarClaim,
+    StudioGame, StudioGroupNotice, StudioLobbyCard, StudioMatchBroadcast, StudioParticipant, StudioRemovedEvent,
+    StudioRevision, StudioStarClaim,
 )
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
 from services import event_studio_operations as operations
+from services import event_studio_deletion as deletion
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -47,13 +49,16 @@ def _actor():
 
 
 def _screen(db, event=None, config=None, preview=None, error=None):
-    all_events = select(StudioEvent).order_by(StudioEvent.id.desc())
+    all_events = select(StudioEvent).where(StudioEvent.status != deletion.DELETED).order_by(StudioEvent.id.desc())
     query = (request.args.get("q") or "").strip()[:120]
     status_filter = request.args.get("status") or ""
     if not event and query:
         all_events = all_events.where(or_(StudioEvent.name.icontains(query, autoescape=True),
                                           StudioEvent.slug.icontains(query, autoescape=True)))
     now = datetime.utcnow()
+    removed = db.execute(select(StudioEvent, StudioRemovedEvent).join(StudioRemovedEvent)
+                         .where(StudioEvent.status == deletion.DELETED)
+                         .order_by(StudioRemovedEvent.removed_at.desc(), StudioEvent.id.desc())).all() if not event else []
     events, labels = [], {}
     for item in db.scalars(all_events):
         rev = studio.revision(db, item, published=True) if item.published_number else None
@@ -153,7 +158,7 @@ def _screen(db, event=None, config=None, preview=None, error=None):
     from services.event_studio_items import liability as inventory_liability
     from services.event_studio_star_shop import liability as shop_liability
     from services.pitch_report import WEATHERS
-    return render_template("admin_event_studio.html", events=events, event=event, config=current,
+    return render_template("admin_event_studio.html", events=events, event=event, config=current, removed=removed,
                            config_json=json.dumps(edit_config, indent=2, ensure_ascii=False),
                            event_labels=labels, event_query=query, status_filter=status_filter,
                            status_labels=operations.STATUS_LABELS, impact=impact,
@@ -325,7 +330,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 imported = request.form.get("import_config")
                 if copy:
                     source = db.get(StudioEvent, int(copy))
-                    if source is None:
+                    if source is None or source.status == deletion.DELETED:
                         raise ValueError("Source event was not found.")
                     if request.form.get("upgrade_edition"):
                         event = studio.upgraded_edition(db, source, request.form.get("name"),
@@ -372,19 +377,16 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             if event is None:
                 abort(404)
             if request.method == "GET":
+                if event.status == deletion.DELETED:
+                    return redirect(url_for("admin_event_studio_deletion", event_id=event.id))
                 return _screen(db, event)
             if request.content_length is not None and request.content_length > MAX_CONFIG * 4:
                 abort(413)
             try:
                 event = studio.lock(db, StudioEvent, event_id)
+                if event is None or event.status == deletion.DELETED:
+                    abort(404)
                 action = request.form.get("action")
-                if action == "delete_draft":
-                    if request.form.get("confirm") != "yes" or int(request.form["revision"]) != event.draft_number:
-                        raise ValueError("Review and confirm deletion of the current draft.")
-                    operations.delete_draft(db, event, _actor())
-                    db.commit()
-                    flash("Draft deleted.", "info")
-                    return redirect(url_for("admin_event_studio"))
                 if action == "save_presentation":
                     operations.edit_presentation(db, event, int(request.form["revision"]), {
                         "description": request.form.get("description", ""),
@@ -467,12 +469,54 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 message = str(exc) if isinstance(exc, ValueError) else "The submitted configuration has invalid or missing fields."
                 return _screen(db, event, config=getattr(g, "studio_config", None), error=message), 400
 
+    @app.route("/events/studio/<int:event_id>/deletion", methods=["GET", "POST"])
+    @login_required
+    def admin_event_studio_deletion(event_id):
+        with get_session() as db:
+            now = datetime.utcnow()
+            event = (studio.lock(db, StudioEvent, event_id) if request.method == "POST" else
+                     db.get(StudioEvent, event_id))
+            if event is None:
+                abort(404)
+            error, status = None, 200
+            if request.method == "POST":
+                if request.content_length is not None and request.content_length > MAX_CONFIG:
+                    abort(413)
+                try:
+                    action = request.form.get("action")
+                    expected = request.form.get("revision", type=int)
+                    if action == "restore":
+                        deletion.restore(db, event, expected, _actor(), now)
+                        message, anchor = "Event restored.", None
+                    elif action in ("soft", "permanent"):
+                        deletion.remove(db, event, action, _actor(), now, expected=expected,
+                                        reviewed=request.form.get("impact"), confirmation=request.form.get("confirm"))
+                        message = "Event moved to Recently Deleted." if action == "soft" else "Event permanently deleted."
+                        anchor = "recently-deleted"
+                    else:
+                        raise ValueError("Choose a deletion or restore action.")
+                    db.commit()
+                    flash(message, "info")
+                    return redirect(url_for("admin_event_studio", _anchor=anchor))
+                except (ValueError, studio.Conflict) as exc:
+                    db.rollback()
+                    event = db.get(StudioEvent, event_id)
+                    if event is None:
+                        abort(404)
+                    error, status = str(exc), 409 if isinstance(exc, studio.Conflict) else 400
+            impact = deletion.review(db, event, now)
+            return render_template("admin_event_studio.html", event=event, deletion_review=True, impact=impact,
+                                   impact_key=studio.digest(impact), error=error,
+                                   active_deletion=event.status in deletion.ACTIVE,
+                                   removal=db.get(StudioRemovedEvent, event.id),
+                                   status_labels=operations.STATUS_LABELS), status
+
     @app.get("/events/studio/<int:event_id>/export")
     @login_required
     def admin_event_studio_export(event_id):
         with get_session() as db:
             event = db.get(StudioEvent, event_id)
-            if not event:
+            if not event or event.status == deletion.DELETED:
                 abort(404)
             raw = operations.public_config(db, event, studio.revision(db, event).config)
             export = {key: value for key, value in raw.items() if key in studio.defaults()}

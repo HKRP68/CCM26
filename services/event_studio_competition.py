@@ -36,6 +36,10 @@ PENDING = ("locked", "scheduled", "in_progress", "simulating")
 FIRST_FIXTURE_BUFFER = timedelta(minutes=30)
 
 
+class CompetitionUnavailable(ValueError):
+    """A saved link or worker item points to something removed from play."""
+
+
 def mode_enabled(config, mode):
     if not goals.tournament(config) or mode not in config["competition"]["modes"]:
         return False
@@ -84,10 +88,10 @@ def _human_side(db, competition, user_id):
     return db.scalar(select(StudioParticipant).filter_by(competition_id=competition.id, user_id=user_id))
 
 
-def _event(db, event_id, *, lock=False):
+def _event(db, event_id, *, lock=False, include_deleted=False):
     event = studio.lock(db, StudioEvent, event_id) if lock else db.get(StudioEvent, event_id)
-    if not event or not event.published_number:
-        raise ValueError("Live Event is unavailable.")
+    if not event or not event.published_number or event.status == "deleted" and not include_deleted:
+        raise CompetitionUnavailable("Live Event is unavailable.")
     return event
 
 
@@ -204,7 +208,7 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
 def _room(db, room_id, *, write=False):
     row = db.get(StudioCompetition, room_id)
     if not row:
-        raise ValueError("Competition is unavailable.")
+        raise CompetitionUnavailable("Competition is unavailable.")
     event = _event(db, row.event_id, lock=write)
     if write:
         row = studio.lock(db, StudioCompetition, row.id)
@@ -421,7 +425,10 @@ def _start(db, row, event, config, now):
 
 
 def expire_lobby(db, room_id, now, *, clock=None):
-    row, event, config = _room(db, room_id, write=True)
+    try:
+        row, event, config = _room(db, room_id, write=True)
+    except CompetitionUnavailable:
+        return
     now = clock() if clock else now
     if row.status != "lobby" or now < row.join_until or event.status == "paused":
         return
@@ -457,7 +464,7 @@ def _fixture(db, fixture_id, *, write=False):
     sqlite_write = write and db.get_bind().dialect.name == "sqlite"
     row = studio.lock(db, StudioFixture, fixture_id) if sqlite_write else db.get(StudioFixture, fixture_id)
     if not row:
-        raise ValueError("Fixture is unavailable.")
+        raise CompetitionUnavailable("Fixture is unavailable.")
     room, event, config = _room(db, row.competition_id, write=write)
     if write and not sqlite_write:
         row = studio.lock(db, StudioFixture, fixture_id)
@@ -1041,6 +1048,14 @@ def claim(db, user, event_id, now, *, objective_id=None, reward_id=None, wallet=
     entrant = studio.lock(db, StudioParticipant, entrant.id)
     now = clock() if clock else now
     config = _config(db, room)
+    return settle_claims(db, user, event, entrant, config, now, objective_id=objective_id,
+                         reward_id=reward_id, wallet=wallet)
+
+
+def settle_claims(db, user, event, entrant, config, now, *, objective_id=None, reward_id=None, wallet=False,
+                  allow_inventory_overflow=False):
+    """Settle the published rewards while the owning event is locked."""
+    event_id = event.id
     if not wallet:
         stmt = select(StudioStarClaim).filter_by(participant_id=entrant.id)
         if objective_id is not None:
@@ -1080,7 +1095,7 @@ def claim(db, user, event_id, now, *, objective_id=None, reward_id=None, wallet=
     for reward in rows:
         if reward.claimed_at or reward.expires_at <= now:
             continue
-        inventory.grant(db, account, reward, now)
+        inventory.grant(db, account, reward, now, allow_overflow=allow_inventory_overflow)
         for asset, field in rules.ASSETS.items():
             amount = reward.assets.get(asset, 0)
             if not amount:
@@ -1108,7 +1123,10 @@ def _table_config(config):
 
 
 def run_fixture(db, fixture_id, now, *, budget=6):
-    row, room, event, config = _fixture(db, fixture_id, write=True)
+    try:
+        row, room, event, config = _fixture(db, fixture_id, write=True)
+    except CompetitionUnavailable:
+        return
     if (room.status != "running" or event.status not in (*studio.OPEN_STATUSES, "closing")
             or row.status not in PENDING):
         return
@@ -1187,7 +1205,8 @@ def run_fixture(db, fixture_id, now, *, budget=6):
 def due_work(db, now, limit=24):
     rooms = db.scalars(select(StudioCompetition.id).join(StudioEvent, StudioEvent.id == StudioCompetition.event_id)
                        .where(StudioCompetition.status == "lobby", StudioCompetition.join_until <= now,
-                              StudioEvent.status != "paused").order_by(StudioCompetition.join_until).limit(limit)).all()
+                              StudioEvent.status.notin_(("paused", "deleted")))
+                       .order_by(StudioCompetition.join_until).limit(limit)).all()
     fixtures = db.scalars(select(StudioFixture.id).join(
         StudioCompetition, StudioCompetition.id == StudioFixture.competition_id)
         .join(StudioEvent, StudioEvent.id == StudioCompetition.event_id)
@@ -1199,7 +1218,10 @@ def due_work(db, now, limit=24):
 
 
 def note_failure(db, fixture_id, now, error):
-    row, room, event, _ = _fixture(db, fixture_id, write=True)
+    try:
+        row, room, event, _ = _fixture(db, fixture_id, write=True)
+    except CompetitionUnavailable:
+        return
     if row.status in PENDING and not row.failure_at:
         row.failure_at = now
         row.failure_type = type(error).__name__

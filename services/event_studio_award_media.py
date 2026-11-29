@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 
 from database import get_session
 from models_events import StudioAwardMedia, StudioCompetition, StudioEvent, StudioHonourSnapshot
+from services import event_studio as studio
 from services.tournament_ceremony import compose_award_photo
 
 
@@ -54,12 +55,17 @@ def build(name, data, db=None):
 def sweep(now=None, limit=2):
     now = now or datetime.utcnow()
     with get_session() as db:
-        ids = db.scalars(select(StudioAwardMedia.competition_id).where(
+        ids = db.execute(select(StudioAwardMedia.competition_id, StudioCompetition.event_id).join(StudioCompetition).where(
             StudioAwardMedia.generated_at.is_(None), StudioAwardMedia.due_at <= now,
             StudioAwardMedia.attempts < MAX_ATTEMPTS).order_by(StudioAwardMedia.due_at).limit(limit)).all()
-    for room_id in ids:
+    for room_id, event_id in ids:
         with get_session() as db:
+            event = studio.lock(db, StudioEvent, event_id, skip_locked=True)
+            if not event or event.status == "deleted":
+                continue
             job = db.get(StudioAwardMedia, room_id)
+            if not job or job.attempts >= MAX_ATTEMPTS:
+                continue
             attempt = job.attempts + 1
             claimed = db.execute(update(StudioAwardMedia).where(StudioAwardMedia.competition_id == room_id,
                 StudioAwardMedia.generated_at.is_(None), StudioAwardMedia.attempts == attempt - 1,
@@ -68,13 +74,15 @@ def sweep(now=None, limit=2):
                 db.rollback()
                 continue
             snapshot = db.get(StudioHonourSnapshot, (room_id, 1))
-            room = db.get(StudioCompetition, room_id)
-            name = db.get(StudioEvent, room.event_id).name
+            name = event.name
             data = snapshot.detail
             db.commit()
         try:
             with get_session() as db:
                 result = build(name, data, db)
+                event = studio.lock(db, StudioEvent, event_id)
+                if not event or event.status == "deleted":
+                    continue
                 db.execute(update(StudioAwardMedia).where(StudioAwardMedia.competition_id == room_id,
                     StudioAwardMedia.generated_at.is_(None), StudioAwardMedia.attempts == attempt)
                     .values(images=result, generated_at=now))
