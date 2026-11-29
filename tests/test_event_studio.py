@@ -1726,3 +1726,115 @@ def test_a_rendering_bug_is_not_reported_to_the_player_as_a_stale_control():
     # The two messages are distinct, so "expired" never stands in for a crash.
     assert handler.STALE_TEXT != handler.BROKEN_TEXT
     assert "expired" in handler.STALE_TEXT and "expired" not in handler.BROKEN_TEXT
+
+
+def test_json_schedule_aliases_are_timed_with_automatic_playoffs():
+    config = _schedule_config(4)
+    config["teams"][0]["short_name"] = "T0"
+    config["schedule"].update(preset="json", playoffs="top4_semis", window_hours=4,
+                              json_fixtures={"fixtures": [["T0", "team-1"], ["Team 2", "Team 3"]]})
+    generated = studio.generate(config, "schedule")
+    league = [row for row in generated["fixtures"] if row["stage"] == "league"]
+    playoff = [row for row in generated["fixtures"] if row["stage"] == "playoff"]
+    assert [(game["home"], game["away"]) for game in league] == [("team-0", "team-1"), ("team-2", "team-3")]
+    assert len(playoff) == 3
+    assert max(row["deadline"] for row in league) < min(row["opens_at"] for row in playoff)
+
+
+def test_custom_playoff_json_resolves_rank_and_winner_after_automatic_league():
+    config = _schedule_config(4)
+    config["schedule"].update(preset="round_robin", legs=1, playoffs="custom", window_hours=4,
+                              custom_playoffs={"matches": [
+                                  {"key": "qualifier", "slot1": {"rank": 1}, "slot2": {"rank": 2}},
+                                  {"key": "final", "slot1": {"winner": "qualifier"}, "slot2": {"loser": "qualifier"}},
+                              ]})
+    generated = studio.generate(config, "schedule")
+    assert len(generated["fixtures"]) == 8
+    final = generated["fixtures"][-1]
+    assert (final["key"], final["home"], final["away"]) == ("final", "winner:qualifier", "loser:qualifier")
+
+
+def test_step_saves_keep_incomplete_input_and_other_steps_across_sessions(sessions):
+    from services import event_studio_operations as ops
+
+    with sessions() as db:
+        event = studio.create(db, "Step Cup", "step-cup", "operator")
+        config = studio.revision(db, event).config
+        changed = {**config, "description": "Saved description", "opens_at": "2035-01-01T12:00"}
+        assert ops.save_step(db, event, event.draft_number, changed, "event", "operator") is None
+        assert studio.revision(db, event).config["opens_at"] == ""
+        assert ops.save_step(db, event, event.draft_number, changed, "timing", "operator")
+        assert ops.save_step(db, event, event.draft_number, changed, "schedule", "operator",
+                             {"schedule.json_fixtures": "["})
+        event_id = event.id
+        db.commit()
+    with sessions() as db:
+        event = db.get(StudioEvent, event_id)
+        data = ops.state(db, event)
+        saved = studio.revision(db, event).config
+        assert saved["description"] == "Saved description"
+        assert saved["opens_at"] == "2035-01-01T12:00"
+        assert data.last_step == "event"
+        assert data.incomplete["schedule"]["fields"] == {"schedule.json_fixtures": "["}
+
+
+def test_published_edits_and_unplayed_windows_keep_participants_pinned(sessions):
+    from services import event_studio_operations as ops
+
+    with sessions() as db:
+        event = _publish(db, _seed(db))
+        user = db.scalar(select(User).order_by(User.id))
+        joined = _join(db, event, user)
+        pinned = joined.revision
+        original = studio.revision(db, event, published=True).config
+        ops.edit_presentation(db, event, event.draft_number, {
+            "description": "Published presentation updated", "banner_url": "", "featured": True,
+        }, event.name, "operator", NOW)
+        assert play.detail(db, user, event.id, NOW)["description"] == "Published presentation updated"
+        assert joined.revision == pinned == event.published_number
+        assert studio.revision(db, event, published=True).config == original
+        game = db.scalar(select(StudioGame).where(StudioGame.enrollment_id == joined.id))
+        opens = game.opens_at
+        deadline = game.deadline + timedelta(minutes=15)
+        ops.edit_fixture_window(db, event, "campaign", game.id, game.version,
+                                schedule.utc_text(opens), schedule.utc_text(deadline),
+                                "operator", "Fixture window update", NOW)
+        assert game.deadline == deadline
+        assert joined.revision == pinned
+        with pytest.raises(studio.Conflict):
+            ops.edit_fixture_window(db, event, "campaign", game.id, game.version - 1,
+                                    schedule.utc_text(opens), schedule.utc_text(deadline),
+                                    "operator", "Stale edit", NOW)
+
+
+def test_cancel_refunds_recorded_policy_once_and_queue_survives_restart(sessions):
+    from models_events import StudioEntryReceipt, StudioLifecycleNotice
+    from services import event_studio_operations as ops
+
+    with sessions() as db:
+        config = _seed(db)
+        config["entry"].update(coins=120, gems=3, refund_policy="full")
+        event = _publish(db, config)
+        user = db.scalar(select(User).order_by(User.id))
+        user.total_coins, user.total_gems = 400, 10
+        _join(db, event, user)
+        event_id, user_id = event.id, user.id
+        play.operate(db, event, "pause", "operator", "Maintenance", NOW)
+        db.flush()
+        assert not play.due_ids(db, NOW + timedelta(days=1))
+        db.commit()
+    with sessions() as db:
+        event = studio.lock(db, StudioEvent, event_id)
+        play.operate(db, event, "resume", "operator", "Recovered", NOW + timedelta(hours=2))
+        assert event.delay_seconds == 7200
+        assert ops.impact(db, event)["coins_refund"] == 120
+        play.operate(db, event, "cancel", "operator", "Event cancelled", NOW + timedelta(hours=2))
+        db.commit()
+    with sessions() as db:
+        user = db.get(User, user_id)
+        assert (user.total_coins, user.total_gems) == (400, 10)
+        assert db.scalar(select(StudioEntryReceipt)).refunded_at is not None
+        assert db.query(StudioLifecycleNotice).count() == 3
+        event = studio.lock(db, StudioEvent, event_id)
+        with pytest.raises(ValueError, match="unavailable"):
+            play.operate(db, event, "cancel", "operator", "Duplicate cancellation", NOW)

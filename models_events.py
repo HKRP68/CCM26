@@ -33,6 +33,43 @@ class StudioEvent(Base):
     __table_args__ = (Index("ix_studio_events_availability", "status", "opens_at", "closes_at"),)
 
 
+class StudioAdminState(Base):
+    """Wizard progress and public presentation kept outside pinned game rules."""
+    __tablename__ = "studio_admin_state"
+
+    event_id = Column(Integer, ForeignKey("studio_events.id"), primary_key=True, autoincrement=False)
+    last_step = Column(String(20))
+    resume_step = Column(String(20))
+    completed = Column(JSON, nullable=False, default=list)
+    incomplete = Column(JSON, nullable=False, default=dict)
+    presentation = Column(JSON, nullable=False, default=dict)
+
+
+class StudioEntryReceipt(Base):
+    """Permanent record of each entry charge and its optional cancellation refund."""
+    __tablename__ = "studio_entry_receipts"
+
+    ledger_id = Column(Integer, primary_key=True, autoincrement=False)
+    event_id = Column(Integer, ForeignKey("studio_events.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    assets = Column(JSON, nullable=False)
+    refund_on_cancel = Column(Integer, nullable=False)
+    refunded_at = Column(DateTime)
+    refund_ledger_id = Column(Integer)
+
+
+class StudioLifecycleNotice(Base):
+    __tablename__ = "studio_lifecycle_notices"
+
+    id = Column(Integer, primary_key=True)
+    event_id = Column(Integer, ForeignKey("studio_events.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    notice = Column(String(300), nullable=False)
+    due_at = Column(DateTime, nullable=False)
+    sent_at = Column(DateTime)
+    attempts = Column(Integer, nullable=False, default=0)
+
+
 class StudioRevision(Base):
     __tablename__ = "studio_event_revisions"
 

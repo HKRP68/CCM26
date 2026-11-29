@@ -11,9 +11,10 @@ constraints on ``studio_participants`` and ``studio_event_enrollments``, rather 
 by a configurable limit here.
 """
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from models import User
+from models_events import StudioEntryReceipt
 from services.activity_service import log_activity
 from services.economy_transactions import lock_user_for_update
 from services.event_studio_rules import integer
@@ -41,13 +42,15 @@ def paid(config):
 
 def validate(config):
     settings = config.get("entry") or {}
-    if not isinstance(settings, dict) or set(settings) - {*ASSETS, "membership"}:
+    if not isinstance(settings, dict) or set(settings) - {*ASSETS, "membership", "refund_policy"}:
         raise ValueError("Unsupported entry fields.")
     for asset in ASSETS:
         integer(settings.get(asset, 0), f"{asset} entry fee", 0, MAX_FEE)
     tier = settings.get("membership", "")
     if not isinstance(tier, str) or (tier and tier not in VALID_TIERS):
         raise ValueError("Choose a membership tier an entrant must hold, or leave it empty.")
+    if settings.get("refund_policy", "none") not in ("none", "full"):
+        raise ValueError("Choose full or no refund on cancellation.")
     if config.get("kind") != "live" and (paid(config) or tier):
         raise ValueError("Entry fees and membership requirements apply to Live Events only.")
 
@@ -87,6 +90,11 @@ def admit(db, user, config, event_id, now):
     if not charge:
         return None
     account = lock_user_for_update(db, user)
+    existing = db.scalar(select(StudioEntryReceipt.ledger_id).where(
+        StudioEntryReceipt.event_id == event_id, StudioEntryReceipt.user_id == account.id,
+        StudioEntryReceipt.refunded_at.is_(None)).limit(1))
+    if existing is not None:
+        return existing
     # One conditional update per asset, each its own final affordability check. The
     # caller's transaction covers them together, so a later failure refunds both.
     for asset, amount in charge.items():
@@ -103,4 +111,6 @@ def admit(db, user, config, event_id, now):
                            f"Live Event {event_id} entry fee",
                            coins_change=-charge.get("coins", 0), gems_change=-charge.get("gems", 0))
     db.flush()
+    db.add(StudioEntryReceipt(ledger_id=receipt.id, event_id=event_id, user_id=account.id,
+                              assets=charge, refund_on_cancel=int(config["entry"].get("refund_policy") == "full")))
     return receipt.id

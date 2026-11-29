@@ -275,7 +275,10 @@ def test_the_entry_step_states_the_fee_and_membership(studio_page):
     page.wait_for_timeout(150)
     note = page.locator('[data-entry-summary]').inner_text()
     assert "1,500 coins" in note and "Diamond" in note
-    assert _config(page)["entry"] == {"coins": 1500, "gems": 0, "membership": "diamond"}
+    page.select_option('[data-config-path="entry.refund_policy"]', "full")
+    assert _config(page)["entry"] == {
+        "coins": 1500, "gems": 0, "membership": "diamond", "refund_policy": "full",
+    }
 
 
 def test_the_star_shop_editor_adds_and_retypes_a_reward(studio_page):
@@ -314,3 +317,34 @@ def test_the_review_step_summarises_the_draft(studio_page):
                     "Star Shop", "Tournament awards", "Entry"):
         assert heading.upper() in summary.upper(), heading
     assert "9 (6 league, 3 playoff)" in summary
+
+
+def test_save_next_keeps_the_step_and_page_after_reopening(studio_page):
+    page = studio_page(generate=False)
+    base = page.url.split("?")[0]
+    event_step = page.locator('[data-step="event"]')
+    event_step.get_by_label("Event description").fill("Save this draft as it is.")
+    assert "Unsaved Changes" in page.locator('[data-studio-save-status]').inner_text()
+    event_step.get_by_role("button", name="Save & Next").click()
+    page.locator('[data-step="timing"]:visible').wait_for()
+    page.goto(base)
+    page.locator('[data-step="timing"]:visible').wait_for()
+    assert _config(page)["description"] == "Save this draft as it is."
+    assert page.locator('[data-studio-save-status]').inner_text() == "Saved"
+
+
+def test_json_preview_is_saved_separately_from_generation(studio_page):
+    page = studio_page(generate=False, playoffs="none")
+    page.locator('.studio-steps [data-step-to="schedule"]').click()
+    section = page.locator('[data-step="schedule"]')
+    section.get_by_label("Schedule type").select_option("json")
+    section.locator('[data-json-fixtures="league"] [data-json-upload]').set_input_files(
+        {"name": "rounds.json", "mimeType": "application/json", "buffer": b'[["Team 0", "team-1"]]'})
+    section.locator('[data-json-fixtures="league"]').get_by_role("button", name="Validate JSON").click()
+    page.get_by_role("heading", name="Schedule JSON is valid").wait_for()
+    assert _config(page)["fixtures"][0]["key"] == "json-m1"
+    page.get_by_role("button", name="Save Schedule").first.click()
+    page.locator('[data-studio-save-status]').wait_for()
+    assert page.locator('[data-studio-save-status]').inner_text() == "Saved"
+    page.reload()
+    assert _config(page)["fixtures"][0]["home"] == "team-0"

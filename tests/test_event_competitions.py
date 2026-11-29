@@ -586,3 +586,33 @@ def test_verified_incident_past_deadline_requires_extension_or_neutral_result(se
         result = db.get(StudioFixtureResult, fixture.id)
         assert result.kind == "no_result" and result.winner is None
         assert db.scalar(select(func.count()).select_from(StudioContribution)) == 0
+
+
+def test_paused_registration_keeps_the_seat_and_remaining_time(sessions, monkeypatch):
+    from models_events import StudioEvent
+    from services import event_studio_play as play
+
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    with sessions() as db:
+        event = _new(db, teams=3)
+        host, guest = _users(db)
+        room = competitions.create(db, host, event.id, "multi", "team-0", NOW)
+        event_id, room_id, guest_id = event.id, room.id, guest.id
+        paused_at = NOW + timedelta(minutes=20)
+        play.operate(db, event, "pause", "operator", "Maintenance", paused_at)
+        db.commit()
+    with sessions() as db:
+        room = db.get(StudioCompetition, room_id)
+        event = studio.lock(db, StudioEvent, event_id)
+        after_old_deadline = NOW + timedelta(hours=2)
+        competitions.expire_lobby(db, room_id, after_old_deadline)
+        assert room.status == "lobby"
+        guest = db.get(User, guest_id)
+        with pytest.raises(ValueError, match="no longer open"):
+            competitions.change_lobby(db, guest, room_id, "claim", after_old_deadline,
+                                      team="team-1", invite=room.invite)
+        play.operate(db, event, "resume", "operator", "Ready", after_old_deadline)
+        assert room.join_until == after_old_deadline + timedelta(minutes=40)
+        competitions.change_lobby(db, guest, room_id, "claim", after_old_deadline,
+                                  team="team-1", invite=room.invite)
+        assert [row.team_key for row in competitions._entries(db, room)] == ["team-0", "team-1"]

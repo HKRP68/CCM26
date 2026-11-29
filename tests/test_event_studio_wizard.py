@@ -75,6 +75,24 @@ class StudioWizardScreenTests(unittest.TestCase):
         self.assertEqual(missing, [], f"settings still unreachable from the form: {missing}")
 
 
+    def test_unused_draft_deletion_requires_admin_confirmation_and_records_audit(self):
+        from models import AdminLog
+        from models_events import StudioEvent
+
+        event_id = self.event.id
+        url = f"/events/studio/{event_id}"
+        request = {"action": "delete_draft", "revision": self.event.draft_number}
+        anonymous = self.admin.app.test_client()
+        self.assertEqual(anonymous.post(url, data={**request, "confirm": "yes"}).status_code, 302)
+        self.assertEqual(self.client.post(url, data=request).status_code, 400)
+        self.assertEqual(self.client.post(url, data={**request, "confirm": "yes"}).status_code, 302)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(StudioEvent, event_id))
+        self.assertEqual(self.db.query(AdminLog).filter_by(action="event_studio_delete_draft",
+                                                          target_id=event_id).count(), 1)
+
+
 # The creation flow from the specification, in order.
 STEPS = ["event", "timing", "schedule", "participation", "match",
          "objectives", "rewards", "features", "advanced", "publish"]

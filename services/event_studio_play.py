@@ -55,12 +55,13 @@ def list_events(db, user, now):
                                                .filter_by(user_id=user.id))}
     joined.update(db.scalars(select(StudioParticipant.event_id).filter_by(user_id=user.id)))
     events = db.scalars(select(StudioEvent).where(StudioEvent.published_number.is_not(None))
-                        .where(((StudioEvent.closes_at > now) & (StudioEvent.status != "cancelled"))
+                        .where(((StudioEvent.closes_at > now) & (StudioEvent.status.notin_(("cancelled", "archived"))))
                                | StudioEvent.id.in_(joined))
                         .order_by(StudioEvent.opens_at, StudioEvent.id).limit(100))
     output = []
     for event in events:
-        config = studio.revision(db, event, published=True).config
+        from services.event_studio_operations import public_config
+        config = public_config(db, event, studio.revision(db, event, published=True).config)
         if event.id in joined or studio.allowed(config["kind"], config["format"]):
             output.append(event_summary(event, config, event.id in joined, now))
     return sorted(output, key=lambda event: not event["featured"])
@@ -86,7 +87,8 @@ def _published(db, event_id):
     event = db.get(StudioEvent, event_id)
     if event is None or not event.published_number:
         raise ValueError("Event is unavailable.")
-    return event, studio.revision(db, event, published=True).config
+    from services.event_studio_operations import public_config
+    return event, public_config(db, event, studio.revision(db, event, published=True).config)
 
 
 def _chapter_lock(db, user_id, config):
@@ -886,7 +888,8 @@ def run_due(db, game_id, now, *, over_budget=8):
         return
     game.retry_at = None
     entry = db.get(StudioEnrollment, game.enrollment_id)
-    event, config = _published(db, entry.event_id)
+    event = db.get(StudioEvent, entry.event_id)
+    config = db.get(StudioRevision, (entry.event_id, entry.revision)).config
     if event.status not in ("scheduled", "live", "closing"):
         return
     if game.status == "locked":
@@ -1097,7 +1100,7 @@ def detail(db, user, event_id, now):
     event, config = _published(db, event_id)
     entry = _enrollment(db, event.id, user.id)
     summary = event_summary(event, config, entry is not None, now)
-    if entry is None and (event.status == "cancelled" or not studio.allowed(config["kind"], config["format"])):
+    if entry is None and (event.status in ("cancelled", "archived") or not studio.allowed(config["kind"], config["format"])):
         raise ValueError("Event is unavailable.")
     if entry is None:
         summary["chapter_lock"] = _chapter_lock(db, user.id, config)
@@ -1175,12 +1178,38 @@ def scorecard(db, user, game_id):
     return approach_scorecard(game.state)
 
 
-def operate(db, event, action, actor, reason, now):
+def _shift_deadlines(db, event, game_ids, shift, actor, reason, now, *, reopen=False):
+    from services import event_studio_competition as competitions
+
+    for game_id in db.scalars(game_ids).all():
+        game = studio.lock(db, StudioGame, game_id)
+        if game.status not in PENDING:
+            continue
+        game.opens_at += shift
+        game.deadline += shift
+        game.due_at += shift
+        if game.next_pick_at:
+            game.next_pick_at += shift
+        game.retry_at = None
+        game.version += 1
+        if game.status != "locked" and game.started_at is None:
+            entry = db.get(StudioEnrollment, game.enrollment_id)
+            pinned = db.get(StudioRevision, (entry.event_id, entry.revision)).config
+            if entry.team_key in (game.home, game.away):
+                notices.enqueue(db, game, pinned, now)
+    competitions.operate(db, event, "resume", actor, reason, now, shift=shift)
+    if reopen or now < event.opens_at:
+        event.opens_at += shift
+    event.closes_at += shift
+    event.delay_seconds += int(shift.total_seconds())
+
+
+def operate(db, event, action, actor, reason, now, *, extension_hours=None, expected_impact=None):
     """Log bounded lifecycle operations without rewriting an official result."""
     reason = reason.strip()
     if not reason or len(reason) > 500:
         raise ValueError("Enter an operations reason of up to 500 characters.")
-    from services import event_studio_competition as competitions
+    from services import event_studio_competition as competitions, event_studio_operations as operations
 
     previous = event.status
     before = {"status": previous, "opens_at": schedule.utc_text(event.opens_at),
@@ -1195,45 +1224,38 @@ def operate(db, event, action, actor, reason, now):
         db.execute(game_ids.with_for_update(of=StudioGame)).all()
         event.paused_at = now
         event.status = "paused"
+        operations.queue_notice(db, event, "pause", now)
     elif action == "resume" and previous == "paused" and event.paused_at:
-        seconds = max(0, int((now - event.paused_at).total_seconds()))
-        shift = timedelta(seconds=seconds)
-        config = studio.revision(db, event, published=True).config
-        for game_id in db.scalars(game_ids).all():
-            game = studio.lock(db, StudioGame, game_id)
-            if game.status not in PENDING:
-                continue
-            game.opens_at += shift
-            game.deadline += shift
-            game.due_at += shift
-            if game.next_pick_at:
-                game.next_pick_at += shift
-            game.retry_at = None
-            game.version += 1
-            if game.status != "locked" and game.started_at is None:
-                entry = db.get(StudioEnrollment, game.enrollment_id)
-                if entry.team_key in (game.home, game.away):
-                    notices.enqueue(db, game, config, now)
-        competitions.operate(db, event, "resume", actor, reason, now, shift=shift)
-        event.opens_at += shift
-        event.closes_at += shift
-        event.delay_seconds += seconds
+        shift = timedelta(seconds=max(0, int((now - event.paused_at).total_seconds())))
+        _shift_deadlines(db, event, game_ids, shift, actor, reason, now,
+                         reopen=event.paused_at <= event.opens_at)
         event.paused_at = None
         event.status = "scheduled" if now < event.opens_at else "live"
+        operations.queue_notice(db, event, "resume", now)
+    elif action == "extend_event" and previous in ("scheduled", "live", "paused", "closing"):
+        amount = studio.rules.integer(extension_hours, "Extension hours", 1, 720)
+        _shift_deadlines(db, event, game_ids, timedelta(hours=amount), actor, reason, now)
+        if previous == "closing" and now < event.closes_at:
+            event.status = "live"
     elif action == "cancel" and previous in ("scheduled", "live", "paused", "closing"):
+        recipients = operations.participants(db, event)
+        operations.queue_notice(db, event, "cancel", now, recipients=recipients)
         pending = db.scalars(select(StudioGame).options(defer(StudioGame.state), defer(StudioGame.seed))
                              .where(StudioGame.id.in_(game_ids)).order_by(StudioGame.id).with_for_update()).all()
+        if expected_impact is not None and expected_impact != studio.digest(operations.impact(db, event)):
+            raise studio.Conflict("The cancellation impact changed. Review it and confirm again.")
         for game in pending:
             game.status = "cancelled"
             game.version += 1
             db.add(StudioResult(game_id=game.id, kind="cancelled", winner=None,
                                 detail={"reason": "event_cancelled"}, recorded_at=now))
         competitions.operate(db, event, "cancel", actor, reason, now)
+        operations.refund(db, event, now)
         event.status = "cancelled"
     elif action == "retry" and previous in ("scheduled", "live", "closing"):
         db.execute(update(StudioGame).where(StudioGame.id.in_(game_ids), StudioGame.retry_at.is_not(None))
                    .values(retry_at=None).execution_options(synchronize_session=False))
-    elif action == "archive" and previous == "completed":
+    elif action == "archive" and previous in ("completed", "cancelled"):
         event.status = "archived"
     else:
         raise ValueError("This operation is unavailable in the current event state.")

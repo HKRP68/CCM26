@@ -8,6 +8,11 @@
  */
 (() => {
   const form = document.getElementById('studio-draft');
+  if (location.hash) {
+    const target = document.getElementById(location.hash.slice(1));
+    if (target?.tagName === 'DETAILS') target.open = true;
+    if (target?.id === 'create-event') target.querySelector('details')?.setAttribute('open', '');
+  }
   if (!form) return;
   const source = form.elements.config;
   const fields = [...form.querySelectorAll('[data-config-path]')];
@@ -27,6 +32,31 @@
   const PITCHES = options.pitches ?? [];
   const WEATHERS = options.weathers ?? [];
   const METRICS = options.metrics ?? [];
+
+  const saveStatus = form.querySelector('[data-studio-save-status]');
+  const dirty = new Set();
+  let submitting = false;
+
+  function noteChanged(step = current) {
+    dirty.add(step);
+    if (saveStatus) saveStatus.textContent = 'Unsaved Changes';
+  }
+
+  form.addEventListener('input', (event) => {
+    const step = event.target.closest('[data-step]')?.dataset.step;
+    if (step && !event.target.matches('[name="overwrite"], [name="replace_schedule"], [type="file"]')) {
+      noteChanged(step);
+    }
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (dirty.size && !submitting) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) submitting = false;
+  });
 
   function path(field) {
     return field.dataset.configPath.split('.');
@@ -84,6 +114,7 @@
    * `editing` names an editor whose rows must not be rebuilt under the cursor. */
   function commit(config, {editing = null, except = null} = {}) {
     if (editing) settled.add(editing);
+    noteChanged();
     source.value = JSON.stringify(config, null, 2);
     refresh(config, except);
     settled.delete(editing);
@@ -138,13 +169,17 @@
   const navButtons = [...form.querySelectorAll('[data-step-to]')];
   const progress = form.querySelector('[data-studio-progress]');
   const progressText = form.querySelector('[data-studio-progress-text]');
-  const visited = new Set();
+  const completed = new Set(JSON.parse(form.querySelector('[data-studio-completed]')?.textContent || '[]'));
+  const visited = new Set(completed);
   // Remembering the step survives the save round trip when the server does not echo it.
   const stepKey = `studio-step:${form.querySelector('[name="revision"]')?.value ?? ''}:${location.pathname}`;
   let current = steps.includes(stepField?.value) ? stepField.value : steps[0];
 
   function show(step, {focus = false} = {}) {
     if (!steps.includes(step)) return;
+    if (current !== step && dirty.has(current) && saveStatus) {
+      saveStatus.textContent = 'Unsaved Changes · Previous step still has edits';
+    }
     current = step;
     visited.add(step);
     if (stepField) stepField.value = step;
@@ -158,6 +193,7 @@
         if (target === step) control.setAttribute('aria-current', 'step');
         else control.removeAttribute('aria-current');
         control.toggleAttribute('data-visited', visited.has(target));
+        if (completed.has(target)) control.title = 'Saved';
       }
     }
     const index = steps.indexOf(step);
@@ -1256,7 +1292,7 @@
     groups: ['groups'],
     knockout: ['knockout', 'groups'],
     double: ['double_elimination'],
-    playoffs: ['round_robin', 'one_half_round_robin', 'manual'],
+    playoffs: ['round_robin', 'double_round_robin', 'one_half_round_robin', 'groups', 'manual', 'json'],
   };
 
   const PLAYOFF_SHAPES = {
@@ -1435,6 +1471,7 @@
 
   for (const field of fields) {
     field.addEventListener('input', () => {
+      noteChanged(field.closest('[data-step]')?.dataset.step ?? current);
       let config;
       let value = field.value;
       try {
@@ -1562,6 +1599,122 @@
     }
   }
 
+  function downloadJson(name, content) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(content, null, 2)], {type: 'application/json'}));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function teamKeys() {
+    return teamList(readSource()).map((team) => team.key);
+  }
+
+  for (const section of form.querySelectorAll('[data-json-fixtures]')) {
+    const editor = section.querySelector('textarea');
+    const message = section.querySelector('[data-json-message]');
+    const playoffs = section.dataset.jsonFixtures === 'playoff';
+    function load(value) {
+      editor.value = value;
+      editor.dispatchEvent(new Event('input'));
+      editor.focus();
+    }
+    section.querySelector('[data-json-upload]').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      try {
+        if (file.size > 300000) throw new Error('JSON file exceeds 300 KB.');
+        load(await file.text());
+        message.textContent = 'JSON loaded.';
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    });
+    section.querySelector('[data-json-paste]').addEventListener('click', async () => {
+      try {
+        load(await navigator.clipboard.readText());
+      } catch (_error) {
+        editor.focus();
+        message.textContent = 'Paste into the JSON editor using your keyboard.';
+      }
+    });
+    section.querySelector('[data-json-export]').addEventListener('click', () => {
+      try {
+        const original = JSON.parse(editor.value);
+        const rows = Array.isArray(original) && original.length === 0
+          ? fixtureList(readSource()).filter((row) => (row.stage === 'playoff') === playoffs) : original;
+        downloadJson(playoffs ? 'playoffs.json' : 'schedule.json', rows);
+      } catch (_error) {
+        message.textContent = 'Enter valid JSON before exporting.';
+      }
+    });
+    section.querySelector('[data-json-template]').addEventListener('click', () => {
+      const [home = 'team-1', away = 'team-2'] = teamKeys();
+      downloadJson(playoffs ? 'playoffs-template.json' : 'schedule-template.json', playoffs
+        ? {matches: [{key: 'final', slot1: {rank: 1}, slot2: {rank: 2}}]}
+        : {fixtures: [{key: 'm1', home, away}]});
+    });
+  }
+
+  form.querySelector('[data-copy-team-keys]')?.addEventListener('click', async () => {
+    const status = form.querySelector('[data-team-copy-status]');
+    try {
+      await navigator.clipboard.writeText(teamKeys().join('\n'));
+      status.textContent = 'Team keys copied.';
+    } catch (_error) {
+      status.textContent = 'Select the keys in the reference table to copy them.';
+    }
+  });
+
+  function drawJson(config) {
+    for (const section of form.querySelectorAll('[data-json-fixtures]')) {
+      section.hidden = section.dataset.jsonFixtures === 'league'
+        ? config.schedule?.preset !== 'json' : config.schedule?.playoffs !== 'custom';
+    }
+    const target = form.querySelector('[data-team-references]');
+    target.replaceChildren();
+    for (const team of teamList(config)) {
+      const row = target.insertRow();
+      for (const text of [team.key, team.name, team.short_name]) row.insertCell().textContent = text || '—';
+    }
+  }
+
+  function incompleteKey(field) {
+    const type = field.dataset.valueType;
+    return type === 'team-details' || type === 'team-squads'
+      ? field.dataset.configPath + ':' + type : field.dataset.configPath;
+  }
+
+  form.addEventListener('submit', (event) => {
+    const action = event.submitter?.value;
+    if (['save', 'save_next'].includes(action)) {
+      const invalid = {};
+      if (current === 'advanced' && source.getAttribute('aria-invalid') === 'true') invalid.$source = source.value;
+      for (const field of fields) {
+        if (field.closest('[data-step]')?.dataset.step === current && field.getAttribute('aria-invalid') === 'true') {
+          invalid[incompleteKey(field)] = field.value;
+        }
+      }
+      form.elements.incomplete_fields.value = JSON.stringify(invalid);
+      if (current !== 'advanced' && [...dirty].some((step) => step !== current) &&
+          !window.confirm('Save this step and leave the other steps with unsaved changes?')) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (action === 'publish' && dirty.size) {
+      event.preventDefault();
+      if (saveStatus) saveStatus.textContent = 'Save the edited steps before publishing.';
+      return;
+    }
+    submitting = true;
+    if (saveStatus && ['save', 'save_next', 'save_schedule', 'apply'].includes(action)) {
+      saveStatus.textContent = 'Saving';
+    }
+  });
+
   /* ---- Redraw ------------------------------------------------------------ */
 
   function refresh(config, except = null) {
@@ -1595,6 +1748,7 @@
     drawMilestones(config, tournament);
     drawTeams(config);
     drawPresets(config);
+    drawJson(config);
     drawPlayingDays(config);
     drawFixtures(config);
     drawObjectives(config);
@@ -1617,4 +1771,15 @@
   show(steps.includes(stepField?.value) && stepField.value ? stepField.value
     : steps.includes(stored) ? stored : steps[0]);
   refresh(readSource());
+  const incomplete = JSON.parse(form.querySelector('[data-studio-incomplete]')?.textContent || '{}');
+  if (Object.hasOwn(incomplete, '$source')) {
+    source.value = incomplete.$source;
+    showError(source, 'Complete the saved configuration before publishing.');
+  }
+  for (const field of fields) {
+    if (Object.hasOwn(incomplete, incompleteKey(field)) && field.closest('[data-step]')?.dataset.step === current) {
+      field.value = incomplete[incompleteKey(field)];
+      showError(field, 'Complete this saved field before publishing.');
+    }
+  }
 })();

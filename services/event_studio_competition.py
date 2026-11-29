@@ -1256,9 +1256,11 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
     if not goals.tournament(config):
         raise ValueError("This event uses its existing campaign dashboard.")
     entrant = membership(db, event, user.id)
+    from services.event_studio_operations import public_config
+    presentation = public_config(db, event, config)
     max_stars = goals.max_stars(config)
     view = {"id": event.id, "name": event.name, "joined": bool(entrant), "format": config["format"],
-            "timezone": config["timezone"], "banner": config["banner_url"], "description": config["description"],
+            "timezone": config["timezone"], "banner": presentation["banner_url"], "description": presentation["description"],
             "open": schedule.utc_text(event.opens_at), "close": schedule.utc_text(event.closes_at),
             "enroll_until": schedule.utc_text(legacy._cutoff(event, config)), "fixture_count": len(config["fixtures"]),
             "difficulty": config.get("difficulty") or "hard", "maximum": max_stars,
@@ -1412,8 +1414,15 @@ def operate(db, event, action, actor, reason, now, *, shift=None):
                        .where(StudioCompetition.status.in_(("lobby", "running")))
                        .order_by(StudioCompetition.id).with_for_update()).all()
     for room in rooms:
+        if room.status == "lobby" and action == "resume":
+            room.join_until += shift
+            room.version += 1
+            card = db.get(StudioLobbyCard, room.id)
+            if card:
+                card.due_at = now
         if room.status == "lobby" and action == "cancel":
-            _cancel(db, room, now)
+            room.status, room.closed_at = "cancelled", now
+            room.version += 1
             group.enqueue(db, room, _config(db, room), "lobby:cancelled",
                           f"{event.name}: registration cancelled.", now)
         if room.status != "running":
@@ -1477,7 +1486,9 @@ def browser(db, user, now):
     rows = db.execute(select(StudioEvent, StudioRevision).join(StudioRevision, and_(
         StudioEvent.id == StudioRevision.event_id, StudioEvent.published_number == StudioRevision.number))
         .where(StudioEvent.status.in_(studio.OPEN_STATUSES), StudioEvent.opens_at <= now, StudioEvent.closes_at > now)).all()
-    published = [(event, rev.config) for event, rev in rows if rev.config["kind"] == "live"]
+    from services.event_studio_operations import public_config
+    published = [(event, public_config(db, event, rev.config))
+                 for event, rev in rows if rev.config["kind"] == "live"]
     return sorted(published, key=lambda pair: (not pair[1].get("featured"), pair[0].closes_at, pair[0].id))
 
 

@@ -15,6 +15,7 @@ from models_events import (
 )
 from services import event_studio as studio, event_studio_import as imports, event_studio_play as play
 from services import event_studio_competition as competitions, event_studio_objectives as goals
+from services import event_studio_operations as operations
 from services.economy_transactions import reserve_miniapp_action
 from services.event_studio_rules import liability
 from services.event_studio_schedule import utc_instant, utc_text
@@ -28,12 +29,17 @@ def _decode(value):
     return studio.normalize(json.loads(value))
 
 
-def _draft_form():
-    raw = _decode(request.form["config"])
+def _draft_form(*, normalized=True):
+    body = request.form["config"]
+    if not body or len(body) > MAX_CONFIG:
+        raise ValueError("The event configuration is missing or too large.")
+    raw = json.loads(body)
+    if not isinstance(raw, dict):
+        raise ValueError("Enter a configuration object.")
     for key in ("kind", "format", "timezone", "opens_at", "closes_at", "description"):
         if key in request.form:
             raw[key] = request.form[key].strip()
-    return studio.normalize(raw)
+    return studio.normalize(raw) if normalized else raw
 
 
 def _actor():
@@ -41,9 +47,31 @@ def _actor():
 
 
 def _screen(db, event=None, config=None, preview=None, error=None):
-    events = db.scalars(select(StudioEvent).order_by(StudioEvent.id.desc()).limit(100)).all()
-    rev = studio.revision(db, event) if event else None
-    current = config if config is not None else rev.config if rev else studio.defaults()
+    all_events = select(StudioEvent).order_by(StudioEvent.id.desc())
+    query = (request.args.get("q") or "").strip()[:120]
+    status_filter = request.args.get("status") or ""
+    if not event and query:
+        all_events = all_events.where(or_(StudioEvent.name.icontains(query, autoescape=True),
+                                          StudioEvent.slug.icontains(query, autoescape=True)))
+    now = datetime.utcnow()
+    events, labels = [], {}
+    for item in db.scalars(all_events):
+        rev = studio.revision(db, item, published=True) if item.published_number else None
+        label = operations.label(item, rev.config if rev else {}, now)
+        if event or not status_filter or label == status_filter or (status_filter == "completed" and label == "closing"):
+            events.append(item)
+            labels[item.id] = operations.STATUS_LABELS[label]
+        if len(events) == 100:
+            break
+    admin_state = operations.state(db, event) if event else None
+    revision = studio.revision(db, event, published=bool(event.published_number)) if event else None
+    current = config if config is not None else revision.config if revision else studio.defaults()
+    if event and event.published_number:
+        current = operations.public_config(db, event, current)
+    step = request.args.get("step") or request.form.get("step") or (
+        (admin_state.resume_step or admin_state.last_step) if admin_state else "") or "event"
+    incomplete = (admin_state.incomplete or {}).get(step, {}) if admin_state and event.status == "draft" else {}
+    impact = operations.impact(db, event) if event and event.published_number else None
     events_activity = None
     history = []
     audit = []
@@ -62,6 +90,9 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                                                      StudioGame.deadline, StudioGame.failure_type)
                                              .where(StudioGame.enrollment_id.in_(entries))
                                              .order_by(StudioGame.id.desc()).limit(25)).all(),
+                "editable_campaigns": db.scalars(select(StudioGame).where(
+                    StudioGame.enrollment_id.in_(entries), StudioGame.status.in_(("locked", "scheduled")),
+                    StudioGame.started_at.is_(None)).order_by(StudioGame.id).limit(50)).all(),
                 "claims": db.execute(select(StudioEntitlement.claimed_at.is_not(None), func.count()).where(
                     StudioEntitlement.enrollment_id.in_(entries)).group_by(
                         StudioEntitlement.claimed_at.is_not(None))).all(),
@@ -113,13 +144,26 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                 events_activity["objective_progress"] = [(member, competitions._progress(db, member, current, datetime.utcnow()))
                                                           for member in members]
     clean_config = {key: value for key, value in current.items() if key in studio.defaults()}
+    if event and event.published_number:
+        latest = studio.revision(db, event).config
+        proposed = {key: value for key, value in latest.items() if key in studio.defaults()}
+        edit_config = operations.public_config(db, event, proposed)
+    else:
+        edit_config = incomplete.get("config", clean_config) if not preview and not error else clean_config
     from services.event_studio_items import liability as inventory_liability
     from services.event_studio_star_shop import liability as shop_liability
     from services.pitch_report import WEATHERS
     return render_template("admin_event_studio.html", events=events, event=event, config=current,
-                           config_json=json.dumps(clean_config, indent=2, ensure_ascii=False),
+                           config_json=json.dumps(edit_config, indent=2, ensure_ascii=False),
+                           event_labels=labels, event_query=query, status_filter=status_filter,
+                           status_labels=operations.STATUS_LABELS, impact=impact,
+                           impact_key=studio.digest(impact) if impact else "",
+                           completed_steps=admin_state.completed if admin_state else [],
+                           incomplete_fields=incomplete.get("fields", {}),
+                           last_step=admin_state.last_step if admin_state else None,
+                           saved_fixtures=bool(revision and revision.config.get("fixtures")),
                            squad_cards_json=json.dumps(_squad_cards(db, current), ensure_ascii=False),
-                           step=request.form.get("step") or request.args.get("step") or "",
+                           step=step,
                            leagues=db.scalars(select(ChallengeLeague).order_by(ChallengeLeague.name).limit(200)).all(),
                            history=history, stale=studio.stale(current), preview=preview, error=error,
                            inventory_maximum=inventory_liability(current),
@@ -185,13 +229,36 @@ def _change(db, event, expected, action):
     if event.status != "draft" or expected != event.draft_number:
         raise studio.Conflict("The draft changed. Reload it before making changes.")
     if action == "publish":
+        saved = operations.state(db, event)
+        if saved and saved.incomplete:
+            raise ValueError("Complete saved fields on " + ", ".join(saved.incomplete) + " before publishing.")
         studio.publish(db, event, expected, _actor(), datetime.utcnow())
         return None
     if action == "restore":
         old = db.get(StudioRevision, (event.id, int(request.form["restore_number"])))
         if not old:
             raise ValueError("Draft revision was not found.")
+        current = studio.revision(db, event).config
+        if current["fixtures"] and current["fixtures"] != old.config["fixtures"] and request.form.get("replace_schedule") != "yes":
+            raise ValueError("Confirm replacement of the saved schedule before restoring this revision.")
         studio.save(db, event, expected, old.config, _actor(), "restore")
+        progress = operations.state(db, event)
+        if progress:
+            progress.incomplete, progress.completed = {}, []
+            progress.last_step = progress.resume_step = None
+        return None
+    step = request.form.get("step")
+    if action in ("save", "save_next") and step in operations.STEPS:
+        invalid = json.loads(request.form.get("incomplete_fields", "{}"))
+        if not isinstance(invalid, dict) or any(not isinstance(value, str) for value in invalid.values()):
+            raise ValueError("Invalid draft field data.")
+        working = (studio.revision(db, event).config if "$source" in invalid
+                   else _draft_form(normalized=False))
+        g.studio_step_issue = operations.save_step(db, event, expected, working, step, _actor(), invalid)
+        order = list(operations.STEPS)
+        g.studio_next_step = (order[min(order.index(step) + 1, len(order) - 1)]
+                              if action == "save_next" and not g.studio_step_issue else step)
+        operations.state(db, event).resume_step = g.studio_next_step
         return None
     config = _draft_form()
     g.studio_config = config
@@ -216,14 +283,28 @@ def _change(db, event, expected, action):
         regenerated = studio.generate(config, action, overwrite=request.form.get("overwrite") == "yes")
         return regenerated, {"key": action, "old_fixtures": len(config["fixtures"]),
                              "old_max": liability(config)}
+    elif action == "validate_schedule":
+        regenerated = studio.generate(config, "schedule") if (
+            config["schedule"]["preset"] == "json" or
+            config["schedule"]["playoffs"] == "custom" and config["schedule"]["custom_playoffs"]) else config
+        from services.event_studio_schedule import validate
+        validate(regenerated, regenerated["fixtures"])
+        return regenerated, {"key": "schedule_valid", "old_fixtures": len(config["fixtures"]),
+                             "old_max": liability(config)}
     elif action == "validate":
         studio.check_publication_rollout(config)
         frozen, opens, closes, maximum = studio.validate_publish(db, config, datetime.utcnow())
         editions = studio.rotation_editions(frozen, opens, closes, maximum)
         return config, {"key": "validate", "maximum": maximum,
                         "editions": [(utc_text(start), utc_text(end)) for _, start, end in editions]}
-    elif action == "save" or action == "apply":
-        studio.save(db, event, expected, config, _actor(), action)
+    elif action == "save_schedule":
+        operations.save_schedule(db, event, expected, config, _actor(), request.form.get("replace_schedule") == "yes")
+    elif action in ("save", "apply"):
+        if config["fixtures"] != studio.revision(db, event).config["fixtures"]:
+            operations.save_schedule(db, event, expected, config, _actor(),
+                                     request.form.get("replace_schedule") == "yes", schedule_only=False)
+        else:
+            studio.save(db, event, expected, config, _actor(), action)
     else:
         raise ValueError("Unknown draft action.")
     return None
@@ -252,7 +333,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                         db.commit()
                         flash("Upgraded draft created. Set new dates, generate fixtures and objectives, then validate.", "info")
                         return redirect(url_for("admin_event_studio_detail", event_id=event.id))
-                    raw = studio.revision(db, source).config
+                    raw = operations.public_config(db, source, studio.revision(db, source).config)
                     initial = {key: value for key, value in raw.items() if key in studio.defaults()}
                 elif imported:
                     initial = _decode(imported)
@@ -297,13 +378,39 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             try:
                 event = studio.lock(db, StudioEvent, event_id)
                 action = request.form.get("action")
-                if action == "upgrade_edition":
+                if action == "delete_draft":
+                    if request.form.get("confirm") != "yes" or int(request.form["revision"]) != event.draft_number:
+                        raise ValueError("Review and confirm deletion of the current draft.")
+                    operations.delete_draft(db, event, _actor())
+                    db.commit()
+                    flash("Draft deleted.", "info")
+                    return redirect(url_for("admin_event_studio"))
+                if action == "save_presentation":
+                    operations.edit_presentation(db, event, int(request.form["revision"]), {
+                        "description": request.form.get("description", ""),
+                        "banner_url": request.form.get("banner_url", ""),
+                        "featured": request.form.get("featured") == "yes",
+                    }, request.form.get("name"), _actor(), datetime.utcnow())
+                    preview = None
+                elif action in ("propose_revision", "apply_revision"):
+                    operations.revise_publication(db, event, int(request.form["revision"]), _draft_form(),
+                                                  _actor(), datetime.utcnow(), confirmed=request.form.get("confirm") == "yes",
+                                                  reviewed=request.form.get("impact"),
+                                                  apply=action == "apply_revision")
+                    preview = None
+                elif action == "upgrade_edition":
                     edition = studio.upgraded_edition(db, event, request.form.get("edition_name"),
                                                       request.form.get("edition_slug", ""), _actor())
                     db.commit()
                     flash("Upgraded draft created. Set new dates, generate fixtures and objectives, then validate.", "info")
                     return redirect(url_for("admin_event_studio_detail", event_id=edition.id))
-                if action in ("close_lobby", "retry_fixture", "void_fixture", "extend_fixture"):
+                elif action == "edit_fixture_window":
+                    operations.edit_fixture_window(
+                        db, event, request.form["scope"], int(request.form["target_id"]),
+                        int(request.form["fixture_version"]), request.form["opens_at"], request.form["deadline"],
+                        _actor(), request.form.get("reason", ""), datetime.utcnow())
+                    preview = None
+                elif action in ("close_lobby", "retry_fixture", "void_fixture", "extend_fixture"):
                     competitions.administer(db, event_id, _actor(), "extend" if action == "extend_fixture" else action,
                                             int(request.form["target_id"]), request.form.get("reason", ""),
                                             datetime.utcnow(), deadline=request.form.get("deadline"))
@@ -320,10 +427,19 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     play.resolve_technical_failure(db, event, int(request.form["game_id"]), _actor(),
                                                    request.form.get("reason", ""), datetime.utcnow())
                     preview = None
-                elif action in ("pause", "resume", "archive", "retry", "cancel"):
-                    if action == "cancel" and request.form.get("confirm") != "yes":
-                        raise ValueError("Confirm event cancellation.")
-                    play.operate(db, event, action, _actor(), request.form.get("reason", ""), datetime.utcnow())
+                elif action in ("pause", "resume", "archive", "retry", "cancel", "extend_event"):
+                    if action in ("cancel", "archive") and request.form.get("confirm") != "yes":
+                        raise ValueError("Confirm this event operation.")
+                    if action == "cancel" and request.form.get("impact") != studio.digest(operations.impact(db, event)):
+                        raise ValueError("Review the current cancellation impact before confirming.")
+                    if request.form.get("revision", type=int) != event.draft_number:
+                        raise studio.Conflict("The event changed. Review the deadlines before extending again.")
+                    play.operate(db, event, action, _actor(), request.form.get("reason", ""), datetime.utcnow(),
+                                 extension_hours=request.form.get("extension_hours", type=int),
+                                 expected_impact=request.form.get("impact") if action == "cancel" else None)
+                    previous = studio.revision(db, event).config
+                    event.draft_number += 1
+                    studio._record(db, event, _actor(), action, previous)
                     preview = None
                 else:
                     preview = _change(db, event, int(request.form["revision"]), action)
@@ -339,7 +455,10 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                           f"{cards} card{'' if cards == 1 else 's'} into Team details and Squads.", "info")
                 else:
                     flash("Event Studio changes saved.", "info")
-                return redirect(url_for("admin_event_studio_detail", event_id=event_id))
+                if getattr(g, "studio_step_issue", None):
+                    flash(g.studio_step_issue, "info")
+                step = getattr(g, "studio_next_step", None) or request.form.get("step") or None
+                return redirect(url_for("admin_event_studio_detail", event_id=event_id, step=step))
             except studio.Conflict as exc:
                 db.rollback()
                 return _screen(db, event, error=str(exc)), 409
@@ -355,7 +474,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             event = db.get(StudioEvent, event_id)
             if not event:
                 abort(404)
-            raw = studio.revision(db, event).config
+            raw = operations.public_config(db, event, studio.revision(db, event).config)
             export = {key: value for key, value in raw.items() if key in studio.defaults()}
             return export, 200, {"Content-Disposition": f'attachment; filename="{event.slug}.json"'}
 

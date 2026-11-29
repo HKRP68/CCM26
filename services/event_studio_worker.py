@@ -174,6 +174,7 @@ async def _tick(context):
             await send_timeout_prompt(context.bot, *prompt)
     await notices.send_due(context.bot)
     await _send_competition_notices(context.bot)
+    await _send_lifecycle_notices(context.bot)
     from services.event_studio_group import send_due
     await send_due(context.bot)
     await event_studio_broadcast.send_due(context.bot)
@@ -202,6 +203,41 @@ async def _send_competition_notices(bot):
                                    reply_markup=InlineKeyboardMarkup([[link]]) if link else None)
         except Exception:
             logger.info("Could not deliver competition start notice for event %s", event_id, exc_info=True)
+
+async def _send_lifecycle_notices(bot):
+    from models_events import StudioLifecycleNotice
+
+    def reserve():
+        with get_session() as db:
+            now = datetime.utcnow()
+            candidates = db.execute(select(StudioLifecycleNotice.id, User.telegram_id,
+                                           StudioLifecycleNotice.notice)
+                                    .join(User, User.id == StudioLifecycleNotice.user_id)
+                                    .where(StudioLifecycleNotice.sent_at.is_(None),
+                                           StudioLifecycleNotice.attempts < 5, StudioLifecycleNotice.due_at <= now)
+                                    .order_by(StudioLifecycleNotice.id).limit(25)).all()
+            output = []
+            for notice_id, telegram_id, message in candidates:
+                notice = studio.lock(db, StudioLifecycleNotice, notice_id, skip_locked=True)
+                if notice and not notice.sent_at and notice.due_at <= now:
+                    notice.attempts += 1
+                    notice.due_at = now + timedelta(minutes=2 ** notice.attempts)
+                    output.append((notice_id, telegram_id, message))
+            db.commit()
+            return output
+
+    def sent(notice_id):
+        with get_session() as db:
+            studio.lock(db, StudioLifecycleNotice, notice_id).sent_at = datetime.utcnow()
+            db.commit()
+
+    for notice_id, telegram_id, message in await asyncio.to_thread(reserve):
+        try:
+            await bot.send_message(telegram_id, message, parse_mode=None)
+            await asyncio.to_thread(sent, notice_id)
+        except Exception:
+            logger.info("Lifecycle notice %s could not be delivered", notice_id, exc_info=True)
+
 
 def register(app):
     if app.job_queue:

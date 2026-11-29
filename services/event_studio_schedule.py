@@ -108,7 +108,7 @@ def _knockout(rows, entries, third_place):
 
 # The league shapes the generator can write. "manual" means the admin authors the
 # league rows themselves; it still accepts a generated playoff bracket.
-PRESETS = ("round_robin", "one_half_round_robin", "series", "groups", "knockout",
+PRESETS = ("round_robin", "double_round_robin", "json", "one_half_round_robin", "series", "groups", "knockout",
            "double_elimination", "survival", "manual")
 
 # The playoff brackets a league table can hand its qualified teams, as rounds of
@@ -222,6 +222,70 @@ def seeded_teams(config):
     return keys
 
 
+def imported_rows(config, raw, stage, previous=()):
+    """Map short schedules onto the same fixture schema as the manual builder."""
+    import re
+    from services.event_studio_rules import integer
+
+    if isinstance(raw, dict):
+        raw = raw.get("fixtures", raw.get("matches"))
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_FIXTURES:
+        raise ValueError(f"Enter 1 to {MAX_FIXTURES} JSON {stage} fixtures.")
+    aliases = {}
+    keys = {team["key"] for team in config["teams"]}
+    for team in config["teams"]:
+        for name in (team["name"], team.get("short_name", "")):
+            if name.strip():
+                aliases.setdefault(name.strip().casefold(), set()).add(team["key"])
+
+    def slot(value):
+        if isinstance(value, dict):
+            if set(value) == {"group", "rank"}:
+                value = f'group_rank:{value["group"]}:{value["rank"]}'
+            elif len(value) == 1:
+                kind, reference = next(iter(value.items()))
+                value = f'{kind.removesuffix("_of")}:{reference}'
+        if isinstance(value, str):
+            clean = value.strip().casefold()
+            if clean in keys or stage == "playoff" and clean.startswith(("rank:", "group_rank:", "winner:", "loser:")):
+                return clean
+            found = aliases.get(clean, set())
+            if len(found) == 1:
+                return next(iter(found))
+            if found:
+                raise ValueError(f"Ambiguous team {value!r}. Use its team key.")
+        raise ValueError(f"Unknown team or playoff slot {value!r}.")
+
+    rows = []
+    team_round = {}
+    last_league_round = max((row["round"] for row in previous), default=0)
+    for index, row in enumerate(raw, 1):
+        if isinstance(row, list) and len(row) == 2:
+            row = {"home": row[0], "away": row[1]}
+        if not isinstance(row, dict):
+            raise ValueError(f"Fixture {index} needs an object or a two-team pair.")
+        home = slot(row.get("home", row.get("team1", row.get("slot1"))))
+        away = slot(row.get("away", row.get("team2", row.get("slot2"))))
+        key = row.get("key") or f"json-{'p' if stage == 'playoff' else 'm'}{index}"
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", key):
+            raise ValueError(f"Fixture {index} needs a lowercase fixture key.")
+        provisional = last_league_round + index if stage == "playoff" else max(
+            team_round.get(home, 0), team_round.get(away, 0)) + 1
+        number = row.get("round", provisional)
+        integer(number, "Round", 1, MAX_FIXTURES)
+        team_round[home] = max(team_round.get(home, 0), number)
+        team_round[away] = max(team_round.get(away, 0), number)
+        output = {field: row[field] for field in ("opens_at", "deadline", "grace", "pitch", "venue", "weather", "locks")
+                  if field in row}
+        output.update(key=key, home=home, away=away, round=number, stage=stage, source="generated")
+        rows.append(output)
+    if stage == "playoff" and min(row["round"] for row in rows) <= last_league_round:
+        # Treat round numbers beginning at one as relative to the playoff phase.
+        for row in rows:
+            row["round"] += last_league_round
+    return sorted(rows, key=lambda row: (row["round"], row["key"]))
+
+
 def generate(config, venues=None, pitches=None):
     if config["kind"] != "live":
         return []
@@ -232,8 +296,8 @@ def generate(config, venues=None, pitches=None):
     preset = settings.get("preset", "round_robin")
     rows = []
     fixed = 0  # Leading rows that were authored, not generated, so they keep their timings.
-    if preset == "round_robin":
-        for games in round_robin(keys, settings["legs"]):
+    if preset in ("round_robin", "double_round_robin"):
+        for games in round_robin(keys, 2 if preset == "double_round_robin" else settings["legs"]):
             _append_round(rows, games, "league")
         _append_playoffs(rows, settings.get("playoffs", "none"), len(keys))
     elif preset == "one_half_round_robin":
@@ -264,7 +328,8 @@ def generate(config, venues=None, pitches=None):
         for idx in range(max(map(len, rounds))):
             _append_round(rows, [pair for group in rounds if idx < len(group) for pair in group[idx]], "league")
         entries = [f"group_rank:{group}:{rank}" for rank in range(1, qualifiers + 1) for group in groups]
-        _knockout(rows, entries, settings.get("third_place", False))
+        if settings["playoffs"] != "custom":
+            _knockout(rows, entries, settings.get("third_place", False))
     elif preset == "survival":
         challenger = config["teams"][0]["key"]
         for opponent in keys:
@@ -276,11 +341,14 @@ def generate(config, venues=None, pitches=None):
                           [key for key, _, _ in round_rows])
     elif preset == "knockout":
         _knockout(rows, keys, settings.get("third_place", False))
+    elif preset == "json":
+        rows = imported_rows(config, settings["json_fixtures"], "league")
+        _append_playoffs(rows, settings["playoffs"], len(keys))
     elif preset == "manual":
         # A hand-authored league can still take a generated playoff bracket. The
         # authored rows keep their own keys, slots and timings untouched; only the
         # appended bracket is written, and it is timed after the league finishes.
-        if settings["playoffs"] in ("none", "custom"):
+        if settings["playoffs"] == "none" or (settings["playoffs"] == "custom" and not settings.get("custom_playoffs")):
             # Nothing to generate: those rows are the admin's own, and dropping the
             # playoffs they authored to return a league-only schedule would lose work.
             raise ValueError("Choose a playoff bracket to generate from a manual schedule, "
@@ -293,6 +361,10 @@ def generate(config, venues=None, pitches=None):
         _append_playoffs(rows, settings["playoffs"], len(keys))
     else:
         raise ValueError("Choose a supported schedule preset or enter fixtures manually.")
+    if settings["playoffs"] == "custom" and settings.get("custom_playoffs"):
+        if preset in ("knockout", "double_elimination", "survival"):
+            raise ValueError("Choose a league schedule when importing custom playoffs.")
+        rows.extend(imported_rows(config, settings["custom_playoffs"], "playoff", rows))
     if len(rows) > MAX_FIXTURES:
         raise ValueError(f"No more than {MAX_FIXTURES} fixtures are allowed.")
 
@@ -337,10 +409,15 @@ def generate(config, venues=None, pitches=None):
                 if calendar.date() > local_close:
                     raise ValueError("The playing days and blackouts leave insufficient time.")
             current_round, round_usage = row["round"], 0
-        opens = utc_instant(calendar.isoformat(), zone)
-        deadline = opens + timedelta(hours=settings["window_hours"])
-        row.update(opens_at=utc_text(opens), deadline=utc_text(deadline), grace=settings["grace"])
-        round_end = deadline + timedelta(minutes=settings["grace"])
+        opens = utc_instant(row.get("opens_at") or calendar.isoformat(), zone)
+        deadline = (utc_instant(row["deadline"], zone) if row.get("deadline")
+                    else opens + timedelta(hours=settings["window_hours"]))
+        grace = row.get("grace", settings["grace"])
+        from services.event_studio_rules import integer
+        integer(grace, "Grace minutes", 0, 240)
+        row.update(opens_at=utc_text(opens), deadline=utc_text(deadline), grace=grace)
+        settled = deadline + timedelta(minutes=grace)
+        round_end = max(round_end, settled) if round_end else settled
         round_usage += 1
     if venues and pitches:
         salt = _salt(config)
@@ -360,7 +437,17 @@ def generate(config, venues=None, pitches=None):
             options = sorted(set(pools.get(country_key(trips[index]), ()))) if world else venues
             if not options:
                 raise ValueError(f"No eligible stadium in {trips[index]} for World Tour.")
-            row.update(draw_conditions(config, row["key"], options, pitches, salt=salt))
+            for field, value in draw_conditions(config, row["key"], options, pitches, salt=salt).items():
+                row.setdefault(field, value)
+    if preset == "json" or settings.get("custom_playoffs"):
+        zone_info = ZoneInfo(zone)
+        per_day = {}
+        for row in rows:
+            local = utc_instant(row["opens_at"], zone).replace(tzinfo=timezone.utc).astimezone(zone_info)
+            day = local.date().isoformat()
+            per_day[day] = per_day.get(day, 0) + 1
+            if local.isoweekday() not in settings["playing_days"] or day in settings["blackouts"] or per_day[day] > cap:
+                raise ValueError(f"{row['key']}: the fixture opens outside the configured playing days or daily limit.")
     validate(config, rows)
     return rows
 

@@ -83,8 +83,10 @@
 <div class="studio-toolbar studio-step-nav">
   {% if back %}<button type="button" class="btn btn-ghost" data-step-to="{{ back }}">&larr; Back</button>
   {% else %}<span></span>{% endif %}
-  {% if forward %}<button type="button" class="btn btn-primary" data-step-to="{{ forward }}">Next &rarr;</button>
-  {% else %}<span></span>{% endif %}
+  <div class="studio-toolbar">
+    <button class="btn btn-ghost" name="action" value="save" formnovalidate>Save Draft</button>
+    <button class="btn btn-primary" name="action" value="save_next" formnovalidate>Save &amp; Next</button>
+  </div>
 </div>
 {% endmacro %}
 <div class="studio">
@@ -95,7 +97,7 @@
   {% endif %}
   {% if error %}<p class="studio-panel" role="alert">{{ error }}</p>{% endif %}
   {% if not event %}
-    <form class="studio-panel" method="post">
+    <form class="studio-panel" method="post" id="create-event">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Create New Event</h3>
       <p>Name the event and the studio opens a draft you fill in step by step. Nothing is
@@ -106,7 +108,7 @@
       </div>
       <details><summary>Start from an existing configuration</summary>
         <label>Duplicate an event <select name="copy_event"><option value="">Choose an event</option>
-          {% for item in events %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+          {% for item in events %}<option value="{{ item.id }}"{% if request.args.get('copy') == item.id|string %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
         </select></label>
         <label class="inline"><input type="checkbox" name="upgrade_edition" value="1"> Make a new tournament edition from a published legacy event</label>
         <label>Or paste a versioned JSON export <textarea name="import_config" spellcheck="false"></textarea></label>
@@ -116,15 +118,39 @@
       <div class="studio-toolbar"><button class="btn btn-primary">Create New Event</button></div>
     </form>
     <section class="studio-panel"><h3>Events</h3>
+      <form method="get" class="studio-toolbar">
+        <label>Search events <input type="search" name="q" value="{{ event_query }}" placeholder="Name or slug"></label>
+        <label>Status <select name="status"><option value="">All statuses</option>
+          {% for key, title in status_labels.items() if key != 'closing' %}
+            <option value="{{ key }}"{% if key == status_filter %} selected{% endif %}>{{ title }}</option>
+          {% endfor %}
+        </select></label>
+        <button class="btn btn-ghost" type="submit">Filter</button>
+      </form>
       {% if events %}
-      <div class="studio-scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Revision</th></tr></thead>
-      <tbody>{% for item in events %}<tr><td><a href="{{ url_for('admin_event_studio_detail', event_id=item.id) }}">{{ item.name }}</a></td><td>{{ item.status }}</td><td>{{ item.draft_number }}</td></tr>{% endfor %}</tbody></table></div>
-      {% else %}<p>There are no event drafts yet.</p>{% endif %}
+      <div class="studio-scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Revision</th><th scope="col">Actions</th></tr></thead>
+      <tbody>{% for item in events %}{% set url = url_for('admin_event_studio_detail', event_id=item.id) %}
+        <tr><td><a href="{{ url }}">{{ item.name }}</a></td><td>{{ event_labels[item.id] }}</td><td>{{ item.draft_number }}</td>
+          <td><details><summary aria-label="Manage {{ item.name }}">Manage</summary><div class="studio-toolbar">
+            <a href="{{ url }}{% if item.status != 'draft' %}#edit-event{% endif %}">Edit</a>
+            <a href="{{ url }}">View Details</a>
+            <a href="{{ url_for('admin_event_studio', copy=item.id) }}#create-event">Duplicate</a>
+            {% if item.status == 'draft' %}<a href="{{ url }}#delete-draft">Delete</a>{% endif %}
+            {% if item.status in ('scheduled','live','paused','closing') %}
+              {% if item.status != 'closing' %}<a href="{{ url }}#lifecycle">{{ 'Resume' if item.status == 'paused' else 'Pause' }}</a>{% endif %}
+              <a href="{{ url }}#extend-event">Extend Deadline</a>
+              <a href="{{ url }}#cancel-event">Cancel</a>
+            {% endif %}
+            {% if item.status in ('completed','cancelled') %}<a href="{{ url }}#lifecycle">Archive</a>{% endif %}
+          </div></details></td>
+        </tr>
+      {% endfor %}</tbody></table></div>
+      {% else %}<p>{{ 'No events match the filters.' if event_query or status_filter else 'There are no event drafts yet.' }}</p>{% endif %}
     </section>
   {% else %}
-    <div class="studio-toolbar"><span>{{ event.status|capitalize }} · Revision {{ event.draft_number }}</span>
+    <div class="studio-toolbar"><span>{{ event_labels[event.id] }} · Revision {{ event.draft_number }}</span>
       {% if event.status == 'draft' and not preview %}
-      <button form="studio-draft" class="btn btn-primary" name="action" value="save">Save draft</button>
+      <button form="studio-draft" class="btn btn-primary" name="action" value="save" formnovalidate>Save Draft</button>
       <button form="studio-draft" class="btn btn-ghost" name="action" value="all">Auto Build Event</button>
       {% endif %}
       <a href="{{ url_for('admin_event_studio_export', event_id=event.id) }}" class="btn btn-ghost">Export configuration</a>
@@ -132,11 +158,18 @@
     {% if stale %}<p role="status">Configuration changed. Review and regenerate {{ stale|join(', ') }} before publishing.</p>{% endif %}
     {% if preview %}
       <section class="studio-panel" aria-labelledby="studio-preview">
-        <h3 id="studio-preview">{{ 'Publish checks passed' if preview.key == 'validate' else 'Import preview' if preview.key == 'import' else 'Generation preview' }}</h3>
+        <h3 id="studio-preview">{{ 'Publish checks passed' if preview.key == 'validate' else 'Schedule JSON is valid' if preview.key == 'schedule_valid' else 'Import preview' if preview.key == 'import' else 'Generation preview' }}</h3>
         {% if preview.key != 'validate' %}<p>Review the fixture rows, objective thresholds and both reward tracks before saving a new revision.</p>
           <p>Fixtures {{ preview.old_fixtures }} → {{ config.fixtures|length }}. Maximum liability {{ preview.old_max.coins }} → {{ maximum.coins }} coins, {{ preview.old_max.gems }} → {{ maximum.gems }} gems and {{ preview.old_max.quest_points }} → {{ maximum.quest_points }} Quest Points.</p>
           <div class="studio-toolbar">
-            <button form="studio-draft" class="btn btn-primary" name="action" value="apply">Apply Schedule</button>
+            {% if saved_fixtures and preview.key in ('schedule','schedule_valid','all') %}
+              <label class="inline"><input form="studio-draft" type="checkbox" name="replace_schedule" value="yes"> Confirm changes to saved fixtures</label>
+            {% endif %}
+            {% if preview.key in ('schedule','schedule_valid') %}
+              <button form="studio-draft" class="btn btn-primary" name="action" value="save_schedule">Save Schedule</button>
+            {% else %}
+              <button form="studio-draft" class="btn btn-primary" name="action" value="apply">Apply preview</button>
+            {% endif %}
             <a href="{{ url_for('admin_event_studio_detail', event_id=event.id) }}" class="btn btn-ghost">Return to saved draft</a>
           </div>
         {% else %}
@@ -144,7 +177,7 @@
           {% if preview.editions|length > 1 %}
           <ul>{% for opens, closes in preview.editions %}<li>{{ opens }} to {{ closes }}</li>{% endfor %}</ul>
           {% endif %}
-          <div class="studio-toolbar"><button form="studio-draft" class="btn btn-primary" name="action" value="save">Save validated draft</button></div>
+          <div class="studio-toolbar"><button form="studio-draft" class="btn btn-primary" name="action" value="apply">Save validated draft</button></div>
         {% endif %}
       </section>
     {% endif %}
@@ -157,6 +190,9 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="revision" value="{{ event.draft_number }}">
       <input type="hidden" name="step" value="{{ step or 'event' }}" data-studio-step>
+      <input type="hidden" name="incomplete_fields" value="{}">
+      <script type="application/json" data-studio-incomplete>{{ incomplete_fields|tojson }}</script>
+      <script type="application/json" data-studio-completed>{{ completed_steps|tojson }}</script>
       {#- The cards this draft's squads already name, so the editor shows players rather
           than IDs, and the endpoint its picker searches for more. -#}
       <script type="application/json" data-studio-cards>{{ squad_cards_json | safe }}</script>
@@ -176,7 +212,10 @@
           </ol>
         </nav>
         <p class="studio-progress"><progress data-studio-progress max="10" value="1"></progress>
-          <span data-studio-progress-text>Step 1 of 10</span></p>
+          <span data-studio-progress-text>Step 1 of 10</span>
+          <span data-studio-save-status role="status">{{ 'Unsaved Changes' if preview or error else 'Saved' }}</span>
+          {% if last_step %}<span>Last completed step · {{ last_step|capitalize }}</span>{% endif %}
+        </p>
         <section class="studio-panel" data-step="event" hidden>
           <h3>Event and league</h3>
           <p>Choose the match format and a Challenge League, then import its teams. Everything
@@ -284,14 +323,16 @@
           <h3>Schedule builder</h3>
           <div class="studio-grid">
             <label>Schedule type<select data-config-path="schedule.preset">
-              <option value="round_robin">Round robin</option>
+              <option value="round_robin">Round Robin</option>
+              <option value="double_round_robin">Double Round Robin</option>
               <option value="one_half_round_robin">1.5 round robin</option>
               <option value="groups">Group stage and knockout</option>
               <option value="knockout">Knockout</option>
               <option value="double_elimination">Double elimination</option>
               <option value="series">Bilateral series</option>
               <option value="survival">Survival ladder</option>
-              <option value="manual">Manual schedule</option>
+              <option value="manual">Manual Fixture Builder</option>
+              <option value="json">JSON Schedule</option>
             </select></label>
             <label data-preset-legs>Home and away fixtures<select data-config-path="schedule.legs" data-value-type="number">
               <option value="1">One meeting per pair</option>
@@ -319,13 +360,37 @@
             <option value="top4">Top 4 — IPL style</option>
             <option value="top6">Top 6 — knockout</option>
             <option value="top8">Top 8 — quarterfinals</option>
-            <option value="custom">Custom playoffs (author the rows yourself)</option>
+            <option value="custom">Custom JSON Playoffs</option>
           </select></label>
           <p class="studio-hint">A playoff slot is a reference the official final standings resolve
             (<code>rank:1</code>, <code>group_rank:a:1</code>) or an earlier playoff fixture does
             (<code>winner:qualifier</code>, <code>loser:qualifier</code>). Qualified teams advance
             automatically from official results. A manual league schedule can take a generated
             bracket, and an automatic league can take custom playoff rows.</p>
+
+          {% for kind, field, title in (('league','json_fixtures','Schedule JSON'),
+                                       ('playoff','custom_playoffs','Playoff JSON')) %}
+          <div data-json-fixtures="{{ kind }}" hidden>
+            <label>{{ title }}<textarea data-config-path="schedule.{{ field }}" data-value-type="json" spellcheck="false"></textarea></label>
+            <div class="studio-toolbar">
+              <label>Upload JSON <input type="file" accept=".json,application/json" data-json-upload></label>
+              <button type="button" class="btn btn-ghost" data-json-paste>Paste JSON</button>
+              <button type="button" class="btn btn-ghost" data-json-export>Export JSON</button>
+              <button type="button" class="btn btn-ghost" data-json-template>Download JSON Template</button>
+              <button class="btn btn-ghost" name="action" value="validate_schedule">Validate JSON</button>
+            </div>
+            <p data-json-message role="status"></p>
+          </div>
+          {% endfor %}
+          <details><summary>Team Reference Table</summary>
+            <p class="studio-hint">Use a team key, full name, or short name. Missing fixture times follow the event dates and scheduling rules.</p>
+            <button type="button" class="btn btn-ghost" data-copy-team-keys>Copy Team Keys</button>
+            <span data-team-copy-status role="status"></span>
+            <div class="studio-scroll"><table>
+              <thead><tr><th scope="col">Key</th><th scope="col">Team</th><th scope="col">Short name</th></tr></thead>
+              <tbody data-team-references></tbody>
+            </table></div>
+          </details>
 
           <h3>Scheduling settings</h3>
           <div class="studio-grid">
@@ -378,6 +443,7 @@
           <div class="studio-toolbar">
             <button class="btn btn-primary" name="action" value="schedule">Generate Schedule</button>
             <button class="btn btn-ghost" name="action" value="schedule" data-regenerate>Regenerate Schedule</button>
+            <button class="btn btn-primary" name="action" value="save_schedule">Save Schedule</button>
             <button type="button" class="btn btn-ghost" data-fixture-shuffle>Shuffle Fixtures</button>
             <button type="button" class="btn btn-ghost" data-fixture-autofix>Auto Fix Schedule</button>
             <a href="{{ url_for('admin_event_studio_export', event_id=event.id) }}" class="btn btn-ghost">Export JSON</a>
@@ -387,6 +453,7 @@
             next run; tick <em>Replace unlocked manual edits</em> to overwrite it. Shuffle re-rolls
             which teams meet when, and Auto Fix pulls a schedule that overruns back inside the
             event window — neither changes the event's own dates.</p>
+          {% if saved_fixtures %}<label class="inline"><input type="checkbox" name="replace_schedule" value="yes"> Confirm changes to the saved fixture schedule</label>{% endif %}
           <label class="inline"><input type="checkbox" name="overwrite" value="yes"> Replace unlocked manual edits</label>
           <p data-fixture-fit role="status"></p>
           <div data-fixture-views></div>
@@ -420,6 +487,9 @@
           <div class="studio-grid">
             <label>Coins entry fee <input type="number" min="0" max="2000000000" data-config-path="entry.coins"></label>
             <label>Gems entry fee <input type="number" min="0" max="2000000000" data-config-path="entry.gems"></label>
+            <label>Cancellation refund <select data-config-path="entry.refund_policy">
+              <option value="full">Full entry fee refund</option><option value="none">No refund</option>
+            </select></label>
             <label>Membership required<select data-config-path="entry.membership">
               <option value="">Open to everyone</option>
               {% for tier in ('rookie', 'bronze', 'silver', 'platinum', 'diamond') %}
@@ -758,7 +828,43 @@
         </section>
       </div>
     </form>
+    <details id="delete-draft" class="studio-panel"><summary>Delete unused draft</summary>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
+        <label class="inline"><input type="checkbox" name="confirm" value="yes" required> Permanently delete this draft and its revisions</label>
+        <button class="btn btn-ghost" name="action" value="delete_draft">Delete draft</button>
+      </form>
+    </details>
     {% else %}
+    <section class="studio-panel" id="edit-event"><h3>Edit published event</h3>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
+        <label>Event name <input name="name" maxlength="120" required value="{{ event.name }}"></label>
+        <label>Banner URL <input name="banner_url" maxlength="500" value="{{ config.banner_url }}"></label>
+        <label>Description <textarea name="description" maxlength="2000" class="short">{{ config.description }}</textarea></label>
+        <label class="inline"><input type="checkbox" name="featured" value="yes"{% if config.featured %} checked{% endif %}> Feature in Events Hub</label>
+        <button class="btn btn-primary" name="action" value="save_presentation">Save Changes</button>
+      </form>
+      <details><summary>Review a settings revision</summary>
+        <p>{{ impact.participants }} participants · {{ impact.matches }} fixtures ({{ impact.unresolved }} unresolved) · {{ impact.rewards }} outstanding reward claims.</p>
+        <p>Squads, formats, objectives, and rewards stay pinned for current participants. Save a proposal for a future edition, or apply it before this event has entries or fixtures.</p>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ event.draft_number }}">
+          <input type="hidden" name="impact" value="{{ impact_key }}">
+          <label>Proposed settings JSON <textarea name="config" spellcheck="false">{{ config_json }}</textarea></label>
+          <label class="inline"><input type="checkbox" name="confirm" value="yes" required> I reviewed the participant and reward impact</label>
+          <div class="studio-toolbar">
+            <button class="btn btn-ghost" name="action" value="propose_revision">Save Revision Proposal</button>
+            {% if event.status in ('scheduled','live') and not impact.participants and not impact.matches %}
+              <button class="btn btn-primary" name="action" value="apply_revision">Apply Validated Revision</button>
+            {% endif %}
+          </div>
+        </form>
+      </details>
+    </section>
     <section class="studio-panel"><h3>Operations</h3>
       {% if activity and (activity.card_failures or activity.lobby_card_failures) %}
       <details><summary>Telegram card delivery incidents</summary>
@@ -780,19 +886,55 @@
         <button class="btn btn-ghost" name="action" value="upgrade_edition">Create upgraded tournament draft</button>
       </form>
       {% endif %}
-      {% if event.status in ('scheduled', 'live', 'paused', 'closing', 'completed') %}
-      <form method="post">
+      {% if event.status in ('scheduled', 'live', 'paused', 'closing', 'completed', 'cancelled') %}
+      <form method="post" id="lifecycle">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ event.draft_number }}">
         <label>Reason <input name="reason" maxlength="500" required></label>
         <div class="studio-toolbar">
           {% if event.status == 'paused' %}<button class="btn btn-primary" name="action" value="resume">Resume and shift unresolved deadlines</button>
-          {% elif event.status == 'completed' %}<button class="btn btn-ghost" name="action" value="archive">Archive event</button>
+          {% elif event.status in ('completed','cancelled') %}
+            <label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm archive</label>
+            <button class="btn btn-ghost" name="action" value="archive">Archive event</button>
           {% elif event.status != 'closing' %}<button class="btn btn-ghost" name="action" value="pause">Pause official play</button>{% endif %}
           {% if event.status in ('scheduled', 'live', 'closing') %}<button class="btn btn-ghost" name="action" value="retry">Retry failed jobs</button>{% endif %}
         </div>
       </form>
       {% endif %}
+      {% if event.status in ('scheduled','live','paused','closing') %}
+      <details id="extend-event"><summary>Extend event deadlines</summary>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ event.draft_number }}">
+          <label>Extension hours <input type="number" name="extension_hours" min="1" max="720" required></label>
+          <label>Reason <input name="reason" maxlength="500" required></label>
+          <button class="btn btn-ghost" name="action" value="extend_event">Extend Deadline</button>
+        </form>
+      </details>
+      {% endif %}
       {% if config.kind == 'live' and event.status in ('scheduled', 'live', 'paused') %}
+      {% if activity and (activity.editable_campaigns or activity.canonical) %}
+      <details><summary>Edit an unplayed fixture window</summary>
+        {% for scope, fixtures in (('campaign', activity.editable_campaigns), ('competition', activity.canonical or [])) %}
+          {% for fixture in fixtures if fixture.status in ('locked','scheduled') and not fixture.started_at %}
+            <details><summary>{{ scope|capitalize }} fixture {{ fixture.id }} · {{ fixture.fixture_key }}</summary>
+              <form method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="scope" value="{{ scope }}">
+                <input type="hidden" name="target_id" value="{{ fixture.id }}">
+                <input type="hidden" name="fixture_version" value="{{ fixture.version }}">
+                <div class="studio-grid">
+                  <label>Opens (UTC) <input name="opens_at" required value="{{ fixture.opens_at.isoformat() }}+00:00"></label>
+                  <label>Deadline (UTC) <input name="deadline" required value="{{ fixture.deadline.isoformat() }}+00:00"></label>
+                </div>
+                <label>Reason <input name="reason" maxlength="500" required></label>
+                <button class="btn btn-ghost" name="action" value="edit_fixture_window">Save Fixture Window</button>
+              </form>
+            </details>
+          {% endfor %}
+        {% endfor %}
+      </details>
+      {% endif %}
       <details><summary>Extend a personal fixture</summary>
         <form method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -817,9 +959,14 @@
           <button class="btn btn-ghost" name="action" value="resolve_failure">Resolve technical failure</button>
         </form>
       </details>
-      <details><summary>Cancel event</summary>
+      <details id="cancel-event"><summary>Cancel event</summary>
         <form method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="revision" value="{{ event.draft_number }}">
+          <input type="hidden" name="impact" value="{{ impact_key }}">
+          <p>{{ impact.participants }} affected participants · {{ impact.matches }} fixtures ({{ impact.unresolved }} unresolved) · {{ impact.rewards }} outstanding reward claims.</p>
+          <p>Entry fees recorded: {{ impact.coins_paid }} coins and {{ impact.gems_paid }} gems.
+            Refund on cancellation: {{ impact.coins_refund }} coins and {{ impact.gems_refund }} gems.</p>
           <label>Reason <input name="reason" maxlength="500" required></label>
           <p>Cancels unresolved games. Completed results and earned claims remain available.</p>
           <label class="inline"><input type="checkbox" name="confirm" value="yes" required> Confirm permanent cancellation</label>
@@ -916,6 +1063,9 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="revision" value="{{ event.draft_number }}">
             <input type="hidden" name="restore_number" value="{{ row.number }}">
+            {% if saved_fixtures and row.config.fixtures != config.fixtures %}
+              <label class="inline"><input type="checkbox" name="replace_schedule" value="yes" required> Replace saved fixtures</label>
+            {% endif %}
             <button class="btn btn-ghost btn-sm" name="action" value="restore">Restore {{ row.number }}</button>
           </form>{% endif %}</td>{% endif %}
         </tr>{% endfor %}</tbody></table>
@@ -923,5 +1073,5 @@
     </section>
   {% endif %}
 </div>
-<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='3') }}"></script>
+<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='4') }}"></script>
 {% endblock %}

@@ -80,7 +80,7 @@ def defaults():
         "schema_version": 1, "kind": "live", "challenge_style": "full", "format": "T20", "timezone": "Asia/Kolkata",
         "description": "", "banner_url": "", "featured": False, "opens_at": "", "closes_at": "",
         "max_users": 500, "mode": ["tournament_team"], "teams": [],
-        "entry": {"coins": 0, "gems": 0, "membership": ""},
+        "entry": {"coins": 0, "gems": 0, "membership": "", "refund_policy": "none"},
         "min_overseas": 0, "max_overseas": 11, "gender": None, "home_country": "",
         "pitch": "Hard", "venue": "", "weather": "", "difficulty": None, "impact_player": False, "claim_days": 7, "attempts": 3,
         "points": {"win": 2, "loss": 0, "tie": 1, "no_result": 1},
@@ -90,6 +90,7 @@ def defaults():
         "rotation": {"cadence": "none", "periods": 1, "series_budget": {}},
         "schedule": {"preset": "round_robin", "legs": 2, "games": 3, "playoffs": "top4",
                      "round_spacing_days": 1, "window_hours": 20, "grace": 30,
+                     "json_fixtures": [], "custom_playoffs": [],
                      "playing_days": list(range(1, 8)), "blackouts": [], "fixtures_per_day": 24,
                      "match_target": None, "min_rest_minutes": 0,
                      "third_place": False, "groups": {}, "qualify_per_group": 2, "seed": None,
@@ -224,6 +225,12 @@ def normalize(raw):
     schedule.validate_template(config)
     if settings["preset"] not in schedule.PRESETS:
         raise ValueError("Unsupported schedule preset.")
+    for field in ("json_fixtures", "custom_playoffs"):
+        rows = settings[field]
+        if isinstance(rows, dict):
+            rows = rows.get("fixtures", rows.get("matches"))
+        if not isinstance(rows, list) or len(rows) > schedule.MAX_FIXTURES:
+            raise ValueError(f"Enter up to {schedule.MAX_FIXTURES} rows for {field.replace('_', ' ')}.")
     if type(settings["grand_final_reset"]) is not bool:
         raise ValueError("Grand final reset must be enabled or disabled.")
     if settings["preset"] == "double_elimination" and config["objective_scope"] != "tournament":
@@ -560,6 +567,9 @@ def _inputs(config, action):
                     "fixture_overrides"),
     }[action]
     inputs = {key: config[key] for key in fields}
+    if action == "schedule":
+        inputs["schedule"] = {key: value for key, value in inputs["schedule"].items()
+                              if key not in ("json_fixtures", "custom_playoffs") or value}
     if action == "schedule" and not inputs["schedule"].get("template") and inputs["schedule"]["preset"] != "double_elimination":
         inputs["schedule"] = {key: value for key, value in inputs["schedule"].items()
                               if key not in ("template", "rest_minutes", "grand_final_reset", "previous_event_id", "tour")}
@@ -630,15 +640,16 @@ def generate(config, action, *, overwrite=False):
                 # there, and fixture_overrides["challenge"] still wins if it is set.
                 updated.update(schedule.draw_conditions(updated, "challenge", venues, pitches))
             manual = updated["kind"] == "live" and updated["schedule"]["preset"] == "manual"
-            if manual and updated["schedule"]["playoffs"] in ("none", "custom"):
+            custom_import = updated["schedule"]["playoffs"] == "custom" and updated["schedule"].get("custom_playoffs")
+            if manual and updated["schedule"]["playoffs"] in ("none", "custom") and not custom_import:
                 # The admin authors every row, league and playoff alike.
                 schedule.validate(updated, updated["fixtures"])
             else:
                 old = {row["key"]: row for row in updated["fixtures"]}
-                if manual:
-                    # The generated bracket replaces whatever playoff rows the draft
-                    # carries, so they must not come back as preserved manual rows.
-                    old = {key: row for key, row in old.items() if row.get("stage") != "playoff"}
+                if manual or custom_import:
+                    # An imported bracket replaces unlocked rows. Preserve explicit locks.
+                    old = {key: row for key, row in old.items()
+                           if row.get("stage") != "playoff" or row.get("locks")}
                 baseline = updated["generation"].get("schedule", {}).get("fields", {})
                 generated = schedule.generate(updated, venues=venues, pitches=pitches)
                 for row in generated:
@@ -710,6 +721,7 @@ def generate(config, action, *, overwrite=False):
             from services.event_objective_generator import GENERATOR_VERSION
             generated_metadata["ladder_version"] = GENERATOR_VERSION
         if step == "schedule":
+            _validate_fixture_fields(updated["fixtures"])
             generated_metadata["fields"] = {
                 row["key"]: {key: value for key, value in row.items()
                              if key not in ("locks", "overrides", "source", "key")}
@@ -762,6 +774,7 @@ def create(db, name, slug, actor, initial=None):
     if initial is None:
         initial = defaults()
         initial["objective_scope"] = "tournament"
+        initial["entry"]["refund_policy"] = "full"
         initial["competition"]["lobby_v2"] = True
     _record(db, event, actor, "create", normalize(initial))
     return event

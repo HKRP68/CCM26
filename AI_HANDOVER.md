@@ -1,5 +1,31 @@
 # AI handover
 
+## Event Studio workflow and operations port
+
+Base: `origin/main` at `30ab04e`. The earlier prototype is retained at `b186952`.
+The port uses the current Studio event, revision, lobby, checkpoint and reward storage.
+
+- `event_studio_admin.py`, `event_studio_operations.py`, the Studio template and its script implement step saves, resume position, independent schedule apply, management filters, published presentation edits, revision proposals, and validated unplayed fixture windows.
+- `event_studio_schedule.py` and `event_studio.py` normalize team aliases, time simplified JSON fixtures, and combine either league source with automatic or custom JSON playoffs.
+- `models_events.py` adds wizard state, wallet charge receipts, and lifecycle notices. The normal startup schema creation registers the new tables.
+- `event_studio_entry.py`, `event_studio_play.py`, `event_studio_competition.py`, and `event_studio_worker.py` handle cancellation-policy refunds, pause and resume notices, lobby deadline shifts, and Telegram and Mini App presentation reads.
+- `docs/events-studio.md` and `docs/event-operations.md` describe the controls and the treatment of pinned rules and legacy fees.
+
+The unchanged base passed 116 tests covering Event Studio, its wizard, paid entry and competitions. The integrated checks used the local Python environment and system Chromium.
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio.py tests/test_event_studio_wizard.py tests/test_event_studio_entry.py tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_events_phase2.py
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio_wizard_browser.py
+python -m pytest -q --asyncio-mode=auto tests/test_event_competitions.py -k paused_registration
+python -m pytest -q --asyncio-mode=auto tests/test_event_studio_wizard.py -k unused_draft
+```
+
+The service run passed 158 tests and the browser run passed 14. The separately
+added lobby recovery and audited deletion regressions passed. Node syntax and
+Git whitespace checks passed. Production Telegram delivery remains a deployment
+verification. The next operational check is to let startup create the new tables
+on staging and verify a pause, resume and cancellation notice with a test entrant.
+
 ## Telegram Live Events onboarding
 
 The onboarding was integrated with Event Studio on top of `37c6fe8`. The existing Event Studio enrollment, wallet, fixture, rewards, and lobby delivery services remain the authority for their data.
