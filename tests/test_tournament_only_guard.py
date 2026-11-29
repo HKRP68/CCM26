@@ -226,3 +226,89 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveEventExemptionTests(unittest.TestCase):
+    """A Live Event fixture is official tournament play, so it must be exempt.
+
+    Before this, these commands found nothing in the Match table for a fixture
+    and fell through to the generic participant check, which denied a restricted
+    account its own official match — the opposite of the restriction's purpose.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import models_events  # noqa: F401 — register the Studio tables first
+
+        cls.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(cls.engine)
+        cls.factory = sessionmaker(bind=cls.engine)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+
+    def setUp(self):
+        from datetime import datetime, timedelta
+        from models_events import StudioCompetition, StudioFixture, StudioParticipant
+
+        self.session = self.factory()
+        self.actor = User(telegram_id=1001, username="actor", tournament_only=True)
+        self.outsider = User(telegram_id=1003, username="outsider", tournament_only=True)
+        self.session.add_all((self.actor, self.outsider))
+        self.session.flush()
+        now = datetime(2026, 12, 1)
+        room = StudioCompetition(event_id=1, revision=1, kind="solo", status="running",
+                                 host_id=self.actor.id, chat_id=-10, created_at=now,
+                                 join_until=now, version=1)
+        self.session.add(room)
+        self.session.flush()
+        self.session.add(StudioParticipant(
+            competition_id=room.id, event_id=1, revision=1, user_id=self.actor.id,
+            team_key="team-0", joined_at=now))
+        self.fixture = StudioFixture(
+            competition_id=room.id, fixture_key="r1", home="team-0", away="team-1",
+            status="in_progress", version=3, opens_at=now, deadline=now + timedelta(days=1),
+            due_at=now + timedelta(days=1), step=0, setup={}, state={"mode": "cipl_approach"})
+        self.session.add(self.fixture)
+        self.session.flush()
+
+    def tearDown(self):
+        self.session.rollback()
+        self.session.close()
+
+    def _action(self, text, command):
+        return gate._continuation_action(
+            self.session, update(text, tg=self.actor.telegram_id),
+            NS(bot_data={}), command)
+
+    def test_a_bare_continuation_command_is_exempt_for_a_captain(self):
+        for text, command in (("/rcl", "rcl"), ("/resume", "resume"), ("/r", "r"),
+                              ("/impact", "impact"), ("/playapp", "playapp"),
+                              ("/playchat", "playchat")):
+            with self.subTest(command=command):
+                self.assertTrue(self._action(text, command).tournament, command)
+
+    def test_a_typed_fixture_token_is_exempt(self):
+        token = f"competition-{self.fixture.id}"
+        for command in ("rcl", "resume", "playapp", "playchat"):
+            with self.subTest(command=command):
+                self.assertTrue(self._action(f"/{command} {token}", command).tournament)
+        self.assertTrue(self._action("/rcl event-7", "rcl").tournament)
+
+    def test_a_plain_match_id_is_still_checked(self):
+        """The token exemption must not swallow an ordinary match id."""
+        action = self._action("/rcl 55", "rcl")
+        self.assertFalse(action.tournament)
+        self.assertEqual(action.match_id, 55)
+
+    def test_someone_without_a_fixture_is_not_exempt(self):
+        action = gate._continuation_action(
+            self.session, update("/rcl", tg=self.outsider.telegram_id),
+            NS(bot_data={}), "rcl")
+        self.assertFalse(action.tournament)
+
+    def test_a_finished_fixture_is_not_exempt(self):
+        self.fixture.status = "completed"
+        self.session.flush()
+        self.assertFalse(self._action("/rcl", "rcl").tournament)

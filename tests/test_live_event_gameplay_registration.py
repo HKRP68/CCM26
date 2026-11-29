@@ -48,6 +48,13 @@ def bind_services(monkeypatch, sessions):
     for module in (broadcast, lobby_card, telegram):
         monkeypatch.setattr(module, "get_session", sessions)
         monkeypatch.setattr(module, "datetime", Clock)
+    # The command bridge and the resolver open their own sessions when no
+    # caller lends them one, so they belong in the bound set too.
+    from handlers import event_studio as studio_panel
+    from services import match_resolver
+
+    for module in (studio_panel, match_resolver):
+        monkeypatch.setattr(module, "get_session", sessions)
     monkeypatch.setenv("BOT_USERNAME", "CricketTestBot")
     monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
     monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER_ODI", "1")
@@ -539,3 +546,425 @@ def test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.close()
         browser.close()
+
+
+# ════════════════════════════════════════════════════════════════════
+# The CIPL commands, with no fixture id typed
+# ════════════════════════════════════════════════════════════════════
+
+def _live_fixture(db, clock, *, mode="solo", chat=None, decision="bowl"):
+    """A Live Event fixture in progress and played in the chat."""
+    event = _new(db)
+    host, guest = _users(db)
+    room = play.create(db, host, event.id, mode, "team-0", NOW,
+                       chat_id=chat if mode == "multi" else None)
+    if mode == "multi":
+        play.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", chat_id=chat)
+    fixture = db.scalar(select(StudioFixture).filter_by(competition_id=room.id))
+    captains = (host, guest) if mode == "multi" else (host,)
+    now = max(clock.utcnow(), fixture.opens_at)
+    _setup(db, fixture, captains, now, "chat", decision=decision)
+    db.commit()
+    return fixture, host, guest, now
+
+
+class CommandBot(BotTranscript):
+    """Records what each command did to the chat, like the picker test does."""
+
+    def __init__(self):
+        super().__init__()
+        self.operations = []
+        self.visible = {}
+
+    async def send_message(self, chat_id, text, **options):
+        message = await super().send_message(chat_id, text, **options)
+        self.operations.append(("send", message.message_id))
+        self.visible[message.message_id] = message
+        return message
+
+    async def edit_message_text(self, text, *, message_id, **options):
+        self.operations.append(("edit", message_id))
+        self.visible[message_id].text = text
+        self.visible[message_id].reply_markup = options.get("reply_markup")
+
+    async def delete_message(self, chat_id, message_id):
+        self.operations.append(("delete", message_id))
+        self.visible.pop(message_id, None)
+
+
+def _command(user, chat, *, args=(), private=True):
+    replies = []
+
+    async def reply_text(text, **_options):
+        replies.append(text)
+        return SimpleNamespace(message_id=-len(replies))
+
+    message = SimpleNamespace(reply_text=reply_text, text="/rcl")
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=chat, type="private" if private else "group"),
+        effective_user=SimpleNamespace(id=user),
+        effective_message=message, message=message,
+        callback_query=None)
+    return update, replies, list(args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["solo", "multi"])
+async def test_bare_rcl_re_presents_the_live_fixture_without_a_second_card(
+        sessions, monkeypatch, mode):
+    """The whole point: /rcl with no id finds the official fixture.
+
+    And it must re-present by editing the one tracked picker — a resume that
+    sends a second card breaks the single-picker invariant that
+    StudioMatchPicker exists to hold.
+    """
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(cipl_play, "BOT_THINK_DELAY", 0)
+    chat = -691 if mode == "multi" else 1000
+    with sessions() as db:
+        fixture, host, _guest, now = _live_fixture(db, clock, mode=mode, chat=chat)
+        fixture_id, host_tg = fixture.id, host.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={},
+                              args=[], chat_data={})
+
+    # First /rcl: nothing has been posted yet, so the intro and picker arrive.
+    update, replies, context.args = _command(host_tg, chat, private=mode == "solo")
+    await cipl_play.rcl_handler(update, context)
+    assert replies == [], replies
+    assert bot.sent, "the fixture was not presented at all"
+    picker = bot.sent[-1]
+    sent_before = len(bot.sent)
+
+    # Second /rcl: the same picker is edited, not replaced.
+    update, replies, context.args = _command(host_tg, chat, private=mode == "solo")
+    await cipl_play.rcl_handler(update, context)
+    assert replies == []
+    assert len(bot.sent) == sent_before, "a second /rcl sent another card"
+    assert bot.operations[-1] == ("edit", picker.message_id)
+
+    with sessions() as db:
+        rows = db.scalars(select(StudioMatchPicker).filter_by(
+            match_kind="competition", match_id=fixture_id)).all()
+        assert len(rows) == 1 and rows[0].message_id == picker.message_id
+
+
+@pytest.mark.asyncio
+async def test_bare_rcl_on_a_paused_fixture_points_at_continue(sessions, monkeypatch):
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    with sessions() as db:
+        fixture, host, _guest, now = _live_fixture(db, clock)
+        play.action(db, host, fixture.id, fixture.version, "pause", None, now, source="chat")
+        db.commit()
+        host_tg = host.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+    update, replies, context.args = _command(host_tg, 1000)
+    await cipl_play.rcl_handler(update, context)
+
+    from handlers.event_studio import PAUSED_TEXT
+    assert replies == [PAUSED_TEXT]
+    assert bot.sent == []
+
+
+@pytest.mark.asyncio
+async def test_bare_impact_opens_the_official_picker_for_the_right_captain(
+        sessions, monkeypatch):
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    with sessions() as db:
+        fixture, host, stranger, now = _live_fixture(db, clock)
+        impact = bool(fixture.state.get("event_impact"))
+        host_tg, stranger_tg = host.telegram_id, stranger.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+
+    update, replies, context.args = _command(host_tg, 1000)
+    await cipl_play.impact_handler(update, context)
+    answer = " ".join(replies) + " ".join(m.text for m in bot.sent)
+    # Either the picker or the real "unavailable at this stage" reason — never
+    # the ordinary path's "No live over-by-over match in this chat."
+    assert "No live over-by-over match" not in answer
+    if impact:
+        assert "comes off" in answer.lower() or "Impact Player" in answer
+
+    # Someone with no fixture still gets the ordinary message.
+    update, replies, context.args = _command(stranger_tg, 1000)
+    await cipl_play.impact_handler(update, context)
+    assert replies == ["No live over-by-over match in this chat."]
+
+
+@pytest.mark.asyncio
+async def test_bare_managebatting_reaches_the_official_batting_menu(sessions, monkeypatch):
+    import database
+    from handlers import live_batting as manage
+
+    clock = bind_services(monkeypatch, sessions)
+    # _find_match imports its session from `database` at call time, so the
+    # ordinary-match lookup it runs before the Live Event fallback has to see
+    # the test schema (Base.metadata.create_all built `matches` there too).
+    monkeypatch.setattr(database, "get_session", sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    with sessions() as db:
+        fixture, host, stranger, now = _live_fixture(db, clock, decision="bat")
+        batting_side = fixture.state["bat_team_id"]
+        host_tg, stranger_tg = host.telegram_id, stranger.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+
+    update, replies, context.args = _command(host_tg, 1000)
+    await manage.manage_handler(update, context)
+    answer = " ".join(replies) + " ".join(m.text for m in bot.sent)
+    assert "No live batting innings found" not in answer
+    if batting_side == "team-0":
+        assert "batting" in answer.lower()
+
+    # Someone with no fixture: the bridge declines, so /managebatting falls
+    # through to the ordinary Match path untouched. Asserted at the bridge
+    # rather than through manage_handler, whose own lookup imports its session
+    # from `database` and so would query the real application tables.
+    from handlers.event_studio import handle_match_command
+
+    update, _replies, context.args = _command(stranger_tg, 1000)
+    assert await handle_match_command(update, context, "bat", auto=True) is False
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_match_in_the_chat_still_wins(sessions, monkeypatch):
+    """Precedence: the chat's own match is resumed, the fixture is left alone."""
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    with sessions() as db:
+        fixture, host, _guest, now = _live_fixture(db, clock)
+        fixture_id, host_tg, version = fixture.id, host.telegram_id, fixture.version
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    resumed = []
+
+    async def found_in_chat(context, cid):
+        return 4242, {"mode": "cipl_approach", "chat_id": cid,
+                      "bat_user_tg": host_tg, "bowl_user_tg": None,
+                      "bat_team_name": "Alpha"}
+
+    monkeypatch.setattr(cipl_play, "_find_cipl_match_in_chat", found_in_chat)
+    monkeypatch.setattr(cipl_play, "_gs", AsyncMock(side_effect=lambda ctx, mid: {
+        "mode": "cipl_approach", "chat_id": 1000, "bat_user_tg": host_tg,
+        "bowl_user_tg": None, "bat_team_name": "Alpha"}))
+    monkeypatch.setattr(cipl_play, "_super_over_active", lambda ctx, mid: False)
+
+    async def cipl_resume(context, mid, state=None, **_kw):
+        resumed.append(mid)
+        return True
+
+    monkeypatch.setattr(cipl_play, "cipl_resume", cipl_resume)
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+    update, _replies, context.args = _command(host_tg, 1000)
+    await cipl_play.rcl_handler(update, context)
+
+    assert resumed == [4242], "the in-chat match must win"
+    assert bot.sent == [], "the Live Event fixture must not be presented"
+    with sessions() as db:
+        assert db.get(StudioFixture, fixture_id).version == version
+
+
+@pytest.mark.asyncio
+async def test_bare_pause_and_continue_round_trip_a_fixture(sessions, monkeypatch):
+    """/pause parks the fixture; /continue picks it up — neither needs an id.
+
+    A Live Event never enters SavedMatch: it parks itself with
+    state["event_paused"], which is why /continue has to ask the bridge rather
+    than only its saved-match list.
+    """
+    import database
+    from handlers import cipl_pause
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(database, "get_session", sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(cipl_play, "BOT_THINK_DELAY", 0)
+    with sessions() as db:
+        fixture, host, _guest, now = _live_fixture(db, clock)
+        fixture_id, host_tg = fixture.id, host.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+
+    update, _replies, context.args = _command(host_tg, 1000)
+    await cipl_pause.pause_handler(update, context)
+    with sessions() as db:
+        assert db.get(StudioFixture, fixture_id).state["event_paused"] is True
+
+    update, _replies, context.args = _command(host_tg, 1000)
+    await cipl_pause.continue_handler(update, context)
+    with sessions() as db:
+        assert not db.get(StudioFixture, fixture_id).state.get("event_paused")
+
+
+@pytest.mark.asyncio
+async def test_bare_playapp_and_playchat_move_the_fixture_surface(sessions, monkeypatch):
+    """/playapp on a tournament fixture used to be impossible, twice over.
+
+    match_command never mapped "app" to a screen, and `action` took the new
+    surface from `source`, which the Telegram path always sets to "chat".
+    """
+    import database
+    from handlers import cipl_pause
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(database, "get_session", sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(cipl_play, "BOT_THINK_DELAY", 0)
+    with sessions() as db:
+        fixture, host, _guest, now = _live_fixture(db, clock)
+        fixture_id, host_tg = fixture.id, host.telegram_id
+        assert fixture.state["play_mode"] == "chat"
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+
+    update, replies, context.args = _command(host_tg, 1000)
+    await cipl_pause.playapp_handler(update, context)
+    assert "no longer available" not in " ".join(replies).lower()
+    with sessions() as db:
+        assert db.get(StudioFixture, fixture_id).state["play_mode"] == "app"
+
+    update, _replies, context.args = _command(host_tg, 1000)
+    await cipl_pause.playchat_handler(update, context)
+    with sessions() as db:
+        assert db.get(StudioFixture, fixture_id).state["play_mode"] == "chat"
+
+
+@pytest.mark.asyncio
+async def test_app_opens_on_the_live_fixture(sessions, monkeypatch):
+    import database
+    from handlers import app as app_command
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(database, "get_session", sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setenv("WEBAPP_URL", "https://example.test/webapp")
+    with sessions() as db:
+        fixture, host, stranger, now = _live_fixture(db, clock)
+        fixture_id, host_tg, stranger_tg = fixture.id, host.telegram_id, stranger.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+
+    update, replies, context.args = _command(host_tg, host_tg)
+    await app_command.app_handler(update, context)
+    assert replies and "match is live" in replies[0].lower()
+
+    # No fixture: the ordinary Mini App home, unchanged.
+    update, replies, context.args = _command(stranger_tg, stranger_tg)
+    await app_command.app_handler(update, context)
+    assert replies and "match is live" not in replies[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_concussion_explains_itself_instead_of_denying_the_match(
+        sessions, monkeypatch):
+    import database
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(database, "get_session", sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    with sessions() as db:
+        _fixture, host, _guest, now = _live_fixture(db, clock)
+        host_tg = host.telegram_id
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[], chat_data={})
+    update, replies, context.args = _command(host_tg, 1000)
+    await cipl_play.concussion_handler(update, context)
+
+    assert replies == ["Concussion substitutes are applied automatically in "
+                       "official Live Event fixtures."]
+
+
+def test_handover_names_the_real_reason_for_a_live_event():
+    from services import match_handover
+
+    with pytest.raises(ValueError, match="registered managers"):
+        match_handover._validate(None, {"mode": "cipl_approach", "official_event": True},
+                                 1, 2)
+
+
+@pytest.mark.asyncio
+async def test_over_media_is_delivered_in_the_same_turn_as_its_over(sessions, monkeypatch):
+    """Boundary, wicket and milestone media must not wait for the background worker.
+
+    They were captured correctly but never reserved: present_picker asked for
+    cards only, and a media row carries no text. That left them to a 20-second
+    global sweep, replayed as a burst that fire_event_media's anti-spam window
+    then swallowed — so in the chat they simply never arrived.
+
+    The rows are enqueued directly rather than hoped for out of a simulated
+    over: whether an over yields a boundary is not reproducible, because the
+    drama layer (services/match_drama) draws from the global ``random`` module
+    rather than ``engine.match_random``. What is under test here is the delivery
+    turn, and these are exactly the rows ``broadcast.over`` captures.
+    """
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(broadcast, "OVER_CARD_SECONDS", 0)
+    monkeypatch.setattr(cipl_play, "BOT_THINK_DELAY", 0)
+
+    fired = []
+
+    async def fire_event_media(_ctx, chat, key, fields=None, cooldown=True):
+        fired.append((chat, key))
+        return True
+
+    monkeypatch.setattr("services.event_media_service.fire_event_media", fire_event_media)
+
+    chat = 1000
+    with sessions() as db:
+        fixture, _host, _guest, now = _live_fixture(db, clock, decision="bowl")
+        fixture_id, version = fixture.id, fixture.version
+        state = deepcopy(fixture.state)
+        # One over's worth of outbox rows, in capture order.
+        state["_event_broadcasts"] = [
+            ("over:1-1", {"text": "End of Over 1", "legacy": True}),
+            ("media:1-1:0", {"media": "four", "fields": {"player": "A1"}}),
+            ("media:1-1:3", {"media": "wicket", "fields": {"player": "A2"}}),
+            ("milestone:1-1:0", {"media": "fifty", "fields": {"player": "A1"}}),
+        ]
+        broadcast.enqueue(db, "competition", fixture_id, state, [chat], now)
+        db.commit()
+        picker = broadcast.MatchPicker.from_state(
+            "competition", fixture_id, version, fixture.state, False)
+
+    def pending():
+        with sessions() as db:
+            return sorted(
+                row.source for row in db.scalars(select(StudioMatchBroadcast).filter_by(
+                    match_kind="competition", match_id=fixture_id, chat_id=chat))
+                if "media" in (row.payload or {}) and not (row.payload or {}).get("text")
+                and not row.delivered_at and not row.failure)
+
+    assert pending() == ["media:1-1:0", "media:1-1:3", "milestone:1-1:0"]
+
+    bot = CommandBot()
+    await broadcast.present_picker(bot, chat, picker, "pick a bowler", [], None)
+
+    assert pending() == [], "media was left for the background worker"
+    assert [key for _chat, key in fired] == ["four", "wicket", "fifty"]

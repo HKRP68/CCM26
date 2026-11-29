@@ -270,6 +270,27 @@ def _text_action(update, context):
     return None
 
 
+#: A Live Event fixture *is* official tournament play, so it is exempt for the
+#: same reason a tournament match is. ``tournament=True`` short-circuits
+#: ``_check_action`` at its first line.
+_EVENT_ACTION = Action(tournament=True)
+
+
+def _live_event_action(token):
+    """True when ``token`` names a Live Event match rather than a match id."""
+    from services import match_resolver
+
+    parsed = match_resolver.parse_token(token)
+    return bool(parsed) and parsed[0] != match_resolver.NS_MATCH
+
+
+def _holds_live_event(session, telegram_id, chat_id):
+    from services import match_resolver
+
+    return match_resolver.event_fallback(
+        telegram_id, chat_id=chat_id, with_state=False, db=session) is not None
+
+
 def _continuation_action(session, update, context, command):
     from sqlalchemy import or_
     from models import Match, MatchState, SavedMatch
@@ -277,11 +298,13 @@ def _continuation_action(session, update, context, command):
     args = (getattr(message, "text", None) or "").split()[1:]
     explicit_id_commands = CONTINUE_COMMANDS - {
         "impact", "ip", "concussion", "medicalsub", "change", "handover", "transfermatch"}
-    if args and command in explicit_id_commands:
-        value = args[0].lstrip("#").lstrip("Mm").lstrip("#")
-        return Action(match_id=int(value) if value.isdigit() else None)
     chat_id = getattr(update.effective_chat, "id", None)
     tg_id = getattr(update.effective_user, "id", None)
+    if args and command in explicit_id_commands:
+        value = args[0].lstrip("#").lstrip("Mm").lstrip("#")
+        if _live_event_action(args[0]):
+            return _EVENT_ACTION
+        return Action(match_id=int(value) if value.isdigit() else None)
     if command == "change":
         # The router gives Lets Play priority, then the active CL draft.
         for key, draft in context.bot_data.items():
@@ -328,6 +351,12 @@ def _continuation_action(session, update, context, command):
                         and key[len(prefix):].isdigit() and isinstance(state, dict)
                         and state.get("chat_id") == chat_id):
                     return Action(record=state, match_id=int(key[len(prefix):]))
+    # Last: the caller's own Live Event fixture. Without this a restricted
+    # account is refused its own official match — these commands find nothing in
+    # the Match table for a fixture, so the generic participant check below
+    # would deny it, which is the opposite of what the restriction is for.
+    if _holds_live_event(session, tg_id, chat_id):
+        return _EVENT_ACTION
     return Action()
 
 

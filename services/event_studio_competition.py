@@ -731,7 +731,15 @@ def _apply(db, row, room, event, config, state, kind, value, now):
         legacy._schedule_pick(row, state, now)
 
 
-def action(db, user, fixture_id, version, name, value, now, *, source):
+def action(db, user, fixture_id, version, name, value, now, *, source, surface=None):
+    """Apply one captain action to a fixture under its version compare-and-swap.
+
+    ``source`` is where the request came from ("chat" or "app") and is checked
+    against the surface the match is being played on. ``surface`` is where a
+    ``switch`` should move it to; it defaults to ``source`` so the Mini App,
+    which switches to wherever it is calling from, needs no change — but a
+    ``/playapp`` typed in Telegram can now ask for the Mini App.
+    """
     row, room, event, config = _fixture(db, fixture_id, write=True)
     actor = _fixture_player(db, room, row, user)
     if row.status != "in_progress" or type(version) is not int or row.version != version:
@@ -754,7 +762,10 @@ def action(db, user, fixture_id, version, name, value, now, *, source):
         # only switch the shared surface while it is their turn.
         if _actor(state) not in (None, actor.team_key):
             raise ValueError("Wait for your turn before changing the match controls.")
-        state.update(play_mode=source, event_paused=name == "pause")
+        moved = (surface or source) if name == "switch" else source
+        if moved not in ("chat", "app"):
+            raise ValueError("Choose the chat or the Mini App.")
+        state.update(play_mode=moved, event_paused=name == "pause")
         row.state = state
         row.version += 1
         if name == "pause":

@@ -519,7 +519,7 @@ async def cdraft_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "⚠️ A challenge is already being set up in this chat. Finish or "
                 "cancel it first.")
             return
-        host_busy = (_active_match_for_user(session, host.id)
+        host_busy = (_active_match_for_user(session, host.id, include_events=True)
                      or _active_cric_match_for_user(session, host.id))
         if host_busy:
             await message.reply_text(_user_busy_message(host_busy),
@@ -732,7 +732,7 @@ async def cdraft_join_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         if not guest:
             await query.answer("Use /debut first.", show_alert=True)
             return
-        guest_busy = (_active_match_for_user(session, guest.id)
+        guest_busy = (_active_match_for_user(session, guest.id, include_events=True)
                       or _active_cric_match_for_user(session, guest.id))
         if guest_busy:
             await query.answer(

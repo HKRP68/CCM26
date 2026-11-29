@@ -135,7 +135,7 @@ async def _start_vs_ai(update, context):
             await msg.reply_text(_chat_busy_message(chat_busy), parse_mode="HTML",
                                  disable_web_page_preview=True)
             return
-        host_busy = _active_match_for_user(session, host.id)
+        host_busy = _active_match_for_user(session, host.id, include_events=True)
         if host_busy:
             await msg.reply_text(_user_busy_message(host_busy), parse_mode="HTML",
                                  disable_web_page_preview=True)

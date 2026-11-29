@@ -578,8 +578,17 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None):
             name, value = action, None
         else:
             raise ValueError("This control is no longer available.")
+        # Which surface a switch moves to is carried, not inferred: a /playapp
+        # typed in Telegram has to be able to reach the Mini App, and before
+        # this the chat transport could only ever set play_mode="chat".
+        # Extras start at parts[3] — parts are (action, fixture, version, ...),
+        # the same offset `bat` and `impact` read with parts[3:] above.
+        surface = parts[3] if name == "switch" and len(parts) > 3 else "chat"
+        if surface not in ("chat", "app"):
+            raise ValueError("This control is no longer available.")
         try:
-            play.action(db, user, fixture, version, name, value, now, source="chat")
+            play.action(db, user, fixture, version, name, value, now, source="chat",
+                        surface=surface)
             db.commit()
         except studio.ExecutionUnavailable:
             db.commit()
@@ -823,10 +832,33 @@ async def deep_link(update, context, code):
     await _show(update, context, ["invite", code])
 
 
+#: ``chat`` and ``app`` both open the surface switch; which surface they move to
+#: is carried as a value, not inferred from the transport the command arrived on
+#: — see ``_dispatch``'s ``switch`` branch.
+_MATCH_VERB = {"clear": "confirm", "chat": "switch", "app": "switch"}
+_MATCH_SURFACE = {"chat": "chat", "app": "app"}
+_MATCH_EXTRA = {"bat": ("n",)}
+
+
 async def match_command(update, context, match, action):
     row = str(match)
-    if action in ("match", "manage"):
-        await _show(update, context, ["fixture" if action == "match" else "manage", row])
+    if action in ("match", "manage", "recover"):
+        def paused():
+            with get_session() as db:
+                fixture, _, _, _ = play._fixture(db, match)
+                return bool((fixture.state or {}).get("event_paused"))
+        if action == "recover":
+            # /rcl re-presents a live fixture; a paused one is /continue's job,
+            # exactly as a paused ordinary match sends you to /saved.
+            try:
+                if await asyncio.to_thread(paused):
+                    from handlers.event_studio import PAUSED_TEXT
+                    await update.effective_message.reply_text(PAUSED_TEXT)
+                    return
+            except ValueError as exc:
+                await update.effective_message.reply_text(str(exc))
+                return
+        await _show(update, context, ["manage" if action == "manage" else "fixture", row])
     else:
         def version():
             with get_session() as db:
@@ -837,8 +869,15 @@ async def match_command(update, context, match, action):
         except ValueError as exc:
             await update.effective_message.reply_text(str(exc))
             return
-        verb = {"clear": "confirm", "chat": "switch"}.get(action, action)
-        await _show(update, context, [verb, row, str(current)])
+        verb = _MATCH_VERB.get(action, action)
+        parts = [verb, row, str(current)]
+        surface = _MATCH_SURFACE.get(action)
+        if verb == "switch" and surface:
+            parts.append(surface)
+        # "bat" has steps; "n" is the one that opens the menu, as the
+        # "🏏 Manage batting" button sends.
+        parts.extend(_MATCH_EXTRA.get(action, ()))
+        await _show(update, context, parts)
 
 
 async def callback(update, context):

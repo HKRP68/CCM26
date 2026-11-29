@@ -54,6 +54,13 @@ def _team(session, state, side):
 def _validate(session, state, sender_tg, target_tg):
     from models import Match, User
     from services.tournament_service import is_team_member
+    if state.get('official_event'):
+        # A Live Event fixture's captaincy is its registered seat
+        # (StudioParticipant), not a Match row with a tournament team, so there
+        # is nobody to hand control to. Say that rather than "available during
+        # an official tournament match", which a Live Event plainly is.
+        raise ValueError('Live Event fixtures are played by their registered '
+                         'managers — control cannot be handed over.')
     if state.get('mode') != 'cipl_approach' or not state.get('tournament_id'):
         raise ValueError('Handover is available during an official tournament match.')
     match = session.get(Match, state.get('match_id'))

@@ -2120,14 +2120,14 @@ async def _send_league_team_picker(update, context, *, challenger, target, leagu
         if chat_busy:
             await reply.reply_text(_chat_busy_message(chat_busy), parse_mode="HTML")
             return
-        host_busy = _active_match_for_user(session, challenger.id)
+        host_busy = _active_match_for_user(session, challenger.id, include_events=True)
         if host_busy:
             await reply.reply_text(_user_busy_message(host_busy), parse_mode="HTML",
                                             disable_web_page_preview=True)
             return
         # The bot opponent is one shared User row that sits in every concurrent
         # practice match, so checking it would block the second /ciplbot.
-        guest_busy = None if vs_bot else _active_match_for_user(session, target.id)
+        guest_busy = None if vs_bot else _active_match_for_user(session, target.id, include_events=True)
         if guest_busy:
             await reply.reply_text(
                 f"⚠️ {_user_label(target)} is already in an active match "
@@ -2282,9 +2282,9 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         chat_busy = _active_match_in_chat(session, chat_id) or _active_cric_match_in_chat(session, chat_id)
         if chat_busy:
             return False, _chat_busy_message(chat_busy)
-        if _active_match_for_user(session, host.id):
-            return False, _user_busy_message(_active_match_for_user(session, host.id))
-        if _active_match_for_user(session, target.id):
+        if _active_match_for_user(session, host.id, include_events=True):
+            return False, _user_busy_message(_active_match_for_user(session, host.id, include_events=True))
+        if _active_match_for_user(session, target.id, include_events=True):
             return False, (f"⚠️ {_user_label(target)} is already in an active match. "
                            "They must finish it first.")
         # Also block a live Mini-App cric match for either player (DB-backed).
@@ -2420,7 +2420,7 @@ async def launch_auction_league_match(context, *, chat_id, host, opponent,
         busy = _active_match_in_chat(session, chat_id) or _active_cric_match_in_chat(session, chat_id)
         if busy:
             return False, _chat_busy_message(busy)
-        if any(_active_match_for_user(session, player.id) or _active_cric_match_for_user(session, player.id)
+        if any(_active_match_for_user(session, player.id, include_events=True) or _active_cric_match_for_user(session, player.id)
                for player in ((host,) if vs_bot else (host, opponent))):
             return False, "A manager is already playing another match. Try again when it ends."
     if any(_cric_lobby_for_user(context.bot_data, player.id) or _cm_user_lobby(context.bot_data, player.id)

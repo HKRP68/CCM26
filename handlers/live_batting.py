@@ -135,9 +135,17 @@ def _menu(mid, opts, outgoing=None, *, button=None):
 
 async def manage_handler(update, context):
     from handlers import cipl_play as cp
+    from handlers.event_studio import handle_match_command
+
+    # A Live Event fixture keeps its batting controls on its own panel, which
+    # already reuses these same rules (services.live_batting).
+    if await handle_match_command(update, context, "bat"):
+        return
     mid, state = await _find_match(update, context)
     msg = update.effective_message
     if not state:
+        if await handle_match_command(update, context, "bat", auto=True):
+            return
         await msg.reply_text("No live batting innings found. Use /managebatting or /managebatting MATCH_ID.")
         return
     if state.get("bat_user_tg") != update.effective_user.id:

@@ -318,8 +318,29 @@ def _active_match_in_chat(session, chat_id):
             .first())
 
 
-def _active_match_for_user(session, user_id, *, commit_expiry=True):
-    """Return an unfinished match involving ``user_id``, if one exists."""
+def _event_busy_shim(ref):
+    """A ``Match``-shaped stand-in for a live Live Event fixture.
+
+    A fixture has no ``Match`` row, so the start gates get something that reads
+    like one: truthy, with an ``id`` (its ``competition-7`` token) and a status.
+    ``live_event`` lets ``_user_busy_message`` name it properly.
+    """
+    from types import SimpleNamespace
+    return SimpleNamespace(id=ref.token, status="in_progress", user1_id=None,
+                           user2_id=None, chat_id=ref.chat_id, tournament_id=None,
+                           live_event=ref)
+
+
+def _active_match_for_user(session, user_id, *, commit_expiry=True, include_events=False):
+    """Return an unfinished match involving ``user_id``, if one exists.
+
+    ``include_events`` also counts a live Live Event fixture, and is **off by
+    default on purpose**. The gates that stop a player starting a second
+    over-by-over match pass it; ``services.roster_lock`` never does, so a Live
+    Event fixture does not freeze the Playing XI, batting order, traits or the
+    squad market — the event pinned its own squad snapshot, XI and bench when it
+    launched, so there is nothing left for an edit to invalidate.
+    """
     _expire_stale_pending_matches(session, commit=commit_expiry)
     match = (session.query(Match)
             .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id),
@@ -329,7 +350,14 @@ def _active_match_for_user(session, user_id, *, commit_expiry=True):
     if match is not None:
         return match
     from services.match_handover import controlled_match
-    return controlled_match(session, user_id)
+    match = controlled_match(session, user_id)
+    if match is not None or not include_events:
+        return match
+    # Same shape as the controlled_match fallback above: a second, non-Match
+    # source for the one question "is this player already in a match?".
+    from services import match_resolver
+    ref = match_resolver.active_event_match_for_user_id(session, user_id)
+    return _event_busy_shim(ref) if ref else None
 
 
 def _cric_lobby_key(chat_id):
@@ -443,6 +471,17 @@ def _stuck_guidance():
 
 def _user_busy_message(match):
     """'You already have a match running' message with stuck guidance."""
+    event = getattr(match, "live_event", None)
+    if event is not None:
+        # "Match #competition-7 — status: in_progress" tells a player nothing.
+        # Name the fixture and the command that continues it.
+        return (
+            "⚠️ <b>You are in a live Live Event fixture.</b>\n"
+            f"<i>{match.id}</i>\n\n"
+            "Only <b>one match per player</b> is allowed (any game mode). "
+            "Finish the fixture first — <code>/eventplay</code> continues it, "
+            "and <code>/rcl</code> brings its card back."
+        )
     return (
         "⚠️ <b>You already have an active match.</b>\n"
         f"<i>Match #{match.id} — status: {match.status}</i>\n\n"
@@ -3372,13 +3411,13 @@ async def _legacy_playmatch_handler(update: Update, context: ContextTypes.DEFAUL
             await update.message.reply_text("❌ Can't play yourself")
             return
         # One active match per player (any game mode that uses the match table).
-        busy_host = _active_match_for_user(session, u1.id)
+        busy_host = _active_match_for_user(session, u1.id, include_events=True)
         if busy_host:
             await update.message.reply_text(
                 _user_busy_message(busy_host), parse_mode="HTML",
                 disable_web_page_preview=True)
             return
-        busy_guest = _active_match_for_user(session, u2.id)
+        busy_guest = _active_match_for_user(session, u2.id, include_events=True)
         if busy_guest:
             await update.message.reply_text(
                 f"⚠️ <b>{_user_label(u2)}</b> is already in an active match "
@@ -4335,6 +4374,16 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     cid = update.effective_chat.id
 
+    # A typed Live Event token first: the /rcl delegation below keys on
+    # context.args and would hand "event-12" to _parse_match_id.
+    try:
+        from handlers.event_studio import handle_match_command
+    except Exception:
+        handle_match_command = None
+    if handle_match_command is not None:
+        if await handle_match_command(update, context, "recover"):
+            return
+
     try:
         from handlers import cipl_play
     except Exception:
@@ -4375,6 +4424,12 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 continue
 
     if not found_mid:
+        # Last: the caller's own Live Event fixture, with no id typed. Every
+        # in-chat lookup above has already come back empty, so this cannot take
+        # a match the chat is actually watching.
+        if handle_match_command is not None and await handle_match_command(
+                update, context, "recover", auto=True):
+            return
         await update.message.reply_text(
             "❌ No active match in this chat to resume.\n"
             "Paused or cleared a Challenge League / Lets Play match? "

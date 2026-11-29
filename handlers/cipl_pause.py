@@ -279,6 +279,8 @@ async def pause_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cp = _cp()
     mid, state = await _find_live(context, update)
     if mid is None:
+        if await handle_match_command(update, context, "pause", auto=True):
+            return
         await msg.reply_text(state, parse_mode="HTML")
         return
     if user.id not in _captain_tgs(state) and not _is_admin(user.id):
@@ -417,6 +419,13 @@ async def continue_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         here = [r for r in rows if r.get("chat_id") == chat.id]
         pick = here if len(here) == 1 else (rows if len(rows) == 1 else None)
         if not pick:
+            # No saved ordinary match to pick up. A Live Event fixture is never
+            # in SavedMatch — it parks itself with state["event_paused"] — so
+            # try that before offering an empty list. A real saved match still
+            # wins, because we only get here when there is none to choose.
+            if not rows and await handle_match_command(
+                    update, context, "resume", auto=True):
+                return
             text, kb = _saved_list_view(rows)
             await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
             return
@@ -797,6 +806,8 @@ async def _switch_mode(update, context, mode):
     cp = _cp()
     mid, state = await _find_live(context, update)
     if mid is None:
+        if await handle_match_command(update, context, mode, auto=True):
+            return
         await msg.reply_text(state, parse_mode="HTML")
         return
     if user.id not in _captain_tgs(state) and not _is_admin(user.id):

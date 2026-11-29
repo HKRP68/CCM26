@@ -13,8 +13,15 @@ that is already running:
 import asyncio
 import time
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from database import Base
+from models import Match, User
+import handlers.match as mh
 import handlers.release as rl
 from services import roster_lock
 
@@ -238,3 +245,137 @@ class ReleaseOneAtATimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveEventBusyGuardTests(unittest.TestCase):
+    """A live Live Event fixture blocks a second match — and nothing else.
+
+    The important half of this is the no-freeze pin: ``services.roster_lock``
+    asks the same "are you in a match?" question for the Playing XI, batting
+    order, traits, the shop and the squad market. A Live Event pinned its squad,
+    XI and bench when it launched, so those edits stay open, and the default on
+    ``include_events`` is what guarantees it.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import models_events  # noqa: F401 — register the Studio tables first
+
+        cls.engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(cls.engine)
+        cls.factory = sessionmaker(bind=cls.engine)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+
+    def setUp(self):
+        from models_events import StudioCompetition, StudioFixture, StudioParticipant
+
+        self.session = self.factory()
+        self.captain = User(telegram_id=2001, username="captain")
+        self.bystander = User(telegram_id=2002, username="bystander")
+        self.session.add_all((self.captain, self.bystander))
+        self.session.flush()
+        now = datetime(2026, 12, 1)
+        room = StudioCompetition(event_id=1, revision=1, kind="solo", status="running",
+                                 host_id=self.captain.id, chat_id=None, created_at=now,
+                                 join_until=now, version=1)
+        self.session.add(room)
+        self.session.flush()
+        self.session.add(StudioParticipant(
+            competition_id=room.id, event_id=1, revision=1, user_id=self.captain.id,
+            team_key="team-0", joined_at=now))
+        self.fixture = StudioFixture(
+            competition_id=room.id, fixture_key="r1", home="team-0", away="team-1",
+            status="in_progress", version=2, opens_at=now,
+            deadline=now + timedelta(days=1), due_at=now + timedelta(days=1),
+            step=0, setup={}, state={"mode": "cipl_approach"})
+        self.session.add(self.fixture)
+        self.session.flush()
+
+    def tearDown(self):
+        self.session.rollback()
+        self.session.close()
+
+    def test_rosters_stay_editable_during_a_fixture(self):
+        """The no-freeze pin. If this fails, players lose their squad screens."""
+        from services import roster_lock
+
+        self.assertIsNone(roster_lock.active_match_for(self.session, self.captain.id))
+        self.assertIsNone(roster_lock.match_lock_message(
+            self.session, self.captain.id, "change your Playing XI"))
+        self.assertIsNone(roster_lock.match_lock_alert(self.session, self.captain.id))
+
+    def test_the_default_stays_off_so_a_refactor_cannot_flip_it(self):
+        self.assertIsNone(mh._active_match_for_user(self.session, self.captain.id))
+
+    def test_a_fixture_counts_as_busy_when_asked(self):
+        busy = mh._active_match_for_user(self.session, self.captain.id,
+                                         include_events=True)
+        self.assertIsNotNone(busy)
+        self.assertEqual(busy.id, f"competition-{self.fixture.id}")
+        self.assertEqual(busy.status, "in_progress")
+        message = mh._user_busy_message(busy)
+        self.assertIn("Live Event fixture", message)
+        self.assertIn("/eventplay", message)
+        self.assertNotIn("status: in_progress", message)
+
+    def test_someone_else_is_not_busy(self):
+        self.assertIsNone(mh._active_match_for_user(
+            self.session, self.bystander.id, include_events=True))
+
+    def test_a_finished_fixture_is_not_busy(self):
+        self.fixture.status = "completed"
+        self.session.flush()
+        self.assertIsNone(mh._active_match_for_user(
+            self.session, self.captain.id, include_events=True))
+
+    def test_a_real_match_row_still_wins(self):
+        match = Match(user1_id=self.captain.id, user2_id=self.bystander.id,
+                      chat_id=-10, status="active")
+        self.session.add(match)
+        self.session.flush()
+        busy = mh._active_match_for_user(self.session, self.captain.id,
+                                         include_events=True)
+        self.assertEqual(busy.id, match.id)
+        self.assertIsNone(getattr(busy, "live_event", None))
+
+
+class BusyGuardCallSiteTests(unittest.TestCase):
+    """Every "can this player start a match?" gate must count Live Events.
+
+    Mechanical, but it is the one thing a new start gate is likely to miss, and
+    missing it lets a captain hold two live pickers at once.
+    """
+
+    START_GATES = (
+        "handlers/challenge.py", "handlers/cdraft.py", "handlers/cipl_play.py",
+        "handlers/letsplay.py", "handlers/lpbot.py", "handlers/lpmulti.py",
+        "handlers/match.py", "handlers/play_super_over.py",
+        "handlers/vsbot.py", "handlers/wpmbot.py",
+    )
+
+    def test_every_start_gate_includes_events(self):
+        import pathlib
+        import re
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+        call = re.compile(r"_active_match_for_user\([^)]*\)", re.S)
+        for name in self.START_GATES:
+            source = (root / name).read_text()
+            for found in call.finditer(source):
+                text = found.group(0)
+                if text.startswith("_active_match_for_user(session, user_id"):
+                    continue                      # the definition's own default
+                with self.subTest(file=name, call=text[:60]):
+                    self.assertIn("include_events=True", text)
+
+    def test_roster_lock_never_includes_events(self):
+        """The no-freeze guarantee is structural: this caller must stay on the default."""
+        import pathlib
+
+        source = (pathlib.Path(__file__).resolve().parent.parent
+                  / "services" / "roster_lock.py").read_text()
+        body = source.split('"""', 2)[-1]          # skip the module docstring
+        self.assertNotIn("include_events", body)

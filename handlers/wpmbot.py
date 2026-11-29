@@ -94,7 +94,7 @@ async def wpmbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         # One match per player (any game mode)
-        busy = _active_match_for_user(session, user.id)
+        busy = _active_match_for_user(session, user.id, include_events=True)
         if busy:
             await update.message.reply_text(
                 _user_busy_message(busy), parse_mode="HTML",

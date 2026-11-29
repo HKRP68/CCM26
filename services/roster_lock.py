@@ -14,11 +14,18 @@ One helper, used by every command that edits a roster or a player's traits:
         return
 
 The lock uses the same "are you in a match?" lookup as the guards that stop a
-player starting two games at once (``handlers.match._active_match_for_user``), so
-"busy" means exactly the same thing everywhere — including the pre-play
-invitation states, which is when a late XI edit would do the most damage. Stale
-invitations are expired by that lookup itself, so an abandoned challenge can
-never freeze a roster indefinitely.
+player starting two games at once (``handlers.match._active_match_for_user``) —
+including the pre-play invitation states, which is when a late XI edit would do
+the most damage. Stale invitations are expired by that lookup itself, so an
+abandoned challenge can never freeze a roster indefinitely.
+
+One deliberate difference from those guards: this lock does **not** count a live
+Live Event fixture. Those guards pass ``include_events=True``, because two live
+pickers for one captain is a real problem; a roster edit during a fixture is
+not, because the event pinned its own squad snapshot, XI and bench when it
+launched, so there is nothing left for an edit to invalidate. Never pass
+``include_events`` from here — a Live Event runs to a deadline, and freezing the
+squad screens for its duration would be a long lockout for no gain.
 
 The lookup failing open is deliberate: an error reading the match table must not
 lock a player out of their own squad screen.

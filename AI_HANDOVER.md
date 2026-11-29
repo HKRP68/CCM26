@@ -1,0 +1,206 @@
+# AI handover — Live Events / CIPL gameplay integration
+
+Branch: `ccr-a554f96d-ut5fop`. Base commit: `d03961c`.
+Plan: `/root/.claude/plans/live-events-cipl-memoized-canyon.md` (approved).
+
+## The problem being fixed
+
+Live Events already run on the CIPL Approach engine, but the bot did not *treat*
+a Live Event match as a Challenge League match, in two independent ways:
+
+1. **Match resolution.** A Live Event match has no `models.Match` row and no
+   `match_state` row — its state lives in `StudioGame.state` (legacy campaign) or
+   `StudioFixture.state` (tournaments, Solo *and* Multiplayer). Every command
+   resolved a match by `int(args[0])` against `Match` or by scanning
+   `ctx.bot_data["ms_*"]`, so none could see a fixture. The only bridge,
+   `handlers/event_studio.handle_match_command`, fired only when the player
+   typed a literal `event-<id>` / `competition-<id>` argument.
+2. **Presentation.** The renderers were shared, but the *post-over pipeline* was
+   not. CIPL runs seven things after every over that the Live Event path never
+   ran (`_announce_drama_async`, `_fire_milestones_async`,
+   `league_records.announce`, `_between_overs_row`, `_delete_prev_over`,
+   `_simulate_live_final_over`, `_maybe_rain` — verified by call-site counts in
+   `handlers/cipl_play.py` vs the six Live Event modules).
+
+---
+
+## Completed
+
+### 1. Universal match resolver — `services/match_resolver.py` (new)
+`MatchRef` (namespace / id / token / version / event_id / chat_id / actor_tgs /
+play_mode / paused / next_action / pvp / state) spanning all three containers,
+plus `parse_token`, `resolve_token`, `event_fallback`,
+`active_event_match_for_user_id` and the `a`-prefixed async wrappers.
+
+- Read-only by design. Every mutation still goes through the existing
+  version-checked services, so no duplicate state and no duplicate results.
+- Never writes a Live Event id into `ms_*` / `match_state` (ids would collide
+  with an unrelated ordinary match). Pinned by a test.
+- Campaign state is read through `event_studio_play._checkpoint`, which
+  back-fills checkpoints saved before `event_next_action` existed — this is what
+  makes in-flight matches survive deployment with no migration.
+- Probes select columns only (`state`/`seed` are large JSON) and accept a
+  borrowed session (`db=`) so the busy guard does not open a second connection
+  mid-transaction.
+- **Fails open** on a database error, matching `services/roster_lock`'s
+  documented policy.
+
+### 2. Command routing
+`handle_match_command(update, context, action, *, auto=False)`. A typed token
+always wins; `auto=True` finds the caller's live fixture. Precedence lives at
+each call site — handlers pass `auto=True` only *after* their own in-chat lookup
+comes back empty, so an ordinary match in the chat always wins.
+
+Hooked: `/rcl`, `/resume`, `/impact`, `/managebatting` (had no bridge at all);
+`/pause`, `/continue`, `/playapp`, `/playchat` (had the bridge, needed the
+fallback); `/app` now opens *on* the live match; `/concussion` and `/handover`
+now explain themselves instead of denying the match or raising.
+
+### 3. Two real bugs found and fixed
+- **`/playapp` on a tournament fixture was impossible.** `match_command` never
+  mapped `"app"` to a screen, and `action` took the new surface from `source`,
+  which the Telegram path always sets to `"chat"`. The surface is now carried
+  explicitly (`action(..., surface=)`), defaulting to `source` so the Mini App
+  is unchanged. A third bug surfaced during testing: callback extras start at
+  `parts[3]`, not `parts[4]`, so the surface was silently ignored.
+- **Tournament-only accounts were locked out of their own Live Event match.**
+  `tournament_only_guard._continuation_action` found nothing in `Match` for a
+  fixture and fell through to the generic participant check. Now returns
+  `Action(tournament=True)` for a fixture-holding caller and for a typed token.
+  `ev:` / `ec:` were deliberately *not* added to `GAME_CALLBACK_PREFIXES` —
+  they are absent today and the guard correctly exits without blocking.
+
+### 4. Busy guard (scoped as agreed)
+`_active_match_for_user(..., include_events=False)` plus `_event_busy_shim` and
+a `_user_busy_message` branch that names the fixture and `/eventplay`.
+`include_events=True` passed at all 19 start gates; `services/roster_lock` stays
+on the default, so rosters, XI, batting order, traits and the market stay
+editable during a fixture. The no-freeze pin landed *before* the call sites, and
+a source-scanning test stops a future start gate from missing the flag.
+
+### 5. Presentation parity
+New `tests/test_live_event_cipl_parity.py` compares what each side emits for the
+same over, class by class. It was red on three real gaps, now closed:
+- **Drama cards.** `broadcast.over` now captures the dropped-catch card and the
+  "made them pay" line (`_capture_drama`), with the same admin-clip-then-
+  built-in-card fallback `_announce_drama_async` uses. Sledging needs nothing:
+  `cipl_match` disables it for `official_event`.
+- **Over card transport.** The recap is captured `legacy=True` and sent inside
+  `R.legacy_delivery()`, keeping the pinned HTML layout `cipl_play._post_tracked`
+  gives it instead of an automatic block conversion.
+- **Media timing.** `present_picker` gained a `media_only` pass so boundary,
+  wicket and milestone media land in the same turn as their over. They were
+  captured but never reserved (both passes asked `cards_only=True`, and media
+  rows carry no text), so they fell to a 20-second global sweep and were
+  replayed as a burst that the anti-spam window swallowed.
+
+One plan item was **deliberately not implemented**: putting `_between_overs_row`
+on the Live Event recap. The recap is deleted two seconds after the next picker
+appears, and `_match_panel` already carries Impact Player / Manage batting /
+Pause in the picker's "⚙️ Manage match" section — the message that persists.
+Version-stamped buttons on a card about to be deleted would be worse. The parity
+test asserts the controls are *reachable* between overs instead.
+
+## Pending
+
+- **Task 10**: summary-PNG franchise crests (`cipl_play.py:6593` skips the logo
+  lookup for `official_event`; event snapshots do carry
+  `config["snapshot"][key]["logo_url"]`); final-over ball-by-ball drama
+  (`_simulate_live_final_over`); `_maybe_rain` inside
+  `event_studio_cricket.resolve_over` under the version CAS, **or** documented as
+  out of scope for deadline-bound fixtures.
+- Docs: `docs/live-event-gameplay-registration.md`, `services/command_catalog.py`,
+  `bot.py` menu text, `BOT_COMMANDS.md`.
+- `league_records.announce` is still not wired into the Live Event path (one of
+  the seven hooks). Low value — it needs `league_key`, which fixtures do not set.
+  Decide and document.
+
+## Exact next implementation step
+
+Pass the event snapshot's crests into the final scorecard graphic. In
+`handlers/cipl_play.py` around line 6593, the `official_event` branch skips the
+franchise-logo lookup entirely. Give `cipl_summary_payload` the crest URLs from
+the published revision (`config["snapshot"][team_key]["logo_url"]`, which
+`event_studio_competition.team_cards` already reads) so the event's own crests
+appear rather than none. Then extend `tests/test_live_event_cipl_parity.py` with
+a case asserting the summary payload carries a crest for both sides.
+
+## Modified files
+
+| File | Change |
+|---|---|
+| `services/match_resolver.py` | **new** — the resolver |
+| `handlers/event_studio.py` | `auto=` flag, `parse_token`, `_PANEL_ACTION`/`_PANEL_EXTRA` (impact/bat), `recover` action, `PAUSED_TEXT` |
+| `handlers/event_competitions.py` | `match_command` verb/surface/extra maps, `recover`, surface read at `parts[3]` |
+| `services/event_studio_competition.py` | `action(..., surface=)` |
+| `services/event_studio_broadcast.py` | `_capture_drama`, `legacy` transport, `_send_card`, `media_only` reserve + `present_picker` pass |
+| `handlers/cipl_play.py` | `_parse_match_id` delegation; hooks in `rcl_handler` / `impact_handler` / `concussion_handler`; busy guard at the launch gate |
+| `handlers/match.py` | `include_events=`, `_event_busy_shim`, `_user_busy_message` branch, `/resume` hooks |
+| `handlers/cipl_pause.py` | `auto=True` fallbacks in `pause_handler`, `continue_handler`, `_switch_mode` |
+| `handlers/live_batting.py` | `/managebatting` hooks |
+| `handlers/app.py` | `_open_live_match` |
+| `services/match_handover.py` | `official_event` message |
+| `services/roster_lock.py` | docstring: records the deliberate `include_events` divergence |
+| `services/tournament_only_guard.py` | `_EVENT_ACTION`, `_live_event_action`, `_holds_live_event` |
+| `handlers/{challenge,cdraft,letsplay,lpbot,lpmulti,play_super_over,vsbot,wpmbot}.py` | `include_events=True` at the start gates |
+| `tests/test_match_resolver.py` | **new** — 54 cases |
+| `tests/test_live_event_cipl_parity.py` | **new** — the parity harness |
+| `tests/test_live_event_gameplay_registration.py` | command tests, `bind_services` extended |
+| `tests/test_roster_lock.py` | busy-guard and no-freeze pins, call-site scan |
+| `tests/test_tournament_only_guard.py` | `LiveEventExemptionTests` |
+
+## Known bugs and environment notes
+
+**Pre-existing failures, not caused by this work** (verified with `git stash`):
+
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks` — `0 != 1`, fails at `d03961c`.
+- `tests/test_match_handover.py` — 3 failures **only in a combined run**; passes
+  14/14 alone. Cross-suite pollution via `tests/_module_swap.py`.
+
+**Environment gaps in the repo itself:**
+
+- `pytest-asyncio` is missing from `requirements.txt`; without it every async
+  test errors with "async def functions are not natively supported".
+- No `pytest.ini`, so `--asyncio-mode=auto` is required.
+- `pip install -r requirements.txt` needs `--ignore-installed blinker`.
+
+**Engine note worth knowing:** `services/match_drama.py` draws from the **global**
+`random` module, not `engine.match_random`. Whether an over drops a catch or
+yields a boundary is therefore *not* reproducible from a seed. Two tests were
+rewritten to drive the presentation contract at its real boundary (a real drop
+record built by `cipl_match._record_drop`; outbox rows enqueued directly) rather
+than hope the engine cooperates. Do not write seed-dependent drama assertions.
+
+## Test results
+
+```sh
+pip install --ignore-installed blinker -r requirements.txt
+pip install "pytest-asyncio<1"
+python3 -m pytest -q --asyncio-mode=auto <paths>
+```
+
+| Suite | Result |
+|---|---|
+| All five new/extended suites together, 3 consecutive runs | 138 passed, 1 skipped |
+| `test_match_resolver.py` | 54 passed |
+| `test_live_event_cipl_parity.py` | 7 passed (6 consecutive runs, after pinning the flavour line) |
+| `test_live_event_gameplay_registration.py` | 22 passed, 1 skipped |
+| `test_roster_lock.py` | 26 passed |
+| `test_tournament_only_guard.py` | 29 passed |
+| Events suite (`event_competitions`, `event_studio`, `event_rich_ui`, `live_event_expansion`, `live_events_phase2`) | 141 passed, 7 skipped |
+| CIPL + guards broad run (14 suites) | 406 passed, 6 skipped |
+| `test_tournament_only_*` (5 suites) | 64 passed |
+
+Both new behavioural fixes were verified to **fail without the change**: the
+media-timing test fails when the `media_only` pass is removed, and the parity
+harness was red on all three gaps before they were closed.
+
+Not yet run: PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and the Chromium cases.
+
+**Flakiness caught and fixed during this session** — worth knowing before adding
+drama assertions: `test_a_dropped_catch_reaches_the_chat` failed ~4 runs in 5
+because `cipl_play._drop_card` ends on `match_drama.line("drop", ...)`, a
+`random.choice` over the drama pack, so the expected and the actual card each
+drew their own flavour line. Fixed with a `fixed_flavour` fixture that pins
+`match_drama.line`. Two earlier drafts of other tests were rewritten for the
+same root cause (global-RNG drama). All new suites now pass on repeat runs.

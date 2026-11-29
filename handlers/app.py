@@ -15,6 +15,47 @@ from telegram.ext import ContextTypes
 logger = logging.getLogger(__name__)
 
 
+async def _open_live_match(update, ctx, is_private):
+    """Offer the caller's live match, or ``False`` to show the hub home.
+
+    The match in this chat wins; a Live Event fixture is the fallback, so a
+    player in one gets their fixture without typing its id. Never raises: /app
+    must still open the Mini App if any of this fails.
+    """
+    chat = update.effective_chat
+    user = update.effective_user
+    if chat is None or user is None:
+        return False
+    try:
+        from handlers.cipl_play import _display_match_id, _find_cipl_match_in_chat
+        from services.match_broadcast import play_match_keyboard
+
+        mid, state = await _find_cipl_match_in_chat(ctx, chat.id)
+        token = _display_match_id(state) if mid is not None else None
+        if token is None:
+            from services import match_resolver
+
+            ref = await match_resolver.aevent_fallback(
+                user.id, chat_id=chat.id, with_state=False)
+            token = ref.token if ref else None
+        if token is None:
+            return False
+        markup = play_match_keyboard(str(token), chat_id=chat.id,
+                                     is_private=is_private,
+                                     label="🎮 Play in Mini App")
+        if markup is None:
+            return False
+        await update.message.reply_text(
+            "🏏 <b>Your match is live.</b>\n\n"
+            "Open it in the Mini App for the full board — scorecard, "
+            "commentary and your picks.",
+            parse_mode="HTML", reply_markup=markup)
+        return True
+    except Exception:
+        logger.exception("/app could not target the live match (non-fatal)")
+        return False
+
+
 async def app_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     webapp_url = os.getenv("WEBAPP_URL", "").strip()
     if not webapp_url:
@@ -37,6 +78,13 @@ async def app_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     chat_type = (update.effective_chat.type
                  if update.effective_chat else "private")
     is_private = (chat_type == "private")
+
+    # Open ON the live match when there is one, instead of the hub home. The
+    # match-aware button already understands every match namespace
+    # (match_broadcast._cricket_webapp_url maps "competition-7" and "event-12"
+    # to the Arena's own query parameters), so this needs no new URL plumbing.
+    if await _open_live_match(update, ctx, is_private):
+        return
 
     text = ("🚨 <b>Your rewards are getting away!</b>\n\n"
             "Open the <b>CricMaster Mini App</b> now, complete your quests, "

@@ -14,7 +14,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_session
 from models import User
 from models_events import StudioEnrollment, StudioGame
-from services import cipl_picks as picks, impact_player, rich_message as rich
+from services import cipl_picks as picks, impact_player, match_resolver, rich_message as rich
 from services import event_rich as ER
 from services.match_state_store import A_INNINGS_BREAK
 from services import event_studio as studio, event_studio_play as play
@@ -699,6 +699,12 @@ async def command(update, context):
                            text if render else escape(text), reply_markup=markup)
 
 
+#: A paused fixture is re-presented by /continue, not by /rcl — the same split
+#: the ordinary path has, where a paused match leaves ``ms_*`` and /rcl points
+#: at /saved.
+PAUSED_TEXT = "This official fixture is paused — /continue resumes it."
+
+
 def _target_match(telegram_id, game_id, action):
     with get_session() as db:
         user = _user(db, telegram_id)
@@ -707,6 +713,8 @@ def _target_match(telegram_id, game_id, action):
             raise ValueError("Match is unavailable.")
         game, entry = owned
         event_id, version = entry.event_id, game.version
+        if action == "recover" and (game.state or {}).get("event_paused"):
+            raise ValueError(PAUSED_TEXT)
         if action in ("pause", "resume", "chat", "app"):
             source = "app" if action == "app" else "chat"
             play.set_play_state(db, user, game_id, version,
@@ -715,25 +723,59 @@ def _target_match(telegram_id, game_id, action):
         return event_id, version
 
 
-async def handle_match_command(update, context, action):
+#: Which screen each match command opens. Anything unlisted re-presents the
+#: current picker, which is what "recover" (/rcl, /resume) wants. ``impact`` and
+#: ``bat`` have to be named here or they fall through to the match panel and the
+#: command silently does nothing.
+_PANEL_ACTION = {"clear": "confirm", "manage": "manage", "impact": "impact", "bat": "bat"}
+
+#: Extra callback parts a screen needs to open at its first step. ``bat`` has
+#: steps (``n`` opens the menu, ``r``/``o`` act), so the command has to name one
+#: — the same ``n`` the "🏏 Manage batting" button sends.
+_PANEL_EXTRA = {"bat": ("n",)}
+
+
+async def handle_match_command(update, context, action, *, auto=False):
+    """Serve a match command against a Live Event match, or decline it.
+
+    Returns True when this handled the command, so callers can fall through to
+    the ordinary ``Match``-table path.
+
+    A typed token — ``/pause event-12``, ``/impact competition-7`` — always wins.
+    With ``auto=True`` a *bare* command also finds the caller's live fixture, so
+    nobody has to know their fixture id. Callers pass ``auto=True`` only after
+    their own in-chat lookup came up empty: that is what keeps an ordinary match
+    in this chat ahead of a Live Event fixture somewhere else.
+    """
     args = getattr(context, "args", None)
-    key = args[0].lower() if isinstance(args, (list, tuple)) and args else ""
-    shared = re.fullmatch(r"competition-(\d{1,10})", key)
-    if shared:
+    key = args[0] if isinstance(args, (list, tuple)) and args else ""
+    parsed = match_resolver.parse_token(key)
+    if parsed and parsed[0] == match_resolver.NS_MATCH:
+        return False                      # a plain match id is not ours
+    if parsed:
+        namespace, game_id = parsed
+    else:
+        # Unparseable text is somebody else's argument, so only a genuinely
+        # bare command may be auto-detected.
+        if key or not auto:
+            return False
+        ref = await match_resolver.aevent_fallback(
+            update.effective_user.id, chat_id=update.effective_chat.id, with_state=False)
+        if ref is None:
+            return False
+        namespace, game_id = ref.namespace, ref.id
+    if namespace == match_resolver.NS_COMPETITION:
         from handlers.event_competitions import match_command
-        await match_command(update, context, int(shared[1]), action)
+        await match_command(update, context, game_id, action)
         return True
-    target = re.fullmatch(r"event-(\d{1,10})", key)
-    if not target:
-        return False
     if update.effective_chat.type != "private":
         await update.effective_message.reply_text("Open the official match in a private chat.")
         return True
-    game_id = int(target[1])
     try:
         event_id, version = await asyncio.to_thread(_target_match, update.effective_user.id, game_id, action)
-        panel_action = {"clear": "confirm", "manage": "manage"}.get(action, "match")
-        parts = [panel_action, str(event_id), str(game_id), str(version)]
+        panel_action = _PANEL_ACTION.get(action, "match")
+        parts = [panel_action, str(event_id), str(game_id), str(version),
+                 *_PANEL_EXTRA.get(action, ())]
         delivery = []
         panel = await asyncio.to_thread(_dispatch, update.effective_user.id, parts, delivery=delivery)
         text, buttons, *render = panel

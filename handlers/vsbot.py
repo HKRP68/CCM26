@@ -312,7 +312,7 @@ async def vsbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         # One match per player (any game mode)
-        busy = _active_match_for_user(session, user.id)
+        busy = _active_match_for_user(session, user.id, include_events=True)
         if busy:
             await update.message.reply_text(
                 _user_busy_message(busy), parse_mode="HTML",
@@ -434,7 +434,7 @@ async def vsbot_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if existing:
             await q.edit_message_text(_chat_busy_message(existing), parse_mode="HTML")
             return
-        if _active_match_for_user(session, user.id):
+        if _active_match_for_user(session, user.id, include_events=True):
             await q.edit_message_text(
                 "⚠️ You already have an active match (any game mode). "
                 "Finish it first, then start a new one.")

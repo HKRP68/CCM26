@@ -54,7 +54,7 @@ def _busy(session, context, chat_id, users):
     ids = {u.id for u in users}
     tgs = {u.telegram_id for u in users}
     for user in users:
-        if _active_match_for_user(session, user.id) or _cric_lobby_for_user(context.bot_data, user.id):
+        if _active_match_for_user(session, user.id, include_events=True) or _cric_lobby_for_user(context.bot_data, user.id):
             return f'{_name(user)} is already in a match or lobby.'
     for key, draft in list(context.bot_data.items()):
         if not isinstance(draft, dict):

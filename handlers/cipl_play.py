@@ -1931,7 +1931,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         # every concurrent practice match, so checking it here would block the
         # second one. Only the humans are gated.
         human_ids = [host.id] if draft.get("vs_bot") else [host.id, target.id]
-        if any(_active_match_for_user(session, uid) for uid in human_ids):
+        if any(_active_match_for_user(session, uid, include_events=True) for uid in human_ids):
             await _fail(
                 "A player is already in another active match — finish it first.")
             return
@@ -3246,9 +3246,18 @@ RCL_USAGE = ("ℹ️ Usage: <code>/rcl</code> resumes the match in this chat, "
 
 
 def _parse_match_id(arg):
-    """``123`` / ``#123`` / ``M123`` → 123, or None when it isn't an id."""
-    txt = str(arg or "").strip().lstrip("#").lstrip("Mm").lstrip("#")
-    return int(txt) if txt.isdigit() else None
+    """``123`` / ``#123`` / ``M123`` → 123, or None when it isn't an id.
+
+    A Live Event token (``event-12`` / ``competition-7``) is deliberately not an
+    id: it names a match in another container, and the Live Event bridge
+    (``handlers.event_studio.handle_match_command``) owns it. Returning None
+    here is what lets the bridge run first instead of the caller printing a
+    usage line at a token it simply does not handle.
+    """
+    from services import match_resolver
+
+    parsed = match_resolver.parse_token(arg)
+    return parsed[1] if parsed and parsed[0] == match_resolver.NS_MATCH else None
 
 
 def _rcl_cooldown_left(context, mid):
@@ -3296,6 +3305,13 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     requester = update.effective_user.id if update.effective_user else None
     args = list(getattr(context, "args", None) or [])
 
+    # A Live Event fixture is a Challenge League match too, but its state lives
+    # in its own container, so it is resumed by the Events bridge rather than
+    # through the match lock below. A typed token goes straight there.
+    from handlers.event_studio import handle_match_command
+    if await handle_match_command(update, context, "recover"):
+        return
+
     if args:
         found_mid = _parse_match_id(args[0])
         if found_mid is None:
@@ -3310,6 +3326,11 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         found_mid, found_state = await _find_cipl_match_in_chat(context, cid)
         if found_mid is None:
+            # Nothing in this chat: now the caller's own Live Event fixture,
+            # with no id to look up. The in-chat match always wins, so this can
+            # only run once that lookup came back empty.
+            if await handle_match_command(update, context, "recover", auto=True):
+                return
             elsewhere = _captain_matches_elsewhere(context, requester, cid)
             if elsewhere:
                 ids = ", ".join(f"<code>/rcl {m}</code>" for m in elsewhere[:5])
@@ -3806,6 +3827,17 @@ async def concussion_handler(update, context):
     """/concussion reopens a pending assessment after a deleted prompt/restart."""
     mid, state = await _find_cipl_match_in_chat(context, update.effective_chat.id)
     if mid is None or not medical.pending(state):
+        # A Live Event fixture applies its medical substitutions inside the
+        # over (cipl_match.simulate_over) and reports them on the over card, so
+        # there is nothing to reopen. Say that, instead of "no live match".
+        from services import match_resolver
+        if await match_resolver.aevent_fallback(
+                update.effective_user.id, chat_id=update.effective_chat.id,
+                with_state=False):
+            await update.effective_message.reply_text(
+                'Concussion substitutes are applied automatically in official '
+                'Live Event fixtures.')
+            return
         await update.effective_message.reply_text('No concussion substitute is pending in this chat.')
         return
     async with get_match_lock(mid):
@@ -4212,8 +4244,15 @@ async def impact_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # the tuple to `mid` made the truthiness check pass and then looked up a
     # match id that cannot exist, so /impact answered "no live match" every
     # single time. See rcl_handler for the same call done right.
+    # Impact Player exists in Live Event fixtures too, behind the same rules
+    # (impact_player.cipl_options). Only the picker lives elsewhere.
+    from handlers.event_studio import handle_match_command
+    if await handle_match_command(update, context, "impact"):
+        return
     mid, state = await _find_cipl_match_in_chat(context, chat.id)
     if mid is None or not is_cipl_state(state):
+        if await handle_match_command(update, context, "impact", auto=True):
+            return
         await msg.reply_text("No live over-by-over match in this chat.")
         return
     if _user_id_for_tg(state, update.effective_user.id) is None:

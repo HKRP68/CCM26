@@ -45,7 +45,13 @@ class MatchPicker:
 
 
 def _capture(state, source, **payload):
-    if payload.get("text") and "blocks" not in payload:
+    # ``legacy`` keeps a card on plain HTML instead of promoting it to native
+    # rich blocks. The over recap is built that way on purpose: cipl_play's
+    # _post_tracked sends it inside R.legacy_delivery() so end-of-over reports
+    # "keep their original HTML layout even when the bot-wide transport would
+    # otherwise promote send_message to rich text". Auto-converting it was what
+    # made the same words look different in the two competitions.
+    if payload.get("text") and "blocks" not in payload and not payload.get("legacy"):
         payload["blocks"] = E.from_html(payload["text"])
     if state.get("match_id") and (payload.get("text") or "summary" in payload):
         payload["watch_match"] = state.get("event_match_key") or f"event-{state['match_id']}"
@@ -89,7 +95,8 @@ def over(state, summary, before):
         "projectionApproximate": bool(projection and projection.get("approximate")),
         "chase": cipl_match.chase(state), "comparison": score_projection.compare_innings(state),
     }
-    _capture(state, f"over:{key}", text=cipl.completed_over_card(state, summary))
+    _capture(state, f"over:{key}", text=cipl.completed_over_card(state, summary),
+             legacy=True)
     common = milestones.match_context(state)
     for index, ball in enumerate(balls):
         event = "wicket" if ball["isWicket"] else ball.get("eventKey")
@@ -99,8 +106,40 @@ def over(state, summary, before):
                       "commentary": ball["text"], "score": state["event_last_over"]["score"],
                       "overs": ball.get("over")}
             _capture(state, f"media:{key}:{index}", media=event, fields=fields)
-    for index, (event, fields) in enumerate(milestones.detect(state, before, summary)):
+    milestone_events = milestones.detect(state, before, summary)
+    for index, (event, fields) in enumerate(milestone_events):
         _capture(state, f"milestone:{key}:{index}", media=event, fields=fields)
+    _capture_drama(state, summary, key, milestone_events, common)
+
+
+def _capture_drama(state, summary, key, milestone_events, common):
+    """The cards cipl_play._announce_drama_async posts after the over recap.
+
+    Without this a dropped catch never happens as far as the players can see,
+    and a fifty earned after a life loses its "made them pay" line. Sledging
+    needs nothing: cipl_match disables it for an official event, so
+    ``summary["sledges"]`` is always empty here.
+    """
+    from handlers import cipl_play as cipl
+
+    score, overs = cipl_match.format_score(state), cipl_match.format_overs(state)
+    for index, drop in enumerate(summary.get("drops") or ()):
+        fields = {**common, "player": drop.get("batter", ""),
+                  "dropped_on": drop.get("batter_runs", 0),
+                  "fielder": drop.get("fielder", ""),
+                  "bowler": drop.get("bowler", ""),
+                  "runs": drop.get("batter_runs", 0),
+                  "team": drop.get("team", ""),
+                  "opponent": drop.get("fielding_team", ""),
+                  "score": drop.get("score") or score,
+                  "overs": drop.get("over") or overs}
+        # Both halves, as _announce_drama_async does it: the configured clip
+        # when an admin set one, else the built-in card.
+        _capture(state, f"drop:{key}:{index}", media="dropped_catch", fields=fields,
+                 text=cipl._drop_card(state, drop), legacy=True)
+    paid = cipl._paid_for_drop_lines(state, milestone_events)
+    if paid:
+        _capture(state, f"paid:{key}", text="\n".join(paid), legacy=True)
 
 
 def innings_break(state, scorecard):
@@ -139,7 +178,8 @@ def enqueue(db, match_kind, match_id, state, destinations, now):
                                        chat_id=chat, payload=payload, due_at=now))
 
 
-def _reserve(match_kind=None, match_id=None, *, cards_only=False, chat_id=None, before_break=False):
+def _reserve(match_kind=None, match_id=None, *, cards_only=False, media_only=False,
+             chat_id=None, before_break=False):
     from services.event_studio import lock
 
     now = datetime.utcnow()
@@ -150,12 +190,18 @@ def _reserve(match_kind=None, match_id=None, *, cards_only=False, chat_id=None, 
                               earlier.delivered_at.is_(None), earlier.failure.is_(None))
     if cards_only:
         previous = previous.where(or_(earlier.payload["text"].as_string().is_not(None), earlier.source == "summary"))
+    if media_only:
+        previous = previous.where(earlier.payload["text"].as_string().is_(None),
+                                  earlier.source != "summary")
     query = (select(item.id).where(item.delivered_at.is_(None), item.failure.is_(None), item.due_at <= now,
                                    or_(item.leased_until.is_(None), item.leased_until <= now),
                                    ~previous)
              .order_by(item.id).limit(1))
     if cards_only:
         query = query.where(or_(item.payload["text"].as_string().is_not(None), item.source == "summary"))
+    if media_only:
+        query = query.where(item.payload["text"].as_string().is_(None),
+                            item.source != "summary")
     if before_break:
         query = query.where(or_(item.source == "intro", item.source.startswith("over:")))
     if match_kind:
@@ -189,13 +235,15 @@ def _record(key, attempt, message_id=None, *, retry=None, failure=None):
             db.commit()
 
 
-async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=False, chat_id=None, before_break=False):
+async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=False,
+                   media_only=False, chat_id=None, before_break=False):
     from services.event_media_service import fire_event_media
     from services.match_broadcast import play_match_keyboard
 
     for _ in range(limit):
         item = await asyncio.to_thread(_reserve, match_kind, match_id, cards_only=cards_only,
-                                       chat_id=chat_id, before_break=before_break)
+                                       media_only=media_only, chat_id=chat_id,
+                                       before_break=before_break)
         if not item:
             return
         key, chat, payload, attempt = item
@@ -203,9 +251,16 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
             route = payload.get("watch_match")
             markup = play_match_keyboard(route, chat_id=chat, is_private=chat > 0, label="📺 Watch Match") if route else None
             if "media" in payload:
-                await fire_event_media(SimpleNamespace(bot=bot, bot_data=MEDIA_COOLDOWNS), chat, payload["media"],
-                                       fields=payload["fields"], cooldown=payload["media"] in ("four", "six", "wicket"))
+                sent = await fire_event_media(
+                    SimpleNamespace(bot=bot, bot_data=MEDIA_COOLDOWNS), chat, payload["media"],
+                    fields=payload["fields"], cooldown=payload["media"] in ("four", "six", "wicket"))
                 message_id = None
+                if not sent and payload.get("text"):
+                    # A card that carries both takes the built-in text when no
+                    # admin clip is configured, exactly as
+                    # cipl_play._announce_drama_async falls back for a drop.
+                    message = await _send_card(bot, chat, payload, markup)
+                    message_id = message.message_id
             elif "summary" in payload:
                 png = await asyncio.to_thread(_render_summary, payload["summary"])
                 if not png:
@@ -217,8 +272,7 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
                                                reply_markup=markup)
                 message_id = message.message_id
             else:
-                message = await R.send_rich_message(bot, chat, payload.get("blocks") or E.from_html(payload["text"]),
-                                                    payload["text"], strict_transport=True, reply_markup=markup)
+                message = await _send_card(bot, chat, payload, markup)
                 message_id = message.message_id
         except RetryAfter as exc:
             delay = exc.retry_after if isinstance(exc.retry_after, timedelta) else timedelta(seconds=exc.retry_after)
@@ -231,6 +285,19 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
             await asyncio.to_thread(_record, key, attempt, failure="unconfirmed_delivery")
         else:
             await asyncio.to_thread(_record, key, attempt, message_id)
+
+
+async def _send_card(bot, chat, payload, markup):
+    """Send one captured card on the transport it was captured for."""
+    if payload.get("legacy"):
+        # Pinned HTML: the recap and the drama cards keep the layout
+        # cipl_play._post_tracked gives them, rather than a block conversion.
+        with R.legacy_delivery():
+            return await bot.send_message(chat, payload["text"], parse_mode="HTML",
+                                          reply_markup=markup,
+                                          disable_web_page_preview=True)
+    return await R.send_rich_message(bot, chat, payload.get("blocks") or E.from_html(payload["text"]),
+                                      payload["text"], strict_transport=True, reply_markup=markup)
 
 
 def _picker_receipts(picker, chat_id):
@@ -281,6 +348,16 @@ async def present_picker(bot, chat_id, picker, text, buttons, blocks, *, source_
     async with locks[hash(key) % len(locks)]:
         scope = {"cards_only": True, "chat_id": chat_id}
         await send_due(bot, picker.kind, picker.match_id, before_break=True, **scope)
+        # Boundary, wicket and milestone media, in the same turn as the over they
+        # belong to. Leaving them to the background worker meant they arrived
+        # 20+ seconds late, behind a global queue and replayed as a burst that
+        # fire_event_media's anti-spam window then swallowed. CIPL fires them
+        # inline right after the recap (cipl_play._fire_milestones_async), so
+        # this is where they go. `limit` is generous because one over can hold
+        # six boundaries plus several milestones; the worker's own sweep stays
+        # as the retry path for anything this could not deliver.
+        await send_due(bot, picker.kind, picker.match_id, media_only=True,
+                       chat_id=chat_id, limit=64)
         (version, tracked, last_over), receipts = await asyncio.to_thread(_picker_receipts, picker, chat_id)
         if version > picker.version or picker.finished and version == picker.version and tracked is None:
             return

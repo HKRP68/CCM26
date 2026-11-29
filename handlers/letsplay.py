@@ -659,12 +659,12 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
 
         # One match per player (any mode): block if either side is already in a
         # live DB match or a /wpm lobby, matching the other challenge handlers.
-        host_busy = _active_match_for_user(session, host.id)
+        host_busy = _active_match_for_user(session, host.id, include_events=True)
         if host_busy:
             await msg.reply_text(_user_busy_message(host_busy), parse_mode="HTML",
                                  disable_web_page_preview=True)
             return
-        guest_busy = _active_match_for_user(session, guest_user.id)
+        guest_busy = _active_match_for_user(session, guest_user.id, include_events=True)
         if guest_busy:
             gname = f"@{guest_user.username}" if guest_user.username else (guest_user.first_name or "They")
             await msg.reply_text(
