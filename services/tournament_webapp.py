@@ -14,7 +14,7 @@ import logging
 from datetime import datetime, timezone
 from sqlalchemy import and_, func, or_
 
-from models import (Tournament, TournamentGroup, TournamentMatch, TournamentTeam)
+from models import Tournament, TournamentMatch, TournamentTeam
 from services import tournament_service
 from services.tournament_service import KIND_CHALLENGE, KIND_LETSPLAY
 
@@ -189,13 +189,11 @@ def my_team_ids(session, tour, tg_id):
 # Overview payload: header, table, fixtures, injuries
 # ──────────────────────────────────────────────────────────────────────
 
-def _table_rows(session, tour, group_id, mine):
+def _table_rows(session, ranked_teams, mine, marks, spots):
     from services.cl_tournament_view import team_form
     from services import qualification
-    marks, spots = qualification.table_marks(session, tour)
     rows = []
-    for pos, tt in enumerate(tournament_service.points_table(session, tour.id,
-                                                               group_id=group_id), 1):
+    for pos, tt in enumerate(ranked_teams, 1):
         rows.append({
             "pos": pos, "team_id": tt.id, "name": tt.name,
             "short_name": tt.short_name or _short(tt.name),
@@ -205,7 +203,7 @@ def _table_rows(session, tour, group_id, mine):
             "points": tt.points or 0, "nrr": tt._nrr,
             "points_adjust": tt.points_adjust or 0,
             "points_adjust_note": tt.points_adjust_note,
-            "form": list(reversed(team_form(session, tour.id, tt.id, limit=5))),
+            "form": list(reversed(team_form(session, tt.tournament_id, tt.id, limit=5))),
             "is_mine": tt.id in mine,
             "qual": getattr(marks.get(tt.id), "mark", None),
             "qual_note": (qualification.need_line(tt.name or "—", marks.get(tt.id), spots)
@@ -247,13 +245,11 @@ def tournament_payload(session, tour, tg_id=None):
     teams = {tt.id: tt for tt in
              session.query(TournamentTeam).filter_by(tournament_id=tid).all()}
 
-    group_tables = []
-    if tour.league_format == "groups" and tour.group_points_mode == "separate":
-        groups = (session.query(TournamentGroup).filter_by(tournament_id=tid)
-                  .order_by(TournamentGroup.sort_order, TournamentGroup.id).all())
-        group_tables = [{"id": g.id, "name": g.name,
-                         "rows": _table_rows(session, tour, g.id, mine)}
-                        for g in groups]
+    tables = tournament_service.standings_tables(session, tour)
+    marks, spots = qualification.table_marks(session, tour)
+    group_tables = [{"id": group.id, "name": group.name,
+                     "rows": _table_rows(session, rows, mine, marks, spots)}
+                    for group, rows in tables if group is not None]
 
     # match_no first: it is continuous across stages, so league rounds sort
     # ahead of the knockout (whose round_no restarts at 1) — as on the admin
@@ -290,7 +286,11 @@ def tournament_payload(session, tour, tg_id=None):
                 "matches_remaining": inj.matches_remaining,
             })
 
-    table_rows = _table_rows(session, tour, None, mine)
+    # The MiniApp also uses the aggregate table for its overview and footnotes.
+    combined_rows = (tournament_service.points_table(session, tid)
+                     if tournament_service.uses_separate_group_tables(tour)
+                     else tables[0][1])
+    table_rows = _table_rows(session, combined_rows, mine, marks, spots)
     return {
         "tournament": {
             "id": tid, "name": tour.name, "kind": kind,

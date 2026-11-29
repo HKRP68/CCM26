@@ -26,8 +26,8 @@ from datetime import datetime
 from types import SimpleNamespace
 
 from models import (
-    Tournament, TournamentTeam, TournamentMatch, TournamentPlayerStats,
-    ChallengeLeague, ChallengeTeam,
+    Tournament, TournamentGroup, TournamentTeam, TournamentMatch,
+    TournamentPlayerStats, ChallengeLeague, ChallengeTeam,
 )
 
 logger = logging.getLogger(__name__)
@@ -1938,6 +1938,21 @@ def points_table(session, tournament_id, group_id=None):
         points_win=(tour.points_win if tour else 2) or 0,
         points_tie=(tour.points_tie if tour else 1) or 0,
         points_no_result=(tour.points_no_result if tour else 1) or 0)
+
+
+def uses_separate_group_tables(tour):
+    return (getattr(tour, "league_format", None) == "groups"
+            and getattr(tour, "group_points_mode", None) == "separate")
+
+
+def standings_tables(session, tour):
+    """Return (group, rows) pairs in display order, with group=None for a single table."""
+    if uses_separate_group_tables(tour):
+        groups = (session.query(TournamentGroup).filter_by(tournament_id=tour.id)
+                  .order_by(TournamentGroup.sort_order, TournamentGroup.id).all())
+        return [(group, points_table(session, tour.id, group_id=group.id))
+                for group in groups]
+    return [(None, points_table(session, tour.id))]
 
 
 def completed_league_matches(session, tournament_id, exclude_round=None):

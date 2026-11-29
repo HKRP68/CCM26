@@ -77,10 +77,10 @@ def table_blocks(session, tour):
     here the client aligns the columns, so the name column carries the full name
     and the adjustment star keeps its meaning without eating a letter of it.
     """
-    rows = tournament_service.points_table(session, tour.id)
+    tables = tournament_service.standings_tables(session, tour)
     blocks = [R.heading(f"🏆 {tour.name}", size=2),
               R.paragraph(R.bold("📊 Points Table"))]
-    if not rows:
+    if tables == [(None, [])]:
         blocks.append(R.paragraph(
             R.italic("No teams have been added to this tournament yet.")))
         return blocks
@@ -91,52 +91,63 @@ def table_blocks(session, tour):
         status.append(f"  ·  {played}/{total} league matches played")
     blocks.append(R.paragraph(status))
 
-    header = [R.cell(R.bold("#"), header=True, align="center"),
-              R.cell(R.bold("TEAM"), header=True)]
-    header += [R.cell(R.bold(label), header=True, align="right")
-               for label in ("P", "W", "L", "T", "PTS", "NRR")]
-    cells = [header]
-    from services import qualification
-    marks, spots = qualification.table_marks(session, tour)
-    for position, tt in enumerate(rows, 1):
-        adjusted = int(getattr(tt, "points_adjust", 0) or 0)
-        name = (tt.name or "—") + ("*" if adjusted else "")
-        mark = getattr(marks.get(tt.id), "mark", None)
-        if mark:
-            name += f"  ({mark})"
-        cells.append([
-            R.cell(str(position), align="center"),
-            R.cell(name),
-            R.cell(str(tt.played or 0), align="right"),
-            R.cell(str(tt.won or 0), align="right"),
-            R.cell(str(tt.lost or 0), align="right"),
-            R.cell(str(tt.tied or 0), align="right"),
-            R.cell(R.bold(str(tt.points or 0)), align="right"),
-            R.cell(V._nrr_text(tt._nrr), align="right"),
-        ])
-    blocks.append(R.table(cells, bordered=True, striped=True, compact=True))
-    if marks:
-        race = qualification.race_lines(rows, marks, spots)
-        blocks.append(R.paragraph(R.italic(
-            f"Q = through to the playoffs · E = can no longer finish in the top {spots}")))
-        if race:
-            blocks.append(R.details(R.bold(f"🎯 Race for the top {spots}"),
-                                    [R.list_block([[line] for line in race])]))
-
-    adjustments = [tt for tt in rows
-                   if int(getattr(tt, "points_adjust", 0) or 0)]
-    if adjustments:
-        blocks.append(R.details(
-            R.italic("* points adjusted by an admin"),
-            [R.list_block([
-                [R.bold(tt.name or "—"), f"  {int(tt.points_adjust):+d} — ",
-                 R.italic(tt.points_adjust_note or "no reason recorded")]
-                for tt in adjustments])]))
-
+    blocks.extend(_table_sections_blocks(session, tour, tables))
     champion = tournament_service.tournament_champion(session, tour.id)
     if champion:
         blocks.append(R.pullquote(
             ["🥇 ", R.bold(champion.name or "—")], caption="Champion"))
+    return blocks
+
+
+def _table_sections_blocks(session, tour, tables):
+    if not tables:
+        return [R.paragraph(R.italic("No groups have been added to this tournament yet."))]
+
+    header = [R.cell(R.bold("#"), header=True, align="center"),
+              R.cell(R.bold("TEAM"), header=True)]
+    header += [R.cell(R.bold(label), header=True, align="right")
+               for label in ("P", "W", "L", "T", "PTS", "NRR")]
+    blocks = []
+    for group, rows, marks, spots, race in V.table_sections(session, tour, tables):
+        if not rows:
+            blocks.extend([R.heading(group.name, size=3),
+                           R.paragraph(R.italic("No teams in this group yet."))])
+            continue
+        cells = [header]
+        for position, tt in enumerate(rows, 1):
+            adjusted = int(getattr(tt, "points_adjust", 0) or 0)
+            name = (tt.name or "—") + ("*" if adjusted else "")
+            mark = getattr(marks.get(tt.id), "mark", None)
+            if mark:
+                name += f"  ({mark})"
+            cells.append([
+                R.cell(str(position), align="center"),
+                R.cell(name),
+                R.cell(str(tt.played or 0), align="right"),
+                R.cell(str(tt.won or 0), align="right"),
+                R.cell(str(tt.lost or 0), align="right"),
+                R.cell(str(tt.tied or 0), align="right"),
+                R.cell(R.bold(str(tt.points or 0)), align="right"),
+                R.cell(V._nrr_text(tt._nrr), align="right"),
+            ])
+        blocks.append(R.table(cells, bordered=True, striped=True, compact=True,
+                              caption=R.bold(group.name) if group is not None else None))
+        if marks:
+            blocks.append(R.paragraph(R.italic(
+                f"Q = through to the playoffs · E = can no longer finish in the top {spots}")))
+        if race:
+            blocks.append(R.details(R.bold(f"🎯 Race for the top {spots}"),
+                                    [R.list_block([[line] for line in race])]))
+
+        adjustments = [tt for tt in rows
+                       if int(getattr(tt, "points_adjust", 0) or 0)]
+        if adjustments:
+            blocks.append(R.details(
+                R.italic("* points adjusted by an admin"),
+                [R.list_block([
+                    [R.bold(tt.name or "—"), f"  {int(tt.points_adjust):+d} — ",
+                     R.italic(tt.points_adjust_note or "no reason recorded")]
+                    for tt in adjustments])]))
     return blocks
 
 
@@ -238,13 +249,11 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
 
 # ── One team: schedule, then numbers ─────────────────────────────────
 
-def _standing_paragraph(session, tour, team):
-    """The standing line, or None when the team is not in the table yet."""
-    pos, standing = V._standing_of(session, tour, team.id)
-    if standing is None:
-        return None
+def _standing_paragraph(pos, standing, total, group):
+    """The team's rank and totals, with its group when applicable."""
+    scope = f" of {total} in {group.name}" if group is not None else ""
     return R.paragraph([
-        "📊 ", R.bold(f"#{pos}"),
+        "📊 ", R.bold(f"#{pos}"), scope,
         f"  ·  {standing.played or 0}P {standing.won or 0}W "
         f"{standing.lost or 0}L {standing.tied or 0}T  ·  ",
         R.bold(f"{standing.points or 0} pts"),
@@ -276,15 +285,15 @@ def _team_heading(session, tour, team, viewer_tg_id, emoji, owners=False):
         title += ["  ", R.italic("👈 your team")]
     blocks = [R.heading(title, size=2),
               R.paragraph(R.italic(tour.name or "—"))]
-    standing = _standing_paragraph(session, tour, team)
+    standing = V._standing_of(session, tour, team)
     if standing is not None:
-        blocks.append(standing)
+        blocks.append(_standing_paragraph(*standing))
     form = V.team_form(session, tour.id, team.id)
     if form:
         blocks.append(R.paragraph(
             ["📈 ", R.bold("Form: "), _form_run(form), "  ",
              R.italic("(oldest → latest)")]))
-    return blocks
+    return blocks, standing
 
 
 @_guarded("team schedule")
@@ -299,7 +308,7 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
     and a longer list continues in a second, collapsed one.
     """
     from models import TournamentMatch
-    blocks = _team_heading(session, tour, team, viewer_tg_id, "🗓️", owners=True)
+    blocks, _ = _team_heading(session, tour, team, viewer_tg_id, "🗓️", owners=True)
     from services import league_schedule_service
     pitch_label = league_schedule_service.team_pitch_label(tour, team)
     if pitch_label:
@@ -392,11 +401,11 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
 @_guarded("team stats")
 def team_stats_blocks(session, tour, team, viewer_tg_id=None):
     """One team by the numbers — the twin of ``render_team_stats``."""
-    blocks = _team_heading(session, tour, team, viewer_tg_id, "📊")
+    blocks, result = _team_heading(session, tour, team, viewer_tg_id, "📊")
     blocks.append(R.paragraph(V.status_label(tour)))
 
-    _pos, standing = V._standing_of(session, tour, team.id)
-    if standing is not None:
+    if result is not None:
+        _, standing, _, _ = result
         adjust = int(standing.points_adjust or 0)
         if adjust:
             note = (standing.points_adjust_note or "").strip()
@@ -562,7 +571,7 @@ def overview_blocks(session, tour):
     """The tournament's front page — the twin of ``render_overview``."""
     rows = V.teams(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
-    table = tournament_service.points_table(session, tour.id)
+    tables = tournament_service.standings_tables(session, tour)
     lo, hi = tournament_service.overseas_limits(session, tour)
 
     facts = [
@@ -609,7 +618,9 @@ def overview_blocks(session, tour):
               R.table(facts, bordered=True, compact=True)]
     if tour.description:
         blocks.append(R.blockquote([R.paragraph(R.italic(tour.description))]))
-    if table:
+    if tournament_service.uses_separate_group_tables(tour):
+        blocks.extend(_table_sections_blocks(session, tour, tables))
+    elif tables[0][1]:
         blocks.append(R.table(
             [[R.cell(R.bold("#"), header=True, align="center"),
               R.cell(R.bold("TEAM"), header=True),
@@ -621,7 +632,7 @@ def overview_blocks(session, tour):
                 R.cell(R.bold(str(tt.points or 0)), align="right"),
                 R.cell(f"{tt.won or 0}-{tt.lost or 0}", align="right"),
                 R.cell(V._nrr_text(tt._nrr), align="right")]
-               for i, tt in enumerate(table[:5], 1)],
+               for i, tt in enumerate(tables[0][1][:5], 1)],
             bordered=True, striped=True, compact=True,
             caption=R.bold("Top of the table")))
     champion = tournament_service.tournament_champion(session, tour.id)

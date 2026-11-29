@@ -15,9 +15,9 @@ can be run by several people, and all of them need to see what they have to play
 import logging
 from html import escape
 
-from models import (Tournament, TournamentTeam, TournamentMatch,
+from models import (Tournament, TournamentGroup, TournamentTeam, TournamentMatch,
                     TournamentPlayerStats)
-from services import league_schedule_service, tournament_service
+from services import league_schedule_service, qualification, tournament_service
 from utils.message_chunks import expandable_quotes
 
 logger = logging.getLogger(__name__)
@@ -87,37 +87,59 @@ def teams(session, tournament_id):
 
 def render_table(session, tour):
     """The points table as an HTML message body."""
-    rows = tournament_service.points_table(session, tour.id)
-    if not rows:
+    tables = tournament_service.standings_tables(session, tour)
+    if tables == [(None, [])]:
         return (f"🏆 <b>{escape(tour.name)}</b>\n"
                 "No teams have been added to this tournament yet.")
     played, total = tournament_service.league_progress(session, tour.id)
     out = [f"🏆 <b>{escape(tour.name)}</b> — Points Table",
            status_label(tour)
-           + (f" · {played}/{total} league matches played" if total else ""),
-           "",
-           "<code>#   TEAM            P  W  L  T Pts   NRR</code>"]
-    from services import qualification
-    marks, spots = qualification.table_marks(session, tour)
-    for i, tt in enumerate(rows, 1):
-        name = tournament_service.table_name_cell(tt)
-        mark = (getattr(marks.get(tt.id), "mark", None) or " ")
-        out.append(
-            f"<code>{str(i).rjust(2)}{mark} {escape(name)} "
-            f"{str(tt.played or 0).rjust(2)} {str(tt.won or 0).rjust(2)} "
-            f"{str(tt.lost or 0).rjust(2)} {str(tt.tied or 0).rjust(2)} "
-            f"{str(tt.points or 0).rjust(3)} {_nrr_text(tt._nrr).rjust(6)}</code>")
-    out += tournament_service.points_adjust_footnote(rows)
-    if marks:
-        out += ["", qualification.legend(spots)]
-        race = qualification.race_lines(rows, marks, spots)
-        if race:
-            out += [f"🎯 <b>Race for the top {spots}</b>"]
-            out += [f"• {escape(line)}" for line in race]
+           + (f" · {played}/{total} league matches played" if total else "")]
+    out.extend(_table_sections_html(session, tour, tables))
     champion = tournament_service.tournament_champion(session, tour.id)
     if champion:
         out += ["", f"🥇 <b>Champion:</b> {escape(champion.name or '—')}"]
     return "\n".join(out)
+
+
+def table_sections(session, tour, tables):
+    """Attach qualification marks and race lines to their standings table."""
+    marks, spots = qualification.table_marks(session, tour)
+    for group, rows in tables:
+        section_marks = {tt.id: marks[tt.id] for tt in rows if tt.id in marks}
+        race = qualification.race_lines(
+            rows, section_marks, spots, limit=None if group is not None else 8)
+        yield group, rows, section_marks, spots, race
+
+
+def _table_sections_html(session, tour, tables):
+    if not tables:
+        return ["", "No groups have been added to this tournament yet."]
+    out = []
+    for group, rows, marks, spots, race in table_sections(session, tour, tables):
+        out.append("")
+        if group is not None:
+            out.append(f"<b>{escape(group.name)}</b>")
+        if not rows:
+            out.append("<i>No teams in this group yet.</i>")
+            continue
+        points_label = "PTS" if group is not None else "Pts"
+        out.append(f"<code>#   TEAM            P  W  L  T {points_label}   NRR</code>")
+        for i, tt in enumerate(rows, 1):
+            name = tournament_service.table_name_cell(tt)
+            mark = getattr(marks.get(tt.id), "mark", None) or " "
+            out.append(
+                f"<code>{i:>2}{mark} {escape(name)} "
+                f"{tt.played or 0:>2} {tt.won or 0:>2} "
+                f"{tt.lost or 0:>2} {tt.tied or 0:>2} "
+                f"{tt.points or 0:>3} {_nrr_text(tt._nrr):>6}</code>")
+        out += tournament_service.points_adjust_footnote(rows)
+        if marks:
+            out += ["", qualification.legend(spots)]
+        if race:
+            out += [f"🎯 <b>Race for the top {spots}</b>"]
+            out += [f"• {escape(line)}" for line in race]
+    return out
 
 
 # How many fixtures the schedule shows without a tap. Everything past this
@@ -300,13 +322,21 @@ def team_form(session, tournament_id, team_id, limit=5):
 _FORM_EMOJI = {"W": "🟢", "L": "🔴", "T": "🟡", "N": "⚪"}
 
 
-def _standing_of(session, tour, team_id):
-    """``(position, row)`` in the points table, or ``(None, None)``."""
-    table = tournament_service.points_table(session, tour.id)
-    for i, tt in enumerate(table, 1):
-        if tt.id == int(team_id):
-            return i, tt
-    return None, None
+def _standing_of(session, tour, team):
+    """The team's position, row, table size and group, when it has a standing."""
+    group = None
+    if tournament_service.uses_separate_group_tables(tour):
+        if team.group_id is None:
+            return None
+        group = session.get(TournamentGroup, team.group_id)
+        if group is None or group.tournament_id != tour.id:
+            return None
+    rows = tournament_service.points_table(
+        session, tour.id, group_id=group.id if group is not None else None)
+    for i, tt in enumerate(rows, 1):
+        if tt.id == team.id:
+            return i, tt, len(rows), group
+    return None
 
 
 # ── Who runs a team, by name — never as a mention ────────────────────
@@ -426,12 +456,15 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
            f" — {escape(tour.name)}"]
 
     # ── Where they stand ──
-    pos, standing = _standing_of(session, tour, team.id)
-    if standing is not None and (standing.played or 0) >= 0:
-        out.append(
-            f"📊 <b>#{pos}</b> · {standing.played or 0}P "
-            f"{standing.won or 0}W {standing.lost or 0}L {standing.tied or 0}T · "
-            f"<b>{standing.points or 0}</b> pts · NRR {_nrr_text(standing._nrr)}")
+    result = _standing_of(session, tour, team)
+    if result is not None:
+        pos, standing, total, group = result
+        scope = f" of {total} in {escape(group.name)}" if group is not None else ""
+        if (standing.played or 0) >= 0:
+            out.append(
+                f"📊 <b>#{pos}</b>{scope} · {standing.played or 0}P "
+                f"{standing.won or 0}W {standing.lost or 0}L {standing.tied or 0}T · "
+                f"<b>{standing.points or 0}</b> pts · NRR {_nrr_text(standing._nrr)}")
     form = team_form(session, tour.id, team.id)
     if form:
         out.append("📈 <b>Form:</b> "
@@ -628,11 +661,12 @@ def render_team_stats(session, tour, team, viewer_tg_id=None):
            f" — {escape(tour.name)}", f"{status_label(tour)}"]
 
     # ── Where they stand ──────────────────────────────────────────────
-    pos, standing = _standing_of(session, tour, team.id)
-    if standing is not None:
-        total = len(teams(session, tour.id))
+    result = _standing_of(session, tour, team)
+    if result is not None:
+        pos, standing, total, group = result
+        scope = f" in {escape(group.name)}" if group is not None else ""
         out += ["", "<b>🏆 Standing</b>",
-                f"Position: <b>#{pos}</b> of {total} · "
+                f"Position: <b>#{pos}</b> of {total}{scope} · "
                 f"<b>{standing.points or 0}</b> pts",
                 f"Played {standing.played or 0} · "
                 f"W {standing.won or 0} · L {standing.lost or 0} · "
@@ -752,7 +786,7 @@ def render_overview(session, tour):
     """The tournament's front page as an HTML message body."""
     rows = teams(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
-    table = tournament_service.points_table(session, tour.id)
+    tables = tournament_service.standings_tables(session, tour)
     lo, hi = tournament_service.overseas_limits(session, tour)
     out = [f"🏆 <b>{escape(tour.name)}</b>",
            "━━━━━━━━━━━━━━━━━━━",
@@ -786,9 +820,11 @@ def render_overview(session, tour):
                       if hurt else " · nobody sidelined"))
     if tour.description:
         out += ["", f"<i>{escape(tour.description)}</i>"]
-    if table:
+    if tournament_service.uses_separate_group_tables(tour):
+        out.extend(_table_sections_html(session, tour, tables))
+    elif tables[0][1]:
         out += ["", "<b>Top of the table</b>"]
-        for i, tt in enumerate(table[:5], 1):
+        for i, tt in enumerate(tables[0][1][:5], 1):
             out.append(f"{i}. {escape(tt.name or '—')} — "
                        f"{tt.points or 0} pts ({tt.won or 0}W {tt.lost or 0}L) "
                        f"NRR {_nrr_text(tt._nrr)}")
