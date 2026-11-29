@@ -130,7 +130,7 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
                 text = f"{break_text}\n\n{text}"
                 blocks = break_blocks + (blocks or [])
         if not text:
-            text, blocks = cipl._approach_card(state), cipl._approach_card_blocks(state)
+            text, blocks = cipl._approach_card_renderings(state, ())
 
     if result:
         if result["kind"] != "completed":

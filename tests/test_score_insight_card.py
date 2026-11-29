@@ -122,10 +122,10 @@ class ProjectionCardTests(unittest.TestCase, BlockTreeAssertions):
         trend = sp.rrr_trend(s)
         if trend:
             self.assertIn("RRR", card)
-            self.assertIn(f"{trend['then']:.2f}→{trend['now']:.2f}", card)
+            self.assertIn(f"{trend['then']:.2f} → {trend['now']:.2f}", card)
         chance = sp.chase_win_chance(s)
         if chance is not None:
-            self.assertIn(f"🏆 {chance}%", card)
+            self.assertIn(f"<b>{chance}%</b>", card)
 
     def test_comparison_in_html_and_rich(self):
         s = _second_innings(12)
@@ -137,9 +137,9 @@ class ProjectionCardTests(unittest.TestCase, BlockTreeAssertions):
         c_code = s.get("bat_team_code")
 
         html_card = cp._approach_card(s)
-        self.assertIn(f"@{stage} ov", html_card)
-        self.assertIn(f"🔵 {d_code} {cp._comp_score(comp['inn1'])}", html_card)
-        self.assertIn(f"🟢 {c_code} {cp._comp_score(comp['inn2'])}", html_card)
+        self.assertIn(f"Innings Comparison · {stage} ov", html_card)
+        self.assertIn(f"<b>{d_code}</b> <b>{cp._comp_score(comp['inn1'])}</b>", html_card)
+        self.assertIn(f"<b>{c_code}</b> <b>{cp._comp_score(comp['inn2'])}</b>", html_card)
         # Chase keeps its Need / RRR / CRR line.
         self.assertIn("Need", html_card)
         self.assertIn("RRR", html_card)
@@ -157,8 +157,8 @@ class ProjectionCardTests(unittest.TestCase, BlockTreeAssertions):
         html_card = cp._approach_card(s)
         d_code = s.get("bowl_team_code")
         c_code = s.get("bat_team_code")
-        self.assertIn(f"🔵 {d_code} {cp._comp_score(comp['inn1'])}", html_card)
-        self.assertIn(f"🟢 {c_code} {cp._comp_score(comp['inn2'])}", html_card)
+        self.assertIn(f"<b>{d_code}</b> <b>{cp._comp_score(comp['inn1'])}</b>", html_card)
+        self.assertIn(f"<b>{c_code}</b> <b>{cp._comp_score(comp['inn2'])}</b>", html_card)
 
     def test_last_three_overs_block_when_deep_enough(self):
         s = _second_innings(12)
@@ -175,12 +175,12 @@ class ProjectionCardTests(unittest.TestCase, BlockTreeAssertions):
         prompt = [["Pick your ", cp.R.bold("batting approach"), "."]]
         blocks = cp._approach_card_blocks(s, prompt)
         text = flatten(blocks)
-        self.assertIn("BATTER", text)              # batting table
+        self.assertIn("Batter", text)              # batting table
         self.assertIn("Bowlers", text)             # expandable bowler list
         self.assertIn("batting approach", text)    # the prompt survived
         self.assertIn("Projected", text)           # new section present too
         html_card = cp._approach_card(s)
-        self.assertIn("BOWLERS", html_card)
+        self.assertIn("Bowlers", html_card)
         self.assertIn("Projected", html_card)
 
     def test_the_hundred_projection_renders(self):

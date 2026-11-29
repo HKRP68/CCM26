@@ -321,7 +321,7 @@ class ChatTests(unittest.TestCase):
     def test_approach_card_shows_the_partnership(self):
         s = self._state()
         card = cp._approach_card(s)
-        self.assertIn("🤝 Partnership:", card)
+        self.assertIn("Partnership ·", card)
         self.assertIn(f"<b>{s['partnership_runs']}</b> ({s['partnership_balls']})", card)
 
     def test_block_card_shows_the_partnership(self):

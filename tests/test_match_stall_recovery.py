@@ -93,7 +93,7 @@ class PromptFailureKeepsTheClockTests(unittest.TestCase):
         scheduled = []
         with mock.patch.object(cp, "_ss", _ss), \
                 mock.patch.object(cp, sender, _boom), \
-                mock.patch.object(cp, "_approach_card", lambda s: "card"), \
+                mock.patch.object(cp, "_approach_card_renderings", return_value=("card", None)), \
                 mock.patch.object(cp, "_schedule_cipl_recovery",
                                   lambda c, mid, **k: scheduled.append(mid)), \
                 mock.patch.object(cp.cipl_match, "eligible_bowlers",
@@ -144,7 +144,7 @@ class PromptFailureKeepsTheClockTests(unittest.TestCase):
 
         with mock.patch.object(cp, "_ss", _ss), \
                 mock.patch.object(cp, "_edit_action_message", _ok), \
-                mock.patch.object(cp, "_approach_card", lambda s: "card"):
+                mock.patch.object(cp, "_approach_card_renderings", return_value=("card", None)):
             asyncio.run(cp._prompt_bat_approach(ctx, 1, state))
 
         self.assertTrue(state["prompt_delivered"])

@@ -1,5 +1,34 @@
 # AI handover
 
+## Telegram Approach card redesign
+
+Integrated on `origin/main` at `193b408`. `handlers/cipl_play.py` renders the
+live score, chase and win probability above compact player tables. It uses the
+existing projection, innings comparison, RRR trend and partnership bonus. The
+Live Event prompt adapter uses the same card builder, including its HTML fallback.
+`services/player_name_display.py` formats names for the statistical tables and
+resolves collisions against both lineups. The card tests cover both renderers,
+name overrides and collisions, and the full names on the bowler picker buttons.
+
+Baseline on the clean `193b408` checkout with the local Python environment:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_live_event_cipl_parity.py tests/test_event_rich_ui.py tests/test_odi_approach.py tests/test_long_format_matches.py tests/test_rain_interruption.py
+```
+
+The baseline passed 290 tests with one failure. The ODI draft reentry test
+mocks `_active_match_for_user` without the `include_events` keyword accepted by
+the real function. The integrated run passed 525 tests with the same failure:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_live_event_cipl_parity.py tests/test_event_rich_ui.py tests/test_odi_approach.py tests/test_long_format_matches.py tests/test_rain_interruption.py tests/test_player_name_display.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_custom_overs_and_roster_full.py tests/test_match_stall_recovery.py tests/test_cipl_no_rewind.py tests/test_bot_match_flow.py tests/test_live_batting_buttons.py
+```
+
+Chromium previews of Rich HTML and the legacy fallback fit at 320px and 390px
+in both innings of T20, The Hundred and ODI, including expanded Rich HTML
+sections and long names. The next operational check is to confirm native delivery
+in Telegram after deployment.
+
 ## Event Studio workflow and operations port
 
 Base: `origin/main` at `30ab04e`. The earlier prototype is retained at `b186952`.

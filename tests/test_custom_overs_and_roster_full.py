@@ -53,7 +53,7 @@ class ApproachCardPitchTests(unittest.TestCase):
         state = {"pitch_type": "Green",
                  "conditions": {"weather": "Overcast", "temperature": 21,
                                 "dew": "Light", "dew_forecast": "Heavy"}}
-        self.assertEqual(_pitch_text(state), "🌱 Green pitch")
+        self.assertEqual(_pitch_text(state), "Green pitch")
         self.assertEqual(_pitch_text({}), "")
 
     def test_approach_card_has_no_weather(self):
