@@ -1,3 +1,26 @@
+# AI handover
+
+## Telegram Live Events onboarding
+
+The onboarding was integrated with Event Studio on top of `37c6fe8`. The existing Event Studio enrollment, wallet, fixture, rewards, and lobby delivery services remain the authority for their data.
+
+- `handlers/event_competitions.py` presents the featured browser, interactive tutorial, participation and team selection, signed enrollment reviews, and welcome cards. Shared lobby seat reviews open without replacing the registration message.
+- `handlers/event_onboarding.py` builds the Rich Text screens and their HTML fallback through the existing Event Studio helpers.
+- `handlers/event_studio.py` routes older campaign buttons through the same review. Own Roster continues to use the published campaign track.
+- `models_events.py` records tutorial completion in an additive table created by `init_db()`.
+- `services/event_studio_competition.py` exposes the event ID in public lobby discovery for event-specific browsing.
+- Tests cover campaign fees, registration closure, host and guest confirmation, concurrent seat claims, and return navigation.
+
+Baseline before editing: `DATABASE_URL=sqlite:// python -m pytest -q --asyncio-mode=auto tests/test_event_rich_ui.py tests/test_live_event_gameplay_registration.py tests/test_event_studio_entry.py -k 'not browser'` passed 37 tests with one deselected. The client tests use a recording Telegram transport.
+
+The integrated run passed 110 tests using:
+```sh
+DATABASE_URL=sqlite:// python -m pytest -q --asyncio-mode=auto tests/test_event_rich_ui.py tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_event_studio_entry.py tests/test_live_event_cipl_parity.py tests/test_live_event_expansion.py tests/test_live_events_phase2.py tests/test_bot_menu_commands.py
+```
+The last lobby presentation change also passed the two focused enrollment tests. No new test failures were found. The normal deployment call to `database.init_db()` creates the tutorial table.
+
+---
+
 # AI handover — Live Events / CIPL gameplay integration
 
 Branch: `ccr-a554f96d-ut5fop`. Base commit: `d03961c`.

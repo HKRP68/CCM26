@@ -118,3 +118,76 @@ def test_the_requirement_reads_back_for_the_event_browser(sessions):
     assert "1,500 coins" in entry.describe(config)
     assert "Diamond" in entry.describe(config)
     assert entry.describe(studio.defaults()) == ""
+
+
+def test_telegram_own_roster_review_and_payment_use_the_published_campaign(sessions, monkeypatch):
+    from handlers import event_competitions as chat
+    from models import UserRoster
+    from models_events import StudioCompetition, StudioEvent, StudioTelegramTutorial
+
+    class Clock(datetime):
+        @classmethod
+        def utcnow(cls):
+            return NOW
+
+    monkeypatch.setattr(chat, "get_session", sessions)
+    monkeypatch.setattr(chat, "datetime", Clock)
+    with sessions() as db:
+        event, user = _seed(db, fee={"coins": 400, "gems": 2}, coins=1000, gems=5)
+        tg, uid, event_id, status = user.telegram_id, user.id, event.id, event.status
+        cards = db.scalars(select(Player).where(Player.name.like("Team 0 %")).order_by(Player.id)).all()
+        for position, card in enumerate(cards, 1):
+            db.add(UserRoster(user_id=uid, player_id=card.id, order_position=position))
+        db.commit()
+
+    def invoke(parts):
+        return chat._dispatch(tg, tg, True, parts, {})
+
+    def button(panel, label):
+        return next(item.callback_data.split(":")[1:] for row in panel[1] for item in row if item.text == label)
+
+    def tap(panel, label):
+        return invoke(button(panel, label))
+
+    browser = invoke(["browser", str(tg), "0"])
+    assert "1/1" in browser[0]
+    tutorial = tap(browser, "Join Event")
+    tutorial = tap(tutorial, "Next")
+    tutorial = tap(tutorial, "Back")
+    assert "1/3" in tutorial[0]
+    modes = tap(tutorial, "Skip")
+    franchise = tap(modes, "Own Roster")
+    assert "replace Team 0" in franchise[0]
+    selected = tap(franchise, "Select Team")
+    assert "Average squad rating" in tap(selected, "View Squad")[0]
+    review = tap(selected, "Confirm Team")
+    assert "400 coins and 2 gems" in review[0]
+    assert "Hard++" in review[0]
+    assert "Confirm Team" in [item.text for row in tap(review, "Back")[1] for item in row]
+    confirmation = button(review, "Confirm & Pay")
+    with sessions() as db:
+        assert db.get(StudioTelegramTutorial, uid) is not None
+        assert db.scalar(select(func.count(StudioEnrollment.id))) == 0
+        assert db.scalar(select(func.count(StudioCompetition.id))) == 0
+        assert db.get(User, uid).total_coins == 1000
+        db.get(StudioEvent, event_id).status = "paused"
+        db.commit()
+    with pytest.raises(ValueError, match="closed"):
+        invoke(confirmation)
+    with sessions() as db:
+        assert db.get(User, uid).total_coins == 1000
+        db.get(StudioEvent, event_id).status = status
+        db.commit()
+    with pytest.raises(ValueError, match="terms changed"):
+        invoke([*confirmation[:-1], "stale"])
+    assert "Welcome, Team 0" in invoke(confirmation)[0]
+    invoke(confirmation)
+    with sessions() as db:
+        manager = db.get(User, uid)
+        assert (manager.total_coins, manager.total_gems) == (600, 3)
+        enrollment = db.scalar(select(StudioEnrollment))
+        assert enrollment.mode == "own_roster"
+        assert len(enrollment.roster) == 11
+    returned = invoke(["browser", str(tg), "0"])
+    assert "Join Event" not in [item.text for row in returned[1] for item in row]
+    assert "Continue Event" in [item.text for row in returned[1] for item in row]

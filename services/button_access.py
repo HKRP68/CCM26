@@ -40,7 +40,7 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "rcpl:",
     # Live Events checks group/invite access, lobby host and each fixture's
     # captain and turn. Personal browser navigation keeps its owner lock.
-    "ec:room:", "ec:seat:", "ec:release:", "ec:ask_start:", "ec:ask_cancel:",
+    "ec:room:", "ec:seat:", "ec:mseat:", "ec:release:", "ec:ask_start:", "ec:ask_cancel:",
     "ec:start:", "ec:cancel:", "ec:dash:", "ec:fixture:", "ec:setup:", "ec:pick:",
     "ec:pause:", "ec:resume:", "ec:switch:", "ec:confirm:", "ec:abandon:", "ec:impact:", "ec:bat:",
     # Franchise draft handlers persist the confirmation's actor and check
