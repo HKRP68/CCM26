@@ -1,5 +1,26 @@
 # AI handover
 
+## Approach card match heading and batting score order
+
+Based on `7d38c5d`. The shared scoreboard now starts with the competition and
+format, followed by pitch, match number and innings. The batting team sits above
+the live score, with overs or balls and current run rate directly below. The
+chase table retains the required rate and win probabilities. The existing
+renderers still supply the player tables, expandable details and match controls.
+Both the native card and HTML fallback use this order.
+
+Before editing, the focused card, score insight, Live Event parity and live
+batting suites passed 67 tests and nine subtests. The expanded suite passed
+404 tests and nine subtests after the change:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_player_name_display.py tests/test_live_event_cipl_parity.py tests/test_live_batting_buttons.py tests/test_bot_match_flow.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_match_stall_recovery.py tests/test_approach_miniapp_play.py tests/test_long_format_matches.py
+```
+
+Chromium checks covered the Rich HTML and legacy fallback at 320px and 390px
+with long team names in T20, custom overs, The Hundred and ODI. Next, check
+the native rendering in a Telegram chat after deployment.
+
 ## Compact Telegram Approach scoreboard and bowler selection
 
 Based on `da213a7`. The shared card in `handlers/cipl_play.py` groups both

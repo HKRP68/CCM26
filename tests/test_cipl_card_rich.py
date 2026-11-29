@@ -143,13 +143,14 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         # A pullquote takes text (and credit) only — no caption field.
         self.assertEqual(set(quotes[0]), {"type", "text"})
         self.assertEqual(flatten(quotes[0]), need)
-        # Target, both rates and win probability share one native table.
+        # The target, required rate and probability share one native table.
         after = blocks[blocks.index(quotes[0]) + 1]
         self.assertEqual(after["type"], "table")
         self.assertIn(f"Target {c['target']}", flatten(after))
         self.assertIn(f"RRR {c['rrr']:.2f}", flatten(after))
         first_score = f"{s['bowl_team_name']} · {s['inn1_runs']}/{s['inn1_wickets']} · {s['inn1_overs']} overs"
-        self.assertEqual(" · ".join(flatten(cell) for cell in blocks[1]["cells"][1]), first_score)
+        opponent = _of_type(blocks, "table")[0]["cells"][0]
+        self.assertEqual(" · ".join(flatten(cell) for cell in opponent), first_score)
         self.assertIn(first_score, html.unescape(html_card.replace("<b>", "").replace("</b>", "")))
 
     def test_probability_is_visible_and_uses_the_live_model_in_both_renderings(self):
@@ -208,26 +209,32 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
             self.assertIn(over, inside)
             self.assertIn(line, inside)
 
-    def test_largest_heading_is_the_score_and_metadata_is_secondary(self):
+    def test_match_details_and_batting_team_lead_the_score_in_both_renderers(self):
         s = _state(overs_played=1)
-        s["pitch_type"], s["match_id"] = "Hard", 4321
+        s.update(bat_team_name="Northen Crest Cricket Club", pitch_type="Dusty", match_id=4321)
         blocks = cp._approach_card_blocks(s)
-        self.assertEqual(blocks[0], rich_message.heading(cm.format_score(s), size=1))
-        self.assertIn(s["bat_team_name"], flatten(blocks[1]))
-        self.assertIn("1.0/5 overs", flatten(blocks[1]))
-        self.assertIn("Innings 1 · Hard pitch · Match #4321", flatten(_of_type(blocks, "footer")))
+        self.assertEqual(blocks[0], rich_message.heading("5-over Match", size=3))
+        self.assertEqual(flatten(blocks[1]), "Dusty pitch · Match #4321 · Innings 1")
+        self.assertEqual(flatten(blocks[2]), "Northen Crest Cricket Club · Batting")
+        self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
+        self.assertIn(f"1.0/5 overs · RR {cm.current_run_rate(s):.2f}", flatten(blocks[4]))
         self.assertIn(f"Projected {cp._projected_tag(s)}", flatten(blocks))
         card = cp._approach_card(s)
-        for bit in ("Innings 1", "Hard pitch", "#4321"):
-            self.assertIn(bit, card)
+        self.assertEqual(card.splitlines()[:4], [
+            "<b>5-over Match</b>",
+            "<i>Dusty pitch · Match #4321 · Innings 1</i>",
+            "<b>Northen Crest Cricket Club</b> · Batting",
+            f"<b>{cm.format_score(s)}</b>",
+        ])
 
     def test_shared_card_keeps_odi_format_and_live_event_id(self):
         s = _state(overs=50, ball_format="ODI")
         s.update(official_event=True, event_match_key="competition-7")
         card, blocks = cp._approach_card_renderings(s, ())
-        self.assertEqual(blocks[0], rich_message.heading(cm.format_score(s), size=1))
-        metadata = f"Innings 1 · {cm.format_label(s)} · Hard pitch · Match #competition-7"
-        self.assertIn(metadata, flatten(_of_type(blocks, "footer")))
+        self.assertEqual(blocks[0], rich_message.heading(f"Live Event · {cm.format_label(s)}", size=3))
+        self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
+        metadata = "Hard pitch · Match #competition-7 · Innings 1"
+        self.assertEqual(flatten(blocks[1]), metadata)
         self.assertIn(metadata, card)
 
     def test_every_bowler_sits_collapsed_with_the_current_one_first(self):
@@ -258,7 +265,9 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         s["bowl_stats"][str(s["current_bowler"]["roster_id"])] = {
             "balls": 5, "runs": 7, "wickets": 1}
         card, blocks = cp._approach_card_renderings(s, [])
-        self.assertIn("5/100 balls", flatten(blocks[1]))
+        self.assertEqual(flatten(blocks[0]), "The Hundred")
+        self.assertIn("Innings 2", flatten(blocks[1]))
+        self.assertIn("5/100 balls · RR", flatten(blocks[4]))
         self.assertIn("Last set", flatten(blocks))
         self.assertIn("runs/ball", card)
         self.assertEqual(cp._bowler_rows(s)[0]["overs"], "5b")
@@ -278,7 +287,7 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         original = copy.deepcopy(s)
         card, blocks = cp._approach_card_renderings(s, [])
         rich_html = render(blocks)
-        self.assertTrue(rich_html.startswith(f"<h1>{cm.format_score(s)}</h1>"))
+        self.assertIn(f"<h1>{cm.format_score(s)}</h1>", rich_html)
         self.assertIn("<hr/>", rich_html)
         for table in tables(blocks):
             self.assertTrue(table["is_compact"])

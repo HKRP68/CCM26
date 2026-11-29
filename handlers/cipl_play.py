@@ -5311,27 +5311,48 @@ def _approach_scoreboard(state):
     hundred = cipl_match.is_hundred(state)
     bat_name, bowl_name = str(state["bat_team_name"]), str(state["bowl_team_name"])
     progress = _progress(state)
+    if hundred or cipl_match.odi_approach.is_odi(state):
+        match_type = cipl_match.format_label(state)
+    else:
+        overs = int(state["overs"])
+        match_type = "T20 Match" if overs == 20 else f"{overs}-over Match"
+    competition = (state.get("tournament_name") or state.get("lpt_name")
+                   or state.get("mode_name") or state.get("league_name"))
+    if not competition and state.get("official_event"):
+        competition = "Live Event"
+    match_title = f"{competition} · {match_type}" if competition else match_type
+    pitch, match_id = _pitch_text(state), _display_match_id(state)
+    context = [part for part in (pitch, f"Match #{match_id}" if match_id is not None else "",
+                                 f"Innings {innings}") if part]
+
     if not hundred:
         progress += " overs"
-    totals = [[R.cell(R.bold(bat_name), align="left"),
-               R.cell(progress, align="right")]]
+    rate_divisor = 6 if hundred else 1
+    crr = cipl_match.current_run_rate(state) / rate_divisor
+    rate_label = " runs/ball" if hundred else ""
+    score_line = [f"{progress} · RR ", R.bold(f"{crr:.2f}"), rate_label]
+    projected = _projected_tag(state)
+    if projected is not None:
+        score_line.extend([" · ", R.bold("Projected"), f" {projected}"])
+    blocks = [R.heading(match_title, size=3),
+              R.footer(" · ".join(context)),
+              R.paragraph([R.bold(bat_name), " · Batting"]),
+              R.heading(cipl_match.format_score(state), size=1),
+              R.paragraph(score_line)]
+
     if innings == 2:
         first_score = f"{state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)}"
         first_progress = state.get("inn1_overs") or ""
         if first_progress and not hundred:
             first_progress = f"{first_progress} overs"
-        totals.append([R.cell(bowl_name, align="left"),
-                       R.cell([R.bold(first_score), " · ", first_progress]
-                              if first_progress else R.bold(first_score), align="right")])
+        opponent_score = [R.bold(first_score)]
+        if first_progress:
+            opponent_score.extend([" · ", first_progress])
     else:
-        totals.append([R.cell(bowl_name, align="left"),
-                       R.cell(R.italic("Yet to bat"), align="right")])
-    blocks = [R.heading(cipl_match.format_score(state), size=1),
-              R.table(totals, compact=True)]
+        opponent_score = R.italic("Yet to bat")
+    blocks.append(R.table([[R.cell(bowl_name, align="left"),
+                            R.cell(opponent_score, align="right")]], compact=True))
 
-    rate_divisor = 6 if hundred else 1
-    crr = cipl_match.current_run_rate(state) / rate_divisor
-    current_rate = f"CRR {crr:.2f}"
     chase = cipl_match.chase(state)
     if chase and chase["runs_required"] > 0:
         runs, remaining = chase["runs_required"], chase["balls_remaining"]
@@ -5339,8 +5360,8 @@ def _approach_scoreboard(state):
         ball_label = "ball" if remaining == 1 else "balls"
         blocks.append(R.pullquote(f"Need {runs} {run_label} off {remaining} {ball_label}"))
         chase_rows = [[R.cell(["Target ", R.bold(str(chase["target"]))], align="left"),
-                       R.cell(["RRR ", R.bold(f"{chase['rrr'] / rate_divisor:.2f}")], align="right"),
-                       R.cell(current_rate, align="right")]]
+                       R.cell(["RRR ", R.bold(f"{chase['rrr'] / rate_divisor:.2f}"), rate_label],
+                              align="right")]]
         bat = None if cipl_match.is_innings_over(state) else score_projection.chase_win_chance(state)
         if bat is not None and 0 <= bat <= 100:
             bowl = 100 - bat
@@ -5352,34 +5373,16 @@ def _approach_scoreboard(state):
             if bat_label == bowl_label:
                 bat_label, bowl_label = "Chasing", "Defending"
             chase_rows.extend([
-                [R.cell(["Win probability · ", bar], header=True, colspan=3)],
-                [R.cell([bat_label, " ", R.bold(f"{bat}%")], align="left", colspan=2),
+                [R.cell(["Win probability · ", bar], header=True, colspan=2)],
+                [R.cell([bat_label, " ", R.bold(f"{bat}%")], align="left"),
                  R.cell([bowl_label, " ", R.bold(f"{bowl}%")], align="right")],
             ])
         blocks.append(R.table(chase_rows, compact=True, striped=True))
-    else:
-        rates = [current_rate]
-        tag = _projected_tag(state)
-        if tag is not None:
-            rates.extend([" · ", R.bold("Projected"), f" {tag}"])
-        blocks.append(R.paragraph(rates))
-
-    context = [f"Innings {innings}"]
-    if cipl_match.odi_approach.is_odi(state):
-        context.append(cipl_match.format_label(state))
-    pitch, match_id = _pitch_text(state), _display_match_id(state)
-    if hundred:
-        context.append("Rates in runs/ball")
-    if pitch:
-        context.append(pitch)
-    if match_id is not None:
-        context.append(f"Match #{match_id}")
     details = []
     if chase:
         comparison = _comparison_details_block(state)
         if comparison is not None:
             details.append(comparison)
-    details.append(R.footer(" · ".join(context)))
     return blocks, details
 
 
@@ -5427,8 +5430,10 @@ def _approach_card(state, *, scoreboard=None):
     last_unit = _last_unit_line(state)
     if last_unit:
         lines.append(rich_inline_html(last_unit))
-    return ("\n".join(lines) + _bowlers_block(state) + _commentary_block(state)
-            + "\n\n" + "\n".join(_approach_score_lines(details)))
+    card = "\n".join(lines) + _bowlers_block(state) + _commentary_block(state)
+    if details:
+        card += "\n\n" + "\n".join(_approach_score_lines(details))
+    return card
 
 
 def _approach_card_renderings(state, prompt):

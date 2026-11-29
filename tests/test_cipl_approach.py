@@ -994,7 +994,7 @@ class ApproachCardTests(unittest.TestCase):
         s = self._state_with_codes()
         card = cp._approach_card(s)
         self.assertIn(s["bat_team_name"], card)
-        self.assertIn("CRR", card)
+        self.assertIn("RR <b>0.00</b>", card)
         self.assertNotIn("Commentary", card)   # no prior over yet
         self.assertNotIn("Last over", card)
 
