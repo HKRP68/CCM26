@@ -20,6 +20,8 @@ CCM26_EVENT_TEST_POSTGRES=<disposable-postgres-url> python -m pytest -q --asynci
 python -m pytest -q --asyncio-mode=auto tests/test_event_studio_deletion.py tests/test_event_studio.py tests/test_event_studio_wizard.py tests/test_event_studio_entry.py tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_events_phase2.py tests/test_competition_universe.py tests/test_live_event_statistics.py tests/test_live_event_statistics_dispatch.py
 ```
 
+The expanded run on `c0d4099` passed all 204 tests. Running `database.init_db()` with a fresh SQLite file created both deletion tables. A second process verified the table and column definitions in that file.
+
 After deployment, the next environmental check is to verify the two tables created by startup and exercise deletion on a disposable staging edition through the authenticated admin panel.
 
 ## Restore the Approach layout from before `da213a7`
