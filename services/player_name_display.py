@@ -1,4 +1,4 @@
-"""Compact player labels for statistical tables."""
+"""Compact player labels for statistical tables and bowler selection."""
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
