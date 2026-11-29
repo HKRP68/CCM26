@@ -4,11 +4,12 @@ import asyncio
 from datetime import datetime
 from hmac import compare_digest, digest as hmac_digest
 from html import escape
-from secrets import token_bytes
+from secrets import token_bytes, token_hex
 import logging
 
 from sqlalchemy import select
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import ApplicationHandlerStop
 
 from database import get_session
 from models_events import StudioCompetition, StudioFixtureResult, StudioParticipant
@@ -16,16 +17,16 @@ from services import cipl_picks as picks, event_studio as studio, event_studio_c
 from services import event_studio_broadcast as broadcast
 from services import event_studio_objectives as goals, event_studio_play as legacy, rich_message as rich
 from services.economy_transactions import reserve_miniapp_action
-from services import event_rich as ER
+from services import event_rich as ER, event_studio_stats as statistics
 from services.miniapp_buttons import miniapp_button
 
 logger = logging.getLogger(__name__)
 OWNER_ACTIONS = frozenset({"browser", "open", "close", "teams", "confirm_team", "create", "invite_help",
-                           "panel", "joined", "next_fixture", "catalog", "career"})
+                           "panel", "joined", "next_fixture", "catalog", "career", "es", "ep", "ei"})
 _LOCAL_CONTROL_SECRET = token_bytes(32)
 SECTIONS = {
     "myevent": "home", "eventfixtures": "fixtures", "eventobjectives": "objectives", "eventtable": "table",
-    "eventqualification": "qual", "eventstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
+    "eventqualification": "qual", "eventstats": "stats", "eventtournamentstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
     "eventclaim": "claim", "eventnews": "news", "eventhistory": "history", "eventawards": "history",
     "trophies": "history", "manager": "manager", "eventdressing": "dressing",
     "eventshop": "shop", "starshop": "shop",
@@ -107,9 +108,13 @@ def _browser(db, user, telegram_id, index, now, private):
 
 
 def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
-    from handlers import event_competition_cards as cards
+    from handlers import event_competition_cards as cards, event_statistics
 
     section = section or "home"
+    if section in ("stats", "bowl", "player", "teamsstats", "records"):
+        return event_statistics.render(db, user, private, _button, event_id,
+                                       board={"bowl": "wkts", "records": "hs"}.get(section, "runs"),
+                                       tab="l" if section == "player" else "b")
     if not private and section in ("rewards", "claim", "manager", "shop"):
         link = miniapp_button("Open privately", f"events_{event_id}", is_private=False)
         return ER.panel([rich.paragraph("Open this section in a private chat or the Mini App.")],
@@ -146,7 +151,12 @@ def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
     elif room["status"] == "lobby":
         return _lobby_panel(room, now, private)
     else:
-        blocks, rows = cards.render(view, section, page, nav, _button, private=private)
+        def scorecard(row):
+            teams = ER.name(f'{row["home"]} v {row["away"]}', 38)
+            return _button(f'View Scorecard · R{row["round"]} · {teams}', "es",
+                           user.telegram_id, event_id, "runs", 0, "00", "s", row["id"])
+
+        blocks, rows = cards.render(view, section, page, nav, _button, private=private, scorecard=scorecard)
     hub = miniapp_button("Open in Mini App", f"events_{event_id}", is_private=private)
     if hub:
         rows.append([hub])
@@ -314,7 +324,12 @@ def _match(db, user, fixture_id, now, *, private, manage=False, delivery=None):
 
 def _legacy_joined(db, user, event_id, now, section):
     from handlers.event_studio import _event_panel, _progress_panel
+    from handlers import event_statistics
 
+    _, config = legacy._published(db, event_id)
+    if config["kind"] == "live" and section in ("stats", "fixtures"):
+        return event_statistics.render(db, user, True, _button, event_id,
+                                       tab="x" if section == "fixtures" else "b")
     data = legacy.detail(db, user, event_id, now)
     if data["joined"] and section in ("objectives", "table", "stats", "rewards"):
         return _progress_panel(db, user, data, section)
@@ -325,7 +340,7 @@ def _legacy_joined(db, user, event_id, now, section):
     return ER.panel(blocks, buttons)
 
 
-def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None):
+def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searches=None):
     from handlers.event_studio import _user
 
     now = datetime.utcnow()
@@ -340,6 +355,41 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None):
             db.commit()
             if delay:
                 raise ValueError(f"Try again in {delay}s.")
+        if action in ("es", "ep", "player"):
+            from handlers import event_statistics
+
+            if action == "player":
+                event_id = int(parts[1]) if parts[1] else statistics.latest_event(db, user)
+                if event_id is None:
+                    raise ValueError("Join a Live Event to view player statistics.")
+                board, team, code = parts[3:] if len(parts) > 3 else ("runs", "0", "00")
+                query = parts[2]
+                key = None
+                if query and searches is not None:
+                    if len(searches) >= 12:
+                        searches.pop(next(iter(searches)), None)
+                    key = token_hex(4)
+                    searches[key] = (event_id, query)
+                return event_statistics.render(db, user, private, _button, event_id, board=board,
+                                               team_index=int(team), scope_code=code,
+                                               tab="l", query=query, search_key=key)
+            if action == "ep":
+                owner, event, fixture, unit, player, team, code, page = parts[1:]
+                return event_statistics.render(db, user, private, _button, int(event, 16),
+                                               team_index=int(team), scope_code=code, tab="s",
+                                               value=f"{int(fixture, 16)}.{unit}", fixture_back=f"{player}.{page}")
+            owner, event, category, team, code, tab, value = parts[1:]
+            query = key = None
+            if tab == "l":
+                value, _, key = value.partition("~")
+                saved = (searches or {}).get(key)
+                if saved and saved[0] == int(event):
+                    query = saved[1]
+                elif key:
+                    raise ValueError("Run the player search again.")
+            return event_statistics.render(db, user, private, _button, int(event), board=category,
+                                           team_index=int(team), scope_code=code, tab=tab, value=value,
+                                           query=query, search_key=key)
         if action == "browser":
             return _browser(db, user, telegram_id, int(parts[2]), now, private)
         if action == "close":
@@ -711,10 +761,17 @@ async def _show(update, context, parts, *, edit=False):
             photo = await asyncio.to_thread(_award_photo, user.id, int(parts[1]), parts[2] if len(parts) > 2 else "champion")
             await update.effective_message.reply_photo(photo)
             return
+        if parts[0] == "ei":
+            if not _is_owner(parts[1], user.id):
+                raise ValueError("Open your own /event menu.")
+            photo = await asyncio.to_thread(_player_photo, user.id, int(parts[2]), parts[3], chat.type == "private")
+            await update.effective_message.reply_photo(photo)
+            return
         delivery = []
         text, buttons, blocks = await asyncio.to_thread(
             _dispatch, user.id, chat.id, chat.type == "private", parts,
-            context.user_data.setdefault("competition_xi", {}), delivery)
+            context.user_data.setdefault("competition_xi", {}), delivery,
+            context.user_data.setdefault("event_stats_searches", {}))
         blocks = blocks or ER.from_html(text)
         markup = InlineKeyboardMarkup(buttons) if buttons else None
         action = parts[0]
@@ -752,7 +809,7 @@ async def _show(update, context, parts, *, edit=False):
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
         else:
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup,
-                                         native_buttons=action in ("browser", "open", "panel", "teams"))
+                                         native_buttons=action in ("browser", "open", "panel", "teams", "es", "ep"))
     except studio.Conflict as exc:
         await update.effective_message.reply_text(str(exc))
         if parts[0] in ("seat", "start", "cancel", "ready", "unready", "accept_host", "offer_host"):
@@ -780,6 +837,27 @@ def _award_photo(telegram_id, event_id, key):
         if not media or not media.images or key not in media.images:
             raise ValueError("This award graphic is not available.")
         return b64decode(media.images[key])
+
+
+def _player_photo(telegram_id, event_id, key, private):
+    from handlers.event_studio import _user
+    from models import Player
+
+    with get_session() as db:
+        view = statistics.scope(db, _user(db, telegram_id), event_id)
+        if view.private and not private:
+            raise ValueError("Open this player image in your private chat.")
+        totals, _, _ = statistics.aggregate(statistics.scoped_matches(db, view))
+        row = next((row for row in totals if row["slug"] == key), None)
+        player = db.get(Player, row["player_id"]) if row and row["player_id"] else None
+        if player is not None:
+            _, image, has_local = statistics.player_media(db, player.id)
+            if image:
+                return image
+            portrait = statistics.player_image_bytes(db, player) if has_local else None
+            if portrait is not None:
+                return portrait
+    raise ValueError("A player image is unavailable.")
 
 
 async def command(update, context):
@@ -813,10 +891,19 @@ async def command(update, context):
             [rich.code(command_name), description] for command_name, description in (
                 ("/event", "Browse current Live Events"), ("/myevent", "Open your tournament dashboard"),
                 ("/eventjoin", "Use an invite or find a lobby"), ("/eventroom", "Check your registration"),
-                ("/eventplay", "Play or resume a match"), ("/eventobjectives", "Track and claim stars"))])]
+                ("/eventplay", "Play or resume a match"), ("/eventobjectives", "Track and claim stars"),
+                ("/eventstats", "Browse official tournament statistics"),
+                ("/eventplayer PLAYER NAME", "Find a player’s tournament profile"))])]
         rows = [[_button("Browse events", "browser", telegram_id, 0), _button("My event", "joined", telegram_id, "home")]]
         await rich.send_rich_message(context.bot, update.effective_chat.id, blocks, ER.compatibility_html(blocks),
                                      reply_markup=InlineKeyboardMarkup(rows))
+    elif name in ("eventplayer", "eventstatstour"):
+        event_id = args[0] if args and args[0].isdigit() else ""
+        query = " ".join(args[bool(event_id):])
+        if len(query) > 150:
+            await update.effective_message.reply_text("Enter a player name of up to 150 characters.")
+            return
+        await _show(update, context, ["player", event_id, query])
     elif name == "manager" and not args:
         await _show(update, context, ["career", str(telegram_id)])
     elif name in SECTIONS:
@@ -882,5 +969,36 @@ async def match_command(update, context, match, action):
 
 async def callback(update, context):
     query = update.callback_query
+    parts = query.data.split(":")[1:]
+    if parts[0] == "player":
+        await query.answer()
+        return
+    if parts[0] == "es" and len(parts) == 8 and parts[6] == "q":
+        user = update.effective_user
+        if not _is_owner(parts[1], user.id):
+            await query.answer("Open your own /event menu.", show_alert=True)
+            return
+        await query.answer()
+        prompt = await query.message.reply_text(
+            f'<a href="tg://user?id={user.id}">{escape(user.first_name)}</a>, reply with a player name.',
+            parse_mode="HTML", reply_markup=ForceReply(selective=True, input_field_placeholder="Player name"))
+        prompts = context.user_data.setdefault("event_player_search", {})
+        prompts[update.effective_chat.id] = (prompt.message_id, parts[2:6])
+        return
     await query.answer()
-    await _show(update, context, query.data.split(":")[1:], edit=True)
+    await _show(update, context, parts, edit=True)
+
+
+async def player_search_reply(update, context):
+    message = update.effective_message
+    prompts = context.user_data.get("event_player_search", {})
+    saved = prompts.get(message.chat.id)
+    if not saved or not message.reply_to_message or message.reply_to_message.message_id != saved[0]:
+        return
+    name = message.text.strip()
+    if not name or len(name) > 150:
+        await message.reply_text("Enter a player name of up to 150 characters.")
+    else:
+        _, (event_id, board, team, scope_code) = prompts.pop(message.chat.id)
+        await _show(update, context, ["player", event_id, name, board, team, scope_code])
+    raise ApplicationHandlerStop

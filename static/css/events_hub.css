@@ -34,3 +34,33 @@
 .ev-campaign-header p {margin: 0}
 .ev-campaign-header p:last-child {flex-basis: 100%}
 .events-hub .ev-primary {background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 750}
+
+.ev-stat-status:empty {display: none}
+.ev-stat-filters {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem}
+.ev-stat-filters label, .ev-stat-search label {font-size: .88rem; font-weight: 600}
+.ev-stat-search {display: flex; gap: .55rem; align-items: end; margin: 0 0 1rem}
+.events-hub .ev-stat-search label {flex: 1; min-width: 0; margin: 0}
+.ev-stat-search input {min-height: 44px; min-width: 0; padding: .4rem .55rem; color: var(--text-primary, #f4f6f9); background: var(--surface-input, #181821); border: 1px solid var(--essential-border, #435169); border-radius: 7px; font: inherit}
+.ev-stat-groups button[aria-pressed="true"] {color: var(--on-primary); background: var(--primary); border-color: var(--primary)}
+.ev-stat-table .hub-button, .ev-stat-players .hub-button {margin: 0; padding: .35rem; color: inherit; background: none; border: 0; text-decoration: underline; text-underline-offset: .22em; text-align: left}
+.ev-stat-table th[aria-sort] .hub-button {color: var(--primary, #efcb82)}
+.ev-stat-table th, .ev-stat-table td {padding-inline: .55rem}
+.ev-stat-table td:nth-child(n+4) {text-align: right}
+.ev-stat-players {padding-inline-start: 1.2rem; margin: .4rem 0 1rem}
+.ev-stat-profile {margin-block: 1rem}
+.ev-stat-profile:has(img) {display: grid; grid-template-columns: auto 1fr; column-gap: .85rem; align-items: center}
+.ev-stat-profile img {grid-row: span 2; width: 4rem; height: 5rem; object-fit: contain; object-position: center}
+.ev-stat-profile p {margin: 0}
+.ev-stat-section {border-top: 1px solid var(--border, #2b3548)}
+.ev-stat-section summary {font-weight: 650; overflow-wrap: anywhere}
+.ev-stat-section[open] {padding-bottom: .6rem}
+.ev-archive {margin-top: .8rem; padding-top: .55rem; border-top: 1px solid var(--border, #2b3548)}
+.ev-archive h3 {margin-top: .75rem}
+.ev-archive h4 {margin: .55rem 0 .2rem}
+@media (max-width: 42rem) {
+  .ev-stat-filters, .ev-stat-groups {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .ev-stat-table {font-size: .875rem}
+  .ev-stat-table th, .ev-stat-table td, .ev-stat-table .hub-button {padding-inline: .3rem}
+  .ev-stat-table td:is(:nth-child(2), :nth-child(3)) {min-width: 4.3rem; max-width: 7rem; white-space: normal; overflow-wrap: anywhere}
+  .ev-stat-table .hub-button {white-space: normal}
+}

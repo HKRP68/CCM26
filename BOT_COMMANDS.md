@@ -1497,10 +1497,13 @@ still works. Both admin range editors support pasting and editing these rows.
 - `/event` opens the live tournament browser. Join Solo or create a Multiplayer lobby with a published franchise squad.
 - `/eventlobby [code]` reopens a hosting group's lobby or opens an invitation.
 - `/eventplay competition-<id>` opens a shared fixture in setup or live play.
-- `/eventobjectives`, `/eventtable`, `/eventstats` and `/eventrewards` open the most recent joined tournament by default. Add an event ID to select a different tournament.
+- `/eventobjectives`, `/eventtable`, `/eventstats` and `/eventrewards` open a joined tournament. Add an event ID to select a specific tournament.
+- `/eventstats` and `/eventtournamentstats` show official batting, bowling, fielding and performance leaderboards. Filter by team, stage or management type.
+- `/eventplayer PLAYER NAME` and `/eventstatstour PLAYER NAME` open the player's profile and match history. Add an event ID before the name to use a specific tournament.
+- `/eventfixtures` has a scorecard for every completed fixture, including AI vs AI.
 - `/events` opens the Events Hub and provides join, resume and claim controls in a private chat.
 - `/eventplay event-<id>` opens an official CIPL match. Use the same ID with `/pause`, `/continue`, `/playapp`, `/playchat` or `/clear`. Clearing a started official fixture requires confirmation and forfeits the fixture.
 - `/liveevents` filters to Live Events. `/myevents` opens joined campaigns and attempt history.
 - `/moments` opens Cricket Moments. `/bossbattles` and `/bossbattle` open Boss Battles.
 
-The Events Hub tile in the MiniApp opens the same campaigns and opens the existing CIPL Arena for official batting, bowling, playback and scorecards.
+The Events Hub in the MiniApp uses the same official tournament data for sortable leaderboards, player profiles and fixture scorecards. Open CIPL Arena to play an active fixture.

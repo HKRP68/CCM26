@@ -3567,7 +3567,7 @@ def end_first_innings(state):
         raise ValueError("Resolve the concussion substitute before the innings break.")
     state["inn1_runs"] = state["total_runs"]
     state["inn1_wickets"] = state["total_wickets"]
-    if odi_approach.is_odi(state):
+    if odi_approach.is_odi(state) or state.get("official_event"):
         state["inn1_extras"] = state["extras_total"]
     state["inn1_overs"] = format_overs(state)
     # The same figure as a ball count. ``inn1_overs`` is a display string

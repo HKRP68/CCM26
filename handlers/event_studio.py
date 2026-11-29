@@ -419,6 +419,8 @@ def _event_panel(event):
         claimable = sum(reward["status"] == "claimable" for reward in rewards)
         if event.get("table"):
             buttons.append([_button("Personal standings", "table", event_id)])
+        if event["kind"] == "live":
+            buttons.append([_button("Fixtures & scorecards", "fixtures", event_id)])
         buttons.append([_button("Objectives", "objectives", event_id), _button("Stats", "stats", event_id),
                         _button("Rewards", "rewards", event_id)])
         if claimable:
@@ -626,6 +628,11 @@ def _dispatch(telegram_id, parts=None, kind=None, drafts=None, delivery=None):
                              rich.paragraph("Review the franchise before confirming enrollment.")], buttons)
         if action in ("match", "confirm", "timeout", "manage"):
             game_id = _part(parts, 2, "game id")
+        if action in ("stats", "fixtures") and event["joined"] and event["kind"] == "live":
+            from handlers import event_competitions, event_statistics
+
+            return event_statistics.render(db, user, True, event_competitions._button, event_id,
+                                           tab="x" if action == "fixtures" else "b")
         if action in ("table", "stats", "rewards", "objectives") and event["joined"]:
             return _progress_panel(db, user, event, action)
         if game_id:

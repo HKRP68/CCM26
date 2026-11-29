@@ -8,7 +8,6 @@ import json
 from sqlalchemy import select
 
 from models import TournamentTeam
-from models_events import StudioContribution, StudioParticipant, StudioTeamPerformance
 from services import competition_sources as sources
 
 
@@ -60,36 +59,18 @@ def extract(state, *, include_approaches=True):
 
 
 def _live_cards(db, room):
-    detailed = defaultdict(list)
-    from models_events import StudioFixture
-    query = (select(StudioTeamPerformance)
-             .join(StudioFixture, StudioFixture.id == StudioTeamPerformance.fixture_id)
-             .where(StudioFixture.competition_id == room.id))
-    by_side = set()
-    for row in db.scalars(query):
-        by_side.add((row.fixture_id, row.team_key))
-        for entry in row.detail.get("players", []):
-            detailed[row.fixture_id].append((row.team_key, entry))
-    old = (select(StudioContribution, StudioParticipant.team_key).join(
-           StudioParticipant, StudioParticipant.id == StudioContribution.participant_id)
-           .where(StudioParticipant.competition_id == room.id))
-    for row, side in db.execute(old):
-        if (row.fixture_id, side) not in by_side:
-            detailed[row.fixture_id].extend((side, player) for player in row.performance)
-    return detailed
+    from services import event_studio_competition as competition, event_studio_stats as stats
+
+    config = sources.live_config(db, room)
+    humans = {p.team_key for p in competition._entries(db, room) if p.user_id is not None}
+    return {fixture.id: card["players"] for fixture, _, _, card in
+            stats.completed(db, config, competition._rows(db, room), humans)}
 
 
 def _card_lines(result, raw, live_player_lines):
     if result.source == sources.LIVE:
-        for team, player in live_player_lines.get(result.fixture, ()):
-            bat, bowl = player.get("batting", {}), player.get("bowling", {})
-            yield team, {"player_id": player.get("player_id"), "edition": player.get("version"),
-                         "name": player["name"], "bat_runs": bat.get("runs"), "bat_balls": bat.get("balls"),
-                         "bat_out": bat.get("out"), "batted": bat.get("batted"),
-                         "bat_fours": bat.get("fours"), "bat_sixes": bat.get("sixes"),
-                         "bowl_runs": bowl.get("runs"), "bowl_balls": bowl.get("balls"),
-                         "bowl_wickets": bowl.get("wickets"), "bowl_dots": bowl.get("dots"),
-                         "maidens": bowl.get("maidens")}
+        for player in live_player_lines.get(result.fixture, ()):
+            yield player["team_id"], {**player, "edition": player.get("version")}
         return
     lines, _ = raw
     for line in lines:

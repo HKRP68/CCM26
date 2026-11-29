@@ -76,7 +76,13 @@ def test_canonical_lobby_start_and_pvp_result(sessions, monkeypatch, format):
             user = first if competitions._actor(state) in ("team-0", None) else second
             val = competitions.cricket.match.eligible_bowlers(state)[0]["roster_id"] if kind == picks.PICK_BOWLER else 0
             competitions.action(db, user, fixture.id, fixture.version, kind, val, now, source="app")
-        assert db.get(StudioFixtureResult, fixture.id).kind == "completed"
+        result = db.get(StudioFixtureResult, fixture.id)
+        assert result.kind == "completed"
+        card = result.detail["scorecard"]
+        assert card["controllers"] == {"team-0": "human", "team-1": "human"}
+        assert len(card["players"]) == 22
+        assert card["potm_name"]
+        assert len(card["innings"]) == 2
         assert db.scalar(select(func.count()).select_from(StudioContribution)) == 2
         assert db.scalar(select(func.count()).select_from(StudioStarClaim)) == 2
         assert competitions.dashboard(db, first, event.id, now)["standings"] == competitions.dashboard(db, second, event.id, now)["standings"]
@@ -490,7 +496,13 @@ def test_competition_solo_uses_shared_ai_approach_to_completion(sessions, monkey
             elif kind == picks.PICK_NEW_BATSMAN:
                 value = competitions.cricket.match.available_batsmen(state)[0]["roster_id"]
             competitions.action(db, user, game.id, game.version, kind, value, now, source="app")
-        assert db.get(StudioFixtureResult, game.id).kind == "completed"
+        result = db.get(StudioFixtureResult, game.id)
+        assert result.kind == "completed"
+        card = result.detail["scorecard"]
+        assert card["controllers"] == {"team-0": "human", "team-1": "ai"}
+        assert card["ball_format"] == format
+        assert len(card["players"]) == 22
+        assert card["potm_name"]
         assert db.scalar(select(func.count()).select_from(StudioContribution)) == 1
         assert db.scalar(select(func.count()).select_from(StudioStarClaim)) == 1
 

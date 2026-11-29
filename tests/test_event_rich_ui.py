@@ -126,7 +126,7 @@ async def test_registered_event_dashboard_commands_render_with_live_data(session
         chat._dispatch(other_tg, -50, False, ["panel", str(owner_tg), str(event_id), "home", "0"], {})
 
 
-def test_large_round_filter_and_player_stats_keep_unavailable_fields_missing():
+def test_large_round_filter_keeps_bracket_dependencies_visible():
     roster = "Long & <Cricketer> " * 6
     def nav(label, section, page=0):
         return SimpleNamespace(text=label, callback_data=f"{section}:{page}")
@@ -135,17 +135,11 @@ def test_large_round_filter_and_player_stats_keep_unavailable_fields_missing():
              "stage": "playoff" if n >= 400 else "league", "opens_at": NOW.isoformat(),
              "deadline": (NOW + timedelta(hours=2)).isoformat(), "pitch": "Dry", "venue": "London",
              "dependencies": ["rank:1", "rank:2"]} for n in range(480)]
-    view = {"name": "Big league", "fixtures": rows, "timezone": "UTC", "statistics": {
-        "batting": [{"player_id": 4, "name": roster, "version": "Base", "runs": 0, "balls": 1, "fours": 0, "sixes": 0}],
-        "bowling": []}}
+    view = {"name": "Big league", "fixtures": rows, "timezone": "UTC"}
     blocks, buttons = render(view, "fxplay", 2, nav, lambda *_: None, private=True)
     assert len([block for block in flat(blocks) if block["type"] == "table"]) == 5
     assert any(key.text == "Previous" for row in buttons for key in row)
     assert "League seed 1" in E.compatibility_html(blocks)
-    blocks, _ = render(view, "player", 4, nav, lambda *_: None, private=True)
-    html = E.compatibility_html(blocks)
-    assert "Average · —" in html and "Runs · 0" in html
-    assert "Bowling strike rate" not in html and "&lt;Cricketer&gt;" in html
 
 
 def test_competition_universe_controls_filters_and_private_collection(sessions, monkeypatch):

@@ -2527,15 +2527,24 @@ def build_scorecard(match_id, user_id):
     return approach_scorecard(state)
 
 
-def approach_scorecard(state):
+def approach_scorecard(state, *, official_event=False):
     """Render verified innings from a shared Approach state snapshot."""
-    def _batting(xi, stats):
+    from services.record_telemetry import batting_appearances, detail
+
+    appearances = batting_appearances(state) if official_event else {}
+
+    def _batting(xi, stats, number):
         rows = []
+        entered = appearances.get(number, {})
+        if entered:
+            xi = sorted(xi, key=lambda player: entered.get(str(player["roster_id"]), len(entered)))
         for p in xi:
             st = _stat_row(stats, p["roster_id"])
-            if not st.get("balls") and not st.get("out") and not st.get("runs") and not st.get("batted"):
+            if not (st.get("balls") or st.get("out") or st.get("runs") or st.get("batted")
+                    or str(p["roster_id"]) in entered):
                 continue  # didn't bat
             rows.append({
+                **({"roster_id": p["roster_id"]} if official_event else {}),
                 "name": impact_player.display_name(p),
                 "impact": impact_player.is_impact(p),
                 "runs": st.get("runs", 0),
@@ -2543,8 +2552,9 @@ def approach_scorecard(state):
                 **{f"balls_to_{n}": st[f"balls_to_{n}"] for n in (50,100,150) if f"balls_to_{n}" in st},
                 "sixes": st.get("sixes", 0), "out": st.get("out", False),
                 "how_out": ("Retired — can return" if st.get("retired") else
-                            st.get("how_out", "") or ("not out" if not st.get("out") else "out")),
-                "sr": round(st.get("runs", 0) * 100 / st.get("balls", 1), 1) if st.get("balls") else 0,
+                            (st.get("dismissal") if official_event else None) or st.get("how_out", "")
+                            or ("not out" if not st.get("out") else "out")),
+                "sr": round(st.get("runs", 0) * 100 / st.get("balls", 1), 1) if st.get("balls") else (None if official_event else 0),
             })
         return rows
 
@@ -2552,19 +2562,23 @@ def approach_scorecard(state):
         rows = []
         for p in xi:
             st = _stat_row(stats, p["roster_id"])
-            if not st.get("balls"):
+            if not (st.get("balls") or official_event and (st.get("wickets") or st.get("runs"))):
                 continue
             if _is_hundred_state(state):
                 overs = f"{st.get('balls', 0)}b"   # The Hundred: balls, not overs
             else:
                 overs = f"{st.get('overs_done', 0)}.{st.get('this_over_balls', 0)}" if st.get("this_over_balls") else str(st.get("overs_done", 0))
-            econ = round(st.get("runs", 0) / (st.get("balls", 1) / 6), 2) if st.get("balls") else 0
+            if official_event and not _is_hundred_state(state):
+                whole, balls = divmod(st.get("balls", 0), 6)
+                overs = f"{whole}.{balls}"
+            econ = round(st.get("runs", 0) / (st.get("balls", 1) / 6), 2) if st.get("balls") else (None if official_event else 0)
             rows.append({
+                **({"roster_id": p["roster_id"]} if official_event else {}),
                 "name": impact_player.display_name(p),
                 "impact": impact_player.is_impact(p),
                 "overs": overs,
                 "runs": st.get("runs", 0), "wickets": st.get("wickets", 0),
-                "maidens": st.get("maidens", 0), "econ": econ,
+                "maidens": st.get("maidens", None if official_event else 0), "econ": econ,
             })
         return rows
 
@@ -2598,7 +2612,7 @@ def approach_scorecard(state):
         "runs": inn1_runs, "wickets": inn1_wkts, "overs": inn1_overs,
         **({"extras": state.get("inn1_extras", 0) if cur_inn == 2 else state.get("extras_total", 0)}
            if state.get("ball_format") == "ODI" else {}),
-        "batting": _batting(inn1_bat_xi, inn1_bat_stats),
+        "batting": _batting(inn1_bat_xi, inn1_bat_stats, 1),
         "bowling": _bowling(inn1_bowl_xi, inn1_bowl_stats),
     })
 
@@ -2610,12 +2624,41 @@ def approach_scorecard(state):
             "runs": state.get("total_runs", 0), "wickets": state.get("total_wickets", 0),
             **({"extras": state.get("extras_total", 0)} if state.get("ball_format") == "ODI" else {}),
             "overs": _overs_display(state),
-            "batting": _batting(state.get("bat_xi", []), state.get("bat_stats", {})),
+            "batting": _batting(state.get("bat_xi", []), state.get("bat_stats", {}), 2),
             "bowling": _bowling(state.get("bowl_xi", []), state.get("bowl_stats", {})),
         })
 
-    from services.record_telemetry import detail
-    return {"ok": True, "record_detail": detail(state), "innings": innings, "current_innings": cur_inn,
+    if official_event:
+        from services.crickidex_arena import _fall_of_wickets
+
+        for inning in innings:
+            current = inning["number"] == cur_inn
+            prefix = "" if current else "inn1_"
+            xi = state.get(prefix + "bat_xi", [])
+            batting = {p["roster_id"] for p in inning["batting"]}
+            inning["did_not_bat"] = [impact_player.display_name(p) for p in xi
+                                      if p["roster_id"] not in batting and impact_player.is_active(p)]
+            if prefix + "fow" in state:
+                inning["fall_of_wickets"] = _fall_of_wickets(state[prefix + "fow"])
+            if prefix + "over_runs" in state:
+                wickets = state.get(prefix + "over_wkts") or []
+                inning["over_history"] = [dict(number=i + 1, runs=r, wickets=wickets[i] if i < len(wickets) else None)
+                                          for i, r in enumerate(state[prefix + "over_runs"])]
+            if prefix + "partnership_history" in state:
+                partnerships = list(state[prefix + "partnership_history"])
+                if current and (state.get("partnership_balls") or state.get("partnership_runs")):
+                    order = state.get("batting_order") or []
+                    indices = (state.get("striker_idx"), state.get("non_striker_idx"))
+                    names = [order[i]["name"] if isinstance(i, int) and 0 <= i < len(order) else None for i in indices]
+                    partnerships.append(dict(wicket=state["total_wickets"] + 1, batsman1=names[0], batsman2=names[1],
+                                             runs=state["partnership_runs"], balls=state["partnership_balls"], notout=True))
+                inning["partnerships"] = partnerships
+            extras = state.get("extras_total" if current else "inn1_extras")
+            if extras is None and inning["batting"]:
+                remaining = inning["runs"] - sum(p["runs"] for p in inning["batting"])
+                extras = remaining if remaining >= 0 else None
+            inning["extras"] = extras
+    return {"ok": True, "record_detail": None if official_event else detail(state), "innings": innings, "current_innings": cur_inn,
             "target": state.get("target"),
             "ball_format": state.get("ball_format", "T20"),
             # An ODI is any innings of 21 to 50 overs, so the scheduled length

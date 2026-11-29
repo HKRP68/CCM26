@@ -1,7 +1,6 @@
 """Read models and snapshots derived from the shared official fixture ledger."""
 
 from collections import defaultdict
-from fractions import Fraction
 from itertools import product
 from types import SimpleNamespace
 
@@ -310,101 +309,74 @@ def champion_key(config, rows, board):
     return winner
 
 
-def honour(config, rows, board, samples):
+def honour(config, rows, board, matches):
+    from services import event_studio_stats as records
+
     if not rows or any(result is None for _, result in rows):
         return None
     champion = champion_key(config, rows, board)
     final_key = effective_final(config, rows)
-    final = next((f for f, result in rows if f.fixture_key == final_key and result.kind == "completed"), None)
     final_pair = next((f for f, result in rows if f.fixture_key == final_key and result.kind != "cancelled"), None)
     runner_up = (next((team for team in (final_pair.home, final_pair.away) if team != champion), None)
                  if champion and final_pair else next((row["team"] for row in board if row["team"] != champion), None)
                  if champion and config["schedule"]["preset"] != "survival" else None)
-    players = defaultdict(list)
-    for _, sample in samples:
-        for line in sample.detail["players"]:
-            players[(sample.team_key, line["player_id"], line["version"])].append(line)
-
-    def candidates(metric):
-        for (team, _, edition), lines in players.items():
-            bat, bowl = [line["batting"] for line in lines], [line["bowling"] for line in lines]
-            played = [line for line in bat if line["balls"] or line["runs"] or line["out"] or line.get("batted")]
-            spells = [line for line in bowl if line["balls"] or line["runs"] or line["wickets"]]
-            if metric == "runs" and played:
-                yield sum(row["runs"] for row in played), team, edition, lines[0]["name"]
-            elif metric == "wickets" and spells:
-                yield sum(row["wickets"] for row in spells), team, edition, lines[0]["name"]
-            elif metric in ("fours", "sixes", "fifties", "centuries") and played:
-                if metric in ("fours", "sixes"):
-                    value = sum(row[metric] for row in played)
-                else:
-                    value = sum((50 <= row["runs"] < 100 if metric == "fifties" else row["runs"] >= 100)
-                                for row in played)
-                if value:
-                    yield value, team, edition, lines[0]["name"]
-            elif metric == "high_score" and played:
-                yield max(row["runs"] for row in played), team, edition, lines[0]["name"]
-            elif metric == "figures" and spells:
-                yield max((row["wickets"], -row["runs"]) for row in spells), team, edition, lines[0]["name"]
-            elif metric == "strike_rate" and sum(row["balls"] for row in played) >= 30:
-                yield Fraction(100 * sum(row["runs"] for row in played), sum(row["balls"] for row in played)), team, edition, lines[0]["name"]
-            elif metric == "economy" and sum(row["balls"] for row in spells) >= 24:
-                yield -Fraction(6 * sum(row["runs"] for row in spells), sum(row["balls"] for row in spells)), team, edition, lines[0]["name"]
-
+    matches = list(matches)
+    totals, _, innings = records.aggregate(matches)
     awards = {}
-    for metric in ("runs", "wickets", "high_score", "figures", "fours", "sixes",
-                   "fifties", "centuries", "strike_rate", "economy"):
-        rankings = list(candidates(metric))
-        if not rankings:
-            continue
-        best = max(row[0] for row in rankings)
-        value = ([best[0], -best[1]] if metric == "figures" else round(abs(float(best)), 2)
-                 if isinstance(best, Fraction) else best)
-        awards[metric] = [{"name": name, "team": config["snapshot"][team]["name"], "edition": edition,
-                           "value": value} for score, team, edition, name in rankings if score == best]
-    ranked = []
-    categories = {card["player_id"]: card.get("category") for side in config["snapshot"].values() for card in side["squad"]}
-    for (team, pid, edition), lines in players.items():
-        value = round(sum(impact(line) for line in lines), 2)
-        if value <= 0:
-            continue
-        first = lines[0]
-        role = _role(SimpleNamespace(category=categories[pid]), SimpleNamespace(bat_points=0, bowl_points=0))
-        ranked.append({"name": first["name"], "team": config["snapshot"][team]["name"], "edition": edition,
-                       "value": value, "player_id": pid, "role": role, "matches": len(lines)})
-    ranked.sort(key=lambda row: (-row["value"], row["player_id"]))
+
+    def recipient(row, value):
+        return {"name": row["name"], "team": row["team_name"], "team_key": row["team_id"],
+                "edition": row.get("version"), "value": value, "player_id": row.get("player_id"),
+                "player": row.get("slug") or records.player_slug(row)}
+
+    for medal, key in (("runs", "runs"), ("wickets", "wkts"), ("high_score", "hs"), ("figures", "bfig"),
+                       ("fours", "4s"), ("sixes", "6s"), ("fifties", "50s"), ("centuries", "100s"),
+                       ("strike_rate", "bsr"), ("economy", "econ"), ("catches", "cat"),
+                       ("stumpings", "stmp"), ("runouts", "ro"), ("maidens", "mdn"),
+                       ("potm", "potm"), ("player_of_tournament", "mvp")):
+        leaders = records.ranked(key, totals, innings, limit=1)
+        if leaders:
+            row = leaders[0]
+            awards[medal] = [recipient(row, records.CATEGORIES[key].value(row))]
+    ranked = records.ranked("mvp", totals, innings, limit=None)
     if ranked:
-        awards["player_of_tournament"] = [row for row in ranked if row["value"] == ranked[0]["value"]]
-        qualified = [row for row in ranked if row["matches"] >= max(1, round(max(r["matches"] for r in ranked) * .4))]
+        roles = {card["player_id"]: card.get("category") for team in config["snapshot"].values() for card in team["squad"]}
+        qualified = []
+        appearances = max(1, round(max(row["matches"] for row in ranked) * .4))
+        for row in ranked:
+            if row["matches"] >= appearances:
+                role = _role(SimpleNamespace(category=row["role"] or roles.get(row["player_id"]) or ""),
+                             SimpleNamespace(bat_points=row["batting"], bowl_points=row["bowling"]))
+                qualified.append({**recipient(row, round(row["mvp"], 2)), "role": role, "matches": row["matches"]})
         picked = [r for role, size in SHAPE for r in [p for p in qualified if p["role"] == role][:size]]
         picked.extend([row for row in qualified if row not in picked][:11-len(picked)])
         awards["team_of_tournament"] = picked
-    final_lines = [(round(impact(line), 2), sample.team_key, line) for result, sample in samples
-                   if final and result.fixture_id == final.id for line in sample.detail["players"]]
-    if final_lines:
-        best = max(points for points, _, _ in final_lines)
-        if best > 0:
-            awards["player_of_final"] = [
-                {"name": line["name"], "team": config["snapshot"][team]["name"], "value": points, "edition": line["version"]}
-                for points, team, line in final_lines if points == best]
-    captains = [(result, sample.detail["captain"]) for result, sample in samples
-                if champion and champion == sample.team_key and sample.detail.get("captain")]
-    if captains:
-        captain_id = captains[-1][1]
-        captain = next(card for card in config["snapshot"][champion]["squad"] if card["player_id"] == captain_id)
-        awards["winning_captain"] = [{"name": captain["name"], "team": config["snapshot"][champion]["name"],
-                                     "edition": captain["version"], "value": "Captain"}]
+    final = next((card for fixture, _, _, card in matches if fixture.fixture_key == final_key), None)
+    if final and final.get("potm"):
+        line = next((p for p in final["players"] if records.player_slug(p) == final["potm"]), None)
+        if line:
+            awards["player_of_final"] = [recipient(line, "Player of the Match")]
+    captain = next((card["captains"][champion] for _, _, _, card in reversed(matches)
+                    if champion in card.get("captains", {})), None)
+    if captain:
+        card = next((p for p in config["snapshot"][champion]["squad"] if p["player_id"] == captain), None)
+        if card:
+            awards["winning_captain"] = [recipient({**card, "team_name": config["snapshot"][champion]["name"],
+                                                   "team_id": champion}, "Captain")]
     return {"champion": champion, "champion_name": config["snapshot"][champion]["name"] if champion else None,
             "runner_up": config["snapshot"][runner_up]["name"] if runner_up else None, "runner_up_key": runner_up,
             "awards": awards, "source_fixtures": [fixture.id for fixture, _ in rows],
-            "standings": board, "rules_version": 2}
+            "standings": board, "rules_version": 3}
 
 
 def finalize_honours(db, room, config, rows, board, now):
     existing = db.get(StudioHonourSnapshot, (room.id, 1))
     if existing:
         return existing.detail
-    snapshot = honour(config, rows, board, performances(db, room.id))
+    from services import event_studio_competition as competition, event_studio_stats as records
+
+    humans = {p.team_key for p in competition._entries(db, room) if p.user_id is not None}
+    snapshot = honour(config, rows, board, records.completed(db, config, rows, humans))
     if snapshot:
         db.add(StudioHonourSnapshot(competition_id=room.id, version=1, detail=snapshot, created_at=now))
         db.add(StudioAwardMedia(competition_id=room.id, due_at=now))

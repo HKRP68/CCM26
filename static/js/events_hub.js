@@ -306,12 +306,13 @@ const EventHub = (() => {
       if (game.result && ['completed', 'success', 'failed'].includes(game.result.kind)) {
         row.append(button('Open match viewer', () => openArena(game.id)));
       }
-      if (game.result) resultDetails(row, game);
+      if (game.result) resultDetails(row, game, event);
       fixtures.append(row);
     }
     if (!event.games.length) fixtures.append(element('p', 'Your official attempts will appear here.', 'ev-meta'));
     root.append(fixtures);
     if (event.table.length) root.append(standings(event.table));
+    if (event.kind === 'live') renderStatistics(event);
     root.append(progression(event), rewards(event));
   }
 
@@ -445,7 +446,7 @@ const EventHub = (() => {
     return box;
   }
 
-  function resultDetails(row, game) {
+  function resultDetails(row, game, event) {
     if (game.result.reason) row.append(element('p', label(game.result.reason), 'ev-meta'));
     if (game.result.continuation) {
       const m = game.result.continuation;
@@ -459,7 +460,9 @@ const EventHub = (() => {
       }
       row.append(details);
     }
-    if (game.result.innings) row.append(scorecardButton(game, row));
+    if (event.kind === 'live' && game.result.kind === 'completed') {
+      row.append(scorecardControl(event, game.id, row));
+    } else if (game.result.innings) row.append(scorecardButton(game, row));
   }
 
   function dataTable(headers, columns) {
@@ -496,7 +499,7 @@ const EventHub = (() => {
   function progression(event) {
     const box = element('section', null, 'ev-panel');
     box.append(element('h3', 'Progression'));
-    const trigger = button('View stats and track leaderboard', async () => {
+    const trigger = button('View ' + (event.kind === 'live' ? 'track leaderboard' : 'stats and track leaderboard'), async () => {
       trigger.disabled = true;
       try {
         const result = await request('/progression/' + event.id);
@@ -505,7 +508,7 @@ const EventHub = (() => {
           box.append(element('h3', `${label(event.mode)} leaderboard`),
             dataTable(['Rank', 'Campaign', 'Wins', 'Stars', 'Played'], rows));
         } else box.append(element('p', 'Official results will appear on the leaderboard.', 'ev-meta'));
-        if (result.stats) {
+        if (result.stats && event.kind !== 'live') {
           const {batting, bowling} = result.stats;
           box.append(element('h3', 'Your team stats'));
           if (!batting.length && !bowling.length) {
@@ -629,6 +632,295 @@ const EventHub = (() => {
     detail.append(element('summary', name));
     target.append(detail);
     return detail;
+  }
+
+  function focusHeading(heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+
+  function statsSection(title, target) {
+    const detail = element('details', null, 'ev-stat-section');
+    detail.append(element('summary', title));
+    target.append(detail);
+    return detail;
+  }
+
+  function displayRows(rows) {
+    return rows.map(row => row.map(value => value ?? '—'));
+  }
+
+  function scorecardContent(card) {
+    const panel = element('div', null, 'ev-archive');
+    const name = element('h3', `${card.home} v ${card.away}`);
+    panel.append(name, element('p', card.result_text),
+      element('p', 'Player of the Match · ' + (card.potm_name ?? '—'), 'ev-meta'));
+    if (card.partial) panel.append(element('p', 'Some scorecard details are unavailable for this fixture.', 'ev-meta'));
+    if (!card.innings.length) panel.append(element('p', 'Innings figures are unavailable.', 'ev-meta'));
+    for (const innings of card.innings) {
+      const body = statsSection(`${innings.bat_team} · ${innings.runs}/${innings.wickets} (${innings.overs})`, panel);
+      body.open = true;
+      body.append(element('p', 'Extras · ' + (innings.extras ?? '—'), 'ev-meta'));
+      for (const section of innings.sections) {
+        const open = ['Batting', 'Bowling'].includes(section.title);
+        const content = open ? body : statsSection(section.title, body);
+        if (open) content.append(element('h4', section.title));
+        content.append(section.rows.length
+          ? dataTable(section.columns, displayRows(section.rows))
+          : element('p', section.empty, 'ev-meta'));
+      }
+    }
+    return panel;
+  }
+
+  function scorecardControl(event, fixtureId, target) {
+    const trigger = liveAction('View Scorecard', async () => {
+      const {scorecard} = await request(`/statistics/${event.id}/scorecard/${fixtureId}`);
+      const panel = scorecardContent(scorecard);
+      panel.prepend(button('Back to fixture', () => {
+        panel.remove();
+        trigger.hidden = false;
+        trigger.focus();
+      }));
+      target.append(panel);
+      trigger.hidden = true;
+      focusHeading(panel.querySelector('h3'));
+    });
+    return trigger;
+  }
+
+  function statChoice(title, options, onchange) {
+    const label = element('label', title);
+    const select = element('select');
+    select.setAttribute('aria-label', title);
+    for (const [value, text] of options) {
+      const option = element('option', text);
+      option.value = value;
+      select.append(option);
+    }
+    select.addEventListener('change', onchange);
+    label.append(select);
+    return [label, select];
+  }
+
+  function statisticsGrid(board, shown, sort, sortBy, open) {
+    const grid = dataTable(board.columns, displayRows(shown.map(row => row.cells)));
+    grid.classList.add('ev-stat-table');
+    grid.querySelector('table').setAttribute('aria-label', board.label);
+    Array.from(grid.querySelectorAll('th')).forEach((cell, index) => {
+      const active = sort.index === index;
+      if (active) cell.setAttribute('aria-sort', sort.direction === 1 ? 'ascending' : 'descending');
+      cell.replaceChildren(button(board.columns[index] + (active ? (sort.direction === 1 ? ' ↑' : ' ↓') : ''),
+        () => sortBy(index)));
+    });
+    Array.from(grid.querySelectorAll('tbody tr')).forEach((tr, index) => {
+      const row = shown[index];
+      const link = button(row.cells[1], () => open(row.player));
+      link.setAttribute('aria-label', [row.cells[1], row.cells[2], row.version].filter(Boolean).join(' · '));
+      tr.children[1].replaceChildren(link);
+    });
+    return grid;
+  }
+
+  function renderStatistics(event) {
+    const box = detailsCard('Tournament Statistics', root);
+    const status = element('p', '', 'ev-meta ev-stat-status');
+    status.setAttribute('role', 'status');
+    const workspace = element('div', null, 'ev-stat-workspace');
+    const boardResults = element('div');
+    const detail = element('div');
+    box.append(status, workspace, detail);
+    const endpoint = `/statistics/${event.id}`;
+    const state = {page: 0, sort: {index: 0, direction: 1}, search: null, serial: 0};
+    let category, team, stage, controller, data;
+
+    function params() {
+      return {category: category.value, team: team.value || null, stage: stage.value || null,
+        controller: controller.value || null, search: state.search};
+    }
+
+    function returnToBoard() {
+      detail.replaceChildren();
+      workspace.hidden = false;
+      focusHeading(boardResults.querySelector('h3') || box.querySelector('summary'));
+    }
+
+    async function openPlayer(player) {
+      const serial = ++state.serial;
+      status.textContent = 'Loading player statistics…';
+      try {
+        const {statistics: profile} = await request(endpoint, {...params(), player});
+        if (serial !== state.serial || !box.isConnected) return;
+        workspace.hidden = true;
+        status.textContent = '';
+        showProfile(profile);
+      } catch (error) {
+        if (serial === state.serial) status.textContent = error.message;
+      }
+    }
+
+    function showProfile(profile, page = 0) {
+      const name = element('h3', profile.name);
+      const header = element('div', null, 'ev-stat-profile');
+      header.append(name, element('p', [profile.team, profile.version ?? "—", `${profile.matches} matches`].join(' · '), 'ev-meta'));
+      if (profile.image) {
+        const image = element('img');
+        image.alt = '';
+        image.src = profile.image;
+        image.addEventListener('error', () => image.remove());
+        header.prepend(image);
+      }
+      detail.replaceChildren(button('Back to leaderboards', returnToBoard), header);
+      for (const section of profile.sections) {
+        const block = statsSection(section.title, detail);
+        block.append(dataTable(['Statistic', 'Value'], displayRows(section.rows)));
+      }
+      const recent = statsSection('Recent Form', detail);
+      recent.append(dataTable(profile.history_columns, displayRows(profile.history.slice(0, 5).map(row => row.cells))));
+      const history = statsSection('Match-by-Match Performance', detail);
+      history.open = page > 0;
+      const games = profile.history.slice(page * 10, page * 10 + 10);
+      const grid = dataTable([...profile.history_columns, 'Scorecard'], displayRows(games.map(row => [...row.cells, ''])));
+      Array.from(grid.querySelectorAll('tbody tr')).forEach((row, index) => {
+        const game = games[index];
+        row.lastElementChild.append(liveAction('View Scorecard', async () => {
+          const {scorecard} = await request(`${endpoint}/scorecard/${game.id}`);
+          detail.replaceChildren(button('Back to player', () => showProfile(profile, page)), scorecardContent(scorecard));
+          focusHeading(detail.querySelector('h3'));
+        }));
+      });
+      history.append(grid);
+      const controls = element('div', null, 'ev-actions');
+      if (page) controls.append(button('Previous matches', () => showProfile(profile, page - 1)));
+      if ((page + 1) * 10 < profile.history.length) controls.append(button('Next matches', () => showProfile(profile, page + 1)));
+      history.append(controls);
+      focusHeading(name);
+    }
+
+    function showBoard(refocus = null) {
+      const {leaderboard: board} = data;
+      const name = element('h3', board.label);
+      boardResults.replaceChildren(name);
+      const {index, direction} = state.sort;
+      const compare = (left, right) => {
+        const a = left.cells[index], b = right.cells[index];
+        const aMissing = a == null || a === '—' || a === '–', bMissing = b == null || b === '—' || b === '–';
+        if (aMissing || bMissing) return Number(aMissing) - Number(bMissing) || left.cells[0] - right.cells[0];
+        const asNumber = value => Number(String(value).replace(/[*%]$/, ''));
+        const x = asNumber(a), y = asNumber(b);
+        const difference = Number.isFinite(x) && Number.isFinite(y)
+          ? x - y : String(a).localeCompare(String(b), undefined, {numeric: true});
+        return direction * difference || left.cells[0] - right.cells[0];
+      };
+      const entries = [...board.rows].sort(compare);
+      const shown = state.page ? entries.slice(10, 25) : entries.slice(0, 10);
+      if (shown.length) boardResults.append(statisticsGrid(board, shown, state.sort, next => {
+        state.sort = {index: next, direction: index === next ? -direction : next <= 2 ? 1 : -1};
+        state.page = 0;
+        showBoard(next);
+      }, openPlayer));
+      else boardResults.append(element('p', 'No recorded players qualify for this board.', 'ev-meta'));
+      if (entries.length > 10) boardResults.append(button(state.page ? 'Ranks 1–10' : 'Ranks 11–25', () => {
+        state.page = 1 - state.page;
+        showBoard();
+        focusHeading(boardResults.querySelector('h3'));
+      }));
+      if (board.note) boardResults.append(element('p', board.note, 'ev-meta'));
+      if (data.partial) boardResults.append(element('p', 'Some historical scorecard details are unavailable.', 'ev-meta'));
+      if (state.search !== null) {
+        boardResults.prepend(element('h3', 'Player search results'));
+        const matches = element('ul', null, 'ev-stat-players');
+        data.players.slice(0, 25).forEach(player => {
+          const item = element('li');
+          item.append(button([player.name, player.team, player.version].filter(Boolean).join(' · '), () => openPlayer(player.key)));
+          matches.append(item);
+        });
+        boardResults.insertBefore(matches, name);
+        if (!data.players.length) matches.replaceWith(element('p', 'No player matches this name and the selected filters.', 'ev-meta'));
+        if (data.players.length > 25) matches.after(element('p', 'Refine the name to narrow the results.', 'ev-meta'));
+      }
+      if (refocus !== null) boardResults.querySelectorAll('th button')[refocus]?.focus();
+    }
+
+    async function refresh() {
+      const serial = ++state.serial;
+      status.textContent = 'Loading tournament figures…';
+      boardResults.inert = true;
+      boardResults.setAttribute('aria-busy', 'true');
+      try {
+        const {statistics} = await request(endpoint, params());
+        if (serial !== state.serial || !box.isConnected) return;
+        data = statistics;
+        state.page = 0;
+        state.sort = {index: 0, direction: 1};
+        status.textContent = '';
+        showBoard();
+      } catch (error) {
+        if (serial === state.serial) status.textContent = error.message;
+      } finally {
+        if (serial === state.serial) {
+          boardResults.inert = false;
+          boardResults.removeAttribute('aria-busy');
+        }
+      }
+    }
+
+    async function start() {
+      status.textContent = 'Loading tournament figures…';
+      try {
+        const {statistics} = await request(endpoint);
+        if (!box.isConnected) return;
+        data = statistics;
+        const categories = element('div', null, 'ev-actions ev-stat-groups');
+        const [categoryLabel, categorySelect] = statChoice('Leaderboard', [], refresh);
+        category = categorySelect;
+        function showGroup(group, load = true) {
+          category.replaceChildren(...group.categories.map(item => {
+            const option = element('option', item.label);
+            option.value = item.key;
+            return option;
+          }));
+          Array.from(categories.children).forEach(control => control.setAttribute('aria-pressed',
+            String(control.textContent === group.name)));
+          if (load) refresh();
+        }
+        for (const group of data.groups) categories.append(button(group.name, () => showGroup(group)));
+        showGroup(data.groups[0], false);
+        const controls = element('div', null, 'ev-stat-filters');
+        const [teamLabel, teamSelect] = statChoice('Team', [['', 'All teams'], ...data.teams.map(row => [row.key, row.name])], refresh);
+        const [stageLabel, stageSelect] = statChoice('Stage', [['', 'All stages'], ['league', 'League stage'], ['playoff', 'Playoffs']], refresh);
+        const [ownerLabel, ownerSelect] = statChoice('Management', [['', 'All managers'], ['human', 'Human-managed'], ['ai', 'AI-managed']], refresh);
+        [team, stage, controller] = [teamSelect, stageSelect, ownerSelect];
+        controls.append(categoryLabel, teamLabel, stageLabel, ownerLabel);
+        const search = element('form', null, 'ev-stat-search');
+        const label = element('label', 'Player name');
+        const input = element('input');
+        input.type = 'search';
+        input.maxLength = 150;
+        label.append(input);
+        const submit = element('button', 'Search', 'hub-button');
+        submit.type = 'submit';
+        search.append(label, submit);
+        search.addEventListener('submit', event => {
+          event.preventDefault();
+          state.search = input.value.trim() || null;
+          refresh();
+        });
+        input.addEventListener('search', () => {
+          if (!input.value && state.search !== null) { state.search = null; refresh(); }
+        });
+        workspace.replaceChildren(categories, controls, search, boardResults);
+        status.textContent = '';
+        showBoard();
+      } catch (error) {
+        status.textContent = error.message;
+        workspace.replaceChildren(button('Retry', start));
+      }
+    }
+
+    box.addEventListener('toggle', () => {
+      if (box.open && !data && !workspace.childElementCount) start();
+    });
   }
 
   function renderCompetition(event) {
@@ -798,9 +1090,7 @@ const EventHub = (() => {
       if (reward.status === 'claimable') road.append(element('p', 'Claim by ' + date(reward.expires_at, event.timezone), 'ev-meta'),
         claim('Claim Reward', 'claim_rewards', {reward_id: reward.id}));
     }
-    const stats = detailsCard('Statistics', root);
-    for (const p of event.statistics.batting.slice(0, 15)) stats.append(element('p', `${p.name} · ${p.runs} runs · HS ${p.high}`));
-    for (const p of event.statistics.bowling.slice(0, 15)) stats.append(element('p', `${p.name} · ${p.wickets} wickets`));
+    renderStatistics(event);
     const table = detailsCard(`${event.room.kind === 'solo' ? 'Solo' : 'Multiplayer'} leaderboard`, root);
     for (const row of event.leaderboard) table.append(element('p', `${row.rank}. ${row.name} · ${row.stars} ★`));
     renderCompetitionExtras(event);
@@ -863,8 +1153,8 @@ const EventHub = (() => {
           const article = element('article');
           article.append(element('h3', story.title), element('p', story.summary),
             timeNode(story.recorded_at, event.timezone));
-          const fixture = event.fixtures.find(row => row.id === story.fixture_id && row.personal && row.result?.kind === 'completed');
-          if (fixture) article.append(button('Scorecard', () => competitionArena(fixture.id)));
+          const fixture = event.fixtures.find(row => row.id === story.fixture_id && row.result?.kind === 'completed');
+          if (fixture) article.append(scorecardControl(event, fixture.id, article));
           content.append(article);
         }
         if (!feed.items.length) content.append(element('p', 'Match reports appear once fixtures settle.'));
@@ -940,8 +1230,8 @@ const EventHub = (() => {
       setup.addEventListener('toggle', () => {
         if (setup.open && setup.childElementCount === 1) showCompetitionSetup(setup, fixture.id).catch(e => say(e.message, true));
       });
-    } else if (fixture.personal && fixture.result?.kind === 'completed') {
-      panel.append(button('View Scorecard', () => competitionArena(fixture.id)));
+    } else if (fixture.result?.kind === 'completed') {
+      panel.append(scorecardControl(event, fixture.id, panel));
     }
     box.append(panel);
   }
