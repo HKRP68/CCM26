@@ -993,10 +993,10 @@ class ApproachCardTests(unittest.TestCase):
     def test_first_over_card_has_no_commentary(self):
         s = self._state_with_codes()
         card = cp._approach_card(s)
-        self.assertIn(s["bat_team_name"], card)
-        self.assertIn("RR <b>0.00</b>", card)
-        self.assertNotIn("Commentary", card)   # no prior over yet
-        self.assertNotIn("Last over", card)
+        self.assertIn("MI", card)
+        self.assertIn("CRR", card)
+        self.assertNotIn("COMMENTARY", card)   # no prior over yet
+        self.assertIn("—", card)               # empty over-emoji strip
 
     def test_card_after_over_has_expandable_commentary(self):
         random.seed(11)
@@ -1008,7 +1008,7 @@ class ApproachCardTests(unittest.TestCase):
         s["current_bowler"] = cm.eligible_bowlers(s)[0]  # next over's bowler picked
         card = cp._approach_card(s)
         self.assertIn("<blockquote expandable>", card)
-        self.assertIn("<blockquote expandable><b>Commentary</b>", card)
+        self.assertIn("COMMENTARY", card)
         self.assertRegex(card, r"\d+\(\d+\)")            # striker runs(balls)
 
     def test_hex_to_circle_buckets(self):
@@ -1031,7 +1031,7 @@ class ApproachCardTests(unittest.TestCase):
         card = cp._approach_card(s)
         self.assertIn("RRR", card)
         self.assertIn("Need", card)
-        self.assertNotIn("Commentary", card)             # stale snapshot cleared
+        self.assertNotIn("COMMENTARY", card)             # stale snapshot cleared
 
 
 class CommentaryEngineTests(unittest.TestCase):

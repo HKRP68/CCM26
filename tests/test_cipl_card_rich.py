@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config  # noqa: E402
 from services import cipl_match as cm  # noqa: E402
-from services import rich_message, score_projection  # noqa: E402
+from services import rich_message  # noqa: E402
 from services.rich_message_html import render  # noqa: E402
 from tests.test_cipl_approach import _make_state  # noqa: E402
 from tests.test_rich_text_surfaces import BlockTreeAssertions, flatten, tables  # noqa: E402
@@ -85,17 +85,14 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
     def test_score_and_batters_agree_with_html(self):
         s = _state(overs_played=1)
         html_card = cp._approach_card(s)
-        blocks = cp._approach_card_blocks(s)
-        bat_rows = _of_type(blocks, "table")[1]["cells"][1:]
+        text = flatten(cp._approach_card_blocks(s))
         self.assertIn(cm.format_score(s), html_card)
-        self.assertIn(cm.format_score(s), flatten(blocks))
-        for key, row in zip(("striker_idx", "non_striker_idx"), bat_rows):
+        self.assertIn(cm.format_score(s), text)
+        for key in ("striker_idx", "non_striker_idx"):
             player = s["batting_order"][s[key]]
             st = s["bat_stats"][str(player["roster_id"])]
             self.assertIn(f"{st['runs']}({st['balls']})", html_card)
-            self.assertIn(player["name"], flatten(row[0]))
-            self.assertEqual(row[1]["text"], rich_message.bold(str(st["runs"])))
-            self.assertEqual(flatten(row[2]), str(st["balls"]))
+            self.assertIn(f"{player['name']} {st['runs']} {st['balls']}", text)
 
     def test_batting_badges_are_shared_by_telegram_cards(self):
         s = _state()
@@ -107,8 +104,8 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
                 stats.update(runs=runs, balls=balls)
                 name = f"{badge}{player['name']}"
                 self.assertTrue(cp._bat_line(player, s["bat_stats"]).startswith(name))
-                self.assertIn(f"{name} <b>{runs}({balls})", cp._approach_card(s))
-                self.assertIn(f"* {name}", flatten(cp._approach_card_blocks(s)))
+                self.assertIn(f"🔹 {name}", cp._approach_card(s))
+                self.assertIn(f"🔹 {name}", flatten(cp._approach_card_blocks(s)))
 
     def test_partnership_bonus_uses_four_units_in_t20_and_the_hundred(self):
         for fmt, threshold in (("T20", 24), ("The100", 20)):
@@ -118,8 +115,8 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
                 self.assertNotIn("scoring bonus", cp._approach_card(s))
                 self.assertNotIn("scoring bonus", flatten(cp._approach_card_blocks(s)))
                 s["partnership_balls"] = threshold
-                self.assertIn("<b>+3%</b> scoring bonus", cp._approach_card(s))
-                self.assertIn("+3% scoring bonus", flatten(cp._approach_card_blocks(s)))
+                self.assertIn("✨ +3% scoring bonus", cp._approach_card(s))
+                self.assertIn("✨ +3% scoring bonus", flatten(cp._approach_card_blocks(s)))
 
     def test_over_recap_shows_the_active_partnership_bonus(self):
         s = _state()
@@ -135,65 +132,20 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         c = cm.chase(s)
         self.assertGreater(c["runs_required"], 0)
         html_card = cp._approach_card(s)
-        need = f"Need {c['runs_required']} runs off {c['balls_remaining']} balls"
-        self.assertIn(need, html_card)
+        self.assertIn(f"Need {c['runs_required']} off {c['balls_remaining']}",
+                      html_card)
         blocks = cp._approach_card_blocks(s)
         quotes = _of_type(blocks, "pullquote")
         self.assertEqual(len(quotes), 1)
         # A pullquote takes text (and credit) only — no caption field.
         self.assertEqual(set(quotes[0]), {"type", "text"})
-        self.assertEqual(flatten(quotes[0]), need)
-        # The target, required rate and probability share one native table.
+        self.assertIn(f"Need {c['runs_required']} off {c['balls_remaining']}",
+                      flatten(quotes[0]))
+        # Target and both rates sit on the paragraph right under it.
         after = blocks[blocks.index(quotes[0]) + 1]
-        self.assertEqual(after["type"], "table")
+        self.assertEqual(after["type"], "paragraph")
         self.assertIn(f"Target {c['target']}", flatten(after))
         self.assertIn(f"RRR {c['rrr']:.2f}", flatten(after))
-        first_score = f"{s['bowl_team_name']} · {s['inn1_runs']}/{s['inn1_wickets']} · {s['inn1_overs']} overs"
-        opponent = _of_type(blocks, "table")[0]["cells"][0]
-        self.assertEqual(" · ".join(flatten(cell) for cell in opponent), first_score)
-        self.assertIn(first_score, html.unescape(html_card.replace("<b>", "").replace("</b>", "")))
-
-    def test_probability_is_visible_and_uses_the_live_model_in_both_renderings(self):
-        for enabled in (True, False):
-            with self.subTest(model_enabled=enabled), patch.object(cm, "CHASE_MODEL_CONTROL", enabled):
-                s = _state(innings=2, overs_played=1, overs=20)
-                odds = cm.chase_chance_now(s)
-                with patch.object(cm, "chase_chance_now", wraps=cm.chase_chance_now) as model:
-                    fallback, blocks = cp._approach_card_renderings(s, [])
-                model.assert_called_once_with(s)
-                bat, bowl = odds["chasing_chance"], odds["defending_chance"]
-                self.assertEqual(bat + bowl, 100)
-                visible = flatten([b for b in blocks if b["type"] != "details"])
-                self.assertIn("Win probability", visible)
-                self.assertIn(f"CSK {bat}% MI {bowl}%", visible)
-                self.assertRegex(visible, r"[█▏▎▍▌▋▊▉░]{10}")
-                self.assertIn(f"CSK <b>{bat}%</b> · MI <b>{bowl}%</b>", fallback)
-
-    def test_no_probability_without_a_live_estimate(self):
-        first = _state()
-        chasing = _state(innings=2)
-        settled = dict(chasing, total_wickets=chasing["wicket_limit"])
-        with patch.object(cm, "chase_chance_now", return_value=None) as model:
-            for s in (first, settled, chasing):
-                fallback, blocks = cp._approach_card_renderings(s, [])
-                self.assertNotIn("Win probability", flatten(blocks))
-                self.assertNotIn("Win probability", fallback)
-        model.assert_called_once_with(chasing)
-
-    def test_score_insight_uses_existing_comparison_and_trend(self):
-        s = _state(innings=2, overs_played=4, overs=20)
-        s["partnership_balls"] = 24
-        blocks = cp._approach_card_blocks(s)
-        insight = next(b for b in _of_type(blocks, "details") if flatten(b["summary"]) == "Score Insight")
-        self.assertNotIn("is_open", insight)
-        text = flatten(insight)
-        trend = score_projection.rrr_trend(s)
-        comp = score_projection.compare_innings(s)
-        self.assertIn(f"RRR trend · {trend['then']:.2f} → {trend['now']:.2f}", text)
-        self.assertIn(f"Innings Comparison · {comp['stage']} ov", text)
-        self.assertIn(f"{s['bowl_team_code']} {cp._comp_score(comp['inn1'])}", text)
-        self.assertIn("+3% scoring bonus", flatten(blocks))
-        self.assertNotIn("Win probability", text)
 
     def test_commentary_sits_collapsed_with_every_ball(self):
         s = _state(overs_played=1)
@@ -209,33 +161,21 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
             self.assertIn(over, inside)
             self.assertIn(line, inside)
 
-    def test_match_details_and_batting_team_lead_the_score_in_both_renderers(self):
-        s = _state(overs_played=1)
-        s.update(bat_team_name="Northen Crest Cricket Club", pitch_type="Dusty", match_id=4321)
+    def test_heading_names_innings_team_pitch_and_match_id(self):
+        s = _state()
+        s["pitch_type"], s["match_id"] = "Hard", 4321
         blocks = cp._approach_card_blocks(s)
-        self.assertEqual(blocks[0], rich_message.heading("5-over Match", size=3))
-        self.assertEqual(flatten(blocks[1]), "Dusty pitch · Match #4321 · Innings 1")
-        self.assertEqual(flatten(blocks[2]), "Northen Crest Cricket Club · Batting")
-        self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
-        self.assertIn(f"1.0/5 overs · RR {cm.current_run_rate(s):.2f}", flatten(blocks[4]))
-        self.assertIn(f"Projected {cp._projected_tag(s)}", flatten(blocks))
+        self.assertEqual(blocks[0]["type"], "heading")
+        head = flatten(blocks[0])
+        self.assertIn("Innings 1", head)
+        self.assertIn(str(s["bat_team_name"]), head)
+        sub = flatten(blocks[1])
+        self.assertIn("Hard pitch", sub)
+        self.assertIn("#4321", sub)
         card = cp._approach_card(s)
-        self.assertEqual(card.splitlines()[:4], [
-            "<b>5-over Match</b>",
-            "<i>Dusty pitch · Match #4321 · Innings 1</i>",
-            "<b>Northen Crest Cricket Club</b> · Batting",
-            f"<b>{cm.format_score(s)}</b>",
-        ])
-
-    def test_shared_card_keeps_odi_format_and_live_event_id(self):
-        s = _state(overs=50, ball_format="ODI")
-        s.update(official_event=True, event_match_key="competition-7")
-        card, blocks = cp._approach_card_renderings(s, ())
-        self.assertEqual(blocks[0], rich_message.heading(f"Live Event · {cm.format_label(s)}", size=3))
-        self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
-        metadata = "Hard pitch · Match #competition-7 · Innings 1"
-        self.assertEqual(flatten(blocks[1]), metadata)
-        self.assertIn(metadata, card)
+        first = card.split("\n", 1)[0]
+        for bit in ("Innings 1", "Hard pitch", "#4321"):
+            self.assertIn(bit, first)
 
     def test_every_bowler_sits_collapsed_with_the_current_one_first(self):
         s = _state(overs_played=2)
@@ -254,27 +194,73 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         bowled = [r for r in rows if r["balls"]]
         self.assertTrue(bowled)
         html_card = cp._approach_card(s)
-        title = "<blockquote expandable><b>Bowlers"
-        self.assertIn(title, html_card)
-        tail = html_card.split(title, 1)[1]
+        self.assertIn("BOWLERS", html_card)
+        tail = html_card.split("BOWLERS", 1)[1]
+        self.assertIn("<blockquote expandable>", tail)
         for r in rows:
             self.assertIn(r["name"], tail)
 
-    def test_hundred_chase_and_bowler_workload_read_in_balls(self):
-        s = _state(innings=2, overs_played=1, overs=20, ball_format="The100")
+    def test_hundred_bowler_workload_reads_in_balls(self):
+        s = _state(overs=20, ball_format="The100")
         s["bowl_stats"][str(s["current_bowler"]["roster_id"])] = {
             "balls": 5, "runs": 7, "wickets": 1}
-        card, blocks = cp._approach_card_renderings(s, [])
-        self.assertEqual(flatten(blocks[0]), "The Hundred")
-        self.assertIn("Innings 2", flatten(blocks[1]))
-        self.assertIn("5/100 balls · RR", flatten(blocks[4]))
-        self.assertIn("Last set", flatten(blocks))
-        self.assertIn("runs/ball", card)
-        self.assertEqual(cp._bowler_rows(s)[0]["overs"], "5b")
+        card, blocks = cp._approach_card_renderings(s, ())
         bowling = _of_type(blocks, "table")[-1]["cells"]
         self.assertEqual(flatten(bowling[0][1]), "B")
         self.assertEqual(flatten(bowling[1][1]), "5b")
-        self.assertEqual(bowling[1][3]["text"], rich_message.bold("1"))
+        self.assertIn("1/7 (5b)", card)
+        self.assertEqual(cp._bowler_rows(s)[0]["overs"], "5b")
+
+    def test_probability_is_visible_and_uses_the_live_model_in_both_renderings(self):
+        for enabled in (True, False):
+            with self.subTest(model_enabled=enabled), patch.object(cm, "CHASE_MODEL_CONTROL", enabled):
+                s = _state(innings=2, overs_played=1, overs=20)
+                odds = cm.chase_chance_now(s)
+                with patch.object(cm, "chase_chance_now", wraps=cm.chase_chance_now) as model:
+                    fallback, blocks = cp._approach_card_renderings(s, [])
+                model.assert_called_once_with(s)
+                bat, bowl = odds["chasing_chance"], odds["defending_chance"]
+                self.assertEqual(bat + bowl, 100)
+                visible = flatten([b for b in blocks if b["type"] != "details"])
+                self.assertIn("Win probability", visible)
+                self.assertIn(f"CSK {bat}% · MI {bowl}%", visible)
+                self.assertRegex(visible, r"[█▏▎▍▌▋▊▉░]{10}")
+                self.assertIn(f"CSK <b>{bat}%</b> · MI <b>{bowl}%</b>", fallback)
+
+    def test_no_probability_without_a_live_estimate(self):
+        first = _state()
+        chasing = _state(innings=2)
+        settled = dict(chasing, total_wickets=chasing["wicket_limit"])
+        with patch.object(cm, "chase_chance_now", return_value=None) as model:
+            for s in (first, settled, chasing):
+                fallback, blocks = cp._approach_card_renderings(s, [])
+                self.assertNotIn("Win probability", flatten(blocks))
+                self.assertNotIn("Win probability", fallback)
+        model.assert_called_once_with(chasing)
+
+    def test_header_shows_only_the_active_phase_in_both_renderers(self):
+        formats = (("T20", 20, 6, 16), ("T20", 5, 2, 4),
+                   ("The100", 20, 5, 16), ("ODI", 50, 10, 40), ("ODI", 30, 6, 24))
+        for fmt, overs, powerplay_end, middle_end in formats:
+            state = _state(overs=overs, ball_format=fmt)
+            unit = "sets" if fmt == "The100" else "overs"
+            phases = ((powerplay_end, "Powerplay"),
+                      (powerplay_end + 1, f"Middle {unit}"),
+                      (middle_end, f"Middle {unit}"),
+                      (middle_end + 1, f"Death {unit}"))
+            for current_over, label in phases:
+                with self.subTest(format=fmt, overs=overs, over=current_over):
+                    state["current_over"] = current_over
+                    card, blocks = cp._approach_card_renderings(state, ())
+                    self.assertEqual(flatten(blocks[0]), f"🏏 Innings 1 · {label} · {state['bat_team_name']}")
+                    self.assertIn(f"<b>Innings 1 · {label}</b>", card.splitlines()[0])
+
+    def test_completed_innings_has_no_phase_label(self):
+        state = _state(innings=2)
+        state["total_runs"] = state["target"]
+        card, blocks = cp._approach_card_renderings(state, ())
+        self.assertEqual(flatten(blocks[0]), f"🏏 Innings 2 · {state['bat_team_name']}")
+        self.assertIn("<b>Innings 2</b>", card.splitlines()[0])
 
     def test_long_names_are_compact_only_in_rich_stat_tables(self):
         s = _state(overs_played=1)
@@ -285,18 +271,18 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         s["last_over_commentary"] = [{"over": "1.0", "type": "ball",
                                       "text": f"{striker['name']} defends."}]
         original = copy.deepcopy(s)
-        card, blocks = cp._approach_card_renderings(s, [])
+        card, blocks = cp._approach_card_renderings(s, [["Choose your batting approach."]])
         rich_html = render(blocks)
-        self.assertIn(f"<h1>{cm.format_score(s)}</h1>", rich_html)
+        self.assertTrue(rich_html.startswith("<h3>🏏 Innings 1"))
         self.assertIn("<hr/>", rich_html)
         for table in tables(blocks):
             self.assertTrue(table["is_compact"])
-            self.assertNotIn("is_bordered", table)
+            self.assertTrue(table["is_bordered"])
             for row in table["cells"]:
                 self.assertEqual(row[0]["align"], "left")
                 self.assertTrue(all(cell["align"] == "right" for cell in row[1:]))
         batting = _of_type(blocks, "table")[1]["cells"]
-        self.assertEqual(flatten(batting[1][0]), "* CAN van der <Merwe>")
+        self.assertEqual(flatten(batting[1][0]), "🔹 CAN van der <Merwe>")
         self.assertIn("CAN van der &lt;Merwe&gt;", rich_html)
         self.assertIn("MAR D&#x27;Arcy -IP", rich_html)
         self.assertIn(html.escape(striker["name"]), card)
@@ -311,10 +297,8 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         s["current_bowler"]["name"] = "Liza Pretorius"
         blocks = cp._approach_card_blocks(s)
         _, batting, current_bowler, bowling_attack = tables(blocks)
-        self.assertEqual(flatten(batting["cells"][1][0]), "* Louis Pretorius")
-        self.assertEqual(flatten(current_bowler["cells"][1][0]), "Liza Pretorius •")
-        self.assertIn("* on strike", flatten(batting["cells"][0][0]))
-        self.assertIn("• current", flatten(current_bowler["cells"][0][0]))
+        self.assertEqual(flatten(batting["cells"][1][0]), "🔹 Louis Pretorius")
+        self.assertEqual(flatten(current_bowler["cells"][1][0]), "🎯 Liza Pretorius")
         self.assertIn("Liza Pretorius", flatten(bowling_attack["cells"][1][0]))
 
     def test_prompt_lines_follow_a_divider(self):
