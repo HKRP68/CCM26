@@ -1,5 +1,27 @@
 # AI handover
 
+## Restore the Approach layout from before `da213a7`
+
+The shared card again uses the heading, bordered score and player tables,
+team markers, and expandable sections from `193b408` (`da213a7^`). The current
+phase remains beside the innings, and both win chances appear under the chase
+line. `handlers/cipl_play.py` uses the existing collision-aware name formatter
+for batting and bowling tables and the bowler picker. Commentary and the
+legacy scorecard keep full names. The legacy separators are shorter so they fit
+in narrow chat bubbles. The changed card tests cover those retained behaviors
+and the restored layout. The Hundred shows ball counts for bowling workload.
+
+The focused baseline passed 88 tests and 29 subtests. The restored layout
+passed 418 tests and 29 subtests with the existing virtual environment:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_player_name_display.py tests/test_live_event_cipl_parity.py tests/test_live_batting_buttons.py tests/test_bot_match_flow.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_match_stall_recovery.py tests/test_approach_miniapp_play.py tests/test_long_format_matches.py tests/test_custom_overs_and_roster_full.py
+```
+
+Chromium previews checked Rich HTML and legacy HTML at 320px and 390px in
+both innings of T20, The Hundred and ODI, including long and compound names.
+Next, check the restored card on a native Telegram client after deployment.
+
 ## Active phase in the Approach card header
 
 Based on `a6393ab`, which merged the previous Approach layout. The shared

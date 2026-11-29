@@ -2819,13 +2819,14 @@ def bot_bowler_card(state):
 def approach_prompt(state, batting, button, *, auto=False):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
     rows = [[button(f"{emoji} {label}", idx)] for idx, (_, emoji, label) in enumerate(options)]
+    bowler = str(state["current_bowler"]["name"])
+    note = R.italic(" (auto-picked bowler)") if auto and not batting else ""
     actor = state["bat_user_tg"] if batting else state["bowl_user_tg"]
     role = "Batting Approach" if batting else "Bowling Approach"
-    prompt = []
-    if auto and not batting:
-        prompt.append(R.italic("Bowler picked automatically."))
-    prompt.append([_rich_mention(state, actor), ", choose your ", R.bold(role), ":"])
-    text, blocks = _approach_card_renderings(state, prompt)
+    icon = "🏏 " if batting else ""
+    text, blocks = _approach_card_renderings(state, [
+        ["🎳 Bowler: ", R.bold(bowler), note],
+        [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"]])
     return text, rows, blocks
 
 
@@ -4929,26 +4930,22 @@ def _compact_bat_line(player, bat_stats):
     st = bat_stats.get(str(player["roster_id"]), {})
     star = "" if st.get("out") else "*"
     return (f"{html.escape(_batting_display_name(player, st))} "
-            f"<b>{st.get('runs', 0)}({st.get('balls', 0)}){star}</b>")
+            f"{st.get('runs', 0)}({st.get('balls', 0)}){star}")
 
 
-def _bowler_workload(balls, hundred):
-    if hundred:
+def _bowler_workload(state, balls):
+    if cipl_match.is_hundred(state):
         return f"{balls}b"
     overs, remainder = divmod(balls, 6)
     return f"{overs}.{remainder}" if remainder else str(overs)
 
 
-def _last_unit_line(state):
-    timeline = state.get("last_over_timeline") or []
-    if timeline:
-        deliveries = []
-        for mark in map(str, timeline):
-            if deliveries:
-                deliveries.append(" · ")
-            deliveries.append(R.bold(mark) if mark in {"W", "4", "6"} else mark)
-        return [f"Last {_unit_word(state)} · ", *deliveries]
-    return []
+def _over_emoji_strip(state):
+    """Last completed over's deliveries as run/wicket emojis (—— on first over)."""
+    tl = state.get("last_over_timeline") or []
+    if not tl:
+        return "—"
+    return "".join(cipl_match._SYM.get(_sym_key(s), str(s)) for s in tl)
 
 
 def _commentary_rows(state):
@@ -4981,18 +4978,55 @@ def _commentary_block(state):
     body = "\n".join([html.escape(line) for line in drama]
                      + [f"{html.escape(over)} {html.escape(text)} {emoji}".rstrip()
                         for over, text, emoji in rows])
-    return f'\n\n<blockquote expandable><b>Commentary</b>\n{body}</blockquote>'
+    return f'\n🟩 <b>COMMENTARY</b>\n<blockquote expandable>"{body}"</blockquote>'
 
 
 def _pitch_text(state):
-    """Only the pitch surface. Weather and dew are in the over summary."""
+    """'🌱 Hard pitch' for the approach card, or '' when no pitch is set.
+
+    Only the surface: the weather and dew stay in the over summary, where a
+    change is announced, and off the card the captains pick from.
+    """
     pitch = state.get("pitch_type")
-    return f"{pitch} pitch" if pitch else ""
+    return f"🌱 {pitch} pitch" if pitch else ""
 
 
 def _display_match_id(state):
     match_id = state.get("match_id")
     return state.get("event_match_key") or (f"event-{match_id}" if state.get("official_event") else match_id)
+
+
+def _card_heading_parts(state):
+    """``(innings, team, pitch, match_id)`` for the approach card's heading.
+
+    ``pitch`` / ``match_id`` are None when the state doesn't carry them.
+    """
+    return (state.get("innings", 1), str(state["bat_team_name"]),
+            state.get("pitch_type") or None, _display_match_id(state))
+
+
+def _approach_innings_label(state, innings):
+    label = f"Innings {innings}"
+    if cipl_match.is_innings_over(state):
+        return label
+    unit = _unit_word(state)
+    phase_labels = {"powerplay": "Powerplay", "middle": f"Middle {unit}s",
+                    "death": f"Death {unit}s"}
+    return f"{label} · {phase_labels[cipl_match.approach_phase(state)]}"
+
+
+def _card_heading(state):
+    """``🏏 Innings 1 | Mumbai | 🌱 Hard | 🆔 #123`` — the card's first line."""
+    inn, team, pitch, match_id = _card_heading_parts(state)
+    label = _approach_innings_label(state, inn)
+    parts = [f"🏏 <b>{label}</b>", f"<b>{html.escape(team)}</b>"]
+    if cipl_match.odi_approach.is_odi(state):
+        parts.append(cipl_match.format_label(state))
+    if pitch:
+        parts.append(html.escape(_pitch_text(state)))
+    if match_id is not None:
+        parts.append(f"🆔 <code>#{html.escape(str(match_id))}</code>")
+    return " | ".join(parts)
 
 
 def _bowler_rows(state):
@@ -5005,7 +5039,6 @@ def _bowler_rows(state):
     bowl_stats = state.get("bowl_stats") or {}
     current = state.get("current_bowler") or {}
     cur_rid = current.get("roster_id")
-    hundred = cipl_match.is_hundred(state)
     out = []
     for p in impact_player.active_players(state.get("bowl_xi") or []):
         rid = p.get("roster_id")
@@ -5022,8 +5055,7 @@ def _bowler_rows(state):
             "roster_id": rid,
             "name": impact_player.display_name(p),
             "rating": cipl_match.display_rating(p, "bowl_rating"),
-            # The Hundred shows bowler workload in balls; T20 in overs.balls.
-            "overs": _bowler_workload(balls, hundred),
+            "overs": _bowler_workload(state, balls),
             "balls": balls,
             "runs": runs,
             "wickets": int(st.get("wickets", 0) or 0),
@@ -5043,13 +5075,13 @@ def _bowlers_block(state):
         return ""
     lines = []
     for r in rows:
-        role = " (bowling)" if r["current"] else (" (part-time)" if r["part_time"] else "")
+        mark = "🎯 " if r["current"] else ("🧤 " if r["part_time"] else "▫️ ")
         left = f" · {r['left']} left" if r["left"] is not None else ""
-        lines.append(f"{html.escape(r['name'])}{role} ({r['rating']}) · "
-                     f"<b>{r['wickets']}</b>/{r['runs']} ({r['overs']})"
+        lines.append(f"{mark}{html.escape(r['name'])} ({r['rating']}) — "
+                     f"<b>{r['wickets']}/{r['runs']}</b> ({r['overs']})"
                      f" · Econ {r['econ']}{left}")
-    return (f"\n\n<blockquote expandable><b>Bowlers ({len(rows)})</b>\n"
-            + "\n".join(lines) + "</blockquote>")
+    return ("\n🎳 <b>BOWLERS</b> <i>(tap to expand)</i>\n"
+            "<blockquote expandable>" + "\n".join(lines) + "</blockquote>")
 
 
 def _partnership(state):
@@ -5059,25 +5091,20 @@ def _partnership(state):
 
 
 def _partnership_line(state):
+    """``🤝 Partnership: 34 (22)`` for the approach card."""
     runs, balls = _partnership(state)
-    bonus = _partnership_bonus(state)
-    suffix = f" · ✨ {bonus} scoring bonus" if bonus else ""
-    return f"🤝 Partnership: <b>{runs}</b> ({balls}){suffix}"
-
-
-def _approach_partnership_line(state):
-    runs, balls = _partnership(state)
-    line = ["Partnership · ", R.bold(str(runs)), f" ({balls})"]
-    bonus = _partnership_bonus(state)
-    if bonus:
-        line.extend([" · ", R.bold(bonus), " scoring bonus"])
-    return line
+    return f"🤝 Partnership: <b>{runs}</b> ({balls}){_partnership_bonus_suffix(state)}"
 
 
 def _partnership_bonus(state):
     balls = state.get("partnership_balls") or 0
     factor = partnership_scoring_factor(balls / cipl_match.balls_per_unit(state))
     return f"{factor - 1:+.0%}" if factor > 1.0 else ""
+
+
+def _partnership_bonus_suffix(state):
+    bonus = _partnership_bonus(state)
+    return f" · ✨ {bonus} scoring bonus" if bonus else ""
 
 
 _RRR_TREND_ICON = {"rising": "📈", "falling": "📉", "flat": "➡️"}
@@ -5127,7 +5154,7 @@ def _rate_line_html(state):
     return line
 
 
-def _trend_chance_bits(state):
+def _trend_chance_bits(state, *, include_chance=True):
     """Compact plain-text bits for the RRR trend and chase win chance (2nd inns)."""
     bits = []
     trend = score_projection.rrr_trend(state)
@@ -5136,7 +5163,7 @@ def _trend_chance_bits(state):
         word = _RRR_TREND_WORD.get(trend["direction"], "")
         bits.append(f"{icon} RRR {trend['then']:.2f}→{trend['now']:.2f}"
                     + (f" ({word})" if word else ""))
-    chance = score_projection.chase_win_chance(state)
+    chance = score_projection.chase_win_chance(state) if include_chance else None
     if chance is not None:
         bits.append(f"🏆 {chance}%")
     return bits
@@ -5151,7 +5178,7 @@ def _comparison_status_short(diff, code):
     return "⚖️", "Scores level"
 
 
-def _comparison_inner_lines_html(state):
+def _comparison_inner_lines_html(state, *, include_chance=True):
     """The chase comparison as compact HTML lines (no wrapper) — 2nd innings.
 
     The first-innings projection *detail* (par / range / outlook) is
@@ -5174,18 +5201,18 @@ def _comparison_inner_lines_html(state):
             line2 += (f"  ·  📈 L{last['n']}: {d_code} {last['inn1']} /"
                       f" {c_code} {last['inn2']}")
         lines.append(line2)
-    extra = _trend_chance_bits(state)
+    extra = _trend_chance_bits(state, include_chance=include_chance)
     if extra:
         lines.append("  ·  ".join(extra))
     return lines
 
 
-def _comparison_collapsible_html(state):
+def _comparison_collapsible_html(state, *, include_chance=True):
     """The 2nd-innings comparison / last-3 / trend / chance folded behind a
     Telegram expandable quote so the card stays short. '' when nothing to show.
     """
     try:
-        inner = _comparison_inner_lines_html(state)
+        inner = _comparison_inner_lines_html(state, include_chance=include_chance)
     except Exception:
         logger.exception("cipl comparison HTML failed")
         return ""
@@ -5197,44 +5224,40 @@ def _comparison_collapsible_html(state):
 
 
 def _comparison_blocks(state):
-    """The existing chase comparison and rate trend as compact native blocks."""
-    blocks = []
+    """Innings comparison, status and RRR trend for the collapsed insight."""
     comp = score_projection.compare_innings(state)
-    if comp:
-        unit = _unit_short(state)
-        defending, chasing = _side_codes(state)
-        blocks.append(R.table([
-            [R.cell(R.bold(defending), align="left"),
-             R.cell(R.bold(_comp_score(comp["inn1"])), align="right")],
-            [R.cell(R.bold(chasing), align="left"),
-             R.cell(R.bold(_comp_score(comp["inn2"])), align="right")],
-        ], compact=True, caption=R.bold(f"Innings Comparison · {comp['stage']} {unit}")))
-        _, status = _comparison_status_short(comp["diff"], chasing)
-        blocks.append(R.paragraph(R.bold(status)))
-        last = comp.get("last")
-        if last:
-            blocks.append(R.paragraph(f"L{last['n']}: {defending} {last['inn1']} · "
-                                      f"{chasing} {last['inn2']}"))
-    trend = score_projection.rrr_trend(state)
-    if trend:
-        word = _RRR_TREND_WORD[trend["direction"]]
-        divisor = 6 if cipl_match.is_hundred(state) else 1
-        blocks.append(R.paragraph(
-            [R.bold("RRR trend"),
-             f" · {trend['then'] / divisor:.2f} → {trend['now'] / divisor:.2f} ({word})"]))
+    if not comp:
+        return []
+    unit = _unit_short(state)
+    d_code, c_code = _side_codes(state)
+    i1, i2 = comp["inn1"], comp["inn2"]
+    blocks = [R.table([
+        [R.cell(R.bold(f"🔵 {d_code}")),
+         R.cell(R.bold(_comp_score(i1)), align="right")],
+        [R.cell(R.bold(f"🟢 {c_code}")),
+         R.cell(R.bold(_comp_score(i2)), align="right")],
+    ], bordered=True, compact=True,
+        caption=R.bold(f"📊 Comparison · {comp['stage']} {unit}"))]
+    emoji, short = _comparison_status_short(comp["diff"], c_code)
+    status = [f"{emoji} ", R.bold(short)]
+    last = comp.get("last")
+    if last:
+        status.append(f"    📈 L{last['n']}: {d_code} {last['inn1']} /"
+                      f" {c_code} {last['inn2']}")
+    blocks.append(R.paragraph(status))
+    extra = _trend_chance_bits(state, include_chance=False)
+    if extra:
+        blocks.append(R.paragraph(["  ·  ".join(extra)]))
     return blocks
 
 
 def _comparison_details_block(state):
-    """A collapsed second-innings comparison when there is history to show."""
-    try:
-        inner = _comparison_blocks(state)
-    except Exception:
-        logger.exception("cipl approach comparison unavailable")
-        return None
+    """The 2nd-innings comparison wrapped in a collapsible ``details`` so the
+    approach buttons stay on screen. None when there is nothing to compare."""
+    inner = _comparison_blocks(state)
     if not inner:
         return None
-    return R.details(R.bold("Score Insight"), inner)
+    return R.details(R.bold("📊 Score insight — tap to expand"), inner)
 
 
 def _recent_bowler_entries(state, n=2):
@@ -5267,201 +5290,149 @@ def _recent_bowler_entries(state, n=2):
 
 
 def _recent_bowler_lines_html(state):
+    """HTML lines for the last two bowlers used (current marked 🎯)."""
     lines = []
-    for entry in _recent_bowler_entries(state):
-        role = "Current bowler" if entry["current"] else "Previous bowler"
-        stats = entry["stats"]
-        workload = _bowler_workload(int(stats.get("balls") or 0), cipl_match.is_hundred(state))
-        name = html.escape(entry["name"])
-        lines.append(f"{role} · {name} · <b>{stats.get('wickets', 0)}</b>/"
-                     f"{stats.get('runs', 0)} ({workload})")
+    for e in _recent_bowler_entries(state):
+        mark = "🎯 " if e["current"] else "▫️ "
+        st = e["stats"]
+        workload = _bowler_workload(state, int(st.get("balls") or 0))
+        figs = f"{int(st.get('wickets') or 0)}/{int(st.get('runs') or 0)} ({workload})"
+        lines.append(f"{mark}{html.escape(e['name'])} - {figs}")
     return lines
 
 
-def _recent_bowler_table_rows(state, player_names, workload_label):
+def _recent_bowler_table_rows(state, player_names):
+    """Rich table rows (header + up to two) for the last bowlers used, or None."""
     entries = _recent_bowler_entries(state)
     if not entries:
         return None
-    rows = [[R.cell([R.bold("Bowler"), " · • current"] if entries[0]["current"] else R.bold("Bowler"),
-                    header=True),
-             R.cell(R.bold(workload_label), header=True, align="right"),
+    hundred = cipl_match.is_hundred(state)
+    rows = [[R.cell(R.bold("BOWLER"), header=True),
+             R.cell(R.bold("B" if hundred else "O"), header=True, align="right"),
              R.cell(R.bold("R"), header=True, align="right"),
              R.cell(R.bold("W"), header=True, align="right"),
-             R.cell(R.bold("Econ"), header=True, align="right")]]
-    hundred = cipl_match.is_hundred(state)
-    for entry in entries:
-        stats = entry["stats"]
-        balls = int(stats.get("balls") or 0)
-        runs = int(stats.get("runs") or 0)
-        name = player_names["bowl", entry["roster_id"]]
-        label = [R.bold(name), " •"] if entry["current"] else name
+             R.cell(R.bold("ECON"), header=True, align="right")]]
+    for e in entries:
+        st = e["stats"]
+        balls = int(st.get("balls", 0) or 0)
+        runs = int(st.get("runs", 0) or 0)
+        name = f"{'🎯 ' if e['current'] else ''}{player_names['bowl', e['roster_id']]}"
         rows.append([
-            R.cell(label, align="left"),
-            R.cell(_bowler_workload(balls, hundred), align="right"),
+            R.cell(R.bold(name) if e["current"] else name, align="left"),
+            R.cell(_bowler_workload(state, balls), align="right"),
             R.cell(str(runs), align="right"),
-            R.cell(R.bold(str(stats.get("wickets", 0))), align="right"),
+            R.cell(R.bold(str(st.get("wickets", 0))), align="right"),
             R.cell(f"{runs / (balls / 6.0):.2f}" if balls else "—", align="right"),
         ])
     return rows
 
 
-def _approach_scoreboard(state):
-    """Shared score, chase and insight content for native blocks and legacy HTML."""
-    innings = state.get("innings", 1)
-    hundred = cipl_match.is_hundred(state)
-    bat_name, bowl_name = str(state["bat_team_name"]), str(state["bowl_team_name"])
-    progress = _progress(state)
-    if hundred or cipl_match.odi_approach.is_odi(state):
-        match_type = cipl_match.format_label(state)
-    else:
-        overs = int(state["overs"])
-        match_type = "T20 Match" if overs == 20 else f"{overs}-over Match"
-    competition = (state.get("tournament_name") or state.get("lpt_name")
-                   or state.get("mode_name") or state.get("league_name"))
-    if not competition and state.get("official_event"):
-        competition = "Live Event"
-    match_title = f"{competition} · {match_type}" if competition else match_type
-    pitch, match_id = _pitch_text(state), _display_match_id(state)
-    context = [part for part in (pitch, f"Match #{match_id}" if match_id is not None else "",
-                                 f"Innings {innings}") if part]
-    live_innings = not cipl_match.is_innings_over(state)
-    if live_innings:
-        unit = _unit_word(state)
-        phase_labels = {"powerplay": "Powerplay", "middle": f"Middle {unit}s",
-                        "death": f"Death {unit}s"}
-        context.append(phase_labels[cipl_match.approach_phase(state)])
+def _vs_line_html(state):
+    """``vs 🟢 TAM — Yet to bat`` (1st inns) or ``vs 🟢 TAM 180/6 (20.0)`` (2nd).
 
-    if not hundred:
-        progress += " overs"
-    rate_divisor = 6 if hundred else 1
-    crr = cipl_match.current_run_rate(state) / rate_divisor
-    rate_label = " runs/ball" if hundred else ""
-    score_line = [f"{progress} · RR ", R.bold(f"{crr:.2f}"), rate_label]
-    projected = _projected_tag(state)
-    if projected is not None:
-        score_line.extend([" · ", R.bold("Projected"), f" {projected}"])
-    blocks = [R.heading(match_title, size=3),
-              R.footer(" · ".join(context)),
-              R.paragraph([R.bold(bat_name), " · Batting"]),
-              R.heading(cipl_match.format_score(state), size=1),
-              R.paragraph(score_line)]
-
-    if innings == 2:
-        first_score = f"{state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)}"
-        first_progress = state.get("inn1_overs") or ""
-        if first_progress and not hundred:
-            first_progress = f"{first_progress} overs"
-        opponent_score = [R.bold(first_score)]
-        if first_progress:
-            opponent_score.extend([" · ", first_progress])
-    else:
-        opponent_score = R.italic("Yet to bat")
-    blocks.append(R.table([[R.cell(bowl_name, align="left"),
-                            R.cell(opponent_score, align="right")]], compact=True))
-
-    chase = cipl_match.chase(state)
-    if chase and chase["runs_required"] > 0:
-        runs, remaining = chase["runs_required"], chase["balls_remaining"]
-        run_label = "run" if runs == 1 else "runs"
-        ball_label = "ball" if remaining == 1 else "balls"
-        blocks.append(R.pullquote(f"Need {runs} {run_label} off {remaining} {ball_label}"))
-        chase_rows = [[R.cell(["Target ", R.bold(str(chase["target"]))], align="left"),
-                       R.cell(["RRR ", R.bold(f"{chase['rrr'] / rate_divisor:.2f}"), rate_label],
-                              align="right")]]
-        bat = score_projection.chase_win_chance(state) if live_innings else None
-        if bat is not None and 0 <= bat <= 100:
-            bowl = 100 - bat
-            filled, fraction = divmod(round(bat * 80 / 100), 8)
-            edge = "▏▎▍▌▋▊▉"[fraction - 1] if fraction else ""
-            bar = R.code("█" * filled + edge + "░" * (10 - filled - len(edge)))
-            bat_label = str(state.get("bat_team_code") or bat_name)
-            bowl_label = str(state.get("bowl_team_code") or bowl_name)
-            if bat_label == bowl_label:
-                bat_label, bowl_label = "Chasing", "Defending"
-            chase_rows.extend([
-                [R.cell(["Win probability · ", bar], header=True, colspan=2)],
-                [R.cell([bat_label, " ", R.bold(f"{bat}%")], align="left"),
-                 R.cell([bowl_label, " ", R.bold(f"{bowl}%")], align="right")],
-            ])
-        blocks.append(R.table(chase_rows, compact=True, striped=True))
-    details = []
-    if chase:
-        comparison = _comparison_details_block(state)
-        if comparison is not None:
-            details.append(comparison)
-    return blocks, details
+    The opponent's row of the score "table" — the team emoji rides inside its
+    name rather than in a column of its own.
+    """
+    bowl_emoji = state.get("bowl_team_emoji", "🏏")
+    bowl_code = html.escape(str(state.get("bowl_team_code") or "")) or html.escape(
+        str(state["bowl_team_name"]))
+    if state.get("innings", 1) == 2:
+        return (f"<i>vs {bowl_emoji} {bowl_code}</i>  "
+                f"{state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
+                f"({state.get('inn1_overs', '')})")
+    return f"<i>vs {bowl_emoji} {bowl_code} — Yet to bat</i>"
 
 
-def _approach_score_lines(blocks, *, separator=" · "):
-    """Turn the native scoreboard into lines supported by Telegram HTML."""
-    lines = []
-    for block in blocks:
-        kind = block["type"]
-        if kind == "details":
-            title = rich_inline_html(block["summary"])
-            body = _approach_score_lines(block["blocks"], separator=" ")
-            lines.append("<blockquote expandable>" + "\n".join([title, *body]) + "</blockquote>")
-        elif kind == "table":
-            if "caption" in block:
-                lines.append(rich_inline_html(block["caption"]))
-            for row in block["cells"]:
-                if len(row) == 1 and row[0].get("is_header"):
-                    lines.append(f"<b>{rich_inline_html(row[0]['text'])}</b>")
-                else:
-                    lines.append(separator.join(rich_inline_html(cell["text"])
-                                                for cell in row if cell.get("text")))
-        else:
-            value = rich_inline_html(block["text"])
-            if kind in ("heading", "pullquote"):
-                value = f"<b>{value}</b>"
-            elif kind == "footer":
-                value = f"<i>{value}</i>"
-            lines.append(value)
-    return lines
+def _approach_win_probability(state):
+    """One visible chase estimate shared by both card renderings."""
+    if state.get("innings") != 2 or cipl_match.is_innings_over(state):
+        return []
+    bat = score_projection.chase_win_chance(state)
+    if bat is None or not 0 <= bat <= 100:
+        return []
+    defending, chasing = _side_codes(state)
+    if chasing == defending:
+        chasing, defending = "Chasing", "Defending"
+    filled, fraction = divmod(round(bat * 80 / 100), 8)
+    edge = "▏▎▍▌▋▊▉"[fraction - 1] if fraction else ""
+    bar = R.code("█" * filled + edge + "░" * (10 - filled - len(edge)))
+    return [R.bold("Win probability"), " · ", bar, " · ", chasing, " ",
+            R.bold(f"{bat}%"), " · ", defending, " ", R.bold(f"{100 - bat}%")]
 
 
-def _approach_card(state, *, scoreboard=None):
-    """Telegram HTML fallback for the Approach card."""
-    if scoreboard is None:
-        scoreboard = _approach_scoreboard(state)
-    main, details = scoreboard
-    lines = _approach_score_lines(main) + [""]
+def _approach_card(state, *, win_probability=None):
+    """Compact broadcast-style scorecard card used on the approach-select prompts.
+
+    Layout (top to bottom): heading · score row + ``vs`` line · CRR|Projected (or
+    the chase) + a one-glance insight · the two batters + partnership · the
+    bowling side with the last two bowlers used · the full attack and the last
+    unit's commentary, both collapsed so the approach buttons stay on screen.
+    """
+    bat_name = html.escape(str(state["bat_team_name"]))
+    bat_emoji = state.get("bat_team_emoji", "🏏")
+    bat_code = html.escape(str(state.get("bat_team_code") or "")) or bat_name
+    bowl_emoji = state.get("bowl_team_emoji", "🏏")
+    bowl_code = html.escape(str(state.get("bowl_team_code") or "")) or html.escape(
+        str(state["bowl_team_name"]))
+
     striker = state["batting_order"][state["striker_idx"]]
     non_striker = state["batting_order"][state["non_striker_idx"]]
     bs = state["bat_stats"]
-    lines.extend([f"{_compact_bat_line(striker, bs)} <i>(on strike)</i>",
-                  _compact_bat_line(non_striker, bs),
-                  rich_inline_html(_approach_partnership_line(state))])
-    lines.extend(_recent_bowler_lines_html(state))
-    last_unit = _last_unit_line(state)
-    if last_unit:
-        lines.append(rich_inline_html(last_unit))
-    card = "\n".join(lines) + _bowlers_block(state) + _commentary_block(state)
-    if details:
-        card += "\n\n" + "\n".join(_approach_score_lines(details))
+    rule = "—" * 12
+
+    lines = [
+        _card_heading(state),
+        rule,
+        # Score row — team · total · progress (the "table" row).
+        f"{bat_emoji} <b>{bat_code}</b>  <b>{cipl_match.format_score(state)}</b>  "
+        f"({_progress(state)})",
+        _vs_line_html(state),
+        rule,
+        _rate_line_html(state),
+    ]
+    if win_probability is None:
+        win_probability = _approach_win_probability(state)
+    if win_probability:
+        lines.append(rich_inline_html(win_probability))
+    comparison = _comparison_collapsible_html(state, include_chance=False)
+    if comparison:
+        lines.append(comparison)
+    lines += [
+        rule,
+        f"🔹 {_compact_bat_line(striker, bs)}",
+        f"      {_compact_bat_line(non_striker, bs)}",
+        _partnership_line(state),
+        rule,
+        f"{bowl_emoji} <b>{bowl_code}</b> Bowl  ·  "
+        f"Last {_unit_word(state)}: {_over_emoji_strip(state)}",
+    ]
+    lines += _recent_bowler_lines_html(state)
+    card = "\n".join(line for line in lines if line)
+    card += _bowlers_block(state)
+    card += _commentary_block(state)
     return card
 
 
 def _approach_card_renderings(state, prompt):
     """Build both send paths from one live probability snapshot."""
-    scoreboard = _approach_scoreboard(state)
-    text = _approach_card(state, scoreboard=scoreboard)
+    win_probability = _approach_win_probability(state)
+    text = _approach_card(state, win_probability=win_probability)
     if prompt:
         text += "\n\n" + "\n".join(rich_inline_html(line) for line in prompt if line)
-    return text, _approach_card_blocks(state, prompt, scoreboard=scoreboard)
+    return text, _approach_card_blocks(state, prompt, win_probability=win_probability)
 
 
-def _approach_card_blocks(state, prompt=(), *, scoreboard=None):
+def _approach_card_blocks(state, prompt=(), *, win_probability=None):
     """Return native Approach blocks, or None so the sender can use HTML."""
     try:
-        return _build_approach_card_blocks(state, prompt, scoreboard=scoreboard)
+        return _build_approach_card_blocks(state, prompt, win_probability=win_probability)
     except Exception:
         logger.exception("cipl approach card blocks failed to build")
         return None
 
 
 def _approach_table_player_names(state):
-    """Resolve labels against both lineups before any player rows are rendered."""
+    """Resolve labels against both lineups for the statistical tables."""
     players = {
         (side, str(player["roster_id"])): player
         for side, lineup in (("bat", state["batting_order"]), ("bowl", state.get("bowl_xi") or []))
@@ -5475,17 +5446,78 @@ def _approach_table_player_names(state):
             for (key, player), label in zip(players.items(), labels)}
 
 
-def _build_approach_card_blocks(state, prompt, *, scoreboard=None):
-    main, details = scoreboard if scoreboard is not None else _approach_scoreboard(state)
-    blocks = list(main)
-    blocks.append(R.divider())
-    hundred = cipl_match.is_hundred(state)
-    workload_label = "B" if hundred else "O"
-    player_names = _approach_table_player_names(state)
+def _build_approach_card_blocks(state, prompt, *, win_probability=None):
+    inn = state.get("innings", 1)
+    bat_name = str(state["bat_team_name"])
+    bat_emoji = state.get("bat_team_emoji", "🏏")
+    bat_code = str(state.get("bat_team_code") or "") or bat_name
+    bowl_emoji = state.get("bowl_team_emoji", "🏏")
+    bowl_code = str(state.get("bowl_team_code") or "") or str(state["bowl_team_name"])
+    unit = _unit_word(state, cap=True)
+
+    _inn, _team, pitch, match_id = _card_heading_parts(state)
+    label = _approach_innings_label(state, inn)
+    blocks = [R.heading(f"🏏 {label} · {bat_name}", size=3)]
+    sub = []
+    if cipl_match.odi_approach.is_odi(state):
+        sub.append(cipl_match.format_label(state))
+    if pitch:
+        sub.append(_pitch_text(state))
+    if match_id is not None:
+        sub.append(f"🆔 Match #{match_id}")
+    if sub:
+        blocks.append(R.paragraph([R.italic("  ·  ".join(sub))]))
+
+    # ── Score table: a row per side. The team emoji rides inside its name
+    #    cell (not a column of its own); the opponent's row spans all three
+    #    columns with its total (2nd inns) or "Yet to bat". ──
+    if inn == 2:
+        opp = [R.bold(f"vs {bowl_emoji} {bowl_code}"),
+               f"  {state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
+               f"({state.get('inn1_overs', '')})"]
+    else:
+        opp = [R.italic(f"vs {bowl_emoji} {bowl_code} — Yet to bat")]
+    blocks.append(R.table(
+        [[R.cell(R.bold(f"{bat_emoji} {bat_code}")),
+          R.cell(R.bold(cipl_match.format_score(state)), align="right"),
+          R.cell(f"({_progress(state)})", align="right")],
+         [R.cell(opp, colspan=3, align="left")]],
+        bordered=True, compact=True))
+
+    # ── The chase (pullquote + rates), or CRR | Projected on one line. ──
+    crr = cipl_match.current_run_rate(state)
+    c = cipl_match.chase(state)
+    if c and c["runs_required"] > 0:
+        # A pullquote carries text (and an optional credit) only, so the
+        # target and both rates ride on the line under it.
+        blocks.append(R.pullquote(
+            ["🎯 Need ", R.bold(str(c["runs_required"])), " off ",
+             R.bold(str(c["balls_remaining"])), " balls"]))
+        blocks.append(R.paragraph(
+            ["Target ", R.bold(str(c["target"])),
+             "  ·  RRR ", R.bold(f"{c['rrr']:.2f}"),
+             "  ·  CRR ", R.bold(f"{crr:.2f}")]))
+    else:
+        row = ["⚡ ", R.bold("CRR"), f"  {crr:.2f}"]
+        tag = _projected_tag(state)
+        if tag is not None:
+            row += ["     📊 ", R.bold("Projected"), f"  {tag}"]
+        blocks.append(R.paragraph(row))
+
+    if win_probability is None:
+        win_probability = _approach_win_probability(state)
+    if win_probability:
+        blocks.append(R.paragraph(win_probability))
+
+    # ── 2nd-innings score insight, folded behind a tap (nothing for the 1st). ──
+    comparison = _comparison_details_block(state)
+    if comparison is not None:
+        blocks.append(comparison)
 
     # ── At the crease ──
     bs = state["bat_stats"]
-    bat_rows = [[R.cell([R.bold("Batter"), " · * on strike"], header=True),
+    player_names = _approach_table_player_names(state)
+    bat_rows = [[R.cell(R.bold("BATTER"), header=True),
                  R.cell(R.bold("R"), header=True, align="right"),
                  R.cell(R.bold("B"), header=True, align="right"),
                  R.cell(R.bold("4s"), header=True, align="right"),
@@ -5498,39 +5530,45 @@ def _build_approach_card_blocks(state, prompt, *, scoreboard=None):
         runs, balls = st.get("runs", 0), st.get("balls", 0)
         name = _batting_display_name(player, st, name=player_names["bat", rid])
         bat_rows.append([
-            R.cell(R.bold(f"* {name}") if on_strike else name, align="left"),
+            R.cell(R.bold(f"🔹 {name}") if on_strike else name, align="left"),
             R.cell(R.bold(str(runs)), align="right"),
             R.cell(str(balls), align="right"),
             R.cell(str(st.get("fours", 0)), align="right"),
             R.cell(str(st.get("sixes", 0)), align="right"),
             R.cell(f"{runs / balls * 100:.0f}" if balls else "—", align="right"),
         ])
-    blocks.append(R.table(bat_rows, compact=True, striped=True))
-    blocks.append(R.paragraph(_approach_partnership_line(state)))
+    blocks.append(R.table(bat_rows, bordered=True, compact=True,
+                          caption=R.bold(f"{bat_emoji} {bat_code} · Bat")))
+    p_runs, p_balls = _partnership(state)
+    partnership = ["🤝 ", R.bold("Partnership"), "  ",
+                   R.bold(str(p_runs)), f" ({p_balls}){_partnership_bonus_suffix(state)}"]
+    blocks.append(R.paragraph(partnership))
 
-    # ── The last two bowlers used ──
-    recent = _recent_bowler_table_rows(state, player_names, workload_label)
-    if recent:
-        blocks.append(R.table(recent, compact=True, striped=True))
-    last_unit = _last_unit_line(state)
-    if last_unit:
-        blocks.append(R.footer(last_unit))
+    # ── The attack: the last two bowlers used (current marked 🎯). ──
+    bowl_caption = [R.bold(f"{bowl_emoji} {bowl_code} · Bowl"),
+                    f"   Last {unit.lower()}: {_over_emoji_strip(state)}"]
+    recent_rows = _recent_bowler_table_rows(state, player_names)
+    if recent_rows:
+        blocks.append(R.table(recent_rows, bordered=True, compact=True,
+                              caption=bowl_caption))
+    else:
+        blocks.append(R.paragraph(bowl_caption))
 
     # ── Every bowler, collapsed so the approach buttons stay on screen ──
     brows = _bowler_rows(state)
     if brows:
-        table = [[R.cell(R.bold("Bowler"), header=True),
-                  R.cell(R.bold(workload_label), header=True, align="right"),
+        table = [[R.cell(R.bold("BOWLER"), header=True),
+                  R.cell(R.bold("B" if cipl_match.is_hundred(state) else "O"),
+                         header=True, align="right"),
                   R.cell(R.bold("R"), header=True, align="right"),
                   R.cell(R.bold("W"), header=True, align="right"),
-                  R.cell(R.bold("Econ"), header=True, align="right"),
-                  R.cell(R.bold("Left"), header=True, align="right")]]
+                  R.cell(R.bold("ECON"), header=True, align="right"),
+                  R.cell(R.bold("LEFT"), header=True, align="right")]]
         for r in brows:
-            name = f"{player_names['bowl', str(r['roster_id'])]} ({r['rating']})"
-            role = " (bowling)" if r["current"] else (" (part-time)" if r["part_time"] else "")
+            mark = "🎯 " if r["current"] else ("🧤 " if r["part_time"] else "")
+            name = f"{mark}{player_names['bowl', str(r['roster_id'])]} ({r['rating']})"
             table.append([
-                R.cell([R.bold(name) if r["current"] else name, R.italic(role) if role else ""],
-                       align="left"),
+                R.cell(R.bold(name) if r["current"] else name, align="left"),
                 R.cell(r["overs"], align="right"),
                 R.cell(str(r["runs"]), align="right"),
                 R.cell(R.bold(str(r["wickets"])), align="right"),
@@ -5539,19 +5577,20 @@ def _build_approach_card_blocks(state, prompt, *, scoreboard=None):
                        align="right"),
             ])
         blocks.append(R.details(
-            R.bold(f"Bowlers ({len(brows)})"), [R.table(table, compact=True)]))
+            R.bold(f"🎳 Bowlers ({len(brows)}) — tap to expand"),
+            [R.table(table, bordered=True, compact=True)]))
 
     # ── Last over, ball by ball ──
     cmt = _commentary_rows(state)
     drama = _drama_rows(state)
     if cmt or drama:
         blocks.append(R.details(
-            R.bold(f"Commentary · last {_unit_word(state)}"),
-            [R.paragraph(line) for line in drama]
-            + [R.paragraph([R.bold(over), " ", text, f" {emoji}" if emoji else ""])
-               for over, text, emoji in cmt]))
+            R.bold(f"🎙 Commentary — last {unit.lower()}"),
+            [R.blockquote([R.paragraph([line]) for line in drama]
+                          + [R.paragraph([R.bold(over), "  ", text,
+                                          f"  {emoji}" if emoji else ""])
+                             for over, text, emoji in cmt])]))
 
-    blocks.extend(details)
     if prompt:
         blocks.append(R.divider())
         blocks.extend(R.paragraph(line) for line in prompt if line)
