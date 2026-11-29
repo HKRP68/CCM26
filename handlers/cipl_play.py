@@ -5324,6 +5324,12 @@ def _approach_scoreboard(state):
     pitch, match_id = _pitch_text(state), _display_match_id(state)
     context = [part for part in (pitch, f"Match #{match_id}" if match_id is not None else "",
                                  f"Innings {innings}") if part]
+    live_innings = not cipl_match.is_innings_over(state)
+    if live_innings:
+        unit = _unit_word(state)
+        phase_labels = {"powerplay": "Powerplay", "middle": f"Middle {unit}s",
+                        "death": f"Death {unit}s"}
+        context.append(phase_labels[cipl_match.approach_phase(state)])
 
     if not hundred:
         progress += " overs"
@@ -5362,7 +5368,7 @@ def _approach_scoreboard(state):
         chase_rows = [[R.cell(["Target ", R.bold(str(chase["target"]))], align="left"),
                        R.cell(["RRR ", R.bold(f"{chase['rrr'] / rate_divisor:.2f}"), rate_label],
                               align="right")]]
-        bat = None if cipl_match.is_innings_over(state) else score_projection.chase_win_chance(state)
+        bat = score_projection.chase_win_chance(state) if live_innings else None
         if bat is not None and 0 <= bat <= 100:
             bowl = 100 - bat
             filled, fraction = divmod(round(bat * 80 / 100), 8)

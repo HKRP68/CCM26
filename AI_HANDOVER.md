@@ -1,5 +1,23 @@
 # AI handover
 
+## Active phase in the Approach card header
+
+Based on `a6393ab`, which merged the previous Approach layout. The shared
+scoreboard in `handlers/cipl_play.py` adds the current phase beside the innings
+number using the engine's `approach_phase` result. The Hundred uses sets in its
+phase labels, and completed innings omit the phase. The card tests check the
+phase transitions and completion in native blocks and legacy HTML.
+
+The focused baseline passed 67 tests and nine subtests. The integrated run
+passed 406 tests and 29 subtests in the existing virtual environment:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_player_name_display.py tests/test_live_event_cipl_parity.py tests/test_live_batting_buttons.py tests/test_bot_match_flow.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_match_stall_recovery.py tests/test_approach_miniapp_play.py tests/test_long_format_matches.py
+```
+
+Chromium previews of both renderers fit at 320px and 390px. Next, check the
+phase label at an over transition in a native Telegram chat after deployment.
+
 ## Approach card match heading and batting score order
 
 Based on `7d38c5d`. The shared scoreboard now starts with the competition and

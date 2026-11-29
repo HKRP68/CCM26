@@ -214,7 +214,7 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         s.update(bat_team_name="Northen Crest Cricket Club", pitch_type="Dusty", match_id=4321)
         blocks = cp._approach_card_blocks(s)
         self.assertEqual(blocks[0], rich_message.heading("5-over Match", size=3))
-        self.assertEqual(flatten(blocks[1]), "Dusty pitch · Match #4321 · Innings 1")
+        self.assertEqual(flatten(blocks[1]), "Dusty pitch · Match #4321 · Innings 1 · Powerplay")
         self.assertEqual(flatten(blocks[2]), "Northen Crest Cricket Club · Batting")
         self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
         self.assertIn(f"1.0/5 overs · RR {cm.current_run_rate(s):.2f}", flatten(blocks[4]))
@@ -222,7 +222,7 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         card = cp._approach_card(s)
         self.assertEqual(card.splitlines()[:4], [
             "<b>5-over Match</b>",
-            "<i>Dusty pitch · Match #4321 · Innings 1</i>",
+            "<i>Dusty pitch · Match #4321 · Innings 1 · Powerplay</i>",
             "<b>Northen Crest Cricket Club</b> · Batting",
             f"<b>{cm.format_score(s)}</b>",
         ])
@@ -233,9 +233,35 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         card, blocks = cp._approach_card_renderings(s, ())
         self.assertEqual(blocks[0], rich_message.heading(f"Live Event · {cm.format_label(s)}", size=3))
         self.assertEqual(blocks[3], rich_message.heading(cm.format_score(s), size=1))
-        metadata = "Hard pitch · Match #competition-7 · Innings 1"
+        metadata = "Hard pitch · Match #competition-7 · Innings 1 · Powerplay"
         self.assertEqual(flatten(blocks[1]), metadata)
         self.assertIn(metadata, card)
+
+    def test_header_shows_only_the_active_phase_in_both_renderers(self):
+        formats = (("T20", 20, 6, 16), ("T20", 5, 2, 4),
+                   ("The100", 20, 5, 16), ("ODI", 50, 10, 40), ("ODI", 30, 6, 24))
+        for fmt, overs, powerplay_end, middle_end in formats:
+            state = _state(overs=overs, ball_format=fmt)
+            unit = "sets" if fmt == "The100" else "overs"
+            phases = ((powerplay_end, "Powerplay"),
+                      (powerplay_end + 1, f"Middle {unit}"),
+                      (middle_end, f"Middle {unit}"),
+                      (middle_end + 1, f"Death {unit}"))
+            for current_over, label in phases:
+                with self.subTest(format=fmt, overs=overs, over=current_over):
+                    state["current_over"] = current_over
+                    card, blocks = cp._approach_card_renderings(state, ())
+                    context = f"Hard pitch · Match #1 · Innings 1 · {label}"
+                    self.assertEqual(flatten(blocks[1]), context)
+                    self.assertEqual(card.splitlines()[1], f"<i>{context}</i>")
+
+    def test_completed_innings_has_no_phase_label(self):
+        state = _state(innings=2)
+        state["total_runs"] = state["target"]
+        card, blocks = cp._approach_card_renderings(state, ())
+        context = "Hard pitch · Match #1 · Innings 2"
+        self.assertEqual(flatten(blocks[1]), context)
+        self.assertEqual(card.splitlines()[1], f"<i>{context}</i>")
 
     def test_every_bowler_sits_collapsed_with_the_current_one_first(self):
         s = _state(overs_played=2)
