@@ -77,7 +77,7 @@ def _boundary_pct(row):
 
 
 def _dot_pct(row):
-    return row["bowl_dots"] * 100.0 / row["bowl_balls"] if row["bowl_balls"] else None
+    return row["bowl_dots"] * 100.0 / row["bowl_balls"] if row["bowl_balls"] and row["bowl_dots"] is not None else None
 
 
 # ── Leaderboard categories ───────────────────────────────────────────────
@@ -111,7 +111,7 @@ def _m(row):
 _CATEGORIES = [
     # ── Batting ──
     _Cat("runs", "🏏 Most Runs", "Batting", "RUNS", lambda r: str(r["bat_runs"]),
-         cells=lambda r: [("BALLS", str(r["bat_balls"])), ("SR", f"{_bat_sr(r):.2f}"), *_m(r)],
+         cells=lambda r: [("BALLS", str(r["bat_balls"])), ("SR", stats.safe_rate(r["bat_runs"], r["bat_balls"], 100)), *_m(r)],
          sort=lambda r: (r["bat_runs"], r["bat_sixes"]), eligible=lambda r: r["bat_innings"] > 0),
     _Cat("hs", "⭐ Highest Score", "Batting", "HS", _hs,
          cells=lambda r: [("BALLS", str(r["highest_score_balls"]) if r["highest_score_balls"] else "—"),
@@ -127,10 +127,10 @@ _CATEGORIES = [
          sort=lambda r: _bat_sr(r), eligible=lambda r: r["bat_balls"] >= MIN_BALLS_FOR_SR,
          note=f"Strike-rate board needs ≥{MIN_BALLS_FOR_SR} balls faced."),
     _Cat("4s", "4️⃣ Most Fours", "Batting", "4s", lambda r: str(r["bat_fours"]),
-         cells=lambda r: [("RUNS", str(r["bat_runs"])), ("SR", f"{_bat_sr(r):.2f}"), *_m(r)],
+         cells=lambda r: [("RUNS", str(r["bat_runs"])), ("SR", stats.safe_rate(r["bat_runs"], r["bat_balls"], 100)), *_m(r)],
          sort=lambda r: r["bat_fours"], eligible=lambda r: r["bat_fours"] > 0),
     _Cat("6s", "6️⃣ Most Sixes", "Batting", "6s", lambda r: str(r["bat_sixes"]),
-         cells=lambda r: [("RUNS", str(r["bat_runs"])), ("SR", f"{_bat_sr(r):.2f}"), *_m(r)],
+         cells=lambda r: [("RUNS", str(r["bat_runs"])), ("SR", stats.safe_rate(r["bat_runs"], r["bat_balls"], 100)), *_m(r)],
          sort=lambda r: r["bat_sixes"], eligible=lambda r: r["bat_sixes"] > 0),
     _Cat("50s", "🧮 Most Fifties", "Batting", "50s", lambda r: str(r["fifties"]),
          cells=lambda r: [("100s", str(r["hundreds"])), ("RUNS", str(r["bat_runs"])), *_m(r)],
@@ -159,7 +159,7 @@ _CATEGORIES = [
          sort=lambda r: r["ducks"], eligible=lambda r: r["ducks"] > 0),
     # ── Bowling ──
     _Cat("wkts", "🎯 Most Wickets", "Bowling", "WKTS", lambda r: str(r["bowl_wickets"]),
-         cells=lambda r: [("OVERS", stats.overs(r["bowl_balls"])), ("ECON", f"{_econ(r):.2f}"),
+         cells=lambda r: [("OVERS", stats.overs(r["bowl_balls"])), ("ECON", stats.safe_rate(r["bowl_runs"], r["bowl_balls"], 6)),
                           ("BEST", _best(r) or "—"), *_m(r)],
          sort=lambda r: (r["bowl_wickets"], -r["bowl_runs"]), eligible=lambda r: r["bowl_wickets"] > 0),
     _Cat("bfig", "💥 Best Figures", "Bowling", "BEST", lambda r: _best(r),
@@ -180,7 +180,7 @@ _CATEGORIES = [
          sort=lambda r: _bowl_sr(r), ascending=True, eligible=lambda r: _bowl_sr(r) is not None),
     _Cat("dots", "⚪ Most Dot Balls", "Bowling", "DOTS", lambda r: str(r["bowl_dots"]),
          cells=lambda r: [("OVERS", stats.overs(r["bowl_balls"])), ("WKTS", str(r["bowl_wickets"])), *_m(r)],
-         sort=lambda r: r["bowl_dots"], eligible=lambda r: r["bowl_dots"] > 0),
+         sort=lambda r: r["bowl_dots"], eligible=lambda r: (r["bowl_dots"] or 0) > 0),
     _Cat("3fer", "3️⃣ Most 3-Fers", "Bowling", "3-FER", lambda r: str(r["three_fers"]),
          cells=lambda r: [("WKTS", str(r["bowl_wickets"])), *_m(r)],
          sort=lambda r: (r["three_fers"], r["bowl_wickets"]), eligible=lambda r: r["three_fers"] > 0),
@@ -197,23 +197,23 @@ _CATEGORIES = [
          eligible=lambda r: bool(r["hattricks"])),
     # ── Fielding ──
     _Cat("cat", "🙌 Most Catches", "Fielding", "CAT", lambda r: str(r["catches"]),
-         cells=lambda r: [*_m(r)], sort=lambda r: r["catches"], eligible=lambda r: r["catches"] > 0),
+         cells=lambda r: [*_m(r)], sort=lambda r: r["catches"], eligible=lambda r: (r["catches"] or 0) > 0),
     _Cat("stmp", "🧤 Most Stumpings", "Fielding", "STMP", lambda r: str(r["stumpings"]),
-         cells=lambda r: [*_m(r)], sort=lambda r: r["stumpings"], eligible=lambda r: r["stumpings"] > 0),
+         cells=lambda r: [*_m(r)], sort=lambda r: r["stumpings"], eligible=lambda r: (r["stumpings"] or 0) > 0),
     _Cat("ro", "🏃 Most Run-outs", "Fielding", "R/O", lambda r: str(r["runouts"]),
-         cells=lambda r: [*_m(r)], sort=lambda r: r["runouts"], eligible=lambda r: r["runouts"] > 0),
+         cells=lambda r: [*_m(r)], sort=lambda r: r["runouts"], eligible=lambda r: (r["runouts"] or 0) > 0),
     _Cat("fdis", "🧯 Most Fielding Dismissals", "Fielding", "DIS", lambda r: str(r["dismissals"]),
          cells=lambda r: [("CAT", str(r["catches"])), ("STMP", str(r["stumpings"])),
                           ("R/O", str(r["runouts"])), *_m(r)],
-         sort=lambda r: r["dismissals"], eligible=lambda r: r["dismissals"] > 0),
+         sort=lambda r: r["dismissals"], eligible=lambda r: (r["dismissals"] or 0) > 0),
     _Cat("kdis", "🧤 Most Keeper Dismissals", "Fielding", "WK", lambda r: str(r["keeper_dismissals"]),
          cells=lambda r: [("CAT", str(r["keeper_catches"])), ("STMP", str(r["stumpings"])), *_m(r)],
-         sort=lambda r: r["keeper_dismissals"], eligible=lambda r: r["keeper_dismissals"] > 0),
+         sort=lambda r: r["keeper_dismissals"], eligible=lambda r: (r["keeper_dismissals"] or 0) > 0),
     # ── Performance ──
     _Cat("mvp", "🏅 MVP Rankings", "Performance", "PTS", lambda r: f'{r["mvp"]:g}',
          cells=lambda r: [("RUNS", str(r["bat_runs"])), ("WKTS", str(r["bowl_wickets"])),
                           ("POTM", str(r["potm"])), *_m(r)],
-         sort=lambda r: r["mvp"], eligible=lambda r: r["mvp"] > 0),
+         sort=lambda r: r["mvp"], eligible=lambda r: (r["mvp"] or 0) > 0),
     _Cat("bbat", "📊 Best Batter", "Performance", "BAT", lambda r: f'{r["batting"]:.1f}',
          cells=lambda r: [("RUNS", str(r["bat_runs"])), *_m(r)],
          sort=lambda r: r["batting"], eligible=lambda r: r["batting"] > 0),
@@ -226,9 +226,9 @@ _CATEGORIES = [
          eligible=lambda r: r["bat_runs"] > 0 and r["bowl_wickets"] > 0),
     _Cat("bwk", "🧤 Best Wicketkeeper", "Performance", "WK", lambda r: str(r["keeper_dismissals"]),
          cells=lambda r: [("CAT", str(r["keeper_catches"])), ("STMP", str(r["stumpings"])), *_m(r)],
-         sort=lambda r: r["keeper_dismissals"], eligible=lambda r: r["keeper_dismissals"] > 0),
+         sort=lambda r: r["keeper_dismissals"], eligible=lambda r: (r["keeper_dismissals"] or 0) > 0),
     _Cat("potm", "⭐ Most POTM", "Performance", "POTM", lambda r: str(r["potm"]),
-         cells=lambda r: [*_m(r)], sort=lambda r: r["potm"], eligible=lambda r: r["potm"] > 0),
+         cells=lambda r: [*_m(r)], sort=lambda r: r["potm"], eligible=lambda r: (r["potm"] or 0) > 0),
     _Cat("pots", "🌟 Most POTS", "Performance", "POTS", lambda r: str(r["pots"]),
          cells=lambda r: [*_m(r)], sort=lambda r: r["pots"], eligible=lambda r: r["pots"] > 0),
     _Cat("mats", "🎮 Most Matches", "Performance", "M", lambda r: str(r["matches"]),
@@ -256,12 +256,12 @@ def group_categories(group):
 
 # ── Ranking ──────────────────────────────────────────────────────────────
 
-def _rank(cat, rows):
+def _rank(cat, rows, *, limit=BOARD_LIMIT):
     """The eligible rows for one category, best first, ties broken by name."""
     pool = [row for row in rows if cat.eligible(row)]
-    pool.sort(key=lambda row: (row["name"].casefold(), row["team_id"]))
+    pool.sort(key=lambda row: (row["name"].casefold(), row["team_id"], row.get("slug", ""), row.get("fixture_id", 0)))
     pool.sort(key=cat.sort, reverse=not cat.ascending)
-    return pool[:BOARD_LIMIT]
+    return pool[:limit]
 
 
 def _board_caption(rows):
@@ -296,7 +296,7 @@ def _rank_cells(cat, rows, start=1):
         cells.append([R.cell(_MEDALS.get(position, f"{position}."), align="center"),
                       R.cell(row["name"]), R.cell(row["team_name"] or "—"),
                       R.cell(R.bold(str(cat.value(row))), align="right")]
-                     + [R.cell(values.get(head, "—"), align="right") for head in extra_heads])
+                     + [R.cell(str(values[head]) if values.get(head) is not None else "—", align="right") for head in extra_heads])
     return cells
 
 
@@ -394,7 +394,7 @@ def _awards_pairs(row):
     return [("POTM", str(row["potm"])), ("POTS", str(row["pots"])),
             ("Batting impact", f'{row["batting"]:.1f}'),
             ("Bowling impact", f'{row["bowling"]:.1f}'),
-            ("MVP points", f'{row["mvp"]:.1f}')]
+            ("MVP points", f'{row["mvp"]:.1f}' if row["mvp"] is not None else "—")]
 
 
 def _add_bat_pairs(row):
@@ -414,9 +414,7 @@ def _add_bowl_pairs(row):
             ("Dot balls", str(row["bowl_dots"])),
             ("Dot-ball %", f"{pct:.1f}%" if pct is not None else "—"),
             ("4-Fers", str(row["four_fers"])),
-            # Maidens and per-ball phase splits are not captured in the stored
-            # scorecards, so they are shown as unavailable rather than a false 0.
-            ("Maidens", "—")]
+            ("Maidens", str(row["maidens"]) if row.get("maidens") is not None else "—")]
 
 
 def _pairs_table(pairs, caption):

@@ -83,6 +83,17 @@ def capture(state, before, outcome, *, dismissed=None):
     stream.append(row)
 
 
+def batting_appearances(state):
+    """The recorded order batters reached the crease, including zero-ball innings."""
+    order = defaultdict(dict)
+    for ball in state.get("record_deliveries") or ():
+        innings = order[ball["innings"]]
+        for batter in ball.get("pair") or ():
+            if batter.get("rid") is not None:
+                innings.setdefault(str(batter["rid"]), len(innings))
+    return order
+
+
 def detail(state):
     if 'record_deliveries' not in state:
         return None

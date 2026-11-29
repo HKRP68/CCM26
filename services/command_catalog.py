@@ -5,6 +5,14 @@ off it, so /start now shows a short card and this catalogue lives behind
 /commands (a collapsible rich message, one section per category).
 """
 
+EVENT_STATISTICS_HELP = (
+    ("/eventstats /eventtournamentstats", "Batting, bowling, fielding and performance leaderboards"),
+    ("/eventplayer /eventstatstour PLAYER NAME", "Player statistics and scorecards. Try /eventplayer corbin"),
+    ("/eventteamstats", "Official team totals and team player leaderboards"),
+    ("/eventrecords", "Tournament records and the players who hold them"),
+)
+
+
 COMMAND_CATEGORIES = (
     ('🚀 Getting started', (
         '/debut /d - Create account & get your starter XI',
@@ -75,7 +83,8 @@ COMMAND_CATEGORIES = (
         '/eventplay [event-match ID] - Open or resume an official CIPL match',
         '/eventjoin [code] /eventroom - Enter an invitation or view your lobby',
         '/myevent /eventhelp - Your Live Events and navigation help',
-        '/eventfixtures /eventtable /eventstats - Schedule, standings and verified statistics',
+        '/eventfixtures /eventtable - Schedule, scorecards and standings',
+        *(f"{commands} - {description}" for commands, description in EVENT_STATISTICS_HELP),
         '/eventobjectives /eventclaim /eventpass - Stars and rewards',
         '/eventshop - Spend event stars',
         '/eventdressing - Dressing Room and recent form',

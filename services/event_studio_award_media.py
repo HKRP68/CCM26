@@ -18,7 +18,8 @@ LABELS = {"runs": "Orange Cap", "wickets": "Purple Cap", "high_score": "Highest 
           "figures": "Best figures", "strike_rate": "Best strike rate", "economy": "Best economy",
           "fours": "Most fours", "sixes": "Most sixes", "fifties": "Most fifties", "centuries": "Most centuries",
           "player_of_tournament": "Player of the Tournament", "player_of_final": "Player of the Final",
-          "winning_captain": "Winning Captain", "team_of_tournament": "Team of the Tournament"}
+          "catches": "Most catches", "stumpings": "Most stumpings", "runouts": "Most run-outs",
+          "maidens": "Most maidens", "potm": "Most Player of the Match awards", "winning_captain": "Winning Captain", "team_of_tournament": "Team of the Tournament"}
 
 
 def build(name, data, db=None):

@@ -97,7 +97,7 @@ def _player_winners(config, snapshot):
     """Team keys credited with each player award, from the snapshot's own rankings."""
     by_name = {name: key for key, name in _names(config).items()}
     awards = snapshot.get("awards") or {}
-    return {key: {by_name[row["team"]] for row in awards.get(field, []) if row.get("team") in by_name}
+    return {key: {row.get("team_key") or by_name.get(row.get("team")) for row in awards.get(field, [])}
             for key, field in PLAYER_AWARDS.items()}
 
 

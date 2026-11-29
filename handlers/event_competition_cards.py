@@ -88,8 +88,9 @@ def _fixtures(view, section, page, controls):
                             seeds.append("League seed " + ref.replace(":", " · "))
                 if seeds:
                     body.append(R.paragraph(" · ".join(seeds)))
-            if row["personal"] and (row["can_start"] or row["status"] == "in_progress"
-                                    or (row["result"] or {}).get("kind") == "completed"):
+            if (row["result"] or {}).get("kind") == "completed" and controls.scorecard:
+                controls.rows.append([controls.scorecard(row)])
+            elif row["personal"] and (row["can_start"] or row["status"] == "in_progress"):
                 controls.rows.append([button(f'Round {number} · {_matchup(row)[:32]}', "fixture", row["id"])])
         blocks.append(R.details(f"Round {number}", body, is_open=True))
     if not scoped:
@@ -136,78 +137,6 @@ def _table(view, qualification, controls):
         controls.rows.append(
             ([controls.nav("Qualification Centre", "qual")] if view.get("qualification") and not qualification else [])
             + ([controls.nav("Playoff Bracket", "fxplay")] if controls.playoffs else []))
-    return blocks
-
-
-def _player(view, pid):
-    stats = view["statistics"]
-    bat = [row for row in stats["batting"] if row["player_id"] == pid]
-    bowl = [row for row in stats["bowling"] if row["player_id"] == pid]
-    if not bat and not bowl:
-        return [R.heading("Player statistics"), R.paragraph("No verified appearances for this player.")]
-    blocks = [R.heading(E.name((bat or bowl)[0]["name"], 64))]
-    for group, rows, fields in (
-        ("Batting", bat, (("Matches", "matches"), ("Innings", "innings"), ("Runs", "runs"), ("Balls", "balls"),
-                          ("Not outs", "not_outs"), ("Average", "average"), ("Strike rate", "strike_rate"), ("Highest", "high"),
-                          ("Fours", "fours"), ("Sixes", "sixes"), ("Fifties", "fifties"), ("Centuries", "centuries"))),
-        ("Bowling", bowl, (("Matches", "matches"), ("Innings", "innings"), ("Overs", "overs"),
-                            ("Wickets", "wickets"), ("Runs conceded", "runs"), ("Economy", "economy"), ("Average", "average"),
-                            ("Bowling strike rate", "strike_rate"), ("Maidens", "maidens"), ("Dots", "dots"))),
-    ):
-        for row in rows:
-            values = [[text, row.get(key)] for text, key in fields]
-            if group == "Bowling":
-                values.append(["Best figures", "/".join(map(str, row["best"]))])
-            else:
-                values.append(["Boundaries", row["fours"] + row["sixes"]])
-            edition = f' · {row["version"]}' if row.get("version") else ""
-            blocks.append(R.details(group + edition, [E.grid(["Field", "Value"], values)], is_open=True))
-    return blocks
-
-
-def _stats(view, section, page, controls):
-    options = [("Batting", "stats"), ("Bowling", "bowl"), ("Teams", "teamsstats"), ("Records", "records")]
-    controls.rows.extend([[controls.nav(label, key) for label, key in options[:2]],
-                          [controls.nav(label, key) for label, key in options[2:]]])
-    if section == "player":
-        return _player(view, page)
-    if section == "teamsstats":
-        lines, keys = _page(view["standings"], page, 8, controls.nav, section)
-        controls.rows.append(keys)
-        return [R.heading("League team totals"), E.grid(["Team", "Runs", "Conceded", "Wins", "Losses"],
-            [[E.name(row["name"], 32), row["scored"] if row["faced"] else None,
-              row["conceded"] if row["bowled"] else None, row["won"], row["lost"]] for row in lines])]
-    stats = view["statistics"]
-    if section == "records":
-        batting, bowling = stats["batting"], stats["bowling"]
-        rows = []
-        if batting:
-            best = max(batting, key=lambda row: row["high"])
-            rows.extend([["Most runs", E.name(batting[0]["name"]), batting[0]["runs"]],
-                         ["Highest score", E.name(best["name"]), best["high"]]])
-        if bowling:
-            best = max(bowling, key=lambda row: (row["best"][0], -row["best"][1]))
-            rows.extend([["Most wickets", E.name(bowling[0]["name"]), bowling[0]["wickets"]],
-                         ["Best figures", E.name(best["name"]), "/".join(map(str, best["best"]))]])
-        return [R.heading("Tournament records"), E.grid(["Record", "Player", "Value"], rows) if rows else
-                R.paragraph("Records appear when official player performances are available.")]
-    bat = section == "stats"
-    scores = stats["batting" if bat else "bowling"]
-    values, keys = _page(scores, page, 7, controls.nav, section)
-    for row in values:
-        controls.rows.append([controls.nav(E.name(row["name"], 40), "player", row["player_id"])])
-    controls.rows.append(keys)
-    columns = ["Player", "Inns", "Runs", "Avg", "SR"] if bat else ["Player", "Overs", "Wkts", "Econ", "Best"]
-    rows = [[E.name(row["name"], 36), row["innings"], row["runs"], row["average"], row["strike_rate"]]
-            if bat else [E.name(row["name"], 36), row["overs"], row["wickets"], row["economy"],
-                         "/".join(map(str, row["best"]))] for row in values]
-    title = R.heading("Batting leaders" if bat else "Bowling leaders")
-    if not rows:
-        return [title, R.paragraph("No official performances have been recorded.")]
-    blocks = [title, E.grid(columns, rows), R.paragraph(R.italic("Select a player for their complete recorded figures."))]
-    if section == "stats" and view.get("leaderboard"):
-        blocks.append(R.details("Tournament star leaders", [E.grid(["#", "Manager", "Stars"], [
-            [item["rank"], E.name(item["name"], 30), item["stars"]] for item in view["leaderboard"][:6]])]))
     return blocks
 
 
@@ -361,13 +290,16 @@ def _awards(view, controls):
     if not awards:
         blocks.append(R.paragraph("Official honours appear when the tournament is final." if "honour_board" in view
                                   else "Honour Board is disabled for this tournament."))
-    for award in ("runs", "wickets", "player_of_tournament", "player_of_final", "winning_captain", "team_of_tournament"):
+    for award in ("runs", "wickets", "player_of_tournament", "player_of_final", "winning_captain", "team_of_tournament",
+                  "high_score", "figures", "strike_rate", "economy", "fours", "sixes", "fifties", "centuries",
+                  "catches", "stumpings", "runouts", "maidens", "potm"):
         winners = awards.get(award)
         if not winners:
             continue
         title = {"runs": "Orange Cap", "wickets": "Purple Cap", "player_of_tournament": "MVP · Player of the Tournament"}.get(award, LABELS[award])
         blocks.append(R.details(title, [E.grid(["Player", "Team", "Record"],
-            [[E.name(row["name"]), E.name(row["team"], 30), row["value"]] for row in winners[:11]])], is_open=award != "team_of_tournament"))
+            [[E.name(row["name"]), E.name(row["team"], 30), "/".join(map(str, row["value"]))
+              if isinstance(row["value"], list) else row["value"]] for row in winners[:11]])], is_open=award in ("runs", "wickets", "player_of_tournament", "player_of_final")))
     if controls.private and view.get("dynasty_history"):
         blocks.append(R.details("Franchise history", [E.grid(["Edition", "Wins", "Played"], [
             [E.name(row["event"], 32), row["wins"], row["played"]] for row in view["dynasty_history"][:6]])]))
@@ -426,16 +358,14 @@ def _home(view, controls):
     return blocks
 
 
-def render(view, section, page, nav, button, *, private):
-    controls = SimpleNamespace(rows=[], nav=nav, button=button, private=private,
+def render(view, section, page, nav, button, *, private, scorecard=None):
+    controls = SimpleNamespace(rows=[], nav=nav, button=button, private=private, scorecard=scorecard,
                                playoffs=any(row["stage"] == "playoff" for row in view["fixtures"]))
     blocks = [E.title(view["name"])]
     if section in FIXTURE_FILTERS:
         body = _fixtures(view, section, page, controls)
     elif section in ("table", "qual"):
         body = _table(view, section == "qual", controls)
-    elif section in ("stats", "bowl", "player", "teamsstats", "records"):
-        body = _stats(view, section, page, controls)
     elif section == "objectives":
         body = _objectives(view, page, controls)
     elif section == "rewards":

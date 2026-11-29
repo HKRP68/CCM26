@@ -64,7 +64,7 @@ def _new_totals():
 # Fields the aggregate only knows from the richer scorecards this upgrade
 # records. A championship that has only legacy scorecards leaves them ``None``
 # so a board can say "not recorded" instead of claiming a real zero.
-def _fold_extras(acc, line, before_hs):
+def _fold_extras(acc, line, before_hs, *, extra_counts=True):
     """Fold the extra per-match figures ``_apply_line`` does not touch.
 
     ``before_hs`` is ``acc``'s highest score before :func:`_apply_line` ran, so
@@ -83,11 +83,12 @@ def _fold_extras(acc, line, before_hs):
                 and acc["highest_score"] == runs:
             acc["highest_score_balls"] = int(line.get("bat_balls", 0) or 0)
     if line.get("bowled"):
-        acc["bowl_dots"] += int(line.get("bowl_dots", 0) or 0)
         acc["four_fers"] += int(int(line.get("bowl_wickets", 0) or 0) >= 4)
-    acc["keeper_catches"] += int(line.get("keeper_catches", 0) or 0)
-    acc["stumpings"] += int(line.get("stumpings", 0) or 0)
-    acc["runouts"] += int(line.get("runouts", 0) or 0)
+    if extra_counts:
+        if line.get("bowled"):
+            acc["bowl_dots"] += int(line.get("bowl_dots", 0) or 0)
+        for field in ("keeper_catches", "stumpings", "runouts"):
+            acc[field] += int(line.get(field, 0) or 0)
 
 
 def _performance_key(row):

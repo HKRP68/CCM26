@@ -854,7 +854,7 @@ def _overs_to_balls(overs):
     return o * 6 + b
 
 
-def _collect_player_lines(state):
+def _collect_player_lines(state, *, event=False):
     """Aggregate per (user_id, player identity) batting+bowling for this match.
 
     Mirrors the aggregation in handlers/match.py: each XI list belongs to one
@@ -865,23 +865,26 @@ def _collect_player_lines(state):
     bat_uid = state.get("bat_team_id")
     bowl_uid = state.get("bowl_team_id")
     if bat_uid is not None:
-        name_by_user[int(bat_uid)] = state.get("bat_team_name")
+        name_by_user[bat_uid if event else int(bat_uid)] = state.get("bat_team_name")
     if bowl_uid is not None:
-        name_by_user[int(bowl_uid)] = state.get("bowl_team_name")
+        name_by_user[bowl_uid if event else int(bowl_uid)] = state.get("bowl_team_name")
 
-    # (xi, stats, user_id, kind)
+    appearances = {}
+    if event:
+        from services.record_telemetry import batting_appearances
+        appearances = batting_appearances(state)
     feeds = [
-        (state.get("inn1_bat_xi"), state.get("inn1_bat_stats"), state.get("inn1_bat_team_id"), "bat"),
-        (state.get("inn1_bowl_xi"), state.get("inn1_bowl_stats"), state.get("inn1_bowl_team_id"), "bowl"),
-        (state.get("bat_xi"), state.get("bat_stats"), state.get("bat_team_id"), "bat"),
-        (state.get("bowl_xi"), state.get("bowl_stats"), state.get("bowl_team_id"), "bowl"),
+        (state.get("inn1_bat_xi"), state.get("inn1_bat_stats"), state.get("inn1_bat_team_id"), "bat", 1),
+        (state.get("inn1_bowl_xi"), state.get("inn1_bowl_stats"), state.get("inn1_bowl_team_id"), "bowl", 1),
+        (state.get("bat_xi"), state.get("bat_stats"), state.get("bat_team_id"), "bat", 2),
+        (state.get("bowl_xi"), state.get("bowl_stats"), state.get("bowl_team_id"), "bowl", 2),
     ]
 
     agg = {}  # key -> entry
-    for xi, stats, uid, kind in feeds:
+    for xi, stats, uid, kind, innings in feeds:
         if not xi or uid is None:
             continue
-        uid = int(uid)
+        uid = uid if event else int(uid)
         stats = stats or {}
         for p in xi:
             rid = p.get("roster_id")
@@ -897,6 +900,8 @@ def _collect_player_lines(state):
                 "hattricks": 0, "bowled": False,
             })
             st = stats.get(str(rid), {}) or {}
+            if event:
+                entry.update(team_id=uid, version=p.get("version"), role=p.get("category"))
             if kind == "bat":
                 entry["bat_runs"] += int(st.get("runs", 0) or 0)
                 entry["bat_balls"] += int(st.get("balls", 0) or 0)
@@ -908,7 +913,8 @@ def _collect_player_lines(state):
                     if balls is not None:
                         entry[f"balls_to_{threshold}"] = balls
                 entry["bat_out"] = entry["bat_out"] or bool(st.get("out"))
-                if st.get("balls") or st.get("out"):
+                if (st.get("balls") or st.get("out") or event and (
+                        st.get("batted") or st.get("runs") or str(rid) in appearances.get(innings, {}))):
                     entry["batted"] = True
             else:
                 entry["bowl_wickets"] += int(st.get("wickets", 0) or 0)
@@ -916,9 +922,14 @@ def _collect_player_lines(state):
                 entry["bowl_balls"] += int(st.get("balls", 0) or 0)
                 entry["bowl_dots"] += int(st.get("dots", 0) or 0)
                 entry["hattricks"] += int(bool(st.get("hattrick")))
-                if st.get("balls"):
+                if st.get("balls") or event and (st.get("runs") or st.get("wickets")):
                     entry["bowled"] = True
+                    if event:
+                        entry.update(bowl_dots=st.get("dots"), maidens=st.get("maidens"),
+                                     hattricks=int(bool(st.get("hattrick"))) if "hattrick" in st else None)
     lines = list(agg.values())
+    if event:
+        return lines
     if lines and state.get("pitch_type"):
         lines[0]["played_pitch"] = state["pitch_type"]
     from services.record_telemetry import detail

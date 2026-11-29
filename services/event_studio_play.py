@@ -514,6 +514,13 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
     detail = {"reason": reason} if reason else {}
     if kind == "completed":
         winner, detail = cricket.match_result(game.state)
+        if config["kind"] == "live":
+            from services import event_studio_stats
+            card = event_studio_stats.capture(game.state, game.home, game.away, winner, detail, {entry.team_key})
+            if card is not None:
+                detail["scorecard"] = card
+            elif detail.get("innings"):
+                raise ValueError("The terminal fixture scorecard could not be verified.")
     elif kind == "forfeited":
         winner = game.away if game.home == entry.team_key else game.home
     if user_game and kind in ("completed", "success", "failed"):
@@ -1020,7 +1027,7 @@ def game_view(game, result, human, now, config, *, paused=False, track="tourname
     if result:
         view["result"] = {"kind": result.kind, "winner": names[result.winner]["name"] if result.winner else None,
                           "outcome": "win" if result.winner == human else "loss" if result.winner else result.kind,
-                          **{key: value for key, value in result.detail.items() if key != "performance"}}
+                          **{key: value for key, value in result.detail.items() if key not in ("performance", "scorecard")}}
         if personal and config["kind"] == "live" and result.kind in ("completed", "forfeited"):
             outcome = "tie" if result.winner is None else view["result"]["outcome"]
             view["result"]["points"] = 0 if result.kind == "forfeited" else config["points"][outcome]
@@ -1161,6 +1168,9 @@ def scorecard(db, user, game_id):
     game = db.get(StudioGame, game_id) if entry else None
     if not game or not game.state or game.status in UNPLAYED:
         raise ValueError("This game has no scorecard.")
+    result = db.get(StudioResult, game.id)
+    if result and result.detail.get("scorecard"):
+        return result.detail["scorecard"]
     from services.match_webapp_service import approach_scorecard
     return approach_scorecard(game.state)
 
@@ -1240,7 +1250,7 @@ def progression(db, user, event_id):
     if entry is None:
         raise ValueError("Join this event to see track progression.")
     return {"leaderboard": progress.leaderboard(db, entry, config),
-            "stats": progress.player_stats(_game_rows(db, entry))}
+            "stats": progress.player_stats(_game_rows(db, entry)) if config["kind"] != "live" else None}
 
 
 def extend_deadline(db, event, game_id, deadline, actor, reason, now):

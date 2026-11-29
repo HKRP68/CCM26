@@ -24,7 +24,7 @@ from services import cipl_picks as picks, event_studio as studio, event_studio_c
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
 from services import event_studio_awards as awards, event_studio_entry as paid_entry
-from services import event_studio_star_shop as star_shop
+from services import event_studio_star_shop as star_shop, event_studio_stats as cricket_stats
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
 from services import event_studio_progress as progression, event_studio_rules as rules, event_studio_schedule as schedule
 from services.activity_service import log_activity
@@ -451,11 +451,15 @@ def _rows(db, room):
 
 
 def _fixture(db, fixture_id, *, write=False):
-    row = db.get(StudioFixture, fixture_id)
+    # SQLite reserves the database writer before any fixture reads. Otherwise a
+    # parallel worker can read while the first settles and fail upgrading its
+    # read lock. Row-locking databases retain the event → room → fixture order.
+    sqlite_write = write and db.get_bind().dialect.name == "sqlite"
+    row = studio.lock(db, StudioFixture, fixture_id) if sqlite_write else db.get(StudioFixture, fixture_id)
     if not row:
         raise ValueError("Fixture is unavailable.")
     room, event, config = _room(db, row.competition_id, write=write)
-    if write:
+    if write and not sqlite_write:
         row = studio.lock(db, StudioFixture, fixture_id)
     return row, room, event, config
 
@@ -860,11 +864,15 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
     detail = {"reason": reason, "offender": offender} if reason else {}
     if kind == "completed":
         winner, detail = cricket.match_result(row.state)
+        managers = _managers(db, room, row)
+        scorecard = cricket_stats.capture(row.state, row.home, row.away, winner, detail, managers)
+        if scorecard is None:
+            raise ValueError("The terminal fixture scorecard could not be verified.")
+        detail["scorecard"] = scorecard
         if config["competition"].get("news"):
             detail["news_facts"] = cricket.news_facts(row.state)
-        if config["competition"].get("analytics") or config.get("ai_manager_seed"):
-            from services.competition_analytics import extract
-            detail["universe_telemetry"] = extract(row.state)
+        from services.competition_analytics import extract
+        detail["universe_telemetry"] = extract(row.state)
     db.add(StudioFixtureResult(fixture_id=row.id, kind=kind, winner=winner, detail=detail, recorded_at=now))
     row.status, row.next_pick_at = kind, None
     row.version += 1
@@ -890,18 +898,14 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
         deadline = event.closes_at + timedelta(days=config["claim_days"])
         stage = rules.fixture_rows(config)[row.fixture_key]["stage"]
         settings = config["competition"]
-        managers = _managers(db, room, row)
-        detailed = any(settings.get(key) for key in ("dressing_room", "honour_board", "news", "group_engagement", "analytics"))
-        performances = {team: progression.contribution(row.state, team)
-                        for team in ((row.home, row.away) if detailed else managers)}
-        if detailed:
-            for team, performance in performances.items():
-                xi = row.state.get("event_lineups", {}).get(team, row.setup.get("xis", {}).get(team, ()))
-                captain_roster = row.state.get("event_captains", {}).get(team)
-                captain = next((card["player_id"] for card in config["snapshot"][team]["squad"]
-                                if card["roster_id"] == captain_roster), None)
-                db.add(StudioTeamPerformance(fixture_id=row.id, team_key=team,
-                    detail={"players": performance, "xi": xi, "captain": captain}))
+        performances = {team: progression.contribution(row.state, team) for team in (row.home, row.away)}
+        for team, performance in performances.items():
+            xi = row.state.get("event_lineups", {}).get(team, row.setup.get("xis", {}).get(team, ()))
+            captain_roster = row.state.get("event_captains", {}).get(team)
+            captain = next((card["player_id"] for card in config["snapshot"][team]["squad"]
+                            if card["roster_id"] == captain_roster), None)
+            db.add(StudioTeamPerformance(fixture_id=row.id, team_key=team,
+                detail={"players": performance, "xi": xi, "captain": captain}))
         if settings.get("group_engagement"):
             highlights = []
             if settings.get("news"):
@@ -1219,7 +1223,7 @@ def _fixture_view(row, result, entrant, config, now, event, round_open, *, manag
             "can_start": personal and status == "scheduled" and round_open and _window(event, row, now),
             "managers": managers,
             "result": {"kind": result.kind, "winner": names[result.winner]["name"] if result.winner else None,
-                       **result.detail} if result else None}
+                       **{key: value for key, value in result.detail.items() if key != "scorecard"}} if result else None}
 
 
 def _progress(db, entrant, config, now):
@@ -1313,11 +1317,6 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
                 if entrant.team_key == min((fixture.home, fixture.away), key=seed_order.index):
                     view["trophy"] = "Tournament champion · advanced by seed"
     view["stars"] = _progress(db, entrant, config, now)
-    # Scores from AI fixtures feed standings, never human goal or player stats.
-    statistics = db.scalars(select(StudioContribution).join(StudioParticipant).where(
-        StudioParticipant.competition_id == room.id)).all()
-    view["statistics"] = progression.player_stats([(None, SimpleNamespace(kind="completed",
-        detail={"performance": row.performance})) for row in statistics])
     view["rewards"] = [_reward_view(row, now) for row in db.scalars(
         select(StudioCompetitionReward).filter_by(participant_id=entrant.id).order_by(StudioCompetitionReward.id))]
     if event_pass.enabled(config):
@@ -1350,8 +1349,13 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
         view["trophies"] = manager.trophies(db, user)
     if settings.get("honour_board"):
         snapshot = db.get(StudioHonourSnapshot, (room.id, 1))
-        view["honour_board"] = dict(snapshot.detail) if snapshot else {"awards": {}, "champion_name": None}
-        art = db.scalar(select(StudioAwardMedia.generated_at).filter_by(competition_id=room.id))
+        current = snapshot and snapshot.detail.get("rules_version") == 3
+        honours = snapshot.detail if current else (
+            insights.honour(_table_config(config), rows, board, cricket_stats.completed(
+                db, config, rows, {entry.team_key for entry in _entries(db, room) if entry.user_id is not None}))
+            if room.status == "completed" else None)
+        view["honour_board"] = dict(honours or {"awards": {}, "champion_name": None})
+        art = db.scalar(select(StudioAwardMedia.generated_at).filter_by(competition_id=room.id)) if current else None
         view["honour_board"]["media_ready"] = art is not None
     view["leaderboard"] = leaderboard(db, event, entrant, room.kind)
     return view

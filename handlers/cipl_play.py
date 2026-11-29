@@ -6309,7 +6309,7 @@ def _summary_rows(bat_stats, bat_xi, bowl_stats, bowl_xi, bpu=6):
     return bats[:4], bowls[:4]
 
 
-def _cipl_potm_select(state, winner_name=None):
+def _cipl_potm_select(state, winner_name=None, *, event=False, winner_team_id=None):
     """Pick the Player of the Match for a finished /cipl match, by impact points.
 
     Mirrors handlers/match.py:_calc_potm but reads CIPL state, whose batting/
@@ -6326,6 +6326,11 @@ def _cipl_potm_select(state, winner_name=None):
     is preferred. ``winner_name`` of ``None`` (or a non-team value such as
     "Match Tied") falls back to the plain overall highest impact.
     """
+    if not event and state.get("official_event") and state.get("innings") == 2:
+        event = True
+        result = cipl_match.compute_result(state)
+        if not result["tie"]:
+            winner_team_id = state["bat_team_id"] if result["margin_type"] == "wickets" else state["bowl_team_id"]
     if winner_name and winner_name not in (
             state.get("bat_team_name"), state.get("inn1_team"),
             state.get("inn1_bat_team"), state.get("bowl_team_name")):
@@ -6372,14 +6377,17 @@ def _cipl_potm_select(state, winner_name=None):
 
     players = {}  # roster_id -> {name, team, bat, bowl, bat_impact, bowl_impact}
 
-    def _add(xi, stats, *, team, is_bat):
+    def _add(xi, stats, *, team, side, is_bat):
         for p in xi or []:
             rid = p["roster_id"]
             st = (stats or {}).get(str(rid), {})
+            key = (side, rid) if event else rid
             entry = players.setdefault(
-                rid, {"rid": rid, "player_id": p.get("player_id"),
+                key, {"rid": rid, "player_id": p.get("player_id"),
                       "name": p.get("name", "Player"), "team": team,
                       "bat": {}, "bowl": {}, "bat_impact": 0, "bowl_impact": 0})
+            if event:
+                entry["team_id"] = side
             if is_bat:
                 entry["bat"] = st
                 entry["bat_impact"] += _bat_impact(st)
@@ -6389,13 +6397,17 @@ def _cipl_potm_select(state, winner_name=None):
                 entry["bowl_impact"] += _bowl_impact(st)
 
     _add(state.get("inn1_bat_xi"), state.get("inn1_bat_stats"),
-         team=inn1_bat_team, is_bat=True)
+         team=inn1_bat_team, side=state.get("inn1_bat_team_id"), is_bat=True)
     _add(state.get("inn1_bowl_xi"), state.get("inn1_bowl_stats"),
-         team=inn1_bowl_team, is_bat=False)
+         team=inn1_bowl_team, side=state.get("inn1_bowl_team_id"), is_bat=False)
     _add(state.get("bat_xi"), state.get("bat_stats"),
-         team=inn2_bat_team, is_bat=True)
+         team=inn2_bat_team, side=state.get("bat_team_id"), is_bat=True)
     _add(state.get("bowl_xi"), state.get("bowl_stats"),
-         team=inn2_bowl_team, is_bat=False)
+         team=inn2_bowl_team, side=state.get("bowl_team_id"), is_bat=False)
+    if event:
+        players = {key: p for key, p in players.items() if
+                   any(st.get(field) for st in (p["bat"], p["bowl"])
+                       for field in ("balls", "runs", "out", "wickets"))}
 
     # ── POTM scoring & selection ──────────────────────────────────────
     #  • Every player on the WINNING team gets a flat +15 impact bonus.
@@ -6404,9 +6416,12 @@ def _cipl_potm_select(state, winner_name=None):
     #    the one from the winning team.
     WINNING_TEAM_BONUS = 15
 
+    def winning_side(data):
+        return data["team_id"] == winner_team_id if event else winner_name and data.get("team") == winner_name
+
     for data in players.values():
         base = data["bat_impact"] + data["bowl_impact"]
-        if winner_name and data.get("team") == winner_name:
+        if winning_side(data):
             base += WINNING_TEAM_BONUS
         data["impact"] = base
 
@@ -6414,13 +6429,15 @@ def _cipl_potm_select(state, winner_name=None):
         return None
 
     ranked = sorted(players.values(), key=lambda d: d["impact"], reverse=True)
+    if event:
+        ranked.sort(key=lambda p: (-p["impact"], p["name"].casefold(), p["team_id"], p["rid"]))
     best = ranked[0]
-    if winner_name and len(ranked) >= 2:
+    if (winner_team_id if event else winner_name) and len(ranked) >= 2:
         second = ranked[1]
         if (best["impact"] - second["impact"]) <= 50:
             # Within 50 points — prefer a winning-team player from the top two.
             winners_in_top2 = [d for d in (best, second)
-                               if d.get("team") == winner_name]
+                               if winning_side(d)]
             if winners_in_top2:
                 best = max(winners_in_top2, key=lambda d: d["impact"])
     return best

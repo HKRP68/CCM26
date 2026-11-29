@@ -624,6 +624,26 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             return {"images": media.images}
         return api(read)
 
+    @app.post("/api/webapp/events-hub/statistics/<int:event_id>")
+    @csrf_exempt
+    def webapp_event_statistics(event_id):
+        from services import event_studio_stats as stats
+
+        def read(db, user, body, now):
+            view = stats.scope(db, user, event_id)
+            arguments = {key: body[key] for key in ("category", "team", "stage", "controller", "player", "search")
+                         if key in body}
+            return {"statistics": stats.stats_view(db, view, **arguments)}
+        return api(read)
+
+    @app.post("/api/webapp/events-hub/statistics/<int:event_id>/scorecard/<int:fixture_id>")
+    @csrf_exempt
+    def webapp_event_fixture_scorecard(event_id, fixture_id):
+        from services import event_studio_stats as stats
+
+        return api(lambda db, user, body, now: {"scorecard": stats.fixture_card(
+            db, stats.scope(db, user, event_id), fixture_id)})
+
     @app.post("/api/webapp/events-hub/fixture/<int:fixture_id>")
     @csrf_exempt
     def webapp_event_fixture(fixture_id):
