@@ -4,6 +4,7 @@ from math import ceil
 
 from services import event_rich as E, event_studio_stats as stats, rich_message as R
 from services import t20_championship_rich as boards
+from services.t20_championship_stats import overs
 from services.miniapp_buttons import miniapp_button
 
 
@@ -11,6 +12,20 @@ STAGES = (None, "league", "playoff")
 CONTROLLERS = (None, "human", "ai")
 STAGE_LABELS = ("All stages", "League stage", "Playoffs")
 CONTROLLER_LABELS = ("All managers", "Human-managed", "AI-managed")
+
+
+VIEWS = {
+    "stats": ("Tournament Statistics", "b", "runs"),
+    "bowl": ("Tournament Statistics", "b", "wkts"),
+    "player": ("Player Statistics", "l", "runs"),
+    "teamsstats": ("Team Statistics", "u", "runs"),
+    "records": ("Tournament Records", "r", "runs"),
+}
+
+
+def render_section(db, user, private, button, event_id, section, *, query=None, search_key=None):
+    _, tab, board = VIEWS[section]
+    return render(db, user, private, button, event_id, board=board, tab=tab, query=query, search_key=search_key)
 
 
 def _pager(index, size, total, button):
@@ -63,6 +78,50 @@ def _scorecard(card, part, controls):
     return blocks, keyboard
 
 
+def _team_board(matches, names, selected, teams, page, nav):
+    summaries = stats.team_summaries(matches, names, **selected)
+    index, pager = _pager(page, 8, len(summaries), lambda label, n: nav(label, "u", n))
+    rows, keyboard = [], []
+    for side, figures in summaries[index * 8:(index + 1) * 8]:
+        scored, conceded = figures["scored"], figures["conceded"]
+        rows.append([names[side], figures["played"], figures["wins"], figures["ties"],
+                     scored["runs"], overs(scored["balls"]) if scored["balls"] is not None else None,
+                     conceded["runs"], overs(conceded["balls"]) if conceded["balls"] is not None else None,
+                     conceded["wickets"]])
+        if not selected["team"]:
+            keyboard.append([nav(E.name(names[side], 52), "u", team=teams.index(side))])
+    if rows:
+        table = E.grid(["Team", "P", "W", "T", "Runs", "Overs faced", "Conceded", "Overs bowled", "Wkts"], rows)
+        blocks = [table]
+    else:
+        blocks = [R.paragraph("No completed fixtures match these team filters.")]
+    if selected["team"]:
+        keyboard.append([nav("Team player leaderboards"), nav("All teams", "u", team=0)])
+    keyboard.append(pager)
+    return blocks, keyboard
+
+
+def _record_board(totals, innings, nav):
+    blocks, keyboard = [], []
+    for group in boards.GROUPS:
+        rows, buttons = [], []
+        for key, cat in stats.CATEGORIES.items():
+            if cat.group != group:
+                continue
+            leaders = stats.ranked(key, totals, innings, limit=1)
+            if leaders:
+                player = leaders[0]
+                rows.append([cat.label, player["name"], player["team_name"], cat.value(player)])
+                buttons.append(nav(cat.label, category=key))
+        if rows:
+            blocks.append(R.details(R.bold(group), [E.grid(["Record", "Player", "Team", "Value"], rows)],
+                                    is_open=group == "Batting"))
+            keyboard.extend(buttons[i:i + 2] for i in range(0, len(buttons), 2))
+    if not blocks:
+        blocks.append(R.paragraph("Tournament records appear after completed fixtures have recorded player statistics."))
+    return blocks, keyboard
+
+
 def render(db, user, private, button, event_id, *, board="runs", team_index=0, scope_code="00",
            tab="b", value="0", query=None, fixture_back=None, search_key=None):
     view = stats.scope(db, user, event_id)
@@ -83,7 +142,9 @@ def render(db, user, private, button, event_id, *, board="runs", team_index=0, s
         return button(label, "es", user.telegram_id, event_id, category, team, code, tab, ref)
 
     home = button("Home", "panel", user.telegram_id, event_id, "home", 0)
-    title = f"{view.event.name} · Tournament Statistics"
+    label = {"l": "Player Statistics", "p": "Player Statistics",
+             "r": "Tournament Records", "u": "Team Statistics"}.get(tab, "Tournament Statistics")
+    title = f"{view.event.name} · {label}"
     team_names = {key: side["name"] for key, side in view.config["snapshot"].items()}
     team_label = team_names.get(selected["team"], "All teams")
     summary = " · ".join((team_label, STAGE_LABELS[stage_index], CONTROLLER_LABELS[controller_index]))
@@ -124,21 +185,35 @@ def render(db, user, private, button, event_id, *, board="runs", team_index=0, s
         return _panel(blocks, [*keyboard, pager, [nav("Back"), home]])
 
     if tab == "t":
-        page, pager = _pager(int(value), 12, len(teams), lambda text, index: nav(text, "t", index))
+        target, _, requested = value.partition(".")
+        if target not in ("b", "u", "r"):
+            target, requested = "b", value  # menus sent before views had individual filters
+        page, pager = _pager(int(requested or 0), 12, len(teams),
+                             lambda text, index: nav(text, "t", f"{target}.{index}"))
+        ref = f"{target}.{page}"
         blocks.append(R.heading("Filter statistics", 3))
         keyboard.extend([
-            [nav(label, "t", page, code=f"{index}{controller_index}")
+            [nav(label, "t", ref, code=f"{index}{controller_index}")
              for index, label in enumerate(STAGE_LABELS)],
-            [nav(label, "t", page, code=f"{stage_index}{index}")
+            [nav(label, "t", ref, code=f"{stage_index}{index}")
              for index, label in enumerate(CONTROLLER_LABELS)],
         ])
         choices = list(enumerate(teams))[page * 12:(page + 1) * 12]
-        keyboard.extend([[nav(E.name(team_names.get(team, "All teams"), 38), "t", page, team=index)
+        keyboard.extend([[nav(E.name(team_names.get(team, "All teams"), 38), "t", ref, team=index)
                           for index, team in choices[i:i + 2]] for i in range(0, len(choices), 2)])
-        return _panel(blocks, [*keyboard, pager, [nav("Apply filters"), nav("Reset", team=0, code="00")], [home]])
+        return _panel(blocks, [*keyboard, pager, [nav("Apply filters", target),
+                                                  nav("Reset", target, team=0, code="00")], [home]])
 
     matches = list(stats.scoped_matches(db, view))
+    if tab == "u":
+        body, keyboard = _team_board(matches, team_names, selected, teams, int(value), nav)
+        return _panel([*blocks, *body], [*keyboard, [nav("Filters", "t", "u.0"), nav("Leaderboards"), home]])
+
     totals, history, innings = stats.aggregate(matches, **selected)
+    if tab == "r":
+        body, keyboard = _record_board(totals, innings, nav)
+        return _panel([*blocks, *body], [*keyboard, [nav("Filters", "t", "r.0"), nav("Leaderboards"), home]])
+
     if tab in ("l", "p"):
         ref, _, requested = value.partition(".")
         found = stats.select_players(totals, query or "")
@@ -173,7 +248,10 @@ def render(db, user, private, button, event_id, *, board="runs", team_index=0, s
                              lambda text, index: nav(text, "l", f"{index}~{search_key}" if search_key else index))
         blocks.extend([R.heading("Find a player", 3),
                        R.paragraph([R.code(f"/eventplayer {event_id} PLAYER NAME"), " searches by name."])])
-        if query:
+        if query and not found:
+            blocks.append(R.paragraph(f'No player matches “{query}” in this tournament. Try part of the name, '
+                                      'or choose another joined tournament.'))
+        elif query:
             blocks.append(R.paragraph(f'{len(found)} matches for “{query}”'))
         elif not found:
             blocks.append(R.paragraph("Player profiles appear after fixtures are completed."))
@@ -204,5 +282,5 @@ def render(db, user, private, button, event_id, *, board="runs", team_index=0, s
     if len(ranked) > boards.BOARD_OPEN:
         keyboard.append([nav("Ranks 1–10", ref=0) if second else nav("Ranks 11–25", ref=1)])
     keyboard.extend([[nav("Filters", "t"), nav("Player search", "l")],
-                     [nav("Scorecards", "x"), home]])
+                     [nav("Team stats", "u"), nav("Records", "r")], [nav("Scorecards", "x"), home]])
     return _panel(blocks, keyboard)

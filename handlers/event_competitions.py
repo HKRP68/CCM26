@@ -16,17 +16,23 @@ from models_events import StudioCompetition, StudioFixtureResult, StudioParticip
 from services import cipl_picks as picks, event_studio as studio, event_studio_competition as play
 from services import event_studio_broadcast as broadcast
 from services import event_studio_objectives as goals, event_studio_play as legacy, rich_message as rich
+from services.command_catalog import EVENT_STATISTICS_HELP
 from services.economy_transactions import reserve_miniapp_action
 from services import event_rich as ER, event_studio_stats as statistics
 from services.miniapp_buttons import miniapp_button
 
 logger = logging.getLogger(__name__)
 OWNER_ACTIONS = frozenset({"browser", "open", "close", "teams", "confirm_team", "create", "invite_help",
-                           "panel", "joined", "next_fixture", "catalog", "career", "es", "ep", "ei"})
+                           "panel", "joined", "next_fixture", "catalog", "career", "es", "ep", "ei", "et"})
 _LOCAL_CONTROL_SECRET = token_bytes(32)
+STATS_COMMANDS = {
+    "eventstats": "stats", "eventtournamentstats": "stats",
+    "eventplayer": "player", "eventstatstour": "player",
+    "eventteamstats": "teamsstats", "eventrecords": "records",
+}
 SECTIONS = {
     "myevent": "home", "eventfixtures": "fixtures", "eventobjectives": "objectives", "eventtable": "table",
-    "eventqualification": "qual", "eventstats": "stats", "eventtournamentstats": "stats", "eventrewards": "rewards", "eventpass": "rewards",
+    "eventqualification": "qual", "eventrewards": "rewards", "eventpass": "rewards",
     "eventclaim": "claim", "eventnews": "news", "eventhistory": "history", "eventawards": "history",
     "trophies": "history", "manager": "manager", "eventdressing": "dressing",
     "eventshop": "shop", "starshop": "shop",
@@ -111,10 +117,8 @@ def event_panel(db, user, event_id, now, *, private=True, section=None, page=0):
     from handlers import event_competition_cards as cards, event_statistics
 
     section = section or "home"
-    if section in ("stats", "bowl", "player", "teamsstats", "records"):
-        return event_statistics.render(db, user, private, _button, event_id,
-                                       board={"bowl": "wkts", "records": "hs"}.get(section, "runs"),
-                                       tab="l" if section == "player" else "b")
+    if section in event_statistics.VIEWS:
+        return event_statistics.render_section(db, user, private, _button, event_id, section)
     if not private and section in ("rewards", "claim", "manager", "shop"):
         link = miniapp_button("Open privately", f"events_{event_id}", is_private=False)
         return ER.panel([rich.paragraph("Open this section in a private chat or the Mini App.")],
@@ -340,7 +344,51 @@ def _legacy_joined(db, user, event_id, now, section):
     return ER.panel(blocks, buttons)
 
 
-def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searches=None):
+def _remember_search(searches, query, event_id):
+    if query and searches is not None:
+        if len(searches) >= 12:
+            searches.pop(next(iter(searches)), None)
+        key = token_hex(4)
+        searches[key] = (event_id, query)
+        return key
+    return None
+
+
+def _stats_tournaments(db, user, private, section, event_id, page, searches, key, query):
+    from handlers import event_statistics
+
+    if section not in event_statistics.VIEWS:
+        raise ValueError("Choose a Live Event statistics view.")
+    events = statistics.joined_events(db, user)
+    if not events:
+        raise ValueError("You have no joined Live Event tournaments. Use /event to browse and join one.")
+    if event_id and not any(joined_id == event_id for joined_id, _ in events):
+        raise ValueError("That Live Event tournament is unavailable to you. Run the command without an event ID to see your joined tournaments.")
+    if key:
+        saved = (searches or {}).get(key)
+        if not saved or (saved[0] is not None and saved[0] != event_id):
+            raise ValueError("Run /eventplayer again to start a new player search.")
+        query = saved[1]
+    if not event_id and len(events) == 1:
+        event_id = events[0][0]
+    if event_id:
+        search_key = _remember_search(searches, query, event_id) if section == "player" else None
+        return event_statistics.render_section(db, user, private, _button, event_id, section,
+                                               query=query, search_key=search_key)
+
+    key = key or _remember_search(searches, query, None) or "-"
+    title, _, _ = event_statistics.VIEWS[section]
+    blocks = [ER.title(title), rich.paragraph("Choose a joined Live Event tournament.")]
+    if query:
+        blocks.append(ER.label("Player search", query))
+    page, pager = event_statistics._pager(page, 10, len(events), lambda label, index:
+        _button(label, "et", user.telegram_id, section, 0, key, index))
+    rows = [[_button(f"{ER.name(name, 45)} · #{joined_id}", "et", user.telegram_id, section, joined_id, key, 0)]
+            for joined_id, name in events[page * 10:(page + 1) * 10]]
+    return ER.panel(blocks, [*rows, *([pager] if pager else [])])
+
+
+def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searches=None, stats_query=None):
     from handlers.event_studio import _user
 
     now = datetime.utcnow()
@@ -355,21 +403,18 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
             db.commit()
             if delay:
                 raise ValueError(f"Try again in {delay}s.")
+        if action == "et":
+            _, _, section, event, key, page = parts
+            return _stats_tournaments(db, user, private, section, int(event), int(page), searches,
+                                      None if key == "-" else key, stats_query)
         if action in ("es", "ep", "player"):
             from handlers import event_statistics
 
             if action == "player":
-                event_id = int(parts[1]) if parts[1] else statistics.latest_event(db, user)
-                if event_id is None:
-                    raise ValueError("Join a Live Event to view player statistics.")
+                event_id = int(parts[1])
                 board, team, code = parts[3:] if len(parts) > 3 else ("runs", "0", "00")
                 query = parts[2]
-                key = None
-                if query and searches is not None:
-                    if len(searches) >= 12:
-                        searches.pop(next(iter(searches)), None)
-                    key = token_hex(4)
-                    searches[key] = (event_id, query)
+                key = _remember_search(searches, query, event_id)
                 return event_statistics.render(db, user, private, _button, event_id, board=board,
                                                team_index=int(team), scope_code=code,
                                                tab="l", query=query, search_key=key)
@@ -416,6 +461,11 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
             return "Send /eventlobby followed by the lobby code, or open the invitation link.", [], None
         if action in ("open", "dash", "panel"):
             event_id = int(parts[2] if action != "dash" else parts[1])
+            if action == "panel":
+                from handlers import event_statistics
+
+                if parts[3] in event_statistics.VIEWS:
+                    return event_statistics.render_section(db, user, private, _button, event_id, parts[3])
             event, config = legacy._published(db, event_id)
             if not goals.tournament(config):
                 if private:
@@ -750,7 +800,7 @@ async def send_timeout_prompt(bot, fixture, *, skip_chat=None):
     except Exception:
         logger.exception("Unable to send the next prompt for competition fixture %s", fixture)
 
-async def _show(update, context, parts, *, edit=False):
+async def _show(update, context, parts, *, edit=False, stats_query=None):
     chat, user = update.effective_chat, update.effective_user
     if not chat or not user:
         return
@@ -771,7 +821,7 @@ async def _show(update, context, parts, *, edit=False):
         text, buttons, blocks = await asyncio.to_thread(
             _dispatch, user.id, chat.id, chat.type == "private", parts,
             context.user_data.setdefault("competition_xi", {}), delivery,
-            context.user_data.setdefault("event_stats_searches", {}))
+            context.user_data.setdefault("event_stats_searches", {}), stats_query)
         blocks = blocks or ER.from_html(text)
         markup = InlineKeyboardMarkup(buttons) if buttons else None
         action = parts[0]
@@ -809,7 +859,7 @@ async def _show(update, context, parts, *, edit=False):
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
         else:
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup,
-                                         native_buttons=action in ("browser", "open", "panel", "teams", "es", "ep"))
+                                         native_buttons=action in ("browser", "open", "panel", "teams", "es", "ep", "et"))
     except studio.Conflict as exc:
         await update.effective_message.reply_text(str(exc))
         if parts[0] in ("seat", "start", "cancel", "ready", "unready", "accept_host", "offer_host"):
@@ -892,18 +942,23 @@ async def command(update, context):
                 ("/event", "Browse current Live Events"), ("/myevent", "Open your tournament dashboard"),
                 ("/eventjoin", "Use an invite or find a lobby"), ("/eventroom", "Check your registration"),
                 ("/eventplay", "Play or resume a match"), ("/eventobjectives", "Track and claim stars"),
-                ("/eventstats", "Browse official tournament statistics"),
-                ("/eventplayer PLAYER NAME", "Find a player’s tournament profile"))])]
+                *EVENT_STATISTICS_HELP)]),
+                  rich.paragraph("Choose a tournament when you have several entries, or add its event ID to the command.")]
         rows = [[_button("Browse events", "browser", telegram_id, 0), _button("My event", "joined", telegram_id, "home")]]
         await rich.send_rich_message(context.bot, update.effective_chat.id, blocks, ER.compatibility_html(blocks),
                                      reply_markup=InlineKeyboardMarkup(rows))
-    elif name in ("eventplayer", "eventstatstour"):
-        event_id = args[0] if args and args[0].isdigit() else ""
-        query = " ".join(args[bool(event_id):])
-        if len(query) > 150:
+    elif name in STATS_COMMANDS:
+        section = STATS_COMMANDS[name]
+        has_event = bool(args and args[0].isascii() and args[0].isdigit())
+        event_id = args[0] if has_event else "0"
+        query = " ".join(args[int(has_event):])
+        if section == "player" and len(query) > 150:
             await update.effective_message.reply_text("Enter a player name of up to 150 characters.")
             return
-        await _show(update, context, ["player", event_id, query])
+        if section != "player" and query:
+            await update.effective_message.reply_text(f"Use /{name} or /{name} EVENT ID.")
+            return
+        await _show(update, context, ["et", str(telegram_id), section, event_id, "-", "0"], stats_query=query)
     elif name == "manager" and not args:
         await _show(update, context, ["career", str(telegram_id)])
     elif name in SECTIONS:

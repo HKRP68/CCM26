@@ -1119,6 +1119,24 @@ def _send_admin_reply_blocking(chat_id, text):
         chat_id, "📬 <b>Admin reply to your /report:</b>\n\n" + text)
 
 
+def register_live_event_handlers(app):
+    from handlers.event_studio import command as event_command, callback as event_callback
+    from handlers.event_competitions import (
+        command as competition_command, callback as competition_callback, player_search_reply,
+    )
+
+    app.add_handler(CommandHandler(["eventplay", "myevents", "moments", "bossbattles", "bossbattle"], event_command))
+    app.add_handler(CommandHandler(
+        ["event", "events", "liveevents", "hotevents", "eventjoin", "eventlobby", "eventroom", "eventhelp", "myevent",
+         "eventfixtures", "eventobjectives", "eventtable", "eventqualification", "eventstats", "eventtournamentstats",
+         "eventstatstour", "eventplayer", "eventteamstats", "eventrecords", "eventrewards", "eventpass", "eventclaim",
+         "eventnews", "eventhistory", "eventawards", "eventshop", "starshop", "trophies", "manager", "eventdressing"],
+        competition_command))
+    app.add_handler(CallbackQueryHandler(competition_callback, pattern=r"^ec:"))
+    app.add_handler(MessageHandler(filters.TEXT & filters.REPLY & ~filters.COMMAND, player_search_reply), group=-2)
+    app.add_handler(CallbackQueryHandler(event_callback, pattern=r"^ev:"))
+
+
 def main():
     setup_logging()
     install_reply_defaults()
@@ -1615,20 +1633,7 @@ def main():
         # ── Command handlers ─────────────────────────────────────────
         # ── Core commands + short aliases ────────────────────────────
         from handlers.botstatus import botstatus_handler
-        from handlers.event_studio import command as event_command, callback as event_callback
-        app.add_handler(CommandHandler(["eventplay", "myevents", "moments", "bossbattles", "bossbattle"], event_command))
-        from handlers.event_competitions import (
-            command as competition_command, callback as competition_callback, player_search_reply,
-        )
-        app.add_handler(CommandHandler(
-            ["event", "events", "liveevents", "hotevents", "eventjoin", "eventlobby", "eventroom", "eventhelp", "myevent",
-             "eventfixtures", "eventobjectives", "eventtable", "eventqualification", "eventstats",
-             "eventtournamentstats", "eventstatstour", "eventplayer",
-             "eventrewards", "eventpass", "eventclaim", "eventnews", "eventhistory", "eventawards", "eventshop", "starshop",
-             "trophies", "manager", "eventdressing"], competition_command))
-        app.add_handler(CallbackQueryHandler(competition_callback, pattern=r"^ec:"))
-        app.add_handler(MessageHandler(filters.TEXT & filters.REPLY & ~filters.COMMAND, player_search_reply), group=-2)
-        app.add_handler(CallbackQueryHandler(event_callback, pattern=r"^ev:"))
+        register_live_event_handlers(app)
         from handlers.competition_universe import register as register_competition_universe
         register_competition_universe(app)
         app.add_handler(CommandHandler(["botstatus", "bstatus", "ping"], botstatus_handler))

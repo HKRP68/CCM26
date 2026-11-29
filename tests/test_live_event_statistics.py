@@ -75,7 +75,7 @@ def test_ai_fixture_settles_once_and_is_visible_only_in_its_tournament(sessions,
         assert not stats.stats_view(db, view, controller="human")["leaderboard"]["rows"]
         assert not stats.stats_view(db, view, stage="playoff")["leaderboard"]["rows"]
         assert not stats.stats_view(db, view, team=human_team)["leaderboard"]["rows"]
-        assert stats.latest_event(db, owner) == event_id
+        assert stats.joined_events(db, owner)[0][0] == event_id
         slug = ai["leaderboard"]["rows"][0]["player"]
         profile = stats.stats_view(db, view, player=slug)
         assert profile["matches"] == 1
@@ -190,7 +190,7 @@ def test_own_roster_records_the_rival_xi_and_both_controller_types(sessions):
         assert archive["controllers"] == {game.home: "human", game.away: "ai"}
         assert {p["team_id"] for p in archive["players"]} == {game.home, game.away}
         view = stats.scope(db, owner, event.id)
-        assert stats.latest_event(db, owner) == event.id
+        assert stats.joined_events(db, owner)[0][0] == event.id
         assert stats.stats_view(db, view, controller="ai")["leaderboard"]["rows"]
         assert stats.fixture_card(db, view, game.id)["potm_name"] == archive["potm_name"]
 

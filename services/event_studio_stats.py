@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from models_events import StudioEnrollment, StudioHonourSnapshot, StudioLobbyPolicy, StudioRevision, StudioTeamPerformance
 from services import cipl_match, event_studio_rules as rules, t20_championship_rich as boards
@@ -276,7 +276,8 @@ def scope(db, user, event_id):
     raise ValueError("Join this Live Event to view your tournament statistics.")
 
 
-def latest_event(db, user):
+def joined_events(db, user):
+    """List the Live Events with a stats scope belonging to this viewer."""
     from models_events import StudioEvent, StudioParticipant
 
     competitions = select(StudioParticipant.event_id.label("event_id"), StudioParticipant.joined_at.label("joined_at")).join(
@@ -287,7 +288,10 @@ def latest_event(db, user):
                         (StudioRevision.number == StudioEnrollment.revision)).where(
         StudioEnrollment.user_id == user.id, StudioRevision.config["kind"].as_string() == "live")
     joined = competitions.union_all(campaigns).subquery()
-    return db.scalar(select(joined.c.event_id).order_by(joined.c.joined_at.desc(), joined.c.event_id.desc()).limit(1))
+    recent = func.max(joined.c.joined_at)
+    return db.execute(select(StudioEvent.id, StudioEvent.name).join(joined, joined.c.event_id == StudioEvent.id)
+                      .where(StudioEvent.published_number.is_not(None))
+                      .group_by(StudioEvent.id, StudioEvent.name).order_by(recent.desc(), StudioEvent.id.desc())).all()
 
 
 def scoped_matches(db, view):
@@ -471,6 +475,31 @@ def filters(view, *, team=None, stage=None, controller=None):
     if controller not in (None, "human", "ai"):
         raise ValueError("Choose human-managed or AI-managed teams.")
     return dict(team=team, stage=stage, controller=controller)
+
+
+def team_summaries(matches, team_names, *, team=None, stage=None, controller=None):
+    """Team innings figures and results from completed fixture scorecards."""
+    fields = ("runs", "balls", "wickets")
+    totals = {key: dict(played=0, wins=0, ties=0, scored=dict.fromkeys(fields, 0), conceded=dict.fromkeys(fields, 0))
+              for key in team_names if team is None or key == team}
+    for fixture, result, template, card in matches:
+        if stage and template["stage"] != stage:
+            continue
+        innings = {row["team"]: row for row in result.detail.get("innings", ())}
+        for side, opponent in ((fixture.home, fixture.away), (fixture.away, fixture.home)):
+            if side not in totals or (controller and card["controllers"].get(side) != controller):
+                continue
+            total = totals[side]
+            total["played"] += 1
+            total["wins"] += int(result.winner == side)
+            total["ties"] += int(result.winner is None)
+            for target, source in (("scored", side), ("conceded", opponent)):
+                for field in fields:
+                    value = innings.get(source, {}).get(field)
+                    previous = total[target][field]
+                    total[target][field] = previous + value if value is not None and previous is not None else None
+    return sorted(((key, total) for key, total in totals.items() if total["played"]),
+                  key=lambda row: (-row[1]["played"], team_names[row[0]].casefold(), row[0]))
 
 
 def stats_view(db, view, *, category="runs", team=None, stage=None, controller=None, player=None, search=None):
