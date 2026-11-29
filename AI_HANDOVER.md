@@ -1,5 +1,49 @@
 # AI handover
 
+## Approach card match heading and batting score order
+
+Based on `7d38c5d`. The shared scoreboard now starts with the competition and
+format, followed by pitch, match number and innings. The batting team sits above
+the live score, with overs or balls and current run rate directly below. The
+chase table retains the required rate and win probabilities. The existing
+renderers still supply the player tables, expandable details and match controls.
+Both the native card and HTML fallback use this order.
+
+Before editing, the focused card, score insight, Live Event parity and live
+batting suites passed 67 tests and nine subtests. The expanded suite passed
+404 tests and nine subtests after the change:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_player_name_display.py tests/test_live_event_cipl_parity.py tests/test_live_batting_buttons.py tests/test_bot_match_flow.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_match_stall_recovery.py tests/test_approach_miniapp_play.py tests/test_long_format_matches.py
+```
+
+Chromium checks covered the Rich HTML and legacy fallback at 320px and 390px
+with long team names in T20, custom overs, The Hundred and ODI. Next, check
+the native rendering in a Telegram chat after deployment.
+
+## Compact Telegram Approach scoreboard and bowler selection
+
+Based on `da213a7`. The shared card in `handlers/cipl_play.py` groups both
+teams' innings in one native table and groups target, rates and the two win
+probabilities under the chase equation. Player tables use striped rows and
+short role markers. Score Insight and match metadata follow the player figures.
+The legacy HTML renderer uses the same score and chase data. The shared
+bowler picker uses `services/player_name_display.py` for compact labels and
+keeps the roster IDs, ratings, workload notes and callback data. The updated
+tests cover label collisions, alignment and parity with the legacy renderer.
+
+The first six suites below passed 93 tests on the baseline. The integrated
+command passed 404 tests and nine subtests with the existing virtualenv:
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_cipl_card_rich.py tests/test_score_insight_card.py tests/test_player_name_display.py tests/test_live_event_cipl_parity.py tests/test_live_batting_buttons.py tests/test_bot_match_flow.py tests/test_cipl_approach.py tests/test_cipl_drama.py tests/test_match_stall_recovery.py tests/test_approach_miniapp_play.py tests/test_long_format_matches.py
+```
+
+Chromium previews checked both renderers at 320px and 390px in T20, custom
+overs, The Hundred and ODI. The seven 320px examples had a 46px median
+reduction in card height. Next, verify the card and bowler buttons against a
+Telegram client with native Rich Text enabled.
+
 ## Telegram Approach card redesign
 
 Integrated on `origin/main` at `193b408`. `handlers/cipl_play.py` renders the
