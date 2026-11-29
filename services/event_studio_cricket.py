@@ -175,12 +175,21 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
         from handlers import cipl_play as cipl
         from services import event_studio_broadcast as broadcast, milestones
         before = state.pop("event_over_milestones", None) or milestones.snapshot(state)
+    # The final over of a live chase is revealed ball by ball, as /cipl reveals
+    # it (cipl_play._simulate_live_final_over). The engine already steps one
+    # delivery at a time for a Moment, so this reuses that; the difference from
+    # the ordinary game is that a Live Event over is one transaction, so the
+    # balls are captured for delivery rather than persisted individually. The
+    # seed makes a replay identical, so nothing a spectator saw can change.
+    ball_by_ball = bool(presentation and cipl._live_final_over(state))
     with match_random.use(rng_for(seed, f"delivery:{step}:{state.get('_rng_tick', 0)}")):
         while True:
             summary = match.simulate_over(state, pause_on_wicket=pause,
-                                          pause_after_delivery=moment is not None)
+                                          pause_after_delivery=moment is not None or ball_by_ball)
             if moment and moment["goal_type"] == "segment" and _moment_measure(state, moment) >= moment["goal"]:
                 return "success"
+            if ball_by_ball:
+                broadcast.final_ball(state, summary)
             if not summary.get("delivery_paused"):
                 break
         if summary.get("paused"):

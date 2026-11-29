@@ -24,8 +24,10 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from engine import match_random                                    # noqa: E402
 from handlers import cipl_play                                     # noqa: E402
-from services import cipl_match, milestones                        # noqa: E402
+from services import cipl_match, cipl_picks as picks, milestones    # noqa: E402
 from services import event_studio_broadcast as broadcast           # noqa: E402
+from services import event_studio_cricket as cricket               # noqa: E402
+from services.event_studio_rules import FORMATS                    # noqa: E402
 
 #: An arbitrary but fixed seed for the over itself. Note that the engine's drop
 #: and sledge layer (services/match_drama) draws from the **global** ``random``
@@ -44,6 +46,12 @@ OVER_SEED = 9200
 #: collapsed "⚙️ Manage match" section built by services.match_controls.attach.
 _LIVE_EVENT_PANEL_LABELS = {"🔄 Impact Player", "🏏 Manage batting",
                             "📺 Watch Match", "🎮 Play Match"}
+
+
+#: The engine version the T20 adapter pins. resolve_over refuses a state whose
+#: version does not match, which is how an event is stopped from being replayed
+#: on an engine it was not played on.
+_ENGINE = FORMATS["T20"]["engine"]
 
 
 def _xi(prefix):
@@ -68,7 +76,7 @@ def _event_twin(state):
     twin = deepcopy(state)
     twin.update(official_event=True, stats_disabled=True, is_vsbot=True,
                 is_bot_match=True, bot_difficulty="hard",
-                event_engine_version="x", event_broadcast=True,
+                event_engine_version=_ENGINE, event_broadcast=True,
                 event_match_key="competition-7", is_private=True,
                 play_mode="chat", bot_user_id="Beta",
                 event_human_teams=["Alpha"], chat_id=0,
@@ -300,3 +308,79 @@ def test_the_delivery_layer_forwards_the_crest_urls():
         {"inn1_logo_url": "/static/a.png", "inn2_logo_url": None},
         scorecard_delivery._SUMMARY_EVENT_KEYS)
     assert context == {"inn1_logo_url": "/static/a.png"}
+
+
+# ════════════════════════════════════════════════════════════════════
+# The final over of a live chase
+# ════════════════════════════════════════════════════════════════════
+
+def _ready_to_bowl(state):
+    """What prepare_pick/apply_pick would have committed before the over."""
+    state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+    state["bowling_approach"] = "aggressive"
+    state["batting_approach"] = "aggressive"
+    return state
+
+
+def _chase_state(*, need, balls_left=6):
+    """Second innings, chasing, with one over to go."""
+    state = _event_twin(_ordinary_state())
+    overs = state["overs"]
+    state.update(innings=2, inn1_runs=need + 20, inn1_wickets=5,
+                 inn1_overs=f"{overs}.0", inn1_team="Beta",
+                 target=need + 21, total_runs=21, total_wickets=0,
+                 current_over=overs, current_ball=6 - balls_left)
+    return _ready_to_bowl(state)
+
+
+def test_a_live_final_over_is_revealed_ball_by_ball():
+    """CIPL reveals the last over one delivery at a time; so must a fixture.
+
+    A Live Event over is one transaction, so the balls are captured for delivery
+    rather than persisted individually — the seed makes a replay identical, so
+    nothing a spectator saw can change underneath them.
+    """
+    state = _chase_state(need=12)
+    assert cipl_play._live_final_over(state), "the fixture is not a live final over"
+
+    resolved = cricket.resolve_over(state, "f" * 64, 0, human="Alpha")
+
+    rows = {}
+    for source, payload in state.get("_event_broadcasts") or ():
+        rows.setdefault(source.split(":")[0], []).append((source, payload))
+    balls = rows.get("ball") or []
+    assert balls, "the final over was not revealed ball by ball"
+    # One card per delivery revealed, each spaced as the ordinary game spaces it.
+    for _source, payload in balls:
+        assert payload["delay"] == cipl_play.FINAL_OVER_BALL_DELAY
+        assert payload["legacy"] is True
+        assert payload["text"]
+    # A wicket can park the over for an incoming-batter pick, in which case
+    # there is no recap yet — the balls already shown still stand, and the rest
+    # of the over follows on the next call.
+    if rows.get("over"):
+        order = [source for source, _ in (state.get("_event_broadcasts") or ())]
+        assert order.index(balls[0][0]) < order.index(rows["over"][0][0]), \
+            "the ball cards must be delivered before the recap"
+    else:
+        assert resolved is None, resolved
+
+
+def test_an_ordinary_over_is_not_revealed_ball_by_ball():
+    """Only a live final over gets the treatment — every other over is one card."""
+    state = _ready_to_bowl(_event_twin(_ordinary_state()))
+    assert not cipl_play._live_final_over(state)
+
+    cricket.resolve_over(state, "f" * 64, 0, human="Alpha")
+
+    sources = [source.split(":")[0] for source, _ in (state.get("_event_broadcasts") or ())]
+    assert "ball" not in sources
+    # An over that a wicket parked has no recap yet; either way, no ball cards.
+    assert "over" in sources or state["event_next_action"] == picks.PICK_ACTION[
+        picks.PICK_NEW_BATSMAN]
+
+
+def test_a_cards_delay_cannot_stall_the_outbox():
+    """A row outlives the code that wrote it, so the spacing is capped."""
+    assert broadcast.FINAL_BALL_MAX_DELAY >= cipl_play.FINAL_OVER_BALL_DELAY
+    assert broadcast.FINAL_BALL_MAX_DELAY <= 10

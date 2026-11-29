@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 LEASE = timedelta(minutes=2)
 MEDIA_COOLDOWNS = {}
 OVER_CARD_SECONDS = 2
+#: Ceiling on a card's own ``delay``. The value is written by this process, but
+#: a row outlives the code that wrote it, so a replay cannot stall the outbox.
+FINAL_BALL_MAX_DELAY = 5.0
 _picker_locks = WeakKeyDictionary()
 
 
@@ -142,6 +145,25 @@ def _capture_drama(state, summary, key, milestone_events, common):
         _capture(state, f"paid:{key}", text="\n".join(paid), legacy=True)
 
 
+def final_ball(state, summary):
+    """One delivery of the final over of a live chase.
+
+    cipl_play reveals these one at a time with FINAL_OVER_BALL_DELAY between
+    them. The outbox carries that spacing as the card's own ``delay`` so the
+    drama survives being delivered from a queue rather than inline.
+    """
+    from handlers import cipl_play as cipl
+
+    text = cipl._final_ball_text(state, summary)
+    if not text:
+        return
+    balls = state.get("event_final_balls", 0) + 1
+    state["event_final_balls"] = balls
+    key = f'{state["innings"]}-{summary.get("over_no") or state.get("current_over")}'
+    _capture(state, f"ball:{key}:{balls}", text=text, legacy=True,
+             delay=cipl.FINAL_OVER_BALL_DELAY)
+
+
 def innings_break(state, scorecard):
     from handlers.cipl_play import innings_break_card
 
@@ -203,7 +225,10 @@ def _reserve(match_kind=None, match_id=None, *, cards_only=False, media_only=Fal
         query = query.where(item.payload["text"].as_string().is_(None),
                             item.source != "summary")
     if before_break:
-        query = query.where(or_(item.source == "intro", item.source.startswith("over:")))
+        # Ball cards belong to the over they precede, so they ride with it
+        # rather than waiting for the pass that runs after the recap is retired.
+        query = query.where(or_(item.source == "intro", item.source.startswith("over:"),
+                                item.source.startswith("ball:")))
     if match_kind:
         query = query.where(item.match_kind == match_kind, item.match_id == match_id)
     if chat_id is not None:
@@ -248,6 +273,10 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
             return
         key, chat, payload, attempt = item
         try:
+            delay = payload.get("delay")
+            if delay:
+                # The final over's suspense: spacing carried by the card.
+                await asyncio.sleep(min(float(delay), FINAL_BALL_MAX_DELAY))
             route = payload.get("watch_match")
             markup = play_match_keyboard(route, chat_id=chat, is_private=chat > 0, label="📺 Watch Match") if route else None
             if "media" in payload:

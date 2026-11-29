@@ -116,17 +116,25 @@ directly supplied URL over the row lookup.
 **Presentation parity** sections; `/rcl`'s description updated in
 `services/command_catalog.py` and the `bot.py` menu.
 
+### 8. Final-over ball-by-ball reveal (done)
+`event_studio_cricket.resolve_over` now steps the final over of a live chase one
+delivery at a time — the engine already did this for Cricket Moments, so it
+reuses `pause_after_delivery` — and `broadcast.final_ball` captures one card per
+ball with the ordinary game's `FINAL_OVER_BALL_DELAY` carried as the card's own
+`delay`. `send_due` honours that spacing, capped by `FINAL_BALL_MAX_DELAY` so a
+replayed row cannot stall the outbox, and `before_break` now includes `ball:`
+so the balls are delivered ahead of the recap rather than after it is retired.
+
+The difference from `/cipl`: there, each ball is persisted before it is shown. A
+Live Event over is one transaction, so the balls are captured and the whole over
+rolls back together — but the seed makes a replay identical
+(`rng_for(seed, f"delivery:{step}:{tick}")`), so nothing a spectator saw can
+change underneath them.
+
 ## Pending
 
-- **Final-over ball-by-ball reveal.** `cipl_play._simulate_live_final_over`
-  persists and reveals each delivery of a live final over with
-  `FINAL_OVER_BALL_DELAY = 2.5`. A Live Event resolves the whole over inside its
-  transaction and delivers from the outbox, so parity needs one captured payload
-  per ball (`ball:<key>:<n>`) delivered in order with the same sleep. This is the
-  last real presentation gap, and it shows in the most dramatic moment of a
-  close chase. Not started.
 - `BOT_COMMANDS.md` (99 KB generated reference) not regenerated.
-- PostgreSQL and Chromium runs.
+- PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and Chromium runs.
 
 ### Deliberately out of scope (decided, documented)
 
@@ -145,20 +153,22 @@ directly supplied URL over the row lookup.
 
 ## Exact next implementation step
 
-Wire the final-over ball-by-ball reveal. In
-`services/event_studio_cricket.resolve_over`, when
-`cipl_play._live_final_over(state)` is true for the over about to be bowled,
-capture one payload per delivery (source `ball:<innings>-<over>:<n>`) carrying
-the same text `cipl_play._reveal_final_ball` renders, then let
-`present_picker`'s `media_only`/cards passes deliver them in order with
-`FINAL_OVER_BALL_DELAY` between sends. Watch two things: the row count per over
-multiplies, so keep the `limit` on that pass generous; and
-`_picker_receipts` must keep tracking only `over:<key>` and `result`, or picker
-rotation will start treating a ball card as the recap. Add a case to
-`tests/test_live_event_cipl_parity.py` that a final-over state captures one
-payload per ball, and one to
-`tests/test_live_event_gameplay_registration.py` that the picker still rotates
-exactly once.
+The plan's scope is complete; what remains is verification that this container
+cannot do alone.
+
+1. Run the PostgreSQL pass — the resolver's borrowed-session path (`db=`), the
+   `in_progress` index hit and `studio.lock(skip_locked=True)` all behave
+   differently there, and the last is a no-op on SQLite:
+   `CCM26_EVENT_TEST_POSTGRES=<dsn> python3 -m pytest -q --asyncio-mode=auto
+   tests/test_match_resolver.py tests/test_live_event_cipl_parity.py
+   tests/test_live_event_gameplay_registration.py tests/test_event_competitions.py
+   -k 'not miniapp'`
+2. Run the Chromium cases (they `importorskip` and were skipped here).
+3. Regenerate `BOT_COMMANDS.md` if the project has a generator for it; otherwise
+   hand-edit `/rcl`'s line to match `services/command_catalog.py`.
+4. Staging check of the one thing no test covers: that a real Telegram client
+   renders the pinned-HTML over recap and the spaced final-over cards as
+   intended. The transport is asserted, the appearance is not.
 
 ## Modified files
 
@@ -168,8 +178,8 @@ exactly once.
 | `handlers/event_studio.py` | `auto=` flag, `parse_token`, `_PANEL_ACTION`/`_PANEL_EXTRA` (impact/bat), `recover` action, `PAUSED_TEXT` |
 | `handlers/event_competitions.py` | `match_command` verb/surface/extra maps, `recover`, surface read at `parts[3]` |
 | `services/event_studio_competition.py` | `action(..., surface=)` |
-| `services/event_studio_broadcast.py` | `_capture_drama`, `legacy` transport, `_send_card`, `media_only` reserve + `present_picker` pass |
-| `services/event_studio_cricket.py` | pins `event_crests` into the match state |
+| `services/event_studio_broadcast.py` | `_capture_drama`, `final_ball`, `legacy` transport, `_send_card`, `media_only` reserve + `present_picker` pass, per-card `delay` |
+| `services/event_studio_cricket.py` | pins `event_crests`; steps the final over ball by ball |
 | `services/scorecard_delivery.py` | crest URLs registered as summary identity keys |
 | `services/card_identity.py` | `summary_visuals` prefers a supplied crest URL |
 | `docs/live-event-gameplay-registration.md` | Commands + Presentation parity sections |
@@ -197,6 +207,8 @@ exactly once.
 - `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks` — `0 != 1`, fails at `d03961c`.
 - `tests/test_match_handover.py` — 3 failures **only in a combined run**; passes
   14/14 alone. Cross-suite pollution via `tests/_module_swap.py`.
+- `tests/test_odi_approach.py::test_bot_difficulty_reentry_creates_a_real_odi_draft`
+  — fails identically with this work stashed.
 
 **Environment gaps in the repo itself:**
 
@@ -224,7 +236,9 @@ python3 -m pytest -q --asyncio-mode=auto <paths>
 |---|---|
 | All five new/extended suites together, 3 consecutive runs | 138 passed, 1 skipped |
 | `test_match_resolver.py` | 54 passed |
-| `test_live_event_cipl_parity.py` | 10 passed (6 consecutive runs, after pinning the flavour line) |
+| `test_live_event_cipl_parity.py` | 13 passed (8 consecutive runs) |
+| CIPL + guards + new suites (19 suites) | 518 passed, 1 pre-existing failure |
+| Events suites (6) | 153 passed, 7 skipped |
 | Card-pipeline regression (`scorecard_delivery`, `match_summary_delivery`, `cipl_card_rich`, `event_studio`, `event_competitions` + the new suites) | 321 passed, 3 skipped |
 | `test_live_event_gameplay_registration.py` | 22 passed, 1 skipped |
 | `test_roster_lock.py` | 26 passed |
@@ -238,6 +252,11 @@ media-timing test fails when the `media_only` pass is removed, and the parity
 harness was red on all three gaps before they were closed.
 
 Not yet run: PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and the Chromium cases.
+
+**Three flaky assertions were caught and fixed before they shipped**, all the
+same root cause — the engine's drama and wicket outcomes are not reproducible,
+so an assertion must not depend on them. The final-over tests now tolerate an
+over that a wicket parks (no recap yet) and assert only what is invariant.
 
 **Flakiness caught and fixed during this session** — worth knowing before adding
 drama assertions: `test_a_dropped_catch_reaches_the_chat` failed ~4 runs in 5
