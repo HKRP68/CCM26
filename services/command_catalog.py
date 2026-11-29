@@ -63,7 +63,7 @@ COMMAND_CATEGORIES = (
         '/undoclear <action ID> - Group/bot admins: undo a clear within 10 minutes',
         '/removematch @user - Admin: remove a player stuck in a match',
         '/resume /r - If buttons disappear mid-match',
-        '/rcl - Resume a stuck Challenge League (/cipl) match',
+        '/rcl - Resume a stuck Challenge League (/cipl) or Live Event match',
         '/handover /transfermatch @manager - Offer live tournament control to your team’s owner/co-owner; receiver accepts within 60 seconds',
     )),
     ('Events', (

@@ -298,6 +298,8 @@ _SUMMARY_EVENT_KEYS = {
     "inn2_tournament_team_id": "inn2_team_id",
     "inn1_challenge_team_id": "inn1_challenge_team_id",
     "inn2_challenge_team_id": "inn2_challenge_team_id",
+    "inn1_logo_url": "inn1_logo_url",
+    "inn2_logo_url": "inn2_logo_url",
 }
 
 

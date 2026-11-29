@@ -563,6 +563,7 @@ def summary_visuals(session, *, inn1_team=None, inn2_team=None,
                     potm_player_id=None, potm_name=None, league_key=None,
                     tournament_id=None, inn1_team_id=None, inn2_team_id=None,
                     inn1_challenge_team_id=None, inn2_challenge_team_id=None,
+                    inn1_logo_url=None, inn2_logo_url=None,
                     potm_card=False, include_style=True, special_graphics=None):
     """Every branded argument the summary card takes.
 
@@ -570,6 +571,10 @@ def summary_visuals(session, *, inn1_team=None, inn2_team=None,
     card gets both crests, both colours, the portrait and the current theme.
     Unless ``include_style`` is off it also gets the admin's text settings and
     flourish switch.
+
+    ``inn1_logo_url``/``inn2_logo_url`` name a crest directly, for a side that
+    has no row to look one up by — a Live Event fixture's franchise lives in the
+    event's published revision, not in ``ChallengeTeam``. Given one, it wins.
 
     ``inn1_team_id``/``inn2_team_id`` are ``TournamentTeam`` ids and
     ``inn1_challenge_team_id``/``inn2_challenge_team_id`` are ``ChallengeTeam``
@@ -620,10 +625,12 @@ def summary_visuals(session, *, inn1_team=None, inn2_team=None,
     visuals = {
         "inn1_color": colour1,
         "inn2_color": colour2,
-        "inn1_logo_png": team_logo_png(session, user_id=inn1_user_id,
-                                       team_name=inn1_team, **event1),
-        "inn2_logo_png": team_logo_png(session, user_id=inn2_user_id,
-                                       team_name=inn2_team, **event2),
+        "inn1_logo_png": (_event_logo_bytes(inn1_logo_url)
+                          or team_logo_png(session, user_id=inn1_user_id,
+                                           team_name=inn1_team, **event1)),
+        "inn2_logo_png": (_event_logo_bytes(inn2_logo_url)
+                          or team_logo_png(session, user_id=inn2_user_id,
+                                           team_name=inn2_team, **event2)),
         "potm_photo_png": potm_portrait_png(session, player_id=potm_player_id,
                                             name=potm_name),
     }

@@ -6628,6 +6628,7 @@ def cipl_summary_payload(state, result):
     # nothing — plus the franchise and competition ids, so a CIPL side wears
     # its franchise's crest rather than whatever its manager set with
     # /setteamlogo. ``render_card`` resolves the visuals from these.
+    crests = state.get("event_crests") or {}
     inn1_uid = inn2_uid = None
     if not state.get("official_event"):
         try:
@@ -6669,6 +6670,10 @@ def cipl_summary_payload(state, result):
         "tournament_id": state.get("tournament_id"),
         "inn1_challenge_team_id": _cipl_challenge_team_id(state, inn1_uid),
         "inn2_challenge_team_id": _cipl_challenge_team_id(state, inn2_uid),
+        # A Live Event side's crest: the published revision's own URL, since it
+        # has neither a ChallengeTeam row nor a manager to resolve one from.
+        "inn1_logo_url": crests.get(inn1_team),
+        "inn2_logo_url": crests.get(inn2_team),
     }
 
 

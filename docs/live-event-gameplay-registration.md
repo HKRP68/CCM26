@@ -6,6 +6,52 @@ Live Events use the Challenge League CIPL Approach match mode and its qualified 
 
 The engine captures the completed over while the innings still owns its score and commentary. The match checkpoint and broadcast rows commit together. Each destination gets one record identified by the official match namespace, match ID, and innings and over number. Telegram edits the bowler and approach selections in one picker. After play it posts the Over Card separately, gives players two seconds to read it, clears the old picker and recap, and sends the next picker as a new message. The innings break and final scorecard remain in chat. Match cards are delivered ahead of the background boundary, wicket and milestone media queue. Incoming-batter selection follows the ordinary CIPL rule for a human batting against AI. Human-versus-human fixtures bring in the next batter from the confirmed batting order.
 
+## Commands
+
+Live Events are Challenge League matches to the rest of the bot. `/rcl`,
+`/resume`, `/impact`, `/managebatting`, `/pause`, `/continue`, `/playapp`,
+`/playchat` and `/app` all find the caller's official fixture with no id typed.
+A fixture can still be addressed explicitly as `event-<id>` or
+`competition-<id>`.
+
+Resolution order is fixed: the over-by-over match in the current chat answers
+first, and only when there is none does a command fall back to the caller's live
+fixture. `services/match_resolver.py` holds the one lookup, spanning the
+ordinary `Match` row, a campaign `StudioGame` and a tournament `StudioFixture`;
+it is read-only, so every write still goes through the existing version-checked
+services. A paused fixture is resumed by `/continue`, not `/rcl`, matching the
+ordinary game. `/concussion` reports that official fixtures apply medical
+substitutions automatically, and `/handover` that a fixture is played by its
+registered managers.
+
+A live fixture counts as "already in a match" for the gates that stop a second
+over-by-over match starting. It deliberately does **not** freeze the Playing XI,
+batting order, traits or the squad market: the event pinned its own squad
+snapshot, XI and bench when it launched. Tournament-only accounts are exempt for
+these commands, because a Live Event *is* official tournament play.
+
+## Presentation parity
+
+An over is presented as `/cipl` and `/ciplbot` present one. The over card keeps
+the pinned HTML layout rather than an automatic block conversion; dropped
+catches and the "made them pay" line are delivered as their own cards, with the
+admin clip when one is configured and the built-in card otherwise; and boundary,
+wicket and milestone media are delivered in the same turn as their over instead
+of being left to the background sweep. Between overs the Impact Player and
+Manage batting entries sit in the picker's **Manage match** section, which is
+the message that persists — the over recap is retired two seconds after the next
+picker appears. The final scorecard graphic wears the crests the event's
+published revision carries, since a fixture's franchise has no squad row to
+resolve one from.
+
+Sledging is off for official fixtures, in the engine. Weather stoppages are
+deliberately not applied: they are gated off for bot matches, which every Solo
+fixture is, and in a Multiplayer ODI they would change the innings length, and
+so the result, NRR and objective measurement, which event settlement rules pin.
+The ball-by-ball final-over reveal is not yet wired — a Live Event over is
+resolved inside its transaction and delivered from the outbox, so each ball
+would need its own captured payload.
+
 Hosted fixtures send to the hosting group. Fixtures without a hosting group use the eligible captains' direct chats. AI-only fixtures have no Telegram captain destination. Existing Live Event checkpoints begin recording cards when they next complete an over. Cricket Moments and Boss Battles retain their current presentation and rules.
 
 ## Registration

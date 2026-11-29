@@ -101,29 +101,64 @@ Pause in the picker's "⚙️ Manage match" section — the message that persist
 Version-stamped buttons on a card about to be deleted would be worse. The parity
 test asserts the controls are *reachable* between overs instead.
 
+### 6. Summary crests (done)
+A Live Event side has no `ChallengeTeam` row and no owning manager, so the card
+pipeline had nothing to look a crest up by and `cipl_play` skipped the lookup
+entirely. `event_studio_cricket.build_state` now pins `event_crests` (team name →
+published `logo_url`), `cipl_summary_payload` carries `inn1_logo_url` /
+`inn2_logo_url`, they are registered as identity keys in
+`scorecard_delivery._SUMMARY_EVENT_KEYS` (so they reach the style lookup and are
+dropped before the generator), and `card_identity.summary_visuals` prefers a
+directly supplied URL over the row lookup.
+
+### 7. Docs and command text (done)
+`docs/live-event-gameplay-registration.md` gained **Commands** and
+**Presentation parity** sections; `/rcl`'s description updated in
+`services/command_catalog.py` and the `bot.py` menu.
+
 ## Pending
 
-- **Task 10**: summary-PNG franchise crests (`cipl_play.py:6593` skips the logo
-  lookup for `official_event`; event snapshots do carry
-  `config["snapshot"][key]["logo_url"]`); final-over ball-by-ball drama
-  (`_simulate_live_final_over`); `_maybe_rain` inside
-  `event_studio_cricket.resolve_over` under the version CAS, **or** documented as
-  out of scope for deadline-bound fixtures.
-- Docs: `docs/live-event-gameplay-registration.md`, `services/command_catalog.py`,
-  `bot.py` menu text, `BOT_COMMANDS.md`.
-- `league_records.announce` is still not wired into the Live Event path (one of
-  the seven hooks). Low value — it needs `league_key`, which fixtures do not set.
-  Decide and document.
+- **Final-over ball-by-ball reveal.** `cipl_play._simulate_live_final_over`
+  persists and reveals each delivery of a live final over with
+  `FINAL_OVER_BALL_DELAY = 2.5`. A Live Event resolves the whole over inside its
+  transaction and delivers from the outbox, so parity needs one captured payload
+  per ball (`ball:<key>:<n>`) delivered in order with the same sleep. This is the
+  last real presentation gap, and it shows in the most dramatic moment of a
+  close chase. Not started.
+- `BOT_COMMANDS.md` (99 KB generated reference) not regenerated.
+- PostgreSQL and Chromium runs.
+
+### Deliberately out of scope (decided, documented)
+
+- **Weather stoppages.** `rain_interruption.applies` returns False for
+  `is_bot_match`, which every Solo fixture is, and requires ODI. For a
+  Multiplayer ODI it would change the innings length and therefore the result,
+  NRR and objective measurement — which requirement 8 says to preserve. Not a
+  presentation gap; a rules change. Documented in the gameplay doc.
+- **`league_records.announce`.** Needs `league_key`, which fixtures do not set.
+- **`_between_overs_row` on the event over card.** The recap is deleted two
+  seconds after the next picker appears, and `_match_panel` already carries
+  Impact Player / Manage batting / Pause in the picker's "⚙️ Manage match"
+  section — the message that persists. Version-stamped buttons on a card about to
+  be deleted would be worse. The parity test asserts the controls are
+  *reachable* between overs instead.
 
 ## Exact next implementation step
 
-Pass the event snapshot's crests into the final scorecard graphic. In
-`handlers/cipl_play.py` around line 6593, the `official_event` branch skips the
-franchise-logo lookup entirely. Give `cipl_summary_payload` the crest URLs from
-the published revision (`config["snapshot"][team_key]["logo_url"]`, which
-`event_studio_competition.team_cards` already reads) so the event's own crests
-appear rather than none. Then extend `tests/test_live_event_cipl_parity.py` with
-a case asserting the summary payload carries a crest for both sides.
+Wire the final-over ball-by-ball reveal. In
+`services/event_studio_cricket.resolve_over`, when
+`cipl_play._live_final_over(state)` is true for the over about to be bowled,
+capture one payload per delivery (source `ball:<innings>-<over>:<n>`) carrying
+the same text `cipl_play._reveal_final_ball` renders, then let
+`present_picker`'s `media_only`/cards passes deliver them in order with
+`FINAL_OVER_BALL_DELAY` between sends. Watch two things: the row count per over
+multiplies, so keep the `limit` on that pass generous; and
+`_picker_receipts` must keep tracking only `over:<key>` and `result`, or picker
+rotation will start treating a ball card as the recap. Add a case to
+`tests/test_live_event_cipl_parity.py` that a final-over state captures one
+payload per ball, and one to
+`tests/test_live_event_gameplay_registration.py` that the picker still rotates
+exactly once.
 
 ## Modified files
 
@@ -134,6 +169,12 @@ a case asserting the summary payload carries a crest for both sides.
 | `handlers/event_competitions.py` | `match_command` verb/surface/extra maps, `recover`, surface read at `parts[3]` |
 | `services/event_studio_competition.py` | `action(..., surface=)` |
 | `services/event_studio_broadcast.py` | `_capture_drama`, `legacy` transport, `_send_card`, `media_only` reserve + `present_picker` pass |
+| `services/event_studio_cricket.py` | pins `event_crests` into the match state |
+| `services/scorecard_delivery.py` | crest URLs registered as summary identity keys |
+| `services/card_identity.py` | `summary_visuals` prefers a supplied crest URL |
+| `docs/live-event-gameplay-registration.md` | Commands + Presentation parity sections |
+| `services/command_catalog.py`, `bot.py` | `/rcl` description |
+| `CLAUDE.md`, `AGENTS.md` | **new** — the working agreements |
 | `handlers/cipl_play.py` | `_parse_match_id` delegation; hooks in `rcl_handler` / `impact_handler` / `concussion_handler`; busy guard at the launch gate |
 | `handlers/match.py` | `include_events=`, `_event_busy_shim`, `_user_busy_message` branch, `/resume` hooks |
 | `handlers/cipl_pause.py` | `auto=True` fallbacks in `pause_handler`, `continue_handler`, `_switch_mode` |
@@ -183,7 +224,8 @@ python3 -m pytest -q --asyncio-mode=auto <paths>
 |---|---|
 | All five new/extended suites together, 3 consecutive runs | 138 passed, 1 skipped |
 | `test_match_resolver.py` | 54 passed |
-| `test_live_event_cipl_parity.py` | 7 passed (6 consecutive runs, after pinning the flavour line) |
+| `test_live_event_cipl_parity.py` | 10 passed (6 consecutive runs, after pinning the flavour line) |
+| Card-pipeline regression (`scorecard_delivery`, `match_summary_delivery`, `cipl_card_rich`, `event_studio`, `event_competitions` + the new suites) | 321 passed, 3 skipped |
 | `test_live_event_gameplay_registration.py` | 22 passed, 1 skipped |
 | `test_roster_lock.py` | 26 passed |
 | `test_tournament_only_guard.py` | 29 passed |

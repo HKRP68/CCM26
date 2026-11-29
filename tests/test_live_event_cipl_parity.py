@@ -225,3 +225,78 @@ def test_the_over_card_keeps_its_html_layout(over):
     _ordinary, twin, summary, before = over
     rows = _captures(twin, summary, before)
     assert rows["over"][0].get("legacy") is True
+
+
+# ════════════════════════════════════════════════════════════════════
+# The final scorecard graphic
+# ════════════════════════════════════════════════════════════════════
+
+def test_the_summary_graphic_carries_the_events_own_crests():
+    """A Live Event side has no ChallengeTeam row and no owning manager.
+
+    cipl_play skips the franchise-logo lookup entirely for an official event, so
+    unless the published revision's crest travels with the match the final card
+    is drawn with none. The crest is keyed by team name, which is the string the
+    summary payload already carries for each innings.
+    """
+    state = _event_twin(_ordinary_state())
+    state["event_crests"] = {"Alpha": "/static/challenge_leagues/alpha.png",
+                             "Beta": "/static/challenge_leagues/beta.png"}
+    state.update(inn1_runs=120, inn1_wickets=5, inn1_overs="20.0",
+                 inn1_team="Alpha", total_runs=121, total_wickets=4,
+                 innings=2, target=121)
+
+    payload = cipl_play.cipl_summary_payload(state, cipl_match.compute_result(state))
+
+    # Keyed by whichever side each innings actually belonged to: the sides swap
+    # at the innings break, so the mapping is what matters, not a fixed order.
+    crests = state["event_crests"]
+    assert payload["inn1_logo_url"] == crests[payload["inn1_brand_team"]]
+    assert payload["inn2_logo_url"] == crests[payload["inn2_brand_team"]]
+    assert {payload["inn1_logo_url"], payload["inn2_logo_url"]} == set(crests.values())
+    # And an ordinary match is unaffected: no crests pinned, nothing added.
+    plain = _ordinary_state()
+    plain.update(inn1_runs=120, inn1_wickets=5, inn1_overs="20.0",
+                 inn1_team="Alpha", total_runs=121, total_wickets=4,
+                 innings=2, target=121)
+    assert cipl_summary_urls(plain) == (None, None)
+
+
+def cipl_summary_urls(state):
+    payload = cipl_play.cipl_summary_payload(state, cipl_match.compute_result(state))
+    return payload.get("inn1_logo_url"), payload.get("inn2_logo_url")
+
+
+def test_a_direct_crest_url_wins_over_the_row_lookup(monkeypatch):
+    """summary_visuals must prefer the URL it is handed."""
+    from services import card_identity
+
+    monkeypatch.setattr(card_identity, "_event_logo_bytes",
+                        lambda url: b"CREST" if url else None)
+    monkeypatch.setattr(card_identity, "team_logo_png",
+                        lambda *_a, **_k: b"WRONG")
+    monkeypatch.setattr(card_identity, "potm_portrait_png", lambda *_a, **_k: None)
+    monkeypatch.setattr(card_identity, "team_colour", lambda *_a, **_k: "#112233")
+
+    visuals = card_identity.summary_visuals(
+        None, inn1_team="Alpha", inn2_team="Beta",
+        inn1_logo_url="/static/challenge_leagues/alpha.png",
+        inn2_logo_url=None, include_style=False)
+
+    assert visuals["inn1_logo_png"] == b"CREST"
+    # No URL for the second side, so the ordinary lookup still runs.
+    assert visuals["inn2_logo_png"] == b"WRONG"
+
+
+def test_the_delivery_layer_forwards_the_crest_urls():
+    """They must be identity keys: read by the style lookup, then dropped."""
+    from services import scorecard_delivery
+
+    assert scorecard_delivery._SUMMARY_EVENT_KEYS["inn1_logo_url"] == "inn1_logo_url"
+    assert scorecard_delivery._SUMMARY_EVENT_KEYS["inn2_logo_url"] == "inn2_logo_url"
+    # Dropped before the generator, or every card logs a stale-key warning.
+    assert "inn1_logo_url" in scorecard_delivery._IDENTITY_KEYS
+    context = scorecard_delivery._event_context(
+        {"inn1_logo_url": "/static/a.png", "inn2_logo_url": None},
+        scorecard_delivery._SUMMARY_EVENT_KEYS)
+    assert context == {"inn1_logo_url": "/static/a.png"}

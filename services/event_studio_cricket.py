@@ -68,6 +68,14 @@ def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None
             bat_bench=deepcopy(benches.get(first)), bowl_bench=deepcopy(benches.get(second)),
             ball_format=config["format"], odi_settings=deepcopy(config.get("odi_settings")),
             rng_seed=seed)
+        # The published crests, keyed by team name — the same string the summary
+        # payload carries as inn1_team/inn2_team. A Live Event side has no
+        # ChallengeTeam row and no owning manager, so the card pipeline has
+        # nothing to look a crest up by unless the revision's own URL travels
+        # with the match.
+        state["event_crests"] = {
+            teams[key]["name"]: teams[key].get("logo_url")
+            for key in (home, away) if teams.get(key, {}).get("logo_url")}
         state.update(official_event=True, is_bot_match=True, bot_difficulty="hard",
                      event_engine_version=config["engine"], toss_batting=first,
                      ground_reference=config.get("ground_reference"), reference_hash=config["reference_hash"],
