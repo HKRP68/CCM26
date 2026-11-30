@@ -7,15 +7,17 @@ from hmac import compare_digest, digest as hmac_digest
 from html import escape
 from secrets import token_bytes, token_hex
 import logging
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update as sql_update
 from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.error import BadRequest, Forbidden
 from telegram.ext import ApplicationHandlerStop
 
 from database import get_session
 from models_events import (
     StudioCompetition, StudioCompetitionReward, StudioEnrollment, StudioFixture, StudioFixtureResult,
-    StudioParticipant, StudioStarClaim, StudioTelegramTutorial,
+    StudioEvent, StudioMatchPicker, StudioParticipant, StudioStarClaim, StudioTelegramTutorial,
 )
 from handlers import event_onboarding as onboarding
 from services import cipl_picks as picks, event_studio as studio, event_studio_competition as play
@@ -27,6 +29,7 @@ from services import event_rich as ER, event_studio_stats as statistics
 from services.miniapp_buttons import miniapp_button
 
 logger = logging.getLogger(__name__)
+_setup_locks = WeakKeyDictionary()
 OWNER_ACTIONS = frozenset({"browser", "open", "close", "teams", "confirm_team", "create", "invite_help",
                            "panel", "joined", "next_fixture", "catalog", "career", "tutorial", "modes",
                            "team_view", "team_review", "browse_event", "es", "ep", "ei", "et"})
@@ -358,22 +361,47 @@ def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
     return ER.panel(blocks, rows)
 
 
-def _setup_panel(panel, selected=()):
-    from handlers.challenge import start_match_buttons, toss_call_buttons, toss_decision_buttons
+def _setup_panel(panel, *, owner=None, captain_menu=False):
+    from types import SimpleNamespace
+    from handlers.challenge import (_challenge_xi_player_keyboard, start_match_buttons, toss_call_buttons,
+                                    toss_decision_buttons)
 
     row, version = panel["id"], panel["version"]
     team = panel["team"]
-    lines = [f'<b>{escape(team["name"])} v {escape(panel["opponent"])}</b>']
-    lines.append(escape(" · ".join(filter(None, (panel["format"], panel["pitch"], panel["venue"])))))
+    selected = panel["draft_xi"]
+    sides = " vs ".join(f'{side["name"]} {side["manager"]}' for side in panel["sides"])
+    lines = [f'<b>{escape(panel["tournament"])}</b>',
+             f'Match {panel["match_number"]} · Round {panel["round"]}', f'<b>{escape(sides)}</b>']
+    lines.append(escape(" · ".join((panel["format"], panel["venue"] or "Neutral Venue",
+                                  panel["pitch"], panel["weather"] or "Default weather"))))
+    lines.append(f'<b>Deadline</b> {escape(_when(panel["deadline"], panel["timezone"]))}')
+    if panel["match_type"] == "ciplbot":
+        lines.append(f'CIPLBOT · {escape(panel["difficulty"].replace("_", " ").title())}')
     if panel.get("ai_manager"):
         profile = panel["ai_manager"]
         lines.append(escape(f'{profile["name"]} · {profile["summary"]}'))
+    if panel["status"] == "in_progress":
+        return "\n".join(lines + ["Match in progress"]), [[_button("Open match", "fixture", row)]], None
+    if panel["result"]:
+        caption = "View scorecard" if panel["result"] == "completed" else "View result"
+        return "\n".join(lines + [panel["result"].replace("_", " ").capitalize()]), [
+            [_button(caption, "fixture", row)]], None
+    if panel["status"] != "scheduled":
+        return "\n".join(lines + [panel["status"].replace("_", " ").capitalize()]), [], None
+    if owner:
+        manager = next(side["manager"] for side in panel["sides"] if side["key"] == team["key"])
+        lines.append(f'Setup for <a href="tg://user?id={owner}">{escape(manager)}</a> · {escape(team["name"])}')
+    for side in panel["sides"]:
+        status = "XI confirmed" if side["confirmed"] else "Ready" if side["ready"] else "Awaiting acceptance"
+        lines.append(escape(f'{side["name"]} · {status}'))
     controls = []
+
     def control(text, verb, value="-"):
-        return _button(text, "setup", row, version, verb, value)
+        return _button(text, "setup", row, version, verb, value, *([_owner_token(owner)] if owner else []))
+
     toss = panel["toss"]
     if not panel["ready"]:
-        controls.append([control("Ready", "ready")])
+        controls.append([control("✅ Accept match" if panel["manager_count"] == 2 else "Ready", "ready")])
     elif not panel["all_ready"]:
         lines.append("Waiting for the other captain.")
     elif not toss and panel["can_call"]:
@@ -386,24 +414,71 @@ def _setup_panel(panel, selected=()):
     elif not toss["decision"]:
         lines.append("Waiting for the toss winner.")
     elif not panel["confirmed_xi"]:
-        lines.append(f'{escape(panel["toss_winner_name"])} chose to {toss["decision"]}. Select your Playing XI in batting order.')
+        lines.append(f'{escape(panel["toss_winner_name"])} chose to {toss["decision"]}.')
+        lines.append(f'<b>{escape(team["name"])} Playing XI Selection</b>')
         controls.append([control("Confirm XI" if panel["fixed_xi"] else "Use suggested XI", "default")])
         if not panel["fixed_xi"]:
-            players = team["squad"]
-            choices = [control(f'{"✅ " if p["roster_id"] in selected else ""}{idx + 1}. {p["name"]}',
-                               "toggle", p["roster_id"]) for idx, p in enumerate(players)]
-            controls.extend(choices[i:i + 2] for i in range(0, len(choices), 2))
-            lines.append(f'{len(selected)}/11 selected')
-            if len(selected) == 11:
-                controls.append([control("✅ Confirm XI", "xi")])
+            players = [SimpleNamespace(id=p["roster_id"], name=p["name"]) for p in team["squad"]]
+            actions = {"pick": "toggle", "confirm": "confirm", "clear": "clear"}
+            keyboard = _challenge_xi_player_keyboard(None, None, players, selected,
+                button=lambda label, verb, *values: control(label, actions[verb], *values))
+            controls.extend(list(line) for line in keyboard.inline_keyboard)
+            names = {player.id: player.name for player in players}
+            lines.append(f'{len(selected)}/11 selected · Selection order becomes batting order.')
+            if selected:
+                lines.append(escape(" → ".join(names[pid] for pid in selected)))
     elif panel["all_confirmed"]:
+        lines.append("🏏 <b>MATCH READY!</b>")
         controls.extend(start_match_buttons(lambda label: control(label, "start")))
     else:
         lines.append("Waiting for the other Playing XI.")
-    if panel["confirmed_xi"] and not panel["fixed_xi"]:
-        controls.append([control("Edit XI", "edit")])
+    if panel["confirmed_xi"]:
+        players = {p["roster_id"]: p["name"] for p in team["squad"]}
+        if captain_menu:
+            return "\n".join(lines + ["Choose a captain from your Playing XI."]), [
+                [control(players[pid], "captain", pid)] for pid in panel["confirmed_xi"]
+            ] + [[_button("Back to setup", "fixture", row)]], None
+        lines.append(f'<b>{escape(team["name"])} Playing XI</b>')
+        lines.extend(f'{i}. {escape(players[pid])}{" (C)" if pid == panel["captain"] else ""}'
+                     for i, pid in enumerate(panel["confirmed_xi"], 1))
+        controls.append([control("Choose captain", "cap_menu")])
+        if not panel["fixed_xi"]:
+            controls.append([control("Edit XI", "edit")])
     controls.append([_button("Refresh fixture", "fixture", row)])
     return "\n".join(lines), controls, None
+
+
+def _open_fixture(db, user, fixture, now, *, chat_id, private, delivery, verb="open", version=None, value=None):
+    model, room, event, config = play._fixture(db, fixture)
+    entrant = play._fixture_player(db, room, model, user)
+    result = db.get(StudioFixtureResult, fixture)
+    if result and result.kind == "completed":
+        from handlers import event_statistics
+        from models_events import StudioLobbyPolicy
+
+        policy = db.get(StudioLobbyPolicy, room.id)
+        if not private and policy and policy.visibility == "private":
+            link = miniapp_button("View scorecard", f"cricket_competition-{fixture}_0", is_private=False)
+            if link:
+                return "Open this fixture's scorecard in the Mini App.", [[link]], None
+        return event_statistics.render(db, user, private, _button, event.id, tab="s", value=str(fixture))
+    if model.state:
+        return _match(db, user, fixture, now, private=private, delivery=delivery)
+    if result:
+        panel = play._setup_view(db, room, event, model, config, entrant, play._managers(db, room, model))
+        return _setup_panel(panel)[0], [[_button("Back to event", "dash", event.id)]], None
+    try:
+        current = play.setup(db, user, fixture, now, action=verb, version=version, value=value,
+                             source="chat", chat_id=chat_id, clock=datetime.utcnow)
+    except studio.ExecutionUnavailable:
+        db.commit()
+        raise
+    db.commit()
+    if current["result"] or current["status"] == "in_progress":
+        return _open_fixture(db, user, fixture, now, chat_id=chat_id, private=private, delivery=delivery)
+    if delivery is not None and current["status"] == "scheduled":
+        delivery.append(fixture)
+    return _setup_panel(current, owner=user.telegram_id)
 
 
 def _match(db, user, fixture_id, now, *, private, manage=False, delivery=None):
@@ -676,9 +751,9 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
                 raise ValueError("Open your fixtures in a private chat.")
             event_id = int(parts[2])
             view = play.dashboard(db, user, event_id, now)
-            fixture = next((f for f in view.get("fixtures", []) if f["personal"] and not f["result"]), None)
-            if fixture and fixture["status"] == "in_progress":
-                return _match(db, user, fixture["id"], now, private=True, delivery=delivery)
+            fixture = play.next_fixture(view)
+            if fixture and (fixture["can_start"] or fixture["status"] == "in_progress"):
+                return _open_fixture(db, user, fixture["id"], now, chat_id=chat_id, private=private, delivery=delivery)
             return event_panel(db, user, event_id, now)
         if action == "joined":
             entries = [event for event in legacy.list_events(db, user, now)
@@ -691,9 +766,10 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
                     return _legacy_joined(db, user, entries[0]["id"], now, section)
                 if section == "play":
                     view = play.dashboard(db, user, entries[0]["id"], now)
-                    fixture = next((f for f in view.get("fixtures", []) if f["personal"] and not f["result"]), None)
-                    if fixture and fixture["status"] == "in_progress" and private:
-                        return _match(db, user, fixture["id"], now, private=True, delivery=delivery)
+                    fixture = play.next_fixture(view)
+                    if fixture and private and (fixture["can_start"] or fixture["status"] == "in_progress"):
+                        return _open_fixture(db, user, fixture["id"], now, chat_id=chat_id, private=private,
+                                             delivery=delivery)
                     section = "home"
                 return event_panel(db, user, entries[0]["id"], now, private=private, section=section)
             return "Choose a joined Live Event.", [
@@ -807,36 +883,25 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
             return panel
         fixture = int(parts[1])
         if action in ("fixture", "setup"):
-            model, _, _, _ = play._fixture(db, fixture)
-            if model.state:
-                return _match(db, user, fixture, now, private=private, delivery=delivery)
-            current = play.setup(db, user, fixture, now)
-            local = drafts.setdefault(fixture, [])
+            version, verb, value = None, "open", None
             if action == "setup":
                 version, verb, value = int(parts[2]), parts[3], parts[4]
-                if verb == "toggle":
-                    rid = int(value)
-                    allowed = {p["roster_id"] for p in current["team"]["squad"]}
-                    if rid not in allowed:
-                        raise ValueError("Choose a player from your franchise.")
-                    if rid in local:
-                        local.remove(rid)
-                    elif len(local) < 11:
-                        local.append(rid)
-                else:
-                    actual = "xi" if verb == "default" else verb
-                    selection = current["default_xi"] if verb == "default" else local if verb == "xi" else value
-                    try:
-                        current = play.setup(db, user, fixture, now, action=actual, version=version,
-                                             value=selection, source="chat")
-                    except studio.ExecutionUnavailable:
-                        db.commit()
-                        raise
-                    db.commit()
-                    if current["status"] == "in_progress":
-                        drafts.pop(fixture, None)
-                        return _match(db, user, fixture, now, private=private, delivery=delivery)
-            return _setup_panel(current, local)
+                if len(parts) > 5 and not _is_owner(parts[5], telegram_id):
+                    raise ValueError("Use the setup addressed to your team.")
+                if verb in ("toggle", "captain"):
+                    value = int(value)
+                elif verb == "cap_menu":
+                    current = play.setup(db, user, fixture, now)
+                    if current["status"] == "scheduled" and current["confirmed_xi"]:
+                        return _setup_panel(current, owner=telegram_id, captain_menu=True)
+                    verb = "open"
+                elif verb == "xi":
+                    # Buttons sent before persistent draft selection was introduced.
+                    value = drafts.get(fixture)
+                    if not value:
+                        verb = "open"
+            return _open_fixture(db, user, fixture, now, chat_id=chat_id, private=private, delivery=delivery,
+                                 verb=verb, version=version, value=value)
         version = int(parts[2]) if len(parts) > 2 else None
         if action == "manage":
             return _match(db, user, fixture, now, private=private, manage=True)
@@ -945,29 +1010,113 @@ def _batting(db, user, fixture, version, values, now, private):
     return text, [list(line) for line in keyboard.inline_keyboard], None
 
 
-async def send_timeout_prompt(bot, fixture, *, skip_chat=None):
-    from models import User
-    from models_events import StudioParticipant
+def due_setup_updates():
+    with get_session() as db:
+        return db.scalars(select(StudioFixture.id).join(
+            StudioMatchPicker, StudioMatchPicker.match_id == StudioFixture.id
+        ).join(StudioCompetition).join(StudioEvent).where(
+            StudioMatchPicker.match_kind.in_(play.SETUP_PICKERS),
+            StudioMatchPicker.over_key.is_(None),
+            StudioMatchPicker.version < StudioFixture.version,
+            StudioEvent.status.not_in(("deleted", "draft")),
+        ).distinct().order_by(StudioFixture.id).limit(24)).all()
 
+
+def _setup_messages(fixture, force):
+    from models import User
+
+    with get_session() as db:
+        row, room, event, config = play._fixture(db, fixture)
+        managers = play._managers(db, room, row)
+        records = db.scalars(select(StudioMatchPicker).where(
+            StudioMatchPicker.match_id == fixture, StudioMatchPicker.match_kind.in_(play.SETUP_PICKERS)
+        )).all()
+        terminal = row.status != "scheduled"
+        for record in records:
+            side = row.home if record.match_kind == play.SETUP_PICKERS[0] else row.away
+            if side not in managers:
+                continue
+            actor = managers[side]
+            user = db.get(User, actor.user_id)
+            if user.is_banned or (record.chat_id > 0 and record.chat_id != user.telegram_id):
+                continue
+            requested = force == (record.chat_id, user.telegram_id)
+            if not requested and (record.over_key or record.version >= row.version):
+                continue
+            panel = play._setup_view(db, room, event, row, config, actor, managers)
+            yield (record.match_kind, record.chat_id, record.message_id, record.version, row.version,
+                   terminal, _setup_panel(panel, owner=user.telegram_id))
+
+
+def _save_setup_message(fixture, kind, chat, previous, version, terminal, message):
+    with get_session() as db:
+        db.execute(sql_update(StudioMatchPicker).where(
+            StudioMatchPicker.match_kind == kind, StudioMatchPicker.match_id == fixture,
+            StudioMatchPicker.chat_id == chat, StudioMatchPicker.version == previous,
+        ).values(version=version, message_id=message, over_key="closed" if terminal else None))
+        db.commit()
+
+
+async def send_setup_updates(bot, fixture, *, force=None):
+    loop = asyncio.get_running_loop()
+    locks = _setup_locks.get(loop)
+    if locks is None:
+        locks = _setup_locks[loop] = tuple(asyncio.Lock() for _ in range(64))
+    async with locks[fixture % len(locks)]:
+        try:
+            messages = await asyncio.to_thread(lambda: list(_setup_messages(fixture, force)))
+        except play.CompetitionUnavailable:
+            return
+        for kind, chat, message, previous, version, terminal, (text, buttons, blocks) in messages:
+            blocks = blocks or ER.from_html(text)
+            markup = InlineKeyboardMarkup(buttons) if buttons else None
+            try:
+                # A deliberate reopen brings the prompt back to the bottom only
+                # if Telegram can no longer edit the tracked message.
+                if message and not await rich.edit_rich_message(
+                        bot, chat, message, blocks, reply_markup=markup, fallback_text=text):
+                    try:
+                        with rich.legacy_delivery():
+                            await bot.edit_message_text(text, chat_id=chat, message_id=message,
+                                                        parse_mode="HTML", reply_markup=markup)
+                    except BadRequest as exc:
+                        if "not modified" not in str(exc).lower():
+                            message = None
+                if not message:
+                    sent = await rich.send_rich_message(bot, chat, blocks, text, reply_markup=markup)
+                    message = sent.message_id
+            except (Forbidden, BadRequest):
+                # A DM may be unavailable until the manager starts the bot.
+                message = None
+            except Exception:
+                logger.exception("Unable to refresh setup for fixture %s in chat %s", fixture, chat)
+                continue
+            await asyncio.to_thread(_save_setup_message, fixture, kind, chat, previous, version, terminal, message)
+
+
+async def send_timeout_prompt(bot, fixture, *, skip_chat=None, both_captains=False):
+    from models import User
     def load():
         with get_session() as db:
             row, room, event, _ = play._fixture(db, fixture)
             if (not row.state or row.state["play_mode"] != "chat"
                     or row.state.get("event_paused") or event.status == "paused"):
                 return []
-            teams = (play._actor(row.state),) if row.status == "in_progress" else (row.home, row.away)
+            turn = play._actor(row.state)
+            teams = (turn,) if row.status == "in_progress" and turn and not both_captains else (row.home, row.away)
             captains = db.scalars(select(User).join(StudioParticipant, StudioParticipant.user_id == User.id).where(
                 StudioParticipant.competition_id == room.id, StudioParticipant.team_key.in_(teams),
                 User.is_banned.is_(False))).all()
             prompts = {}
-            for captain in captains:
-                if not room.chat_id and captain.dm_blocked:
+            owners = {captain.telegram_id: captain for captain in captains}
+            for destination in play.fixture_chats(db, row, room, captains):
+                if destination == skip_chat or not captains:
                     continue
-                destination = room.chat_id or captain.telegram_id
-                if destination == skip_chat or destination in prompts:
+                captain = owners.get(destination) if destination > 0 else captains[0]
+                if not captain:
                     continue
                 delivery = []
-                panel = _match(db, captain, fixture, datetime.utcnow(), private=room.chat_id is None, delivery=delivery)
+                panel = _match(db, captain, fixture, datetime.utcnow(), private=destination > 0, delivery=delivery)
                 prompts[destination] = (delivery[0], panel)
             return prompts.items()
 
@@ -1004,13 +1153,18 @@ async def _show(update, context, parts, *, edit=False, stats_query=None):
         action = parts[0]
         if delivery:
             picker = delivery[0]
+            if isinstance(picker, int):
+                await send_setup_updates(context.bot, picker, force=(chat.id, user.id))
+                return
             started = action == "setup" and parts[3] == "start"
             source = update.callback_query.message if edit and action in (
                 "setup", "pick", "pause", "switch", "resume", "abandon", "impact") else None
+            if action == "setup":
+                await send_setup_updates(context.bot, picker.match_id)
             await broadcast.present_picker(context.bot, chat.id, picker, text, buttons, blocks,
-                                           source_id=source.message_id if source else None, replace_source=started)
+                                           source_id=source.message_id if source and action != "setup" else None)
             if action in ("pick", "abandon") or started:
-                await send_timeout_prompt(context.bot, picker.match_id, skip_chat=chat.id)
+                await send_timeout_prompt(context.bot, picker.match_id, skip_chat=chat.id, both_captains=started)
             return
         if chat.type != "private" and action in ("ask_start", "ask_cancel", "invite_code", "seat", "mseat"):
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
@@ -1029,9 +1183,6 @@ async def _show(update, context, parts, *, edit=False, stats_query=None):
                 if action not in ("create", "seat_ok"):
                     return
         if edit:
-            if parts[0] == "setup" and parts[3] == "coin":
-                from services.match_broadcast import animate_coin_toss
-                await animate_coin_toss(lambda frame: update.callback_query.edit_message_text(frame, parse_mode="HTML"))
             if await rich.edit_rich(update.callback_query, blocks, text, reply_markup=markup):
                 return
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup)
@@ -1039,6 +1190,9 @@ async def _show(update, context, parts, *, edit=False, stats_query=None):
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup,
                                          native_buttons=action in ("browser", "open", "panel", "teams", "es", "ep", "et"))
     except studio.Conflict as exc:
+        if parts[0] in ("pick", "pause", "switch", "resume", "abandon", "bat", "impact"):
+            await _show(update, context, ["fixture", parts[1]], edit=edit)
+            return
         await update.effective_message.reply_text(str(exc))
         if parts[0] in ("seat_ok", "start", "cancel", "ready", "unready", "accept_host", "offer_host"):
             await _show(update, context, ["room", parts[1], parts[3] if parts[0] == "seat_ok" else "-"], edit=edit)

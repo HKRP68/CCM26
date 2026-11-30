@@ -59,6 +59,8 @@ def _capture(state, source, **payload):
         payload["blocks"] = E.from_html(payload["text"])
     if state.get("match_id") and (payload.get("text") or "summary" in payload):
         payload["watch_match"] = state.get("event_match_key") or f"event-{state['match_id']}"
+    if state.get("event_super_over_round") and not source.startswith("over:"):
+        source += f':so-{state["event_super_over_round"]}'
     state.setdefault("_event_broadcasts", []).append((source, payload))
 
 
@@ -71,8 +73,10 @@ def introduction(state, tournament_name):
     winner = next(label for key, label, _ in sides if key == state["toss_winner"])
     blocks, text = match_start_card({**state, "tournament_name": tournament_name})
     teams = [E.label("🪙 Toss", f'{winner} chose to {state["toss_decision"]}.')]
-    for _, name, xi in sides:
-        teams.extend(playing_xi_blocks(name, xi, name_of=lambda player: player["name"],
+    for key, name, xi in sides:
+        captain = state.get("event_captains", {}).get(key)
+        teams.extend(playing_xi_blocks(name, xi, name_of=lambda player: player["name"] +
+                                      (" (C)" if player["roster_id"] == captain else ""),
                                       detail_of=lambda player: player.get("category", "")) or [])
     _capture(state, "intro", text=f"{text}\n\n{E.compatibility_html(teams)}",
              blocks=[*(blocks or E.from_html(text)), R.details("Toss and Playing XIs", teams)])
@@ -84,6 +88,10 @@ def over(state, summary, before):
 
     innings, number = state["innings"], summary["over_no"]
     key = f"{innings}-{number}"
+    prefix = ""
+    if state.get("event_super_over_round"):
+        key = f'so{state["event_super_over_round"]}-{key}'
+        prefix = "<b>Super Over</b>\n"
     commentary_rows = [row for row in state.get("last_over_commentary", ()) if "runs" in row]
     balls = _ball_rows(commentary_rows)
     projection = score_projection.project_first_innings(state)
@@ -99,7 +107,7 @@ def over(state, summary, before):
         "projectionApproximate": bool(projection and projection.get("approximate")),
         "chase": cipl_match.chase(state), "comparison": score_projection.compare_innings(state),
     }
-    _capture(state, f"over:{key}", text=cipl.completed_over_card(state, summary),
+    _capture(state, f"over:{key}", text=prefix + cipl.completed_over_card(state, summary),
              legacy=True)
     common = milestones.match_context(state)
     for index, ball in enumerate(balls):
@@ -172,10 +180,20 @@ def innings_break(state, scorecard):
     _capture(state, "innings:1", text=text, blocks=blocks)
 
 
+def super_over_intro(state):
+    number = state["event_super_over_round"]
+    title = "Match tied · Super Over" if number == 1 else f"Super Over tied · Round {number}"
+    from html import escape
+
+    _capture(state, "super-over", text=f'<b>{title}</b>\n{escape(state["bat_team_name"])} bats first. '
+                                      'Six legal balls or two wickets per innings.')
+
+
 def result(state):
     from handlers.cipl_play import _completion_text, _summary_caption, cipl_summary_payload, match_result_line
+    from services.event_studio_cricket import presentation_result
 
-    final = cipl_match.compute_result(state)
+    final = presentation_result(state)
     line = match_result_line(final)
     _capture(state, "result", text=_completion_text(state, final, line))
     try:
@@ -404,7 +422,13 @@ async def present_picker(bot, chat_id, picker, text, buttons, blocks, *, source_
         if replace_source and not tracked and source_id:
             await _delete_card(bot, chat_id, source_id)
             current = None
-        if picker.finished or picker.over_key != last_over:
+        if picker.kind == "competition" and (picker.finished or picker.over_key != last_over):
+            # Official tournament recaps stay in chat. Only the interactive
+            # prompt is rotated when the next over is ready.
+            if current:
+                await _delete_card(bot, chat_id, current)
+            current = None
+        elif picker.finished or picker.over_key != last_over:
             over = receipts.get(f"over:{picker.over_key}")
             if over:
                 _, delivered_at = over

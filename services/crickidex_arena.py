@@ -470,10 +470,15 @@ def serialize_event_match(session, game, entry, event, viewer, result, event_ove
         if kind in ("runs", "wickets") and margin is not None:
             unit = kind[:-1] if margin == 1 else kind
             payload["result"]["resultText"] = f"Won by {margin} {unit}."
+        elif kind == "super_over":
+            payload["result"]["resultText"] = "Won in the Super Over."
         elif result.kind == "forfeited":
             payload["result"]["resultText"] = "Official fixture forfeited."
         if state.get("event_moment"):
             payload["result"]["motm"] = None
+        if state.get("event_super_over"):
+            payload["superOver"] = state["event_super_over"]
+            payload["superOverInnings"] = state["event_super_over"]["innings"]
     return payload
 
 

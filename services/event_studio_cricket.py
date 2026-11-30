@@ -211,9 +211,13 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
                 return "failed"
         elif match.is_innings_over(state):
             if state["innings"] == 2:
+                if state.get("event_super_over_allowed") and _super_over(state, seed, step, human):
+                    return None
                 if presentation:
                     broadcast.result(state)
                 return "completed"
+            if state.get("event_super_over_round"):
+                state["event_super_over_first_balls"] = state.get("last_over_commentary", [])
             scorecard = cipl._innings_scorecard(state, innings_label="1st Innings") if presentation else None
             match.end_first_innings(state)
             if presentation:
@@ -224,6 +228,78 @@ def resolve_over(state, seed, step, *, human=None, moment=None):
     if human is not None:
         prepare_pick(state, seed, step + 1, human)
     return None
+
+
+def _super_over(state, seed, step, human):
+    """Continue a tied tournament fixture through the normal Approach picks."""
+    from services import event_studio_broadcast as broadcast, impact_player, match_dynamics
+    from services.crickidex_arena import _ball_rows
+    from services.match_webapp_service import approach_scorecard
+
+    result = match.compute_result(state)
+    number = state.get("event_super_over_round", 0)
+    if not number and not result["tie"]:
+        return False
+    regulation = state.get("event_regulation") or dict(state)
+    scorecard = state.get("event_super_over_innings", [])
+    first, second = state["bat_team_id"], state["bowl_team_id"]
+    if number:
+        extra = approach_scorecard(state, official_event=True)["innings"]
+        for i, inning in enumerate(extra, 1):
+            record = _ball_rows(state.get("event_super_over_first_balls" if i == 1 else "last_over_commentary"))
+            inning.update(number=len(scorecard) + 3, label=f"Super Over {number} · Innings {i}",
+                          round=number, team=inning["bat_team"], super_over=True,
+                          deliveries=[{"ball": ball["over"], "runs": ball["runs"], "wicket": ball["isWicket"],
+                                       "commentary": ball["text"]}
+                                      for ball in record])
+            scorecard.append(inning)
+        winner = None if result["tie"] else first if result["margin_type"] == "wickets" else second
+        if winner is None:
+            counts = [tuple(sum(b[key] for b in inning["batting"]) for key in ("sixes", "fours"))
+                      for inning in extra]
+            if counts[0] != counts[1]:
+                winner = second if counts[0] > counts[1] else first
+        if winner or number >= match_dynamics.SO_MAX_REPEATS:
+            regulation.pop("_event_broadcasts", None)
+            regulation.update(play_mode=state.get("play_mode"), event_paused=state.get("event_paused", False),
+                              _event_broadcasts=state.pop("_event_broadcasts", []))
+            regulation["event_super_over"] = {
+                "innings": scorecard, "winner_key": winner,
+                "winner": (state["bat_team_name"] if winner == first else state["bowl_team_name"]) if winner else None,
+                "marginText": "in the Super Over",
+            }
+            state.clear()
+            state.update(regulation)
+            return False
+    extras = state.pop("_event_broadcasts", [])
+    regulation.pop("_event_broadcasts", None)
+    decider_seed = sha256(f"{seed}:super-over:{number + 1}".encode()).hexdigest()
+    with match_random.use(rng_for(seed, f"super-over:{number + 1}")):
+        decider = match.build_cipl_state(
+            state["match_id"], match_dynamics.SO_BALLS // 6, first, second,
+            state.get("bat_user_tg"), state.get("bowl_user_tg"),
+            deepcopy(impact_player.active_players(state["bat_xi"])),
+            deepcopy(impact_player.active_players(state["bowl_xi"])),
+            state["bat_team_name"], state["bowl_team_name"], state.get("chat_id"),
+            pitch_type=state["pitch_type"], stadium=state.get("stadium"), rng_seed=decider_seed,
+        )
+    decider.update({key: state[key] for key in (
+        "official_event", "is_bot_match", "is_vsbot", "bot_user_id", "bot_difficulty", "bot_persona",
+        "event_ai_policy", "event_ai_managers", "event_ai_blend", "event_broadcast", "event_pvp",
+        "event_human_teams", "event_match_key", "play_mode", "is_private", "user_names",
+        "toss_winner", "toss_decision", "toss_batting", "event_crests",
+    ) if key in state})
+    decider.update(event_super_over_allowed=True, event_super_over_round=number + 1,
+                   event_super_over_innings=scorecard, event_regulation=regulation,
+                   event_engine_version=FORMATS["T20"]["engine"], stats_disabled=True, event_impact=False,
+                   wicket_limit=match_dynamics.SO_WICKET_LIMIT, _event_broadcasts=extras)
+    if human is not None:
+        prepare_pick(decider, seed, step + 1, human)
+    if decider.get("event_broadcast"):
+        broadcast.super_over_intro(decider)
+    state.clear()
+    state.update(decider)
+    return True
 
 
 def advance(state, seed, step):
@@ -346,7 +422,16 @@ def match_result(state):
         {"team": second, "runs": state["total_runs"], "wickets": state["total_wickets"], "balls": match.balls_bowled(state)},
     ]
     winner = None if result["tie"] else (second if result["margin_type"] == "wickets" else first)
+    if (super_over := state.get("event_super_over")) and super_over["winner_key"]:
+        return super_over["winner_key"], {"innings": innings, "margin": None, "margin_type": "super_over"}
     return winner, {"innings": innings, "margin": result["margin"], "margin_type": result["margin_type"]}
+
+
+def presentation_result(state):
+    super_over = state.get("event_super_over")
+    if super_over and super_over["winner"]:
+        return {"tie": False, "winner": super_over["winner"], "margin_text": "won in the Super Over"}
+    return match.compute_result(state)
 
 
 

@@ -5769,6 +5769,8 @@ def match_result_line(result, mentions=None):
     if result["tie"]:
         return "🤝 <b>Match Tied!</b>"
     winner = html.escape(str(result["winner"]))
+    if result.get("margin_text"):
+        return f"🏆 <b>{winner}</b> {html.escape(result['margin_text'])}!"
     loser = html.escape(str(result["loser"]))
     if mentions:
         winner = f"{mentions.get(result['winner'], f'<b>{winner}</b>')} ({winner})"

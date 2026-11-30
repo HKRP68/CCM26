@@ -62,13 +62,15 @@ def _scorecard(card, part, controls):
     if card.get("partial"):
         blocks.append(R.paragraph("Some scorecard details are unavailable for this fixture."))
     keyboard = []
+    count = len(card["innings"])
     for index, innings in enumerate(card["innings"], 1):
-        keyboard.append([controls("Innings " + str(index), index), controls("Over history " + str(index), index + 2)])
-        if part not in (index, index + 2):
+        label = innings.get("label") or f"Innings {index}"
+        keyboard.append([controls(label, index), controls(f"Over history {index}", index + count)])
+        if part not in (index, index + count):
             continue
         blocks.append(R.heading(innings["bat_team"], 3))
         for section in innings["sections"]:
-            if (section["title"] == "Over History") != (part == index + 2):
+            if (section["title"] == "Over History") != (part == index + count):
                 continue
             table = E.grid(section["columns"], section["rows"]) if section["rows"] else R.paragraph(section["empty"])
             if section["title"] in ("Batting", "Bowling", "Over History"):

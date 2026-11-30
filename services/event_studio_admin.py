@@ -812,7 +812,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
     def webapp_event_fixture(fixture_id):
         return api(lambda db, user, body, now: {"setup": competitions.setup(
             db, user, fixture_id, now, action=body.get("action"), version=body.get("version"),
-            value=body.get("value"))}, write=True)
+            value=body.get("value"), clock=datetime.utcnow)}, write=True)
 
     @app.post("/api/webapp/events-hub/fixture-arena/<int:fixture_id>")
     @csrf_exempt
@@ -833,7 +833,11 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     if name not in competitions.picks.PICK_ACTION:
                         raise ValueError("Choose a valid match action.")
                     value = approach_pick_value(name, value)
-                competitions.action(db, user, fixture_id, version, name, value, now, source="app")
+                try:
+                    competitions.action(db, user, fixture_id, version, name, value, now, source="app")
+                except studio.Conflict:
+                    db.rollback()
+                    return {**competitions.arena(db, user, fixture_id, now), "stale": True}
                 db.flush()
             return competitions.arena(db, user, fixture_id, now)
         return api(dispatch, write=True)

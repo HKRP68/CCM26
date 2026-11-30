@@ -114,6 +114,8 @@ def capture(state, home, away, winner, summary, humans):
     captains = state.get("event_captains") or {}
     card["captains"] = {p["team_id"]: p["player_id"] for p in lines
                         if captains.get(p["team_id"]) == p["roster_id"]}
+    if state.get("event_super_over"):
+        card["super_over"] = state["event_super_over"]
     return card
 
 
@@ -306,8 +308,9 @@ def fixture_card(db, view, fixture_id):
     if match is None:
         raise ValueError("This completed fixture is unavailable in your tournament.")
     fixture, _, template, card = match
+    innings = card["innings"] + (card.get("super_over") or {}).get("innings", [])
     return {key: val for key, val in card.items() if key not in ("players", "captains", "potm", "innings")} | {
-        "innings": [{**innings, "sections": scorecard_sections(innings)} for innings in card["innings"]],
+        "innings": [{**entry, "sections": scorecard_sections(entry)} for entry in innings],
         "result_text": scorecard_result(card), "id": fixture.id, "round": template["round"], "stage": template["stage"],
         "home": view.config["snapshot"][fixture.home]["name"], "away": view.config["snapshot"][fixture.away]["name"]}
 
@@ -537,6 +540,8 @@ def scorecard_result(card):
     if not card["winner_name"]:
         return "Match tied"
     margin, kind = card.get("margin"), card.get("margin_type")
+    if kind == "super_over":
+        return f'{card["winner_name"]} won in the Super Over'
     return f'{card["winner_name"]} won by {margin} {kind}' if margin is not None and kind else f'{card["winner_name"]} won'
 
 

@@ -158,6 +158,13 @@ def _sweep_community(now):
             db.commit()
 
 
+async def _refresh_setups(context):
+    from handlers.event_competitions import due_setup_updates, send_setup_updates
+
+    for fixture in await asyncio.to_thread(due_setup_updates):
+        await send_setup_updates(context.bot, fixture)
+
+
 async def _tick(context):
     from handlers.event_studio import send_timeout_prompt
 
@@ -246,3 +253,4 @@ async def _send_lifecycle_notices(bot):
 def register(app):
     if app.job_queue:
         app.job_queue.run_repeating(_tick, interval=20, first=5, name="event_studio")
+        app.job_queue.run_repeating(_refresh_setups, interval=3, first=3, name="event_fixture_setup")

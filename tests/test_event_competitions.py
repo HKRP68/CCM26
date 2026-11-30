@@ -27,6 +27,172 @@ def _users(db):
     return db.scalars(select(User).order_by(User.id)).all()
 
 
+def test_fixture_setup_concurrent_captains_and_stale_decisions(sessions, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from models_events import StudioAudit
+
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    monkeypatch.setattr(competitions, "randbelow", lambda _: 0)
+    with sessions() as db:
+        event = _new(db)
+        host, guest = _users(db)
+        room = competitions.create(db, host, event.id, "multi", "team-0", NOW)
+        competitions.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", invite=room.invite)
+        fixture = db.scalar(select(StudioFixture))
+        fixture_id, host_id, guest_id, now = fixture.id, host.id, guest.id, max(NOW, fixture.opens_at)
+        original = fixture.version
+        db.commit()
+
+    def submit(user_id, name=None, version=None, value=None, *, source="app", gate=None):
+        with sessions() as db:
+            user = db.get(User, user_id)
+            if gate:
+                gate.wait(timeout=10)
+            panel = competitions.setup(db, user, fixture_id, now, action=name, version=version,
+                                       value=value, source=source)
+            db.commit()
+            return panel
+
+    def race(first, second):
+        gate = Barrier(2)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            actions = [pool.submit(submit, *args, gate=gate) for args in (first, second)]
+            return [action.result() for action in actions]
+
+    race((host_id, "ready", original), (guest_id, "ready", original))
+    ready = submit(host_id)
+    assert ready["match_type"] == "cipl" and ready["all_ready"]
+    toss = submit(host_id, "coin", ready["version"], "heads")
+    assert submit(host_id, "coin", ready["version"], "tails")["toss"] == toss["toss"]
+    elected = submit(host_id, "elect", toss["version"], "bat")
+    assert submit(host_id, "elect", toss["version"], "bowl")["toss"]["decision"] == "bat"
+    both = elected["version"]
+    race((host_id, "default", both), (guest_id, "default", both))
+    confirmed = submit(host_id)
+    assert confirmed["all_confirmed"]
+    submit(guest_id, "edit", confirmed["version"])
+    lineup_version = submit(guest_id)["version"]
+    race((host_id, "edit", confirmed["version"]), (guest_id, "default", lineup_version))
+    editing = submit(host_id)
+    assert not editing["confirmed_xi"] and len(editing["draft_xi"]) == 11
+    assert submit(guest_id)["confirmed_xi"]
+    assert submit(host_id, "start", confirmed["version"])["status"] == "scheduled"
+    lineup = submit(host_id, "confirm", editing["version"])
+    assert lineup["all_confirmed"]
+    assert submit(host_id, "edit", editing["version"])["confirmed_xi"] == lineup["confirmed_xi"]
+    captain = lineup["confirmed_xi"][1]
+    start = submit(host_id, "captain", lineup["version"], captain)["version"]
+    started = race((host_id, "start", start), (guest_id, "start", start))
+    assert {panel["status"] for panel in started} == {"in_progress"}
+    assert submit(host_id, "coin", original, "tails")["status"] == "in_progress"
+    with sessions() as db:
+        fixture = db.get(StudioFixture, fixture_id)
+        assert fixture.state["event_match_key"] == f"competition-{fixture_id}"
+        assert fixture.state["event_captains"]["team-0"] == captain
+        assert db.scalar(select(func.count()).select_from(StudioAudit).filter_by(action="fixture_started")) == 1
+        with pytest.raises(studio.Conflict):
+            competitions.action(db, db.get(User, guest_id), fixture_id, start, picks.PICK_BOWLER,
+                                fixture.state["bowl_xi"][-1]["roster_id"], now, source="app")
+
+
+@pytest.mark.parametrize("mode", ["solo", "multi"])
+def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    monkeypatch.setenv("EVENT_STUDIO_AI_PERSONALITIES", "1")
+    monkeypatch.setattr(competitions, "randbelow", lambda _: 1)
+    with sessions() as db:
+        event = _new(db, teams=3, difficulty="easy", ai_managers={"enabled": True, "allowlist": ["professor"]})
+        host, guest = _users(db)
+        host.username = "Humogoat"
+        config = studio.revision(db, event, published=True).config
+        first = config["fixtures"][0]
+        room = competitions.create(db, host, event.id, mode, first["home"], NOW)
+        if mode == "multi":
+            third = next(side for side in config["snapshot"] if side not in (first["home"], first["away"]))
+            competitions.change_lobby(db, guest, room.id, "claim", NOW, team=third, invite=room.invite)
+            if room.status == "lobby":
+                competitions.change_lobby(db, host, room.id, "start", NOW, version=room.version)
+        fixture = db.scalar(select(StudioFixture).filter_by(competition_id=room.id, fixture_key=first["key"]))
+        db.flush()
+        now = max(NOW, fixture.opens_at)
+        panel = competitions.setup(db, host, fixture.id, now, action="open")
+        assert panel["match_type"] == "ciplbot" and panel["all_ready"]
+        assert [side["manager"] for side in panel["sides"]] == ["@Humogoat", "(BOT)"]
+        assert panel["sides"][1]["confirmed"]
+        assert panel["difficulty"] == "easy"
+        assert panel["ai_manager"]["name"] == "The Professor"
+        toss = competitions.setup(db, host, fixture.id, now, action="coin", value="heads", version=panel["version"])
+        assert toss["toss"]["decision"] in ("bat", "bowl")
+        xi = competitions.setup(db, host, fixture.id, now, action="default", version=toss["version"])
+        competitions.setup(db, host, fixture.id, now, action="start", version=xi["version"])
+        assert fixture.state["is_bot_match"] and fixture.state["bot_difficulty"] == "easy"
+        assert fixture.state["event_human_teams"] == [first["home"]]
+        assert fixture.state["event_ai_managers"][first["away"]][0] == "professor"
+
+
+def test_tied_fixture_keeps_its_identity_and_regulation_statistics_through_super_over(sessions, monkeypatch):
+    from services import event_studio_stats as stats
+
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    monkeypatch.setattr(competitions, "randbelow", lambda _: 0)
+    with sessions() as db:
+        event = _new(db)
+        first, second = _users(db)
+        room = competitions.create(db, first, event.id, "multi", "team-0", NOW)
+        competitions.change_lobby(db, second, room.id, "claim", NOW, team="team-1", invite=room.invite)
+        row = db.scalar(select(StudioFixture))
+        now = max(NOW, row.opens_at)
+        for user, action, value in ((first, "ready", None), (second, "ready", None),
+                                    (first, "coin", "heads"), (first, "elect", "bat"),
+                                    (first, "default", None), (second, "default", None),
+                                    (first, "start", None)):
+            competitions.setup(db, user, row.id, now, action=action, version=row.version, value=value)
+
+        state = row.state
+        competitions.cricket.match.end_first_innings(state)
+        # Recreate a tied regulation checkpoint at the point the engine hands
+        # it to the decider, then play the extra innings with real API actions.
+        assert competitions.cricket._super_over(state, row.seed, row.step, "team-0")
+        row.state = dict(state)
+        event_id, fixture_id, first_id, second_id = event.id, row.id, first.id, second.id
+        db.commit()
+
+    with sessions() as db:
+        row = db.get(StudioFixture, fixture_id)
+        first, second = (db.get(User, key) for key in (first_id, second_id))
+        display = competitions.arena(db, first, row.id, now)
+        assert display["id"] == f"competition-{fixture_id}"
+        assert display["officialEvent"]["super_over_round"] == 1
+        for _ in range(60):
+            if row.status == "completed":
+                break
+            state = row.state
+            kind = next((name for name, step in picks.PICK_ACTION.items()
+                         if step == state["event_next_action"]), "continue")
+            user = first if competitions._actor(state) in ("team-0", None) else second
+            if kind == picks.PICK_BOWLER:
+                value = competitions.cricket.match.eligible_bowlers(state)[0]["roster_id"]
+            elif kind == picks.PICK_NEW_BATSMAN:
+                value = competitions.cricket.match.available_batsmen(state)[0]["roster_id"]
+            else:
+                value = 0
+            competitions.action(db, user, row.id, row.version, kind, value, now, source="app")
+        result = db.get(StudioFixtureResult, fixture_id)
+        assert result and result.kind == "completed"
+        assert [innings["runs"] for innings in result.detail["innings"]] == [0, 0]
+        scorecard = result.detail["scorecard"]
+        assert len(scorecard["players"]) == 22
+        assert len(scorecard["super_over"]["innings"]) >= 2
+        assert all(inn["deliveries"] for inn in scorecard["super_over"]["innings"])
+        full_card = stats.fixture_card(db, stats.scope(db, first, event_id), fixture_id)
+        assert len(full_card["innings"]) > 2
+        assert competitions.arena(db, first, row.id, now)["superOver"]["innings"]
+        assert competitions.setup(db, second, row.id, now, action="start", version=0)["result"] == "completed"
+        assert db.scalar(select(func.count()).select_from(StudioFixtureResult)) == 1
+
+
 @pytest.mark.parametrize("format", ["T20", "ODI"])
 def test_canonical_lobby_start_and_pvp_result(sessions, monkeypatch, format):
     monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
@@ -188,7 +354,14 @@ def test_no_show_and_ai_results_dont_grant_performance(sessions, monkeypatch):
         assert result.kind == "forfeited" and result.winner == first["home"]
         for _ in range(8):
             competitions.run_fixture(db, pure_ai.id, max(NOW, pure_ai.opens_at), budget=8)
-        assert db.get(StudioFixtureResult, pure_ai.id).kind == "completed"
+        from models_events import StudioTeamPerformance
+
+        simulated = db.get(StudioFixtureResult, pure_ai.id)
+        assert simulated.kind == "completed"
+        card = simulated.detail["scorecard"]
+        assert card["controllers"] == {pure_ai.home: "ai", pure_ai.away: "ai"}
+        assert len(card["players"]) == 22 and len(card["innings"]) == 2
+        assert db.scalar(select(func.count()).select_from(StudioTeamPerformance).filter_by(fixture_id=pure_ai.id)) == 2
         assert db.scalar(select(func.count()).select_from(StudioContribution)) == 0
         assert db.scalar(select(func.count()).select_from(StudioStarClaim)) == 0
         board = competitions.dashboard(db, host, live.id, fixture.deadline)["my_standing"]
@@ -474,6 +647,66 @@ def test_miniapp_mobile_and_desktop_join_solo(width):
             page.get_by_text("0 points · NRR 0.000 · 1 fixtures left", exact=True).wait_for()
             assert page.get_by_text("Round 1 · North v South", exact=True).first.is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        finally:
+            browser.close()
+
+
+def test_miniapp_open_setup_advances_when_the_other_captain_acts():
+    from pathlib import Path
+    import shutil
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    executable = shutil.which("chromium")
+    if not executable:
+        pytest.skip("Chromium unavailable")
+    script = Path(__file__).resolve().parents[1] / "static/js/events_hub.js"
+    with playwright.sync_playwright() as engine:
+        browser = engine.chromium.launch(executable_path=executable, headless=True,
+                                         args=["--no-sandbox", "--disable-dev-shm-usage"])
+        try:
+            page = browser.new_page(viewport={"width": 375, "height": 850})
+            page.set_content('<h1 id="events-hub-title"></h1><div id="events-hub-status"></div>'
+                             '<main id="events-hub-content"></main>')
+            page.add_script_tag(content="""
+                const deadline = '2026-12-02T12:00:00Z';
+                const team = {key: 'a', name: 'North', squad: []};
+                const sides = [{key: 'a', name: 'North', manager: '@Shanks', ready: true},
+                  {key: 'b', name: 'South', manager: '@Humogoat', ready: false}];
+                const setup = {id: 7, status: 'scheduled', version: 1, team, sides, match_number: 2,
+                  tournament: 'City Cup', timezone: 'UTC', ready: true, all_ready: false, can_call: true,
+                  round: 1, format: 'T20', deadline, venue: 'Ground', pitch: 'Hard', weather: 'Clear',
+                  match_type: 'cipl', manager_count: 2};
+                const event = {id: 1, name: 'City Cup', joined: true, format: 'T20', fixture_count: 1,
+                  timezone: 'UTC', close: deadline, enroll_until: deadline, milestones: [],
+                  room: {kind: 'multi', status: 'running'}, team: 'a',
+                  teams: [team], my_standing: {points: 0, nrr: 0}, remaining: 1, form: [],
+                  standings: [], stars: {claimed: 0, earned: 0, unclaimed: 0, objectives: []}, rewards: [],
+                  statistics: {batting: [], bowling: []}, leaderboard: [],
+                  fixtures: [{id: 7, round: 1, home: 'North', away: 'South', status: 'scheduled',
+                    personal: true, can_start: true, opens_at: deadline, deadline}]};
+                window.acceptInTelegram = () => {
+                  sides[1].ready = true;
+                  setup.all_ready = true;
+                  setup.version++;
+                };
+                async function api(path, body) {
+                  if (body.action === 'coin') {
+                    setup.toss = {coin: 'heads', decision: null};
+                    setup.won_toss = true;
+                    setup.version++;
+                  }
+                  return {ok: true, data: {ok: true, server_time: new Date().toISOString(),
+                    ...(path.endsWith('/fixture/7') ? {setup: structuredClone(setup)} : {competition: event})}};
+                }
+            """)
+            page.add_script_tag(path=script)
+            page.evaluate("EventHub.open(1)")
+            page.get_by_text("Play Next Fixture", exact=True).click()
+            page.get_by_text("Waiting for the other captain.").wait_for()
+            page.evaluate("window.acceptInTelegram()")
+            page.get_by_role("button", name="Heads", exact=True).click()
+            page.get_by_role("button", name="Bat First", exact=True).wait_for()
+            assert page.get_by_text("South · Ready", exact=True).is_visible()
         finally:
             browser.close()
 

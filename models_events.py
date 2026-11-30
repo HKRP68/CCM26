@@ -526,7 +526,11 @@ class StudioMatchBroadcast(Base):
 
 
 class StudioMatchPicker(Base):
-    """The current Telegram picker and retired Over Cards for one official match chat."""
+    """Telegram picker receipt per match and chat, including each captain's setup.
+
+    Setup receipts start at version -1 and use over_key="closed" after the setup
+    controls have been replaced with the link to the live match or scorecard.
+    """
     __tablename__ = "studio_match_pickers"
 
     match_kind = Column(String(12), primary_key=True)

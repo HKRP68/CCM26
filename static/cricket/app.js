@@ -800,7 +800,8 @@ function renderOfficialEvent() {
   const status = {grace: 'Grace ends', paused: 'Paused · cutoff', under_review: 'Under review · cutoff'}[event.status];
   const deadline = `${status || 'Play until'} ${time}`;
   panel.querySelector('[data-event-details]').textContent = [
-    round, difficulty, event.venue, event.weather, event.result ? null : deadline,
+    round, event.super_over_round ? `Super Over · Round ${event.super_over_round}` : null,
+    difficulty, event.venue, event.weather, event.result ? null : deadline,
   ].filter(Boolean).join(' · ');
   const progress = panel.querySelector('[data-event-progress]');
   const objectives = event.objectives.map(o => `${o.title} ${o.measured}/${o.threshold}`);

@@ -14,6 +14,7 @@ const EventHub = (() => {
   let clockOffset = 0;
   let countdown = null;
   let screenEpoch = 0;
+  const fixturePolls = new Set();
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -658,7 +659,7 @@ const EventHub = (() => {
     if (card.partial) panel.append(element('p', 'Some scorecard details are unavailable for this fixture.', 'ev-meta'));
     if (!card.innings.length) panel.append(element('p', 'Innings figures are unavailable.', 'ev-meta'));
     for (const innings of card.innings) {
-      const body = statsSection(`${innings.bat_team} · ${innings.runs}/${innings.wickets} (${innings.overs})`, panel);
+      const body = statsSection(`${innings.label ? innings.label + ' · ' : ''}${innings.bat_team} · ${innings.runs}/${innings.wickets} (${innings.overs})`, panel);
       body.open = true;
       body.append(element('p', 'Extras · ' + (innings.extras ?? '—'), 'ev-meta'));
       for (const section of innings.sections) {
@@ -1008,8 +1009,9 @@ const EventHub = (() => {
       element('p', `${event.my_standing.points} points · NRR ${event.my_standing.nrr.toFixed(3)} · ${event.remaining} fixtures left`));
     if (event.form.length) panel.append(element('p', 'Recent form · ' + event.form.join(' '), 'ev-meta'));
     if (event.trophy) panel.append(element('p', '🏆 ' + event.trophy));
-    const next = event.fixtures.find(f => f.personal && !f.result);
-    if (next) renderFixture(panel, next, event);
+    const scheduled = event.fixtures.filter(f => f.personal && !f.result);
+    const next = scheduled.find(f => f.status === 'in_progress') || scheduled.find(f => f.can_start) || scheduled[0];
+    if (next) renderFixture(panel, next, event, {next: true});
     root.append(panel);
     if (event.universe_analytics && typeof CompetitionUniverse !== 'undefined') {
       panel.append(button('Tournament Analytics', () => CompetitionUniverse.open('analytics',
@@ -1217,7 +1219,7 @@ const EventHub = (() => {
     }
   }
 
-  function renderFixture(box, fixture, event) {
+  function renderFixture(box, fixture, event, {next = false} = {}) {
     const panel = element('article', null, 'ev-row');
     panel.append(element('h3', `Round ${fixture.round} · ${fixture.home || 'Qualifier'} v ${fixture.away || 'Qualifier'}`));
     panel.append(element('p', fixture.result?.winner ? fixture.result.winner + ' won' : title(fixture.status), 'ev-meta'));
@@ -1226,26 +1228,93 @@ const EventHub = (() => {
     if (fixture.personal && fixture.status === 'in_progress') {
       panel.append(button('Resume Match', () => competitionArena(fixture.id)));
     } else if (fixture.can_start) {
-      const setup = detailsCard('Match setup', panel);
-      setup.addEventListener('toggle', () => {
-        if (setup.open && setup.childElementCount === 1) showCompetitionSetup(setup, fixture.id).catch(e => say(e.message, true));
-      });
+      mountCompetitionSetup(detailsCard(next ? 'Play Next Fixture' : 'Match setup', panel), fixture.id, event);
     } else if (fixture.result?.kind === 'completed') {
       panel.append(scorecardControl(event, fixture.id, panel));
     }
     box.append(panel);
   }
 
-  async function showCompetitionSetup(box, fixture, update = {}) {
-    const {setup} = await request('/fixture/' + fixture, update);
-    if (setup.status === 'in_progress') { competitionArena(fixture); return; }
+  function mountCompetitionSetup(box, fixture, event) {
+    const epoch = screenEpoch;
     const menu = element('div');
-    box.replaceChildren(element('summary', 'Match setup'), menu);
-    menu.append(element('p', `${setup.team.name} v ${setup.opponent}`));
+    box.append(menu);
+    let timer;
+    let inFlight;
+    let version;
+    let captainMenu = false;
+    let current;
+
+    function stopPolling() {
+      clearInterval(timer);
+      fixturePolls.delete(timer);
+      timer = null;
+    }
+
+    async function refresh(update = {}) {
+      if (inFlight && update.action) await inFlight.catch(() => {});
+      if (inFlight || epoch !== screenEpoch || !box.open) return;
+      const loadSetup = request('/fixture/' + fixture, update);
+      inFlight = loadSetup;
+      try {
+        const {setup} = await loadSetup;
+        if (epoch !== screenEpoch || !box.open) return;
+        if (setup.status === 'in_progress') {
+          stopPolling();
+          competitionArena(fixture);
+          return;
+        }
+        if (setup.result) {
+          stopPolling();
+          if (setup.result === 'completed') {
+            const {scorecard} = await request(`/statistics/${event.id}/scorecard/${fixture}`);
+            if (epoch === screenEpoch && box.open) menu.replaceChildren(scorecardContent(scorecard));
+            return;
+          }
+        }
+        if (version !== setup.version || update.action) {
+          version = setup.version;
+          current = setup;
+          drawCompetitionSetup(menu, current, context);
+        }
+      } finally { inFlight = null; }
+    }
+
+    const context = {
+      get captainMenu() { return captainMenu; },
+      chooseCaptain: () => { captainMenu = !captainMenu; drawCompetitionSetup(menu, current, context); },
+      update: (action, value, revision) => { captainMenu = false; return refresh({action, value, version: revision}); }
+    };
+    box.addEventListener('toggle', () => {
+      stopPolling();
+      if (!box.open) return;
+      timer = setInterval(() => {
+        if (epoch !== screenEpoch || !box.isConnected) return stopPolling();
+        if (!document.hidden && !pending) refresh().catch(() => {});
+      }, 2500);
+      fixturePolls.add(timer);
+      refresh({action: 'open'}).catch(error => say(error.message, true));
+    });
+  }
+
+  function drawCompetitionSetup(menu, setup, context) {
+    menu.replaceChildren(
+      element('h4', setup.tournament),
+      element('p', `Match ${setup.match_number} · Round ${setup.round} · ${setup.format}`, 'ev-meta'),
+      element('p', setup.sides.map(side => `${side.name} ${side.manager}`).join(' vs ')),
+      element('p', [setup.venue || 'Neutral Venue', setup.pitch, setup.weather || 'Default weather',
+        'Deadline ' + date(setup.deadline, setup.timezone)].join(' · '), 'ev-meta'));
+    if (setup.result) {
+      menu.append(element('p', title(setup.result)));
+      return;
+    }
+    for (const side of setup.sides) menu.append(element('p',
+      `${side.name} · ${side.confirmed ? 'XI confirmed' : side.ready ? 'Ready' : 'Awaiting acceptance'}`, 'ev-meta'));
+    if (setup.match_type === 'ciplbot') menu.append(element('p', `CIPLBOT · ${label(setup.difficulty)}`, 'ev-meta'));
     if (setup.ai_manager) menu.append(element('p', `${setup.ai_manager.name} · ${setup.ai_manager.summary}`, 'ev-meta'));
     const controls = element('div', null, 'ev-actions');
-    const op = (text, action, value) => liveAction(text, () => showCompetitionSetup(box, fixture, {action, value, version: setup.version}));
-    if (!setup.ready) controls.append(op('Ready', 'ready'));
+    const op = (text, action, value) => liveAction(text, () => context.update(action, value, setup.version));
+    if (!setup.ready) controls.append(op(setup.manager_count === 2 ? 'Accept match' : 'Ready', 'ready'));
     else if (!setup.all_ready) controls.append(element('p', 'Waiting for the other captain.'));
     else if (!setup.toss && setup.can_call) controls.append(op('Heads', 'coin', 'heads'), op('Tails', 'coin', 'tails'));
     else if (!setup.toss) controls.append(element('p', 'Waiting for the toss call.'));
@@ -1253,31 +1322,32 @@ const EventHub = (() => {
     else if (!setup.toss.decision) controls.append(element('p', 'Waiting for the toss winner.'));
     else if (!setup.confirmed_xi) {
       menu.append(element('p', `Coin: ${setup.toss.coin} · Toss winner chose to ${setup.toss.decision}.`));
-      controls.append(op(setup.fixed_xi ? 'Confirm XI' : 'Use suggested XI', 'xi', setup.default_xi));
+      controls.append(op(setup.fixed_xi ? 'Confirm XI' : 'Use suggested XI', 'default'));
       if (!setup.fixed_xi) {
         const squad = element('div', null, 'ev-xi-picks');
-        const selected = [];
-        const confirm = op('Confirm XI', 'xi', selected);
-        confirm.hidden = true;
+        const selected = setup.draft_xi;
         for (const [i, card] of setup.team.squad.entries()) {
-          const pick = button(`${i + 1}. ${card.name}`, () => {
-            const index = selected.indexOf(card.roster_id);
-            if (index >= 0) selected.splice(index, 1);
-            else if (selected.length < 11) selected.push(card.roster_id);
-            choices.textContent = selected.map(id => setup.team.squad.find(p => p.roster_id === id).name).join(' → ');
-            pick.setAttribute('aria-pressed', String(selected.includes(card.roster_id)));
-            confirm.hidden = selected.length !== 11;
-          });
-          pick.setAttribute('aria-pressed', 'false');
+          const pick = op(`${i + 1}. ${card.name}`, 'toggle', card.roster_id);
+          pick.setAttribute('aria-pressed', String(selected.includes(card.roster_id)));
           squad.append(pick);
         }
-        const choices = element('p', '');
-        menu.append(squad, choices);
-        controls.append(confirm);
+        menu.append(element('p', 'Selection order becomes batting order.'), squad,
+          element('p', selected.map(id => setup.team.squad.find(p => p.roster_id === id).name).join(' → ')));
+        if (selected.length === 11) controls.append(op('Confirm XI', 'confirm'));
+        if (selected.length) controls.append(op('Clear', 'clear'));
       }
     } else if (setup.all_confirmed) controls.append(op('Start Match', 'start'));
     else controls.append(element('p', 'Waiting for the other Playing XI.'));
-    controls.append(liveAction('Refresh', () => showCompetitionSetup(box, fixture)));
+    if (setup.confirmed_xi) {
+      const players = setup.confirmed_xi.map(id => setup.team.squad.find(card => card.roster_id === id));
+      const lineup = element('ol');
+      for (const player of players) lineup.append(element('li',
+        player.name + (player.roster_id === setup.captain ? ' (C)' : '')));
+      menu.append(lineup);
+      controls.append(liveAction(context.captainMenu ? 'Close captain selection' : 'Choose captain', context.chooseCaptain));
+      if (context.captainMenu) for (const player of players) controls.append(op(player.name, 'captain', player.roster_id));
+      if (!setup.fixed_xi) controls.append(op('Edit XI', 'edit'));
+    }
     menu.append(controls);
   }
 
@@ -1398,6 +1468,8 @@ const EventHub = (() => {
     ++screenEpoch;
     clearInterval(countdown);
     countdown = null;
+    for (const timer of fixturePolls) clearInterval(timer);
+    fixturePolls.clear();
     activeEvent = null;
   }
 

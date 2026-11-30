@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from services import event_rich as E, rich_message as R
 from services.event_studio_award_media import LABELS
+from services.event_studio_competition import next_fixture
 from services.event_studio_objectives import METRICS
 
 
@@ -331,15 +332,13 @@ def _home(view, controls):
     if controls.private:
         count = sum(row["status"] == "claimable" for row in view["rewards"])
         blocks.append(E.label("Objectives and rewards", f'{stars["earned"]}/{stars["maximum"]} ★ earned · {stars["unclaimed"]} ★ ready · {count} rewards available'))
-    pending = [row for row in view["fixtures"] if row["personal"] and row["result"] is None]
-    next_fixture = min(pending, key=lambda row: (row["status"] != "in_progress", not row["can_start"],
-                                                row["opens_at"]), default=None)
-    if next_fixture:
-        blocks.extend([R.divider(), R.heading("Next fixture"), R.paragraph(_matchup(next_fixture)),
-                       R.paragraph(" · ".join(f"{label} {value}" for label, value in _fixture_info(next_fixture, view["timezone"])[2:]))])
-        if next_fixture["can_start"] or next_fixture["status"] == "in_progress":
-            action = "Continue Match" if next_fixture["status"] == "in_progress" else "Play Next Match"
-            controls.rows.append([controls.button(action, "fixture", next_fixture["id"])])
+    fixture = next_fixture(view)
+    if fixture:
+        blocks.extend([R.divider(), R.heading("Next fixture"), R.paragraph(_matchup(fixture)),
+                       R.paragraph(" · ".join(f"{label} {value}" for label, value in _fixture_info(fixture, view["timezone"])[2:]))])
+        if fixture["can_start"] or fixture["status"] == "in_progress":
+            action = "Continue Match" if fixture["status"] == "in_progress" else "Play Next Fixture"
+            controls.rows.append([controls.button(action, "fixture", fixture["id"])])
     controls.rows.extend([[controls.nav("Fixtures", "fixtures"), controls.nav("Standings", "table"), controls.nav("Squad", "squad")],
                           [controls.nav("Objectives", "objectives"), controls.nav("Statistics", "stats")]
                           + ([controls.nav("Rewards", "rewards")] if controls.private else [])])

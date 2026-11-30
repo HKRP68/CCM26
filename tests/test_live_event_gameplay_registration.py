@@ -164,7 +164,7 @@ def _setup(db, fixture, captains, now, source, *, decision="bat"):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "decision"), [("solo", "bowl"), ("solo", "bat"), ("multi", "bowl")])
 @pytest.mark.parametrize("format", ["T20", "ODI"])
-async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(sessions, monkeypatch, mode, decision, format):
+async def test_telegram_keeps_completed_overs_beside_a_fresh_picker(sessions, monkeypatch, mode, decision, format):
     from services import rich_message as rich
 
     clock = bind_services(monkeypatch, sessions)
@@ -250,13 +250,12 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
     recap, next_picker = bot.sent[-2:]
     assert "End of Over 1" in recap.text
     assert expected in next_picker.text.lower()
-    transition = [("send", recap.message_id), ("delete", picker.message_id),
-                  ("delete", recap.message_id), ("send", next_picker.message_id)]
+    transition = [("send", recap.message_id), ("delete", picker.message_id), ("send", next_picker.message_id)]
     if decision == "bat":
         assert "hands the ball to" in original_text[next_picker.message_id]
         transition.append(("edit", next_picker.message_id))
     assert operations[-len(transition):] == transition
-    assert set(visible) == {intro.message_id, next_picker.message_id}
+    assert set(visible) == {intro.message_id, recap.message_id, next_picker.message_id}
 
     with sessions() as db:
         receipt = db.scalar(select(StudioMatchBroadcast).filter_by(match_id=fixture_id, source="over:1-1", chat_id=chat))
@@ -264,7 +263,7 @@ async def test_telegram_replaces_each_completed_over_with_a_fresh_picker(session
         assert db.get(StudioMatchPicker, ("competition", fixture_id, chat)).message_id == next_picker.message_id
     await telegram._show(update(bowler_tg), context, ["fixture", str(fixture_id)])
     assert operations[-1] == ("edit", next_picker.message_id)
-    assert set(visible) == {intro.message_id, next_picker.message_id}
+    assert set(visible) == {intro.message_id, recap.message_id, next_picker.message_id}
 
 
 def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart(sessions, monkeypatch):
@@ -416,7 +415,7 @@ def test_solo_committed_over_available_after_process_restart(tmp_path):
     values = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp_path / 'live-restart.db'}",
               "BOT_TOKEN": "local-transcript-test", "EVENT_STUDIO_MULTIPLAYER": "0",
               **{f"EVENT_STUDIO_{key}": "1" for key in ("PUBLISH", "LIVE", "T20")}}
-    for phase in ("_seed_restart", "_check_restart"):
+    for phase in ("_seed_restart", "_launch_after_setup_restart", "_check_restart"):
         subprocess.run([sys.executable, "-c",
                         f"from tests.test_live_event_gameplay_registration import {phase}; {phase}()"],
                        env=values, check=True)
@@ -460,7 +459,7 @@ def _seed_restart():
     preview = tap(selection, "Confirm Team")
     welcome = tap(preview, "Confirm Enrollment")
     dash = tap(welcome, "Tournament Hub")
-    assert any(button.text == "Play Next Match" for row in dash[1] for button in row)
+    assert any(button.text == "Play Next Fixture" for row in dash[1] for button in row)
 
     with get_session() as db:
         user = _users(db)[0]
@@ -474,7 +473,28 @@ def _seed_restart():
         play.setup(db, user, fixture.id, current, action="coin", value="heads", version=fixture.version)
         play.setup(db, user, fixture.id, current, action="elect", value="bowl", version=fixture.version)
         panel = play.setup(db, user, fixture.id, current)
-        play.setup(db, user, fixture.id, current, action="xi", value=panel["default_xi"], version=fixture.version)
+        play.setup(db, user, fixture.id, current, action="toggle", value=panel["default_xi"][0],
+                   version=fixture.version)
+        db.commit()
+    bot = BotTranscript()
+    asyncio.run(telegram.send_setup_updates(bot, 1))
+    assert len(bot.sent) == 1
+
+
+def _launch_after_setup_restart():
+    from datetime import datetime
+    from database import get_session
+
+    current = datetime.utcnow()
+    with get_session() as db:
+        user = _users(db)[0]
+        fixture = db.scalar(select(StudioFixture))
+        panel = play.setup(db, user, fixture.id, current)
+        assert panel["draft_xi"] == panel["default_xi"][:1]
+        assert panel["toss"]["decision"] == "bowl"
+        receipt = db.scalar(select(StudioMatchPicker).where(StudioMatchPicker.match_kind.in_(play.SETUP_PICKERS)))
+        assert receipt.message_id == 1 and receipt.version == fixture.version
+        play.setup(db, user, fixture.id, current, action="default", version=fixture.version)
         play.setup(db, user, fixture.id, current, action="start", version=fixture.version, source="chat")
         assert "pick your bowler" in telegram._match(db, user, fixture.id, current, private=True)[0].lower()
         bowler = cipl_match.eligible_bowlers(fixture.state)[0]["roster_id"]
@@ -519,6 +539,9 @@ def _check_restart():
     assert response.status_code == 200, response.json
     assert response.json["approach"]["lastOver"]["timeline"] == saved["timeline"]
     assert response.json["officialEvent"]["play_mode"] == "app"
+    stale = client.post(route, headers=headers, json={"type": "continue", "version": version})
+    assert stale.status_code == 200 and stale.json["stale"] is True
+    assert stale.json["officialEvent"]["version"] == response.json["officialEvent"]["version"]
     manage = telegram._dispatch(1000, 1000, True, ["manage", "1"], {})
     resume = next(button for row in manage[1] for button in row if button.text == "Play in chat")
     telegram._dispatch(1000, 1000, True, resume.callback_data.split(":")[1:], {})
@@ -604,6 +627,96 @@ class CommandBot(BotTranscript):
     async def delete_message(self, chat_id, message_id):
         self.operations.append(("delete", message_id))
         self.visible.pop(message_id, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shared", [False, True])
+async def test_fixture_setup_updates_both_telegram_messages_after_app_actions_and_restart(sessions, monkeypatch, shared):
+    from services import event_studio_worker, rich_message as rich
+
+    clock = bind_services(monkeypatch, sessions)
+    monkeypatch.setattr(play, "randbelow", lambda _: 0)
+    monkeypatch.setattr(rich.config, "RICH_TEXT_ENABLED", False)
+    with sessions() as db:
+        event = _new(db)
+        host, guest = _users(db)
+        host.username, guest.username = "Shanks", "Humogoat"
+        group = -701 if shared else None
+        room = play.create(db, host, event.id, "multi", "team-0", NOW, chat_id=group)
+        play.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", invite=room.invite)
+        fixture = db.scalar(select(StudioFixture))
+        fixture_id, host_id, guest_id = fixture.id, host.id, guest.id
+        host_tg, guest_tg = host.telegram_id, guest.telegram_id
+        now = max(clock.utcnow(), fixture.opens_at)
+        db.commit()
+    monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
+    bot = CommandBot()
+    context = SimpleNamespace(bot=bot, user_data={})
+
+    def update(tg, message=None, data=None):
+        return SimpleNamespace(
+            effective_chat=SimpleNamespace(id=group or tg, type="group" if shared else "private"),
+            effective_user=SimpleNamespace(id=tg),
+            effective_message=SimpleNamespace(reply_text=AsyncMock()),
+            callback_query=SimpleNamespace(message=message, data=data, answer=AsyncMock()) if data else None)
+
+    def control(message, verb):
+        return next(button.callback_data for row in message.reply_markup.inline_keyboard for button in row
+                    if button.callback_data.split(":")[4:5] == [verb])
+
+    def app(user_id, action=None, *, version=None, value=None):
+        with sessions() as db:
+            state = play.setup(db, db.get(User, user_id), fixture_id, now, action=action,
+                               version=version, value=value)
+            db.commit()
+            return state
+
+    await telegram._show(update(host_tg), context, ["fixture", str(fixture_id)])
+    assert len(bot.sent) == 2
+    first, second = sorted(bot.sent, key=lambda m: f"tg://user?id={host_tg}" not in m.text)
+    assert first.chat_id == (group or host_tg) and second.chat_id == (group or guest_tg)
+    assert all("@Shanks" in m.text and "@Humogoat" in m.text for m in bot.sent)
+    host_ready, guest_ready = control(first, "ready"), control(second, "ready")
+    if shared:
+        wrong_captain = update(guest_tg, first, host_ready)
+        await telegram.callback(wrong_captain, context)
+        assert not app(guest_id)["ready"]
+    await telegram.callback(update(host_tg, first, host_ready), context)
+    assert app(host_id)["ready"] and not app(host_id)["all_ready"]
+    app(guest_id, "ready")
+    # A replacement worker only has the database and bot. No Telegram user_data
+    # or in-memory delivery lock from the request survives.
+    telegram._setup_locks.clear()
+    context.user_data = {}
+    await event_studio_worker._refresh_setups(context)
+    assert len(bot.sent) == 2
+    assert {item[1] for item in bot.operations[-2:]} == {first.message_id, second.message_id}
+    coin = control(first, "coin")
+    stale_ready = update(guest_tg, second, guest_ready)
+    await telegram.callback(stale_ready, context)
+    stale_ready.effective_message.reply_text.assert_not_called()
+    assert app(host_id)["toss"] is None
+    await telegram.callback(update(host_tg, first, coin), context)
+    assert app(guest_id)["toss"]["coin"] == "heads"
+    stale_coin = update(host_tg, first, coin.replace(":heads:", ":tails:"))
+    await telegram.callback(stale_coin, context)
+    stale_coin.effective_message.reply_text.assert_not_called()
+    assert app(guest_id)["toss"]["coin"] == "heads"
+    elected = app(host_id, "elect", version=app(host_id)["version"], value="bat")
+    player = elected["default_xi"][0]
+    app(host_id, "toggle", version=elected["version"], value=player)
+    assert app(host_id, "toggle", version=elected["version"], value=player)["draft_xi"] == [player]
+    await event_studio_worker._refresh_setups(context)
+    assert app(host_id)["draft_xi"] == [player] and "1/11 selected" in first.text
+    app(host_id, "default", version=app(host_id)["version"])
+    app(guest_id, "default", version=elected["version"])
+    app(guest_id, "start", version=app(guest_id)["version"])
+    await event_studio_worker._refresh_setups(context)
+    assert all("Match in progress" in m.text for m in (first, second))
+    stale_launch = update(host_tg, first, host_ready)
+    await telegram.callback(stale_launch, context)
+    stale_launch.effective_message.reply_text.assert_not_called()
+    assert len(bot.sent) > 2 and app(host_id)["status"] == "in_progress"
 
 
 def _command(user, chat, *, args=(), private=True):

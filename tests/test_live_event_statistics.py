@@ -1,6 +1,6 @@
 """Live Event statistics, archives and isolation at their public entry points."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 from threading import Barrier
 from types import SimpleNamespace
@@ -52,7 +52,12 @@ def test_ai_fixture_settles_once_and_is_visible_only_in_its_tournament(sessions,
         pytest.fail("The AI fixture did not reach an official result")
 
     with ThreadPoolExecutor(2) as pool:
-        list(pool.map(settle, range(2)))
+        workers = [pool.submit(settle, index) for index in range(2)]
+        try:
+            for worker in as_completed(workers):
+                worker.result()
+        finally:
+            barrier.abort()
 
     with sessions() as db:
         result = db.get(StudioFixtureResult, fixture_id)

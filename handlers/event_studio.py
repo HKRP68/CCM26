@@ -107,7 +107,7 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
     if state:
         state = {**state, "chat_id": 0, "event_game_version": game["version"]}
         if result and result["kind"] == "completed":
-            outcome = cipl_match.compute_result(state)
+            outcome = play.cricket.presentation_result(state)
             text = cipl._completion_text(state, outcome, cipl.match_result_line(outcome))
         elif not result and choices and not game["event_paused"] and game["play_mode"] == "chat":
             stage = choices["stage"]
@@ -185,6 +185,11 @@ def _match_panel(event, game, state, *, manage=False, button=_button, public_id=
         text = "\n\n".join(filter(None, (text, f"<b>{escape(header)}</b>\n" + "\n".join(map(escape, lines)))))
         if blocks:
             blocks += [rich.heading(header, size=3), *(rich.paragraph(line) for line in lines)]
+    if state and state.get("event_super_over_round"):
+        label = f'Super Over · Round {state["event_super_over_round"]}'
+        text = f"<b>{label}</b>\n{text}"
+        if blocks:
+            blocks = [rich.heading(label, size=3), *blocks]
     match_id = public_id or f"event-{game['id']}"
     blocks, text = match_controls.attach(
         {"match_id": match_id, "chat_id": 0}, text, blocks, tools,

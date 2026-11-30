@@ -30,8 +30,9 @@ class EventRows:
             records.StudioCompetitionReward.participant_id.in_(self.members))
 
     def match_filter(self, table):
+        kinds = ("competition", *competitions.SETUP_PICKERS) if table is records.StudioMatchPicker else ("competition",)
         return or_((table.match_kind == "campaign") & table.match_id.in_(self.games),
-                   (table.match_kind == "competition") & table.match_id.in_(self.fixtures))
+                   table.match_kind.in_(kinds) & table.match_id.in_(self.fixtures))
 
 
 def review(db, event, now):

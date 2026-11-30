@@ -16,7 +16,8 @@ from models import User
 from models_events import (
     StudioAudit, StudioAwardMedia, StudioCompetition, StudioCompetitionNotice, StudioCompetitionReward, StudioCompetitionXP,
     StudioContribution, StudioEnrollment, StudioEvent, StudioFixture, StudioFixtureResult,
-    StudioHonourSnapshot, StudioLobbyCard, StudioLobbyPolicy, StudioParticipant, StudioRevision, StudioStarClaim, StudioTeamPerformance,
+    StudioHonourSnapshot, StudioLobbyCard, StudioLobbyPolicy, StudioMatchPicker, StudioParticipant, StudioRevision,
+    StudioStarClaim, StudioTeamPerformance,
 )
 from services import competition_ai, event_studio_brackets as brackets
 from services import event_studio_broadcast as broadcast
@@ -34,6 +35,9 @@ from services.subscription_service import get_tier
 
 PENDING = ("locked", "scheduled", "in_progress", "simulating")
 FIRST_FIXTURE_BUFFER = timedelta(minutes=30)
+SETUP_PICKERS = ("setup_home", "setup_away")
+LINEUP_ACTIONS = frozenset(("xi", "edit", "toggle", "clear", "captain", "default", "confirm"))
+FIXTURE_TYPES = ("automatic", "ciplbot", "cipl")
 
 
 class CompetitionUnavailable(ValueError):
@@ -502,48 +506,100 @@ def team_cards(config, team_key):
             "squad": [{key: p.get(key) for key in ("name", "version", "category", "rating", "roster_id")} for p in team["squad"]]}
 
 
-def _setup_view(db, room, row, config, actor, managers):
+def _setup_view(db, room, event, row, config, actor, managers):
     state = row.setup
     team = actor.team_key
     cards = team_cards(config, team)
     opponent = row.away if team == row.home else row.home
     pins = competition_ai.pins(db, room, sides=(opponent,)) if config.get("ai_manager_seed") else {}
     toss = state.get("toss")
+    number, template = next((i, item) for i, item in enumerate(config["fixtures"], 1)
+                            if item["key"] == row.fixture_key)
     conditions = rules.fixture_rules(config, row.fixture_key)
+    accounts = {key: db.get(User, manager.user_id) for key, manager in managers.items()}
+    sides = []
+    for key in (row.home, row.away):
+        account = accounts.get(key)
+        automatic = account is None
+        username = f"@{account.username}" if account and account.username else None
+        sides.append({"key": key, "name": config["snapshot"][key]["name"],
+                      "manager": "(BOT)" if automatic else username or account.first_name or "Manager",
+                      "ready": automatic or key in state.get("ready", ()),
+                      "confirmed": automatic or key in state.get("xis", {})})
+    result = db.get(StudioFixtureResult, row.id) if row.status not in PENDING else None
     return {"id": row.id, "version": row.version, "status": row.status,
+            "event_id": event.id, "tournament": event.name, "timezone": config["timezone"],
+            "match_number": number,
+            "round": template["round"], "sides": sides, "result": result.kind if result else None,
+            "match_type": FIXTURE_TYPES[len(managers)],
             "ready": team in state.get("ready", ()), "all_ready": set(managers) <= set(state.get("ready", ())),
             "can_call": state.get("caller") == team, "toss": toss, "won_toss": bool(toss and toss["winner"] == team),
             "confirmed_xi": state.get("xis", {}).get(team), "all_confirmed": set(managers) <= set(state.get("xis", {})),
+            "draft_xi": state.get("draft_xis", {}).get(team, []),
+            "captain": state.get("captains", {}).get(team) or next(iter(state.get("xis", {}).get(team, ())), None),
             "team": cards, "fixed_xi": "xi" in config["snapshot"][team],
             "default_xi": [p["roster_id"] for p in config["snapshot"][team]["default_xi"]],
             "opponent": config["snapshot"][opponent]["name"],
             "format": config["format"], "pitch": conditions.get("pitch"), "venue": conditions.get("venue"),
+            "weather": conditions.get("weather"),
+            "difficulty": cricket.difficulty(conditions, "tournament_team"),
             "toss_winner_name": config["snapshot"][toss["winner"]]["name"] if toss else None,
             "ai_manager": competition_ai.public(*pins[opponent]) if opponent in pins else None,
             "manager_count": len(managers), "deadline": schedule.utc_text(row.deadline)}
 
 
-def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, source="app"):
+def _watch_setup(db, room, row, managers, chat_id):
+    # One picker per captain in a shared group, or one in each captain's DM.
+    # These receipts also let the bot worker deliver Mini App changes after
+    # commit and recover an interrupted refresh after a restart.
+    group = room.chat_id if chat_id is None else chat_id if chat_id < 0 else None
+    for kind, side in zip(SETUP_PICKERS, (row.home, row.away)):
+        if side not in managers:
+            continue
+        account = db.get(User, managers[side].user_id)
+        destination = group or (account.telegram_id if chat_id == account.telegram_id or not account.dm_blocked else None)
+        if destination and not db.get(StudioMatchPicker, (kind, row.id, destination)):
+            db.add(StudioMatchPicker(match_kind=kind, match_id=row.id, chat_id=destination, version=-1))
+
+
+def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, source="app", chat_id=None, clock=None):
     row, room, event, config = _fixture(db, fixture_id, write=action is not None)
+    now = clock() if clock else now
     actor = _fixture_player(db, room, row, user)
     managers = _managers(db, room, row)
-    if row.status == "in_progress" and action in (None, "start"):
-        return _setup_view(db, room, row, config, actor, managers)
+
+    def view():
+        return _setup_view(db, room, event, row, config, actor, managers)
+
+    if row.status not in ("scheduled", "locked"):
+        return view()
     if row.failure_at:
         raise studio.ExecutionUnavailable("The fixture is awaiting technical review.")
     if row.status != "scheduled" or not _window(event, row, now) or not _round_open(db, room, row, config):
         raise ValueError("This fixture is waiting for its opening window or earlier fixtures.")
     if not action:
-        return _setup_view(db, room, row, config, actor, managers)
-    if action != "ready" and (type(version) is not int or version != row.version):
-        raise studio.Conflict("The fixture changed. Open its latest setup.")
+        return view()
+    if action not in LINEUP_ACTIONS and action not in ("open", "ready", "coin", "elect", "start"):
+        raise ValueError("Unknown fixture setup action.")
+    _watch_setup(db, room, row, managers, chat_id)
     team = actor.team_key
     settings = deepcopy(row.setup)
+    if action in LINEUP_ACTIONS:
+        # A callback can survive any number of changes to the opponent's XI.
+        # The toss decision and this captain's own last change bound what it
+        # may safely apply, so a duplicate toggle cannot undo its first tap.
+        since = max(settings.get("xi_since", row.version), settings.get("xi_versions", {}).get(team, 0))
+        if type(version) is not int or not since <= version <= row.version:
+            return view()
+    elif action not in ("open", "ready") and (type(version) is not int or version != row.version):
+        return view()
     ready = settings.setdefault("ready", [])
-    if action == "ready":
+    if action == "ready" or action == "open" and len(managers) == 1:
         if team not in ready:
             ready.append(team)
         settings["caller"] = row.home if row.home in managers else row.away
+    elif action == "open":
+        return view()
     elif set(managers) - set(ready):
         raise ValueError("All human captains must mark ready first.")
     elif action == "coin":
@@ -556,20 +612,50 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
             from services.bot_captain import elect_toss_decision
             settings["toss"] = {"coin": coin, "winner": winner,
                                 "decision": None if winner in managers else elect_toss_decision()}
+            if settings["toss"]["decision"]:
+                settings["xi_since"] = row.version + 1
     elif action == "elect":
         toss = settings.get("toss")
         if not toss or toss["winner"] != team or value not in ("bat", "bowl") or toss["decision"] not in (None, value):
             raise ValueError("Only the toss winner may choose the innings order once.")
-        toss["decision"] = value
-    elif action in ("xi", "edit"):
-        if not settings.get("toss", {}).get("decision"):
+        if toss["decision"] is None:
+            toss["decision"] = value
+            settings["xi_since"] = row.version + 1
+    elif action in LINEUP_ACTIONS:
+        if not (settings.get("toss") or {}).get("decision"):
             raise ValueError("Finish the toss before choosing the Playing XI.")
         xis = settings.setdefault("xis", {})
+        cards = config["snapshot"][team]
+        legal_ids = {p["roster_id"]: p for p in cards["squad"]}
+        drafts = settings.setdefault("draft_xis", {})
+        captains = settings.setdefault("captains", {})
         if action == "edit":
-            xis.pop(team, None)
+            if team not in xis or "xi" in cards:
+                return view()
+            drafts[team] = xis.pop(team)
+        elif action == "captain":
+            if type(value) is not int or value not in xis.get(team, ()):
+                raise ValueError("Choose a captain from your confirmed Playing XI.")
+            captains[team] = value
+        elif team in xis:
+            return view()
+        elif action in ("toggle", "clear"):
+            if "xi" in cards:
+                return view()
+            selected = drafts.setdefault(team, [])
+            if action == "clear":
+                selected.clear()
+            elif type(value) is not int or value not in legal_ids:
+                raise ValueError("Choose a player from your franchise.")
+            elif value in selected:
+                selected.remove(value)
+            elif len(selected) < 11:
+                selected.append(value)
         else:
-            cards = config["snapshot"][team]
-            legal_ids = {p["roster_id"]: p for p in cards["squad"]}
+            if action == "default":
+                value = [p["roster_id"] for p in cards["default_xi"]]
+            elif action == "confirm":
+                value = drafts.get(team)
             if (not isinstance(value, list) or len(value) != 11
                     or any(type(pid) is not int or pid not in legal_ids for pid in value)):
                 raise ValueError("Choose 11 cards from your published franchise squad.")
@@ -577,6 +663,9 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
                 raise ValueError("This franchise has a fixed Playing XI.")
             studio.validate_xi([legal_ids[pid] for pid in value], config)
             xis[team] = value
+            drafts.pop(team, None)
+            if captains.get(team) not in value:
+                captains[team] = value[0]
     elif action == "start":
         try:
             _launch(db, row, room, event, config, managers, now, source)
@@ -589,13 +678,14 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
         except RuntimeError as exc:
             note_failure(db, row.id, now, exc)
             raise studio.ExecutionUnavailable("The fixture is awaiting technical review.") from exc
-        return _setup_view(db, room, row, config, actor, managers)
-    else:
-        raise ValueError("Unknown fixture setup action.")
+        return view()
     if settings != row.setup:
+        if action in LINEUP_ACTIONS:
+            settings.setdefault("xi_since", row.version)
+            settings.setdefault("xi_versions", {})[team] = row.version + 1
         row.setup = settings
         row.version += 1
-    return _setup_view(db, room, row, config, actor, managers)
+    return view()
 
 
 def _launch(db, row, room, event, config, managers, now, source):
@@ -637,10 +727,12 @@ def _launch(db, row, room, event, config, managers, now, source):
     state = cricket.build_state(effective, row.id, row.home, row.away, xis, row.seed, human=human,
                                 batting=batting, toss_winner=winner, toss_decision=toss["decision"], benches=benches)
     _pin_lineups(state, xis, management)
+    state["event_captains"].update(settings.get("captains", {}))
     _pin_ai(db, row, room, config, state)
     if len(managers) == 2:
         state.update(is_bot_match=False, is_vsbot=False, bot_user_id=None, event_pvp=True)
     state.update(event_match_key=f"competition-{row.id}", event_human_teams=list(managers), play_mode=source,
+                 event_super_over_allowed=True,
                  is_private=room.chat_id is None, event_broadcast=True,
                  user_names={str(p.telegram_id): p.first_name or p.username or "Captain" for p in users.values()})
     state["bat_user_tg"] = users[state["bat_team_id"]].telegram_id if state["bat_team_id"] in users else None
@@ -683,21 +775,27 @@ def _actor(state):
                                               picks.PICK_ACTION[picks.PICK_NEW_BATSMAN]) else state["bowl_team_id"]
 
 
-def _queue_cards(db, row, room, state, now):
-    if not state.get("_event_broadcasts"):
-        return
+def fixture_chats(db, row, room, accounts):
+    ids = [account.telegram_id for account in accounts]
+    subscribed = db.scalars(select(StudioMatchPicker.chat_id).where(
+        StudioMatchPicker.match_id == row.id, StudioMatchPicker.match_kind.in_(SETUP_PICKERS),
+        or_(StudioMatchPicker.chat_id < 0, StudioMatchPicker.chat_id.in_(ids)))).all()
     if room.chat_id:
-        chats = [room.chat_id]
-    else:
+        return {room.chat_id, *subscribed}
+    return {*subscribed, *(account.telegram_id for account in accounts if not account.dm_blocked)}
+
+
+def _queue_cards(db, row, room, state, now):
+    if state.get("_event_broadcasts"):
         ids = [manager.user_id for manager in _managers(db, room, row).values()]
-        chats = db.scalars(select(User.telegram_id).where(User.id.in_(ids), User.dm_blocked.is_(False),
-                                                        User.is_banned.is_(False))).all()
-    broadcast.enqueue(db, "competition", row.id, state, chats, now)
+        accounts = db.scalars(select(User).where(User.id.in_(ids), User.is_banned.is_(False))).all()
+        broadcast.enqueue(db, "competition", row.id, state, fixture_chats(db, row, room, accounts), now)
 
 
 def _apply(db, row, room, event, config, state, kind, value, now):
     human = state["event_human_teams"][0]
     state["event_broadcast"] = True
+    state["event_super_over_allowed"] = True
     stage = state["event_next_action"]
     if kind == "continue":
         if stage != A_INNINGS_BREAK:
@@ -1190,6 +1288,7 @@ def run_fixture(db, fixture_id, now, *, budget=6):
         _pin_ai(db, row, room, config, state)
     else:
         state = deepcopy(row.state)
+    state["event_super_over_allowed"] = True
     for _ in range(budget):
         terminal = cricket.advance(state, row.seed, row.step)
         row.step += 1
@@ -1243,9 +1342,16 @@ def _fixture_view(row, result, entrant, config, now, event, round_open, *, manag
             "personal": personal, "opens_at": schedule.utc_text(row.opens_at),
             "deadline": schedule.utc_text(row.deadline), "cutoff": schedule.utc_text(row.due_at if row.started_at else row.deadline),
             "can_start": personal and status == "scheduled" and round_open and _window(event, row, now),
-            "managers": managers,
+            "managers": managers, "match_type": FIXTURE_TYPES[sum(name is not None for name in managers.values())]
+            if managers is not None and row.home and row.away else None,
             "result": {"kind": result.kind, "winner": names[result.winner]["name"] if result.winner else None,
                        **{key: value for key, value in result.detail.items() if key != "scorecard"}} if result else None}
+
+
+def next_fixture(view):
+    pending = (row for row in view.get("fixtures", ()) if row["personal"] and row["result"] is None)
+    return min(pending, key=lambda row: (row["status"] != "in_progress", not row["can_start"], row["opens_at"]),
+               default=None)
 
 
 def _progress(db, entrant, config, now):
@@ -1421,6 +1527,7 @@ def arena(db, user, fixture_id, now):
                "play_mode": state["play_mode"], "player_paused": bool(state.get("event_paused")),
                "event_paused": event.status == "paused", "venue": state.get("stadium"),
                "weather": (state.get("conditions") or {}).get("weather"),
+               "super_over_round": state.get("event_super_over_round"),
                "difficulty": cricket.difficulty(rules.fixture_rules(config, row.fixture_key), "tournament_team"),
                "objectives": [], "competition_id": room.id,
                "reward_eligible": bool(db.scalar(select(StudioCompetitionReward.id).filter_by(
