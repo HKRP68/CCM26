@@ -1,6 +1,8 @@
 import pytest
 
-from services.player_name_display import compact_player_name, compact_player_names
+from services.player_name_display import (
+    compact_match_player_names, compact_player_name, compact_player_names,
+)
 
 
 @pytest.mark.parametrize(("full", "compact"), [
@@ -50,3 +52,19 @@ def test_identical_names_get_distinct_labels_without_reusing_an_existing_suffix(
                                 overrides={"Harleen Deol #1": "Harleen Deol #1"}) == [
         "Harleen Deol #2", "Harleen Deol #3", "Harleen Deol #1",
     ]
+
+
+def test_match_labels_keep_identical_names_compact_without_numbering():
+    assert compact_match_player_names(iter([
+        "Shane Warne", "Mohammed Shami", "Shane Warne", "Mohammed Shami",
+        "Lhuan-dre Pretorius", "Quinton de Kock", "AB de Villiers",
+    ])) == [
+        "S Warne", "M Shami", "S Warne", "M Shami",
+        "LD Pretorius", "Q de Kock", "AB de Villiers",
+    ]
+
+
+def test_match_labels_still_expand_different_names_with_same_initial():
+    assert compact_match_player_names([
+        "Jos Buttler", "James Buttler", "Jos Buttler", "Sam Curran",
+    ]) == ["Jos Buttler", "James Buttler", "Jos Buttler", "S Curran"]

@@ -301,6 +301,21 @@ class ApproachCardBlocksTests(unittest.TestCase, BlockTreeAssertions):
         self.assertEqual(flatten(current_bowler["cells"][1][0]), "🎯 Liza Pretorius")
         self.assertIn("Liza Pretorius", flatten(bowling_attack["cells"][1][0]))
 
+    def test_identical_players_on_opposing_teams_keep_compact_labels(self):
+        s = _state()
+        batter = s["batting_order"][s["striker_idx"]]
+        bowler = s["current_bowler"]
+        batter["name"] = bowler["name"] = "Shane Warne"
+        original = copy.deepcopy(s)
+        names = cp._approach_table_player_names(s)
+        self.assertEqual(names["bat", str(batter["roster_id"])], "S Warne")
+        self.assertEqual(names["bowl", str(bowler["roster_id"])], "S Warne")
+        text = flatten(cp._approach_card_blocks(s))
+        self.assertIn("🔹 S Warne", text)
+        self.assertIn("🎯 S Warne", text)
+        self.assertNotIn("Shane Warne #", text)
+        self.assertEqual(s, original)
+
     def test_prompt_lines_follow_a_divider(self):
         s = _state()
         s["user_names"] = {"5": "Khalid Hasan"}
@@ -391,6 +406,22 @@ class ActionMessageRichTests(unittest.TestCase):
             self.assertTrue(buttons[f"pick_{player['roster_id']}"].startswith(f"{name} ("))
         self.assertIn("Q de Kock", flatten(tables(blocks)))
         self.assertIn("Quinton de Kock", fallback)
+        self.assertEqual(s, original)
+
+    def test_identical_bowler_names_keep_separate_selection_ids(self):
+        from telegram import InlineKeyboardButton
+
+        s = _state()
+        first, second = cm.eligible_bowlers(s)[:2]
+        first["name"] = second["name"] = "Mohammed Shami"
+        original = copy.deepcopy(s)
+        _, keyboard, blocks = cp.bowler_prompt(
+            s, lambda label, rid: InlineKeyboardButton(label, callback_data=f"pick_{rid}"))
+        buttons = {btn.callback_data: btn.text for row in keyboard for btn in row}
+        self.assertNotEqual(first["roster_id"], second["roster_id"])
+        for player in (first, second):
+            self.assertTrue(buttons[f"pick_{player['roster_id']}"].startswith("M Shami ("))
+        self.assertNotIn("Mohammed Shami #", flatten(tables(blocks)))
         self.assertEqual(s, original)
 
     def test_new_message_goes_out_rich(self):
