@@ -149,6 +149,12 @@ class ButtonAccessTests(unittest.TestCase):
             # the handler decides who may press each (host picks, guest denies).
             "cl_pitch_123456_0",
             "cl_denymatch_123456",
+            # /cmulti: the per-side league picker and the ◀ Leagues "back" tap,
+            # plus Cancel, all ride on the host-owned picker. The guest must
+            # reach them on their turn — the reported "not for you" bug.
+            "cl_mlg_123456_0",
+            "cl_mlg_123456_back",
+            "cl_cancel_123456",
         ]
         for callback_data in callbacks:
             with self.subTest(callback_data=callback_data):
