@@ -214,6 +214,16 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # only the guest may deny — so both sides must reach those handlers.
     "cl_pitch_",
     "cl_denymatch_",
+    # /cmulti (/cipl multi): each side picks its OWN league, then a team. The
+    # picker is first sent while handling the HOST's command, so it would
+    # otherwise be owner-locked to the host — and the guest tapping a league on
+    # their turn was blocked with "This button is not for you". Cancel sits on
+    # the same picker and either participant may press it.
+    # challenge_multi_league_callback checks the clicker against whose turn it
+    # is, and challenge_team_cancel_callback against both participants, so both
+    # must reach their handlers like the cl_team_ picks above.
+    "cl_mlg_",
+    "cl_cancel_",
     # The XI picker's own controls. These are sent while handling that captain's
     # own cl_xi_ tap, so the registry names them — until a restart empties it,
     # after which they fall through to "unregistered, anyone may press". Each

@@ -1,5 +1,43 @@
 # AI handover
 
+## /cmulti opponent-turn league/cancel buttons blocked as "not for you"
+
+Development branch: `claude/cmulti-opponent-turn-button-3w9pqw`. Based on local
+branch head `3dae07c`.
+
+**Reported bug:** In `/cmulti` (`/cipl multi`), when it was the opponent's turn
+to pick, tapping a league button answered "This button is not for you. Please
+use your own command."
+
+**Root cause:** The cross-league picker is first sent while handling the HOST's
+command, so `services/button_access.py` registers that message's owner as the
+host. The multi-league picker buttons (`cl_mlg_`) and the Cancel button
+(`cl_cancel_`) were absent from `SHARED_CALLBACK_PREFIXES`, so
+`button_access_guard` blocked the guest before the handler ran — even though
+`challenge_multi_league_callback` already checks the clicker against whose turn
+it is, and `challenge_team_cancel_callback` checks both participants. (The team
+picks `cl_team_` were already shared, which is why only league/cancel failed.)
+
+**Fix (completed):**
+- `services/button_access.py` — added `cl_mlg_` and `cl_cancel_` to
+  `SHARED_CALLBACK_PREFIXES`, with a comment explaining the self-validating
+  handlers (mirrors the existing `cl_team_`/`cl_pitch_`/`cl_denymatch_` entries).
+- `tests/test_button_access.py` — extended
+  `test_challenge_league_buttons_are_shared_for_host_and_guest_validation` to
+  assert `cl_mlg_..._0`, `cl_mlg_..._back`, and `cl_cancel_...` are shared for a
+  non-owner.
+
+**Tests:** `python -m pytest tests/test_button_access.py -q` → 30 passed,
+74 subtests passed, 1 failed. The single failure,
+`JobOwnerTests::test_job_runs_with_no_button_owner`, is **pre-existing** and
+environmental: it imports `telegram`, which is not installed in this container.
+Verified pre-existing via `git stash` (still fails without this change). The
+target test passes. No new failures introduced.
+
+**Branch note:** The user asked to commit to `main`, but repo `CLAUDE.md`
+forbids pushing to `main` ("No exceptions"), so the work was committed and
+pushed to the development branch instead; a PR to `main` can follow if wanted.
+
 ## Event Studio deletion and restore
 
 Development branch: `codex/event-studio-deletion`. Based on GitHub main at `c0d4099`.
