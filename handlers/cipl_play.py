@@ -70,7 +70,7 @@ from services.cipl_picks import (
     human_picks_batsman as _human_picks_batsman, validate as validate_cipl_pick,
 )
 from services import rich_message as R
-from services.player_name_display import compact_player_names
+from services.player_name_display import compact_match_player_names
 from services.rich_message_html import inline as rich_inline_html
 from engine.approach_modifiers import (
     BATTING_APPROACHES, BOWLING_APPROACHES, partnership_scoring_factor,
@@ -2666,7 +2666,7 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
 
 def bowler_prompt(state, button):
     elig = cipl_match.eligible_bowlers(state)
-    names = compact_player_names(p["name"] for p in elig)
+    names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
     # part-time batsmen — flag them in the picker so the captain knows.
     only_part_timers = bool(elig) and all(
@@ -5447,7 +5447,7 @@ def _approach_table_player_names(state):
     bowler = state.get("current_bowler")
     if bowler:
         players["bowl", str(bowler["roster_id"])] = bowler
-    labels = compact_player_names(str(player.get("name") or "") for player in players.values())
+    labels = compact_match_player_names(str(player.get("name") or "") for player in players.values())
     return {key: impact_player.display_name(player, label) if key[0] == "bowl" else label
             for (key, player), label in zip(players.items(), labels)}
 

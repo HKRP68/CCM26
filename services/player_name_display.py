@@ -86,3 +86,18 @@ def compact_player_names(
             used.add(_name_key(labels[index]))
             next_number[key] = number
     return labels
+
+
+def compact_match_player_names(names: Iterable[str]) -> list[str]:
+    """Use one visible label per name, not per roster entry, during matches.
+
+    Opposing teams or different card versions may share a player name. Their
+    roster IDs distinguish the entries; a display-only #1/#2 is unnecessary.
+    Still expand abbreviations shared by genuinely different names.
+    """
+    names = list(names)
+    unique_names = {}
+    for name in names:
+        unique_names.setdefault(_name_key(name), name)
+    labels = dict(zip(unique_names, compact_player_names(unique_names.values())))
+    return [labels[_name_key(name)] for name in names]
