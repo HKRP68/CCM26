@@ -303,16 +303,59 @@ class Hooks(Base):
 class Generators(Base):
     def setUp(self):
         super().setUp()
-        self.players(30)
+        self.roster = self.players(30)
         from services import community_config_service as C
         self.cfg = C.get_config(self.s, fresh=True)
 
     def test_all_generators(self):
         from services import community_game_service as G
+        eligible_ids = {p.id for p in G.eligible_players(self.s, self.cfg) if p.rating >= 80}
         for gt in G.GAME_TYPES:
             payload = G.generate_payload(self.s, gt, self.cfg)
             self.assertIsNotNone(payload, f"{gt} failed to generate")
             self.assertIn("answer", payload)
+            self.assertIn(payload["player_id"], eligible_ids)
+
+    def test_player_pool_enforces_inclusive_rating_floor(self):
+        from services import community_game_service as G
+        version = "Community test"
+        for player, rating in zip(self.roster, (79, 80, 81, 82)):
+            player.version = version
+            player.rating = rating
+        self.s.flush()
+
+        # A legacy minimum below 80 cannot lower the floor.
+        eligible = {"rating_min": 0, "rating_max": 81, "versions": [version]}
+        self.assertEqual({p.rating for p in G.eligible_players(self.s, {"eligible": eligible})},
+                         {80, 81})
+        eligible["rating_min"] = 81
+        self.assertEqual({p.rating for p in G.eligible_players(self.s, {"eligible": eligible})},
+                         {81})
+
+    def test_mystery_uses_lighter_default_blur(self):
+        from services import community_game_service as G
+        for cfg in (self.cfg, {}):
+            payload = G.generate_payload(self.s, "mystery", cfg)
+            self.assertEqual(payload["question"]["blur"], 16)
+
+    def test_wordle_intro_uses_the_selected_surname_letters(self):
+        from services import community_game_service as G
+        from services import community_rich as CR
+
+        cases = (("Thomas", "Starts with T, ends with S"),
+                 ("Kohli", "Starts with K, ends with I"))
+        for player, (surname, hint) in zip(self.roster, cases):
+            with self.subTest(surname=surname):
+                player.name = f"Test {surname}"
+                player.version = f"Community {surname} test"
+                player.rating = 80
+                self.s.flush()
+                cfg = {"eligible": {"versions": [player.version]}}
+                payload = G.generate_payload(self.s, "wordle", cfg)
+                intro = CR.game_intro_html("wordle", payload)
+                self.assertIn(hint, intro)
+                self.assertIn(f"{len(surname)}-letter", intro)
+                self.assertNotIn(surname, intro)
 
     def test_oddoneout_exactly_one_odd(self):
         from services import community_game_service as G
@@ -439,10 +482,6 @@ class GameLifecycle(Base):
         G.refresh_active_cache(self.s)
         self.assertTrue(G.has_active_game(OFFICIAL))
 
-    def test_mystery_blur_default_increased(self):
-        from services import community_config_service as C
-        self.assertGreaterEqual(C.game_cfg("mystery", self.s).get("blur", 0), 28)
-
     def test_scheduler_interval_trigger(self):
         # With interval_minutes set and last game old enough, an interval launch
         # is due even without any inactivity signal.
@@ -547,8 +586,12 @@ class AdminOps(Base):
             def get(self, k, d=None):
                 return dict.get(self, k, d)
         form = F({"max_daily_xp": "500", "xp_chat": "2",
-                  "game_wordle_enabled": "on", "weight_mystery": "25"})
+                  "game_wordle_enabled": "on", "weight_mystery": "25",
+                  "elig_rating_min": "75"})
+        C.save(self.s, settings_updates={"eligible": {"rating_min": 0}})
+        self.assertEqual(C.get_config(self.s, fresh=True)["eligible"]["rating_min"], 80)
         updates = A.parse_settings_form(form)
+        self.assertEqual(updates["eligible"]["rating_min"], 80)
         C.save(self.s, settings_updates=updates)
         cfg = C.get_config(self.s, fresh=True)
         self.assertEqual(cfg["max_daily_xp"], 500)

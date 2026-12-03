@@ -26,6 +26,8 @@ import uuid
 from datetime import datetime, timedelta
 from io import BytesIO
 
+from services.community_config_service import DEFAULT_MYSTERY_BLUR, eligible_rating_min
+
 logger = logging.getLogger(__name__)
 
 GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
@@ -75,10 +77,9 @@ def _eligible_player_query(session, cfg):
     elig = cfg.get("eligible", {})
     if elig.get("exclude_career", True):
         q = not_career(q)
-    rmin = int(elig.get("rating_min", 0) or 0)
+    rmin = eligible_rating_min(elig.get("rating_min"))
     rmax = int(elig.get("rating_max", 100) or 100)
-    if rmin > 0:
-        q = q.filter(Player.rating >= rmin)
+    q = q.filter(Player.rating >= rmin)
     if rmax < 100:
         q = q.filter(Player.rating <= rmax)
     countries = [c for c in (elig.get("countries") or []) if c]
@@ -113,7 +114,7 @@ def card_bytes(player):
         return None
 
 
-def blur_card_bytes(raw: bytes, radius: int = 16):
+def blur_card_bytes(raw: bytes, radius: int = DEFAULT_MYSTERY_BLUR):
     """Return a heavily blurred copy of a card image (name/photo/metadata all
     become unreadable). Aspect ratio preserved; the original is never modified."""
     if not raw:
@@ -220,7 +221,7 @@ def generate_mystery(session, cfg, exclude_ids=None):
         "player_id": p.id, "player_version": p.version,
         "reward": int(gcfg.get("reward", 30)),
         "duration": int(gcfg.get("duration", 60)),
-        "question": {"kind": "blurred_card", "blur": int(gcfg.get("blur", 16))},
+        "question": {"kind": "blurred_card", "blur": int(gcfg.get("blur", DEFAULT_MYSTERY_BLUR))},
         "answer": {"name": p.name, "accept": accept},
     }
 
@@ -317,11 +318,12 @@ def generate_wordle(session, cfg, exclude_ids=None):
     seen = set()
     random.shuffle(pool)
     for p in pool:
-        if not p.name:
+        name_parts = (p.name or "").split()
+        if not name_parts:
             continue
-        sn = p.name.strip().split()[-1]
+        sn = name_parts[-1]
         letters = re.sub(r"[^A-Za-z]", "", sn)
-        if min_len <= len(letters) <= max_len:
+        if letters and min_len <= len(letters) <= max_len:
             key = letters.lower()
             if key not in seen:
                 seen.add(key)
@@ -335,7 +337,8 @@ def generate_wordle(session, cfg, exclude_ids=None):
         "reward": int(gcfg.get("reward", 40)),
         "duration": int(gcfg.get("duration", 120)),
         "max_attempts": int(gcfg.get("max_attempts", 6)),
-        "question": {"length": len(word), "player_name": p.name},
+        "question": {"length": len(word), "first_letter": word[0].upper(),
+                     "last_letter": word[-1].upper()},
         "answer": {"word": word, "name": p.name,
                    "accept": [word]},
     }

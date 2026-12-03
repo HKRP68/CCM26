@@ -21,6 +21,8 @@ from time import monotonic
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 5
+MIN_PLAYER_RATING = 80
+DEFAULT_MYSTERY_BLUR = 16
 
 GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
 
@@ -48,7 +50,8 @@ DEFAULTS = {
     # Per-game settings. ``reward`` is the winner's CXP; ``daily_win_limit`` 0
     # means unlimited rewarded wins of that type per IST day.
     "games": {
-        "mystery":        {"enabled": True, "duration": 60,  "reward": 30, "blur": 30,
+        "mystery":        {"enabled": True, "duration": 60,  "reward": 30,
+                           "blur": DEFAULT_MYSTERY_BLUR,
                            "daily_win_limit": 0, "progressive_clues": True},
         "oddoneout":      {"enabled": True, "duration": 30,  "reward": 20, "daily_win_limit": 0},
         "wordle":         {"enabled": True, "duration": 120, "reward": 40, "max_attempts": 6,
@@ -82,7 +85,7 @@ DEFAULTS = {
 
     # Which players the games may draw from (empty list = no restriction).
     "eligible": {
-        "rating_min": 0,
+        "rating_min": MIN_PLAYER_RATING,
         "rating_max": 100,
         "countries": [],
         "categories": [],
@@ -97,6 +100,14 @@ DEFAULTS = {
 
 # ── Cache ───────────────────────────────────────────────────────────────
 _CACHE = {"data": None, "loaded_at": 0.0}
+
+
+def eligible_rating_min(value) -> int:
+    """Keep the Community Arena rating floor when reading saved settings."""
+    try:
+        return max(MIN_PLAYER_RATING, int(value))
+    except (TypeError, ValueError):
+        return MIN_PLAYER_RATING
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -137,6 +148,8 @@ def _refresh(session=None):
                     logger.warning("community settings_json invalid; using defaults")
                     stored = {}
         merged = _deep_merge(DEFAULTS, stored)
+        eligible = merged["eligible"]
+        eligible["rating_min"] = eligible_rating_min(eligible.get("rating_min"))
         merged["enabled"] = enabled
         merged["auto_enabled"] = auto_enabled
         _CACHE["data"] = merged

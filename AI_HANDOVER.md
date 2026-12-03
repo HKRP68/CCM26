@@ -1,5 +1,52 @@
 # AI handover
 
+## Community Arena mini-game updates
+
+Development branch `codex/community-mini-game-updates` starts from `6494df4`.
+
+- `services/community_config_service.py`, `services/community_admin_service.py`,
+  and `services/community_game_service.py` enforce an inclusive overall rating
+  floor of 80 for all six games, including when a legacy setting is lower.
+  Higher minimums and the other eligibility filters still apply.
+- `services/community_config_service.py` lowers the default Mystery Card blur
+  radius from 30 to 24, then to 19 and 16 in the follow-ups. The 20% and 15%
+  reductions use the previous radius and round to the nearest whole radius.
+  `services/community_game_service.py` and
+  `handlers/community_games.py` use that default throughout generation and
+  delivery. A failed blur uses the existing text fallback.
+- `services/community_game_service.py` and `services/community_rich.py` derive and
+  announce the first and last letters of the chosen Wordle surname. The
+  announcement shows the surname length and keeps the full answer private.
+- `tests/test_community_arena.py` verifies the 79/80 boundary, additional rating
+  filters, legacy settings, lighter blur default, and varying Wordle hints.
+
+Verification used the existing virtual environment.
+
+```sh
+/workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto tests/test_community_arena.py
+/workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto tests/test_community_arena.py tests/test_card_identity.py
+```
+
+The first command passed 28 tests on the pre-change baseline. The second
+passed 72 tests and 4 subtests after the updates. An in-memory SQLite smoke
+check exercised the Telegram launch handler with a mocked bot. It verified the
+Wordle announcement, blurred PNG, and text fallback when blurring failed.
+Generated preview cards retained their dimensions and obscured their names.
+
+For the follow-up, the first command passed 30 tests and 2 subtests on
+`2128cb1` before the radius change. The second passed 72 tests and 4 subtests
+afterward. A mocked Telegram launch sent the radius-19 PNG at its original
+dimensions. The comparison at 280 and 474 pixels wide showed the lighter
+blur with the sample name still obscured.
+
+For the radius-16 follow-up, the first command passed 30 tests and 2 subtests
+on `b01de5c` before the change. The second passed 72 tests and 4 subtests
+afterward. The mocked launch sent the radius-16 PNG at its original
+dimensions. The sample name remained obscured at both comparison widths.
+
+The remaining check after deployment is to launch Mystery Card and Wordle from
+the official group's admin controls and verify the rendering in Telegram.
+
 ## Captain Broadcast S6 match summaries
 
 - Tournament Manage now offers Captain Broadcast for Challenge League fixtures.

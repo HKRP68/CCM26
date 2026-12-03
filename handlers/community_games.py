@@ -56,9 +56,9 @@ async def _send_card_photo(context, chat_id, player_id, *, blur=None,
         raw = G.card_bytes(player)
         if not raw:
             return None
-        data = raw
-        if blur:
-            data = G.blur_card_bytes(raw, blur) or raw
+        data = G.blur_card_bytes(raw, blur) if blur else raw
+        if not data:
+            return None
         bio = BytesIO(data)
         bio.name = "card.png"
         return await context.bot.send_photo(
@@ -78,7 +78,7 @@ async def _send_game_message(context, chat_id, game_type, payload, player_id):
     intro = CR.game_intro_html(game_type, payload)
     try:
         if game_type == "mystery":
-            blur = int(payload.get("question", {}).get("blur", 16))
+            blur = int(payload.get("question", {}).get("blur", C.DEFAULT_MYSTERY_BLUR))
             msg = await _send_card_photo(context, chat_id, player_id,
                                          blur=blur, caption=intro)
             if msg is None:  # no card → text fallback
