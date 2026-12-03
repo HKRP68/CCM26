@@ -1,5 +1,83 @@
 # AI handover
 
+## Live Event fixture setup — stale-version Start/toss no-op fix
+
+Development branch `ccr-9a872061-wywix2`. Do **not** push to `main`.
+
+**Problem.** Managers tapping a Live-Event setup button — especially **Start Match**, but
+also the toss call/elect — were bounced back to a reopened setup screen ("the fixture
+changed, open its latest setup") on **Telegram chat buttons**, in every config (Multiplayer
+H-v-H, H-v-AI, Solo). Root cause: every setup button embeds the fixture version at render
+time (`handlers/event_competitions.py` `_setup_panel.control()`, ~:419-421 → callback
+`ec:setup:<id>:<version>:<verb>:<value>`). In `services/event_studio_competition.py:setup()`
+the non-lineup gate (old line 623) required **exact** `version == row.version` for
+`coin`/`elect`/`start`, so any legitimate independent opponent action (mark ready, confirm
+XI, pick captain) bumped the shared version and made the already-rendered button silently
+`return view()` — a dead tap. Lineup actions already tolerated drift via `xi_since`/
+`xi_versions`; these three verbs were left on the strict gate even though each already has
+its own authoritative guard.
+
+**Fix (three localized edits in `setup()`, no schema/handler/MiniApp change):**
+- **A.** Exempted `coin`, `elect`, `start` from the exact-version gate (joined them to the
+  `("open","ready")` exemption at the `elif action not in (...)` line). They now rely on
+  their own state guards. The MiniApp (`services/event_studio_admin.py:826-831`) and the 3s
+  sync worker call the same `setup()`, so they inherit the fix.
+- **B.** Made `elect` idempotent: dropped the `toss["decision"] not in (None, value)` clause
+  from the raise so an already-decided toss falls through to `view()` instead of raising
+  once the version gate no longer swallows it. (Required — proven by existing
+  `test_event_competitions.py:70`.)
+- **C.** Added a graceful precondition recheck at the top of the `start` branch: if the toss
+  isn't decided or not all human XIs are confirmed (e.g. the opponent just re-opened their
+  XI), `return view()` instead of letting `_launch` raise, so the captain sees the latest
+  valid setup screen. `_launch`'s own "another active fixture" / engine-failure raises are
+  kept.
+
+Concurrency is unchanged where it must be strict: `_fixture(write=True)` row-lock serialises
+concurrent setup calls; double-start/double-toss are prevented by the status/toss guards (a
+second Start reads `status=in_progress` at the `setup()` status check and routes to the live
+match); in-play `action()` keeps its strict `studio.Conflict` compare-and-swap. Step 7
+recovery (`_open_fixture`: completed→scorecard, `model.state`→live match) is unchanged and
+now reached cleanly.
+
+**Modified files:**
+- `services/event_studio_competition.py` — edits A/B/C in `setup()` (the version gate, the
+  `elect` branch, the `start` branch). No other function touched.
+- `tests/test_event_competitions.py` — added module-level `_setup()` helper and two tests:
+  `test_stale_start_after_opponent_action_still_launches` (THE regression: a stale Start that
+  is still fully confirmed must launch; verified to **fail without edit A/C** via
+  `git stash`), and `test_ai_vs_ai_settlement_is_idempotent` (re-running a completed AI-vs-AI
+  fixture duplicates no result/performance/contribution/reward/star-claim rows).
+
+**Full re-audit of the 10 requested steps:** Steps 1 (match type by human-manager count via
+`FIXTURE_TYPES[len(managers)]`), 2 (Challenge-League presentation reuse), 3 (AI auto-ready +
+difficulty), 4 (reuse of existing match presentation / `event_studio_cricket`), 6 (3s
+`_refresh_setups` worker over `StudioMatchPicker` receipts), 8 (gameplay via `action`/`_apply`),
+and 9 (`_finish` settlement incl. AI-vs-AI stat capture, idempotent) were already satisfied by
+existing code and are exercised by existing + the new assertion tests. Steps 5 and 7 are
+completed by edits A–C.
+
+**Test results** (Python 3.13; `pip install -r requirements.txt --ignore-installed blinker`
+then `pip install "pytest-asyncio<1" pytest`):
+
+```sh
+python3 -m pytest -q --asyncio-mode=auto tests/test_event_competitions.py \
+    tests/test_live_event_cipl_parity.py tests/test_live_event_gameplay_registration.py
+```
+
+- **Baseline (pre-change):** `1 failed, 58 passed, 4 skipped`.
+- **After change:** `61 passed, 4 skipped` (58 + 2 new + the previously-flaky media test,
+  which passed this run).
+
+**Known pre-existing bug (not this change):** `tests/test_live_event_cipl_parity.py::
+test_boundary_and_wicket_media_are_carried` is a seed-non-reproducible flake —
+`services/match_drama.py` draws boundary/wicket media from the global `random`, so it fails or
+passes run to run. It failed on the baseline run and passed after; untouched by this change.
+
+**Next step:** none required for this fix. Optional follow-up if desired: make
+`_launch`'s "a captain already has an active Event fixture" `ValueError` render gracefully as a
+setup view too (currently a user-visible message), and add a MiniApp-vs-Telegram cross-surface
+stale-button test. Not needed for the reported symptom.
+
 ## Community Arena mini-game updates
 
 Development branch `codex/community-mini-game-updates` starts from `6494df4`.

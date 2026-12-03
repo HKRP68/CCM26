@@ -620,7 +620,10 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
         since = max(settings.get("xi_since", row.version), settings.get("xi_versions", {}).get(team, 0))
         if type(version) is not int or not since <= version <= row.version:
             return view()
-    elif action not in ("open", "ready") and (type(version) is not int or version != row.version):
+    elif action not in ("open", "ready", "coin", "elect", "start") and (type(version) is not int or version != row.version):
+        # Toss (coin/elect) and start are guarded by their own authoritative state
+        # checks below, so a button rendered before the opponent's independent change
+        # stays usable instead of silently no-opping on a stale shared version.
         return view()
     ready = settings.setdefault("ready", [])
     if action == "open" and not ready and not settings.get("toss"):
@@ -649,11 +652,12 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
                 settings["xi_since"] = row.version + 1
     elif action == "elect":
         toss = settings.get("toss")
-        if not toss or toss["winner"] != team or value not in ("bat", "bowl") or toss["decision"] not in (None, value):
+        if not toss or toss["winner"] != team or value not in ("bat", "bowl"):
             raise ValueError("Only the toss winner may choose the innings order once.")
         if toss["decision"] is None:
             toss["decision"] = value
             settings["xi_since"] = row.version + 1
+        # Once decided, a stale re-tap falls through to view() as a safe no-op.
     elif action in LINEUP_ACTIONS:
         if not (settings.get("toss") or {}).get("decision"):
             raise ValueError("Finish the toss before choosing the Playing XI.")
@@ -738,6 +742,13 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
             if captains.get(team) not in value:
                 captains[team] = value[0]
     elif action == "start":
+        # A stale Start button can arrive after the opponent re-opened their XI.
+        # Re-check the same preconditions _launch enforces; if they no longer hold,
+        # re-render the current stage rather than raising, so the captain simply sees
+        # the latest valid setup screen.
+        toss = settings.get("toss") or {}
+        if not toss.get("decision") or set(managers) - settings.get("xis", {}).keys():
+            return view()
         try:
             _launch(db, row, room, event, config, managers, now, source)
         except ValueError as exc:
