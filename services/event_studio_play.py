@@ -133,6 +133,9 @@ def join(db, user, event_id, team_key, mode, now):
     config = studio.revision(db, event, published=True).config
     if config.get("objective_scope") == "tournament":
         raise ValueError("Join this Live Event through Solo or Multiplayer.")
+    if config["kind"] == "live":
+        from services import event_studio_participation as participation
+        user = participation.check(db, user, event.id, now)
     if not event_summary(event, config, False, now)["can_join"]:
         raise ValueError("Enrollment is closed.")
     restriction = _chapter_lock(db, user.id, config)
@@ -1117,6 +1120,13 @@ def detail(db, user, event_id, now):
     if entry is None:
         summary["chapter_lock"] = _chapter_lock(db, user.id, config)
         summary["can_join"] = summary["can_join"] and not bool(summary["chapter_lock"])
+        if config["kind"] == "live" and summary["can_join"]:
+            from services import event_studio_participation as participation
+
+            summary["participation_block"] = next((row for row in participation.active(db, user.id, now)
+                                                   if row["event_id"] != event.id), None)
+            if summary["participation_block"]:
+                summary["can_join"] = False
     summary["chapter"] = {key: config["chapter"][key] for key in ("name", "position")}
     summary["boss_goal"] = _boss_progress(db, event_id, config)
     names = config["snapshot"]

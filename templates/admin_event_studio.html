@@ -157,6 +157,7 @@
       <div class="studio-grid">
         <label>Event name <input name="name" required maxlength="120"></label>
         <label>Slug <input name="slug" required maxlength="40" pattern="[a-z0-9][a-z0-9_-]*"></label>
+        <label>Telegram Event ID <input name="command_id" maxlength="20" pattern="[A-Za-z0-9]+" placeholder="SA20"></label>
       </div>
       <details><summary>Start from an existing configuration</summary>
         <label>Duplicate an event <select name="copy_event"><option value="">Choose an event</option>
@@ -1043,12 +1044,20 @@
     </section>
     <section class="studio-panel"><h3>Activity</h3>
       <p>{{ activity.enrolled }} enrolled · {{ config.fixtures|length }} fixtures per campaign</p>
+      {% if event.command_id %}<p>Event ID <b>{{ event.command_id }}</b> · <code>/event_{{ event.command_id|lower }}</code> · {{ activity.active_humans|default(0) }} active human participants</p>{% endif %}
+      {% if activity.participation_conflicts %}
+        <details><summary>Global participation conflicts</summary>
+          {% for user_id, records in activity.participation_conflicts.items() %}
+            <p>CMU account {{ user_id }}{% for row in records %} · <a href="{{ url_for('admin_event_studio_detail', event_id=row.event_id) }}">{{ row.event }}</a> ({{ row.status }}){% endfor %}</p>
+          {% endfor %}
+        </details>
+      {% endif %}
       {% for status, count in activity.results %}<p>{{ status|replace('_', ' ')|capitalize }} · {{ count }}</p>{% endfor %}
       {% for claimed, count in activity.claims %}<p>{{ 'Claimed' if claimed else 'Unclaimed' }} rewards · {{ count }}</p>{% endfor %}
       {% if activity.competitions is defined %}
       <details open><summary>Lobbies and competitions</summary>
         {% for room, seats, humans, host in activity.competitions %}
-        <p>Room {{ room.id }} · {{ room.kind|title }} · {{ room.status|title }} · {{ host }} · {{ humans }} human / {{ seats - humans }} AI
+        <p>Room {{ room.id }}{% if room.command_code %} · {{ room.command_code }}{% endif %} · {{ room.kind|title }} · {{ room.status|title }} · {{ host }} · {{ humans }} human / {{ seats - humans }} AI
            {% if room.id in activity.award_art_ready %} · <a href="{{ url_for('admin_event_award_art', event_id=event.id, room_id=room.id, name='champion') }}">Champion graphic</a>{% endif %}
            {% if room.status == 'lobby' %} · closes {{ room.join_until.isoformat() }} UTC{% endif %}</p>
         {% else %}<p>No competitions have been created.</p>{% endfor %}

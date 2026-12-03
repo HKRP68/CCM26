@@ -250,6 +250,10 @@ def init_db():
     _create_missing_tables()
     t1 = _time.perf_counter()
     _migrate_add_columns()
+    from services.event_studio_commands import backfill as backfill_event_commands
+    with get_session() as session:
+        backfill_event_commands(session)
+        session.commit()
     t2 = _time.perf_counter()
     _seed_traits()
     _seed_competition_templates()
@@ -776,6 +780,14 @@ def _migrate_add_columns():
 
     _try_add("studio_event_enrollments", "match_setup", "JSON")
     _try_add("studio_event_games", "next_pick_at", "TIMESTAMP")
+    _try_add("studio_fixtures", "match_number", "INTEGER")
+    for table, field, length in (("studio_events", "command_id", 20),
+                                 ("studio_competitions", "command_code", 26),
+                                 ("studio_fixtures", "telegram_command", 32)):
+        _try_add(table, field, f"VARCHAR({length})")
+        if existing is None or table in existing:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS uq_{table}_{field} ON {table} ({field})"))
     if existing is None or "studio_event_games" in existing:
         with engine.begin() as conn:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_studio_event_games_next_pick_at "

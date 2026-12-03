@@ -253,6 +253,11 @@ const EventHub = (() => {
     if (!event.joined) {
       root.append(rewardsPreview(event));
       if (event.chapter_lock) root.append(element('p', event.chapter_lock, 'ev-meta'));
+      if (event.participation_block) {
+        const current = event.participation_block;
+        root.append(element('p', `Already participating in ${current.event} · ${current.team} · ${current.mode}`));
+        root.append(liveAction('Continue Current Event', () => load(current.event_id)));
+      }
       if (!event.can_join) return;
       const form = element('section', null, 'ev-panel');
       form.append(element('h3', 'Join event'));
@@ -955,7 +960,16 @@ const EventHub = (() => {
       for (const reason of Object.values(event.mode_reasons || {})) {
         if (reason) intro.append(element('p', reason, 'ev-meta'));
       }
-      if (event.registration_open) {
+      if (event.participation_block) {
+        const current = event.participation_block;
+        intro.append(element('p', `Already participating in ${current.event} · ${current.team} · ${current.mode}`));
+        intro.append(liveAction('Continue Current Event', () => load(current.event_id)));
+        const squads = detailsCard('Browse squads', root);
+        for (const team of event.teams) {
+          const card = detailsCard(team.name, squads);
+          for (const player of team.squad) card.append(element('p', `${player.name} · ${player.category} · ${player.rating}`));
+        }
+      } else if (event.registration_open) {
         for (const mode of event.modes) {
           const choices = detailsCard(mode === 'solo' ? 'Join Solo' : 'Join Multi', root);
           let visibility;
@@ -1222,6 +1236,7 @@ const EventHub = (() => {
   function renderFixture(box, fixture, event, {next = false} = {}) {
     const panel = element('article', null, 'ev-row');
     panel.append(element('h3', `Round ${fixture.round} · ${fixture.home || 'Qualifier'} v ${fixture.away || 'Qualifier'}`));
+    if (fixture.command) panel.append(element('code', fixture.command));
     panel.append(element('p', fixture.result?.winner ? fixture.result.winner + ' won' : title(fixture.status), 'ev-meta'));
     if (!fixture.result) panel.append(element('p',
       `Opens ${date(fixture.opens_at, event.timezone)} · Deadline ${date(fixture.deadline, event.timezone)}`, 'ev-meta'));

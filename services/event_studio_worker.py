@@ -183,6 +183,8 @@ async def _tick(context):
             await send_timeout_prompt(context.bot, *prompt)
     await notices.send_due(context.bot)
     await _send_competition_notices(context.bot)
+    from services import event_studio_fixture_notices
+    await event_studio_fixture_notices.send_due(context.bot)
     await _send_lifecycle_notices(context.bot)
     from services.event_studio_group import send_due
     await send_due(context.bot)

@@ -203,11 +203,13 @@ def impact(db, event):
             "gems_refund": sum(row.assets.get("gems", 0) for row in fees if row.refund_on_cancel and not row.refunded_at)}
 
 
-def refund(db, event, now):
+def refund(db, event, now, *, user_ids=None):
     from services.activity_service import log_activity
     from services.economy_transactions import lock_user_for_update
 
     for row in _saved_fee_rows(db, event.id):
+        if user_ids is not None and row.user_id not in user_ids:
+            continue
         if not row.refund_on_cancel or row.refunded_at:
             continue
         user = lock_user_for_update(db, db.get(User, row.user_id))

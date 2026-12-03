@@ -47,6 +47,14 @@ dimensions. The sample name remained obscured at both comparison widths.
 The remaining check after deployment is to launch Mystery Card and Wordle from
 the official group's admin controls and verify the rendering in Telegram.
 
+## Global Live Event participation and Telegram commands
+
+- `services/event_studio_participation.py`, `event_studio_play.py`, and `event_studio_competition.py` use the permanent CMU account and the existing database lock before admitting a manager. The lifecycle reads the official lobby, fixture, and result records. It preserves conflicting historical entries for Event Studio review.
+- `models_events.py`, `database.py`, and `services/event_studio_commands.py` add and backfill stable Event IDs, tournament instance codes, and human fixture commands. `bot.py`, the Event Studio Telegram panels, and `static/js/events_hub.js` route and show those commands through the existing tournament and scorecard flows.
+- `services/event_studio_fixture_notices.py` and `event_studio_worker.py` send opening notices and optional reminders with durable attempt records. Fixtures already underway at the deadline continue from their official checkpoint. The admin screen shows live participation conflicts and uses the existing audited cancellation and fixture operations.
+- Focused verification passed 6 tests in `tests/test_event_studio_global_participation.py` and `tests/test_live_event_statistics_dispatch.py`. The competition, gameplay, entry, deletion, CIPLBOT routing, and CIPL multi-league suites passed 97 tests and 12 subtests with `--asyncio-mode=auto`. The JavaScript syntax check and `git diff --check` passed.
+- At deployment, the standard startup migration backfills published records. PostgreSQL and live Telegram delivery still need deployment verification. An accepted Telegram message can be retried if the worker loses its acknowledgment before recording completion.
+
 ## Captain Broadcast S6 match summaries
 
 - Tournament Manage now offers Captain Broadcast for Challenge League fixtures.

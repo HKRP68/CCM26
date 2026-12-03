@@ -11,7 +11,7 @@ from telegram.request import BaseRequest
 
 from handlers import event_competitions as events
 from models import Player
-from models_events import StudioFixture, StudioFixtureResult
+from models_events import StudioCompetition, StudioEvent, StudioFixture, StudioFixtureResult
 from services import event_studio as studio, event_studio_competition as play, rich_message as rich
 from tests.test_event_competitions import _users
 from tests.test_event_studio import NOW, _publish, _seed, sessions  # noqa: F401
@@ -159,6 +159,18 @@ async def test_live_event_commands_and_tournament_buttons_dispatch(sessions, mon
             assert any(row[0].get("text") == "Team 3" and row[1]["text"] == "1" for row in table["cells"])
 
     async with app:
+        with sessions() as db:
+            recorded = db.get(StudioEvent, event_id)
+            room_id = db.scalar(select(StudioCompetition.id).filter_by(event_id=event_id))
+            fixture = db.scalar(select(StudioFixture).join(StudioFixtureResult)
+                                .where(StudioFixture.competition_id == room_id,
+                                       StudioFixture.telegram_command.is_not(None)))
+            fixture_command = fixture.telegram_command
+            event_command = recorded.command_id
+        _, opened = await send(f"/EVENT_{event_command}@event_bot")
+        assert "Summer Cup" in json.dumps(opened)
+        _, archived = await send(f"/{fixture_command}")
+        assert any(block['type'] == 'table' for block in archived['rich_message']['blocks'])
         for command, expected in COMMANDS.items():
             check_payload(*(await send("/" + command)), command, expected)
         _, team_panel = await send("/eventteamstats")
@@ -178,6 +190,12 @@ async def test_live_event_commands_and_tournament_buttons_dispatch(sessions, mon
         assert endpoint == "sendMessage" and "unavailable to you" in missing_event["text"]
 
         with sessions() as db:
+            first_room = db.scalar(select(StudioCompetition).filter_by(event_id=event_id))
+            first_event = db.get(StudioEvent, event_id)
+            for fixture, result in play._rows(db, first_room):
+                if result is None:
+                    play._finish(db, fixture, first_room, first_event, play._config(db, first_room),
+                                 "no_result", fixture.deadline, reason="deadline")
             another = studio.create(db, "Winter Cup", "winter-cup", "operator", config)
             studio.publish(db, another, 1, "operator", NOW)
             play.create(db, _users(db)[0], another.id, "solo", "team-0", NOW)

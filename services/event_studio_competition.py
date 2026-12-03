@@ -25,6 +25,8 @@ from services import cipl_picks as picks, event_studio as studio, event_studio_c
 from services import event_studio_group as group, event_studio_insights as insights, event_studio_manager as manager
 from services import event_studio_dressing as dressing, event_studio_items as inventory, event_studio_predictor as predictor
 from services import event_studio_awards as awards, event_studio_entry as paid_entry
+from services import event_studio_participation as participation
+from services import event_studio_commands as commands
 from services import event_studio_star_shop as star_shop, event_studio_stats as cricket_stats
 from services import event_studio_objectives as goals, event_studio_pass as event_pass, event_studio_play as legacy
 from services import event_studio_progress as progression, event_studio_rules as rules, event_studio_schedule as schedule
@@ -151,6 +153,7 @@ def _reserve(db, event, config, competition, user, team, now, *, consent=False):
         StudioParticipant.user_id.is_not(None)))
     if cap >= config["max_users"]:
         raise ValueError("This event has reached its participant capacity.")
+    user = participation.check(db, user, event.id, now)
     # The last thing before the seat exists: a refused membership or an unaffordable
     # fee raises here, and switching franchises above never charges twice.
     paid_entry.admit(db, user, config, event.id, now)
@@ -179,6 +182,7 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
     reason = mode_reason(config, mode)
     if reason or not _registration_open(event, config, now):
         raise ValueError(reason or "Enrollment is closed.")
+    user = participation.check(db, user, event.id, now)
     until = now + timedelta(minutes=config["competition"]["registration_minutes"]) if mode == "multi" else now
     if mode == "multi" and until + FIRST_FIXTURE_BUFFER > legacy._cutoff(event, config):
         raise ValueError("There is not enough time for the full registration hour and first fixture.")
@@ -196,6 +200,7 @@ def create(db, user, event_id, mode, team, now, *, chat_id=None, visibility=None
                                     created_at=now, join_until=until)
     db.add(competition)
     db.flush()
+    commands.assign_instance(db, competition, event)
     if use_policy:
         policy = StudioLobbyPolicy(competition_id=competition.id, visibility=visibility, invite_nonce=token_hex(12))
         competition.invite = _invite_hash(_lobby_code(policy))
@@ -339,6 +344,8 @@ def change_lobby(db, user, room_id, action, now, *, team=None, invite=None, chat
             policy.ready = [key for key in policy.ready if key != actor.team_key]
             if policy.transfer_to == actor.team_key:
                 policy.transfer_to = None
+        from services.event_studio_operations import refund
+        refund(db, event, now, user_ids={user.id})
         db.delete(actor)
         db.flush()
         actor = None
@@ -378,6 +385,11 @@ def change_lobby(db, user, room_id, action, now, *, team=None, invite=None, chat
 
 
 def _cancel(db, row, now):
+    from services.event_studio_operations import refund
+
+    participants = {seat.user_id for seat in _entries(db, row) if seat.user_id}
+    if participants:
+        refund(db, db.get(StudioEvent, row.event_id), now, user_ids=participants)
     row.status = "cancelled"
     row.closed_at = now
     row.version += 1
@@ -401,16 +413,20 @@ def _start(db, row, event, config, now):
     for key in ai_teams:
         db.add(StudioParticipant(competition_id=row.id, event_id=event.id, revision=row.revision,
                                  team_key=key, joined_at=now))
-    for template in config["fixtures"]:
+    commands.assign_instance(db, row, event)
+    taken = commands._league_commands(db)
+    for number, template in enumerate(config["fixtures"], 1):
         home, away = template["home"], template["away"]
         locked = ":" in home or ":" in away
         shift = timedelta(seconds=event.delay_seconds)
         opens = schedule.utc_instant(template["opens_at"], config["timezone"]) + shift
         deadline = schedule.utc_instant(template["deadline"], config["timezone"]) + shift
-        db.add(StudioFixture(competition_id=row.id, fixture_key=template["key"], opens_at=opens, deadline=deadline,
+        fixture = StudioFixture(competition_id=row.id, fixture_key=template["key"], opens_at=opens, deadline=deadline,
                              due_at=opens if locked or not ({home, away} & owned) else deadline,
                              home=None if locked else home, away=None if locked else away,
-                             status="locked" if locked else "scheduled", seed=token_hex(32)))
+                             status="locked" if locked else "scheduled", seed=token_hex(32), match_number=number)
+        commands.assign_fixture(db, fixture, row, owned, taken=taken)
+        db.add(fixture)
     row.status = "running"
     row.started_at = now
     row.version += 1
@@ -1220,6 +1236,26 @@ def _table_config(config):
     return {**config, "points": {**config["points"], "no_result": config["competition"]["double_no_show_points"]}}
 
 
+def _finish_at_deadline(db, row, room, event, config, now, budget):
+    state = deepcopy(row.state)
+    state['event_broadcast'] = False
+    state['event_paused'] = False
+    state['event_super_over_allowed'] = True
+    for _ in range(budget):
+        if cricket.match.needs_new_batsman(state):
+            cricket.match.bring_in_batsman(state)
+        terminal = (cricket.resolve_over(state, row.seed, row.step) if state.get('over_in_progress')
+                    else cricket.advance(state, row.seed, row.step))
+        row.step += 1
+        if terminal:
+            row.state = state
+            _finish(db, row, room, event, config, terminal, now)
+            return
+    row.state = state
+    row.next_pick_at = None
+    row.version += 1
+
+
 def run_fixture(db, fixture_id, now, *, budget=6):
     try:
         row, room, event, config = _fixture(db, fixture_id, write=True)
@@ -1236,6 +1272,7 @@ def run_fixture(db, fixture_id, now, *, budget=6):
             row.due_at = now + timedelta(seconds=20)
             return
         row.home, row.away = resolved
+        commands.assign_fixture(db, row, room, _managers(db, room, row))
         row.status = "scheduled"
         row.due_at = row.deadline if _managers(db, room, row) else row.opens_at
         row.version += 1
@@ -1250,6 +1287,9 @@ def run_fixture(db, fixture_id, now, *, budget=6):
         if row.failure_at:
             return
         if now > (row.due_at if row.status == "in_progress" else row.deadline):
+            if row.status == "in_progress" and row.state:
+                _finish_at_deadline(db, row, room, event, config, now, budget)
+                return
             ready = row.setup.get("ready", ())
             ready_sides = set(ready) & managers.keys()
             if len(managers) == 1:
@@ -1335,6 +1375,7 @@ def _fixture_view(row, result, entrant, config, now, event, round_open, *, manag
     personal = team in (row.home, row.away)
     status = "under_review" if row.failure_at else row.status
     return {"id": row.id, "key": row.fixture_key, "version": row.version, "status": status,
+            "match_number": row.match_number, "command": f"/{row.telegram_command}" if row.telegram_command else None,
             "home": names[row.home]["name"] if row.home else None, "away": names[row.away]["name"] if row.away else None,
             "home_key": row.home, "away_key": row.away, "round": template["round"], "stage": template["stage"],
             "venue": conditions.get("venue"), "pitch": conditions.get("pitch"),
@@ -1388,6 +1429,7 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
     presentation = public_config(db, event, config)
     max_stars = goals.max_stars(config)
     view = {"id": event.id, "name": event.name, "joined": bool(entrant), "format": config["format"],
+            "command": f"/event_{event.command_id.lower()}" if event.command_id else None,
             "timezone": config["timezone"], "banner": presentation["banner_url"], "description": presentation["description"],
             "open": schedule.utc_text(event.opens_at), "close": schedule.utc_text(event.closes_at),
             "enroll_until": schedule.utc_text(legacy._cutoff(event, config)), "fixture_count": len(config["fixtures"]),
@@ -1406,9 +1448,12 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
             "milestones": sorted(config["milestones"], key=lambda m: m["stars"]),
             "teams": [team_cards(config, key) for key in config["snapshot"]]}
     if entrant is None:
+        view["participation_block"] = next((entry for entry in participation.active(db, user.id, now)
+                                           if entry["event_id"] != event.id), None)
         return view
     room = db.get(StudioCompetition, entrant.competition_id)
     view.update(room=_lobby_view(db, room, event, config, entrant, user, now), team=entrant.team_key,
+                instance_code=room.command_code,
                 tier=entrant.reward_tier, claim_days=config["claim_days"])
     if room.status == "lobby":
         return view

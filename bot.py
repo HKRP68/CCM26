@@ -1122,7 +1122,7 @@ def _send_admin_reply_blocking(chat_id, text):
 def register_live_event_handlers(app):
     from handlers.event_studio import command as event_command, callback as event_callback
     from handlers.event_competitions import (
-        command as competition_command, callback as competition_callback, player_search_reply,
+        command as competition_command, callback as competition_callback, dynamic_command, player_search_reply,
     )
 
     app.add_handler(CommandHandler(["eventplay", "myevents", "moments", "bossbattles", "bossbattle"], event_command))
@@ -1133,6 +1133,9 @@ def register_live_event_handlers(app):
          "eventnews", "eventhistory", "eventawards", "eventshop", "starshop", "trophies", "manager", "eventdressing"],
         competition_command))
     app.add_handler(CallbackQueryHandler(competition_callback, pattern=r"^ec:"))
+    app.add_handler(MessageHandler(filters.COMMAND & filters.Regex(
+        r"(?i)^/(?:event_[a-z0-9]{1,20}|[a-z0-9]+(?:m|bot)[0-9]+)(?:@[a-z0-9_]+)?(?:\s|$)"),
+        dynamic_command), group=-2)
     app.add_handler(MessageHandler(filters.TEXT & filters.REPLY & ~filters.COMMAND, player_search_reply), group=-2)
     app.add_handler(CallbackQueryHandler(event_callback, pattern=r"^ev:"))
 

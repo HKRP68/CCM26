@@ -74,6 +74,8 @@ def _fixtures(view, section, page, controls):
         body = []
         for row in rows:
             body.append(R.heading(_matchup(row), 5))
+            if row.get("command"):
+                body.append(R.paragraph(R.code(row["command"])))
             body.append(E.grid(["Status", "Venue", "Pitch"], [[_status(row), row.get("venue"), row.get("pitch")]]))
             dates = _fixture_info(row, view["timezone"])[2:]
             body.append(R.paragraph(" · ".join(f"{label} {value}" for label, value in dates)))

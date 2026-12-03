@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 _setup_locks = WeakKeyDictionary()
 OWNER_ACTIONS = frozenset({"browser", "open", "close", "teams", "confirm_team", "create", "invite_help",
                            "panel", "joined", "next_fixture", "catalog", "career", "tutorial", "modes",
-                           "team_view", "team_review", "browse_event", "es", "ep", "ei", "et"})
+                           "team_view", "team_review", "browse_event", "es", "ep", "ei", "et", "my_active", "my_history"})
 _LOCAL_CONTROL_SECRET = token_bytes(32)
 STATS_COMMANDS = {
     "eventstats": "stats", "eventtournamentstats": "stats",
@@ -76,7 +76,9 @@ def _when(stamp, zone):
 
 def _browser(db, user, telegram_id, index, now, private, *, event_id=None):
     rows = play.browser(db, user, now)
-    controls = [[_button("My Events", "joined", telegram_id, "home"),
+    if event_id and all(event.id != event_id for event, _ in rows):
+        rows = [*rows, legacy._published(db, event_id)]
+    controls = [[_button("My Event", "my_active", telegram_id), _button("History", "my_history", telegram_id, 0),
                  _button("How to Play", "tutorial", telegram_id, 0, 0)]]
     if not rows:
         controls.append([_button("Close", "close", telegram_id)])
@@ -94,13 +96,25 @@ def _browser(db, user, telegram_id, index, now, private, *, event_id=None):
     blocks = [ER.title(event.name),
               ER.label("Registration", "Joined" if member else "Open" if is_open else "Closed"),
               ER.grid(["Match format", "Teams", "Remaining"], [[config["format"], len(config["snapshot"]), duration]])]
+    if event.command_id:
+        blocks.append(rich.paragraph(rich.code(f"/event_{event.command_id.lower()}")))
+    if now < event.opens_at:
+        blocks.append(ER.label("Opens", _when(play.schedule.utc_text(event.opens_at), config["timezone"])))
+    elif not is_open and not member:
+        blocks.append(rich.paragraph(summary.get("join_reason") or
+            ("The registration window has closed." if now >= legacy._cutoff(event, config) else
+             f"This event is {event.status}.")))
     if summary["description"]:
         blocks.append(rich.paragraph(summary["description"][:240]))
     blocks.extend([onboarding.rewards(config), rich.footer(f"Live Events · {idx + 1}/{len(rows)}")])
     if config.get("banner_url"):
         blocks.insert(0, ER.photo(config["banner_url"]))
     primary = []
-    if member or is_open:
+    blocked = next((entry for entry in play.participation.active(db, user.id, now)
+                    if entry["event_id"] != event.id), None) if not member and is_open else None
+    if blocked:
+        primary.append([_button("Continue Current Event", "my_active", telegram_id)])
+    elif member or is_open:
         primary.append([_button("Continue Event" if member else "Join Event", "open", telegram_id, event.id, idx)])
     if member and private:
         if is_tournament:
@@ -450,23 +464,32 @@ def _setup_panel(panel, *, owner=None, captain_menu=False):
 
 def _open_fixture(db, user, fixture, now, *, chat_id, private, delivery, verb="open", version=None, value=None):
     model, room, event, config = play._fixture(db, fixture)
-    entrant = play._fixture_player(db, room, model, user)
+    entrant = play._human_side(db, room, user.id)
+    if not entrant:
+        raise play.CompetitionUnavailable("Fixture is unavailable.")
+    from models_events import StudioLobbyPolicy
+    policy = db.get(StudioLobbyPolicy, room.id)
+    if not private and (room.kind == "solo" or policy and policy.visibility == "private") and room.chat_id != chat_id:
+        return "Open your private Live Event fixture in a direct message.", [], None
     result = db.get(StudioFixtureResult, fixture)
     if result and result.kind == "completed":
         from handlers import event_statistics
-        from models_events import StudioLobbyPolicy
-
-        policy = db.get(StudioLobbyPolicy, room.id)
         if not private and policy and policy.visibility == "private":
             link = miniapp_button("View scorecard", f"cricket_competition-{fixture}_0", is_private=False)
             if link:
                 return "Open this fixture's scorecard in the Mini App.", [[link]], None
         return event_statistics.render(db, user, private, _button, event.id, tab="s", value=str(fixture))
-    if model.state:
-        return _match(db, user, fixture, now, private=private, delivery=delivery)
+    if entrant.team_key not in (model.home, model.away) or model.status == "locked" or (
+            not result and not model.state and not play._window(event, model, now)):
+        sides = " vs ".join(config["snapshot"].get(key, {}).get("name", "Qualifier") for key in (model.home, model.away))
+        return ER.panel([ER.title(f"{event.name} · Match {model.match_number or model.id}"), rich.paragraph(sides),
+                         ER.label("Status", result.kind.title() if result else model.status.replace('_', ' ').title()),
+                         ER.label("Opens", _when(play.schedule.utc_text(model.opens_at), config["timezone"]))], [])
     if result:
         panel = play._setup_view(db, room, event, model, config, entrant, play._managers(db, room, model))
         return _setup_panel(panel)[0], [[_button("Back to event", "dash", event.id)]], None
+    if model.state:
+        return _match(db, user, fixture, now, private=private, delivery=delivery)
     try:
         current = play.setup(db, user, fixture, now, action=verb, version=version, value=value,
                              source="chat", chat_id=chat_id, clock=datetime.utcnow)
@@ -653,6 +676,49 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
         if action in ("browser", "browse_event"):
             return _browser(db, user, telegram_id, int(parts[2]) if action == "browser" else 0, now, private,
                             event_id=int(parts[2]) if action == "browse_event" else None)
+        if action == "dynamic_event":
+            event, config = legacy._published(db, int(parts[1]))
+            if goals.tournament(config) and play.membership(db, event, user.id):
+                return event_panel(db, user, event.id, now, private=private, section="home")
+            return _browser(db, user, telegram_id, 0, now, private, event_id=event.id)
+        if action == "my_active":
+            entries = play.participation.active(db, user.id, now)
+            if not entries:
+                return _browser(db, user, telegram_id, 0, now, private)
+            if len(entries) > 1:
+                return ER.panel([ER.title("My Live Events"), rich.paragraph("Existing entries overlap. Contact Event Studio support.")],
+                                [[_button(row['event'] if private else "Open Event", "dynamic_event", row['event_id'])]
+                                 for row in entries])
+            current = entries[0]
+            if current['lobby']:
+                room = db.get(StudioCompetition, current['lobby'])
+                if not private and room.chat_id != chat_id:
+                    return "Open /myevent in a private chat for your registration lobby.", [], None
+                row = play.lobby(db, user, current['lobby'], chat_id=None if private else chat_id, now=now)
+                return _lobby_panel(row, now, private)
+            event, config = legacy._published(db, current['event_id'])
+            if goals.tournament(config):
+                return event_panel(db, user, event.id, now, private=private, section="home")
+            if private:
+                return _legacy_joined(db, user, event.id, now, "home")
+            return "Open /myevent in a private chat for your campaign dashboard.", [], None
+        if action == "my_history":
+            if not private:
+                return "Open /eventhistory in a private chat to see your tournament records.", [], None
+            active_ids = {row['event_id'] for row in play.participation.active(db, user.id, now)}
+            entries = [item for item in legacy.list_events(db, user, now)
+                       if item['joined'] and item['kind'] == 'live' and item['id'] not in active_ids]
+            page = max(0, int(parts[2]))
+            rows = [[_button(item['name'], "panel", telegram_id, item['id'], "home", 0)]
+                    for item in entries[page * 10:(page + 1) * 10]]
+            nav = [_button("Previous", "my_history", telegram_id, page - 1)] if page else []
+            if len(entries) > (page + 1) * 10:
+                nav.append(_button("Next", "my_history", telegram_id, page + 1))
+            if nav:
+                rows.append(nav)
+            rows.append([_button("Browse events", "browser", telegram_id, 0)])
+            return ER.panel([ER.title("My Live Event History"), rich.paragraph(
+                "Choose an event to open its records and rewards." if entries else "No past Live Events yet.")], rows)
         if action == "close":
             return "Live Events browser closed.", [], None
         if action == "career":
@@ -1189,8 +1255,18 @@ async def _show(update, context, parts, *, edit=False, stats_query=None):
         else:
             await rich.send_rich_message(context.bot, chat.id, blocks, text, reply_markup=markup,
                                          native_buttons=action in ("browser", "open", "panel", "teams", "es", "ep", "et"))
+    except play.participation.AlreadyParticipating as exc:
+        current = exc.current
+        blocks = [ER.title("⚠️ ALREADY PARTICIPATING"), rich.paragraph("Complete your current Live Event before joining another.")]
+        if chat.type == "private":
+            blocks += [ER.label("Event", current['event']), ER.label("Team", current['team']), ER.label("Mode", current['mode']),
+                       ER.label("Status", current['status']), ER.label("Progress", f"{current['played']}/{current['total']} matches")]
+        rows = [[_button("Continue Current Event", "my_active", user.id)],
+                [_button("Back", "browser", user.id, 0), _button("Close", "close", user.id)]]
+        await rich.send_rich_message(context.bot, chat.id, blocks, ER.compatibility_html(blocks),
+                                     reply_markup=InlineKeyboardMarkup(rows))
     except studio.Conflict as exc:
-        if parts[0] in ("pick", "pause", "switch", "resume", "abandon", "bat", "impact"):
+        if parts[0] in ("setup", "pick", "pause", "switch", "resume", "abandon", "bat", "impact"):
             await _show(update, context, ["fixture", parts[1]], edit=edit)
             return
         await update.effective_message.reply_text(str(exc))
@@ -1246,7 +1322,11 @@ async def command(update, context):
     name = update.effective_message.text.split()[0].split("@")[0].lstrip("/").lower()
     args = context.args or []
     telegram_id = update.effective_user.id
-    if name in ("eventlobby", "eventroom", "eventjoin"):
+    if name == "myevent" and not args:
+        await _show(update, context, ["my_active", str(telegram_id)])
+    elif name == "eventhistory" and not args:
+        await _show(update, context, ["my_history", str(telegram_id), "0"])
+    elif name in ("eventlobby", "eventroom", "eventjoin"):
         if args:
             await _show(update, context, ["invite", args[0]])
         else:
@@ -1305,6 +1385,36 @@ async def command(update, context):
 
 async def deep_link(update, context, code):
     await _show(update, context, ["invite", code])
+
+
+async def route_dynamic_command(update, context, name):
+    from services.event_studio_commands import EVENT_ID, FIXTURE_COMMAND
+
+    is_event = name.startswith("event_") and EVENT_ID.fullmatch(name[6:])
+    if not is_event and not FIXTURE_COMMAND.fullmatch(name):
+        return False
+    recipient = update.effective_message.text.split()[0].partition("@")[2]
+    if recipient and recipient.lower() != context.bot.username.lower():
+        return True
+
+    def lookup():
+        with get_session() as db:
+            if is_event:
+                return db.scalar(select(StudioEvent.id).where(StudioEvent.command_id == name[6:].upper(),
+                    StudioEvent.published_number.is_not(None), StudioEvent.status != "deleted"))
+            return db.scalar(select(StudioFixture.id).filter_by(telegram_command=name))
+
+    key = await asyncio.to_thread(lookup)
+    if not key:
+        return False
+    await _show(update, context, ["dynamic_event" if is_event else "fixture", str(key)])
+    return True
+
+
+async def dynamic_command(update, context):
+    name = update.effective_message.text.split()[0].split("@")[0][1:].lower()
+    if await route_dynamic_command(update, context, name):
+        raise ApplicationHandlerStop
 
 
 #: ``chat`` and ``app`` both open the surface switch; which surface they move to

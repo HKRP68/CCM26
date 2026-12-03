@@ -763,12 +763,15 @@ def _record(db, event, actor, action, config):
     return row
 
 
-def create(db, name, slug, actor, initial=None):
+def create(db, name, slug, actor, initial=None, *, command_id=None):
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120 or not KEY.fullmatch(slug):
         raise ValueError("Enter a name and a lowercase slug with up to 40 letters, digits, hyphens or underscores.")
     if db.scalar(select(StudioEvent.id).where(StudioEvent.slug == slug)) is not None:
         raise ValueError("That event slug is already in use.")
-    event = StudioEvent(name=name.strip(), slug=slug)
+    if command_id:
+        from services.event_studio_commands import event_id
+        command_id = event_id(db, command_id)
+    event = StudioEvent(name=name.strip(), slug=slug, command_id=command_id)
     db.add(event)
     db.flush()
     if initial is None:
@@ -955,6 +958,9 @@ def publish(db, event, expected, actor, now):
 
 
 def _publish_revision(db, event, frozen, opens, closes, actor, now):
+    if frozen["kind"] == "live":
+        from services.event_studio_commands import assign_event
+        assign_event(db, event)
     event.draft_number += 1
     event.published_number = event.draft_number
     event.opens_at = opens

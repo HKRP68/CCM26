@@ -103,6 +103,16 @@ def _screen(db, event=None, config=None, preview=None, error=None):
                         StudioEntitlement.claimed_at.is_not(None))).all(),
             }
             if current["kind"] == "live":
+                from services.event_studio_participation import active
+
+                users = set(db.scalars(select(StudioParticipant.user_id).where(
+                    StudioParticipant.event_id == event.id, StudioParticipant.user_id.is_not(None))))
+                users.update(db.scalars(select(StudioEnrollment.user_id).filter_by(event_id=event.id)))
+                participants = {user_id: active(db, user_id, datetime.utcnow()) for user_id in users}
+                events_activity["active_humans"] = sum(any(row['event_id'] == event.id for row in records)
+                                                       for records in participants.values())
+                events_activity["participation_conflicts"] = {user_id: records for user_id, records in participants.items()
+                                                              if len(records) > 1}
                 personal = select(StudioGame.id).where(StudioGame.enrollment_id.in_(entries))
                 shared = (select(StudioFixture.id).join(StudioCompetition)
                           .where(StudioCompetition.event_id == event.id))
@@ -342,7 +352,8 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     initial = {key: value for key, value in raw.items() if key in studio.defaults()}
                 elif imported:
                     initial = _decode(imported)
-                event = studio.create(db, request.form.get("name"), request.form.get("slug", ""), _actor(), initial)
+                event = studio.create(db, request.form.get("name"), request.form.get("slug", ""), _actor(), initial,
+                                      command_id=request.form.get("command_id"))
                 db.commit()
                 return redirect(url_for("admin_event_studio_detail", event_id=event.id))
             except (ValueError, KeyError, TypeError, AttributeError, IntegrityError) as exc:
@@ -523,6 +534,7 @@ def install(app, login_required, csrf_exempt, webapp_auth):
             return export, 200, {"Content-Disposition": f'attachment; filename="{event.slug}.json"'}
 
     def api(handler, *, write=False):
+        from services.event_studio_participation import AlreadyParticipating
         if request.content_length is not None and request.content_length > 8192:
             return {"ok": False, "message": "The event request is too large."}, 413
         auth, _, error = webapp_auth()
@@ -543,6 +555,10 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 if write:
                     db.commit()
                 return {"ok": True, "server_time": utc_text(now), **result}
+            except AlreadyParticipating as exc:
+                db.rollback()
+                return {"ok": False, "error": "already_participating", "message": str(exc),
+                        "participation": exc.current}, 409
             except studio.ExecutionUnavailable as exc:
                 db.commit()
                 return {"ok": False, "error": "engine_unavailable", "message": str(exc)}, 503

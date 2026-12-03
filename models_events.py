@@ -21,6 +21,7 @@ class StudioEvent(Base):
 
     id = Column(Integer, primary_key=True)
     slug = Column(String(80), unique=True, nullable=False)
+    command_id = Column(String(20), unique=True)
     name = Column(String(120), nullable=False)
     status = Column(String(20), nullable=False, default="draft")
     draft_number = Column(Integer, nullable=False, default=1)
@@ -233,6 +234,7 @@ class StudioCompetition(Base):
     event_id = Column(Integer, ForeignKey("studio_events.id"), nullable=False, index=True)
     revision = Column(Integer, nullable=False)
     kind = Column(String(8), nullable=False)
+    command_code = Column(String(26), unique=True)
     status = Column(String(20), nullable=False, default="lobby")
     host_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     chat_id = Column(BigInteger)
@@ -273,6 +275,8 @@ class StudioFixture(Base):
     id = Column(Integer, primary_key=True)
     competition_id = Column(Integer, ForeignKey("studio_competitions.id"), nullable=False)
     fixture_key = Column(String(40), nullable=False)
+    match_number = Column(Integer)
+    telegram_command = Column(String(32), unique=True)
     home = Column(String(40))
     away = Column(String(40))
     status = Column(String(20), nullable=False)
@@ -354,6 +358,20 @@ class StudioCompetitionNotice(Base):
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     created_at = Column(DateTime, nullable=False)
     sent_at = Column(DateTime)
+
+
+class StudioFixtureNotice(Base):
+    __tablename__ = "studio_fixture_notices"
+
+    id = Column(Integer, primary_key=True)
+    fixture_id = Column(Integer, ForeignKey("studio_fixtures.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    offset_hours = Column(Integer, nullable=False)
+    next_attempt = Column(DateTime)
+    attempts = Column(Integer, nullable=False, default=0)
+    completed_at = Column(DateTime)
+
+    __table_args__ = (UniqueConstraint("fixture_id", "user_id", "offset_hours"),)
 
 
 class StudioCompetitionXP(Base):
