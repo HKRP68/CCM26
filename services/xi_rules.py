@@ -243,6 +243,21 @@ def challenge_is_overseas(player):
     return bool(challenge_player_details(player).get("is_overseas"))
 
 
+def change_xi_slots(selected, roster, outgoing, incoming):
+    """Apply the standard XI (1–11) and bench (12+) selection numbers."""
+    if not 1 <= outgoing <= len(selected):
+        raise ValueError(f"The first number must be a Playing XI slot (1–11), not {outgoing}.")
+    bench = [player for player in roster if player not in selected]
+    if not 1 <= incoming <= len(selected) + len(bench):
+        raise ValueError(f"The second number must be a bench player or an XI slot (1–11), not {incoming}.")
+    updated = list(selected)
+    if incoming <= len(selected):
+        updated[outgoing - 1], updated[incoming - 1] = updated[incoming - 1], updated[outgoing - 1]
+    else:
+        updated[outgoing - 1] = bench[incoming - len(selected) - 1]
+    return updated
+
+
 def challenge_rating_or_none(player):
     """A ChallengePlayer's OVR as an int, or None when it has no numeric rating.
 

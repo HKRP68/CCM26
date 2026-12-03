@@ -45,6 +45,14 @@ def rng_for(seed, label):
     return random.Random(int.from_bytes(material))
 
 
+def fixture_conditions(config, seed):
+    if not seed or not config.get("weather"):
+        return None
+    conditions = pitch_report.generate_conditions(config["pitch"], rng_for(seed, "conditions"), weather=config["weather"])
+    conditions["timeline"] = []
+    return conditions
+
+
 def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None, batting=None,
                 toss_winner=None, toss_decision=None, benches=None):
     spec = FORMATS.get(config["format"])
@@ -55,11 +63,7 @@ def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None
     second = away if first == home else home
     teams = config["snapshot"]
     benches = benches or {}
-    conditions = None
-    if config.get("weather"):
-        conditions = pitch_report.generate_conditions(
-            config["pitch"], rng_for(seed, "conditions"), weather=config["weather"])
-        conditions["timeline"] = []
+    conditions = fixture_conditions(config, seed)
     with match_random.use(rng):
         state = match.build_cipl_state(
             game_id, spec["overs"], first, second, None, None, deepcopy(xis[first]), deepcopy(xis[second]),

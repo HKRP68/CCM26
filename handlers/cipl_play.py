@@ -1581,7 +1581,6 @@ async def cipl_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     winner_side = caller_side if won else other_side
     winner_tg = draft.get(f"{winner_side}_tg_id")
     winner_name = (draft.get(winner_side) or {}).get("name", "Winner")
-    caller_label = "you" if vs_bot else "guest"
 
     # Vs the bot, a bot toss win is decided right here — it elects bat or bowl
     # at random and the Playing XI selection opens. No keyboard is posted, so
@@ -1591,11 +1590,7 @@ async def cipl_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         from services import bot_captain
         decision = bot_captain.elect_toss_decision()
         revealed = await reveal_toss_result(lambda: q.edit_message_text(
-            f"🪙 The coin lands on <b>{coin.upper()}</b> — you called "
-            f"<b>{call.upper()}</b>.\n\n"
-            f"🤖 <b>Bot</b> won the toss and elected to "
-            f"<b>{'BAT' if decision == 'bat' else 'BOWL'}</b> first.\n\n"
-            f"Now pick your Playing XI below 👇",
+            toss_reveal_text(coin, call, winner_tg, winner_name, vs_bot=vs_bot, decision=decision),
             parse_mode="HTML"))
         if revealed:
             draft["toss_winner_side"] = winner_side
@@ -1611,9 +1606,7 @@ async def cipl_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         choices = toss_decision_buttons(lambda label, decision: InlineKeyboardButton(
             label, callback_data=f"cipl_toss_{decision}_{draft_id}_{winner_side}"))
         revealed = await reveal_toss_result(lambda: q.edit_message_text(
-            f"🪙 The coin lands on <b>{coin.upper()}</b> — {caller_label} called "
-            f"<b>{call.upper()}</b>.\n\n"
-            f"🏆 {_mention(winner_tg, winner_name)} won the toss. Choose:",
+            toss_reveal_text(coin, call, winner_tg, winner_name, vs_bot=vs_bot),
             parse_mode="HTML", reply_markup=InlineKeyboardMarkup(choices)))
     if not revealed:
         # The animation edits already stripped the Heads/Tails keyboard, so a
@@ -1645,6 +1638,24 @@ async def cipl_coin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await _arm_selection_timer(context, draft, [winner_tg], "toss")
     except Exception:
         logger.debug("/cipl toss timer re-arm failed", exc_info=True)
+
+
+def toss_reveal_text(coin, call, winner_tg, winner_name, *, vs_bot=False, decision=None):
+    who = "you" if vs_bot else "guest"
+    text = f"🪙 The coin lands on <b>{coin.upper()}</b>"
+    if call:
+        text += f" — {who} called <b>{call.upper()}</b>"
+    winner = _mention(winner_tg, html.escape(winner_name or "Winner"))
+    if decision:
+        return (text + f".\n\n🤖 <b>Bot</b> won the toss and elected to <b>{decision.upper()}</b> first."
+                "\n\nNow pick your Playing XI below 👇")
+    return text + f".\n\n🏆 {winner} won the toss. Choose:"
+
+
+def toss_elected_text(winner_tg, winner_name, decision, *, standalone=False):
+    selection = "3 batters and 2 bowlers" if standalone else "Playing XIs"
+    return (f"✅ {_mention(winner_tg, html.escape(winner_name or 'Winner'))} won the toss and elected to "
+            f"<b>{decision.upper()}</b> first.\n\nNow pick your {selection} below 👇")
 
 
 async def cipl_toss_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1684,10 +1695,7 @@ async def cipl_toss_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     winner_name = (draft.get(winner_side) or {}).get("name", "Winner")
     try:
         await q.edit_message_text(
-            f"✅ {_mention(winner_tg, winner_name)} won the toss and elected to "
-            f"<b>{'BAT' if decision == 'bat' else 'BOWL'}</b> first.\n\n"
-            + ("Now pick your 3 batters and 2 bowlers below 👇" if draft.get("standalone_super_over")
-             else "Now pick your Playing XIs below 👇"),
+            toss_elected_text(winner_tg, winner_name, decision, standalone=draft.get("standalone_super_over")),
             parse_mode="HTML")
     except Exception:
         logger.warning("/cipl toss result edit failed for draft %s — "

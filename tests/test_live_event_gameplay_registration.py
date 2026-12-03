@@ -632,13 +632,17 @@ class CommandBot(BotTranscript):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shared", [False, True])
 async def test_fixture_setup_updates_both_telegram_messages_after_app_actions_and_restart(sessions, monkeypatch, shared):
-    from services import event_studio_worker, rich_message as rich
+    from handlers import challenge
+    from services import event_studio_worker, match_broadcast, rich_message as rich
 
     clock = bind_services(monkeypatch, sessions)
     monkeypatch.setattr(play, "randbelow", lambda _: 0)
     monkeypatch.setattr(rich.config, "RICH_TEXT_ENABLED", False)
+    monkeypatch.setattr(match_broadcast, "COIN_TOSS_FRAME_DELAY", 0)
     with sessions() as db:
         event = _new(db)
+        event.command_id = "CUP"
+        db.flush()
         host, guest = _users(db)
         host.username, guest.username = "Shanks", "Humogoat"
         group = -701 if shared else None
@@ -646,12 +650,13 @@ async def test_fixture_setup_updates_both_telegram_messages_after_app_actions_an
         play.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", invite=room.invite)
         fixture = db.scalar(select(StudioFixture))
         fixture_id, host_id, guest_id = fixture.id, host.id, guest.id
+        command = fixture.telegram_command
         host_tg, guest_tg = host.telegram_id, guest.telegram_id
         now = max(clock.utcnow(), fixture.opens_at)
         db.commit()
     monkeypatch.setattr(clock, "utcnow", classmethod(lambda _: now))
     bot = CommandBot()
-    context = SimpleNamespace(bot=bot, user_data={})
+    context = SimpleNamespace(bot=bot, user_data={}, bot_data={}, args=[])
 
     def update(tg, message=None, data=None):
         return SimpleNamespace(
@@ -671,18 +676,23 @@ async def test_fixture_setup_updates_both_telegram_messages_after_app_actions_an
             db.commit()
             return state
 
-    await telegram._show(update(host_tg), context, ["fixture", str(fixture_id)])
+    def blocks(user_id, telegram_id):
+        return telegram._setup_panel(app(user_id), owner=telegram_id)[2]
+
+    launch = update(host_tg)
+    launch.effective_message.text = f"/{command}"
+    assert await telegram.route_dynamic_command(launch, context, command)
     assert len(bot.sent) == 2
-    first, second = sorted(bot.sent, key=lambda m: f"tg://user?id={host_tg}" not in m.text)
+    first, second = sorted(bot.sent, key=lambda m: "Waiting for the guest" not in m.text)
     assert first.chat_id == (group or host_tg) and second.chat_id == (group or guest_tg)
     assert all("@Shanks" in m.text and "@Humogoat" in m.text for m in bot.sent)
-    host_ready, guest_ready = control(first, "ready"), control(second, "ready")
+    assert {"table", "pullquote"} <= {block["type"] for block in blocks(guest_id, guest_tg)}
+    assert app(host_id)["ready"] and not app(host_id)["all_ready"]
+    guest_ready = control(second, "ready")
     if shared:
-        wrong_captain = update(guest_tg, first, host_ready)
+        wrong_captain = update(host_tg, second, guest_ready)
         await telegram.callback(wrong_captain, context)
         assert not app(guest_id)["ready"]
-    await telegram.callback(update(host_tg, first, host_ready), context)
-    assert app(host_id)["ready"] and not app(host_id)["all_ready"]
     app(guest_id, "ready")
     # A replacement worker only has the database and bot. No Telegram user_data
     # or in-memory delivery lock from the request survives.
@@ -691,29 +701,48 @@ async def test_fixture_setup_updates_both_telegram_messages_after_app_actions_an
     await event_studio_worker._refresh_setups(context)
     assert len(bot.sent) == 2
     assert {item[1] for item in bot.operations[-2:]} == {first.message_id, second.message_id}
-    coin = control(first, "coin")
+    coin = control(second, "coin")
+    assert "Fixed by the tournament fixture" in second.text and "call the coin" in second.text
     stale_ready = update(guest_tg, second, guest_ready)
     await telegram.callback(stale_ready, context)
     stale_ready.effective_message.reply_text.assert_not_called()
     assert app(host_id)["toss"] is None
-    await telegram.callback(update(host_tg, first, coin), context)
+    await telegram.callback(update(guest_tg, second, coin), context)
     assert app(guest_id)["toss"]["coin"] == "heads"
-    stale_coin = update(host_tg, first, coin.replace(":heads:", ":tails:"))
+    assert "The coin lands on <b>HEADS</b>" in second.text
+    stale_coin = update(guest_tg, second, coin.replace(":heads:", ":tails:"))
     await telegram.callback(stale_coin, context)
     stale_coin.effective_message.reply_text.assert_not_called()
     assert app(guest_id)["toss"]["coin"] == "heads"
-    elected = app(host_id, "elect", version=app(host_id)["version"], value="bat")
-    player = elected["default_xi"][0]
-    app(host_id, "toggle", version=elected["version"], value=player)
-    assert app(host_id, "toggle", version=elected["version"], value=player)["draft_xi"] == [player]
+    elected = app(guest_id, "elect", version=app(guest_id)["version"], value="bat")
     await event_studio_worker._refresh_setups(context)
-    assert app(host_id)["draft_xi"] == [player] and "1/11 selected" in first.text
+    assert "The battle is set!" in first.text
+    await telegram.callback(update(host_tg, first, control(first, "select")), context)
+    assert "1 Wicket Keeper" in first.text and "Selection order becomes batting order" in first.text
+    selected = update(host_tg)
+    selected.effective_message.text = "2 1"
+    selected.effective_message.reply_to_message = first
+    await challenge.challenge_xi_quickselect(selected, context)
+    original_squad = [card["roster_id"] for card in app(host_id)["team"]["squad"]]
+    assert app(host_id)["draft_xi"] == original_squad[:2][::-1]
+    assert "2/11" in first.text
+    lineup_blocks = blocks(host_id, host_tg)
+    assert any(block["type"] == "list" and all(item["has_checkbox"] for item in block["items"])
+               for block in lineup_blocks)
+    assert any(block["type"] == "table" for block in lineup_blocks)
     app(host_id, "default", version=app(host_id)["version"])
     app(guest_id, "default", version=elected["version"])
+    await event_studio_worker._refresh_setups(context)
+    assert all("MATCH READY!" in m.text for m in (first, second))
+    assert {"table", "pullquote"} <= {block["type"] for block in blocks(host_id, host_tg)}
+    starting_xi = app(host_id)["confirmed_xi"]
+    context.args = ["2", "1"]
+    await challenge.challenge_change_handler(update(host_tg), context)
+    assert app(host_id)["confirmed_xi"][:2] == starting_xi[:2][::-1]
     app(guest_id, "start", version=app(guest_id)["version"])
     await event_studio_worker._refresh_setups(context)
     assert all("Match in progress" in m.text for m in (first, second))
-    stale_launch = update(host_tg, first, host_ready)
+    stale_launch = update(guest_tg, second, guest_ready)
     await telegram.callback(stale_launch, context)
     stale_launch.effective_message.reply_text.assert_not_called()
     assert len(bot.sent) > 2 and app(host_id)["status"] == "in_progress"

@@ -38,7 +38,7 @@ from services.subscription_service import get_tier
 PENDING = ("locked", "scheduled", "in_progress", "simulating")
 FIRST_FIXTURE_BUFFER = timedelta(minutes=30)
 SETUP_PICKERS = ("setup_home", "setup_away")
-LINEUP_ACTIONS = frozenset(("xi", "edit", "toggle", "clear", "captain", "default", "confirm"))
+LINEUP_ACTIONS = frozenset(("xi", "select", "edit", "toggle", "numbers", "swap", "clear", "captain", "default", "confirm"))
 FIXTURE_TYPES = ("automatic", "ciplbot", "cipl")
 
 
@@ -519,7 +519,8 @@ def team_cards(config, team_key):
             "eligible": config["schedule"]["preset"] != "survival" or config["teams"][0]["key"] == team_key,
             "venue": team.get("home_venue") or next((r.get("venue") for r in config["fixtures"] if r["home"] == team_key), None),
             "ovr": round(sum(p["rating"] for p in team["default_xi"]) / len(team["default_xi"]), 1),
-            "squad": [{key: p.get(key) for key in ("name", "version", "category", "rating", "roster_id")} for p in team["squad"]]}
+            "squad": [{key: p.get(key) for key in ("name", "version", "category", "rating", "roster_id", "is_overseas")}
+                      for p in team["squad"]]}
 
 
 def _setup_view(db, room, event, row, config, actor, managers):
@@ -540,24 +541,35 @@ def _setup_view(db, room, event, row, config, actor, managers):
         username = f"@{account.username}" if account and account.username else None
         sides.append({"key": key, "name": config["snapshot"][key]["name"],
                       "manager": "(BOT)" if automatic else username or account.first_name or "Manager",
+                      "telegram_id": account.telegram_id if account else None,
                       "ready": automatic or key in state.get("ready", ()),
                       "confirmed": automatic or key in state.get("xis", {})})
     result = db.get(StudioFixtureResult, row.id) if row.status not in PENDING else None
+    bot_xi = []
+    if opponent not in managers:
+        lineup = legacy._opponent_xi(config["snapshot"][opponent], conditions, "tournament_team")
+        bot_xi = [p["name"] for p in _ai_order(db, room, config, {opponent: lineup})[opponent]]
     return {"id": row.id, "version": row.version, "status": row.status,
             "event_id": event.id, "tournament": event.name, "timezone": config["timezone"],
-            "match_number": number,
+            "match_number": row.match_number or number,
             "round": template["round"], "sides": sides, "result": result.kind if result else None,
             "match_type": FIXTURE_TYPES[len(managers)],
+            "host": state.get("host") or (row.home if row.home in managers else row.away),
+            "caller": state.get("caller"),
             "ready": team in state.get("ready", ()), "all_ready": set(managers) <= set(state.get("ready", ())),
             "can_call": state.get("caller") == team, "toss": toss, "won_toss": bool(toss and toss["winner"] == team),
             "confirmed_xi": state.get("xis", {}).get(team), "all_confirmed": set(managers) <= set(state.get("xis", {})),
             "draft_xi": state.get("draft_xis", {}).get(team, []),
+            "xi_open": team in state.get("xi_open", ()) or team in state.get("draft_xis", {}),
             "captain": state.get("captains", {}).get(team) or next(iter(state.get("xis", {}).get(team, ())), None),
             "team": cards, "fixed_xi": "xi" in config["snapshot"][team],
             "default_xi": [p["roster_id"] for p in config["snapshot"][team]["default_xi"]],
             "opponent": config["snapshot"][opponent]["name"],
             "format": config["format"], "pitch": conditions.get("pitch"), "venue": conditions.get("venue"),
             "weather": conditions.get("weather"),
+            "conditions": cricket.fixture_conditions(conditions, row.seed),
+            "overseas_limits": [config["min_overseas"], config["max_overseas"]],
+            "bot_xi": bot_xi,
             "difficulty": cricket.difficulty(conditions, "tournament_team"),
             "toss_winner_name": config["snapshot"][toss["winner"]]["name"] if toss else None,
             "ai_manager": competition_ai.public(*pins[opponent]) if opponent in pins else None,
@@ -610,10 +622,14 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
     elif action not in ("open", "ready") and (type(version) is not int or version != row.version):
         return view()
     ready = settings.setdefault("ready", [])
-    if action == "ready" or action == "open" and len(managers) == 1:
+    if action == "open" and not ready and not settings.get("toss"):
+        settings["host"] = team
+        ready.append(team)
+        settings["caller"] = next((key for key in managers if key != team), team)
+    elif action == "ready":
         if team not in ready:
             ready.append(team)
-        settings["caller"] = row.home if row.home in managers else row.away
+        settings.setdefault("caller", row.home if row.home in managers else row.away)
     elif action == "open":
         return view()
     elif set(managers) - set(ready):
@@ -626,7 +642,7 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
             other = row.away if team == row.home else row.home
             winner = team if coin == value else other
             from services.bot_captain import elect_toss_decision
-            settings["toss"] = {"coin": coin, "winner": winner,
+            settings["toss"] = {"coin": coin, "call": value, "winner": winner,
                                 "decision": None if winner in managers else elect_toss_decision()}
             if settings["toss"]["decision"]:
                 settings["xi_since"] = row.version + 1
@@ -645,7 +661,13 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
         legal_ids = {p["roster_id"]: p for p in cards["squad"]}
         drafts = settings.setdefault("draft_xis", {})
         captains = settings.setdefault("captains", {})
-        if action == "edit":
+        if action == "select":
+            opened = settings.setdefault("xi_open", [])
+            if team not in opened and team not in xis:
+                opened.append(team)
+            else:
+                return view()
+        elif action == "edit":
             if team not in xis or "xi" in cards:
                 return view()
             drafts[team] = xis.pop(team)
@@ -653,8 +675,40 @@ def setup(db, user, fixture_id, now, *, action=None, version=None, value=None, s
             if type(value) is not int or value not in xis.get(team, ()):
                 raise ValueError("Choose a captain from your confirmed Playing XI.")
             captains[team] = value
+        elif action == "swap":
+            from services.xi_rules import change_xi_slots
+
+            if not isinstance(value, list) or len(value) != 2 or any(type(n) is not int for n in value):
+                raise ValueError("Give two player numbers to change your Playing XI.")
+            if "xi" in cards:
+                raise ValueError("This franchise has a fixed Playing XI.")
+            selected = xis.get(team) or drafts.get(team, [])
+            if len(selected) != 11:
+                raise ValueError("Pick your full Playing XI first, then use /change.")
+            updated = change_xi_slots(selected, list(legal_ids), *value)
+            studio.validate_xi([legal_ids[pid] for pid in updated], config)
+            if team in xis:
+                xis[team] = updated
+                if captains.get(team) not in updated:
+                    captains[team] = updated[0]
+            else:
+                drafts[team] = updated
         elif team in xis:
             return view()
+        elif action == "numbers":
+            if "xi" in cards:
+                return view()
+            if not isinstance(value, list) or not 2 <= len(value) <= 11:
+                raise ValueError("Pick between 2 and 11 player numbers.")
+            if any(type(n) is not int or not 1 <= n <= len(legal_ids) for n in value):
+                raise ValueError(f"Use player numbers 1–{len(legal_ids)}.")
+            if len(set(value)) != len(value):
+                raise ValueError("No duplicates — pick different players.")
+            roster = list(legal_ids)
+            selected = [roster[n - 1] for n in value]
+            if len(selected) == 11:
+                studio.validate_xi([legal_ids[pid] for pid in selected], config)
+            drafts[team] = selected
         elif action in ("toggle", "clear"):
             if "xi" in cards:
                 return view()

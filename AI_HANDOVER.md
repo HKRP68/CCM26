@@ -610,3 +610,15 @@ node --check static/js/events_hub.js && node --check static/cricket/app.js
 .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_match_summary_delivery.py tests/test_cipl_launch_recovery.py tests/test_cipl_no_rewind.py tests/test_cipl_impact_player.py tests/test_approach_miniapp_play.py
 CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_event_statistics.py -k 'concurrent_captains or assigned_managers or through_super_over or updates_both or no_show_and_ai or settles_once'
 ```
+
+## Challenge League presentation for Live Event fixture commands
+
+- `handlers/event_competitions.py` now renders fixture setup through the Challenge League's invitation, locked-pitch, toss, Playing XI and Match Ready builders. `handlers/challenge.py`, `handlers/cipl_play.py` and `services/challenge_rich.py` share the existing HTML and rich-message presentation with Event Studio. The setup message for each captain still updates in place.
+- `services/event_studio_competition.py` records the initiating manager, the toss call and each captain's XI picker stage. The opponent accepts and calls the toss in PvP. CIPLBOT opens directly at the toss with its XI already assigned. Existing ready and toss checkpoints retain their original caller and continue at their current step. The fixture still controls its assigned teams, conditions, timing and result.
+- `services/xi_rules.py` shares XI and bench slot numbering for `/change`. `services/event_studio_cricket.py` shares the conditions passed to the locked-pitch report and gameplay. `static/js/events_hub.js` adds the same Select XI step to the Mini App, and `templates/webapp.html` updates its script version. No migration is required.
+- Baseline on `192d8d4` passed 124 tests with `.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_event_cipl_parity.py tests/test_cipl_launch_recovery.py tests/test_challenge_squad.py tests/test_letsplay_challenge_rich_text.py`. The updated transcript and fixture route tests exercise HTML, native block trees, guest acceptance, typed XI selection, and `/change`. Four focused cases passed before switching the transcript to start from the generated fixture command.
+- The final run passed all 130 tests, including private and group transcripts that entered setup through the generated fixture command. `node --check static/js/events_hub.js` and `git diff --check` passed. The test transport covered the HTML fallback and native block trees. Production Telegram delivery remains unverified.
+
+```sh
+.venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_event_cipl_parity.py tests/test_cipl_launch_recovery.py tests/test_challenge_squad.py tests/test_letsplay_challenge_rich_text.py tests/test_event_studio_global_participation.py tests/test_live_event_statistics_dispatch.py
+```

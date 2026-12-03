@@ -882,7 +882,7 @@ def _challenge_created_blocks(draft, session=None):
     title = (draft.get("league_name") or "IPL").upper()
     if draft.get("mode") not in INLINE_SQUAD_MODES:
         title = f"{title} — CHALLENGE"
-    series = None
+    series = draft.get("fixture_line")
     if draft.get("cl_tour_id"):
         series = (f"CL Tour · Match {draft.get('cl_tour_match_no')}"
                   f"/{draft.get('cl_tour_match_count')}")
@@ -900,7 +900,7 @@ def _challenge_created_blocks(draft, session=None):
         target_code=_team_short_code(target_team, _side_league_key(draft, "target"),
                                      session),
         host_emoji=_team_emoji(host_team), target_emoji=_team_emoji(target_team),
-        series=series, bot_xi=bot_xi)
+        series=series, bot_xi=bot_xi, instruction=draft.get("created_instruction"))
 
 
 async def _send_challenge_xi_prompt(context, draft, message_obj):
@@ -943,7 +943,11 @@ def _apply_pitch(draft, pitch):
     except Exception:
         logger.exception("Failed to build pitch report")
         report_text = None
+    text, draft["_pitch_card_blocks"] = locked_pitch_card(draft, pitch, report_text)
+    return text
 
+
+def locked_pitch_card(draft, pitch, report_text=None):
     header = (
         f"🏆 <b>{_esc(_league_battle_title(draft.get('league_name'), draft.get('mode')))}</b>\n"
         "═════════════════════════════\n"
@@ -957,21 +961,17 @@ def _apply_pitch(draft, pitch):
         locked_note = ("\n🔒 <i>Fixed by the tournament fixture"
                        + (f" — {_esc(home)} are at home" if home else "")
                        + ". Nobody picks the surface for this match.</i>")
-    # Stashed on the draft rather than returned alongside: this is called from
-    # half a dozen places that all want the HTML, and threading a second return
-    # value through every one of them to reach the two that also draw blocks is
-    # a worse trade than one key on a dict the flow already carries.
-    draft["_pitch_card_blocks"] = chr_.pitch_locked_blocks(
+    blocks = chr_.pitch_locked_blocks(
         title=_league_battle_title(draft.get("league_name"), draft.get("mode")),
         host_team=draft.get("host_team") or "Host XI",
         target_team=draft.get("target_team") or "Guest XI",
         pitch=pitch, description=_PITCH_DESC.get(pitch),
         report=report_text, locked_note=locked_note)
     if report_text:
-        return header + "\n" + report_text + locked_note
+        return header + "\n" + report_text + locked_note, blocks
     desc = _PITCH_DESC.get(pitch)
     return (header + f"🌱 <b>Pitch:</b> {pitch}"
-            + (f" — {desc}" if desc else "") + locked_note)
+            + (f" — {desc}" if desc else "") + locked_note), blocks
 
 
 def _resolve_fixture_venue(draft):
@@ -1021,6 +1021,15 @@ def _toss_caller_side(draft):
     return "host" if draft.get("vs_bot") else "target"
 
 
+def toss_prompt_card(caller, *, selection_label="Playing XIs"):
+    label, tg_id = _mention_parts(caller.get("tg_id"), caller.get("name") or "Guest")
+    hint = f"The toss comes first — you'll pick your {selection_label} once it's decided."
+    text = f"🪙 <b>TOSS</b>\n{_mention(tg_id, _esc(label))}, call the coin:\n\n<i>{hint}</i>"
+    blocks = [R.heading("🪙 TOSS", size=3), R.paragraph([R.mention(label, tg_id), ", call the coin:"]),
+              R.paragraph(R.italic(hint))]
+    return text, blocks
+
+
 async def _send_toss_prompt(context, draft, message_obj):
     """Post the Heads/Tails toss call for this draft and arm its clock."""
     draft_id = draft.get("draft_id")
@@ -1028,11 +1037,7 @@ async def _send_toss_prompt(context, draft, message_obj):
     caller = draft.get(caller_side) or {}
     caller_tg = caller.get("tg_id") or draft.get(f"{caller_side}_tg_id")
     selection_label = "3 batters and 2 bowlers" if draft.get("standalone_super_over") else "Playing XIs"
-    text = (f"🪙 <b>TOSS</b>\n"
-            f"{_mention(caller_tg, caller.get('name') or 'Guest')}, "
-            f"call the coin:\n\n"
-            f"<i>The toss comes first — you'll pick your {selection_label} once "
-            f"it's decided.</i>")
+    text, _ = toss_prompt_card({**caller, "tg_id": caller_tg}, selection_label=selection_label)
     try:
         if message_obj is not None:
             sent = await message_obj.reply_text(
@@ -1271,32 +1276,35 @@ def _challenge_created_text(draft, session=None):
     target_team = draft.get("target_team") or "Guest XI"
     host_code = _team_short_code(host_team, _side_league_key(draft, "host"), session)
     target_code = _team_short_code(target_team, _side_league_key(draft, "target"), session)
-    host_team_line = f"{_team_emoji(host_team)} <b>{host_team}</b> ({host_code})" if host_code else f"{_team_emoji(host_team)} <b>{host_team}</b>"
-    target_team_line = f"{_team_emoji(target_team)} <b>{target_team}</b> ({target_code})" if target_code else f"{_team_emoji(target_team)} <b>{target_team}</b>"
+    host_team_line = f"{_team_emoji(host_team)} <b>{_esc(host_team)}</b>" + (f" ({_esc(host_code)})" if host_code else "")
+    target_team_line = f"{_team_emoji(target_team)} <b>{_esc(target_team)}</b>" + (f" ({_esc(target_code)})" if target_code else "")
     # A league is "IPL — CHALLENGE"; a mode that is not a league already says
     # what it is, so appending "— CHALLENGE" would only repeat itself.
     title = (draft.get("league_name") or "IPL").upper()
     if draft.get("mode") not in INLINE_SQUAD_MODES:
         title = f"{title} — CHALLENGE"
-    lines = [f"🏏 <b>{title}</b>"]
+    lines = [f"🏏 <b>{_esc(title)}</b>"]
     # CL Tour matches show their series position right under the title.
     if draft.get("cl_tour_id"):
         lines.append(
             f"🏆 <i>CL Tour · Match {draft.get('cl_tour_match_no')}"
             f"/{draft.get('cl_tour_match_count')}</i>")
+    elif draft.get("fixture_line"):
+        lines.append(f"<i>{_esc(draft['fixture_line'])}</i>")
     elif draft.get("overs"):
         lines.append(f"⏱️ <i>{_draft_length_label(draft)}</i>")
     lines.extend([
         "═════════════════════════════",
-        f"👑 <b>Host:</b>  {_mention(host.get('tg_id'), host.get('name') or 'User 1')}",
+        f"👑 <b>Host:</b>  {_mention(host.get('tg_id'), _esc(host.get('name') or 'User 1'))}",
         f"    {host_team_line}",
         "         ⚔️  <b>VS</b>  ⚔️",
-        f"⚔️ <b>Guest:</b> {_mention(target.get('tg_id'), target.get('name') or 'User 2')}",
+        f"⚔️ <b>Guest:</b> {_mention(target.get('tg_id'), _esc(target.get('name') or 'User 2'))}",
         f"    {target_team_line}",
         "═════════════════════════════",
         "🔥 <b>The battle is set!</b>",
         "",
-        "🎽 Both captains — tap your team below to pick your <b>Playing XI</b>.",
+        (_esc(draft["created_instruction"]) if draft.get("created_instruction") else
+         "🎽 Both captains — tap your team below to pick your <b>Playing XI</b>."),
     ])
     return "\n".join(lines)
 
@@ -1553,17 +1561,18 @@ def _challenge_match_ready_text(draft):
         pitch_profile = f"{pitch_profile} Pitch"
     return (
         "🏏 <b>MATCH READY!</b>\n\n"
-        f"⚔️ <b>Challenge Mode:</b> {league_name}\n\n"
-        f"{_team_emoji(host_team)} <b>Host Team:</b> {host_team}\n"
-        f"👤 <b>Host:</b> {_mention(host.get('tg_id'), host.get('name') or 'Host')}\n\n"
-        f"{_team_emoji(target_team)} <b>Guest Team:</b> {target_team}\n"
-        f"👤 <b>Guest:</b> {_mention(target.get('tg_id'), target.get('name') or 'Guest')}\n\n"
-        f"🎮 <b>Game Mode:</b> {game_mode}\n"
-        f"🌱 <b>Pitch Profile:</b> {pitch_profile}\n"
+        f"⚔️ <b>Challenge Mode:</b> {_esc(league_name)}\n\n"
+        f"{_team_emoji(host_team)} <b>Host Team:</b> {_esc(host_team)}\n"
+        f"👤 <b>Host:</b> {_mention(host.get('tg_id'), _esc(host.get('name') or 'Host'))}\n\n"
+        f"{_team_emoji(target_team)} <b>Guest Team:</b> {_esc(target_team)}\n"
+        f"👤 <b>Guest:</b> {_mention(target.get('tg_id'), _esc(target.get('name') or 'Guest'))}\n\n"
+        f"🎮 <b>Game Mode:</b> {_esc(game_mode)}\n"
+        f"🌱 <b>Pitch Profile:</b> {_esc(pitch_profile)}\n"
         + (f"{_toss_summary_html(draft)}\n" if _toss_summary_html(draft) else "")
         + "\n"
-        f"🔥 {host_code} vs {target_code} is ready to begin!\n"
-        f"🟢 {_mention(host.get('tg_id'), host.get('name') or 'Host')} Click on Start Match"
+        f"🔥 {_esc(host_code)} vs {_esc(target_code)} is ready to begin!\n"
+        + ("🟢 Click on Start Match" if draft.get("either_can_start") else
+           f"🟢 {_mention(host.get('tg_id'), _esc(host.get('name') or 'Host'))} Click on Start Match")
     )
 
 
@@ -1754,8 +1763,8 @@ def _challenge_xi_text(draft, side, team_name, players, selected_ids):
     min_overseas, max_overseas = _challenge_overseas_limits(draft, side)
     overseas_count = sum(1 for player in selected_players if _challenge_is_overseas(player))
     lines = [
-        f"🏏 <b>{team_name} Playing XI Selection</b>",
-        f"{_mention(owner.get('tg_id'), owner.get('name') or 'Player')}, select exactly 11 players.",
+        f"🏏 <b>{_esc(team_name)} Playing XI Selection</b>",
+        f"{_mention(owner.get('tg_id'), _esc(owner.get('name') or 'Player'))}, select exactly 11 players.",
         "Tap a player to add/remove, or reply with their numbers "
         "(e.g. <code>1 2 3 4 5 6 7 8 9 10 11</code>).",
         "",
@@ -1778,7 +1787,8 @@ def _challenge_xi_text(draft, side, team_name, players, selected_ids):
     lines.extend(_injury_note(draft, side))
     if selected_players:
         lines.extend(["", "<b>Batting order:</b>"])
-        lines.extend(f"{idx}. {player.name} ({_challenge_player_category(player)})" for idx, player in enumerate(selected_players, start=1))
+        lines.extend(f"{idx}. {_esc(player.name)} ({_esc(_challenge_player_category(player))})"
+                     for idx, player in enumerate(selected_players, start=1))
     return _join_within_limit(lines)
 
 
@@ -1788,17 +1798,18 @@ def _challenge_xi_confirmed_text(draft, side, team_name, players, selected_ids):
     pid_map = {int(getattr(player, "id")): player for player in players}
     xi_players = [pid_map[pid] for pid in selected_ids if pid in pid_map]
     bench_players = [player for player in players if int(getattr(player, "id")) not in set(selected_ids)]
-    lines = [f"✅ <b>{team_name} Playing XI</b>", "", "<b>🏏 Playing XI</b>"]
+    lines = [f"✅ <b>{_esc(team_name)} Playing XI</b>", "", "<b>🏏 Playing XI</b>"]
     for idx, player in enumerate(xi_players, start=1):
-        lines.append(f"{idx}. {player.name} ({_challenge_player_category(player)}){_challenge_player_rating_suffix(player)}")
+        lines.append(f"{idx}. {_esc(player.name)} ({_esc(_challenge_player_category(player))}){_challenge_player_rating_suffix(player)}")
     if bench_players:
         lines.extend(["", "<b>🪑 Bench</b>"])
         for idx, player in enumerate(bench_players, start=12):
-            lines.append(f"{idx}. {player.name} ({_challenge_player_category(player)}){_challenge_player_rating_suffix(player)}")
-    lines.extend([
-        "",
-        "✏️ Swap a player with <code>/change &lt;out&gt; &lt;in&gt;</code> — e.g. <code>/change 2 13</code>",
-    ])
+            lines.append(f"{idx}. {_esc(player.name)} ({_esc(_challenge_player_category(player))}){_challenge_player_rating_suffix(player)}")
+    if not draft.get("fixed_xi"):
+        lines.extend([
+            "",
+            "✏️ Swap a player with <code>/change &lt;out&gt; &lt;in&gt;</code> — e.g. <code>/change 2 13</code>",
+        ])
     return _join_within_limit(lines)
 
 
@@ -1840,8 +1851,8 @@ def _challenge_xi_confirmed_tree(draft, side, team_name, players, selected_ids):
     return match_rich.playing_xi_blocks(
         team_name, xi, bench=bench,
         subtitle=["👤 ", R.mention(R.bold(label), tg_id)],
-        footer=["✏️ Swap a player with ", R.code("/change <out> <in>"),
-                " — e.g. ", R.code("/change 2 13")],
+        footer=None if draft.get("fixed_xi") else
+        ["✏️ Swap a player with ", R.code("/change <out> <in>"), " — e.g. ", R.code("/change 2 13")],
         name_of=lambda player: player.name,
         detail_of=lambda player: (
             _challenge_player_category(player)
@@ -1952,8 +1963,8 @@ def _challenge_match_ready_blocks(draft):
             ], bordered=True, compact=True),
             R.pullquote(R.bold(f"🔥 {host_code} vs {target_code}"),
                         caption="Ready to begin"),
-            R.footer(["🟢 ", R.mention(R.bold(host_label), host_tg),
-                      ", tap ", R.bold("Start Match"), "."]),
+            R.footer(["🟢 Tap ", R.bold("Start Match"), "."] if draft.get("either_can_start") else
+                     ["🟢 ", R.mention(R.bold(host_label), host_tg), ", tap ", R.bold("Start Match"), "."]),
         ]
     except Exception:
         logger.exception("challenge match-ready blocks failed to build")
@@ -4309,8 +4320,9 @@ async def challenge_xi_quickselect(update: Update, context: ContextTypes.DEFAULT
     if not text or text.startswith("/"):
         return
     if getattr(message, "reply_to_message", None):
+        from handlers.event_competitions import quickselect_reply as competition_quickselect
         from handlers.event_studio import quickselect_reply
-        if await quickselect_reply(update, context):
+        if await competition_quickselect(update, context) or await quickselect_reply(update, context):
             return
     chat = getattr(update, "effective_chat", None)
     user = getattr(update, "effective_user", None)
@@ -4401,10 +4413,10 @@ async def challenge_change_handler(update: Update, context: ContextTypes.DEFAULT
     if message is None or chat is None or user is None:
         return
     draft = _active_draft_in_chat(context.bot_data, chat.id)
-    if not draft or draft.get("turn") != "complete":
-        return
-    side = _challenge_side_for_user(draft, user.id)
+    side = _challenge_side_for_user(draft, user.id) if draft and draft.get("turn") == "complete" else None
     if side is None:
+        from handlers.event_competitions import change_xi
+        await change_xi(update, context)
         return
     if draft.get("match_started") or draft.get("match_launched"):
         await message.reply_text("❌ The match has started — you can't change your XI now.")
@@ -4445,15 +4457,10 @@ async def challenge_change_handler(update: Update, context: ContextTypes.DEFAULT
         await message.reply_text(_usage_text(f"The first number must be a Playing XI slot (1–11), not {out_no}."), parse_mode="HTML")
         return
 
-    new_ids = list(selected_ids)
-    if 1 <= in_no <= 11:
-        # Reorder: swap two batting positions.
-        new_ids[out_no - 1], new_ids[in_no - 1] = new_ids[in_no - 1], new_ids[out_no - 1]
-    elif in_no in bench_number:
-        new_ids[out_no - 1] = bench_number[in_no]
-    else:
+    if in_no not in bench_number and not 1 <= in_no <= 11:
         await message.reply_text(_usage_text(f"The second number must be a bench player (12–{11 + len(bench_ids)}) or an XI slot (1–11), not {in_no}."), parse_mode="HTML")
         return
+    new_ids = xi_rules.change_xi_slots(selected_ids, pid_order, out_no, in_no)
 
     new_players = [pid_map[pid] for pid in new_ids if pid in pid_map]
     valid, error = _challenge_xi_validation(new_players, *_challenge_xi_limits(draft, side))

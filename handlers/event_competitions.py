@@ -5,6 +5,7 @@ from base64 import urlsafe_b64encode
 from datetime import datetime
 from hmac import compare_digest, digest as hmac_digest
 from html import escape
+import re
 from secrets import token_bytes, token_hex
 import logging
 from weakref import WeakKeyDictionary
@@ -376,90 +377,130 @@ def _lobby_panel(lobby, now, private, invite=None, *, shared=False):
 
 
 def _setup_panel(panel, *, owner=None, captain_menu=False):
+    from json import dumps
     from types import SimpleNamespace
-    from handlers.challenge import (_challenge_xi_player_keyboard, start_match_buttons, toss_call_buttons,
-                                    toss_decision_buttons)
+    from handlers import challenge, cipl_play
 
     row, version = panel["id"], panel["version"]
     team = panel["team"]
-    selected = panel["draft_xi"]
-    sides = " vs ".join(f'{side["name"]} {side["manager"]}' for side in panel["sides"])
-    lines = [f'<b>{escape(panel["tournament"])}</b>',
-             f'Match {panel["match_number"]} · Round {panel["round"]}', f'<b>{escape(sides)}</b>']
-    lines.append(escape(" · ".join((panel["format"], panel["venue"] or "Neutral Venue",
-                                  panel["pitch"], panel["weather"] or "Default weather"))))
-    lines.append(f'<b>Deadline</b> {escape(_when(panel["deadline"], panel["timezone"]))}')
-    if panel["match_type"] == "ciplbot":
-        lines.append(f'CIPLBOT · {escape(panel["difficulty"].replace("_", " ").title())}')
-    if panel.get("ai_manager"):
-        profile = panel["ai_manager"]
-        lines.append(escape(f'{profile["name"]} · {profile["summary"]}'))
-    if panel["status"] == "in_progress":
-        return "\n".join(lines + ["Match in progress"]), [[_button("Open match", "fixture", row)]], None
-    if panel["result"]:
-        caption = "View scorecard" if panel["result"] == "completed" else "View result"
-        return "\n".join(lines + [panel["result"].replace("_", " ").capitalize()]), [
-            [_button(caption, "fixture", row)]], None
+    sides = {side["key"]: side for side in panel["sides"]}
+    host = sides[panel["host"]]
+    guest = next(side for key, side in sides.items() if key != host["key"])
+    vs_bot = panel["match_type"] == "ciplbot"
+    deadline = _when(panel["deadline"], panel["timezone"])
     if panel["status"] != "scheduled":
-        return "\n".join(lines + [panel["status"].replace("_", " ").capitalize()]), [], None
-    if owner:
-        manager = next(side["manager"] for side in panel["sides"] if side["key"] == team["key"])
-        lines.append(f'Setup for <a href="tg://user?id={owner}">{escape(manager)}</a> · {escape(team["name"])}')
-    for side in panel["sides"]:
-        status = "XI confirmed" if side["confirmed"] else "Ready" if side["ready"] else "Awaiting acceptance"
-        lines.append(escape(f'{side["name"]} · {status}'))
-    controls = []
+        status = panel["result"] or panel["status"]
+        text = f'<b>{escape(panel["tournament"])}</b> · Match {panel["match_number"]}'
+        label = ("Open match" if status == "in_progress" else
+                 "View scorecard" if status == "completed" else "View result")
+        summary = "Match in progress" if status == "in_progress" else status.replace("_", " ").capitalize()
+        return f"{text}\n{summary}", [[_button(label, "fixture", row)]], None
+
+    side_names = {host["key"]: "host", guest["key"]: "target"}
+    people = {side["key"]: {"name": side["manager"] if side["telegram_id"] else "🤖 Bot",
+                           "tg_id": side["telegram_id"]} for side in sides.values()}
+    draft = {
+        "league_name": panel["tournament"],
+        "host_team": host["name"], "target_team": guest["name"],
+        "host": people[host["key"]], "target": people[guest["key"]],
+        "pitch_type": panel["pitch"], "pitch_locked": True, "home_team": panel["sides"][0]["name"],
+        "ball_format": panel["format"], "vs_bot": vs_bot, "bot_xi_names": panel["bot_xi"],
+        "game_mode": "CIPLBOT" if vs_bot else "Tournament CIPL",
+        "fixture_line": f'Match {panel["match_number"]} · Round {panel["round"]} · {panel["format"]}',
+        "overseas_min": panel["overseas_limits"][0], "overseas_max": panel["overseas_limits"][1],
+        "either_can_start": True, "fixed_xi": panel["fixed_xi"],
+    }
+    texts, blocks, controls = [], [], []
+
+    def add(text, tree=None):
+        texts.append(text)
+        blocks.extend(tree or ER.from_html(text))
 
     def control(text, verb, value="-"):
-        return _button(text, "setup", row, version, verb, value, *([_owner_token(owner)] if owner else []))
+        token = [_owner_token(owner)] if owner else []
+        return _button(text, "setup", row, version, verb, value, *token)
 
     toss = panel["toss"]
-    if not panel["ready"]:
-        controls.append([control("✅ Accept match" if panel["manager_count"] == 2 else "Ready", "ready")])
-    elif not panel["all_ready"]:
-        lines.append("Waiting for the other captain.")
-    elif not toss and panel["can_call"]:
-        controls.extend(toss_call_buttons(lambda label, call: control(label, "coin", call)))
+    if not panel["all_ready"]:
+        draft["created_instruction"] = ("Waiting for the guest to accept the challenge."
+                                        if panel["ready"] else "Accept the challenge to begin.")
+        add(challenge._challenge_created_text(draft), challenge._challenge_created_blocks(draft))
+        if not panel["ready"]:
+            controls.append([control("✅ Accept", "ready")])
     elif not toss:
-        lines.append("Waiting for the coin call.")
-    elif not toss["decision"] and panel["won_toss"]:
-        lines.append(f'🪙 {toss["coin"].title()} · You won the toss.')
-        controls.extend(toss_decision_buttons(lambda label, decision: control(label, "elect", decision)))
+        report = None
+        if conditions := panel["conditions"]:
+            from services import pitch_report
+            pitch = panel["pitch"]
+            report = pitch_report.format_pitch_report(pitch, conditions, pitch_report.pitch_effectiveness(pitch, conditions),
+                                                     pitch_report.best_toss_decision(pitch, conditions))
+        add(*challenge.locked_pitch_card(draft, panel["pitch"], report))
+        add(*challenge.toss_prompt_card(people[panel["caller"]]))
+        if panel["can_call"]:
+            controls.extend(challenge.toss_call_buttons(lambda label, call: control(label, "coin", call)))
     elif not toss["decision"]:
-        lines.append("Waiting for the toss winner.")
-    elif not panel["confirmed_xi"]:
-        lines.append(f'{escape(panel["toss_winner_name"])} chose to {toss["decision"]}.')
-        lines.append(f'<b>{escape(team["name"])} Playing XI Selection</b>')
-        controls.append([control("Confirm XI" if panel["fixed_xi"] else "Use suggested XI", "default")])
-        if not panel["fixed_xi"]:
-            players = [SimpleNamespace(id=p["roster_id"], name=p["name"]) for p in team["squad"]]
-            actions = {"pick": "toggle", "confirm": "confirm", "clear": "clear"}
-            keyboard = _challenge_xi_player_keyboard(None, None, players, selected,
-                button=lambda label, verb, *values: control(label, actions[verb], *values))
-            controls.extend(list(line) for line in keyboard.inline_keyboard)
-            names = {player.id: player.name for player in players}
-            lines.append(f'{len(selected)}/11 selected · Selection order becomes batting order.')
-            if selected:
-                lines.append(escape(" → ".join(names[pid] for pid in selected)))
-    elif panel["all_confirmed"]:
-        lines.append("🏏 <b>MATCH READY!</b>")
-        controls.extend(start_match_buttons(lambda label: control(label, "start")))
+        winner = people[toss["winner"]]
+        add(cipl_play.toss_reveal_text(toss["coin"], toss.get("call"), winner["tg_id"], winner["name"], vs_bot=vs_bot))
+        if panel["won_toss"]:
+            controls.extend(challenge.toss_decision_buttons(lambda label, decision: control(label, "elect", decision)))
     else:
-        lines.append("Waiting for the other Playing XI.")
-    if panel["confirmed_xi"]:
-        players = {p["roster_id"]: p["name"] for p in team["squad"]}
-        if captain_menu:
-            return "\n".join(lines + ["Choose a captain from your Playing XI."]), [
-                [control(players[pid], "captain", pid)] for pid in panel["confirmed_xi"]
-            ] + [[_button("Back to setup", "fixture", row)]], None
-        lines.append(f'<b>{escape(team["name"])} Playing XI</b>')
-        lines.extend(f'{i}. {escape(players[pid])}{" (C)" if pid == panel["captain"] else ""}'
-                     for i, pid in enumerate(panel["confirmed_xi"], 1))
-        controls.append([control("Choose captain", "cap_menu")])
-        if not panel["fixed_xi"]:
-            controls.append([control("Edit XI", "edit")])
-    controls.append([_button("Refresh fixture", "fixture", row)])
-    return "\n".join(lines), controls, None
+        winner = people[toss["winner"]]
+        draft.update(toss_winner_side=side_names[toss["winner"]], toss_decision=toss["decision"])
+        side = side_names[team["key"]]
+        selected = panel["confirmed_xi"] or panel["draft_xi"]
+        players = [SimpleNamespace(id=p["roster_id"], name=p["name"], is_overseas=p["is_overseas"],
+                                   details_json=dumps({"category": p["category"], "rating": p["rating"]}))
+                   for p in team["squad"]]
+        if panel["all_confirmed"] and not captain_menu:
+            add(challenge._challenge_match_ready_text(draft), challenge._challenge_match_ready_blocks(draft))
+            controls.extend(challenge.start_match_buttons(lambda label: control(label, "start")))
+        if panel["confirmed_xi"]:
+            for player in players:
+                if player.id == panel["captain"]:
+                    player.name += " (C)"
+            add(challenge._challenge_xi_confirmed_text(draft, side, team["name"], players, selected),
+                challenge._challenge_xi_confirmed_blocks(draft, side, team["name"], players, selected))
+            if captain_menu:
+                controls.extend([[control(player.name, "captain", player.id)] for player in players if player.id in selected])
+            else:
+                controls.append([control("Choose captain", "cap_menu")])
+                if not panel["fixed_xi"]:
+                    controls.append([control("✏️ Edit XI", "edit")])
+                if not panel["all_confirmed"]:
+                    add("Waiting for the other Playing XI.")
+        elif not panel["xi_open"]:
+            if vs_bot and not winner["tg_id"]:
+                add(cipl_play.toss_reveal_text(toss["coin"], toss.get("call"), None, winner["name"],
+                                              vs_bot=True, decision=toss["decision"]))
+            else:
+                add(cipl_play.toss_elected_text(winner["tg_id"], winner["name"], toss["decision"]))
+            add(challenge._challenge_created_text(draft) + (challenge._bot_xi_recap(draft) if vs_bot else ""),
+                challenge._challenge_created_blocks(draft))
+            controls.append([control(challenge._team_button_label("Select", team["name"]), "select")])
+        else:
+            if panel["fixed_xi"]:
+                selected = panel["default_xi"]
+                add(challenge._challenge_xi_confirmed_text(draft, side, team["name"], players, selected),
+                    challenge._challenge_xi_confirmed_blocks(draft, side, team["name"], players, selected))
+                controls.append([control("✅ Confirm XI", "default")])
+            else:
+                add(challenge._challenge_xi_text(draft, side, team["name"], players, selected),
+                    challenge._challenge_xi_picker_blocks(draft, side, team["name"], players, selected))
+                verbs = {"pick": "toggle", "confirm": "confirm", "clear": "clear", "useprev": "default"}
+                keyboard = challenge._challenge_xi_player_keyboard(None, side, players, selected,
+                    saved_available=True, saved_label="Use suggested XI",
+                    button=lambda label, verb, *values: control(label, verbs[verb], *values))
+                controls.extend(list(line) for line in keyboard.inline_keyboard)
+
+    facts = [draft["fixture_line"], panel["venue"] or "Neutral Venue", panel["pitch"],
+             panel["weather"] or "Default weather", f"Deadline {deadline}"]
+    if vs_bot:
+        facts.append(f'CIPLBOT · {panel["difficulty"].replace("_", " ").title()}')
+    if profile := panel["ai_manager"]:
+        facts.append(f'{profile["name"]} · {profile["summary"]}')
+    controls.append([_button("Back to setup" if captain_menu else "Refresh fixture", "fixture", row)])
+    facts = " · ".join(facts)
+    return "\n\n".join([*texts, escape(facts)]), controls, [*blocks, rich.footer(facts)]
 
 
 def _open_fixture(db, user, fixture, now, *, chat_id, private, delivery, verb="open", version=None, value=None):
@@ -956,6 +997,8 @@ def _dispatch(telegram_id, chat_id, private, parts, drafts, delivery=None, searc
                     raise ValueError("Use the setup addressed to your team.")
                 if verb in ("toggle", "captain"):
                     value = int(value)
+                elif verb in ("numbers", "swap"):
+                    value = [int(number) for number in value.split(",")]
                 elif verb == "cap_menu":
                     current = play.setup(db, user, fixture, now)
                     if current["status"] == "scheduled" and current["confirmed_xi"]:
@@ -1111,7 +1154,7 @@ def _setup_messages(fixture, force):
                 continue
             panel = play._setup_view(db, room, event, row, config, actor, managers)
             yield (record.match_kind, record.chat_id, record.message_id, record.version, row.version,
-                   terminal, _setup_panel(panel, owner=user.telegram_id))
+                   terminal, requested, bool(panel["toss"]), _setup_panel(panel, owner=user.telegram_id))
 
 
 def _save_setup_message(fixture, kind, chat, previous, version, terminal, message):
@@ -1123,7 +1166,7 @@ def _save_setup_message(fixture, kind, chat, previous, version, terminal, messag
         db.commit()
 
 
-async def send_setup_updates(bot, fixture, *, force=None):
+async def send_setup_updates(bot, fixture, *, force=None, coin_version=None):
     loop = asyncio.get_running_loop()
     locks = _setup_locks.get(loop)
     if locks is None:
@@ -1133,10 +1176,15 @@ async def send_setup_updates(bot, fixture, *, force=None):
             messages = await asyncio.to_thread(lambda: list(_setup_messages(fixture, force)))
         except play.CompetitionUnavailable:
             return
-        for kind, chat, message, previous, version, terminal, (text, buttons, blocks) in messages:
+        for kind, chat, message, previous, version, terminal, requested, tossed, (text, buttons, blocks) in messages:
             blocks = blocks or ER.from_html(text)
             markup = InlineKeyboardMarkup(buttons) if buttons else None
             try:
+                if message and requested and tossed and not terminal and coin_version == previous == version - 1:
+                    from services.match_broadcast import animate_coin_toss
+
+                    await animate_coin_toss(lambda frame: bot.edit_message_text(
+                        frame, chat_id=chat, message_id=message, parse_mode="HTML", reply_markup=None))
                 # A deliberate reopen brings the prompt back to the bottom only
                 # if Telegram can no longer edit the tracked message.
                 if message and not await rich.edit_rich_message(
@@ -1220,7 +1268,8 @@ async def _show(update, context, parts, *, edit=False, stats_query=None):
         if delivery:
             picker = delivery[0]
             if isinstance(picker, int):
-                await send_setup_updates(context.bot, picker, force=(chat.id, user.id))
+                coin_version = int(parts[2]) if action == "setup" and parts[3] == "coin" else None
+                await send_setup_updates(context.bot, picker, force=(chat.id, user.id), coin_version=coin_version)
                 return
             started = action == "setup" and parts[3] == "start"
             source = update.callback_query.message if edit and action in (
@@ -1500,3 +1549,65 @@ async def player_search_reply(update, context):
         _, (event_id, board, team, scope_code) = prompts.pop(message.chat.id)
         await _show(update, context, ["player", event_id, name, board, team, scope_code])
     raise ApplicationHandlerStop
+
+
+async def quickselect_reply(update, context):
+    """Apply numbered picks against the picker the captain replied to."""
+    message = update.effective_message
+    target = getattr(message, "reply_to_message", None)
+    markup = getattr(target, "reply_markup", None)
+    if not markup:
+        return False
+    tokens = re.split(r"[\s,]+", (message.text or "").strip())
+    if len(tokens) < 2 or not all(token.isascii() and token.isdecimal() for token in tokens):
+        return False
+    for line in markup.inline_keyboard:
+        for button in line:
+            parts = (button.callback_data or "").split(":")
+            if len(parts) != 7 or parts[:2] != ["ec", "setup"] or parts[4] != "toggle":
+                continue
+            if not _is_owner(parts[6], update.effective_user.id):
+                return False
+            await _show(update, context, ["setup", parts[2], parts[3], "numbers", ",".join(tokens), parts[6]])
+            return True
+    return False
+
+
+async def change_xi(update, context):
+    """Route /change to the captain's saved official setup in this chat."""
+    from handlers.event_studio import _user
+
+    chat_id = update.effective_chat.id
+    telegram_id = update.effective_user.id
+    reply = getattr(update.effective_message, "reply_to_message", None)
+
+    def find():
+        with get_session() as db:
+            user = _user(db, telegram_id)
+            picker = StudioMatchPicker
+            rows = db.execute(select(picker.match_id, picker.version, picker.message_id)
+                .join(StudioFixture, StudioFixture.id == picker.match_id)
+                .join(StudioParticipant, StudioParticipant.competition_id == StudioFixture.competition_id)
+                .where(picker.chat_id == chat_id, picker.over_key.is_(None), StudioFixture.status == "scheduled",
+                       StudioParticipant.user_id == user.id, or_(
+                           (picker.match_kind == play.SETUP_PICKERS[0]) & (StudioParticipant.team_key == StudioFixture.home),
+                           (picker.match_kind == play.SETUP_PICKERS[1]) & (StudioParticipant.team_key == StudioFixture.away)
+                       ))).all()
+            return [row for row in rows if reply is None or row.message_id == reply.message_id]
+
+    try:
+        rows = await asyncio.to_thread(find)
+    except ValueError:
+        return False
+    if not rows:
+        return False
+    if len(rows) > 1:
+        await update.effective_message.reply_text("Reply to the Playing XI card with /change <out> <in>.")
+        return True
+    args = list(context.args or ())
+    if len(args) != 2 or not all(arg.isascii() and arg.isdecimal() for arg in args):
+        await update.effective_message.reply_text("Use /change <out> <in> — e.g. /change 2 13.")
+        return True
+    match, version, _ = rows[0]
+    await _show(update, context, ["setup", str(match), str(version), "swap", ",".join(args), _owner_token(telegram_id)])
+    return True

@@ -99,6 +99,8 @@ def test_fixture_setup_concurrent_captains_and_stale_decisions(sessions, monkeyp
 
 @pytest.mark.parametrize("mode", ["solo", "multi"])
 def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
+    from handlers.event_competitions import _setup_panel
+
     monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
     monkeypatch.setenv("EVENT_STUDIO_AI_PERSONALITIES", "1")
     monkeypatch.setattr(competitions, "randbelow", lambda _: 1)
@@ -123,8 +125,15 @@ def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
         assert panel["sides"][1]["confirmed"]
         assert panel["difficulty"] == "easy"
         assert panel["ai_manager"]["name"] == "The Professor"
+        text, controls, blocks = _setup_panel(panel, owner=host.telegram_id)
+        assert "call the coin" in text and "CIPLBOT" in text
+        assert {button.text for row in controls for button in row} >= {"Heads", "Tails"}
+        assert "table" in {block["type"] for block in blocks}
         toss = competitions.setup(db, host, fixture.id, now, action="coin", value="heads", version=panel["version"])
         assert toss["toss"]["decision"] in ("bat", "bowl")
+        text, controls, blocks = _setup_panel(toss, owner=host.telegram_id)
+        assert "Bot</b> won the toss" in text and "The battle is set!" in text
+        assert any(block["type"] == "details" for block in blocks)
         xi = competitions.setup(db, host, fixture.id, now, action="default", version=toss["version"])
         competitions.setup(db, host, fixture.id, now, action="start", version=xi["version"])
         assert fixture.state["is_bot_match"] and fixture.state["bot_difficulty"] == "easy"

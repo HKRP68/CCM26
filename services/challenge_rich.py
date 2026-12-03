@@ -143,7 +143,7 @@ def pitch_locked_blocks(*, title, host_team, target_team, pitch,
 @_guarded("challenge created")
 def created_blocks(*, title, host, target, host_team, target_team,
                    host_code=None, target_code=None, host_emoji="", 
-                   target_emoji="", series=None, bot_xi=None):
+                   target_emoji="", series=None, bot_xi=None, instruction=None):
     """The "the battle is set" recap, with the Playing XI buttons under it.
 
     The two sides go in one table so the captains, their franchises and the
@@ -171,6 +171,6 @@ def created_blocks(*, title, host, target, host_team, target_team,
     if lines:
         blocks.append(R.details(R.bold("🤖 The bot's Playing XI"),
                                 [R.list_block(lines)]))
-    blocks.append(R.footer(
+    blocks.append(R.footer(instruction or
         "🎽 Both captains — tap your team below to pick your Playing XI."))
     return blocks

@@ -1335,6 +1335,10 @@ const EventHub = (() => {
     else if (!setup.toss) controls.append(element('p', 'Waiting for the toss call.'));
     else if (!setup.toss.decision && setup.won_toss) controls.append(op('Bat First', 'elect', 'bat'), op('Bowl First', 'elect', 'bowl'));
     else if (!setup.toss.decision) controls.append(element('p', 'Waiting for the toss winner.'));
+    else if (!setup.confirmed_xi && setup.xi_open === false) {
+      menu.append(element('p', `${setup.toss_winner_name} won the toss and elected to ${setup.toss.decision} first.`));
+      controls.append(op(`Select ${setup.team.name} XI`, 'select'));
+    }
     else if (!setup.confirmed_xi) {
       menu.append(element('p', `Coin: ${setup.toss.coin} · Toss winner chose to ${setup.toss.decision}.`));
       controls.append(op(setup.fixed_xi ? 'Confirm XI' : 'Use suggested XI', 'default'));
