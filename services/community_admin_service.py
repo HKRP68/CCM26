@@ -178,6 +178,7 @@ def _to_int(v, default):
 def parse_settings_form(form):
     """Turn the admin HTML form into a nested settings-updates dict."""
     from services import community_game_service as G
+    from services.community_config_service import eligible_rating_min
 
     def gi(name, default):
         return _to_int(form.get(name), default)
@@ -208,7 +209,7 @@ def parse_settings_form(form):
             "weights": {t: gi(f"weight_{t}", 10) for t in G.GAME_TYPES},
         },
         "eligible": {
-            "rating_min": gi("elig_rating_min", 0),
+            "rating_min": eligible_rating_min(form.get("elig_rating_min")),
             "rating_max": gi("elig_rating_max", 100),
         },
         "fuzzy_matching": bool(form.get("fuzzy_matching")),

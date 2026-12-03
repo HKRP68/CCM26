@@ -377,8 +377,12 @@ def game_intro_html(game_type, payload):
                 "Reply with the odd one's letter or name.")
     if game_type == "wordle":
         n = q.get("length", 5)
+        first, last = q.get("first_letter"), q.get("last_letter")
+        hint = ""
+        if first and last:
+            hint = f"Hint: Starts with {esc(first)}, ends with {esc(last)}.\n"
         return ("🧩 <b>CRICKET WORDLE</b>\n"
-                f"Guess the {n}-letter cricketer's surname.\n"
+                f"Guess the {n}-letter cricketer's surname.\n{hint}"
                 + "⬜" * n + f"\nAttempts: {payload.get('max_attempts', 6)}\n"
                 f"⏳ Time: {dur} seconds\n🏆 Reward: {reward} CXP\n"
                 "Reply with your guess.")
