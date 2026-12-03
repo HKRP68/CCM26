@@ -67,17 +67,20 @@ def _side_snapshot(team, tt, captain, index, season):
     if portrait and captain.get("player_revision") != portrait.get("player_revision"):
         portrait = None
     colours = DEFAULT_COLOURS if season == branding.SEASON else NEUTRAL_COLOURS
-    preset = data.get("preset") if season == branding.SEASON else None
-    reference = branding.presets().get(preset, {})
+    preset = branding.resolve_preset(team, tt, data) if season == branding.SEASON else None
+    primary = (normalise_hex(getattr(team, "primary_color", None))
+               or normalise_hex(getattr(tt, "primary_color", None)))
+    secondary = (normalise_hex(getattr(team, "secondary_color", None))
+                 or normalise_hex(getattr(tt, "secondary_color", None)))
+    code = getattr(team, "short_name", None) or getattr(tt, "short_name", None) or preset
+    if preset == "HYL" and (not code or code.upper() in ("QTF", "GCG", "HYD")):
+        code = "HYL"
     return {
         "team_id": getattr(team, "id", None),
-        "code": getattr(team, "short_name", None) or getattr(tt, "short_name", None) or preset,
-        "primary": (normalise_hex(getattr(team, "primary_color", None))
-                    or normalise_hex(getattr(tt, "primary_color", None))
-                    or reference.get("primary") or colours[index - 1]),
-        "secondary": (normalise_hex(getattr(team, "secondary_color", None))
-                      or normalise_hex(getattr(tt, "secondary_color", None))
-                      or reference.get("secondary") or colours[2 - index]),
+        "code": code,
+        "primary": branding.preset_colour(preset, "primary", primary, colours[index - 1]),
+        "secondary": branding.preset_colour(preset, "secondary", secondary, colours[2 - index]),
+        "artwork_revision": 4 if preset else None,
         "logo": getattr(team, "logo_url", None) or getattr(tt, "logo_url", None),
         "home": data.get("home"),
         "alternate": data.get("alternate"),
@@ -239,15 +242,20 @@ def _ink(colour):
 
 def _side_view(session, side, name, pose):
     preset = side.get("preset")
+    revision = side.get("artwork_revision")
+    catalogue = branding.presets() if revision == 4 else branding.legacy_presets()
     art = {}
     custom = {}
     for mode in branding.HEADER_MODES:
         art[mode] = branding.artwork_uri(session, side.get(mode))
         custom[mode] = bool(art[mode])
-        if not art[mode] and preset in branding.presets():
-            art[mode] = branding.bundled(f"{preset.lower()}-{mode}.webp")
+        if not art[mode] and preset in catalogue:
+            if revision == 4:
+                art[mode] = branding.season_artwork(preset, mode, side["primary"], side["secondary"])
+            else:
+                art[mode] = branding.bundled(f"{preset.lower()}-{mode}.webp")
     portrait = side.get("portrait") or {}
-    reference = branding.presets().get(preset, {})
+    reference = catalogue.get(preset, {})
     exact = (not any(custom.values()) and all(
         str(reference.get(colour, "")).lower() == side[colour].lower()
         for colour in ("primary", "secondary")))
@@ -257,6 +265,7 @@ def _side_view(session, side, name, pose):
         "ink": reference["ink"] if exact else _ink(side["primary"]),
         "altInk": reference["altInk"] if exact else _ink(side["secondary"]),
         "preset": preset if exact else None, "custom": custom,
+        "artwork_revision": revision,
         "logo": _crest(session, side.get("logo")), **art,
         "captain": {"name": side["captain"].get("name"),
                     "photo": branding.artwork_uri(session, portrait),
@@ -280,7 +289,8 @@ def header_modes(sides, overrides=None):
     a, b = sides
     if any(v in branding.HEADER_MODES for v in overrides):
         return [v if v in branding.HEADER_MODES else "home" for v in overrides]
-    if a.get("preset") and b.get("preset") and a["preset"] != b["preset"]:
+    if (not a.get("artwork_revision") and not b.get("artwork_revision")
+            and a.get("preset") and b.get("preset") and a["preset"] != b["preset"]):
         return _alternate_matchups().get(f"{a['preset']}-{b['preset']}", ["home", "home"])
     if separate_colours(hex_to_rgb(a["primary"]), hex_to_rgb(b["primary"])) == hex_to_rgb(b["primary"]):
         return ["home", "home"]

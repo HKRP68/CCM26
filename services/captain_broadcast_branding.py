@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -52,6 +53,50 @@ def enabled_filter(tournament):
 @lru_cache(maxsize=1)
 def presets():
     return json.loads((ART / "teams.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def legacy_presets():
+    """Unchanged catalogue for already captured match snapshots."""
+    return json.loads((ART / "teams-v1.json").read_text(encoding="utf-8"))
+
+
+def _name_key(value):
+    value = unicodedata.normalize("NFKD", str(value or "")).upper()
+    return "".join(c for c in value if c.isascii() and c.isalnum())
+
+
+def resolve_preset(team, tt, data):
+    """Only match the complete franchise name automatically; HYD is Hastinapur."""
+    if "preset" in data:
+        selected = data["preset"]
+        if selected == "QTF":
+            return "HYL"
+        return selected if selected in presets() else None
+    name = _name_key(getattr(team, "name", None) or getattr(tt, "name", None))
+    for code, entry in presets().items():
+        if name == _name_key(entry["name"]):
+            return code
+    if name in ("HYDERABADLIONS", "HYDERABADLION"):
+        return "HYL"
+    return None
+
+
+def preset_colour(preset, field, actual, fallback):
+    """Upgrade old bundled defaults, but respect genuinely custom Challenge colours."""
+    current = presets().get(preset, {})
+    previous = legacy_presets().get("QTF" if preset == "HYL" else preset, {})
+    if actual and actual.lower() != str(previous.get(field, "")).lower():
+        return actual
+    return current.get(field) or actual or fallback
+
+
+def season_artwork(preset, mode, primary, secondary):
+    from services.captain_broadcast_artwork import render_artwork
+
+    entry = presets()[preset]
+    return _uri(render_artwork(preset, mode, primary, secondary, entry["accent"],
+                               entry["highlight"]), "image/webp")
 
 
 def settings(values):
@@ -142,12 +187,13 @@ def save_branding(session, team, form, files, *, editor=None):
     action = form.get("action")
     if action == "save_broadcast_headers":
         preset = form.get("artwork_preset")
-        if preset:
-            if preset not in presets():
-                raise ValueError("Choose a Season 6 artwork preset.")
-            data["preset"] = preset
-        else:
+        if preset == "auto":
             data.pop("preset", None)
+        elif preset is not None:
+            if preset and preset not in presets():
+                raise ValueError("Choose a Season 6 artwork preset.")
+            # Empty selection explicitly opts out of bundled artwork.
+            data["preset"] = preset
         for mode in HEADER_MODES:
             upload = files.get(mode)
             if upload and upload.filename:

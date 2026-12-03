@@ -1,0 +1,107 @@
+{
+  "AKT": {
+    "name": "ATLÉTICO KOLKATA THUNDERBOLTS",
+    "primary": "#7029D8",
+    "secondary": "#FFD600",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "GJS": {
+    "name": "GUJARATI SHERRS",
+    "primary": "#FF7900",
+    "secondary": "#10234D",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "PRA": {
+    "name": "PRAYAGRAJ ARCHERS",
+    "primary": "#0E4C92",
+    "secondary": "#FFB253",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "TDR": {
+    "name": "TAMIL NADU DRAGONS",
+    "primary": "#F35A5B",
+    "secondary": "#1E1E24",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "LKN": {
+    "name": "LUCKNOW NAWABS",
+    "primary": "#D8C3F0",
+    "secondary": "#48264F",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "BBA": {
+    "name": "BIHAR BABUAANS",
+    "primary": "#C8A12B",
+    "secondary": "#30210F",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "ROB": {
+    "name": "RAJASTHAN OBSIDIAN",
+    "primary": "#101419",
+    "secondary": "#E8CFAB",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "GGL": {
+    "name": "GUWAHATI GLADIATORS",
+    "primary": "#00683C",
+    "secondary": "#C8F6A2",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "LRJ": {
+    "name": "LOS REYES JAIPUR",
+    "primary": "#E7549D",
+    "secondary": "#310B28",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "TRT": {
+    "name": "TRICHY TITANS",
+    "primary": "#805036",
+    "secondary": "#C9E9FF",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "DHB": {
+    "name": "DEHRADUN BLAZE",
+    "primary": "#55BDEB",
+    "secondary": "#232B60",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "KTK": {
+    "name": "KOCHI TUSKERS KERALA",
+    "primary": "#40CFBF",
+    "secondary": "#073B3B",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "HYD": {
+    "name": "HASTINAPUR YODHA",
+    "primary": "#A3ADB9",
+    "secondary": "#28394D",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  },
+  "VIM": {
+    "name": "VINDHYA IMPERIALS",
+    "primary": "#A60E2D",
+    "secondary": "#FFF1D6",
+    "ink": "#FFFFFF",
+    "altInk": "#101014"
+  },
+  "QTF": {
+    "name": "QUALIFIED TEAM",
+    "primary": "#C6D957",
+    "secondary": "#27350C",
+    "ink": "#101014",
+    "altInk": "#FFFFFF"
+  }
+}

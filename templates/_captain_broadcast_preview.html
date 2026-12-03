@@ -15,7 +15,7 @@
         <option value="">Designated captain</option><option value="0">No portrait</option>
       </select></label>
       <label>Header artwork <select name="header{{ index }}">
-        <option value="">Automatic</option><option value="home">Primary</option><option value="alternate">Alternate</option>
+        <option value="">Automatic</option><option value="home">Primary</option><option value="alternate">Secondary</option>
       </select></label>
       {% for key, label, min, max, value in [('zoom','Zoom (%)',70,150,100), ('pan','Horizontal offset',-60,60,0), ('lift','Vertical offset',-100,100,0)] %}
       <label>{{ label }} <output data-value-for="{{ key }}{{ index }}">{{ value }}</output>
