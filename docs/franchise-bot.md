@@ -185,9 +185,13 @@ still run; existing squads, prices and purses are preserved.
 3. Add the bot to the auction group and grant administrator permission to pin
    its live board. Use `/id` there to obtain the negative chat ID. In private
    controls choose **Bind group**, or use `/bind auction_id` in the target group.
-4. In **Teams & roles**, add each franchise and assign its owner. Co-owners
-   and Team Managers are optional separate lists. `/id` on a reply identifies
-   that Telegram user when available.
+4. In **Teams & roles → Add multiple teams**, paste one franchise per line in
+   the format `Team name - @owner, @co_owner`. You can also send the list with
+   `/addauteam` in the bound group or in a private chat, using `|` to separate
+   teams on one line. Review the teams and owners before confirming. For an
+   unknown handle, use its numeric Telegram user ID. Reply to their message
+   with `/id` to find it. Use **Add franchise** for individual setup with
+   separate Team Manager assignments.
 5. Open **Retention**. If this auction is not yet linked, use **Link previous
    league** with an ID shown under **Existing leagues**. **Previous team** on
    each franchise handles renamed teams. Negotiate with `/retain`, review

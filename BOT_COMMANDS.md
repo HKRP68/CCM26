@@ -1031,6 +1031,7 @@ workspace and `/adminhelp` shows the detailed organiser reference below.
 | `/adminhelp` · `/auction` | Every Franchise Auction admin command, section by section |
 | `/anew <name>` | Create an auction and bind it here — `/anew Season 2` |
 | `/abind <name>` | Bind an existing auction to this group |
+| `/addauteam Team One - @owner, @co_owner \| Team Two - 123456789` | Preview and add teams during setup. The first contact owns the team. Use known @usernames or Telegram user IDs, with one team per line or separated by `\|` |
 | `/astart` · `/apause` · `/aresume` | Start, pause and resume the auction clock |
 | `/anext` | Put the next lot on the block |
 | `/aextend [seconds]` | Add seconds to the lot on the block |

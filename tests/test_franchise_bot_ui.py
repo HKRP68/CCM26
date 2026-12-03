@@ -127,6 +127,100 @@ def test_guided_franchise_creation_and_independent_team_roles(site,menu):
     site.db.expire_all();assert site.A.team_manager_ids(created)==[] and created.owner_tg_id==771001
 
 
+def test_add_auction_teams_previews_then_commits_the_full_group_batch(site, menu):
+    from models import AuctionEvent, AuctionLedgerEntry, User
+
+    site.db.add_all([
+        User(telegram_id=551001, username='kural12', first_name='Kural'),
+        User(telegram_id=551002, username='Lakshmi', first_name='Lakshmi'),
+        User(telegram_id=551004, username='xyz1', first_name='Different account'),
+        User(telegram_id=551005, username='xy_z', first_name='Similar username'),
+    ])
+    site.db.commit()
+    ctx = context()
+    chat_id = site.season.chat_id
+    event = update(chat=chat_id, text=(
+        '/addauteam@AuctionTestBot Vindhya Imperials - @Kural12, @lakshmi | Pune Pnch - @XYZ\n'
+        'North - East — @xy_z'
+    ))
+    event.effective_message.reply_to_message = SimpleNamespace(
+        from_user=SimpleNamespace(id=551003, username='xyz', first_name='Xyz', is_bot=False)
+    )
+    run(menu.add_auction_teams_handler(event, ctx))
+    preview, kwargs = event.effective_message.replies[-1]
+    assert 'Review teams' in preview and 'Kural' in preview and 'Owner' in preview and 'Co-owner' in preview
+    assert len(site.A.franchises(site.db, site.season.id)) == 2
+    confirm = kwargs['reply_markup'].inline_keyboard[0][0]
+    assert confirm.text == 'Add 3 teams'
+    run(menu.callback_handler(update(OTHER, chat_id, callback=confirm.callback_data), ctx))
+    run(menu.callback_handler(update(chat=chat_id-1, callback=confirm.callback_data), ctx))
+    assert len(site.A.franchises(site.db, site.season.id)) == 2
+
+    confirmed = update(chat=chat_id, callback=confirm.callback_data)
+    run(menu.callback_handler(confirmed, ctx))
+    assert 'Added 3 franchises' in confirmed.effective_message.replies[-1][0]
+    teams = {team.name: team for team in site.A.franchises(site.db, site.season.id)}
+    assert teams['Vindhya Imperials'].owner_tg_id == 551001
+    assert site.A.co_owner_ids(teams['Vindhya Imperials']) == [551002]
+    assert teams['Pune Pnch'].owner_tg_id == 551003
+    assert teams['North - East'].owner_tg_id == 551005
+    for name in ('Vindhya Imperials', 'Pune Pnch', 'North - East'):
+        team = teams[name]
+        assert team.purse_remaining_lakh == site.season.opening_purse_lakh
+        assert site.db.query(AuctionLedgerEntry).filter_by(franchise_id=team.id).one().amount_lakh == team.purse_remaining_lakh
+    assert site.db.query(AuctionEvent).filter_by(season_id=site.season.id, kind='franchises_added').one().by_tg_id == DELEGATE
+    run(menu.callback_handler(update(chat=chat_id, callback=confirm.callback_data), ctx))
+    assert len(site.A.franchises(site.db, site.season.id)) == 5
+
+
+@pytest.mark.parametrize(('raw', 'error'), [
+    ('First Team - 551010 | Bad Team - @xy_z', '@xy_z (unknown)'),
+    ('First Team - 551010 | Bad Team - @shared', '@shared (ambiguous)'),
+    ('First Team - 551010, 551010', 'more than once'),
+    ('First Team - 551010 | first team - 551011', 'appears twice'),
+    ('First Team - 551010 | OWNERS - 551011', 'already in this auction'),
+])
+def test_team_batch_reports_invalid_rows_without_writing(site, menu, raw, error):
+    from models import User
+
+    site.db.add_all([
+        User(telegram_id=551015, username='xyaz'),
+        User(telegram_id=551016, username='Shared'),
+        User(telegram_id=551017, username='shared'),
+    ])
+    site.db.commit()
+    ctx = context()
+    event = update(chat=site.season.chat_id, text='/addauteam '+raw)
+    run(menu.add_auction_teams_handler(event, ctx))
+    assert error in event.effective_message.replies[-1][0]
+    assert not ctx.user_data.get('franchise_menu_actions')
+    assert len(site.A.franchises(site.db, site.season.id)) == 2
+
+
+def test_team_batch_guided_mode_and_confirmation_recheck(site, menu):
+    ctx = context()
+    sid = site.season.id
+    data = menu.read_workspace(site.db, DELEGATE, sid, 1, 'teamroles')
+    _, markup = menu.render_workspace(data, DELEGATE, sid, 'teamroles', '', ctx, 1)
+    button = next(b for row in markup.inline_keyboard for b in row if 'Add multiple teams' in b.text)
+    run(menu.callback_handler(update(callback=button.callback_data), ctx))
+    pasted = input_step(menu, ctx, DELEGATE, 'First Team - 551011\nSecond Team - 551012')
+    confirm, cancel = pasted.effective_message.replies[-1][1]['reply_markup'].inline_keyboard[0]
+    run(menu.callback_handler(update(callback=cancel.callback_data), ctx))
+    run(menu.callback_handler(update(callback=confirm.callback_data), ctx))
+    assert len(site.A.franchises(site.db, sid)) == 2
+
+    run(menu.callback_handler(update(callback=button.callback_data), ctx))
+    pasted = input_step(menu, ctx, DELEGATE, 'First Team - 551011\nSecond Team - 551012')
+    confirm = pasted.effective_message.replies[-1][1]['reply_markup'].inline_keyboard[0][0]
+    site.A.create_franchise(site.db, site.season, 'second team')
+    site.db.commit()
+    stale = update(callback=confirm.callback_data)
+    run(menu.callback_handler(stale, ctx))
+    assert 'already in this auction' in stale.effective_message.replies[-1][0]
+    assert [team.name for team in site.A.franchises(site.db, sid)] == ['Others', 'Owners', 'second team']
+
+
 def test_same_chat_input_and_duplicate_reply_cannot_double_adjust_purse(site,menu):
     ctx=context();sid=site.season.id
     run(menu._start_form(update(),ctx,'purse',sid,site.owner.id))

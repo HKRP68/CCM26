@@ -2064,6 +2064,8 @@ ADMIN_SECTIONS = (
         ("/apickset · /apickskip · /apickundo", "Deal picks, skip a turn, undo one"),
     )),
     ("🏛 Teams", (
+        ("/addauteam Team One - @owner, @co_owner | Team Two - 123456789",
+         "Preview and add teams during setup. Use known @usernames or Telegram user IDs, with one team per line or separated by |"),
         ("/acall [message]", "Tag teams in the group and DM owners/co-owners; reply to an image or caption it"),
         ("/aremoveteam <team>", "Remove a team — players back in the pool, purse shared"),
     )),

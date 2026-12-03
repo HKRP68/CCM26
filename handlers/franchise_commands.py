@@ -15,6 +15,7 @@ NATIVE_COMMANDS = (
     (('auction', 'start', 'menu'), 'Open the auction workspace and your current roles.'),
     (('auctions',), 'Choose an existing auction from the shared database.'),
     (('newauction',), 'Create an auction with guided setup.'),
+    (('addauteam',), 'Preview and add teams in setup. /addauteam Team One - @owner, @co_owner | Team Two - 123456789. You can also paste one team per line.'),
     (('bind',), 'Bind an auction to its Telegram group.'),
     (('settings',), 'Manage every auction rule in the private controls.'),
     (('roles',), 'Show your current global and franchise roles.'),

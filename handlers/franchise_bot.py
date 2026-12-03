@@ -14,6 +14,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 
 from database import get_session
 from services import auction_service as A, auction_webapp as W
+from services import franchise_auction_teams as AT
 from services.auction_async import run_session, AuctionWorkerBusy, BUSY_MESSAGE
 from services.franchise_bot_settings import SETTINGS, GROUP_LABELS, parse_value, whole, ids
 from handlers.franchise_commands import draft_command_menu
@@ -21,6 +22,7 @@ from handlers.franchise_commands import draft_command_menu
 BOT_COMMANDS = [BotCommand(*row) for row in [
     ('auction','Open Franchise Auction & Draft HQ'),('start','Open Franchise Auction & Draft HQ'),
     ('newauction','Create a new auction'),('bind','Bind an auction to this group'),
+    ('addauteam','Add auction teams and owners in one batch'),
     ('settings','Manage auction rules'),('importplayers','Import player CSV into this group'),
     ('sampleplayers','Download the player CSV example'),
     ('roles','Show your current roles'),('id','Show Telegram user and group IDs'),
@@ -35,6 +37,13 @@ BOT_COMMANDS = [BotCommand(*row) for row in [
 _menu_names={command.command for command in BOT_COMMANDS}
 BOT_COMMANDS.extend(BotCommand(name,description) for name,description in draft_command_menu() if name not in _menu_names)
 PROMPT_KEY = 'franchise_prompt'
+ADD_TEAMS_ACTION = 'native_auction_add_teams'
+ADD_TEAMS_EXAMPLE = 'Vindhya Imperials - @kural12, @lakshmi\nPune Pnch - @Xyz'
+ADD_TEAMS_FORMAT = (
+    'Put one team on each line or separate teams with <code>|</code>. '
+    'The first contact is the owner. Any others are co-owners. '
+    'Use a known @username or a numeric Telegram user ID.'
+)
 
 # form key: shared service action, fields (key, label, parser).
 FORMS = {
@@ -245,6 +254,8 @@ def execute_action(db, actor, sid, chat_id, action, values):
         return result
     season,_=_resolve(db,actor,sid,chat_id)
     if season is None:raise A.AuctionError('Select an auction first.')
+    if action == ADD_TEAMS_ACTION:
+        return AT.add(db, season, actor, chat_id, values['entries'])
     if action.startswith('native_fd_'):
         from services import franchise_draft as D
         if not D.is_draft_admin(db,actor):raise W.AccessError('Only Draft Admins can manage a draft.')
@@ -462,6 +473,8 @@ def render_workspace(data, actor, sid, view, argument, context, chat_id):
             header += [f"{_e(team['name'],45)} · {_money(team['purse_lakh'],currency)} · {team['size']}/{season['max_squad']} players"]
             buttons+=_rows(actor,sid,[[(_e(team['name'],30).replace('&amp;','&'),f"v:team:{team['id']}")]])
         if manager:buttons+=_rows(actor,sid,[[('➕ Add franchise','f:teamadd')]])
+        if manager and not draft and season.get('status')=='setup':
+            buttons+=_rows(actor,sid,[[('➕ Add multiple teams','teambatch')]])
         if manager and draft and season.get('status')=='setup':buttons+=_rows(actor,sid,[[('🏟 Import previous teams & owners','v:draftsources:1')]])
     elif view=='team':
         pieces=(argument or '').split('-');tid=int(pieces[0]);page=max(1,int(pieces[1] if len(pieces)>1 else 1))
@@ -669,6 +682,11 @@ async def id_handler(update,context):
 
 async def cancel_handler(update,context):
     _reset_prompt(context)
+    records=context.user_data.get('franchise_menu_actions',{})
+    chat_id=update.effective_chat.id
+    for key, record in list(records.items()):
+        if record['chat_id']==chat_id and record['action']==ADD_TEAMS_ACTION:
+            records.pop(key)
     await _send(update,'Unfinished input cancelled. Open /auction to continue.')
 
 
@@ -684,6 +702,89 @@ async def sample_handler(update,context):
         filename='franchise-players-example.csv',
         caption='<b>📄 Player CSV template</b>\nExample rows only: replace them with your competition’s player list. Then use <code>/importplayers</code> in the bound auction or draft group and upload the edited CSV.',
         parse_mode='HTML')
+
+
+def _auction_for_team_batch(db, actor, sid, chat_id):
+    if not A.is_auction_admin(db, actor):
+        raise W.AccessError('Only Auction Managers can add auction teams.')
+    if chat_id < 0:
+        season, _ = _resolve(db, actor, sid, chat_id)
+        if season is None:
+            raise A.AuctionError('Bind an auction to this group with /bind, or select it privately with /auction.')
+    elif sid is None:
+        _, rows = W.resolve(db, actor, acquisition_mode='auction')
+        setup = [row for row in rows if row.status == A.STATUS_SETUP]
+        if len(setup) != 1:
+            raise A.AuctionError('Open /auction and select the auction in setup first.')
+        season = setup[0]
+    else:
+        season, _ = _resolve(db, actor, sid, chat_id)
+    AT.require_setup(db, season)
+    return season
+
+
+async def _prompt_for_team_batch(update, context, sid):
+    actor, chat_id = _actor(update), update.effective_chat.id
+    if chat_id < 0:
+        await _show(update, context, 'teamroles', sid)
+        return
+
+    def target(db):
+        season = _auction_for_team_batch(db, actor, sid, chat_id)
+        return season.id, season.name
+
+    season_id, name = await run_session(get_session, target)
+    _prompt(context, update, dict(kind='team_batch', sid=season_id))
+    await _send(update, f'Paste the teams for <b>{_e(name)}</b> in one message.\n\n'
+                        f'<pre>{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}\n'
+                        'Send /cancel to stop.')
+
+
+async def _preview_team_batch(update, context, raw, sid):
+    actor, chat_id = _actor(update), update.effective_chat.id
+    message = update.effective_message
+    reply = getattr(message, 'reply_to_message', None)
+    people = [update.effective_user, getattr(reply, 'from_user', None)]
+    people.extend(getattr(entity, 'user', None) for entity in (getattr(message, 'entities', ()) or ()))
+    observed = {}
+    for person in people:
+        username = getattr(person, 'username', None)
+        if username and not getattr(person, 'is_bot', False):
+            observed.setdefault(username.lower(), set()).add((person.id, person.first_name))
+
+    def prepare(db):
+        season = _auction_for_team_batch(db, actor, sid, chat_id)
+        return season.id, season.name, AT.prepare(db, season, raw, observed)
+
+    sid, name, entries = await run_session(get_session, prepare)
+    key = _store_action(context, chat_id, sid, ADD_TEAMS_ACTION, {'entries': entries})
+    count = len(entries)
+    lines = [f'<b>Review teams for {_e(name)}</b>']
+    for entry in entries:
+        contacts = [f'<code>{_e(person.token)}</code>'
+                    + (f' ({_e(person.first_name, 40)})' if person.first_name else '')
+                    for person in entry.contacts]
+        lines += ['', f'<b>{_e(entry.name)}</b>', 'Owner · ' + contacts[0]]
+        lines.extend('Co-owner · ' + contact for contact in contacts[1:])
+    lines += ['', 'Each team starts with the auction’s opening purse.']
+    label = f'Add {count} teams' if count > 1 else 'Add team'
+    markup = InlineKeyboardMarkup(_rows(actor, sid, [[(label, 'op:'+key), ('Cancel', 'drop:'+key)]]))
+    await _send(update, '\n'.join(lines), markup)
+
+
+async def add_auction_teams_handler(update, context):
+    chat_id = update.effective_chat.id
+    sid = _current_sid(context) if chat_id > 0 else None
+    parts = (update.effective_message.text or '').split(maxsplit=1)
+    try:
+        if len(parts) == 2:
+            await _preview_team_batch(update, context, parts[1], sid)
+        elif chat_id > 0:
+            await _prompt_for_team_batch(update, context, sid)
+        else:
+            await _send(update, f'<pre>/addauteam\n{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}')
+    except (A.AuctionError, AuctionWorkerBusy) as exc:
+        await _send(update, _e(str(exc), 3000))
 
 
 async def _start_form(update,context,key,sid,team_id=None,role_key=None):
@@ -776,6 +877,7 @@ async def callback_handler(update,context):
             packet=await run_session(get_session,preview_import,commit=True)
             await _send(update,packet['text'],packet.get('markup'),blocks=packet.get('blocks'));return
         if kind=='v':await _show(update,context,parts[1],sid,':'.join(parts[2:]));return
+        if kind=='teambatch':await _prompt_for_team_batch(update,context,sid);return
         if kind=='f':await _start_form(update,context,parts[1],sid,int(parts[2]) if len(parts)>2 else None);return
         if kind=='role':await _start_form(update,context,'role',sid,int(parts[2]),parts[1]);return
         if kind=='s':
@@ -817,10 +919,14 @@ async def callback_handler(update,context):
             key=_store_action(context,update.effective_chat.id,sid,action,values)
             await _send(update,'Confirm '+_e(action[6:].replace('_',' '))+' for this auction? The current lot and price will be checked again.',InlineKeyboardMarkup(_rows(_actor(update),sid,[[('Confirm','op:'+key),('Back','v:control')]])))
             return
-        if kind=='op':
-            record=context.user_data.get('franchise_menu_actions',{}).pop(parts[1],None)
+        if kind in ('op','drop'):
+            records=context.user_data.get('franchise_menu_actions',{})
+            record=records.get(parts[1])
             if not record or record['sid']!=sid or record['chat_id']!=update.effective_chat.id or time.monotonic()-record['created']>600:
                 raise A.AuctionError('This action expired. Open a fresh menu.')
+            records.pop(parts[1])
+            if kind=='drop':
+                await _send(update,'Team addition cancelled.');return
             result=await run_session(get_session,lambda db:execute_action(db,_actor(update),sid,update.effective_chat.id,record['action'],record['values']),commit=True)
             packet=result.get('draft_packet')
             if packet:await _send(update,packet['text'],packet.get('markup'),blocks=packet.get('blocks'))
@@ -883,6 +989,9 @@ async def prompt_handler(update,context):
     starting_step=record.get('step',0)
     try:
         raw=update.effective_message.text or ''
+        if record['kind']=='team_batch':
+            await _preview_team_batch(update,context,raw,record['sid'])
+            raise ApplicationHandlerStop
         if record['kind']=='setting':
             value=parse_value(record['key'],raw)
             result=await run_session(get_session,lambda db:_setting_action(db,actor,record['sid'],chat_id,record['key'],value),commit=True)
@@ -934,6 +1043,7 @@ def register(app):
     app.add_handler(CommandHandler(['start','auction','menu'],menu_handler))
     app.add_handler(CommandHandler('auctions',seasons_handler))
     app.add_handler(CommandHandler('newauction',new_handler))
+    app.add_handler(CommandHandler('addauteam',add_auction_teams_handler))
     app.add_handler(CommandHandler('bind',bind_handler))
     app.add_handler(CommandHandler('settings',settings_handler))
     app.add_handler(CommandHandler('roles',roles_handler))
