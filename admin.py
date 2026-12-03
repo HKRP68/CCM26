@@ -17582,6 +17582,8 @@ def admin_challenge_league_detail(league_id):
 @app.route("/challenge-data/leagues/<int:league_id>/teams/<int:team_id>", methods=["GET", "POST"])
 @login_required
 def admin_challenge_team_detail(league_id, team_id):
+    from services import captain_broadcast_branding as broadcast
+
     db = get_session()
     try:
         league = _get_league_or_404(db, league_id)
@@ -17592,6 +17594,8 @@ def admin_challenge_team_detail(league_id, team_id):
             action = request.form.get("action", "")
             try:
                 if action == "save_team":
+                    previous_branding = (team.short_name, team.primary_color,
+                                         team.secondary_color, team.logo_url)
                     team.name = (request.form.get("team_name") or team.name).strip()[:120]
                     team.short_name = (request.form.get("short_name") or "").strip().upper()[:30] or None
                     team.primary_color = _team_colour_form("primary_color")
@@ -17603,8 +17607,24 @@ def admin_challenge_team_detail(league_id, team_id):
                     logo_url = _save_challenge_team_logo(request.files.get("team_logo"))
                     if logo_url:
                         team.logo_url = logo_url
+                    if previous_branding != (team.short_name, team.primary_color,
+                                              team.secondary_color, team.logo_url):
+                        from services.scorecard_delivery import invalidate_challenge_broadcast_cache
+
+                        invalidate_challenge_broadcast_cache(db, league.id)
                     log_admin(db, "challenge_team_edit", "challenge_team", team.id, team.name)
                     flash(f"✅ Saved {team.name} settings.", "success")
+                elif action in {"save_broadcast_headers", "save_broadcast_captain",
+                                "save_broadcast_portrait", "remove_broadcast_portrait"}:
+                    team = (db.query(ChallengeTeam).filter_by(id=team_id, league_id=league_id)
+                            .populate_existing().with_for_update().one())
+                    broadcast.save_branding(db, team, request.form, request.files,
+                                             editor=session.get("admin_user", "admin"))
+                    from services.scorecard_delivery import invalidate_challenge_broadcast_cache
+
+                    invalidate_challenge_broadcast_cache(db, league.id)
+                    log_admin(db, "challenge_broadcast_branding", "challenge_team", team.id, action)
+                    flash("Captain Broadcast branding saved.", "success")
                 elif action == "add_selected_players":
                     selected_ids = [int(pid) for pid in request.form.getlist("source_player_ids") if str(pid).isdigit()]
                     existing_ids = {row[0] for row in db.query(ChallengePlayer.source_player_id).filter(ChallengePlayer.team_id == team.id, ChallengePlayer.source_player_id.isnot(None)).all()}
@@ -17711,7 +17731,8 @@ def admin_challenge_team_detail(league_id, team_id):
                 db.rollback()
                 logger.exception("challenge team detail mutation failed")
                 flash(f"Error: {e}", "error")
-            return redirect(url_for("admin_challenge_team_detail", league_id=league.id, team_id=team.id))
+            return redirect(url_for("admin_challenge_team_detail", league_id=league.id, team_id=team.id,
+                                    _anchor="captain-broadcast" if "broadcast" in action else None))
 
         players = (db.query(ChallengePlayer)
                      .filter(ChallengePlayer.team_id == team.id)
@@ -17731,6 +17752,8 @@ def admin_challenge_team_detail(league_id, team_id):
             league=league,
             team=team,
             challenge_players=players,
+            broadcast_branding=broadcast.read_branding(team),
+            broadcast_presets=broadcast.presets(),
             master_players=master_players,
             all_master_players=all_master_players,
             added_source_ids=added_source_ids,
@@ -17740,6 +17763,71 @@ def admin_challenge_team_detail(league_id, team_id):
             total_teams=1,
             total_players=len(players),
         )
+    finally:
+        db.close()
+
+
+@app.route("/challenge-data/leagues/<int:league_id>/teams/<int:team_id>/broadcast-preview",
+           methods=["GET", "POST"])
+@login_required
+def admin_challenge_broadcast_preview(league_id, team_id):
+    from services import captain_broadcast_branding as branding
+    from services import captain_broadcast_card as card
+
+    db = get_session()
+    try:
+        team = db.query(ChallengeTeam).filter_by(id=team_id, league_id=league_id).first()
+        if not team:
+            abort(404)
+        key = request.values.get("player_id", type=int)
+        default = key is None
+        data = branding.read_branding(team)
+        if key is None:
+            key = data.get("captain_id")
+        player = db.query(ChallengePlayer).filter_by(id=key, team_id=team.id).first() if key else None
+        if default and player and data.get("captain_revision") != branding.player_revision(player):
+            player = None
+        captain = card.captain_identity(player) if player else None
+        pose = {name: request.form[name] for name in branding.SETTINGS if name in request.form}
+        mode = request.values.get("header", "home")
+        if mode not in branding.HEADER_MODES:
+            abort(400)
+        view = card.preview_view(db, [team, None], [captain, None],
+                                 tournament=team.name, season=branding.SEASON,
+                                 headers=[mode, "home"], poses={1: pose})
+        view["teamPreview"] = True
+        side = view["sides"][0]
+        if request.method == "POST":
+            from services.card_identity import normalise_hex
+
+            for name, ink in (("primary", "ink"), ("secondary", "altInk")):
+                colour = normalise_hex(request.form.get(name))
+                if colour:
+                    side[name] = colour
+                    side[ink] = card._ink(colour)
+            if request.form.get("remove_header") or (request.form.get("use_preset") == "1"
+                                                    and not side["custom"][mode]):
+                preset = request.form.get("preset")
+                side[mode] = (branding.bundled(f"{preset.lower()}-{mode}.webp")
+                              if preset in branding.presets() else None)
+                side["custom"][mode] = False
+            try:
+                for field in ("header_file", "portrait"):
+                    upload = request.files.get(field)
+                    if not upload or not upload.filename:
+                        continue
+                    if field == "portrait" and not player:
+                        raise ValueError("Choose the player shown in this photo.")
+                    image, metadata = branding.process_upload(upload, portrait=field == "portrait")
+                    uri = branding._uri(image, "image/webp")
+                    if field == "portrait":
+                        side["captain"].update(photo=uri, **metadata)
+                    else:
+                        side[mode] = uri
+                        side["custom"][mode] = True
+            except ValueError as exc:
+                return Response(str(exc), status=400, mimetype="text/plain")
+        return Response(card.build_html(view), mimetype="text/html", headers={"Cache-Control": "no-store"})
     finally:
         db.close()
 
@@ -18192,8 +18280,10 @@ def admin_tournament_detail(tournament_id):
                     log_admin(db, "tournament_edit", "tournament", t.id, t.name)
                     flash("✅ Saved tournament settings.", "success")
                 elif action == "save_graphics":
+                    from services import captain_broadcast_branding as broadcast
+
                     choice = request.form.get("special_graphics_enabled")
-                    if choice not in ("0", "1", "2"):
+                    if choice not in ("0", "1", "2", str(broadcast.VARIANT)):
                         raise ValueError("Choose standard or special tournament graphics.")
                     season = request.form.get("season_number")
                     if season is not None:
@@ -18203,7 +18293,9 @@ def admin_tournament_detail(tournament_id):
                             raise ValueError("Enter a positive whole number for the season.")
                         t.season_number = int(season)
                     enabled = choice != "0"
-                    variant = 2 if choice == "2" else 1
+                    variant = int(choice) if enabled else 1
+                    if variant == broadcast.VARIANT and not broadcast.eligible(t):
+                        raise ValueError("Captain Broadcast is available for Challenge League tournaments.")
                     if (bool(t.special_graphics_enabled) != enabled or
                             (enabled and t.special_graphics_type != variant)):
                         from services.scorecard_delivery import invalidate_tournament_summary_cache
@@ -18878,6 +18970,29 @@ def admin_tournament_detail(tournament_id):
         from services import tournament_service
         is_lp_kind = (tournament_service.tournament_kind(t)
                       == tournament_service.KIND_LETSPLAY)
+        broadcast_preview_teams = []
+        if not is_lp_kind:
+            from services import captain_broadcast_branding as broadcast
+
+            preview_rows = (db.query(ChallengeTeam, ChallengeLeague.name).join(ChallengeLeague)
+                            .order_by(ChallengeTeam.name, ChallengeLeague.name).all())
+            preview_branding = {team.id: broadcast.read_branding(team) for team, _ in preview_rows}
+            portrait_ids = {int(pid) for data in preview_branding.values()
+                            for pid in data.get("portraits", {})
+                            if str(pid).isdigit()}
+            players = db.query(ChallengePlayer).filter(ChallengePlayer.id.in_(portrait_ids)).all() if portrait_ids else []
+            player_lists = {}
+            for player in players:
+                record = preview_branding.get(player.team_id, {}).get("portraits", {}).get(str(player.id), {})
+                if record.get("player_revision") == broadcast.player_revision(player):
+                    player_lists.setdefault(player.team_id, []).append(
+                        {"id": player.id, "name": player.name, **broadcast.settings(record)})
+            broadcast_preview_teams = [
+                {"id": team.id, "name": team.name, "league": league_name,
+                 "captain": preview_branding[team.id].get("captain_id"),
+                 "players": player_lists.get(team.id, [])}
+                for team, league_name in preview_rows
+            ]
         lg_played, lg_total = tournament_service.league_progress(db, t.id)
         # Lets Play participants are Telegram users — resolve the accounts we know
         # about so the panel can show a handle next to the raw id. A participant
@@ -18977,6 +19092,7 @@ def admin_tournament_detail(tournament_id):
                                squads_json=json.dumps(squads),
                                team_challenge_json=json.dumps(team_challenge),
                                is_lp=is_lp_kind,
+                               broadcast_preview_teams=broadcast_preview_teams,
                                # Next season's auction: only a Challenge
                                # League tournament has a league of squads to
                                # carry, and only a finished one is a season
@@ -18999,6 +19115,7 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
     from services.card_identity import summary_visuals
     from services.tournament_summary_card import (
         build_tournament_summary_html, generate_tournament_summary, preview_payload,
+        generate_captain_broadcast_png,
     )
     db = get_session()
     try:
@@ -19007,8 +19124,63 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
             abort(404)
         teams = (db.query(TournamentTeam).filter_by(tournament_id=tour.id)
                  .order_by(TournamentTeam.sort_order, TournamentTeam.id).limit(2).all())
-        variant = (2 if request.args.get("variant") == "2" else 1
-                   if request.args.get("variant") == "1" else tour.special_graphics_type)
+        from services import captain_broadcast_branding as branding
+
+        variant = request.args.get("variant", type=int) or tour.special_graphics_type
+        if variant == branding.VARIANT:
+            from services import captain_broadcast_card as card
+
+            if not branding.eligible(tour):
+                abort(404)
+            ids = [request.args.get(f"team{i}", type=int) for i in (1, 2)]
+            challenge_teams = [db.get(ChallengeTeam, key) if key else None for key in ids]
+            if any(key and team is None for key, team in zip(ids, challenge_teams)):
+                abort(404)
+            defaults = [db.get(ChallengeTeam, team.challenge_team_id)
+                        for team in teams if team.challenge_team_id]
+            if tour.league_id and len(defaults) < 2:
+                defaults.extend(db.query(ChallengeTeam).filter_by(league_id=tour.league_id)
+                                .order_by(ChallengeTeam.sort_order, ChallengeTeam.id).limit(2).all())
+            used = set(ids)
+            for index in range(2):
+                if challenge_teams[index] is None:
+                    team = next((t for t in defaults if t and t.id not in used), None)
+                    if team:
+                        challenge_teams[index] = team
+                        used.add(team.id)
+            if all(challenge_teams) and challenge_teams[0].id == challenge_teams[1].id:
+                abort(400, "Choose two different franchises.")
+            captains = []
+            for index, team in enumerate(challenge_teams, 1):
+                key = request.args.get(f"captain{index}", type=int)
+                default = key is None
+                data = branding.read_branding(team)
+                if default:
+                    key = data.get("captain_id")
+                player = db.get(ChallengePlayer, key) if key else None
+                if default and player and data.get("captain_revision") != branding.player_revision(player):
+                    player = None
+                captains.append(card.captain_identity(player)
+                                if team and player and player.team_id == team.id else None)
+            season = request.args.get("season", type=int)
+            if season is None:
+                season = tour.season_number
+            if not 1 <= season <= 2_147_483_647:
+                abort(400, "Enter a positive whole number for the season.")
+            poses = {i: {key: request.args[f"{key}{i}"] for key in branding.SETTINGS
+                         if f"{key}{i}" in request.args} for i in (1, 2)}
+            view = card.preview_view(db, challenge_teams, captains, tournament=tour.name, season=season,
+                                     headers=[request.args.get(f"header{i}") for i in (1, 2)], poses=poses)
+            document = card.build_html(view)
+            if as_html:
+                return Response(document, mimetype="text/html", headers={"Cache-Control": "no-store"})
+            try:
+                png = generate_captain_broadcast_png(document)
+            except Exception:
+                logger.exception("Captain Broadcast PNG preview failed for tournament %s", tour.id)
+                abort(503)
+            return Response(png, mimetype="image/png", headers={"Cache-Control": "no-store"})
+        variant = 2 if variant == 2 else 1
         payload = preview_payload(teams, tournament_name=tour.name,
                                   season_number=tour.season_number, variant=variant)
         payload.update(summary_visuals(

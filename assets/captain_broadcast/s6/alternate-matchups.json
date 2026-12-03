@@ -1,0 +1,42 @@
+{
+  "TDR-LRJ": [
+    "home",
+    "alternate"
+  ],
+  "LKN-HYD": [
+    "home",
+    "alternate"
+  ],
+  "BBA-QTF": [
+    "home",
+    "alternate"
+  ],
+  "LRJ-TDR": [
+    "home",
+    "alternate"
+  ],
+  "TRT-VIM": [
+    "home",
+    "alternate"
+  ],
+  "DHB-HYD": [
+    "home",
+    "alternate"
+  ],
+  "HYD-LKN": [
+    "home",
+    "alternate"
+  ],
+  "HYD-DHB": [
+    "home",
+    "alternate"
+  ],
+  "VIM-TRT": [
+    "home",
+    "alternate"
+  ],
+  "QTF-BBA": [
+    "home",
+    "alternate"
+  ]
+}

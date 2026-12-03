@@ -1,0 +1,31 @@
+<div id="broadcast-preview-controls" {% if t.special_graphics_type != 3 %}hidden{% endif %}>
+  <div class="tour-form-grid">
+    {% for index in (1, 2) %}
+    {% set default_team = teams[index - 1].challenge_team_id if teams|length >= index else none %}
+    <fieldset style="border:1px solid var(--border);border-radius:8px;padding:.6rem;">
+      <legend>Franchise {{ index }}</legend>
+      <label for="broadcast-team-{{ index }}">Team</label>
+      <select id="broadcast-team-{{ index }}" name="team{{ index }}">
+        <option value="">Tournament default</option>
+        {% for team in broadcast_preview_teams %}
+        <option value="{{ team.id }}" {{ 'selected' if team.id == default_team }}>{{ team.name }} · {{ team.league }}</option>
+        {% endfor %}
+      </select>
+      <label>Captain portrait <select name="captain{{ index }}">
+        <option value="">Designated captain</option><option value="0">No portrait</option>
+      </select></label>
+      <label>Header artwork <select name="header{{ index }}">
+        <option value="">Automatic</option><option value="home">Primary</option><option value="alternate">Alternate</option>
+      </select></label>
+      {% for key, label, min, max, value in [('zoom','Zoom (%)',70,150,100), ('pan','Horizontal offset',-60,60,0), ('lift','Vertical offset',-100,100,0)] %}
+      <label>{{ label }} <output data-value-for="{{ key }}{{ index }}">{{ value }}</output>
+        <input type="range" data-pose="{{ key }}" data-side="{{ index - 1 }}" name="{{ key }}{{ index }}"
+               min="{{ min }}" max="{{ max }}" value="{{ value }}">
+      </label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+  </div>
+  <p role="status" id="broadcast-match-preview-status"></p>
+  <script type="application/json" id="broadcast-preview-teams">{{ broadcast_preview_teams|tojson }}</script>
+</div>

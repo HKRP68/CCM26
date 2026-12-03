@@ -227,6 +227,63 @@ class PreferredPitchAdminTests(unittest.TestCase):
         self.detail(tour, {"action":"save_graphics", "special_graphics_enabled":"1"})
         self.assertEqual(tour.special_graphics_type, 1)
 
+    def test_captain_broadcast_persistence_and_preview_with_uploaded_player(self):
+        import io
+        from PIL import Image
+        from models import ChallengePlayer, Tournament, TournamentMatch
+        from services import asset_store
+
+        tour = self.create()
+        team, opponent = self.cteams[:2]
+        captain = ChallengePlayer(team_id=team.id, name="Actual Captain")
+        self.session.add(captain)
+        self.session.commit()
+        url = f"/challenge-data/leagues/{self.league.id}/teams/{team.id}"
+        self.assertIn("Captain portrait library", self.client.get(url).get_data(as_text=True))
+        self.assertIn("Captain Broadcast — S6", self.detail(tour))
+        before_matches = self.session.query(TournamentMatch).count()
+        raw = io.BytesIO()
+        Image.new("RGBA", (90, 150), "#6F45F5").save(raw, "PNG")
+        raw.seek(0)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(asset_store, "PROJECT_ROOT", folder):
+            res = self.client.post(url, data={"action": "save_broadcast_portrait",
+                "portrait_player_id": str(captain.id), "portrait": (raw, "captain.png"),
+                "zoom": "130", "pan": "12", "lift": "-15"}, follow_redirects=True)
+            self.assertIn("Captain Broadcast branding saved.", res.get_data(as_text=True))
+            args = {"variant": 3, "season": 6, "team1": team.id, "team2": opponent.id, "captain1": captain.id,
+                    "header1": "alternate", "zoom1": 125}
+            response = self.client.get(f"/tournaments/{tour.id}/summary-preview.html", query_string=args)
+            self.assertEqual(response.status_code, 200)
+            data = json.loads(re.search(r'id="broadcast-data">(.*?)</script>', response.get_data(as_text=True), re.S)[1])
+            self.assertTrue(data["isS6"])
+            portrait = data["sides"][0]["captain"]
+            self.assertEqual(portrait["name"], captain.name)
+            self.assertEqual((portrait["zoom"], portrait["pan"], portrait["lift"]), (125, 12, -15))
+            self.assertTrue(portrait["photo"].startswith("data:image/webp"))
+            self.assertEqual(data["modes"][0], "alternate")
+            png = self.client.get(f"/tournaments/{tour.id}/summary-preview.png", query_string=args)
+            self.assertEqual(png.status_code, 200)
+            self.assertEqual(Image.open(io.BytesIO(png.data)).size, (1536, 864))
+            single = self.client.post(f"{url}/broadcast-preview", data={
+                "player_id": str(captain.id), "zoom": "135", "header": "alternate"})
+            self.assertEqual(single.status_code, 200)
+            self.assertIn('"teamPreview": true', single.get_data(as_text=True))
+            self.assertIn('"zoom": 135', single.get_data(as_text=True))
+
+        self.session.expire_all()
+        self.assertFalse(tour.special_graphics_enabled)
+        self.assertEqual(self.session.query(TournamentMatch).count(), before_matches)
+        self.detail(tour, {"action": "save_graphics", "special_graphics_enabled": "3", "season_number": "6"})
+        self.assertTrue(tour.special_graphics_enabled)
+        self.assertEqual((tour.special_graphics_type, tour.season_number), (3, 6))
+
+        lp = Tournament(name="Lets Play", kind="letsplay")
+        self.session.add(lp)
+        self.session.commit()
+        self.detail(lp, {"action": "save_graphics", "special_graphics_enabled": "3"})
+        self.assertFalse(lp.special_graphics_enabled)
+        self.assertEqual(self.client.get(f"/tournaments/{lp.id}/summary-preview.html?variant=3").status_code, 404)
+
     def test_changing_graphics_invalidates_only_this_tournaments_summary_cache(self):
         from models import Match, MatchScorecardImage, TournamentMatch, User
         tour, other = self.create(), self.create()

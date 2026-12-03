@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-$digest'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>$title</title>
+  <style>
+    html, body { margin: 0; background: #14102d; }
+    svg { display: block; width: 100%; height: auto; }
+  </style>
+</head>
+<body>
+  <main id="broadcast"></main>
+  <script type="application/json" id="broadcast-data">$payload</script>
+  <script>$script</script>
+</body>
+</html>

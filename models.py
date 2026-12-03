@@ -2799,6 +2799,7 @@ class ChallengeTeam(Base):
     logo_url = Column(String(500), nullable=True)
     primary_color = Column(String(9), nullable=True)
     secondary_color = Column(String(9), nullable=True)
+    broadcast_branding_json = Column(Text, nullable=True)
     sort_order = Column(Integer, default=0, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)

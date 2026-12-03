@@ -638,8 +638,11 @@ def summary_visuals(session, *, inn1_team=None, inn2_team=None,
     # Other summary generators (including Test matches) spread these visuals
     # too. Only tournament summaries opt into the additional design arguments.
     if tour is not None or special_graphics:
+        from services import captain_broadcast_branding as broadcast
         visuals["special_graphics"] = bool(special_graphics)
         visuals["special_graphics_type"] = 2 if getattr(tour, "special_graphics_type", 1) == 2 else 1
+        if broadcast.enabled(tour):
+            visuals["special_graphics_type"] = broadcast.VARIANT
         visuals["tournament_name"] = getattr(tour, "name", None)
     if potm_card:
         visuals["potm_card_png"] = potm_card_png(session, player_id=potm_player_id,

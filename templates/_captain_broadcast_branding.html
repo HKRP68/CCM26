@@ -1,0 +1,85 @@
+<section class="cm-card" id="captain-broadcast"
+         data-preview-url="{{ url_for('admin_challenge_broadcast_preview', league_id=league.id, team_id=team.id) }}">
+  <h3 style="margin-top:0;">Captain Broadcast branding</h3>
+
+  <form method="post" enctype="multipart/form-data" id="broadcast-headers">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="save_broadcast_headers">
+    <div class="cm-form-grid">
+      <label>Season 6 artwork
+        <select name="artwork_preset">
+          <option value="">Team colours</option>
+          {% for code, preset in broadcast_presets.items() %}
+          <option value="{{ code }}" {{ 'selected' if broadcast_branding.preset == code }}>{{ preset.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% for mode, label in [('home', 'Primary header'), ('alternate', 'Alternate header')] %}
+      <div>
+        <label for="broadcast-header-{{ mode }}">{{ label }}</label>
+        <input id="broadcast-header-{{ mode }}" type="file" name="{{ mode }}" accept="image/png,image/webp">
+        {% if broadcast_branding.get(mode) %}
+        <label><input type="checkbox" name="remove_{{ mode }}" style="width:auto;"> Remove current artwork</label>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <p style="color:var(--muted);font-size:.82rem;">PNG or WebP, up to 5 MB per file. Use transparent padding around the portrait subject.</p>
+    <button class="btn btn-primary" type="submit">Save header artwork</button>
+  </form>
+
+  {% if challenge_players %}
+  <form method="post" class="cm-form-grid" style="margin-top:1rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="save_broadcast_captain">
+    <label>Designated franchise captain
+      <select name="broadcast_captain_id">
+        <option value="">No designation</option>
+        {% for player in challenge_players %}
+        <option value="{{ player.id }}" {{ 'selected' if broadcast_branding.captain_id == player.id }}>{{ player.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div><button class="btn btn-primary" type="submit">Save captain</button></div>
+  </form>
+  <p style="color:var(--muted);font-size:.82rem;">The designation applies when this player starts in the XI and the match has no recorded captain.</p>
+
+  <form method="post" enctype="multipart/form-data" id="broadcast-portraits" style="margin-top:1rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h4>Captain portrait library</h4>
+    <div class="cm-form-grid">
+      <label>Player
+        <select name="portrait_player_id" required>
+          <option value="">Choose player</option>
+          {% for player in challenge_players %}
+          <option value="{{ player.id }}"
+            {{ 'selected' if broadcast_branding.captain_id == player.id }}>{{ player.name }}{{ ' · Portrait saved' if player.id|string in broadcast_branding.get('portraits', {}) }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Upload or replace portrait <input type="file" name="portrait" accept="image/png,image/webp"></label>
+      {% for key, label, min, max, value in [('zoom','Zoom (%)',70,150,100), ('pan','Horizontal offset',-60,60,0), ('lift','Vertical offset',-100,100,0)] %}
+      <label>{{ label }} <output data-value-for="{{ key }}">{{ value }}</output>
+        <input type="range" name="{{ key }}" min="{{ min }}" max="{{ max }}" value="{{ value }}">
+      </label>
+      {% endfor %}
+    </div>
+    <button class="btn btn-primary" type="submit" name="action" value="save_broadcast_portrait">Save portrait</button>
+    <button class="btn btn-ghost" type="submit" name="action" value="remove_broadcast_portrait">Remove portrait</button>
+  </form>
+  {% endif %}
+
+  <details id="broadcast-live-preview" style="margin-top:1rem;">
+    <summary>Live branding preview</summary>
+    <div class="cm-form-grid">
+      <label>Header artwork
+        <select name="header"><option value="home">Primary</option><option value="alternate">Alternate</option></select>
+      </label>
+    </div>
+    <p role="status" id="broadcast-preview-status"></p>
+    <iframe title="Live Captain Broadcast team branding" sandbox="allow-scripts"
+            loading="lazy" style="width:100%;aspect-ratio:1064/586;border:0;"></iframe>
+  </details>
+  <script type="application/json" id="broadcast-portrait-settings">{{ broadcast_branding.get('portraits', {})|tojson }}</script>
+</section>
+<script src="{{ url_for('static', filename='js/admin-captain-broadcast.js') }}" defer></script>

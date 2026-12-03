@@ -326,7 +326,25 @@ def _event_context(payload, extra):
 _IDENTITY_KEYS = (set(_EVENT_KEYS) | set(_INNINGS_EVENT_KEYS)
                   | set(_SUMMARY_EVENT_KEYS)
                   | {"team_user_id", "inn1_user_id", "inn2_user_id",
-                     "potm_player_id", "inn1_brand_team", "inn2_brand_team"})
+                     "potm_player_id", "inn1_brand_team", "inn2_brand_team",
+                     "fixture_id", "inn1_captain", "inn2_captain",
+                     "potm_roster_id", "broadcast_snapshot", "broadcast_tournament_id",
+                     "broadcast_team_ids", "broadcast_match_id"})
+
+
+def _broadcast_html(session, payload, archive_payload):
+    from services import captain_broadcast_branding as branding
+    from services import captain_broadcast_card as card
+
+    tour = card.tournament_for_payload(session, payload)
+    if not branding.enabled(tour):
+        return None
+    saved = payload.get("broadcast_snapshot")
+    if not saved or saved.get("tournament_id") != tour.id:
+        saved = card.snapshot(session, tour, payload)
+        if archive_payload is not None:
+            archive_payload["broadcast_snapshot"] = saved
+    return card.build_html(card.view_data(session, payload, saved))
 
 
 def _accepted_kwargs(func, payload):
@@ -355,13 +373,14 @@ def _accepted_kwargs(func, payload):
     return {k: v for k, v in payload.items() if k in known}
 
 
-def render_card(card_type, payload):
+def render_card(card_type, payload, *, capture_broadcast=False):
     """Draw one card from a stored payload. Returns PNG bytes or ``None``.
 
     Synchronous and CPU-bound (PIL); call it through ``asyncio.to_thread`` from
     the event loop, the way every other card render in the bot does.
     """
     try:
+        archive_payload = payload if capture_broadcast else None
         payload = dict(payload or {})
         if card_type in (CARD_BATTING, CARD_BOWLING):
             from services.scorecard_card import (generate_batting_scorecard,
@@ -374,6 +393,19 @@ def render_card(card_type, payload):
                 event=_event_context(payload, _INNINGS_EVENT_KEYS)))
             return generate(**_accepted_kwargs(generate, payload))
         if card_type == CARD_SUMMARY:
+            if payload.get("tournament_id") or payload.get("broadcast_tournament_id"):
+                try:
+                    from services.tournament_summary_card import generate_captain_broadcast_png
+
+                    html = _visuals(lambda session: _broadcast_html(session, payload, archive_payload))
+                    if html:
+                        png = generate_captain_broadcast_png(html)
+                        if png:
+                            return png
+                        raise RuntimeError("Chromium returned an empty Captain Broadcast image")
+                except Exception:
+                    logger.exception("Captain Broadcast render failed for tournament %s; using the supported summary",
+                                     payload.get("tournament_id") or payload.get("broadcast_tournament_id"))
             from services.match_summary_card import generate_match_summary
             if payload.get("tournament_id") and payload.get("season_number") is None:
                 payload["season_number"] = LEGACY_TOURNAMENT_SEASON
@@ -424,7 +456,7 @@ def _sort_key(card):
     return (innings_rank, type_rank)
 
 
-def invalidate_tournament_summary_cache(session, tournament_id):
+def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding_only=False):
     """Redraw this tournament's summaries on replay after a design change.
 
     Only cached pixels change. Delivery history and the stored cricket payload
@@ -437,11 +469,26 @@ def invalidate_tournament_summary_cache(session, tournament_id):
         select(TournamentMatch.match_id).where(
             TournamentMatch.tournament_id == tournament_id,
             TournamentMatch.match_id.isnot(None)))
-    return session.query(MatchScorecardImage).filter(
+    query = session.query(MatchScorecardImage).filter(
         MatchScorecardImage.card_type == CARD_SUMMARY,
         MatchScorecardImage.match_id.in_(match_ids),
         MatchScorecardImage.file_id.isnot(None),
-    ).update({MatchScorecardImage.file_id: None}, synchronize_session=False)
+    )
+    if live_branding_only:
+        query = query.filter(~MatchScorecardImage.payload_json.contains('"broadcast_snapshot":'))
+    return query.update({MatchScorecardImage.file_id: None}, synchronize_session=False)
+
+
+def invalidate_challenge_broadcast_cache(session, league_id):
+    """Refresh old, unsnapshotted summaries still using live franchise branding."""
+    from models import Tournament
+    from services.captain_broadcast_branding import enabled_filter
+
+    ids = session.query(Tournament.id).filter(
+        enabled_filter(Tournament), Tournament.league_id == league_id,
+    )
+    for (tournament_id,) in ids:
+        invalidate_tournament_summary_cache(session, tournament_id, live_branding_only=True)
 
 
 def _restore_summary_season(session, match_id, payload):
@@ -617,6 +664,8 @@ def load_cards(match_id, session=None):
                 payload = {}
             if row.card_type == CARD_SUMMARY and isinstance(payload, dict):
                 _restore_summary_season(session, match_id, payload)
+                if not row.file_id and (payload.get("tournament_id") or payload.get("broadcast_tournament_id")):
+                    payload["broadcast_match_id"] = row.match_id
             out.append({
                 "match_id": row.match_id,
                 "chat_id": row.chat_id,

@@ -198,12 +198,13 @@ class SimpleUser:
 
 
 class SimpleMatch:
-    __slots__ = ("id", "overs", "stadium")
+    __slots__ = ("id", "overs", "stadium", "tournament_id")
 
-    def __init__(self, mid, overs, stadium):
+    def __init__(self, mid, overs, stadium, tournament_id=None):
         self.id = mid
         self.overs = overs
         self.stadium = stadium
+        self.tournament_id = tournament_id
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -2210,7 +2211,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         # the launch actually produced a playable board — see _live_cipl_state.
         draft["match_id"] = match.id
         draft["tournament_season_number"] = season_number
-        match_obj = SimpleMatch(match.id, match.overs, match.stadium)
+        match_obj = SimpleMatch(match.id, match.overs, match.stadium, match.tournament_id)
         pitch_type = match.pitch_type
     except Exception:
         if session is not None:
@@ -2395,6 +2396,27 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         state["mid_match_injury_chance"] = medical.chance_percent(draft.get("mid_match_injury_chance"))
         state["tournament_team_by_user"] = draft.get("tournament_team_by_user") or {}
         state["reserved_fixture_id"] = draft.get("reserved_fixture_id")
+        if state["tournament_id"]:
+            first_id = _cipl_challenge_team_id(state, bat_user.id)
+            second_id = _cipl_challenge_team_id(state, bowl_user.id)
+            # Bot practice clears gameplay's tournament keys. A Match
+            # explicitly tagged at official fixture launch still has a
+            # tournament identity for its graphics.
+            if draft.get("is_tournament") and getattr(match, "tournament_id", None) == state["tournament_id"]:
+                state["broadcast_event"] = {
+                    "broadcast_tournament_id": match.tournament_id,
+                    "season_number": state.get("tournament_season_number"),
+                    "broadcast_team_ids": [first_id, second_id],
+                    "fixture_id": state["reserved_fixture_id"],
+                }
+            try:
+                from services.captain_broadcast_card import playing_captains
+
+                state["broadcast_captains"] = await asyncio.to_thread(
+                    playing_captains, state["tournament_id"],
+                    [(first_id, bat_xi), (second_id, bowl_xi)])
+            except Exception:
+                logger.exception("Could not capture broadcast captains for match %s", match.id)
         state["_planned_super_overs"] = draft.get("_planned_super_overs", 0)
         state["_planned_winner_user_id"] = draft.get("_planned_winner_user_id")
         # Carry CL Tour identity so the series score updates when the match ends.
@@ -6069,6 +6091,7 @@ async def _complete_match(context, mid, state):
         best = _cipl_potm_select(render_state, None if result["tie"] else result.get("winner"))
         if best:
             render_state["potm_player_id"] = best.get("player_id")
+            render_state["potm_roster_id"] = best.get("rid")
     except Exception:
         logger.exception("cipl early summary POTM failed for match %s", mid)
     render_task = asyncio.create_task(asyncio.to_thread(
@@ -6332,7 +6355,7 @@ async def _send_match_analysis(context, mid, state, result, keyboard_rows=None):
         reply_markup=InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None)
 
 
-def _summary_rows(bat_stats, bat_xi, bowl_stats, bowl_xi, bpu=6):
+def _summary_rows(bat_stats, bat_xi, bowl_stats, bowl_xi, bpu=6, *, identify_players=False):
     """Top batters/bowlers for one innings, in the match-summary card format."""
     bats = []
     for p in bat_xi or []:
@@ -6341,6 +6364,8 @@ def _summary_rows(bat_stats, bat_xi, bowl_stats, bowl_xi, bpu=6):
             bats.append({"name": p["name"], "runs": st.get("runs", 0),
                          "balls": st.get("balls", 0), "out": st.get("out", False),
                          "impact": impact_player.is_impact(p)})
+            if identify_players:
+                bats[-1]["roster_id"] = p["roster_id"]
     bats.sort(key=lambda b: b["runs"], reverse=True)
     bowls = []
     for p in bowl_xi or []:
@@ -6352,6 +6377,8 @@ def _summary_rows(bat_stats, bat_xi, bowl_stats, bowl_xi, bpu=6):
             bowls.append({"name": p["name"], "wickets": st.get("wickets", 0),
                           "runs": st.get("runs", 0), "overs": overs,
                           "impact": impact_player.is_impact(p)})
+            if identify_players:
+                bowls[-1]["roster_id"] = p["roster_id"]
     bowls.sort(key=lambda b: b["wickets"], reverse=True)
     return bats[:4], bowls[:4]
 
@@ -6629,18 +6656,24 @@ def _build_cipl_summary_image(state, result):
     # and database assets still render; /lastscorecard can restore missing art.
     from services.tg_storage_service import local_assets_only
     with local_assets_only():
+        if payload.get("tournament_id") or payload.get("broadcast_tournament_id"):
+            return scorecard_delivery.render_card(scorecard_delivery.CARD_SUMMARY, payload,
+                                                  capture_broadcast=True)
         return scorecard_delivery.render_card(scorecard_delivery.CARD_SUMMARY, payload)
 
 
 def cipl_summary_payload(state, result):
     """Build the scorecard graphic data from the two finished CIPL innings."""
     _bpu = cipl_match.balls_per_unit(state)
+    identify = bool(state.get("tournament_id") or state.get("broadcast_event"))
     inn1_bats, inn1_bowls = _summary_rows(
         state.get("inn1_bat_stats", {}), state.get("inn1_bat_xi", []),
-        state.get("inn1_bowl_stats", {}), state.get("inn1_bowl_xi", []), bpu=_bpu)
+        state.get("inn1_bowl_stats", {}), state.get("inn1_bowl_xi", []),
+        bpu=_bpu, identify_players=identify)
     inn2_bats, inn2_bowls = _summary_rows(
         state.get("bat_stats", {}), state.get("bat_xi", []),
-        state.get("bowl_stats", {}), state.get("bowl_xi", []), bpu=_bpu)
+        state.get("bowl_stats", {}), state.get("bowl_xi", []),
+        bpu=_bpu, identify_players=identify)
 
     if result["tie"]:
         winner_name, margin_text = "Match Tied", "Match Tied"
@@ -6701,7 +6734,7 @@ def cipl_summary_payload(state, result):
         except Exception:
             logger.exception("cipl summary team lookup failed — drawing plain")
 
-    return {
+    payload = {
         "inn1_team": inn1_label,
         "inn1_runs": state.get("inn1_runs", 0),
         "inn1_wickets": state.get("inn1_wickets", 0),
@@ -6740,6 +6773,13 @@ def cipl_summary_payload(state, result):
         "inn1_logo_url": crests.get(inn1_team),
         "inn2_logo_url": crests.get(inn2_team),
     }
+    payload.update(state.get("broadcast_event") or {})
+    if payload["tournament_id"] or payload.get("broadcast_tournament_id"):
+        payload.update(state.get("broadcast_captains") or {})
+        payload["fixture_id"] = payload.get("fixture_id") or state.get("reserved_fixture_id")
+        payload["broadcast_match_id"] = state.get("match_id")
+        payload["potm_roster_id"] = state.get("potm_roster_id")
+    return payload
 
 
 def _innings_scorecard(state, innings_label=""):

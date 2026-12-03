@@ -841,6 +841,7 @@ def _migrate_add_columns():
     _try_add("challenge_leagues", "tournament_command", "VARCHAR(60)")
     _try_add("challenge_leagues", "tournament_view_commands_json", "TEXT")
     _try_add("matches", "tournament_id", "INTEGER")
+    _try_add("challenge_teams", "broadcast_branding_json", "TEXT")
 
     _try_add("t20_championships", "playoff_format", "VARCHAR(12) NOT NULL DEFAULT 'none'")
     _try_add("t20_championships", "playoff_deadline", "TIMESTAMP")

@@ -166,23 +166,52 @@ def build_tournament_summary_html(data=None, *, editable=False, variant=1):
     return source.replace("</body>", injection + "</body>")
 
 
-def _screenshot(html, *, height=HEIGHT):
-    from playwright.sync_api import sync_playwright
+def _launch_chromium(engine):
     executable = os.environ.get("SCORECARD_CHROMIUM_EXECUTABLE") or shutil.which("chromium") or shutil.which("google-chrome")
-    with sync_playwright() as engine:
-        browser = engine.chromium.launch(
-            executable_path=executable, headless=True, timeout=15000,
-            args=["--no-sandbox", "--disable-dev-shm-usage"])
+    return engine.chromium.launch(executable_path=executable, headless=True,
+                                  timeout=15000, args=["--no-sandbox", "--disable-dev-shm-usage"])
+
+
+def _capture(browser, html, height, selector):
+    context = browser.new_context(viewport={"width": WIDTH, "height": height},
+                                  device_scale_factor=1, offline=True)
+    try:
+        page = context.new_page()
+        page.set_default_timeout(15000)
+        page.set_content(html, wait_until="load")
+        page.evaluate("document.fonts.ready")
+        return page.locator(selector).first.screenshot(type="png", animations="disabled")
+    finally:
+        context.close()
+
+
+_html_engine = None
+_html_browser = None
+
+
+def _screenshot(html, *, height=HEIGHT, selector="#viewport, svg.graphic"):
+    """Reuse Chromium on the renderer thread and isolate each card in a new context."""
+    from playwright.sync_api import sync_playwright
+
+    global _html_engine, _html_browser
+    try:
+        if _html_browser is None or not _html_browser.is_connected():
+            if _html_engine is not None:
+                _html_engine.stop()
+            _html_engine = sync_playwright().start()
+            _html_browser = _launch_chromium(_html_engine)
+        return _capture(_html_browser, html, height, selector)
+    except Exception:
         try:
-            context = browser.new_context(viewport={"width": WIDTH, "height": height},
-                                          device_scale_factor=1, offline=True)
-            page = context.new_page()
-            page.set_default_timeout(15000)
-            page.set_content(html, wait_until="load")
-            page.evaluate("document.fonts.ready")
-            return page.locator("#viewport, svg.graphic").first.screenshot(type="png", animations="disabled")
+            if _html_engine is not None:
+                _html_engine.stop()
         finally:
-            browser.close()
+            _html_engine = _html_browser = None
+        raise
+
+
+def generate_captain_broadcast_png(html):
+    return _RENDER_POOL.submit(_screenshot, html, selector="#broadcast svg").result(timeout=40)
 
 
 def generate_tournament_summary(data, *, variant=1):

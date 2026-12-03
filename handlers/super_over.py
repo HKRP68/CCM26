@@ -419,6 +419,8 @@ async def _send_main_scorecard(context, so, result, caption):
         best = _cipl_potm_select(state, None if result.get("tie") else result.get("winner"))
         if best and best.get("player_id"):
             state["potm_player_id"] = best["player_id"]
+        if best:
+            state["potm_roster_id"] = best.get("rid")
         # Offload the CPU-bound Pillow render so it doesn't block the event loop.
         img = await asyncio.to_thread(_build_cipl_summary_image, state, result)
         # Archived and retried like every other summary card, so a dropped

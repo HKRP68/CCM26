@@ -1,5 +1,34 @@
 # AI handover
 
+## Captain Broadcast S6 match summaries
+
+- Tournament Manage now offers Captain Broadcast for Challenge League fixtures.
+  The renderer reads the existing tournament and match season numbers. Season 6
+  uses the supplied Claim the Crown artwork. Replays use recorded seasons and
+  preserve captured branding revisions.
+- The Challenge League team editor saves primary and alternate artwork and
+  captain portraits in the durable asset store. Portraits use the franchise and
+  roster assignment IDs and fall back to a crest or silhouette when unavailable.
+- The production template, renderer, and bundled assets live in
+  `templates/graphics/captain_broadcast.html`, `static/js/captain-broadcast.js`,
+  `services/captain_broadcast_*.py`, and `assets/captain_broadcast/s6/`.
+  The existing scorecard delivery path exports 1536 × 864 PNGs and retains a
+  supported renderer as a fallback.
+
+The clean `2a6a45e` baseline passed 189 tests and 12 subtests. The final
+integration passed 397 tests and 33 subtests using the existing virtual environment
+and system Chromium. An authenticated Chromium smoke test exercised team
+branding, live portrait framing, and the two-franchise HTML and PNG previews.
+
+```sh
+python -m pytest -q --asyncio-mode=auto tests/test_tournament_preferred_pitch_admin.py tests/test_tournament_summary_card.py tests/test_scorecard_delivery.py tests/test_card_identity.py tests/test_fast_summary_assets.py tests/test_tournament_channels.py
+python -m pytest -q --asyncio-mode=auto tests/test_captain_broadcast.py tests/test_tournament_preferred_pitch_admin.py tests/test_tournament_summary_card.py tests/test_scorecard_delivery.py tests/test_card_identity.py tests/test_cipl_impact_player.py tests/test_fast_summary_assets.py tests/test_match_summary_delivery.py tests/test_tournament_channels.py tests/test_super_over.py tests/test_tournament_presentation.py tests/test_tournament_only_launch.py tests/test_match_summary_card_light.py tests/test_ciplbot_team_pick.py tests/test_ciplbot_command_routing.py tests/test_cipl_launch_recovery.py
+```
+
+For the first live use, set **Season Number** to 6 on the intended tournament,
+choose Captain Broadcast, then confirm the franchise artwork and portraits in
+the tournament preview.
+
 ## /cmulti opponent-turn league/cancel buttons blocked as "not for you"
 
 Development branch: `claude/cmulti-opponent-turn-button-3w9pqw`. Based on local

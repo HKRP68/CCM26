@@ -357,6 +357,7 @@ def queue_fixture_result(session, fixture):
             inn2_runs=fixture.inn2_runs, inn2_wickets=fixture.inn2_wickets, inn2_overs=_overs(fixture.inn2_balls),
             winner_name=result['winner'] or 'Match Tied', win_margin_text=fixture.result_text or '',
             overs_total=tour.overs, tournament_id=tour.id, season_number=fixture.season_number,
+            fixture_id=fixture.id,
             match_no=fixture.match_no, stadium=fixture.venue, pitch_type=fixture.pitch_type))
     except Exception:
         logger.exception('Manual match summary render failed for fixture %s', fixture.id)

@@ -40,6 +40,7 @@ DURABLE_ROOTS = (
     "data/player_images",      # full custom card art
     "data/event_media",        # milestone media and sounds
     "data/team_logos",         # user team crests, once an admin has approved one
+    "data/captain_broadcast",  # immutable header and captain portrait revisions
     # Tournament, Challenge League, draft and auction crests. These live under
     # static/ rather than data/ because Flask serves them straight to the admin
     # pages, and until they were listed here a deploy wiped every one of them:

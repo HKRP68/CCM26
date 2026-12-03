@@ -1387,6 +1387,11 @@ def generate_match_summary(*,
     The default keeps the normal poster. Match values and branding stay live.
     ``special_graphics`` renders the supplied original HTML tournament design.
     """
+    # Captain Broadcast resolves its assets through scorecard_delivery. A
+    # failed custom render continues here with the configured supported theme.
+    if special_graphics:
+        from services.captain_broadcast_branding import VARIANT as CAPTAIN_BROADCAST
+        special_graphics = special_graphics_type != CAPTAIN_BROADCAST
     if special_graphics or normalize_theme(theme) in HTML_SUMMARY_THEMES:
         payload = dict(locals())
         from services.tournament_summary_card import generate_tournament_summary
