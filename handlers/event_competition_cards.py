@@ -41,8 +41,16 @@ def _status(row):
     return row["status"].replace("_", " ").title()
 
 
-def _matchup(row):
-    return f'{E.name(row.get("home") or "Qualifier")} v {E.name(row.get("away") or "Qualifier")}'
+def _matchup(row, *, show_managers=True):
+    managers = row.get("managers") or {}
+    sides = []
+    for side in ("home", "away"):
+        team = E.name(row.get(side) or "Qualifier")
+        key = row.get(f"{side}_key")
+        if show_managers and key in managers:
+            team += f' ({managers[key] or "Bot"})'
+        sides.append(team)
+    return " vs ".join(sides)
 
 
 def _fixture_info(row, zone):
@@ -86,7 +94,7 @@ def _fixtures(view, section, page, controls):
                         method, ref = slot.split(":", 1)
                         if method in ("winner", "loser"):
                             former = names.get(ref)
-                            seeds.append(f'{method.title()} of {_matchup(former) if former else ref}')
+                            seeds.append(f'{method.title()} of {_matchup(former, show_managers=False) if former else ref}')
                         elif method in ("rank", "group_rank"):
                             seeds.append("League seed " + ref.replace(":", " · "))
                 if seeds:
@@ -94,7 +102,8 @@ def _fixtures(view, section, page, controls):
             if (row["result"] or {}).get("kind") == "completed" and controls.scorecard:
                 controls.rows.append([controls.scorecard(row)])
             elif row["personal"] and (row["can_start"] or row["status"] == "in_progress"):
-                controls.rows.append([button(f'Round {number} · {_matchup(row)[:32]}', "fixture", row["id"])])
+                matchup = _matchup(row, show_managers=False)
+                controls.rows.append([button(f'Round {number} · {matchup[:32]}', "fixture", row["id"])])
         blocks.append(R.details(f"Round {number}", body, is_open=True))
     if not scoped:
         blocks.append(R.paragraph("No fixtures match this filter."))
@@ -111,7 +120,8 @@ def _table(view, qualification, controls):
         label = E.name(row["name"], 30)
         if row["team"] == own:
             label = R.bold(label + " · You")
-        rows.append([index, label, row["played"], row["won"], row["lost"], row["tied"], row["points"], f'{row["nrr"]:+.3f}'])
+        rows.append([index, label, row.get("manager"), row["played"], row["won"], row["lost"], row["tied"],
+                     row["points"], f'{row["nrr"]:+.3f}'])
     if qualification:
         if not chances:
             return [R.heading("Qualification Centre"), R.paragraph("Qualification evidence is not available for this format.")]
@@ -127,7 +137,7 @@ def _table(view, qualification, controls):
             text = "guarantees qualification" if scenario["guaranteed"] else "depends on other results or tiebreaks"
             blocks.append(E.label("Win-out scenario", f'{scenario["wins_needed_for_scenario"]} wins · {scenario["points"]} pts · {text}'))
     else:
-        blocks = [R.heading("Standings"), E.grid(["#", "Team", "P", "W", "L", "T", "Pts", "NRR"], rows)]
+        blocks = [R.heading("Standings"), E.grid(["#", "Team", "Manager", "P", "W", "L", "T", "Pts", "NRR"], rows)]
         more = [[E.name(row["name"], 29), row["no_result"], row["forfeited"],
                  chances.get(row["team"], {}).get("status", "—").title()] for row in board]
         blocks.append(R.details("No results, forfeits and qualification", [

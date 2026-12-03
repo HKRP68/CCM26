@@ -279,8 +279,9 @@ def lobby(db, user, room_id=None, *, invite=None, chat_id=None, now):
 
 def _lobby_view(db, row, event, config, actor, user, now):
     entries = {p.team_key: p for p in _entries(db, row)}
-    names = {user_id: name for user_id, name in db.execute(
-        select(User.id, func.coalesce(User.first_name, User.username, "Manager"))
+    names = {user_id: (f"@{handle}" if row.started_at and handle else first_name or handle or "Manager")
+             for user_id, first_name, handle in db.execute(
+        select(User.id, User.first_name, User.username)
         .where(User.id.in_([p.user_id for p in entries.values() if p.user_id])))}
     policy = db.get(StudioLobbyPolicy, row.id)
     ready = set(policy.ready) if policy else set()
@@ -1516,6 +1517,8 @@ def dashboard(db, user, event_id, now, *, news_page=0, news_limit=20):
     unresolved = [rules.fixture_rows(config)[fixture.fixture_key]["round"] for fixture, res in rows if not res]
     current_round = min(unresolved, default=0)
     managers = {team["key"]: team["owner"] for team in view["room"]["teams"]}
+    for standing in board:
+        standing["manager"] = managers[standing["team"]] or "BOT"
     ai = competition_ai.pins(db, room) if config.get("ai_manager_seed") else {}
     if ai:
         records = competition_ai.scouting(rows, ai)

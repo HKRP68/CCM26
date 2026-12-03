@@ -1034,9 +1034,9 @@ const EventHub = (() => {
     const fixtures = detailsCard('Fixtures', root);
     for (const fixture of event.fixtures) renderFixture(fixtures, fixture, event);
     const board = detailsCard('Standings', root);
-    for (const [index, row] of event.standings.entries()) {
-      board.append(element('p', `${index + 1}. ${row.name} · ${row.points} pts · ${row.won}W ${row.lost}L · NRR ${row.nrr.toFixed(3)}`));
-    }
+    board.append(dataTable(['#', 'Team', 'Manager', 'P', 'W', 'L', 'T', 'Pts', 'NRR'],
+      event.standings.map((row, i) =>
+        [i + 1, row.name, row.manager || '—', row.played, row.won, row.lost, row.tied, row.points, row.nrr.toFixed(3)])));
     if (event.tour_series?.length) {
       const tour = detailsCard('World Tour series', root);
       tour.append(dataTable(['Series', 'Country', 'Games', 'Result'], event.tour_series.map(series =>
@@ -1235,7 +1235,11 @@ const EventHub = (() => {
 
   function renderFixture(box, fixture, event, {next = false} = {}) {
     const panel = element('article', null, 'ev-row');
-    panel.append(element('h3', `Round ${fixture.round} · ${fixture.home || 'Qualifier'} v ${fixture.away || 'Qualifier'}`));
+    const side = (name, key) => {
+      const manager = fixture.managers?.[key];
+      return (name || 'Qualifier') + (manager === undefined ? '' : ` (${manager || 'Bot'})`);
+    };
+    panel.append(element('h3', `Round ${fixture.round} · ${side(fixture.home, fixture.home_key)} vs ${side(fixture.away, fixture.away_key)}`));
     if (fixture.command) panel.append(element('code', fixture.command));
     panel.append(element('p', fixture.result?.winner ? fixture.result.winner + ' won' : title(fixture.status), 'ev-meta'));
     if (!fixture.result) panel.append(element('p',

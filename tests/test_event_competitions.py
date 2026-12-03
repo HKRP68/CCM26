@@ -99,7 +99,7 @@ def test_fixture_setup_concurrent_captains_and_stale_decisions(sessions, monkeyp
 
 @pytest.mark.parametrize("mode", ["solo", "multi"])
 def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
-    from handlers.event_competitions import _setup_panel
+    from handlers.event_competitions import _setup_panel, event_panel
 
     monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
     monkeypatch.setenv("EVENT_STUDIO_AI_PERSONALITIES", "1")
@@ -107,7 +107,8 @@ def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
     with sessions() as db:
         event = _new(db, teams=3, difficulty="easy", ai_managers={"enabled": True, "allowlist": ["professor"]})
         host, guest = _users(db)
-        host.username = "Humogoat"
+        host.first_name, host.username = "Host", "Humogoat"
+        guest.first_name = "Guest manager"
         config = studio.revision(db, event, published=True).config
         first = config["fixtures"][0]
         room = competitions.create(db, host, event.id, mode, first["home"], NOW)
@@ -119,6 +120,18 @@ def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
         fixture = db.scalar(select(StudioFixture).filter_by(competition_id=room.id, fixture_key=first["key"]))
         db.flush()
         now = max(NOW, fixture.opens_at)
+        view = competitions.dashboard(db, host, event.id, now)
+        matchup = next(row for row in view["fixtures"] if row["id"] == fixture.id)
+        assert matchup["managers"] == {first["home"]: "@Humogoat", first["away"]: None}
+        owners = {row["team"]: row["manager"] for row in view["standings"]}
+        assert owners[first["home"]] == "@Humogoat" and owners[first["away"]] == "BOT"
+        if mode == "multi":
+            assert owners[third] == "Guest manager"
+        fixtures_text = event_panel(db, host, event.id, now, section="fixtures")[0]
+        assert f'{matchup["home"]} (@Humogoat) vs {matchup["away"]} (Bot)' in fixtures_text
+        standings_text = event_panel(db, host, event.id, now, section="table")[0]
+        assert "Team · Manager" in standings_text and "@Humogoat" in standings_text and "BOT" in standings_text
+
         panel = competitions.setup(db, host, fixture.id, now, action="open")
         assert panel["match_type"] == "ciplbot" and panel["all_ready"]
         assert [side["manager"] for side in panel["sides"]] == ["@Humogoat", "(BOT)"]
@@ -641,9 +654,13 @@ def test_miniapp_mobile_and_desktop_join_solo(width):
                     objectives: [], teams: [team], maximum: 0, milestones: [],
                     room: {kind: 'solo',status: 'running'}, team: 'north',
                     my_standing:{points:0,nrr:0}, remaining:1, form: [],
-                    fixtures:[{id:7,round:1,home:'North',away:'South',status:'scheduled',personal:true,
+                    fixtures:[{id:7,round:1,home:'North',away:'South',home_key:'north',away_key:'south',
+                      managers:{north:'@Shanks',south:null},status:'scheduled',personal:true,
                       opens_at:'2026-12-01T07:00:00Z',deadline:'2026-12-01T08:00:00Z'}],
-                    standings:[], stars:{claimed:0,earned:0,unclaimed:0,objectives:[]}, rewards:[],
+                    standings:[
+                      {name:'North',manager:'@Shanks',played:0,won:0,lost:0,tied:0,points:0,nrr:0},
+                      {name:'South',manager:'BOT',played:0,won:0,lost:0,tied:0,points:0,nrr:0}],
+                    stars:{claimed:0,earned:0,unclaimed:0,objectives:[]}, rewards:[],
                     statistics:{batting:[],bowling:[]},leaderboard:[]};
                   return {ok:true,data:{ok:true,server_time:new Date().toISOString(),competition:event}};
                 }
@@ -654,7 +671,11 @@ def test_miniapp_mobile_and_desktop_join_solo(width):
             page.get_by_text("North", exact=True).click()
             page.get_by_role("button", name="Confirm North").click()
             page.get_by_text("0 points · NRR 0.000 · 1 fixtures left", exact=True).wait_for()
-            assert page.get_by_text("Round 1 · North v South", exact=True).first.is_visible()
+            assert page.get_by_text("Round 1 · North (@Shanks) vs South (Bot)", exact=True).first.is_visible()
+            page.get_by_text("Standings", exact=True).click()
+            assert page.get_by_role("columnheader", name="Manager").is_visible()
+            assert page.get_by_role("row").filter(has_text="North").get_by_role("cell", name="@Shanks").is_visible()
+            assert page.get_by_role("row").filter(has_text="South").get_by_role("cell", name="BOT").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         finally:
             browser.close()

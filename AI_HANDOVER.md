@@ -622,3 +622,14 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 ```sh
 .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_gameplay_registration.py tests/test_live_event_cipl_parity.py tests/test_cipl_launch_recovery.py tests/test_challenge_squad.py tests/test_letsplay_challenge_rich_text.py tests/test_event_studio_global_participation.py tests/test_live_event_statistics_dispatch.py
 ```
+
+## Franchise managers on Live Event fixtures and standings
+
+- `services/event_studio_competition.py` supplies the assigned manager's Telegram handle, with a display-name fallback, and sets `BOT` on AI-managed standings rows.
+- `handlers/event_competition_cards.py` and `static/js/events_hub.js` show manager labels alongside fixture teams and add a Manager column to standings. Playoff slots show Qualifier until resolved. `templates/webapp.html` refreshes the cached MiniApp script.
+- The baseline on `4d87502` passed 56 tests with `.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_event_competitions.py tests/test_live_event_statistics_dispatch.py tests/test_event_studio_global_participation.py tests/test_live_event_gameplay_registration.py`. The updated Telegram and Chromium cases in `tests/test_event_competitions.py` passed four tests with `.venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py -k 'assigned_managers or mobile_and_desktop_join'`.
+- Final verification passed 65 tests with three Telegram dependency deprecation warnings. `node --check static/js/events_hub.js` and `git diff --check` passed. No implementation work remains.
+
+```sh
+.venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_statistics_dispatch.py tests/test_event_studio_global_participation.py tests/test_live_event_gameplay_registration.py tests/test_event_rich_ui.py
+```
