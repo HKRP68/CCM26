@@ -23,11 +23,15 @@ class Entry:
     contacts: tuple[Contact, ...]
 
 
+class SetupError(A.AuctionError):
+    """The target cannot accept new auction teams."""
+
+
 def require_setup(db, season):
     if A.franchise_draft_config(db, season) is not None:
-        raise A.AuctionError('This is a Franchise Draft. Use /dteam to add draft teams.')
+        raise SetupError(f'“{season.name}” is a Franchise Draft. Use /dteam to add draft teams.')
     if season.status != A.STATUS_SETUP:
-        raise A.AuctionError('Add auction teams during setup, before starting the auction.')
+        raise SetupError(f'“{season.name}” is {season.status}. Choose an auction in setup to add teams.')
 
 
 def _validate_field(db, season, entries):

@@ -188,9 +188,11 @@ still run; existing squads, prices and purses are preserved.
 4. In **Teams & roles → Add multiple teams**, paste one franchise per line in
    the format `Team name - @owner, @co_owner`. You can also send the list with
    `/addauteam` in the bound group or in a private chat, using `|` to separate
-   teams on one line. Review the teams and owners before confirming. For an
-   unknown handle, use its numeric Telegram user ID. Reply to their message
-   with `/id` to find it. Use **Add franchise** for individual setup with
+   teams on one line. Use a private chat to add teams to an unbound auction.
+   The command offers a choice when multiple auctions are in setup and your
+   current selection is unavailable. Review the teams and owners before
+   confirming. For an unknown handle, reply to the person's message with
+   `/id` to find their numeric Telegram user ID. Use **Add franchise** for individual setup with
    separate Team Manager assignments.
 5. Open **Retention**. If this auction is not yet linked, use **Link previous
    league** with an ID shown under **Existing leagues**. **Previous team** on

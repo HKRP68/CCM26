@@ -221,6 +221,75 @@ def test_team_batch_guided_mode_and_confirmation_recheck(site, menu):
     assert [team.name for team in site.A.franchises(site.db, sid)] == ['Others', 'Owners', 'second team']
 
 
+def test_team_batch_private_command_uses_unbound_setup_over_stale_selection(site, menu):
+    site.season.status = site.A.STATUS_COMPLETED
+    setup = site.A.create_season(site.db, 'CMU LEAGUE SEASON 6')
+    site.db.commit()
+    ctx = context()
+    ctx.user_data['franchise_season_id'] = site.season.id
+
+    event = update(text='/addauteam\nVindhya Imperials - 551010')
+    run(menu.add_auction_teams_handler(event, ctx))
+    preview, kwargs = event.effective_message.replies[-1]
+    assert 'Review teams for CMU LEAGUE SEASON 6' in preview
+    confirm = kwargs['reply_markup'].inline_keyboard[0][0]
+    run(menu.callback_handler(update(callback=confirm.callback_data), ctx))
+
+    assert setup.chat_id is None
+    assert [team.name for team in site.A.franchises(site.db, setup.id)] == ['Vindhya Imperials']
+    assert len(site.A.franchises(site.db, site.season.id)) == 2
+
+
+def test_team_batch_setup_picker_keeps_pasted_teams_and_honors_the_selected_auction(site, menu):
+    setup = site.A.create_season(site.db, 'CMU LEAGUE SEASON 6')
+    site.db.commit()
+    ctx = context()
+    event = update(text='/addauteam Vindhya Imperials - 551010')
+    run(menu.add_auction_teams_handler(event, ctx))
+    picker, kwargs = event.effective_message.replies[-1]
+    assert 'Choose the auction' in picker
+    button = next(b for row in kwargs['reply_markup'].inline_keyboard for b in row
+                  if b.text == 'CMU LEAGUE SEASON 6')
+    picked = update(callback=button.callback_data)
+    run(menu.callback_handler(picked, ctx))
+    preview, kwargs = picked.effective_message.replies[-1]
+    assert 'Review teams for CMU LEAGUE SEASON 6' in preview
+    assert 'Vindhya Imperials' in preview
+    assert ctx.user_data['franchise_season_id'] == setup.id
+    assert not site.A.franchises(site.db, setup.id)
+    confirm = kwargs['reply_markup'].inline_keyboard[0][0]
+    run(menu.callback_handler(update(callback=confirm.callback_data), ctx))
+    assert len(site.A.franchises(site.db, setup.id)) == 1
+    assert len(site.A.franchises(site.db, site.season.id)) == 2
+
+
+@pytest.mark.parametrize('bound', [True, False])
+def test_group_without_setup_auction_links_to_private_team_setup(site, menu, bound):
+    chat_id = site.season.chat_id
+    if not bound:
+        site.season.chat_id = None
+    site.season.status = site.A.STATUS_COMPLETED
+    setup = site.A.create_season(site.db, 'CMU LEAGUE SEASON 6')
+    site.db.commit()
+    ctx = context()
+    ctx.user_data['franchise_season_id'] = site.season.id
+    event = update(chat=chat_id, text='/addauteam Vindhya Imperials - 551010')
+    run(menu.add_auction_teams_handler(event, ctx))
+    response, kwargs = event.effective_message.replies[-1]
+    if bound:
+        assert site.season.name in response and 'completed' in response
+    else:
+        assert 'This group has no bound auction.' in response
+    assert kwargs['reply_markup'].inline_keyboard[0][0].url == 'https://t.me/AuctionTestBot?start=addauteam'
+
+    ctx.args = ['addauteam']
+    private = update(text='/start addauteam')
+    run(menu.menu_handler(private, ctx))
+    assert 'Paste the teams for <b>CMU LEAGUE SEASON 6</b>' in private.effective_message.replies[-1][0]
+    assert ctx.user_data[menu.PROMPT_KEY]['sid'] == setup.id
+    assert not site.A.franchises(site.db, setup.id)
+
+
 def test_same_chat_input_and_duplicate_reply_cannot_double_adjust_purse(site,menu):
     ctx=context();sid=site.season.id
     run(menu._start_form(update(),ctx,'purse',sid,site.owner.id))

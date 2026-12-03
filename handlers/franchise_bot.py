@@ -38,6 +38,7 @@ _menu_names={command.command for command in BOT_COMMANDS}
 BOT_COMMANDS.extend(BotCommand(name,description) for name,description in draft_command_menu() if name not in _menu_names)
 PROMPT_KEY = 'franchise_prompt'
 ADD_TEAMS_ACTION = 'native_auction_add_teams'
+CHOOSE_TEAMS_AUCTION = 'choose_teams_auction'
 ADD_TEAMS_EXAMPLE = 'Vindhya Imperials - @kural12, @lakshmi\nPune Pnch - @Xyz'
 ADD_TEAMS_FORMAT = (
     'Put one team on each line or separate teams with <code>|</code>. '
@@ -651,6 +652,9 @@ async def _show(update,context,view='home',sid=None,argument=''):
 async def menu_handler(update,context):
     _reset_prompt(context)
     args=list(context.args or [])
+    if args and args[0]=='addauteam' and update.effective_chat.id>0:
+        await _team_batch_command(update,context,None)
+        return
     sid=None
     view='home'
     if args:
@@ -685,7 +689,7 @@ async def cancel_handler(update,context):
     records=context.user_data.get('franchise_menu_actions',{})
     chat_id=update.effective_chat.id
     for key, record in list(records.items()):
-        if record['chat_id']==chat_id and record['action']==ADD_TEAMS_ACTION:
+        if record['chat_id']==chat_id and record['action'] in (ADD_TEAMS_ACTION,CHOOSE_TEAMS_AUCTION):
             records.pop(key)
     await _send(update,'Unfinished input cancelled. Open /auction to continue.')
 
@@ -704,44 +708,30 @@ async def sample_handler(update,context):
         parse_mode='HTML')
 
 
-def _auction_for_team_batch(db, actor, sid, chat_id):
+def _auction_for_team_batch(db, actor, sid, chat_id, *, choose):
     if not A.is_auction_admin(db, actor):
         raise W.AccessError('Only Auction Managers can add auction teams.')
     if chat_id < 0:
         season, _ = _resolve(db, actor, sid, chat_id)
         if season is None:
-            raise A.AuctionError('Bind an auction to this group with /bind, or select it privately with /auction.')
-    elif sid is None:
+            raise AT.SetupError('This group has no bound auction.')
+    elif choose:
         _, rows = W.resolve(db, actor, acquisition_mode='auction')
         setup = [row for row in rows if row.status == A.STATUS_SETUP]
-        if len(setup) != 1:
-            raise A.AuctionError('Open /auction and select the auction in setup first.')
-        season = setup[0]
+        season = next((row for row in setup if row.id == sid), None)
+        if season is None:
+            if not setup:
+                raise AT.SetupError('You have no Franchise Auctions in setup. Use /auction to create one.')
+            if len(setup) > 1:
+                return None, setup
+            season = setup[0]
     else:
         season, _ = _resolve(db, actor, sid, chat_id)
     AT.require_setup(db, season)
-    return season
+    return season, []
 
 
-async def _prompt_for_team_batch(update, context, sid):
-    actor, chat_id = _actor(update), update.effective_chat.id
-    if chat_id < 0:
-        await _show(update, context, 'teamroles', sid)
-        return
-
-    def target(db):
-        season = _auction_for_team_batch(db, actor, sid, chat_id)
-        return season.id, season.name
-
-    season_id, name = await run_session(get_session, target)
-    _prompt(context, update, dict(kind='team_batch', sid=season_id))
-    await _send(update, f'Paste the teams for <b>{_e(name)}</b> in one message.\n\n'
-                        f'<pre>{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}\n'
-                        'Send /cancel to stop.')
-
-
-async def _preview_team_batch(update, context, raw, sid):
-    actor, chat_id = _actor(update), update.effective_chat.id
+def _observed_team_contacts(update):
     message = update.effective_message
     reply = getattr(message, 'reply_to_message', None)
     people = [update.effective_user, getattr(reply, 'from_user', None)]
@@ -751,12 +741,39 @@ async def _preview_team_batch(update, context, raw, sid):
         username = getattr(person, 'username', None)
         if username and not getattr(person, 'is_bot', False):
             observed.setdefault(username.lower(), set()).add((person.id, person.first_name))
+    return observed
+
+
+async def _open_team_batch(update, context, sid, *, raw=None, observed=None, choose=False):
+    actor, chat_id = _actor(update), update.effective_chat.id
 
     def prepare(db):
-        season = _auction_for_team_batch(db, actor, sid, chat_id)
-        return season.id, season.name, AT.prepare(db, season, raw, observed)
+        season, options = _auction_for_team_batch(db, actor, sid, chat_id, choose=choose)
+        if season is None:
+            return None, [(row.id, row.name) for row in options]
+        entries = AT.prepare(db, season, raw, observed or {}) if raw is not None else None
+        return (season.id, season.name, entries), []
 
-    sid, name, entries = await run_session(get_session, prepare)
+    target, options = await run_session(get_session, prepare)
+    if target is None:
+        key = _store_action(context, chat_id, None, CHOOSE_TEAMS_AUCTION,
+                            {'ids': {season_id for season_id, _ in options}, 'raw': raw,
+                             'observed': observed})
+        rows = [[(name[:55], f'teamtarget:{key}:{season_id}')] for season_id, name in options]
+        rows.append([('Cancel', 'drop:'+key)])
+        await _send(update, 'Choose the auction to add teams to.',
+                    InlineKeyboardMarkup(_rows(actor, None, rows)))
+        return
+
+    sid, name, entries = target
+    if chat_id > 0:
+        context.user_data['franchise_season_id'] = sid
+    if raw is None:
+        _prompt(context, update, dict(kind='team_batch', sid=sid))
+        await _send(update, f'Paste the teams for <b>{_e(name)}</b> in one message.\n\n'
+                            f'<pre>{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}\n'
+                            'Send /cancel to stop.')
+        return
     key = _store_action(context, chat_id, sid, ADD_TEAMS_ACTION, {'entries': entries})
     count = len(entries)
     lines = [f'<b>Review teams for {_e(name)}</b>']
@@ -772,19 +789,34 @@ async def _preview_team_batch(update, context, raw, sid):
     await _send(update, '\n'.join(lines), markup)
 
 
-async def add_auction_teams_handler(update, context):
+def _private_team_setup_markup(context):
+    username = getattr(context.bot, 'username', None)
+    if username:
+        button = InlineKeyboardButton('Choose setup auction privately', url=f'https://t.me/{username}?start=addauteam')
+        return InlineKeyboardMarkup([[button]])
+    return None
+
+
+async def _team_batch_command(update, context, raw):
     chat_id = update.effective_chat.id
-    sid = _current_sid(context) if chat_id > 0 else None
-    parts = (update.effective_message.text or '').split(maxsplit=1)
+    private = chat_id > 0
     try:
-        if len(parts) == 2:
-            await _preview_team_batch(update, context, parts[1], sid)
-        elif chat_id > 0:
-            await _prompt_for_team_batch(update, context, sid)
+        if raw is not None or private:
+            await _open_team_batch(update, context, _current_sid(context) if private else None,
+                                   raw=raw, observed=_observed_team_contacts(update), choose=private)
         else:
-            await _send(update, f'<pre>/addauteam\n{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}')
+            await _send(update, f'<pre>/addauteam\n{ADD_TEAMS_EXAMPLE}</pre>\n\n{ADD_TEAMS_FORMAT}',
+                        _private_team_setup_markup(context))
+    except AT.SetupError as exc:
+        hint = '' if private else '\nFor another auction, use /addauteam in a private chat with this bot.'
+        await _send(update, _e(str(exc), 3000)+hint, None if private else _private_team_setup_markup(context))
     except (A.AuctionError, AuctionWorkerBusy) as exc:
         await _send(update, _e(str(exc), 3000))
+
+
+async def add_auction_teams_handler(update, context):
+    parts = (update.effective_message.text or '').split(maxsplit=1)
+    await _team_batch_command(update, context, parts[1] if len(parts) == 2 else None)
 
 
 async def _start_form(update,context,key,sid,team_id=None,role_key=None):
@@ -877,7 +909,10 @@ async def callback_handler(update,context):
             packet=await run_session(get_session,preview_import,commit=True)
             await _send(update,packet['text'],packet.get('markup'),blocks=packet.get('blocks'));return
         if kind=='v':await _show(update,context,parts[1],sid,':'.join(parts[2:]));return
-        if kind=='teambatch':await _prompt_for_team_batch(update,context,sid);return
+        if kind=='teambatch':
+            if update.effective_chat.id<0:await _show(update,context,'teamroles',sid)
+            else:await _open_team_batch(update,context,sid)
+            return
         if kind=='f':await _start_form(update,context,parts[1],sid,int(parts[2]) if len(parts)>2 else None);return
         if kind=='role':await _start_form(update,context,'role',sid,int(parts[2]),parts[1]);return
         if kind=='s':
@@ -919,11 +954,19 @@ async def callback_handler(update,context):
             key=_store_action(context,update.effective_chat.id,sid,action,values)
             await _send(update,'Confirm '+_e(action[6:].replace('_',' '))+' for this auction? The current lot and price will be checked again.',InlineKeyboardMarkup(_rows(_actor(update),sid,[[('Confirm','op:'+key),('Back','v:control')]])))
             return
-        if kind in ('op','drop'):
+        if kind in ('op','drop','teamtarget'):
             records=context.user_data.get('franchise_menu_actions',{})
             record=records.get(parts[1])
             if not record or record['sid']!=sid or record['chat_id']!=update.effective_chat.id or time.monotonic()-record['created']>600:
                 raise A.AuctionError('This action expired. Open a fresh menu.')
+            if kind=='teamtarget':
+                target=int(parts[2])
+                values=record['values']
+                if record['action']!=CHOOSE_TEAMS_AUCTION or target not in values['ids']:
+                    raise A.AuctionError('Choose an auction from the list.')
+                records.pop(parts[1])
+                await _open_team_batch(update,context,target,raw=values['raw'],observed=values['observed'])
+                return
             records.pop(parts[1])
             if kind=='drop':
                 await _send(update,'Team addition cancelled.');return
@@ -990,7 +1033,7 @@ async def prompt_handler(update,context):
     try:
         raw=update.effective_message.text or ''
         if record['kind']=='team_batch':
-            await _preview_team_batch(update,context,raw,record['sid'])
+            await _open_team_batch(update,context,record['sid'],raw=raw,observed=_observed_team_contacts(update))
             raise ApplicationHandlerStop
         if record['kind']=='setting':
             value=parse_value(record['key'],raw)
