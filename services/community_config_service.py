@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 5
 MIN_PLAYER_RATING = 80
-DEFAULT_MYSTERY_BLUR = 24
+DEFAULT_MYSTERY_BLUR = 19
 
 GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
 
