@@ -118,9 +118,16 @@ def over(state, summary, before):
                       "commentary": ball["text"], "score": state["event_last_over"]["score"],
                       "overs": ball.get("over")}
             _capture(state, f"media:{key}:{index}", media=event, fields=fields)
+    from services.event_media_service import default_milestone_message
     milestone_events = milestones.detect(state, before, summary)
     for index, (event, fields) in enumerate(milestone_events):
-        _capture(state, f"milestone:{key}:{index}", media=event, fields=fields)
+        # Carry the built-in text under a side key (not ``text``, which would move
+        # the payload into the cards_only bucket): send_due falls back to it when
+        # fire_event_media returns falsy, so a milestone never silently vanishes.
+        # A successful or deliberately suppressed send keeps fire_event_media
+        # truthy, so the fallback never double-posts.
+        _capture(state, f"milestone:{key}:{index}", media=event, fields=fields,
+                 fallback_text=default_milestone_message(event, fields) or None)
     _capture_drama(state, summary, key, milestone_events, common)
 
 
@@ -303,11 +310,15 @@ async def send_due(bot, match_kind=None, match_id=None, *, limit=24, cards_only=
                     SimpleNamespace(bot=bot, bot_data=MEDIA_COOLDOWNS), chat, payload["media"],
                     fields=payload["fields"], cooldown=payload["media"] in ("four", "six", "wicket"))
                 message_id = None
-                if not sent and payload.get("text"):
+                fallback = payload.get("text") or payload.get("fallback_text")
+                if not sent and fallback:
                     # A card that carries both takes the built-in text when no
                     # admin clip is configured, exactly as
                     # cipl_play._announce_drama_async falls back for a drop.
-                    message = await _send_card(bot, chat, payload, markup)
+                    # Milestones keep their text in ``fallback_text`` so they stay
+                    # in the media pass; borrow it here only when nothing was sent.
+                    card = payload if payload.get("text") else {**payload, "text": fallback}
+                    message = await _send_card(bot, chat, card, markup)
                     message_id = message.message_id
             elif "summary" in payload:
                 png = await asyncio.to_thread(_render_summary, payload["summary"])

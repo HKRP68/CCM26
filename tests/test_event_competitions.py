@@ -194,6 +194,46 @@ def test_ai_vs_ai_settlement_is_idempotent(sessions, monkeypatch):
         assert counts() == before
 
 
+def test_dm_played_fixture_broadcasts_only_to_dms_not_the_group(sessions, monkeypatch):
+    """A fixture opened in the managers' DMs is delivered only to those DMs; the
+    registration group is not a passive spectator feed (the picker-leak fix)."""
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    group = -5551
+    with sessions() as db:
+        event = _new(db)
+        host, guest = _users(db)
+        room = competitions.create(db, host, event.id, "multi", "team-0", NOW, chat_id=group)
+        competitions.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", chat_id=group)
+        fixture = db.scalar(select(StudioFixture))
+        now = max(NOW, fixture.opens_at)
+        # Each captain opens the fixture from their own DM -> DM setup receipts.
+        competitions.setup(db, host, fixture.id, now, action="ready", version=fixture.version,
+                           chat_id=host.telegram_id)
+        competitions.setup(db, guest, fixture.id, now, action="ready", version=fixture.version,
+                           chat_id=guest.telegram_id)
+        chats = competitions.fixture_chats(db, fixture, room, [host, guest])
+        assert chats == {host.telegram_id, guest.telegram_id}
+        assert group not in chats
+
+
+def test_group_played_fixture_still_broadcasts_to_the_group(sessions, monkeypatch):
+    """When setup runs in the group, the group IS the play surface and keeps
+    receiving the live match (group-play is preserved)."""
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    group = -5552
+    with sessions() as db:
+        event = _new(db)
+        host, guest = _users(db)
+        room = competitions.create(db, host, event.id, "multi", "team-0", NOW, chat_id=group)
+        competitions.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", chat_id=group)
+        fixture = db.scalar(select(StudioFixture))
+        now = max(NOW, fixture.opens_at)
+        # No chat_id -> setup receipts land on the group, as the group-play flow does.
+        competitions.setup(db, host, fixture.id, now, action="ready", version=fixture.version)
+        chats = competitions.fixture_chats(db, fixture, room, [host, guest])
+        assert chats == {group}
+
+
 @pytest.mark.parametrize("mode", ["solo", "multi"])
 def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
     from handlers.event_competitions import _setup_panel, event_panel
