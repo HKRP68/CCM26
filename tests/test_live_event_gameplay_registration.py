@@ -392,6 +392,59 @@ def test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_resta
     assert bot.edits == []
 
 
+def test_milestone_media_falls_back_to_text_when_no_clip_is_sent(sessions, monkeypatch):
+    """A milestone card keeps its text under ``fallback_text`` (not ``text``,
+    which would pull it out of the media pass). When ``fire_event_media`` sends
+    nothing — a transient error, or no configured clip that could be posted —
+    the media pass still delivers the milestone's own text, so a milestone
+    never silently vanishes the way the reporter saw (only the six GIF arrived)."""
+    bind_services(monkeypatch, sessions)
+    chat = -4242
+    with sessions() as db:
+        db.add(StudioMatchBroadcast(
+            match_kind="competition", match_id=777, source="milestone:1-3:0", chat_id=chat,
+            payload={"media": "fifty", "fields": {"player": "Rohit"},
+                     "fallback_text": "Fifty for Rohit brings up his half-century."},
+            due_at=NOW))
+        db.commit()
+
+    media = AsyncMock(return_value=False)
+    monkeypatch.setattr("services.event_media_service.fire_event_media", media)
+    bot = BotTranscript()
+    asyncio.run(broadcast.send_due(bot, "competition", 777, media_only=True, chat_id=chat))
+
+    media.assert_awaited_once()
+    assert len(bot.sent) == 1 and "Fifty for Rohit" in bot.sent[0].text
+    with sessions() as db:
+        row = db.scalar(select(StudioMatchBroadcast).filter_by(match_id=777, source="milestone:1-3:0"))
+        assert row.delivered_at and not row.failure
+
+
+def test_milestone_media_does_not_double_post_when_the_clip_is_sent(sessions, monkeypatch):
+    """When the clip (or its configured text) is actually sent, the fallback
+    must not fire — no milestone is posted twice."""
+    bind_services(monkeypatch, sessions)
+    chat = -4243
+    with sessions() as db:
+        db.add(StudioMatchBroadcast(
+            match_kind="competition", match_id=778, source="milestone:1-3:0", chat_id=chat,
+            payload={"media": "fifty", "fields": {"player": "Rohit"},
+                     "fallback_text": "Fifty for Rohit brings up his half-century."},
+            due_at=NOW))
+        db.commit()
+
+    media = AsyncMock(return_value=True)
+    monkeypatch.setattr("services.event_media_service.fire_event_media", media)
+    bot = BotTranscript()
+    asyncio.run(broadcast.send_due(bot, "competition", 778, media_only=True, chat_id=chat))
+
+    media.assert_awaited_once()
+    assert bot.sent == []
+    with sessions() as db:
+        row = db.scalar(select(StudioMatchBroadcast).filter_by(match_id=778, source="milestone:1-3:0"))
+        assert row.delivered_at and not row.failure
+
+
 def test_upgrade_makes_a_new_draft_and_preserves_published_revision(sessions):
     with sessions() as db:
         event = _publish(db, _seed(db))

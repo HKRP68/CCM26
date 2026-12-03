@@ -1,5 +1,75 @@
 # AI handover
 
+## Live Event live-match delivery — group leak + missing milestones (Round 2)
+
+Development branch `ccr-9a872061-wywix2`. Do **not** push to `main`.
+
+Two bugs reported while play-testing a group-hosted tournament fixture played in the bot DM:
+(1) the live match — over cards and the interactive batsman/bowler picker — was **mirrored
+into the registration group** even though the manager played in their DM; (2) **milestone
+messages** (fifty/century/hat-trick/team-100/…) didn't appear, only a boundary "six GIF".
+
+**Bug 1 — group leak. Fix: one line in `services/event_studio_competition.py:fixture_chats`.**
+All live-match delivery to a chat flows through `fixture_chats(db, row, room, accounts)`, whose
+two callers are the read-only broadcast (`_queue_cards → broadcast.enqueue`) and the
+interactive prompt (`handlers/event_competitions.py` `send_timeout_prompt → present_picker`).
+For a group-hosted room it returned `{room.chat_id, *subscribed}` — it **force-added the
+registration group** on top of the real play surfaces. `subscribed` is the set of setup-picker
+receipts (`StudioMatchPicker` with `match_kind in SETUP_PICKERS`), written by `_watch_setup` at
+the chat where each captain did setup: their **DM** when they open the fixture in DM
+(`chat_id = telegram_id`), the **group** when setup runs in the group. So `subscribed` already
+encodes the true play surface(s); the group leak was purely the force-add. Changed to:
+```python
+if room.chat_id:
+    return set(subscribed) or {room.chat_id}   # was: {room.chat_id, *subscribed}
+```
+DM-played → only the captains' DMs; group-played → the group; no receipts (shouldn't happen at
+match time) → falls back to `{room.chat_id}`. Both callers (cards + picker) inherit it. The
+private/solo branch (`room.chat_id is None`) is unchanged. Backward-compatible: the gameplay
+suite drives setup with `chat_id=None` → group receipts → `subscribed = {group}`, so group-play
+keeps broadcasting.
+
+**Bug 2 — missing milestones. Primary cause: stale deploy.** The milestone pipeline is correct
+on this branch — `broadcast.over` captures every `milestones.detect(...)` event as a
+`milestone:` payload and the media-only pass delivers it via `send_due → fire_event_media`
+(which posts `default_milestone_message` text when no clip is configured, `messages_enabled`
+defaulting True). The user's bot predates that media-only pass; before it, milestone/boundary
+media was only drained by the slow ~20s background sweep and swallowed by the anti-spam window
+— exactly "only a six GIF trickles through". **The deployed code needs to be updated to this
+branch.** **Latent fragility hardened (real fix):** a `milestone:` payload carried only
+`{media, fields}` (no text), so if `fire_event_media` ever returned falsy (transient error) the
+milestone was silently dropped. `broadcast.over` now attaches the built-in text under a
+**side key `fallback_text`** (NOT `text` — `_reserve` buckets by `payload["text"]` presence, so
+`text` would move milestones into the cards_only pass and break the media/cards split), and
+`send_due`'s media branch reads `payload.get("text") or payload.get("fallback_text")` and sends
+`{**payload, "text": fallback}` only when nothing was sent. A successful or deliberately
+suppressed send keeps `fire_event_media` truthy → no double-post.
+
+**Modified files (Round 2):**
+- `services/event_studio_competition.py` — `fixture_chats` group-leak one-liner (Bug 1).
+- `services/event_studio_broadcast.py` — `over()` attaches `fallback_text=default_milestone_message(...)`;
+  `send_due()` media branch reads `text or fallback_text` and promotes it to `text` only for the send (Bug 2).
+- `tests/test_event_competitions.py` — `test_dm_played_fixture_broadcasts_only_to_dms_not_the_group`
+  (verified to **fail without the fix**: returns `{group, 1000, 1001}`), and
+  `test_group_played_fixture_still_broadcasts_to_the_group` (group-play preserved).
+- `tests/test_live_event_gameplay_registration.py` —
+  `test_milestone_media_falls_back_to_text_when_no_clip_is_sent` (verified to **fail without the
+  fix**: nothing delivered), and `test_milestone_media_does_not_double_post_when_the_clip_is_sent`
+  (fallback stays silent when the clip/text was sent).
+
+**Test results** (`pytest-asyncio` 0.26.0, Python 3.13):
+```sh
+python3 -m pytest -q --asyncio-mode=auto tests/test_event_competitions.py \
+    tests/test_live_event_cipl_parity.py tests/test_live_event_gameplay_registration.py
+```
+- **Baseline (HEAD, changes stashed):** `61 passed, 4 skipped`.
+- **After Round 1 + Round 2 changes:** `65 passed, 4 skipped` (+4 new tests; no regressions).
+
+**ACTION FOR THE USER: redeploy the `ccr-9a872061-wywix2` branch** — Bug 2's visible symptom
+(milestones not arriving) is most likely the stale deploy, which this branch already fixes.
+
+**Next step:** none required. Optional: a MiniApp-vs-Telegram cross-surface delivery test.
+
 ## Live Event fixture setup — stale-version Start/toss no-op fix
 
 Development branch `ccr-9a872061-wywix2`. Do **not** push to `main`.

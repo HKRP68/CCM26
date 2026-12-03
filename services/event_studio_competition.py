@@ -863,7 +863,12 @@ def fixture_chats(db, row, room, accounts):
         StudioMatchPicker.match_id == row.id, StudioMatchPicker.match_kind.in_(SETUP_PICKERS),
         or_(StudioMatchPicker.chat_id < 0, StudioMatchPicker.chat_id.in_(ids)))).all()
     if room.chat_id:
-        return {room.chat_id, *subscribed}
+        # Deliver only to the surfaces the fixture is actually played on (each
+        # captain's setup receipt). A fixture opened in managers' DMs stays in
+        # those DMs; the registration group is not a passive spectator feed and
+        # only takes part when setup/play happened there. Fall back to the group
+        # if no receipt exists yet.
+        return set(subscribed) or {room.chat_id}
     return {*subscribed, *(account.telegram_id for account in accounts if not account.dm_blocked)}
 
 
