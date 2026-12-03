@@ -2,106 +2,151 @@
   "AKT": {
     "name": "ATLÉTICO KOLKATA THUNDERBOLTS",
     "primary": "#7029D8",
-    "secondary": "#FFD600",
+    "secondary": "#211B50",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#FFFFFF",
+    "accent": "#C7B47D",
+    "highlight": "#EBE0FF",
+    "story": "Thunder strike"
   },
   "GJS": {
     "name": "GUJARATI SHERRS",
     "primary": "#FF7900",
-    "secondary": "#10234D",
+    "secondary": "#512D19",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#D8AC55",
+    "highlight": "#FFF0D6",
+    "story": "Claw signature"
   },
   "PRA": {
     "name": "PRAYAGRAJ ARCHERS",
     "primary": "#0E4C92",
-    "secondary": "#FFB253",
+    "secondary": "#A8CED8",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#101014",
+    "accent": "#126D78",
+    "highlight": "#E4F2FF",
+    "story": "Sangam arrow"
   },
   "TDR": {
     "name": "TAMIL NADU DRAGONS",
     "primary": "#F35A5B",
-    "secondary": "#1E1E24",
+    "secondary": "#641D2C",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#C88C59",
+    "highlight": "#FFE0DB",
+    "story": "Coiling dragon"
   },
   "LKN": {
     "name": "LUCKNOW NAWABS",
     "primary": "#D8C3F0",
     "secondary": "#48264F",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#C5AB91",
+    "highlight": "#F6EEFF",
+    "story": "Nawabi feather"
   },
   "BBA": {
     "name": "BIHAR BABUAANS",
     "primary": "#C8A12B",
-    "secondary": "#30210F",
+    "secondary": "#49321B",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#858345",
+    "highlight": "#FFF0BB",
+    "story": "Rising sun"
   },
   "ROB": {
     "name": "RAJASTHAN OBSIDIAN",
     "primary": "#101419",
-    "secondary": "#E8CFAB",
+    "secondary": "#414B55",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#FFFFFF",
+    "accent": "#C3AD90",
+    "highlight": "#E1E3E5",
+    "story": "Obsidian facets"
   },
   "GGL": {
     "name": "GUWAHATI GLADIATORS",
     "primary": "#00683C",
-    "secondary": "#C8F6A2",
+    "secondary": "#B8B16A",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#101014",
+    "accent": "#218C68",
+    "highlight": "#CEF3D9",
+    "story": "Rhino charge"
   },
   "LRJ": {
     "name": "LOS REYES JAIPUR",
     "primary": "#E7549D",
-    "secondary": "#310B28",
+    "secondary": "#51173E",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#D1A08E",
+    "highlight": "#FFDAEB",
+    "story": "Jharokha crown"
   },
   "TRT": {
     "name": "TRICHY TITANS",
     "primary": "#805036",
-    "secondary": "#C9E9FF",
+    "secondary": "#F2D9BF",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#101014",
+    "accent": "#B39B55",
+    "highlight": "#C18A64",
+    "story": "Titan's grip"
   },
   "DHB": {
     "name": "DEHRADUN BLAZE",
     "primary": "#55BDEB",
-    "secondary": "#232B60",
+    "secondary": "#294D9B",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#A5C8D6",
+    "highlight": "#E0F5FF",
+    "story": "Himalayan flame"
   },
   "KTK": {
     "name": "KOCHI TUSKERS KERALA",
     "primary": "#40CFBF",
-    "secondary": "#073B3B",
+    "secondary": "#166B50",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#D5BE8C",
+    "highlight": "#F6F1DF",
+    "story": "Tusk and backwater"
   },
   "HYD": {
     "name": "HASTINAPUR YODHA",
     "primary": "#A3ADB9",
-    "secondary": "#28394D",
+    "secondary": "#344E6C",
     "ink": "#101014",
-    "altInk": "#FFFFFF"
+    "altInk": "#FFFFFF",
+    "accent": "#AA9069",
+    "highlight": "#F0F4F8",
+    "story": "Warrior's sword"
   },
   "VIM": {
     "name": "VINDHYA IMPERIALS",
     "primary": "#A60E2D",
     "secondary": "#FFF1D6",
     "ink": "#FFFFFF",
-    "altInk": "#101014"
+    "altInk": "#101014",
+    "accent": "#D5AC85",
+    "highlight": "#69091C",
+    "story": "Imperial eagle"
   },
-  "QTF": {
-    "name": "QUALIFIED TEAM",
-    "primary": "#C6D957",
-    "secondary": "#27350C",
-    "ink": "#101014",
-    "altInk": "#FFFFFF"
+  "HYL": {
+    "name": "HYDERABAD LIONS",
+    "primary": "#142B49",
+    "secondary": "#D4B36A",
+    "ink": "#FFFFFF",
+    "altInk": "#101014",
+    "accent": "#416786",
+    "highlight": "#F5E9CE",
+    "story": "Crowned lion and tail"
   }
 }

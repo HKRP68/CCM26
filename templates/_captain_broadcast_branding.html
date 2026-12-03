@@ -8,13 +8,14 @@
     <div class="cm-form-grid">
       <label>Season 6 artwork
         <select name="artwork_preset">
-          <option value="">Team colours</option>
+          <option value="auto" {{ 'selected' if 'preset' not in broadcast_branding }}>Automatic · match franchise name</option>
+          <option value="" {{ 'selected' if broadcast_branding.get('preset') == '' }}>Team colours only</option>
           {% for code, preset in broadcast_presets.items() %}
-          <option value="{{ code }}" {{ 'selected' if broadcast_branding.preset == code }}>{{ preset.name }}</option>
+          <option value="{{ code }}" {{ 'selected' if broadcast_branding.preset == code or (broadcast_branding.preset == 'QTF' and code == 'HYL') }}>{{ preset.name }} · {{ preset.story }}</option>
           {% endfor %}
         </select>
       </label>
-      {% for mode, label in [('home', 'Primary header'), ('alternate', 'Alternate header')] %}
+      {% for mode, label in [('home', 'Primary header'), ('alternate', 'Secondary header')] %}
       <div>
         <label for="broadcast-header-{{ mode }}">{{ label }}</label>
         <input id="broadcast-header-{{ mode }}" type="file" name="{{ mode }}" accept="image/png,image/webp">
@@ -24,7 +25,7 @@
       </div>
       {% endfor %}
     </div>
-    <p style="color:var(--muted);font-size:.82rem;">PNG or WebP, up to 5 MB per file. Use transparent padding around the portrait subject.</p>
+    <p style="color:var(--muted);font-size:.82rem;">Each Season 6 preset includes primary and secondary themed artwork. Custom header uploads override the corresponding preset. PNG or WebP, up to 5 MB per file. Use transparent padding around the portrait subject.</p>
     <button class="btn btn-primary" type="submit">Save header artwork</button>
   </form>
 
@@ -73,7 +74,7 @@
     <summary>Live branding preview</summary>
     <div class="cm-form-grid">
       <label>Header artwork
-        <select name="header"><option value="home">Primary</option><option value="alternate">Alternate</option></select>
+        <select name="header"><option value="home">Primary</option><option value="alternate">Secondary</option></select>
       </label>
     </div>
     <p role="status" id="broadcast-preview-status"></p>

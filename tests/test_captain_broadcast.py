@@ -363,3 +363,50 @@ def test_png_dimensions_four_player_tables_dual_badges_and_escaped_values(event)
             assert face.get_attribute("preserveAspectRatio") == "xMidYMid meet"
         finally:
             chrome.close()
+
+
+def test_v4_season_artwork_register_and_both_colourways():
+    from services.captain_broadcast_artwork import MOTIFS, render_artwork
+
+    presets = branding.presets()
+    assert len(presets) == 15
+    assert "QTF" not in presets
+    assert presets["HYL"]["name"] == "HYDERABAD LIONS"
+    assert presets["HYL"]["primary"] == "#142B49"
+    assert presets["HYL"]["secondary"] == "#D4B36A"
+    assert presets["HYD"]["name"] == "HASTINAPUR YODHA"
+    assert set(presets) == set(MOTIFS)
+    assets = set()
+    for code, p in presets.items():
+        for mode in branding.HEADER_MODES:
+            blob = render_artwork(code, mode, p["primary"], p["secondary"],
+                                  p["accent"], p["highlight"])
+            assert blob not in assets
+            assets.add(blob)
+            with Image.open(io.BytesIO(blob)) as img:
+                assert img.format == "WEBP" and img.size == (1200, 480)
+
+
+def test_v4_hyderabad_legacy_alias_custom_colours_and_replay(event):
+    from types import SimpleNamespace
+
+    db, _, teams, *_ = event
+    team = SimpleNamespace(id=teams[0].id, name="Hyderabad Lion's", short_name="QTF",
+                           primary_color="#C6D957", secondary_color="#27350C",
+                           logo_url=None, broadcast_branding_json='{"preset":"QTF"}')
+    side = card._side_snapshot(team, None, None, 1, 6)
+    assert (side["preset"], side["code"], side["artwork_revision"]) == ("HYL", "HYL", 4)
+    assert (side["primary"], side["secondary"]) == ("#142B49", "#D4B36A")
+    view = card._side_view(db, side, team.name, None)
+    assert view["home"] != view["alternate"]
+    assert view["home"].startswith("data:image/webp")
+    old = dict(side, preset="QTF", code="QTF", primary="#C6D957", secondary="#27350C")
+    old.pop("artwork_revision")
+    assert card._side_view(db, old, "Qualified Team", None)["home"] == branding.bundled("qtf-home.webp")
+
+    team.broadcast_branding_json = "{}"
+    assert branding.resolve_preset(team, None, {}) == "HYL"
+    assert branding.resolve_preset(team, None, {"preset": ""}) is None
+    team.primary_color = "#123456"
+    assert card._side_snapshot(team, None, None, 1, 6)["primary"] == "#123456"
+    assert card._side_snapshot(team, None, None, 1, 7)["preset"] is None
