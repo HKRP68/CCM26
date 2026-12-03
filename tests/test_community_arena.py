@@ -336,7 +336,7 @@ class Generators(Base):
         from services import community_game_service as G
         for cfg in (self.cfg, {}):
             payload = G.generate_payload(self.s, "mystery", cfg)
-            self.assertEqual(payload["question"]["blur"], 19)
+            self.assertEqual(payload["question"]["blur"], 16)
 
     def test_wordle_intro_uses_the_selected_surname_letters(self):
         from services import community_game_service as G

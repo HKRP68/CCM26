@@ -9,8 +9,8 @@ Development branch `codex/community-mini-game-updates` starts from `6494df4`.
   floor of 80 for all six games, including when a legacy setting is lower.
   Higher minimums and the other eligibility filters still apply.
 - `services/community_config_service.py` lowers the default Mystery Card blur
-  radius from 30 to 24, then to 19 in the follow-up. The second adjustment
-  rounds the requested 20% reduction from 24 to the nearest whole radius.
+  radius from 30 to 24, then to 19 and 16 in the follow-ups. The 20% and 15%
+  reductions use the previous radius and round to the nearest whole radius.
   `services/community_game_service.py` and
   `handlers/community_games.py` use that default throughout generation and
   delivery. A failed blur uses the existing text fallback.
@@ -38,6 +38,11 @@ For the follow-up, the first command passed 30 tests and 2 subtests on
 afterward. A mocked Telegram launch sent the radius-19 PNG at its original
 dimensions. The comparison at 280 and 474 pixels wide showed the lighter
 blur with the sample name still obscured.
+
+For the radius-16 follow-up, the first command passed 30 tests and 2 subtests
+on `b01de5c` before the change. The second passed 72 tests and 4 subtests
+afterward. The mocked launch sent the radius-16 PNG at its original
+dimensions. The sample name remained obscured at both comparison widths.
 
 The remaining check after deployment is to launch Mystery Card and Wordle from
 the official group's admin controls and verify the rendering in Telegram.
