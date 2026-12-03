@@ -97,6 +97,103 @@ def test_fixture_setup_concurrent_captains_and_stale_decisions(sessions, monkeyp
                                 fixture.state["bowl_xi"][-1]["roster_id"], now, source="app")
 
 
+def _setup(sessions, user_id, fixture_id, now, *, action=None, version=None, value=None, source="app"):
+    with sessions() as db:
+        panel = competitions.setup(db, db.get(User, user_id), fixture_id, now,
+                                   action=action, version=version, value=value, source=source)
+        db.commit()
+        return panel
+
+
+def test_stale_start_after_opponent_action_still_launches(sessions, monkeypatch):
+    """Regression for the 'fixture changed / open its latest setup' Start-Match bug.
+
+    A Start button is rendered carrying the fixture version at that moment. If the
+    opponent then makes any legitimate independent change (here: picking their own
+    captain), the shared version bumps and the Start button goes stale. It must still
+    launch — before the fix it silently no-opped and the captain was bounced back to a
+    reopened setup screen.
+    """
+    from models_events import StudioAudit
+
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    monkeypatch.setattr(competitions, "randbelow", lambda _: 0)
+    with sessions() as db:
+        event = _new(db)
+        host, guest = _users(db)
+        room = competitions.create(db, host, event.id, "multi", "team-0", NOW)
+        competitions.change_lobby(db, guest, room.id, "claim", NOW, team="team-1", invite=room.invite)
+        fixture = db.scalar(select(StudioFixture))
+        fixture_id, host_id, guest_id, now = fixture.id, host.id, guest.id, max(NOW, fixture.opens_at)
+        original = fixture.version
+        db.commit()
+
+    call = lambda uid, **kw: _setup(sessions, uid, fixture_id, now, **kw)
+    call(host_id, action="ready", version=original)
+    call(guest_id, action="ready", version=original)
+    ready = call(host_id)
+    assert ready["all_ready"]
+    toss = call(host_id, action="coin", version=ready["version"], value="heads")
+    elected = call(host_id, action="elect", version=toss["version"], value="bat")
+    call(host_id, action="default", version=elected["version"])
+    confirmed = call(guest_id, action="default", version=call(guest_id)["version"])
+    assert confirmed["all_confirmed"]
+    # The Start button the host currently holds carries this version.
+    stale_start_version = call(host_id)["version"]
+    # Guest independently picks their captain — a legitimate action that bumps the
+    # shared fixture version and makes the host's Start button stale.
+    guest_panel = call(guest_id)
+    bumped = call(guest_id, action="captain", version=guest_panel["version"],
+                  value=guest_panel["confirmed_xi"][2])
+    assert bumped["version"] > stale_start_version
+    # Still fully confirmed, so the stale Start must launch rather than no-op.
+    started = call(host_id, action="start", version=stale_start_version)
+    assert started["status"] == "in_progress"
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(StudioAudit)
+                         .filter_by(action="fixture_started")) == 1
+
+
+def test_ai_vs_ai_settlement_is_idempotent(sessions, monkeypatch):
+    """A completed AI-vs-AI fixture that is run again must not duplicate its result,
+    team performances, contributions, rewards or star claims."""
+    from models_events import StudioTeamPerformance
+
+    monkeypatch.setenv("EVENT_STUDIO_MULTIPLAYER", "1")
+    with sessions() as db:
+        live = _new(db, teams=4)
+        host, guest = _users(db)
+        config = studio.revision(db, live, published=True).config
+        first = config["fixtures"][0]
+        room = competitions.create(db, host, live.id, "multi", first["home"], NOW)
+        competitions.change_lobby(db, guest, room.id, "claim", NOW, team=first["away"], invite=room.invite)
+        competitions.change_lobby(db, host, room.id, "start", NOW, version=room.version)
+        fixtures = db.scalars(select(StudioFixture).filter_by(competition_id=room.id)).all()
+        anchor = next(row for row in fixtures if row.fixture_key == first["key"])
+        pure_ai = next(row for row in fixtures if row.home not in (anchor.home, anchor.away)
+                       and row.away not in (anchor.home, anchor.away) and row.opens_at == anchor.opens_at)
+        pure_ai_id, pure_ai_deadline = pure_ai.id, pure_ai.deadline
+        for _ in range(8):
+            competitions.run_fixture(db, pure_ai_id, max(NOW, pure_ai.opens_at), budget=8)
+        settled = db.get(StudioFixtureResult, pure_ai_id)
+        assert settled.kind == "completed"
+        detail = settled.detail["scorecard"]
+        assert detail["controllers"] == {pure_ai.home: "ai", pure_ai.away: "ai"}
+        assert len(detail["players"]) == 22 and len(detail["innings"]) == 2
+
+        def counts():
+            return (db.scalar(select(func.count()).select_from(StudioFixtureResult)),
+                    db.scalar(select(func.count()).select_from(StudioTeamPerformance).filter_by(fixture_id=pure_ai_id)),
+                    db.scalar(select(func.count()).select_from(StudioContribution)),
+                    db.scalar(select(func.count()).select_from(StudioCompetitionReward)),
+                    db.scalar(select(func.count()).select_from(StudioStarClaim)))
+
+        before = counts()
+        for _ in range(4):
+            competitions.run_fixture(db, pure_ai_id, pure_ai_deadline + timedelta(seconds=5), budget=8)
+        assert counts() == before
+
+
 @pytest.mark.parametrize("mode", ["solo", "multi"])
 def test_mixed_fixture_routes_by_assigned_managers(sessions, monkeypatch, mode):
     from handlers.event_competitions import _setup_panel, event_panel
