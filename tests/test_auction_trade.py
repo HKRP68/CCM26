@@ -953,6 +953,55 @@ class Commands(TradeCase):
     def _buttons(self, markup):
         return [b.callback_data for row in markup.inline_keyboard for b in row]
 
+    def test_owner_and_co_owner_can_trade_while_paused(self):
+        from handlers import auction_trade as H
+        A, T = self.A, self.T
+        for uid in (ALICE, BOB):
+            A.remove_auction_admin(self.session, uid)
+        A.set_co_owners(self.session, self.csk, [CAROL])
+        A.set_team_managers(self.session, self.mi, [987654])
+        A.undo_sale(self.session, self.season, self.lot_named("Mukesh"), now=NOW)
+        A.pause(self.session, self.season)
+        self.session.commit()
+
+        text, _ = self.command(H.atrade_handler, ALICE, "Chennai")
+        self.assertIn("TRADE BUILDER", text)
+        self.assertIn("called off", self.command(H.atradecancel_handler, ALICE)[0])
+        text, _ = self.command(H.atrade_handler, CAROL, "Mumbai")
+        self.assertIn("TRADE BUILDER", text)
+        trade = T.live_trade_for(self.session, self.season, self.csk.id)
+        self.assertEqual(trade.phase, T.PHASE_MID_AUCTION)
+
+        virat = self.lot_named("Virat")
+        jasprit = self.lot_named("Jasprit")
+        toggle = f"au_tr_t_{trade.id}_{jasprit.id}_a_0"
+        A.start(self.session, self.season, now=NOW)
+        self.session.commit()
+        text, alert = self.press(toggle, CAROL)
+        self.assertTrue(alert)
+        self.assertIn("Auction Managers", text)
+        A.pause(self.session, self.season)
+        self.session.commit()
+
+        self.assertTrue(self.press(toggle, 987654)[1])
+        self.assertIn("Auction Managers", self.command(H.atrade_handler, 987654, "Chennai")[0])
+        self.assertIn("is on the trade block", self.command(H.atradeblock_handler, CAROL, "add", jasprit.name)[0])
+        self.assertIn("is off the trade block", self.command(H.atradeblock_handler, CAROL, "remove", jasprit.name)[0])
+        self.assertIn("TRADE BUILDER", self.command(H.atradecash_handler, CAROL, "0.5")[0])
+        self.assertFalse(self.press(toggle, CAROL)[1])
+        self.assertFalse(self.press(f"au_tr_t_{trade.id}_{virat.id}_b_0", CAROL)[1])
+        self.assertFalse(self.press(f"au_tr_s_{trade.id}", CAROL)[1])
+        self.assertTrue(self.press(f"au_tr_y_{trade.id}", BOB)[1])
+        self.assertFalse(self.press(f"au_tr_y_{trade.id}", ALICE)[1])
+        self.assertTrue(self.press(f"au_tr_ap_{trade.id}", ALICE)[1])
+        self.assertFalse(self.press(f"au_tr_ap_{trade.id}", BOSS)[1])
+        self.session.expire_all()
+        self.assertEqual(trade.status, T.STATUS_COMPLETED)
+        self.assertEqual(virat.sold_to_id, self.csk.id)
+        self.assertEqual(jasprit.sold_to_id, self.mi.id)
+        self.assertEqual(self.season.status, A.STATUS_PAUSED)
+        self.assert_ledger_agrees()
+
     def test_the_whole_flow_through_the_buttons(self):
         from handlers import auction_trade as H
         T = self.T

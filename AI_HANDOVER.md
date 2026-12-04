@@ -1,5 +1,27 @@
 # AI handover
 
+## Telegram trades during a paused Franchise Auction
+
+- `handlers/auction_trade.py` lets team owners and co-owners open and manage
+  their own trade offers during a pause. Trade buttons check the paused state
+  and current ownership of the two franchises on each press. Auction Managers
+  still control trade settings and approvals.
+- `tests/test_auction_trade.py` covers the owner and co-owner command and button
+  flow, including a resumed auction, the wrong side, and manager approval.
+  `tests/test_auction_permissions.py` keeps the legacy squad-button checks.
+- The same command on the baseline at `500653a` with the new regression test
+  reproduced the Auction Managers error in that test. The other 76 tests
+  passed.
+- From `origin/main` at `500653a`, the verified fix passed 77 tests and 63
+  subtests using `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto
+  -q -o faulthandler_timeout=35 tests/test_auction_trade.py
+  tests/test_auction_trade_squad_rights.py tests/test_auction_permissions.py
+  tests/test_franchise_command_migration.py`. The command ran outside the
+  sandbox because Python worker threads could not wake the sandboxed async
+  event loop.
+- Delivery is pending. Commit the fix, push it to `origin/main`, and verify
+  that the remote branch contains the commit.
+
 ## Franchise Auction command reference
 
 - **Completed in the worktree.** Expanded `/adminhelp` and `/ahelp` to cover the

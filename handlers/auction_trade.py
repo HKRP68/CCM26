@@ -226,7 +226,21 @@ async def _run(update, work, *, admin=False, card=True):
         await _reply(update, reply, reply_markup=markup)
 
 
+def _paused_owner_franchise(session, season, tg_id, *, trade=None):
+    """Resolve an owner or co-owner during a pause, scoped to the offer if given."""
+    if season.status != A.STATUS_PAUSED or tg_id is None:
+        return None
+    teams = (A.franchises(session, season.id) if trade is None else
+             (T.team_on(session, trade, side) for side in ("a", "b")))
+    return next((team for team in teams if team is not None and
+                 (team.owner_tg_id == tg_id or tg_id in A.co_owner_ids(team))), None)
+
+
 def _my_franchise(session, season, tg_id):
+    team = _paused_owner_franchise(session, season, tg_id)
+    if team is not None:
+        return team
+    A.require_auction_manager(session, tg_id)
     team = A.franchise_for_actor(session, season.id, tg_id)
     if team is None:
         raise AuctionError("You don't run a franchise in this auction — only an "
@@ -258,8 +272,6 @@ def _usage(session, season, mine):
 
 async def atrade_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atrade &lt;franchise&gt;</code> — open a trade (owner + co-owners)."""
-    if not await _require_admin(update):
-        return
     name = _arg_text(context)
     chat = update.effective_chat
 
@@ -313,8 +325,6 @@ async def atrades_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def atradecash_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atradecash 3.5</code> — you pay ₹3.5 Cr on top; <code>-2</code> they pay."""
-    if not await _require_admin(update):
-        return
     raw = _arg_text(context)
 
     def work(session, season, uid):
@@ -338,8 +348,6 @@ async def atradecash_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def atradecancel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atradecancel</code> — call off your offer, or turn down one made to you."""
-    if not await _require_admin(update):
-        return
     def work(session, season, uid):
         mine = _my_franchise(session, season, uid)
         trade = T.live_trade_for(session, season, mine.id)
@@ -359,8 +367,6 @@ async def atradecancel_handler(update: Update, context: ContextTypes.DEFAULT_TYP
 async def atradeblock_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atradeblock</code> · <code>add &lt;player&gt; [| note]</code> · <code>remove &lt;player&gt;</code>."""
     raw = _arg_text(context)
-    if raw and not await _require_admin(update):
-        return
 
     def work(session, season, uid):
         if not raw:
@@ -539,8 +545,6 @@ async def _edit(query, text, markup):
 
 async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Every ``au_tr_`` press: authorised against the presser on each one."""
-    if not await _require_admin(update):
-        return
     query = update.callback_query
     if query is None:
         return
@@ -555,7 +559,12 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if trade is None:
             raise AuctionError("That trade no longer exists.")
         season = trade.season
-        side = T.actor_side(session, trade, uid)
+        team = _paused_owner_franchise(session, season, uid, trade=trade)
+        if team is None:
+            A.require_auction_manager(session, uid)
+            side = T.actor_side(session, trade, uid)
+        else:
+            side = T.side_for(trade, team)
         view, page = "a", 0
         if action in ("t", "c", "v") and rest:
             view = rest[-2] if len(rest) >= 2 and rest[-2] in ("a", "b") else "a"
