@@ -4911,6 +4911,92 @@ def set_direct_bids(session, season, on, *, by_tg_id=None, quiet=False):
     return on
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Auction Intelligence — the additive, flag-gated modules' master gate
+# ──────────────────────────────────────────────────────────────────────
+#
+# Everything the upgrade adds (historical stats, scouting, dashboards, smart
+# chat, analytics, commentary, graphics, spectator, post-auction) hangs off
+# ``intel_enabled``. When it returns False the feature is invisible and inert,
+# which is how "disabling every new module restores the original auction
+# experience" is guaranteed in one place. Two layers, both OFF-by-default for
+# existing auctions:
+#
+#   * a GameConfig master switch (``auction_intel_enabled``) — the global
+#     kill-switch, ON by default so the framework is available;
+#   * per-auction module flags in ``AuctionSeason.intel_flags_json`` — every
+#     module OFF (missing/False) until an admin turns it on for that auction.
+#
+# A module is live only when the master is ON **and** the per-auction flag is
+# True. Read-only data; this never touches the bidding engine.
+INTEL_MODULES = (
+    "historical_stats", "scouting", "dashboard", "strategy_room",
+    "smart_chat", "commentary", "graphics", "spectator",
+    "analytics", "post_auction",
+)
+
+
+def _intel_master_on():
+    """The global ``auction_intel_enabled`` switch, read through the config
+    cache. Fails *open-to-default* (the baked default is True) but never raises
+    into a live auction — a config read problem must not crash a board."""
+    try:
+        from services.config_service import get_config
+        return bool(get_config().get("auction_intel_enabled", True))
+    except Exception:
+        logger.warning("auction: could not read intel master switch", exc_info=True)
+        return True
+
+
+def intel_flags(season):
+    """The per-auction module flags as a dict; missing/unreadable ⇒ ``{}``."""
+    return _loads(getattr(season, "intel_flags_json", None), {})
+
+
+def intel_enabled(season, module):
+    """True when ``module`` is live for this auction: master ON and the
+    per-auction flag True. Unknown modules and ``None`` seasons are always
+    False, so a typo can never switch a feature on."""
+    if season is None or module not in INTEL_MODULES:
+        return False
+    if not _intel_master_on():
+        return False
+    return bool(intel_flags(season).get(module, False))
+
+
+def set_intel_flags(session, season, updates, *, by_tg_id=None,
+                    by_admin=True, quiet=False):
+    """Turn intelligence modules on or off for this auction and log the change.
+
+    ``updates`` is ``{module: bool}``; unknown keys are ignored so a stale form
+    cannot write a junk flag. Writes exactly one audit event naming what moved,
+    the way every other setter here announces itself. Returns the full flag
+    dict after the change.
+    """
+    flags = dict(intel_flags(season))
+    changed = {}
+    for key, value in (updates or {}).items():
+        if key not in INTEL_MODULES:
+            continue
+        new = bool(value)
+        if flags.get(key, False) != new:
+            changed[key] = new
+        flags[key] = new
+    season.intel_flags_json = _dumps(flags)
+    if changed and not quiet:
+        on = sorted(k for k, v in changed.items() if v)
+        off = sorted(k for k, v in changed.items() if not v)
+        parts = []
+        if on:
+            parts.append("enabled " + ", ".join(on))
+        if off:
+            parts.append("disabled " + ", ".join(off))
+        log_event(session, season, "intel_flags",
+                  "🧠 Auction Intelligence: " + "; ".join(parts) + ".",
+                  by_tg_id=by_tg_id, by_admin=by_admin)
+    return flags
+
+
 def set_timer(session, season, seconds):
     """``/atimer``: one number (the classic clock's length), five (the staged
     clock: open, reset, 1st warning, 2nd warning, final count — the last may

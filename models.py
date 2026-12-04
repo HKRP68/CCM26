@@ -1261,6 +1261,17 @@ class GameConfig(Base):
     match_loss_coins_per_over = Column(Integer, default=150)
     match_loss_gems_per_over = Column(Float, default=0.5)
     ai_match_reward_daily_cap = Column(Integer, default=10, nullable=False, server_default=text("10"))
+    # ── Auction Intelligence master switch ──
+    # Global kill-switch for the additive Auction Intelligence modules
+    # (historical stats, scouting, dashboards, …). ON means the framework is
+    # available; each module is still OFF per auction until an admin enables it
+    # in AuctionSeason.intel_flags_json. OFF here force-disables every module in
+    # every auction at once, whatever the per-auction flags say — the one place
+    # to pull the whole feature in an incident. Legacy rows read NULL as falsy,
+    # but the default and server_default are True so an existing single-row
+    # config keeps the framework available after migration.
+    auction_intel_enabled = Column(Boolean, default=True, nullable=False,
+                                   server_default=text("1"))
     # GSpin gem range (for blue outcome)
     gspin_gem_min = Column(Integer, default=3)
     gspin_gem_max = Column(Integer, default=150)
@@ -4471,6 +4482,19 @@ class AuctionSeason(Base):
     home_country = Column(String(60), default="India", nullable=False)
     min_overseas = Column(Integer, default=0, nullable=False)
     max_overseas = Column(Integer, default=8, nullable=False)
+
+    # ── Auction Intelligence (additive, flag-gated) ─────────────────────
+    # Per-auction on/off switches for the optional intelligence modules, as a
+    # single JSON object {"historical_stats": true, ...}. A JSON bundle rather
+    # than one Boolean column per module, for the reason the retention notes
+    # give: a non-nullable Boolean added to a populated table reads back NULL as
+    # falsy on every existing row, and this repo keeps a handful of related
+    # toggles in one *_json column edited as a whole (base_price_rules_json
+    # etc.). NULL / missing key means OFF, so every auction written before this
+    # shipped — and every module an admin has not explicitly enabled — behaves
+    # exactly as it did before. Read only through auction_service.intel_enabled,
+    # which also gates on the GameConfig.auction_intel_enabled master switch.
+    intel_flags_json = Column(Text, nullable=True)
 
     # ── Retention ──────────────────────────────────────────────────────
     # Retention happens while the season is still in ``setup``: a franchise

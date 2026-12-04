@@ -1,5 +1,73 @@
 # AI handover
 
+## Auction Intelligence upgrade — Phase 1 (Foundation + Historical Player Intelligence)
+
+Development branch `ccr-bb2d2702-x4oytm`. Do **not** push to `main`. Additive,
+flag-gated upgrade; the existing auction engine is untouched. Plan file:
+`/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md`.
+
+**Design refinement vs the approved plan (flag defaults).** The master switch
+`GameConfig.auction_intel_enabled` defaults **True** (framework available; it is
+a global kill-switch), while every per-auction module in
+`AuctionSeason.intel_flags_json` defaults **False**. A module is live only when
+master is ON **and** its per-auction flag is True — so every existing auction
+still has all modules OFF (spec's "disabled by default" holds), an admin enables
+a module in one place (the per-auction panel), and flipping the master OFF
+force-disables everything everywhere at once. The plan text said master default
+False; this one-toggle workflow is the only deviation.
+
+**Completed so far (foundation — committed).**
+- `models.py`: `GameConfig.auction_intel_enabled` (Boolean, default True,
+  server_default "1"); `AuctionSeason.intel_flags_json` (Text, nullable — NULL ⇒
+  all modules off).
+- `database.py`: `_try_add("auction_seasons","intel_flags_json","TEXT")` +
+  `_try_add("game_config","auction_intel_enabled","BOOLEAN DEFAULT TRUE NOT NULL")`
+  (after the `countdown_seconds` block). Verified: fresh `init_db` creates both.
+- `services/config_service.py`: `auction_intel_enabled: True` in `DEFAULTS`.
+- `services/auction_service.py`: `INTEL_MODULES` (10 keys), `intel_enabled(season,
+  module)` (master AND per-auction flag; unknown module/None season ⇒ False;
+  fails safe), `intel_flags(season)`, `set_intel_flags(session, season, updates,
+  …)` (writes one `intel_flags` audit event). Placed after `set_direct_bids`.
+- `services/auction_intel.py` (new): read-only façade. `Identity`/`Resolution`
+  dataclasses; `resolve` (exact-over-substring, groups by base cricketer via
+  `parent_player_id`, returns ambiguous candidates for a shared name), 
+  `resolve_for_lot` (lot snapshot for display, master card for stats, name
+  fallback when the card was deleted). Readers (plain dicts, 20s TTL cache,
+  fail-soft): `career` (wraps `global_stats_service.aggregate_stats` — combined
+  across versions or one), `per_version`, `seasons` (grouped sum over
+  `TournamentPlayerStats` + `StatsSeasonPlayer`, joined to names), `recent_form`
+  (`PlayerFormHistory` across owners), `auction_history` (`AuctionLot` sold rows).
+  Formatters (Telegram HTML, `NO_RECORD` when absent): `compact_line`,
+  `career_block`, `seasons_block`, `form_block`, `history_block`, `compare_block`.
+
+**Modified files (foundation):** models.py, database.py,
+services/config_service.py, services/auction_service.py, services/auction_intel.py
+(new).
+
+**Test results.**
+- Baseline (pre-change, env per AGENTS.md): `test_auction_bidding.py
+  test_auction_features.py test_auction_settings_ui.py
+  test_auction_website_settings.py test_global_player_stats.py
+  test_card_identity.py test_player_name_display.py` → **353 passed**.
+- Flag gating asserted in a scratch harness (master AND per-auction; unknown
+  module False; versions combine). Façade exercised end-to-end against a seeded
+  temp DB (resolve/ambiguous, combined-version career summing across owners,
+  HS `140*`, season grouped join, form, auction history, all formatters +
+  no-record). All pass. Formal suite `tests/test_auction_intel.py` pending
+  (task below).
+
+**Known pre-existing:** `tests/_module_swap.py` cross-suite pollution (per
+AGENTS.md); ran suites directly.
+
+**Exact next step:** wire the four commands (`/astats`, `/aform`, `/acompare`,
+`/ahistory`) + a new `au_stat_` board callback + gated `INFO_VIEWS` entries + a
+compact `lot_caption` line in `services/auction_rich.py`, register them in
+`services/franchise_bot_registry.py` and `services/command_catalog.py`, and add
+`handlers/auction.py` handlers that resolve via `auction_intel` and gate on
+`auction_service.intel_enabled(season,"historical_stats")`. Then the admin +
+Telegram flag-editing surfaces, then `tests/test_auction_intel.py` + a flags-off
+regression test.
+
 ## Base-price recalculation + rating-band validation
 
 Development branch `ccr-858afff2-qgcdzg`. Do **not** push to `main`.
