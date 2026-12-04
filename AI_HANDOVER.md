@@ -1,6 +1,60 @@
 # AI handover
 
-## Auction Intelligence — Phase 1/2 display refinements (PR #1)
+## Auction Intelligence — Phases 3–5 (ONE combined PR, in progress)
+
+Development branch `ccr-bb2d2702-x4oytm`. Per user decisions: implement **all of
+Phases 3–5**, **analytics Telegram-only**, **graphics skipped** this round (its
+`graphics` flag stays inert — no admin row, no code). Each module is flag-gated, off
+by default, additive; the board, `place_bid`/`validate_bid`/`max_bid_now` and the
+timer are untouched. Plan: `/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md`
+("Phases 3–5" section). Built module-by-module, committed + pushed per module; **one
+combined PR** opens into `main` at the end.
+
+> **Branch/PR note:** PR #550 (the display refinements) is open and tracks this same
+> branch, so until it merges these new commits also appear in #550. At PR time, offer
+> the user either (a) merge #550 first so Phases 3–5 form a distinct PR, or (b) accept
+> one combined PR. Do not create a second branch without explicit permission.
+
+**Baseline before 3–5:** 412 passed, 1 pre-existing fail (`DetailsJsonContractTests`).
+Fixed a latent failure first (committed): `RuleCarryTests` required every new
+`AuctionSeason` column to be classified — added `intel_flags_json` +
+`featured_seasons_json` to `SEASON_RULE_FIELDS` (`auction_service.py:889`) so a cloned
+season carries the intel config forward.
+
+### Module 1 — Franchise dashboard (`dashboard`) — DONE (committed)
+- **`services/auction_dashboard.py`** (new, read-only, pure composition): `overview`
+  (purse via `purse_summary`, **max bid via `max_bid_now` — the one rule**, avg OVR =
+  mean of `squad_ratings`, `overseas_count`), `role_rows` (have/min/max per role via
+  `role_counts`/`role_minimums`/`role_maximums`), `best_xi` (top 11 of `squad` by
+  rating). Formatters `dashboard_block`/`needs_block`/`bestxi_block` → `(blocks, html)`
+  (rich tables + HTML fallback).
+- **`handlers/auction.py`**: `import auction_dashboard as D`; `DASH_OFF`, `NO_FRANCHISE`;
+  `_dash_command(update, context, builder)` resolves the actor's own franchise via
+  `A.franchise_for_actor` (non-owner ⇒ `NO_FRANCHISE`), gates on
+  `intel_enabled(season,"dashboard")`, posts through `_view` (which already resolves the
+  season in group **or** DM via `_read_season`→`season_for_actor`). Handlers
+  `myauction_handler`, `aneed_handler`, `abestxi_handler`.
+- **Wiring:** 3 `COMMANDS` rows (`myauction`/`amyauction`, `aneed`/`aneeds`,
+  `abestxi`); 3 `command_catalog` lines; `('dashboard','Franchise dashboard','bool',…)`
+  in `franchise_bot_settings` intel group; `("dashboard","📋 Franchise dashboard")` in
+  `admin.py` `intel_modules`. The admin `intel_flags` POST branch already writes any
+  `INTEL_MODULES` key, so no admin-action change.
+- **Tests:** `tests/test_auction_dashboard.py` (11 passing) — gate off by default /
+  master-off / isolation, overview numbers (max_bid 480 = 500 − 2×10), needs reflect a
+  configured role minimum, best XI top-11 by rating, empty squad.
+- **NOTE for Module 2:** `/ashortlist` is **taken** (existing preseason auto-pick list,
+  `ashortlist_handler` + `auction_preseason`). Strategy room will use **`/atarget`**
+  (private notes + max-bid hint, purely informational, never drives picks). Also
+  `/aleaderboard` is **taken** — spectator leaderboard (Module 6) needs another name.
+
+### Next step
+Module 2 — Strategy room (flag `strategy_room`): new `AuctionShortlist`-style table
+(call it `AuctionTarget` to avoid the preseason shortlist), `services/auction_strategy.py`,
+`/atarget` (list / `+Name [note]` / `-Name`), authz via `franchise_for_actor`, tests.
+
+---
+
+## Auction Intelligence — Phase 1/2 display refinements (PR #550)
 
 Development branch `ccr-bb2d2702-x4oytm`. Additive, under the existing
 `historical_stats` module (no new flag); the board, the bidding engine and the one

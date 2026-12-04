@@ -25995,7 +25995,8 @@ def admin_auction_detail(season_id):
             intel_flags=auction_svc.intel_flags(season),
             intel_master_on=auction_svc.intel_master_on(),
             intel_modules=[("historical_stats", "📊 Historical CMU stats"),
-                           ("scouting", "🔭 Scouting & valuation")],
+                           ("scouting", "🔭 Scouting & valuation"),
+                           ("dashboard", "📋 Franchise dashboard")],
             # Featured competitions for the historical "SEASON STATS" block —
             # none ticked ⇒ show every competition on record (today's default).
             competition_choices=season_archive.all_competition_choices(

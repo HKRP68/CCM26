@@ -42,6 +42,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import auction_antispam as SPAM
+from services import auction_dashboard as D
 from services import auction_intel as AI
 from services import auction_rich as AR
 from services import auction_scouting as S
@@ -757,6 +758,13 @@ SCOUT_OFF = ("🔒 Scouting & valuation are off for this auction.\n"
              "An auction admin can switch them on in the auction's "
              "🧠 Intelligence settings.")
 
+DASH_OFF = ("🔒 The franchise dashboard is off for this auction.\n"
+            "An auction admin can switch it on in the auction's "
+            "🧠 Intelligence settings.")
+
+NO_FRANCHISE = ("You do not own a franchise in this auction, so there is no "
+                "dashboard to show. This is a private owner view.")
+
 STAT_CB = AR.STAT_CB
 # command view → the one-letter key carried in a callback (f = form has no
 # board button; it is reachable only from /aform, so it is not in the nav).
@@ -917,6 +925,47 @@ async def avaluation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def aalternatives_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/aalternatives [player]</code> — similar players, available first."""
     await _scout_command(update, context, S.alternatives_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — franchise dashboard (flag-gated: "dashboard")
+# ════════════════════════════════════════════════════════════════════
+# A private "where do I stand" read for a franchise's owner/co-owners. Read-only,
+# composes existing auction_service helpers (purse/max-bid/squad/warnings) — no
+# new bidding logic. Each card is scoped to the actor's own franchise.
+
+async def _dash_command(update, context, builder):
+    """Shared body for the dashboard commands. ``builder(session, season,
+    franchise)`` is a ``services.auction_dashboard`` block function. Resolves the
+    actor's own franchise; a non-owner gets a clear private-view note."""
+    user = update.effective_user
+
+    def build(session, season):
+        if not A.intel_enabled(season, "dashboard"):
+            return DASH_OFF
+        franchise = (A.franchise_for_actor(session, season.id, user.id)
+                     if user else None)
+        if franchise is None:
+            return NO_FRANCHISE
+        return builder(session, season, franchise)
+
+    await _view(update, context, build)
+
+
+async def myauction_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/myauction</code> — your franchise dashboard: purse, max legal bid,
+    squad shape and the top need."""
+    await _dash_command(update, context, D.dashboard_block)
+
+
+async def aneed_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aneed</code> — every outstanding mandatory need and role shape."""
+    await _dash_command(update, context, D.needs_block)
+
+
+async def abestxi_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/abestxi</code> — the top XI by OVR from your current squad."""
+    await _dash_command(update, context, D.bestxi_block)
 
 
 def _split_two(raw):

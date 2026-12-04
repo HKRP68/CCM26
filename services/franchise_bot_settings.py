@@ -88,6 +88,7 @@ _add('trades', [
 _add('intel', [
     ('historical_stats','Historical CMU stats','bool','on or off'),
     ('scouting','Scouting & valuation','bool','on or off'),
+    ('dashboard','Franchise dashboard','bool','on or off'),
 ])
 GROUP_LABELS = {'general':'Season & purse','squad':'Squad rules','clock':'Clock & bidding',
                 'retention':'Retention','draft':'Draft & RTM','trades':'Trades',

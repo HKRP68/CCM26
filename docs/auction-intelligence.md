@@ -228,6 +228,31 @@ board line and the career / season cards.
 
 ---
 
+## Phase 3 — Franchise dashboard (`dashboard`)
+
+A **private** "where do I stand" read for a franchise's owner/co-owners, through
+`services/auction_dashboard.py` — read-only, composing existing `auction_service`
+helpers with **no new bidding logic**. It reuses the one max-bid rule
+(`auction_service.max_bid_now`) verbatim, so the dashboard shows the exact ceiling
+the engine enforces. Each card is scoped to the actor's own franchise (resolved
+via `franchise_for_actor`); an owner never sees a rival's, and a user who owns no
+franchise gets a clear private-view note. Works in the auction group or in a DM
+(a DM resolves the one auction the user has a team in).
+
+With `dashboard` on for an auction (owner-tagged ❌ Close, like every intel card):
+
+| command | aliases | shows |
+|---|---|---|
+| `/myauction` | `/amyauction` | purse left / spent / opening, **max legal bid now**, squad size, average OVR, overseas, and the single most urgent need |
+| `/aneed` | `/aneeds` | every outstanding mandatory need (`squad_warnings`) and a role-shape table (have / min / max) |
+| `/abestxi` | — | the top XI by OVR from the current squad — an **analytical** read, highest-rated first, not a team sheet the engine uses |
+
+Advisory only: nothing here writes auction state, feeds a bid, or changes the
+board. Command-only — with `dashboard` off the three commands return a short
+"off" note and nothing else changes.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are

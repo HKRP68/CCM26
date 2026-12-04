@@ -607,6 +607,9 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 | `/ascout [player]` 👥 | `/ascouting` | Scouting read: fair value, value index, recent form, consistency, rating-vs-record, risk, 💎 hidden-gem flag. Requires **Scouting & valuation** enabled; advisory only, never a bid target |
 | `/avaluation [player]` 👥 | `/avalue` | Estimated fair value (rating anchor blended with past sale prices) and the player's past auctions |
 | `/aalternatives [player]` 👥 | `/aalts` | Similar players by role and rating — those still available in this auction first |
+| `/myauction` 👥 | `/amyauction` | Your **private** franchise dashboard: purse left/spent, max legal bid now, squad size, average OVR, overseas, and the top need. Requires **Franchise dashboard** enabled; owner/co-owner only |
+| `/aneed` 👥 | `/aneeds` | What your franchise still has to buy to meet every rule, plus a role-shape table |
+| `/abestxi` 👥 | — | Your best XI by OVR from the current squad (analytical read, not a team sheet) |
 
 ## 13a. RCPL Auction League
 
