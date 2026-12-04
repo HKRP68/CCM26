@@ -395,6 +395,11 @@ OWNER_RULES: dict[str, str] = {
     # undone by pressing again, so it is the tightest of the three.
     "au_x_": ("❌ That card belongs to whoever asked for it — they can close "
               "it. Send the command yourself for a copy you control."),
+    # The /awithdraw chooser. A withdrawal is an admin action that pulls a
+    # player out of the auction, so only the admin who typed the command may
+    # finish it — not whoever's thumb reaches the button first in a busy room.
+    "au_wd_": ("🚫 Those buttons belong to whoever sent /awithdraw. "
+               "Send /awithdraw <player> yourself to choose."),
 }
 
 

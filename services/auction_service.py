@@ -5273,6 +5273,9 @@ def withdraw_lot(session, season, lot, *, by_tg_id=None):
         raise AuctionError("No such lot.")
     if lot.status == LOT_SOLD:
         raise AuctionError(f"{lot.name} has been sold — undo the sale first.")
+    if lot.status == LOT_WITHDRAWN:
+        raise AuctionError(f"{lot.name} is already withdrawn — "
+                           f"/areinstate brings a withdrawn player back.")
     was_on_block = lot.status in LOT_LIVE
     lot.status = LOT_WITHDRAWN
     lot.deadline_at = None
@@ -5518,6 +5521,33 @@ def find_one_lot(session, season, text):
     if len(found) != 1:
         raise AuctionError("Name one player (or one lot number).")
     return found[0]
+
+
+def withdraw_candidates(session, season, text):
+    """Every pooled lot a ``/awithdraw`` name could mean — exact names first.
+
+    Unlike ``find_one_lot``, this deliberately does **not** guess between two.
+    An auction pool can hold two players who share a name — a base card and a
+    special version have the same ``name`` but different ``player_id``, and the
+    unique index is on ``(season_id, player_id)``, not the name — so "withdraw
+    Sophie Devine" with two Sophie Devines in the pool must *ask which one*,
+    not pull whichever row the query happened to return first.
+
+    Returns the matching lots (ordered by lot number): an exact, case-folded
+    name match wins outright, and only when there is none does it fall back to
+    a substring match. The caller withdraws straight away on a single hit and
+    offers a chooser on more than one.
+    """
+    wanted = (text or "").strip().lower()
+    if not wanted:
+        return []
+    rows = (session.query(AuctionLot)
+            .filter(AuctionLot.season_id == season.id)
+            .order_by(AuctionLot.lot_no).all())
+    exact = [lot for lot in rows if (lot.name or "").lower() == wanted]
+    if exact:
+        return exact
+    return [lot for lot in rows if wanted in (lot.name or "").lower()]
 
 
 def undo_last_bid(session, season, lot, *, now=None, by_tg_id=None):

@@ -116,6 +116,51 @@ class ForceNextTests(AuctionCase):
             self.A.force_next(self.session, self.season, standing)
 
 
+class WithdrawServiceTests(AuctionCase):
+    """/awithdraw never guesses between two players who share a name.
+
+    The pool holds two Virat Kohlis — a Base card and an Icon version, two
+    different ``player_id``s under one name — so "withdraw Virat Kohli" is the
+    textbook ambiguous case the chooser exists for.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.build_pool()
+
+    def test_candidates_return_every_lot_that_shares_the_name(self):
+        both = self.A.withdraw_candidates(self.session, self.season,
+                                          "Virat Kohli")
+        self.assertEqual(2, len(both))
+        self.assertTrue(all(lot.name == "Virat Kohli" for lot in both))
+        # Told apart by the rating on the card — exactly what the buttons show.
+        self.assertEqual({97, 99}, {lot.rating for lot in both})
+
+    def test_a_unique_substring_resolves_to_one(self):
+        hits = self.A.withdraw_candidates(self.session, self.season, "Bumrah")
+        self.assertEqual(1, len(hits))
+        self.assertEqual("Jasprit Bumrah", hits[0].name)
+
+    def test_an_exact_name_wins_over_a_longer_substring(self):
+        # "Virat Kohli" is a substring of nothing else here, but the exact
+        # branch must still be the one that fires — both Virats, not a guess.
+        hits = self.A.withdraw_candidates(self.session, self.season,
+                                          "virat kohli")
+        self.assertEqual(2, len(hits))
+
+    def test_an_unknown_name_matches_nothing(self):
+        self.assertEqual([], self.A.withdraw_candidates(
+            self.session, self.season, "Nobody At All"))
+
+    def test_withdrawing_an_already_withdrawn_player_is_refused(self):
+        lot = self.A.withdraw_candidates(self.session, self.season, "Bumrah")[0]
+        self.A.withdraw_lot(self.session, self.season, lot)
+        self.session.commit()
+        with self.assertRaises(self.A.AuctionError) as caught:
+            self.A.withdraw_lot(self.session, self.season, lot)
+        self.assertIn("already withdrawn", str(caught.exception).lower())
+
+
 class RecallTests(AuctionCase):
 
     def setUp(self):

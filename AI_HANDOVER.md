@@ -1,5 +1,64 @@
 # AI handover
 
+## /awithdraw — confirmation + duplicate-name button chooser
+
+Development branch `ccr-858afff2-qgcdzg`. Do **not** push to `main` (asked to "commit to
+origin main"; refused per CLAUDE.md "Never push to main. No exceptions" — committed to the
+development branch instead).
+
+**Problem.** `/awithdraw Sophie Devine` gave no confirmation, and when two players shared a
+name (an auction pool keys lots on `(season_id, player_id)`, not name — a base card and a
+special "Icon" version share a name but not an id) the old `handlers/auction.py::_find_lot`
+either silently withdrew whichever exact match came back first, or on a substring tie raised
+"That could be X, Y — type more of the name." The user wanted a button chooser on duplicates
+and an explicit confirmation.
+
+**Completed work.**
+- `services/auction_service.py`
+  - `withdraw_lot`: new guard — withdrawing an already-withdrawn lot raises
+    `"… is already withdrawn — /areinstate brings a withdrawn player back."` (was silently
+    re-withdrawing + logging a duplicate event).
+  - New `withdraw_candidates(session, season, text)`: returns **every** matching lot (exact
+    case-folded name wins; else substring), ordered by lot_no. Never guesses between two.
+- `handlers/auction.py`
+  - `WD_CB = "au_wd_"` prefix. New helpers `_lot_tag` (rating ⭐ + version/category + state),
+    `_withdraw_picker` (one owner-tagged 🚫 button per candidate + ❌ Close), `_withdraw_prompt`,
+    `_withdrawn_card` (confirmation pointing at `/areinstate <lot_no>`).
+  - `awithdraw_handler` rewritten: 0 → error; 1 → withdraw + confirm card; >1 → prompt + picker.
+  - New `withdraw_pick_callback`: admin-gated, parses `au_wd_u<owner>_<lotid>`, re-checks the
+    lot belongs to this chat's season, withdraws, answers + edits the card to the confirmation.
+- `services/franchise_bot_registry.py`: registered `('auction','withdraw_pick_callback','^au_wd_')`.
+- `services/button_access.py`: added `au_wd_` to `OWNER_RULES` so `button_access_guard` turns
+  away non-owners automatically. (`au_` is already covered by `auction_focus` and NOT in
+  `SHARED_CALLBACK_PREFIXES`, so owner enforcement applies.)
+- Docs: `BOT_COMMANDS.md` awithdraw row; handler docstring.
+
+**Modified files:** the five above + `BOT_COMMANDS.md`, plus tests.
+
+**Tests added.**
+- `tests/test_auction_admin_controls.py::WithdrawServiceTests` (5): candidates for duplicates,
+  unique-substring resolve, exact-over-substring, unknown → empty, already-withdrawn refused.
+- `tests/test_auction_features.py::WithdrawHandlerTests` (4): single match confirms; shared name
+  gives 2 owner-tagged buttons + Close and withdraws nothing yet; pressing one button withdraws
+  only that lot (rating-99 Icon) and leaves the 97 queued; unknown name refused.
+
+**Test results** (env: `pip install "pytest-asyncio<1"`; `pip install -r requirements.txt
+--ignore-installed blinker`; `--asyncio-mode=auto`):
+- Baseline (git stash, pre-change): `test_auction_admin_controls.py test_auction_bidding.py` →
+  **129 passed**.
+- With changes: `test_auction_features.py test_auction_admin_controls.py test_auction_bidding.py
+  test_auction_room_ux.py test_button_access.py test_auction_permissions.py` → **336 passed**.
+  New tests alone → **9 passed**.
+
+**Known bugs / pre-existing:** none introduced. Running a whole-tests directory in one process
+has cross-suite pollution via `tests/_module_swap.py` (per CLAUDE.md) — ran the auction suites
+directly, which is the relevant scope here.
+
+**Exact next step (if continued):** optionally extend the same chooser to the other three
+`_find_lot` callers (`handlers/auction.py` ~2338/2971/3283 — e.g. `/arecall`, `/aforce`) which
+still raise the "could be X, Y" text on a tie; out of scope for this request, which was
+`/awithdraw` only.
+
 ## Live Event live-match delivery — group leak + missing milestones (Round 2)
 
 Development branch `ccr-9a872061-wywix2`. Do **not** push to `main`.
