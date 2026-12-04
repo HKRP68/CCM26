@@ -130,6 +130,43 @@
     </p>
   </div></details>
 
+  <!-- ── Auction Intelligence ──────────────────────────────────── -->
+  {{ fold("intel", "🧠 Auction Intelligence",
+          (intel_flags.values()|select|list|length ~ " module(s) on")
+          if intel_master_on else "disabled globally") }}
+    <p class="au-note" style="margin:.2rem 0 .8rem;">
+      Optional, additive modules that read historical CMU records around the
+      auction. Each is <b>off by default</b> and turning them all off restores
+      the original auction exactly. The global master switch is on
+      <a href="{{ url_for('admin_economy') }}">⚙️ Economy</a>; while it is off,
+      no module runs in any auction whatever these say.
+    </p>
+    {% if not intel_master_on %}
+    <p class="au-note" style="color:#fca5a5;margin:.2rem 0 .8rem;">
+      ⚠️ Auction Intelligence is switched off globally on the Economy page, so
+      these toggles have no effect until it is turned back on.
+    </p>
+    {% endif %}
+    <form method="POST" class="au-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="intel_flags">
+      <input type="hidden" name="back_query" value="#intel">
+      <input type="hidden" name="intel_sent" value="1">
+      {% for key, label in intel_modules %}
+      <div><label>{{ label }}</label>
+        <input type="checkbox" name="intel_{{ key }}" {% if intel_flags.get(key) %}checked{% endif %}></div>
+      {% endfor %}
+      <div><button class="btn btn-primary" type="submit">Save intelligence settings</button></div>
+    </form>
+    <p class="au-note" style="margin-bottom:0;">
+      <b>Historical CMU stats.</b> Adds a compact career line and a
+      <code>📊 CMU Stats</code> button to the live board, and the
+      <code>/astats</code>, <code>/aform</code>, <code>/acompare</code> and
+      <code>/ahistory</code> commands. Read-only — it never changes ratings,
+      bidding or the clock. The group can also flip it with its settings.
+    </p>
+  </div></details>
+
   <!-- ── Squad rules ───────────────────────────────────────────── -->
   {{ fold("squad-rules", "🧩 Squad rules",
           season.min_squad_size ~ "–" ~ season.max_squad_size ~ " players"

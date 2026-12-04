@@ -81,8 +81,17 @@ _add('trades', [
     ('trades_open','Trade window','bool','on or off'),
     ('trade_rules','Trade rulebook','json','JSON object of trade rules'),
 ])
+# Auction Intelligence modules. Each is an independent on/off switch stored in
+# AuctionSeason.intel_flags_json and OFF by default; the handler routes these
+# keys to auction_service.set_intel_flags rather than a column. Only shipped
+# modules appear here (more arrive with their phases), so no toggle is a no-op.
+_add('intel', [
+    ('historical_stats','Historical CMU stats','bool','on or off'),
+    ('scouting','Scouting & valuation','bool','on or off'),
+])
 GROUP_LABELS = {'general':'Season & purse','squad':'Squad rules','clock':'Clock & bidding',
-                'retention':'Retention','draft':'Draft & RTM','trades':'Trades'}
+                'retention':'Retention','draft':'Draft & RTM','trades':'Trades',
+                'intel':'🧠 Auction Intelligence'}
 
 
 def whole(raw):

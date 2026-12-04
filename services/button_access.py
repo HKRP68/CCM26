@@ -69,6 +69,13 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # the whole room shares. Each press answers only the presser, with a
     # private popup about their OWN franchise — nothing to fight over.
     "au_me_",
+    # 📊 CMU Stats rides on the same shared board / lot card and on the stat
+    # cards it opens. It is read-only historical data anyone in the room may
+    # look at, carries no owner in its data, and each press posts a fresh card
+    # the presser owns (its ❌ Close is au_x_, owner-tagged). Declaring it shared
+    # keeps the board open to everyone AND stops the extra button from causing
+    # the shared card to be registered to whoever's command happened to post it.
+    "au_stat_",
     # (The /ainfo menu and the 🗂 Sets card used to be listed here. They are
     # owner-locked now — see OWNER_RULES below — because both are a COMMAND's
     # reply rather than the room's board: /ainfo opens views under the person

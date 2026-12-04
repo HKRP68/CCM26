@@ -76,6 +76,36 @@ ME_CB = "au_me_"
 # away again. Owner-tagged like the card's own buttons, so a stranger cannot
 # close somebody else's card, and so the tag survives a restart.
 CLOSE_CB = "au_x_"
+# 📊 CMU Stats. The Auction Intelligence historical-stats surface, additive and
+# flag-gated: the button is only built when the auction has the module on, so a
+# board with it off is byte-identical to before. Data rides in the callback as
+# ``au_stat_<view>_<suffix>`` where view is c/s/h (career/seasons/history) and
+# suffix is ``L<lot_id>`` (bind to the lot on the block) or ``P<base_card_id>``
+# (bind to a named player, lot or no lot). A new, owner-tagged card is posted
+# per press, the way /ainfo answers — the live board stays one compact button.
+STAT_CB = "au_stat_"
+_STAT_VIEWS = (("c", "📈 Career"), ("s", "📅 Seasons"), ("h", "💰 History"))
+
+
+def stat_button(lot):
+    """The single 📊 CMU Stats button for a live lot's card and board."""
+    from telegram import InlineKeyboardButton
+    return InlineKeyboardButton("📊 CMU Stats",
+                                callback_data=f"{STAT_CB}c_L{lot.id}")
+
+
+def stat_nav(suffix, active):
+    """The other two stat views as one button row (no Close of its own).
+
+    ``suffix`` is the same ``L<lot_id>`` / ``P<base_id>`` the card was opened
+    with, so switching views keeps pointing at the same player. Both callers
+    wrap this with :func:`with_close`, which owns the ❌ Close to the presser —
+    so this helper deliberately does not add one (two Closes otherwise).
+    """
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    row = [InlineKeyboardButton(label, callback_data=f"{STAT_CB}{k}_{suffix}")
+           for k, label in _STAT_VIEWS if k != active]
+    return InlineKeyboardMarkup([row])
 
 
 def _tagged(prefix, owner_id):
@@ -191,7 +221,11 @@ def bid_keyboard(season, lot):
         row.append(InlineKeyboardButton(
             f"➕ Bid {A.render_money(minimum + step, symbol)}",
             callback_data=f"{BID_CB}{lot.id}_{minimum + step}"))
-    return InlineKeyboardMarkup([row, _me_row()] + switch_rows)
+    # 📊 CMU Stats sits under the quick-bid row only when the auction has the
+    # historical-stats module on — off, this is the exact keyboard as before.
+    extra = ([[stat_button(lot)]]
+             if A.intel_enabled(season, "historical_stats") else [])
+    return InlineKeyboardMarkup([row, _me_row()] + extra + switch_rows)
 
 
 def info_keyboard(season=None, owner_id=None):
@@ -366,6 +400,15 @@ def lot_caption(session, season, lot):
              + "</blockquote>",
              f"💰 Base price: <b>{_money(season, lot.base_price_lakh)}</b>",
              f"➡️ Open with <code>/bid {A._bid_hint(A.next_min_bid(season, lot))}</code>"]
+    # One compact CMU history line, only when the module is on — kept to a
+    # single line so the board stays readable; the 📊 CMU Stats button opens the
+    # detail. Fail-soft: a stats hiccup must never break the lot card.
+    if A.intel_enabled(season, "historical_stats"):
+        try:
+            from services import auction_intel as AI
+            lines.append(AI.compact_line(session, AI.resolve_for_lot(session, lot)))
+        except Exception:
+            logger.debug("auction: compact CMU line failed", exc_info=True)
     holder = A.rtm_holder(session, lot) if A.rtm_configured(season) else None
     if holder is not None:
         lines.append(f"🪪 <i>{_e(holder.name)} hold a Right To Match on him.</i>")

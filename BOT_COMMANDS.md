@@ -587,6 +587,27 @@ team's retention list.
 Every new player is announced with his **player card** and a fresh **pinned
 board**; bids are announced as one short line per burst.
 
+### Auction Intelligence — stats & scouting
+
+Read-only CMU intelligence for the player on the block (or any player you name).
+Each command is gated by an admin toggle on the auction: the stats commands and
+the board's 📊 Stats button need **Historical CMU stats**; the scouting commands
+need **Scouting & valuation**. With a module off, its commands do not appear.
+See [`docs/auction-intelligence.md`](docs/auction-intelligence.md). Omitting the
+name uses the current on-block player. A player with no record shows *No CMU
+historical record available* — never invented numbers; scouting reads on a thin
+record are clearly marked *estimate*, and nothing here is a bid instruction.
+
+| Command | Aliases | What it does |
+|---------|---------|--------------|
+| `/astats [player] [season]` 👥 | `/aplayerstats` | Career card (batting + bowling, by card edition), or a named season's lines |
+| `/aform [player]` 👥 | — | The player's most recent recorded performances |
+| `/acompare <player1>, <player2>` 👥 | — | Side-by-side verified career comparison |
+| `/ahistory [player]` 👥 | `/aplayerhistory` | Previous auction prices and franchises for the player |
+| `/ascout [player]` 👥 | `/ascouting` | Scouting read: fair value, value index, recent form, consistency, rating-vs-record, risk, 💎 hidden-gem flag. Requires **Scouting & valuation** enabled; advisory only, never a bid target |
+| `/avaluation [player]` 👥 | `/avalue` | Estimated fair value (rating anchor blended with past sale prices) and the player's past auctions |
+| `/aalternatives [player]` 👥 | `/aalts` | Similar players by role and rating — those still available in this auction first |
+
 ## 13a. RCPL Auction League
 
 **Group multiplayer.** Send `/rcpl`, select a Challenge League and let each

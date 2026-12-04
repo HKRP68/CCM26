@@ -42,7 +42,9 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import auction_antispam as SPAM
+from services import auction_intel as AI
 from services import auction_rich as AR
+from services import auction_scouting as S
 from services import auction_service as A
 from services.auction_async import run_db, run_session, AuctionWorkerBusy, BUSY_MESSAGE
 from services.admin_ids import is_bot_admin
@@ -735,6 +737,266 @@ def _find_franchise(session, season, name):
                            ", ".join(f.name for f in hits[:5]) +
                            " — type more of the name.")
     raise AuctionError(f"No franchise here is called “{name}”.")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — historical CMU player stats (flag-gated)
+# ════════════════════════════════════════════════════════════════════
+#
+# /astats /aform /acompare /ahistory and the 📊 CMU Stats board button. All
+# read-only, all routed through services.auction_intel, and all gated on
+# A.intel_enabled(season, "historical_stats") — with the module off every one
+# of these says so and changes nothing else, and the board carries no stats
+# line or button, so the auction is byte-identical to before.
+
+INTEL_OFF = ("🔒 Historical player stats are off for this auction.\n"
+             "An auction admin can switch them on in the auction's "
+             "🧠 Intelligence settings.")
+
+SCOUT_OFF = ("🔒 Scouting & valuation are off for this auction.\n"
+             "An auction admin can switch them on in the auction's "
+             "🧠 Intelligence settings.")
+
+STAT_CB = AR.STAT_CB
+# command view → the one-letter key carried in a callback (f = form has no
+# board button; it is reachable only from /aform, so it is not in the nav).
+_VIEW_KEY = {"career": "c", "seasons": "s", "history": "h", "form": "f"}
+_KEY_VIEW = {"c": "career", "s": "seasons", "h": "history"}
+
+
+def _ident_suffix(ident):
+    """The stable ``P<base_id>`` a stat card's nav buttons point back to, or
+    None for a snapshot-only player (deleted card) that has no stable id."""
+    return f"P{ident.base_id}" if ident and ident.base_id else None
+
+
+def _stat_html(session, ident, view, season_query=None):
+    if view == "career":
+        return AI.career_block(session, ident)
+    if view == "seasons":
+        return AI.seasons_block(session, ident, season_query)
+    if view == "form":
+        return AI.form_block(session, ident)
+    if view == "history":
+        return AI.history_block(session, ident)
+    return AI.career_block(session, ident)
+
+
+def _resolve_identity(session, season, name, update):
+    """``(kind, payload)``: ('ok', Identity) | ('ambig', [Identity]) |
+    ('err', message). Empty name selects the player on the block."""
+    if not name:
+        lot = A.current_lot(session, season)
+        if lot is None:
+            return ("err", "No player is on the block right now — name one, "
+                            "e.g. <code>/astats Kohli</code>.")
+        return ("ok", AI.resolve_for_lot(session, lot))
+    r = AI.resolve(session, name)
+    if r.status == "ok":
+        return ("ok", r.identity)
+    if r.status == "ambiguous":
+        return ("ambig", r.candidates)
+    return ("err", f"No player called “{html.escape(name)}” — check the spelling.")
+
+
+def _ambiguous_markup(candidates, vkey):
+    rows = []
+    for c in candidates[:6]:
+        if not c.base_id:
+            continue
+        tail = f" · ⭐{c.rating}" if c.rating else ""
+        if c.version and str(c.version).lower() != "base":
+            tail += f" · {c.version}"
+        rows.append([InlineKeyboardButton(
+            f"{c.name}{tail}", callback_data=f"{STAT_CB}{vkey}_P{c.base_id}")])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+async def _stat_command(update, context, view):
+    raw = _arg_text(context)
+    name, season_query = raw, None
+    if view in ("career", "seasons") and "," in raw:
+        name, season_query = (p.strip() for p in raw.split(",", 1))
+        if season_query:
+            view = "seasons"
+
+    def build(session, season):
+        if not A.intel_enabled(season, "historical_stats"):
+            return INTEL_OFF
+        kind, payload = _resolve_identity(session, season, name, update)
+        if kind == "err":
+            return "⚠️ " + payload
+        if kind == "ambig":
+            markup = _ambiguous_markup(payload, _VIEW_KEY[view])
+            if markup is None:
+                return f"“{html.escape(name)}” matches more than one player."
+            return (None, f"Which <b>{html.escape(name)}</b>? Tap one:", markup)
+        ident = payload
+        html_text = _stat_html(session, ident, view, season_query)
+        suffix = _ident_suffix(ident)
+        if suffix is None:
+            return (None, html_text)
+        return (None, html_text, AR.stat_nav(suffix, _VIEW_KEY[view]))
+
+    await _view(update, context, build)
+
+
+async def astats_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/astats [player][, season]</code> — historical CMU statistics.
+
+    No name uses the player on the block. A season after a comma
+    (<code>/astats Kohli, Season 5</code>) shows that season's line.
+    """
+    await _stat_command(update, context, "career")
+
+
+async def aform_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aform [player]</code> — the player's most recent performances."""
+    await _stat_command(update, context, "form")
+
+
+async def ahistory_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/ahistory [player]</code> — previous auction prices / franchises."""
+    await _stat_command(update, context, "history")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — scouting & valuation (flag-gated: "scouting")
+# ════════════════════════════════════════════════════════════════════
+# Read-only decision support over the same verified records; advisory only,
+# never a bid instruction. Mirrors the historical-stats command shape: gate,
+# resolve (empty name ⇒ player on the block), post via _view with ❌ Close.
+
+async def _scout_command(update, context, builder):
+    """Shared body for the scouting commands. ``builder(session, ident)`` is a
+    ``services.auction_scouting`` block function taking a resolved identity."""
+    name = _arg_text(context)
+
+    def build(session, season):
+        if not A.intel_enabled(season, "scouting"):
+            return SCOUT_OFF
+        kind, payload = _resolve_identity(session, season, name, update)
+        if kind == "err":
+            return "⚠️ " + payload
+        if kind == "ambig":
+            return (f"⚠️ “{html.escape(name)}” matches more than one player "
+                    "— add the version or more of the name.")
+        return (None, builder(session, season, payload))
+
+    await _view(update, context, build)
+
+
+async def ascout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/ascout [player]</code> — scouting read: value, form, risk, gem."""
+    await _scout_command(update, context, S.scout_block)
+
+
+async def avaluation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/avaluation [player]</code> — fair-value estimate + past sales."""
+    await _scout_command(update, context, S.valuation_block)
+
+
+async def aalternatives_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aalternatives [player]</code> — similar players, available first."""
+    await _scout_command(update, context, S.alternatives_block)
+
+
+def _split_two(raw):
+    for sep in (",", " vs ", " VS ", " v ", " and "):
+        if sep in raw:
+            a, b = raw.split(sep, 1)
+            if a.strip() and b.strip():
+                return a.strip(), b.strip()
+    return None
+
+
+async def acompare_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/acompare player1, player2</code> — side-by-side career comparison."""
+    raw = _arg_text(context)
+
+    def build(session, season):
+        if not A.intel_enabled(season, "historical_stats"):
+            return INTEL_OFF
+        pair = _split_two(raw)
+        if pair is None:
+            return "⚠️ Name two players: <code>/acompare Kohli, Rohit</code>."
+        a_name, b_name = pair
+        ra, rb = AI.resolve(session, a_name), AI.resolve(session, b_name)
+        for who, res in ((a_name, ra), (b_name, rb)):
+            if res.status == "not_found":
+                return f"⚠️ No player called “{html.escape(who)}”."
+            if res.status == "ambiguous":
+                return (f"⚠️ “{html.escape(who)}” matches more than one player "
+                        "— add the version or more of the name.")
+        return (None, AI.compare_block(session, ra.identity, rb.identity))
+
+    await _view(update, context, build)
+
+
+async def stat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """The 📊 CMU Stats board button and the nav on a stat card.
+
+    ``au_stat_<view>_<suffix>`` where view is c/s/h and suffix is ``L<lot_id>``
+    (the lot on the block) or ``P<base_id>`` (a named player). Posts a fresh,
+    presser-owned card the way /ainfo does; the live board is left untouched.
+    """
+    query = update.callback_query
+    if query is None:
+        return
+    body = (query.data or "")[len(STAT_CB):]
+    try:
+        vkey, suffix = body.split("_", 1)
+    except ValueError:
+        await query.answer()
+        return
+    view = _KEY_VIEW.get(vkey)
+    if view is None:
+        await query.answer("That button is from an older auction.",
+                           show_alert=True)
+        return
+    presser = getattr(getattr(query, "from_user", None), "id", None)
+
+    def read(session):
+        season = _read_season(session, update)
+        if season is None:
+            raise AuctionError("No auction is running here.")
+        if not A.intel_enabled(season, "historical_stats"):
+            raise AuctionError("Historical stats are off for this auction.")
+        ident = _ident_from_suffix(session, season, suffix)
+        if ident is None:
+            raise AuctionError("That player is no longer available.")
+        return _stat_html(session, ident, view, None)
+
+    try:
+        html_text = await run_session(get_session, read)
+        await query.answer()
+        await AR.send(context.bot, update.effective_chat.id, None, html_text,
+                      reply_markup=AR.with_close(AR.stat_nav(suffix, vkey), presser))
+    except AuctionWorkerBusy:
+        await query.answer(BUSY_MESSAGE, show_alert=True)
+    except AuctionError as exc:
+        await query.answer(str(exc)[:190], show_alert=True)
+    except Exception:
+        logger.exception("auction stat button failed")
+        await query.answer("That did not work — try /astats instead.",
+                           show_alert=True)
+
+
+def _ident_from_suffix(session, season, suffix):
+    """Resolve a callback suffix (``L<lot_id>`` / ``P<base_id>``) to an Identity."""
+    if not suffix:
+        return None
+    tag, raw = suffix[0], suffix[1:]
+    if tag == "L":
+        try:
+            from models import AuctionLot
+            lot = session.get(AuctionLot, int(raw))
+        except Exception:
+            return None
+        return AI.resolve_for_lot(session, lot) if lot is not None else None
+    if tag == "P":
+        return AI.identity_from_base(session, raw)
+    return None
 
 
 # ════════════════════════════════════════════════════════════════════

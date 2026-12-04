@@ -14557,6 +14557,13 @@ def admin_economy():
                     "ad_reward_gap_minutes": max(0, min(1440, int(request.form.get("ad_reward_gap_minutes", 60)))),
                     "debut_coins": int(request.form.get("debut_coins", 100000)),
                     "debut_gems": int(request.form.get("debut_gems", 20)),
+                    # Master kill-switch for every Auction Intelligence module.
+                    # Guarded by a hidden marker so a save from a stale/cached
+                    # form (lacking the field) never silently flips it off;
+                    # absent marker => keep the stored value.
+                    "auction_intel_enabled": (request.form.get("auction_intel_enabled") == "on")
+                        if request.form.get("auction_intel_sent")
+                        else get_config(db).get("auction_intel_enabled", True),
                 }
                 save_config(db, updates, updated_by=session.get("admin_user", "admin"))
                 db.commit()
@@ -25981,6 +25988,13 @@ def admin_auction_detail(season_id):
             # integer, and NULL on a season older than the column means ON.
             focus_mode_on=auction_svc.focus_mode_on(season),
             direct_bids_on=auction_svc.direct_bids_on(season),
+            # ── Auction Intelligence ──
+            # Only the shipped modules are offered as toggles (no dead switches);
+            # the master kill-switch lives on /economy.
+            intel_flags=auction_svc.intel_flags(season),
+            intel_master_on=auction_svc.intel_master_on(),
+            intel_modules=[("historical_stats", "📊 Historical CMU stats"),
+                           ("scouting", "🔭 Scouting & valuation")],
             # ── Dynamic retention ──
             ret_dynamic=retention_rn.is_dynamic(season),
             ret_slots=retention_rn.slots(season),
@@ -26342,6 +26356,19 @@ def _auction_detail_action(db, season, action):
                   f"purse — what was already spent stays spent.", "success")
         else:
             flash("✅ Settings saved.", "success")
+
+    elif action == "intel_flags":
+        # Auction Intelligence modules: one checkbox per module, each written
+        # into AuctionSeason.intel_flags_json via the shared setter. The hidden
+        # ``intel_sent`` marker tells "form posted with everything off" apart
+        # from "an older POST that predates this panel" (a checkbox sends
+        # nothing when off), so an unrelated save never clears the flags.
+        if request.form.get("intel_sent"):
+            updates = {module: _checked(f"intel_{module}", False)
+                       for module in auction_svc.INTEL_MODULES}
+            auction_svc.set_intel_flags(db, season, updates, by_admin=True)
+            log_admin(db, "auction_intel_flags", "auction", season.id, season.name)
+            flash("🧠 Auction Intelligence settings saved.", "success")
 
     elif action == "squad_rules":
         # Both ends of the role rule in one save, because they constrain each
