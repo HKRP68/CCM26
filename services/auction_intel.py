@@ -174,6 +174,17 @@ def resolve(session, text):
     return Resolution("ambiguous", None, candidates)
 
 
+def identity_from_base(session, base_id):
+    """Rebuild an :class:`Identity` from a base-card id (callback round-trip)."""
+    try:
+        card = session.get(Player, int(base_id))
+    except Exception:
+        return None
+    if card is None:
+        return None
+    return _identity_from_card(session, card)
+
+
 def resolve_for_lot(session, lot):
     """Resolve the player of an auction lot.
 

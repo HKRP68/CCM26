@@ -587,6 +587,22 @@ team's retention list.
 Every new player is announced with his **player card** and a fresh **pinned
 board**; bids are announced as one short line per burst.
 
+### Auction Intelligence — historical stats
+
+Read-only CMU history for the player on the block (or any player you name).
+Available only when an admin has turned **Historical CMU stats** on for the
+auction; with it off these commands and the board's 📊 Stats button do not
+appear. See [`docs/auction-intelligence.md`](docs/auction-intelligence.md).
+Omitting the name uses the current on-block player. A player with no record
+shows *No CMU historical record available* — never invented numbers.
+
+| Command | Aliases | What it does |
+|---------|---------|--------------|
+| `/astats [player] [season]` 👥 | `/aplayerstats` | Career card (batting + bowling, by card edition), or a named season's lines |
+| `/aform [player]` 👥 | — | The player's most recent recorded performances |
+| `/acompare <player1>, <player2>` 👥 | — | Side-by-side verified career comparison |
+| `/ahistory [player]` 👥 | `/aplayerhistory` | Previous auction prices and franchises for the player |
+
 ## 13a. RCPL Auction League
 
 **Group multiplayer.** Send `/rcpl`, select a Challenge League and let each

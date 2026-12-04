@@ -1015,6 +1015,11 @@ def _setting_action(db,actor,sid,chat_id,key,value):
         values[{'snipe_window_seconds':'window','snipe_extend_seconds':'extend','max_extensions':'max_extensions'}[key]]=value
         action='admin_snipe'
     elif key=='auto_accelerated':action='admin_accelerated';values={'enabled':value}
+    elif key in A.INTEL_MODULES:
+        # Auction Intelligence module switch — written into intel_flags_json, not
+        # a column. May be toggled live (admin-gated above); no setup-only lock.
+        A.set_intel_flags(db,season,{key:bool(value)},by_tg_id=actor)
+        return dict(message=f"Auction Intelligence · {SETTINGS[key].label}: {'on' if value else 'off'}.")
     elif key=='increments':
         A.set_increment_rules(db,season,value,by_tg_id=actor)
         A.log_event(db,season,'bot_admin','⚙️ Bot: bid increments updated.',by_tg_id=actor,by_admin=True)

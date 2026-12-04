@@ -69,6 +69,30 @@ services/command_catalog.py.
 ON ⇒ line+button; master OFF ⇒ suppressed even with per-auction flag on. Registry
 + catalog + shared-prefix consistent.
 
+**Completed — flag-editing surfaces (committed).**
+- `admin.py`: `_auction_detail_action` gained an `intel_flags` branch (reads the
+  `intel_sent` marker, builds `{module: _checked(f"intel_{module}", False)}` over
+  `auction_svc.INTEL_MODULES`, calls `set_intel_flags(..., by_admin=True)`, logs
+  `auction_intel_flags`). `admin_auction_detail` context: `intel_flags`,
+  `intel_master_on` (via `auction_svc.intel_master_on()`), `intel_modules`
+  (currently just `historical_stats`). `admin_economy`: `auction_intel_enabled`
+  added to the `updates` dict with a **hidden-marker pattern**
+  (`auction_intel_sent`) so a stale/partial economy save can't silently flip it.
+- `templates/admin_auction_detail.html`: a `fold("intel", "🧠 Auction
+  Intelligence", …)` panel (form `action=intel_flags`, hidden `intel_sent=1`,
+  a checkbox per `intel_modules`, master-off warning).
+- `templates/admin_economy.html`: a *🧠 Auction Intelligence* section inside the
+  main economy form — hidden `auction_intel_sent=1` + an *Enable* checkbox bound
+  to `cfg.auction_intel_enabled`.
+- `services/franchise_bot_settings.py`: an `intel` SETTINGS group
+  (`historical_stats` bool) + `GROUP_LABELS['intel']`. `handlers/franchise_bot.py`:
+  `_setting_action` routes any `INTEL_MODULES` key to `A.set_intel_flags`.
+- Both edited templates compile; `admin.py` parses.
+
+**Surfaces modified files:** admin.py, templates/admin_auction_detail.html,
+templates/admin_economy.html, services/franchise_bot_settings.py,
+handlers/franchise_bot.py.
+
 **Test results.**
 - Baseline (pre-change, env per AGENTS.md): `test_auction_bidding.py
   test_auction_features.py test_auction_settings_ui.py
@@ -82,27 +106,48 @@ ON ⇒ line+button; master OFF ⇒ suppressed even with per-auction flag on. Reg
   it fails identically at `HEAD~1` (before any of this work) and touches
   `services/player_query.challenge_details_json`, which this upgrade never
   modifies.
-- Flag gating asserted in a scratch harness (master AND per-auction; unknown
-  module False; versions combine). Façade exercised end-to-end against a seeded
-  temp DB (resolve/ambiguous, combined-version career summing across owners,
-  HS `140*`, season grouped join, form, auction history, all formatters +
-  no-record). All pass. Formal suite `tests/test_auction_intel.py` pending
-  (task below).
+- **Formal suite `tests/test_auction_intel.py` (new): 29 passed.** Self-contained
+  (own in-memory SQLite). Covers identity resolution (combined editions via
+  `parent_player_id`; two same-name base cards ⇒ `ambiguous`, never merged;
+  `not_found`; `identity_from_base` round-trip; `resolve_for_lot` snapshot-for-
+  display / master-card-for-stats / name fallback / unknown ⇒ empty snapshot);
+  career combined-vs-single + byte-equal to `global_stats_service.aggregate_stats`;
+  `per_version`; `recent_form`; `auction_history`; every formatter's no-record
+  path **and** populated path; the 20 s cache + `invalidate()`; and the
+  `intel_enabled` gate (fresh auction = every module off; enabling one never
+  enables another; disable turns off; master-off force-disables all; unknown
+  module / None season off; junk keys ignored). NB: a façade-using suite must
+  `AI.invalidate()` in setUp/tearDown — the cache is module-global, keyed by
+  card-id tuples that repeat across in-memory engines.
+- Combined run `test_auction_intel + test_auction_bidding + test_auction_features
+  + test_franchise_auction + test_auction_settings_ui + test_global_player_stats
+  + test_card_identity` → **421 passed, 1 failed** — the one failure is the
+  pre-existing `DetailsJsonContractTests::test_the_shared_helper_writes_exactly_
+  what_admin_used_to` (unrelated; touches `player_query.challenge_details_json`,
+  never modified here). No regressions, no cross-suite pollution from the new
+  suite.
 
 **Known pre-existing:** `tests/_module_swap.py` cross-suite pollution (per
-AGENTS.md); ran suites directly.
+CLAUDE.md); ran suites directly. The `DetailsJsonContractTests` failure above.
 
-**Exact next step:** add the flag-editing surfaces — (1) admin website: an
-`intel_flags` branch in `admin.py::_auction_detail_action` (≈L26257, behind the
-existing per-action permission gate; add to the franchise-draft guard list) + a
-`fold("intel", "🧠 Auction Intelligence", …)` panel in
-`templates/admin_auction_detail.html`, and a master toggle on
-`templates/admin_economy.html`; (2) Telegram: an `intel` group in
-`services/franchise_bot_settings.py::SETTINGS` + `GROUP_LABELS`, wired so the
-bot's settings flow writes via `auction_service.set_intel_flags`. Then write
-`tests/test_auction_intel.py` (identity dup/version, career/season/form/history,
-no-record, cache, `intel_enabled` gating) + a flags-off regression test, and
-docs.
+**Docs:** `docs/auction-intelligence.md` (new — flag framework, façade, Phase 1
+features, enabling, testing, rollback, Phases 2–5 roadmap); `BOT_COMMANDS.md`
+(§13 *Auction Intelligence — historical stats* subsection with the four commands).
+
+**Phase 1 status: complete** (foundation + wiring + admin/Telegram surfaces +
+tests + docs). Everything off by default per auction; disabling all intel flags
+(or the master) restores the original experience.
+
+**Exact next step — Phase 2 (Scouting & Valuation).** New
+`services/auction_scouting.py` built *on top of* `auction_intel` (no new stat
+math): hidden-gem, rating-vs-performance, consistency, big-match, form/value/risk
+indices, similar-player (reuse `player_query` filters), fair-value estimate.
+Commands `/ascout`, `/avaluation`, `/aalternatives` in `handlers/auction.py` +
+registry + catalog. Gate on `A.intel_enabled(season,"scouting")`; add `scouting`
+to `services/franchise_bot_settings.py` intel group and the admin
+`intel_modules` list. Enforce minimum sample sizes and label estimates vs.
+verified. Own suite `tests/test_auction_scouting.py` + baseline; docs +
+handover; commit per step.
 
 ## Base-price recalculation + rating-band validation
 

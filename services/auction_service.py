@@ -4948,6 +4948,11 @@ def _intel_master_on():
         return True
 
 
+def intel_master_on():
+    """Public read of the global master switch (``GameConfig.auction_intel_enabled``)."""
+    return _intel_master_on()
+
+
 def intel_flags(season):
     """The per-auction module flags as a dict; missing/unreadable ⇒ ``{}``."""
     return _loads(getattr(season, "intel_flags_json", None), {})

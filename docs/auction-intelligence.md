@@ -1,0 +1,213 @@
+# Auction Intelligence
+
+A franchise-auction upgrade that layers historical CMU player intelligence —
+and, in later phases, scouting, a private franchise dashboard, smart chat,
+analytics, drama, graphics and spectator features — **around** the existing
+auction engine.
+
+> **This is an additive upgrade, not a redevelopment.** The existing auction
+> engine (`services/auction_service.py`) stays the single source of truth for
+> bidding, validation, the one max-bid rule and the server-authoritative timer.
+> Nothing here touches `place_bid` / `validate_bid` / `max_bid_now` or the
+> scheduler. Every new feature is read-only over existing data, gated behind a
+> feature flag, and **off by default per auction** — with all flags off, the
+> board, commands and callbacks are identical to before.
+
+Phase 1 (**Foundation + Historical Player Intelligence**) ships now. Phases 2–5
+are a sequenced roadmap built the same way (see the bottom of this page).
+
+---
+
+## The feature-flag framework
+
+Two layers, both following existing repo conventions:
+
+### 1. Global master switch — `GameConfig.auction_intel_enabled`
+
+A single kill-switch for *every* intelligence module in *every* auction. Stored
+on the single-row `GameConfig` via `services/config_service.py` (in `DEFAULTS`).
+**Default: on** — the framework is available, but each module is still off per
+auction until an admin enables it. Turning the master off force-disables every
+module everywhere at once; the auction itself keeps running exactly as before.
+
+Edited on the admin **Economy** page (`/economy`, `templates/admin_economy.html`
+→ `admin.py::admin_economy`). Read in code via `auction_service.intel_master_on()`.
+
+### 2. Per-auction module flags — `AuctionSeason.intel_flags_json`
+
+One nullable JSON bundle on the season (the same "put it on the season as JSON"
+convention as `base_price_rules_json` etc.), holding `{module: bool}`. NULL or a
+missing key ⇒ **off**. Legacy rows read NULL ⇒ off, so existing auctions are
+untouched. Added by a backward-compatible `_try_add` migration in `database.py`.
+
+Module keys (`auction_service.INTEL_MODULES`), one per spec control:
+
+```
+historical_stats  scouting     dashboard   strategy_room  smart_chat
+commentary        graphics     spectator   analytics      post_auction
+```
+
+Only `historical_stats` is implemented in Phase 1; the rest arrive with their
+phases. A flag for an unshipped module is inert.
+
+### The single gate — `auction_service.intel_enabled(season, module)`
+
+```python
+intel_enabled(season, module)  # master ON  AND  per-auction flag True
+```
+
+Returns `False` for a `None` season, an unknown module, when the master switch
+is off, or when the per-auction flag is unset/false. **Every** intelligence
+entry point (board line, board buttons, each command) calls this; when it
+returns `False` the feature is invisible and inert. This one function is what
+guarantees "disable everything → original experience".
+
+`auction_service.set_intel_flags(session, season, {module: bool}, ...)` writes
+the JSON and exactly one `log_event` audit entry (`kind="intel_flags"`), the way
+every other setter here announces itself. Junk keys are ignored.
+
+---
+
+## The shared intelligence façade — `services/auction_intel.py`
+
+The single read-only façade every intelligence feature reads through. It **never
+writes auction state and never touches the bidding engine**; it resolves a
+player's identity and reads existing stat stores, returning plain (cacheable)
+dicts plus small Telegram-HTML formatters.
+
+Design rules:
+
+- **Reuse, don't re-derive.** Career totals come straight through
+  `services/global_stats_service.py` (the same sums `/gstats` reports);
+  identity/version handling comes from `services/player_query.py` and
+  `services/player_name_display.py`. No second copy of any stat formula.
+- **Never fabricate.** With no record, readers return `has_data=False` and every
+  formatter prints `No CMU historical record available`. Nothing here invents
+  numbers, and nothing here changes a rating or a simulation probability.
+- **Fail soft.** A stats-store problem must never break a live auction, so the
+  readers catch and degrade to "no record" rather than raising into a board
+  render.
+- **Short TTL cache** (20 s, bounded) keyed by card-id tuples — a player on the
+  block is read on every board edit and button tap, so a burst of identical
+  lookups becomes one query. `invalidate()` drops it.
+
+### Identity resolution
+
+An `Identity` carries the *display* fields (from the auction-lot snapshot when
+resolved from a lot, else the master card) and `card_ids` — every card version
+that shares one base cricketer (via `Player.parent_player_id`). So a **combined
+career** reads across editions, while a single id reads one edition.
+
+Two different players who merely share a name are **never** merged: name
+resolution landing on two distinct base cards returns `status="ambiguous"` with
+the candidates for the caller to choose between.
+
+| function | purpose |
+|---|---|
+| `resolve(session, text)` | typed name → `ok` / `ambiguous` / `not_found` |
+| `resolve_for_lot(session, lot)` | the on-block lot → `Identity` (snapshot for display, master card for stats, name fallback if the card was deleted) |
+| `identity_from_base(session, base_id)` | rebuild an identity from a base-card id (callback round-trip) |
+| `career` / `per_version` | combined (or single-edition) career totals; per-edition breakdown |
+| `seasons` | season-by-season lines (live tournaments + archived seasons) |
+| `recent_form` | last N recorded performances, newest first |
+| `auction_history` | past auction sales: season, price, franchise |
+
+Formatters: `header`, `compact_line` (the one board line), `career_block`,
+`seasons_block`, `form_block`, `history_block`, `compare_block`.
+
+---
+
+## Phase 1 — what players see
+
+With `historical_stats` on for an auction:
+
+- **Live board** gains one **compact CMU line** in the lot caption (runs @ avg /
+  SR, wickets @ econ — only the halves with data), plus a **📊 Stats** button
+  row (Career / Season / History) opened on demand so the board stays compact.
+  With the flag off, neither appears — the caption and keyboard are byte-identical
+  to before.
+- **Commands** (read-only; each posts with the standard owner-tagged ❌ Close
+  button; omitting the name uses the current on-block lot):
+
+  | command | aliases | shows |
+  |---|---|---|
+  | `/astats [player] [season]` | `/aplayerstats` | career card, or a season's lines |
+  | `/aform [player]` | | last few recorded performances |
+  | `/acompare [player1], [player2]` | | side-by-side career comparison |
+  | `/ahistory [player]` | `/aplayerhistory` | previous auction prices / franchises |
+
+  An ambiguous name replies with the candidate list to pick from; a player with
+  no record shows *No CMU historical record available* rather than zeros.
+
+> Command names were chosen to avoid conflicts: `/aunsold` is an existing admin
+> command and `/aupcoming` overlaps `/anextplayer`/`/anextset`; those belong to
+> later phases under non-conflicting names.
+
+---
+
+## Enabling the features (admin)
+
+- **Master switch:** admin **Economy** page → *🧠 Auction Intelligence* →
+  *Enable Auction Intelligence* (default on).
+- **Per auction (website):** the auction's detail page → *🧠 Auction
+  Intelligence* panel → tick each module → Save.
+- **Per auction (Telegram):** the dedicated franchise bot's settings, group
+  *🧠 Auction Intelligence* (`services/franchise_bot_settings.py`), e.g. set
+  `historical_stats` on/off.
+
+All three write through `auction_service.set_intel_flags` /
+`config_service.save_config`, so each change is audited and picked up without a
+restart.
+
+---
+
+## Testing
+
+`tests/test_auction_intel.py` is self-contained (its own in-memory SQLite). It
+covers identity resolution (combined editions vs. ambiguous same-name players),
+career/season/form/auction-history reads, the "no record" fallbacks, the TTL
+cache + `invalidate()`, and the `intel_enabled` gate (fresh auction = every
+module off; enabling one never enables another; master-off force-disables all).
+
+Run (per `CLAUDE.md`):
+
+```bash
+pip install "pytest-asyncio<1"
+pip install -r requirements.txt --ignore-installed blinker
+python -m pytest --asyncio-mode=auto tests/test_auction_intel.py
+```
+
+> The cache is module-global and keyed by card-id tuples that repeat across
+> in-memory engines, so a suite that uses the façade must call
+> `auction_intel.invalidate()` in `setUp`/`tearDown` (as this one does) or one
+> test reads another's numbers.
+
+### Rollback
+
+Per-feature: turn its flag off (per-auction `intel_flags_json`, or the global
+`auction_intel_enabled` master) — inert immediately, no redeploy. The
+`intel_flags_json` column is nullable and ignored by all existing code, so it
+can stay harmlessly even if the feature code is reverted.
+
+---
+
+## Roadmap (Phases 2–5)
+
+Each phase is flag-gated, off by default, reuse-first, with its own test suite,
+admin toggle, docs and handover update.
+
+- **Phase 2 — Scouting & Valuation** (`scouting`): hidden-gem / value / risk /
+  similar-player / fair-value on top of the façade. `/ascout`, `/avaluation`,
+  `/aalternatives`. Enforces minimum sample sizes; labels estimates vs. verified.
+- **Phase 3 — Franchise Intelligence Centre & Strategy Room** (`dashboard`,
+  `strategy_room`): private owner DM dashboard (purse, spend, **max legal bid via
+  `max_bid_now` — no new formula**, needs, best XI) and private shortlists/notes
+  isolated from rivals and never read by the auction engine. `/myauction`,
+  `/aneed`, `/ashortlist`, `/abestxi`.
+- **Phase 4 — Smart chat** (`smart_chat`): a low-priority group handler, active
+  only in auction-bound chats, routing strict-pattern **informational** queries to
+  the readers above. **Bids stay explicit** — free text never places a bid.
+- **Phase 5 — Analytics, Drama, Graphics, Spectator, Post-auction** (`analytics`,
+  `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
+  existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
+  the event log / job queue so they never delay a bid or extend the timer.
