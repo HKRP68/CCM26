@@ -44,6 +44,7 @@ from database import get_session
 from services import auction_antispam as SPAM
 from services import auction_intel as AI
 from services import auction_rich as AR
+from services import auction_scouting as S
 from services import auction_service as A
 from services.auction_async import run_db, run_session, AuctionWorkerBusy, BUSY_MESSAGE
 from services.admin_ids import is_bot_admin
@@ -752,6 +753,10 @@ INTEL_OFF = ("🔒 Historical player stats are off for this auction.\n"
              "An auction admin can switch them on in the auction's "
              "🧠 Intelligence settings.")
 
+SCOUT_OFF = ("🔒 Scouting & valuation are off for this auction.\n"
+             "An auction admin can switch them on in the auction's "
+             "🧠 Intelligence settings.")
+
 STAT_CB = AR.STAT_CB
 # command view → the one-letter key carried in a callback (f = form has no
 # board button; it is reachable only from /aform, so it is not in the nav).
@@ -853,6 +858,47 @@ async def aform_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def ahistory_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/ahistory [player]</code> — previous auction prices / franchises."""
     await _stat_command(update, context, "history")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — scouting & valuation (flag-gated: "scouting")
+# ════════════════════════════════════════════════════════════════════
+# Read-only decision support over the same verified records; advisory only,
+# never a bid instruction. Mirrors the historical-stats command shape: gate,
+# resolve (empty name ⇒ player on the block), post via _view with ❌ Close.
+
+async def _scout_command(update, context, builder):
+    """Shared body for the scouting commands. ``builder(session, ident)`` is a
+    ``services.auction_scouting`` block function taking a resolved identity."""
+    name = _arg_text(context)
+
+    def build(session, season):
+        if not A.intel_enabled(season, "scouting"):
+            return SCOUT_OFF
+        kind, payload = _resolve_identity(session, season, name, update)
+        if kind == "err":
+            return "⚠️ " + payload
+        if kind == "ambig":
+            return (f"⚠️ “{html.escape(name)}” matches more than one player "
+                    "— add the version or more of the name.")
+        return (None, builder(session, season, payload))
+
+    await _view(update, context, build)
+
+
+async def ascout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/ascout [player]</code> — scouting read: value, form, risk, gem."""
+    await _scout_command(update, context, S.scout_block)
+
+
+async def avaluation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/avaluation [player]</code> — fair-value estimate + past sales."""
+    await _scout_command(update, context, S.valuation_block)
+
+
+async def aalternatives_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aalternatives [player]</code> — similar players, available first."""
+    await _scout_command(update, context, S.alternatives_block)
 
 
 def _split_two(raw):

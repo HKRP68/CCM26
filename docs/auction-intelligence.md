@@ -157,24 +157,59 @@ With `historical_stats` on for an auction:
 
 All three write through `auction_service.set_intel_flags` /
 `config_service.save_config`, so each change is audited and picked up without a
-restart.
+restart. The per-auction panels list one checkbox per shipped module
+(`historical_stats`, `scouting`), so a flag never appears before its feature.
+
+---
+
+## Phase 2 — Scouting & Valuation (`scouting`)
+
+Turns the same verified records into **decision support**, through
+`services/auction_scouting.py` — a read-only service built on top of the Phase 1
+façade (it composes `auction_intel.career/seasons/recent_form/auction_history`,
+the rating → base-price ladder `auction_service.base_price_for`, and the form
+scoring of `services/form_service.py`; the only net-new computation is the
+same-rating **peer baseline**). It is **advisory only** — never fed into
+`max_bid_now`/`validate_bid`, never presented as a bid target.
+
+With `scouting` on for an auction (read-only; empty name ⇒ the player on the
+block; owner-tagged ❌ Close):
+
+| command | aliases | shows |
+|---|---|---|
+| `/ascout [player]` | `/ascouting` | fair value, value index, recent form, consistency, rating-vs-record, risk, and a 💎 hidden-gem flag |
+| `/avaluation [player]` | `/avalue` | estimated fair value (rating anchor blended with realized past sale prices) + past auctions |
+| `/aalternatives [player]` | `/aalts` | similar players by role and rating, players still available first |
+
+**Never mislead on small samples.** Every metric reports its sample size and
+whether it is *verified* or an *estimate*; below `MIN_INNINGS` / `MIN_FORM_GAMES`
+/ `MIN_PEER_INNINGS` the composite reads degrade to "limited sample · estimate"
+or "not enough data". A player with no record at all shows *No CMU historical
+record available*. The hidden-gem flag requires a sound sample **and** a solid
+peer baseline before it fires.
+
+Command-only — no new board button or callback, so with `scouting` off the board
+and all other commands are byte-identical to Phase 1.
 
 ---
 
 ## Testing
 
-`tests/test_auction_intel.py` is self-contained (its own in-memory SQLite). It
-covers identity resolution (combined editions vs. ambiguous same-name players),
-career/season/form/auction-history reads, the "no record" fallbacks, the TTL
-cache + `invalidate()`, and the `intel_enabled` gate (fresh auction = every
-module off; enabling one never enables another; master-off force-disables all).
+`tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
+self-contained (each with its own in-memory SQLite). They cover identity
+resolution (combined editions vs. ambiguous same-name players),
+career/season/form/auction-history reads, the fair-value / value / form /
+consistency / risk / rating-vs-performance reads and the similar-player search,
+the "no record" and "limited sample · estimate" fallbacks, the TTL cache +
+`invalidate()`, and the `intel_enabled` gate (fresh auction = every module off;
+enabling one never enables another; master-off force-disables all).
 
 Run (per `CLAUDE.md`):
 
 ```bash
 pip install "pytest-asyncio<1"
 pip install -r requirements.txt --ignore-installed blinker
-python -m pytest --asyncio-mode=auto tests/test_auction_intel.py
+python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -191,14 +226,12 @@ can stay harmlessly even if the feature code is reverted.
 
 ---
 
-## Roadmap (Phases 2–5)
+## Roadmap (Phases 3–5)
 
 Each phase is flag-gated, off by default, reuse-first, with its own test suite,
-admin toggle, docs and handover update.
+admin toggle, docs and handover update. (Phase 1 — historical stats — and
+Phase 2 — scouting & valuation — have shipped; see the sections above.)
 
-- **Phase 2 — Scouting & Valuation** (`scouting`): hidden-gem / value / risk /
-  similar-player / fair-value on top of the façade. `/ascout`, `/avaluation`,
-  `/aalternatives`. Enforces minimum sample sizes; labels estimates vs. verified.
 - **Phase 3 — Franchise Intelligence Centre & Strategy Room** (`dashboard`,
   `strategy_room`): private owner DM dashboard (purse, spend, **max legal bid via
   `max_bid_now` — no new formula**, needs, best XI) and private shortlists/notes

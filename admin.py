@@ -25993,7 +25993,8 @@ def admin_auction_detail(season_id):
             # the master kill-switch lives on /economy.
             intel_flags=auction_svc.intel_flags(season),
             intel_master_on=auction_svc.intel_master_on(),
-            intel_modules=[("historical_stats", "📊 Historical CMU stats")],
+            intel_modules=[("historical_stats", "📊 Historical CMU stats"),
+                           ("scouting", "🔭 Scouting & valuation")],
             # ── Dynamic retention ──
             ret_dynamic=retention_rn.is_dynamic(season),
             ret_slots=retention_rn.slots(season),

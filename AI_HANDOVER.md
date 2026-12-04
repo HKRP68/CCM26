@@ -1,5 +1,63 @@
 # AI handover
 
+## Auction Intelligence upgrade — Phase 2 (Scouting & Valuation)
+
+Development branch `ccr-bb2d2702-x4oytm`. Additive, flag-gated (`scouting`, already in
+`INTEL_MODULES`); the bidding engine, the board and the one max-bid rule are untouched.
+Plan: `/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md` (Phase 2 section).
+
+**Scope:** the **Core (reliable)** metric set — everything composed from already-wired data
+(career / seasons / recent form / auction history / the rating base-price ladder). The heavier
+per-scorecard "big-match / knockout" splits are deliberately deferred.
+
+**Completed (committed).**
+- `services/auction_scouting.py` (**new**): read-only service on top of `auction_intel`.
+  Metrics (each returns its `samples` + an `estimate`/`verified` marker, fail-soft): `fair_value`
+  (anchor = `auction_service.base_price_for`, blended with recency-weighted past `sold_price_lakh`
+  from `AI.auction_history`), `rating_vs_performance` (net-new same-rating peer baseline via
+  `master_player_query` + `global_stats_service.aggregate_stats`, cached 30 s), `value_index`
+  (off rvp), `form_index` (reuses `form_service` per-innings scoring + `form_label` over
+  cross-owner `AI.recent_form`), `consistency` (CV of innings scores), `risk` (composite),
+  `hidden_gem` (outperforms peers on a sound sample), `alternatives` (similar by role±rating,
+  dedup by base, available-first). Formatters: `scout_block`, `valuation_block`,
+  `alternatives_block`. `MIN_INNINGS=5`, `MIN_FORM_GAMES=3`, `MIN_PEER_INNINGS=20`. `invalidate()`
+  clears its cache **and** `AI`'s.
+- `handlers/auction.py`: `import auction_scouting as S`; `SCOUT_OFF`; `_scout_command` + three
+  handlers (`ascout_handler`, `avaluation_handler`, `aalternatives_handler`), mirroring the
+  Phase-1 `_stat_command` shape — gate on `A.intel_enabled(season,"scouting")`, empty name ⇒
+  player on the block, ambiguous ⇒ ask to disambiguate (text), post via `_view` with ❌ Close.
+- Registry/catalog/settings/admin: three `COMMANDS` rows (no new `CALLBACKS`); three
+  `command_catalog` help lines; `('scouting','Scouting & valuation','bool',…)` in the
+  `franchise_bot_settings` intel group; `("scouting","🔭 Scouting & valuation")` appended to
+  `admin.py`'s `intel_modules` display list (the `intel_flags` POST branch already iterates
+  `INTEL_MODULES`, no change). No change to `auction_service.py`, `auction_rich.py`,
+  `button_access.py`, `handlers/franchise_bot.py` (command-only; `scouting` already wired).
+
+**Modified/new files:** services/auction_scouting.py (new), tests/test_auction_scouting.py (new),
+handlers/auction.py, services/franchise_bot_registry.py, services/command_catalog.py,
+services/franchise_bot_settings.py, admin.py, docs/auction-intelligence.md, BOT_COMMANDS.md.
+
+**Commands:** `/ascout` (`/ascouting`), `/avaluation` (`/avalue`), `/aalternatives` (`/aalts`).
+
+**Test results.** Baseline (engine + `test_auction_intel`): **420 passed, 1 pre-existing fail**
+(`DetailsJsonContractTests`, unrelated). `tests/test_auction_scouting.py` (**new, 23 passed**):
+fair value (rating-only / rating+sales — note `AuctionLot` UNIQUE (season_id, player_id), so
+seed past sales in separate seasons), rating-vs-performance, value/form/consistency/risk,
+hidden-gem (fires only on a sound sample), alternatives (excludes self, dedups versions,
+available-first), the "limited sample · estimate" + `NO_RECORD` formatter paths, and the
+`intel_enabled(season,"scouting")` gate. Combined run (scouting + intel + engine + stats):
+**443 passed, 1 pre-existing fail.** No regressions, no cross-suite pollution (suite calls
+`S.invalidate()` in setUp/cleanup — module-global caches keyed by repeating ids).
+
+**Flags-off invariant:** scouting is **command-only** (no board/`auction_rich` change), so with
+`scouting` off the board and all other commands are byte-identical to Phase 1.
+
+**Exact next step — deliver:** committed to `ccr-bb2d2702-x4oytm`; per the user's choice, open a
+**PR into `main`** (not a direct push). After that, Phase 3 (Franchise Intelligence Centre &
+Strategy Room) is the next roadmap item.
+
+---
+
 ## Auction Intelligence upgrade — Phase 1 (Foundation + Historical Player Intelligence)
 
 Development branch `ccr-bb2d2702-x4oytm`. Do **not** push to `main`. Additive,

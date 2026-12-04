@@ -87,6 +87,7 @@ _add('trades', [
 # modules appear here (more arrive with their phases), so no toggle is a no-op.
 _add('intel', [
     ('historical_stats','Historical CMU stats','bool','on or off'),
+    ('scouting','Scouting & valuation','bool','on or off'),
 ])
 GROUP_LABELS = {'general':'Season & purse','squad':'Squad rules','clock':'Clock & bidding',
                 'retention':'Retention','draft':'Draft & RTM','trades':'Trades',
