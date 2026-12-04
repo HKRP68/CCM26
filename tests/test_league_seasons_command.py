@@ -9,6 +9,7 @@ Reuses ``tests/test_league_seasons.py``'s Season-1-played fixture.
 """
 
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -182,6 +183,81 @@ class SeasonsCommandTests(HandlerCase):
         self.call(H.seasons_handler, ALICE, args=[self.series.name, "|",
                                                   self.players[3].name])
         self.assertIn("Season by season", self.replies[-1])
+
+    def test_player_card_recovers_legacy_counters_from_live_and_archived_scorecards(self):
+        from handlers import league_seasons as H
+        from models import (Match, MatchScorecardImage, StatsSeason, StatsSeasonPlayer,
+                            TournamentMatch, TournamentPlayerStats)
+        from services import season_archive
+        from services.tournament_service import DETAILED_STAT_FIELDS
+
+        row = self.session.query(TournamentPlayerStats).filter_by(
+            tournament_id=self.tour.id, player_id=self.players[0].id).one()
+        row.matches = row.bat_innings = row.bowl_innings = 2
+        row.bat_runs, row.bat_balls, row.bat_outs, row.highest_score = 160, 80, 0, 100
+        row.bowl_wickets, row.bowl_balls = 8, 12
+        for field in DETAILED_STAT_FIELDS:
+            setattr(row, field, None)
+
+        delivery = dict(innings=1, phase="middle", bid="91", legal=True,
+                        wicket=True, bowler_wicket=True, bowler=row.name,
+                        bat_runs=0, faced=1, conceded=0, team_runs=0)
+        telemetry = dict(version=1, innings_starts={"1": {"complete": True}},
+                         deliveries=[dict(delivery, wicket_number=i) for i in range(1, 4)])
+        line = dict(user_id=row.user_id, player_id=row.player_id, name=row.name,
+                    team_name=row.team_name, batted=True, bat_balls=40, bowled=True)
+        self.session.add(TournamentMatch(tournament_id=self.tour.id, status="completed",
+            scorecard_json=json.dumps([dict(line, roster_id=91, bat_runs=60, bowl_balls=3,
+                bowl_wickets=3, record_detail=telemetry,
+                match_potm={"name": row.name, "team": row.team_name})])))
+        match = Match(user1_id=row.user_id, user2_id=row.user_id, status="completed")
+        self.session.add(match)
+        self.session.flush()
+        self.session.add_all([
+            TournamentMatch(tournament_id=self.tour.id, match_id=match.id, status="completed",
+                scorecard_json=json.dumps([dict(line, roster_id=91, bat_runs=100, bowl_balls=9,
+                    bowl_wickets=5, hattricks=0)])),
+            MatchScorecardImage(match_id=match.id, card_type="summary", innings=0,
+                payload_json=json.dumps(dict(potm_name=row.name, potm_player_id=row.player_id,
+                                             potm_team=f"{row.team_name} (Bot)"))),
+        ])
+        # Older aggregates kept the stable roster id, even when counters were NULL.
+        row.roster_id = 91
+        self.session.commit()
+        args = [self.series.name, "|", row.name]
+
+        def assert_player_card():
+            response = H._prepare_seasons(" ".join(args), ALICE)
+            for label, count in (("50s", 1), ("100s", 1), ("3-Fers", 1),
+                                 ("5-Fers", 1), ("Hattricks", 1), ("POTM awards", 2)):
+                self.assertIn(f"{label}: {count}", response["text"])
+            self.assertNotIn("not recorded", response["text"])
+            self.assertIn("Hattricks", str(response["blocks"]))
+
+        assert_player_card()
+        self.session.refresh(row)
+        self.assertIsNone(row.hattricks)
+        saved = season_archive.delete_tournament(self.session, self.tour, keep_stats=True)
+        archived = next(p for p in saved.players if p.player_id == row.player_id)
+        # Reproduce an archive made before the counter columns were added.
+        for field in DETAILED_STAT_FIELDS:
+            setattr(archived, field, None)
+        self.session.commit()
+        assert_player_card()
+
+        older = StatsSeason(name="Older season")
+        older.players.append(StatsSeasonPlayer(
+            name=archived.name, player_id=archived.player_id, matches=1,
+            **dict.fromkeys(DETAILED_STAT_FIELDS)))
+        self.session.add(older)
+        self.session.flush()
+        self.LS.attach_season(self.session, self.series, saved=older)
+        self.session.commit()
+        response = H._prepare_seasons(" ".join(args), ALICE)
+        self.assertIn("50s: 1+", response["text"])
+        self.assertIn("POTM awards: 2+", response["text"])
+        self.assertIn("Ducks: —", response["text"])
+        self.assertIn("+ = at least this many", response["text"])
 
     def test_buttons_answer_only_the_opener(self):
         from handlers import league_seasons as H
