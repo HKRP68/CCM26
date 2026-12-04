@@ -158,7 +158,9 @@ def overs_losable(state):
     from engine.sim import rain_dls
     overs = int(state.get("overs") or 0)
     bowled = int(state.get("current_over") or 1) - 1
-    floor = min(MIN_OVERS_PER_SIDE, max(1, scheduled_overs(state) // 2))
+    from services.odi_approach import is_v2
+
+    floor = MIN_OVERS_PER_SIDE if is_v2(state) else min(MIN_OVERS_PER_SIDE, max(1, scheduled_overs(state) // 2))
     return max(0, rain_dls.cap_overs_lost(overs, bowled, overs, floor))
 
 

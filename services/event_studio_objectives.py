@@ -221,6 +221,8 @@ def estimates(config):
     else:
         document = baselines.load(format_name="T20") if integration.live_for() else None
     root = (document or {}).get("nodes", {}).get(baselines.ROOT, {})
+    if (document or {}).get("schema") == 2:
+        root = {"count_kind": "observed", "counts": document["nodes"]["all"]}
     counts = root.get("counts", {})
     sample = sum(counts.values())
     if root.get("count_kind") == "observed" and sample >= 1000:

@@ -5,7 +5,7 @@ import math
 
 from engine import pitch_state
 from engine.pressure_engine import PressureEngine
-from engine.realism import odi
+from engine.realism import odi, odi_v2
 from engine.realism.context import BallContext
 from engine.realism.phases import phase_for_ball
 from engine.realism.styles import bowling_family
@@ -86,7 +86,7 @@ def candidates(state, xi):
         if can_allocate(after, i, remaining - 1):
             choices.append(p)
     specialists = [p for p in choices if not is_part_time_bowler(p)]
-    return sorted(specialists or choices,
+    return sorted(choices if is_v2(state) else specialists or choices,
                   key=lambda p: (-float(p.get("bowl_rating") or 0), str(p["roster_id"])))
 
 
@@ -98,6 +98,10 @@ def bowler_workload(state, bowler):
         state.get("approach_log", []), state["innings"], state["current_over"], rid,
         state.get("bowl_stats", {}).get(str(rid), {}).get("balls", 0),
         bowling_family(approach_bowling_type(bowler)) == "spin", odi.settings(state))
+
+
+def is_v2(state):
+    return is_odi(state) and odi_v2.is_v2(state.get("odi_settings"))
 
 
 def _players(state, bowler):
@@ -117,8 +121,8 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
     """Public match context. Captain choices are accepted separately."""
     from services import cipl_match as cm
 
-    fmt = cm.approach_engine_format(state)
     striker, partner, bowl = _players(state, bowler)
+    v2 = is_v2(state)
     faced = state.get("bat_stats", {}).get(str(striker.get("roster_id")), {})
     done = cm.balls_bowled(state)
     total = innings_balls(state)
@@ -128,11 +132,11 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
     # Use List A's ODI chase and rebuild response. Bound its effect before
     # passing it to the measured model and leave the outcome entirely random.
     required = max(0, target - state["total_runs"]) * 6 / max(1, total - done) if target else 0
-    pressure = _pressure(innings, done, state["total_runs"], state["total_wickets"],
-                         required, pitch, fmt.name, total)
+    pressure = 0 if v2 else _pressure(innings, done, state["total_runs"], state["total_wickets"],
+                                     required, pitch, cm.approach_engine_format(state).name, total)
     bond = chemistry.partnership_bond(striker, partner) if striker and partner else 0
     carry = state.get("approach_carry") or {}
-    return BallContext(
+    ball = BallContext(
         format_name="ODI", over=done // 6, ball_in_over=done % 6, innings=innings,
         balls_per_over=6, innings_balls=total, runs=state["total_runs"], wickets=state["total_wickets"],
         balls_bowled=done, target=target,
@@ -153,6 +157,60 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
                "carry": 0.015 if carry else 0.0,
                "fielding": cm._fielding_quality(state.get("bowl_xi") or []) if bowl else 60},
     )
+    if v2:
+        ball.extra.update(_v2_context(state, ball, faced, bowl))
+        ball.dew = ball.extra["environment"][3]
+    return ball
+
+
+@lru_cache(maxsize=8192)
+def _environment(cond, overs, bowler, rules):
+    from engine.sim.config import get_config
+
+    return odi_v2.condition_effects(cond, overs, bowler, rules, get_config())
+
+
+def _average_ratings(players, key, fallback):
+    return sum(float(p.get(key) or 50) for p in players) / len(players) if players else fallback
+
+
+@lru_cache(maxsize=4096)
+def _bowler_profile(rid, name, style, rating, death, traits):
+    from engine.sim.config import get_config
+    from engine.sim.player_adapter import to_bowler
+
+    return to_bowler({"roster_id": rid, "name": name, "bowl_style": style, "bowl_rating": rating,
+                      "is_death_specialist": death}, get_config(), traits=traits)
+
+
+def _v2_context(state, ctx, faced, bowler):
+    from engine.realism.styles import hand
+    from engine.sim.config import get_config
+    from engine.sim.hook import conditions_for
+    from services import cipl_match as cm
+
+    sim_cfg = get_config()
+    cond, _ = conditions_for(state, ctx.over, ctx.innings, sim_cfg, include_ball=False)
+    traits = tuple(str(t.get("effect_key", "") if isinstance(t, dict) else t) for t in (bowler.get("traits") or ()))
+    converted = _bowler_profile(bowler.get("roster_id"), bowler.get("name"), bowler.get("bowl_style"),
+                                ctx.bowl_rating, bowler.get("is_death_specialist"), traits)
+    ctx.bowl_hand = hand(bowler.get("bowl_hand") or bowler.get("bowl_style"))
+    scheduled = int(state.get("scheduled_overs") or innings_overs(state))
+    resources = state.get("batting_order", [])[state.get("next_batsman_idx", ctx.wickets + 2):]
+    history = state.get("approach_log") or []
+    rolling = history[-2:]
+    recent = history[-5:]
+    recent_rate = 6 * sum(row["runs"] for row in recent) / max(1, sum(row["balls"] for row in recent))
+    bowling_pressure = sum(max(-0.2, min(0.5, (5.5 - row["runs"]) / 8)) for row in rolling)
+    bowlers = [p for p in state.get("bowl_xi", []) if not cm.is_part_time_bowler(p)]
+    return {"environment": _environment(cond, scheduled, converted, state["odi_settings"]["ball_rules"]),
+            "stand_balls": state.get("partnership_balls", 0), "dots": faced.get("dot_streak", 0),
+            "recent_rate": recent_rate if recent else ctx.current_rate,
+            "recent_wickets": cm._recent_wickets(state), "bowling_pressure": bowling_pressure,
+            "bat_depth": _average_ratings(resources, "bat_rating", 36),
+            "bowling_depth": _average_ratings(bowlers, "bowl_rating", 64),
+            "death_skill": converted.is_death_specialist,
+            "part_time": bool(bowler) and cm.is_part_time_bowler(bowler)}
 
 
 @lru_cache(maxsize=1)
@@ -183,7 +241,7 @@ def trait_hook(state, ctx, bowler=None, collector=None):
         striker.get("traits"), bowl.get("traits"), cm._trait_ctx(
             state, striker, bowl, state["bat_stats"].get(srid, {}),
             state["bowl_stats"].get(brid, {}), state.get("batter_streaks", {}).get(srid),
-            50, ctx.innings, ctx.required_rate or 0, ctx.balls_remaining, ctx.target, ctx.pitch),
+            innings_overs(state) if is_v2(state) else 50, ctx.innings, ctx.required_rate or 0, ctx.balls_remaining, ctx.target, ctx.pitch),
         collector=collector,
     )
 
@@ -207,6 +265,9 @@ def bowl_delivery(state, bowler, bat, bowl, rng, *, free_hit, workload, collecto
 
 
 def mean_remaining(balls, hand, ctx, cfg, *, edge=0):
+    if odi_v2.is_v2(cfg):
+        from engine.realism import odi_forecast
+        return odi_forecast.remaining(ctx, cfg, balls=balls, hand=hand, edge=edge)
     if balls <= 0 or hand <= 0:
         return 0.0
     total = max(1, int(ctx.innings_balls))
@@ -227,6 +288,9 @@ def mean_remaining(balls, hand, ctx, cfg, *, edge=0):
 
 
 def win_chance(needed, balls, hand, ctx, cfg, edge=0):
+    if odi_v2.is_v2(cfg):
+        from engine.realism import odi_forecast
+        return odi_forecast.resource_win(ctx, cfg, need=needed, balls=balls, hand=hand, edge=edge)
     if needed <= 0:
         return 1.0
     if balls <= 0 or hand <= 0:
@@ -239,6 +303,11 @@ def win_chance(needed, balls, hand, ctx, cfg, edge=0):
 def forecast(state):
     ctx = context(state)
     cfg = odi.settings(state)
+    if odi_v2.is_v2(cfg):
+        from engine.realism import odi_forecast
+        if ctx.target is not None:
+            return odi_forecast.chase_win(ctx, cfg)
+        return odi_forecast.score_range(ctx, cfg)[0]
     hand = max(0, 10 - ctx.wickets)
     if ctx.target is None:
         baseline = mean_remaining(ctx.balls_remaining, hand, ctx, cfg)

@@ -200,6 +200,11 @@ def project_first_innings(state):
 
     if state.get("ball_format") == "ODI":
         from services import odi_approach
+        if odi_approach.is_v2(state):
+            from engine.realism import odi, odi_forecast
+            expected, low, high = odi_forecast.score_range(odi_approach.context(state), odi.settings(state))
+            return {"runs": runs, "wickets": wkts, "expected": expected, "low": low,
+                    "high": high, "approximate": True, "complete": False}
         return {"runs": runs, "wickets": wkts, "expected": odi_approach.forecast(state),
                 "low": None, "high": None, "approximate": True, "complete": False}
 

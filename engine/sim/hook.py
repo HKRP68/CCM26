@@ -58,6 +58,8 @@ def parse_hour(text, default=15.0):
 
 
 def live_format(state):
+    if (state.get("odi_settings") or {}).get("version") == "odi-approach-2":
+        return "ODI"
     if state.get("ball_format") == "The100":
         return "The100"
     return "ODI" if int(state.get("overs") or 20) >= 40 else "T20"
@@ -72,6 +74,8 @@ def enabled(state, cfg=None):
 
 def weather_from(conditions):
     c = conditions or {}
+    if c.get("_odi_weather"):
+        return Weather(**c["_odi_weather"]).clamped()
     cloud, rain, hum_nudge, wind_floor = WEATHER_MAP.get(c.get("weather"), (30, 10, 0, 0))
     humidity = HUMIDITY_MAP.get(c.get("humidity"), 55) + hum_nudge
     wind = max(wind_floor, WIND_MAP.get(c.get("wind_strength"), 8))
@@ -81,18 +85,18 @@ def weather_from(conditions):
                    wind_toward=toward).clamped()
 
 
-def conditions_for(state, over_idx, innings, cfg):
+def conditions_for(state, over_idx, innings, cfg, *, include_ball=True):
     """(Conditions, BallState) for the delivery about to be bowled."""
     c = state.get("conditions") or {}
     fmt = live_format(state)
     pitch = state.get("pitch_type") or "Even"
-    st = stadium_mod.find(state.get("stadium")) or stadium_mod.neutral(cfg)
+    st = state.get("_odi_stadium") or stadium_mod.find(state.get("stadium")) or stadium_mod.neutral(cfg)
     speed = st.outfield_speed + OUTFIELD_DELTA.get(c.get("outfield"), 0)
     from dataclasses import replace
     st = replace(st, outfield_speed=max(0.0, min(100.0, speed)))
 
     night = str(c.get("day_night") or "").lower().startswith("n")
-    start = parse_hour(c.get("match_time"), 19.5 if night else 14.0)
+    start = c.get("_odi_hour", parse_hour(c.get("match_time"), 19.5 if night else 14.0))
     t = cfg["timeOfDay"]
     mpo = t["minutesPerOver"].get(fmt, 4.2)
     overs_total = int(state.get("overs") or 20)
@@ -114,8 +118,11 @@ def conditions_for(state, over_idx, innings, cfg):
         time=MatchTime(session="Night" if night else "Afternoon", is_day_night=night,
                        ball_color="White", start_hour=start),
         hour=hour, innings=innings, over=over_idx, grass=c.get("grass"), wear=wear,
-        dew_override=float(DEW_MAP.get(dew, 0)) if night else 0.0,
+        dew_override=(None if state.get("_odi_stadium") and night
+                                     else float(DEW_MAP.get(dew, 0)) if night else 0.0),
         bowling_end="A" if over_idx % 2 == 0 else "B")
+    if not include_ball:
+        return cond, None
     two_balls = fmt == "ODI" and cfg["ballAging"]["newBall"]["odiTwoBalls"]
     age = over_idx / 2.0 if two_balls else float(over_idx)
     ball = ball_aging.ball_at(age, pitch, cfg, color="White")

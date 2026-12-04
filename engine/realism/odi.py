@@ -8,7 +8,7 @@ import math
 import os
 from pathlib import Path
 
-from engine.realism import baselines
+from engine.realism import baselines, odi_v2
 from engine.realism.approaches import COUNTERS
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +57,11 @@ def _reference(version, digest):
 
 
 def validate_reference(cfg):
+    if odi_v2.is_v2(cfg):
+        try:
+            return odi_v2.validate(cfg)
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ODIUnavailable("The pinned ODI V2 configuration or reference is unavailable.") from exc
     return _reference(cfg["reference_version"], cfg["reference_sha256"])
 
 
@@ -91,8 +96,20 @@ def _validate_settings(cfg):
         raise ValueError("invalid ODI rating settings")
 
 
-def new_settings():
+def v2_enabled():
+    return os.getenv("CMU_ODI_ENGINE_V2", "0").strip().lower() in {"1", "yes", "true", "on"}
+
+
+def new_settings(version=None):
     """Read and verify the settings before committing a new match."""
+    version = version or (odi_v2.VERSION if v2_enabled() else "odi-approach-1")
+    if version == odi_v2.VERSION:
+        try:
+            return odi_v2.configuration()
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ODIUnavailable("ODI V2 configuration or measured reference is unavailable.") from exc
+    if version != "odi-approach-1":
+        raise ODIUnavailable(f"Unknown ODI engine {version!r}.")
     try:
         cfg = json.loads(_SETTINGS.read_bytes())
         _validate_settings(cfg)
@@ -112,7 +129,7 @@ def enabled():
 
 def settings(state):
     cfg = state.get("odi_settings")
-    if (not isinstance(cfg, dict) or cfg.get("version") != "odi-approach-1"
+    if (not isinstance(cfg, dict) or cfg.get("version") not in {"odi-approach-1", odi_v2.VERSION}
             or not cfg.get("reference_version") or not cfg.get("reference_sha256")):
         raise ODIUnavailable("This ODI is missing its saved engine settings.")
     return cfg
@@ -182,6 +199,8 @@ def boundary_expectancy(dist):
 
 
 def baseline(ctx, cfg):
+    if odi_v2.is_v2(cfg):
+        return odi_v2.baseline(ctx, cfg)
     doc = _reference(cfg["reference_version"], cfg["reference_sha256"])
     comp = doc["default_competition"]
     base, node, meta = baselines.lookup(doc, ctx.node_path(comp))
@@ -228,6 +247,8 @@ def baseline(ctx, cfg):
 def approach_distribution(base, ctx, cfg, bat=None, bowl=None, trait_hook=None):
     bat = bat or "balanced"
     bowl = bowl or "balanced"
+    if odi_v2.is_v2(cfg):
+        return odi_v2.distribution(base, ctx, cfg, bat, bowl, trait_hook)
     bat_runs, bat_bound, bat_wkt = cfg["batting"][bat]
     bowl_runs, bowl_bound, bowl_wkt = cfg["bowling"][bowl]
     counter = COUNTERS.get((bat, bowl), {})
@@ -275,6 +296,8 @@ def extra_profile(version, digest, phase, free_hit):
 
 
 def expectations(dist, ctx, cfg):
+    if odi_v2.is_v2(cfg):
+        return odi_v2.expectations(dist, ctx, cfg)
     _, extra_runs, illegal, joint_wicket = extra_profile(
         cfg["reference_version"], cfg["reference_sha256"], ctx.phase, ctx.free_hit)
     legal = 1 - dist["Extras"] * illegal
@@ -283,6 +306,8 @@ def expectations(dist, ctx, cfg):
 
 
 def sample(dist, ctx, cfg, rng, node, meta, bat=None):
+    if odi_v2.is_v2(cfg):
+        return odi_v2.sample(dist, ctx, cfg, rng, node, meta)
     from engine.ball_outcome import _get_wicket_type_by_bowling
 
     chosen = rng.choices(_OUTCOMES, [dist[k] for k in _OUTCOMES])[0]

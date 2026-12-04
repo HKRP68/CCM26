@@ -42,6 +42,8 @@ class MatchSetup:
     seed: Optional[object] = None
     overs: Optional[int] = None             # override the format's overs
     commentary: bool = True
+    odi_settings: Optional[dict] = None
+    odi_observer: Optional[object] = None
 
 
 # ── per-innings bookkeeping ─────────────────────────────────────────────
@@ -829,6 +831,17 @@ def simulate_match(setup, cfg=None):
     """Play one match. Returns a JSON-serialisable result dict."""
     cfg = cfg or get_config()
     m = _Match(setup, cfg)
+    if m.fmt == "ODI":
+        from engine.realism import odi, odi_v2
+
+        pin = setup.odi_settings
+        if pin is None and odi.v2_enabled():
+            pin = odi.new_settings()
+        if odi_v2.is_v2(pin):
+            from services import odi_instant
+
+            odi.validate_reference(pin)
+            return odi_instant.run(m, pin)
     result = m.run()
     from engine.sim import report
     return report.build_result(m, result)

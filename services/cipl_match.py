@@ -110,7 +110,8 @@ def approach_engine_format(state):
     overs = int((state or {}).get("overs") or 20)
     if odi_approach.is_odi(state):
         from services.match_formats import MEDIUM_OVERS_MIN
-        if not MEDIUM_OVERS_MIN <= overs <= FORMAT_SPECS["ODI"]["units"]:
+        scheduled = int(state.get("scheduled_overs") or overs) if odi_approach.is_v2(state) else overs
+        if not MEDIUM_OVERS_MIN <= scheduled <= FORMAT_SPECS["ODI"]["units"]:
             raise odi.ODIUnavailable(
                 "An ODI Approach innings must be scheduled for "
                 f"{MEDIUM_OVERS_MIN} to {FORMAT_SPECS['ODI']['units']} overs.")
@@ -764,6 +765,12 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
             raise odi.ODIUnavailable(
                 f"ODI requires two XIs with at least {overs} overs of legal bowling capacity.")
         odi_settings = odi_settings if odi_settings is not None else odi.new_settings()
+    v2 = ball_format == "ODI" and odi.odi_v2.is_v2(odi_settings)
+    if v2:
+        if rng_seed is None:
+            rng_seed = random.SystemRandom().randrange(1 << 62)
+        if conditions:
+            conditions = weather_drift.plan(conditions, overs, random.Random(f"{rng_seed}/weather-forecast"))
     bat_stats = {str(p["roster_id"]): _new_bat_stat() for p in bat_xi}
     bowl_stats = {str(p["roster_id"]): _new_bowl_stat() for p in bowl_xi}
     return {
@@ -835,7 +842,7 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         # Dramatic-finish steering (armed at the innings break for 20-over chases).
         "scenario": None,
         # Per-innings scoring "mood" for the Variance Rule (redrawn at the break).
-        "innings_variance": _draw_variance(),
+        "innings_variance": 0.0 if v2 else _draw_variance(),
         # Chasing side's spec win% for the 2nd-innings target (set at the break).
         "chase_target_pct": 50,
         # innings-1 archive (filled at the break)
@@ -2110,6 +2117,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     if state.get("concussion_pending"):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
+    v2_odi = odi_approach.is_v2(state)
     if is_odi:
         odi.validate_reference(odi.settings(state))
     if is_odi and is_innings_over(state):
@@ -2407,14 +2415,21 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 workload=odi_workload, collector=over_traits)
             state["_rng_tick"] = _tick + 1
             primary = oc.get("odi_outcome")
-            if primary:
-                odi_outcomes[primary] = odi_outcomes.get(primary, 0) + 1
             scored = oc.get("odi_extras", 0) + oc.get("odi_bat_runs", oc.get("runs", 0))
             if oc.get("batter_out") and 0 < runs_needed <= scored:
                 if oc.get("is_extra"):
                     oc["batter_out"], oc["wicket_type"] = False, None
                 else:
                     oc.update(type="run", runs=runs_needed, batter_out=False, wicket_type=None)
+                    if v2_odi:
+                        primary = {1: "Single", 2: "Double", 3: "Three"}.get(runs_needed, primary)
+            if primary:
+                odi_outcomes[primary] = odi_outcomes.get(primary, 0) + 1
+            if state.get("_odi_instant") and oc.get("type") == "run" and oc.get("runs"):
+                zone = _ball_rng.derive("wagon").choice(("fine leg", "square leg", "midwicket", "long on",
+                                                         "long off", "cover", "point", "third man"))
+                wagon = state.setdefault("_odi_wagon", {})
+                wagon[zone] = wagon.get(zone, 0) + oc["runs"]
         elif scenario_override:
             oc = _normalize_outcome(scenario_override)
         else:
@@ -2888,10 +2903,10 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             bs["runs"] += runs
             bws["runs"] += runs
             bws["this_over_runs"] += runs
-            if runs == 4:
+            if runs == 4 and not oc.get("non_boundary"):
                 bs["fours"] += 1
                 streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
-            elif runs == 6:
+            elif runs == 6 and not oc.get("non_boundary"):
                 bs["sixes"] += 1
                 streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
             else:
@@ -3350,6 +3365,8 @@ def _engine_text(state, oc, striker, bowler, over_idx, innings, target,
     """Build the rich ball-by-ball line from the SimCricketX commentary engine
     (micro template + any macro narrative). Returns None on any failure so the
     caller can fall back to the built-in terse line."""
+    if state.get("_odi_instant") and not state.get("_odi_commentary"):
+        return None
     if _COMMENTARY is None:
         return None
     try:
@@ -3413,6 +3430,8 @@ def _push_commentary(state, ctype, name, text, *, runs=None,
     badge (run count, ``W`` for a wicket, ``Wd``/``Nb``/``Lb`` for extras)
     instead of defaulting to ``0``.
     """
+    if state.get("_odi_instant") and not state.get("_odi_commentary"):
+        return
     log = state.setdefault("commentary_log", [])
     entry = {"type": ctype, "name": name, "text": text,
              "over": format_overs(state), "score": format_score(state),
@@ -3688,7 +3707,7 @@ def end_first_innings(state):
     state["last_over_drama"] = {}
 
     # Fresh scoring mood for the chase (Variance Rule).
-    state["innings_variance"] = _draw_variance()
+    state["innings_variance"] = 0.0 if odi_approach.is_v2(state) else _draw_variance()
     # Total-band Chase Win% for defending this target on this pitch — the
     # baseline that biases who wins the chase (Pitch Rule Engine spec).
     if not state.get("official_event"):

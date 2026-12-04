@@ -171,7 +171,10 @@ def apply_pick(state, seed, step, human, kind, selected):
 
 def resolve_over(state, seed, step, *, human=None, moment=None):
     spec = FORMATS.get(state["ball_format"])
-    if not spec or state.get("event_engine_version") != spec["engine"]:
+    expected = spec["engine"] if spec else None
+    if match.odi_approach.is_v2(state):
+        expected = match.odi.settings(state)["version"]
+    if not expected or state.get("event_engine_version") != expected:
         raise RuntimeError("This match requires an unavailable engine version.")
     pause = human is not None and picks.human_picks_batsman(state)
     presentation = state.get("event_broadcast") and not moment

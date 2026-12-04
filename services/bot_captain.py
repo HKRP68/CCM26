@@ -704,6 +704,20 @@ def _odi_rng(state, action):
     return SimRng(f"{state['rng_seed']}/captain/{state['innings']}/{state['current_over']}/{action}")
 
 
+def _odi_v2_approach(state, *, batting):
+    from services import odi_captain
+
+    difficulty = normalize_difficulty(state.get("bot_difficulty"))
+    model = cipl_match.odi_approach.delivery_model(state)
+    options, scores = odi_captain.tactic_scores(model, batting=batting, difficulty=difficulty)
+    if state.get("event_ai_managers"):
+        from services import competition_ai
+        uniform = dict.fromkeys(options, 1 / len(options))
+        mix = competition_ai.mix(state, uniform, batting=batting, phase=phase(state))
+        scores = [value + 1.5 * (mix[key] - uniform[key]) for key, value in zip(options, scores)]
+    return odi_captain.choose(options, scores, difficulty, _odi_rng(state, "bat" if batting else "bowl"))
+
+
 def _event_bowling_lookahead(state, candidates, scores):
     """Price the next two overs while preserving legal capacity to finish."""
     from functools import lru_cache
@@ -773,6 +787,22 @@ def pick_bowler(state):
         return None
     if len(candidates) == 1:
         return candidates[0]
+
+    if cipl_match.odi_approach.is_v2(state):
+        from services import odi_captain
+        difficulty = normalize_difficulty(state.get("bot_difficulty"))
+        # Advice can shortlist. Human captains still see every legal option.
+        regular = [p for p in candidates if not cipl_match.is_part_time_bowler(p)]
+        if regular:
+            part_time = [p for p in candidates if cipl_match.is_part_time_bowler(p)
+                         and float(p.get("bowl_rating") or 0) >= 55]
+            candidates = regular[:7] + part_time[:1]
+        scores = odi_captain.bowling_scores(state, candidates, difficulty)
+        if state.get("event_ai_managers"):
+            from services.competition_ai import bowling_bias
+            scores = [score + 0.1 * bowling_bias(state, player, phase(state))
+                      for score, player in zip(scores, candidates)]
+        return odi_captain.choose(candidates, scores, difficulty, _odi_rng(state, "bowler"))
 
     if cipl_match.odi_approach.is_odi(state):
         scores = cipl_match.odi_approach.bowling_scores(state, candidates)
@@ -900,6 +930,9 @@ def pick_bowling_approach(state):
     sampled so the plan is never a foregone conclusion. Occasionally the bot
     bluffs with something completely off-script.
     """
+    if cipl_match.odi_approach.is_v2(state):
+        return _odi_v2_approach(state, batting=False)
+
     if cipl_match.odi_approach.is_odi(state):
         ph = phase(state)
         prior = {"defensive": 0.8, "balanced": 1.4, "mixed": 1.1,
@@ -1044,6 +1077,9 @@ def pick_batting_approach(state):
     on the win probability it leaves behind, which is what makes the bot's death
     overs add up instead of just looking busy.
     """
+    if cipl_match.odi_approach.is_v2(state):
+        return _odi_v2_approach(state, batting=True)
+
     if cipl_match.odi_approach.is_odi(state):
         ph = phase(state)
         cfg = cipl_match.odi.settings(state)

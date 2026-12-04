@@ -1,5 +1,15 @@
 # AI handover
 
+## ODI Realism Engine V2
+
+Development branch `codex/odi-realism-v2` from `bbb1830fc67e051a02b28e9d15fa39b18c248fc5`.
+
+- Implemented an off-by-default sampler, shared interactive and instant runner, ODI captaincy, pinned advisory forecast, chronological importer and benchmark harness. Runbook and file roles are in `docs/odi-v2.md`.
+- The first focused baseline had 296 passes and one failure at `test_bot_difficulty_reentry_creates_a_real_odi_draft`. The initial candidate focused run had 337 passes and the same failure. Both used `python -m pytest -q --asyncio-mode=auto` with the ODI, long-format, projection and reference suites. Expanded baseline and candidate logs are `/tmp/ccm26-odi-expanded-v1-tests.log` and `/tmp/ccm26-odi-expanded-v2-tests.log`.
+- Initial V1 and V2 samples reproduced a rain-shortening failure below 21 overs. V2 now validates the scheduled duration and honours a 20-over DLS floor. The V1 baseline reports the existing failures. `tests/test_odi_v2.py` covers the V2 case.
+- The Cricsheet mirror supplies 795 training matches and 50 development matches through June 2025. The official archive returns HTTP 403 under the current Cloud network policy. Independent release validation still requires the current archive. Keep the flag off by default.
+- The final paired V2 run is writing to `/tmp/ccm26-odi-bench/v2-final.jsonl`. After it finishes, run `tools.report_odi_v2` with the V1 and V2 reports and `/tmp/ccm26-odi-v2-data/validation.json`. Publish the results and record any unmet gate.
+
 ## Base-price recalculation + rating-band validation
 
 Development branch `ccr-858afff2-qgcdzg`. Do **not** push to `main`.
