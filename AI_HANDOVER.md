@@ -44,11 +44,44 @@ False; this one-toggle workflow is the only deviation.
 services/config_service.py, services/auction_service.py, services/auction_intel.py
 (new).
 
+**Completed — Telegram wiring (committed).**
+- `handlers/auction.py`: `AI` import; `/astats`, `/aform`, `/acompare`,
+  `/ahistory` handlers; `stat_callback` for the `au_stat_<view>_<suffix>` board
+  button/nav (suffix `L<lot_id>` or `P<base_id>`); helpers `_stat_command`,
+  `_resolve_identity` (empty name ⇒ player on the block), `_ambiguous_markup`
+  (chooser buttons on a shared name), `_ident_from_suffix`. All gated on
+  `A.intel_enabled(season,"historical_stats")` → `INTEL_OFF` notice when off.
+- `services/auction_rich.py`: `STAT_CB`, `stat_button`, `stat_nav`; a gated
+  compact CMU line appended in `lot_caption`; a gated 📊 CMU Stats row in
+  `bid_keyboard`. Both no-ops when the module is off (verified).
+- `services/button_access.py`: `au_stat_` added to `SHARED_CALLBACK_PREFIXES`
+  (read-only, shared like `au_bid_`; stops the extra button from registering the
+  shared board card to a command's sender).
+- `services/franchise_bot_registry.py`: COMMANDS rows for the four commands +
+  `('auction','stat_callback','^au_stat_')`. `services/command_catalog.py`:
+  four help lines under 🔨 Franchise Auction.
+
+**Wiring modified files:** handlers/auction.py, services/auction_rich.py,
+services/button_access.py, services/franchise_bot_registry.py,
+services/command_catalog.py.
+
+**Verified (scratch harnesses):** board OFF ⇒ no CMU line/button (byte-identical);
+ON ⇒ line+button; master OFF ⇒ suppressed even with per-auction flag on. Registry
++ catalog + shared-prefix consistent.
+
 **Test results.**
 - Baseline (pre-change, env per AGENTS.md): `test_auction_bidding.py
   test_auction_features.py test_auction_settings_ui.py
   test_auction_website_settings.py test_global_player_stats.py
   test_card_identity.py test_player_name_display.py` → **353 passed**.
+  After foundation + wiring: **353 passed** (same) — no regressions.
+- Broad sweep (button_access, permissions, room_ux, admin_controls,
+  franchise_auction, rtm) → **224 passed, 1 failed**. The one failure,
+  `test_franchise_auction.py::DetailsJsonContractTests::
+  test_the_shared_helper_writes_exactly_what_admin_used_to`, is **pre-existing**:
+  it fails identically at `HEAD~1` (before any of this work) and touches
+  `services/player_query.challenge_details_json`, which this upgrade never
+  modifies.
 - Flag gating asserted in a scratch harness (master AND per-auction; unknown
   module False; versions combine). Façade exercised end-to-end against a seeded
   temp DB (resolve/ambiguous, combined-version career summing across owners,
@@ -59,14 +92,17 @@ services/config_service.py, services/auction_service.py, services/auction_intel.
 **Known pre-existing:** `tests/_module_swap.py` cross-suite pollution (per
 AGENTS.md); ran suites directly.
 
-**Exact next step:** wire the four commands (`/astats`, `/aform`, `/acompare`,
-`/ahistory`) + a new `au_stat_` board callback + gated `INFO_VIEWS` entries + a
-compact `lot_caption` line in `services/auction_rich.py`, register them in
-`services/franchise_bot_registry.py` and `services/command_catalog.py`, and add
-`handlers/auction.py` handlers that resolve via `auction_intel` and gate on
-`auction_service.intel_enabled(season,"historical_stats")`. Then the admin +
-Telegram flag-editing surfaces, then `tests/test_auction_intel.py` + a flags-off
-regression test.
+**Exact next step:** add the flag-editing surfaces — (1) admin website: an
+`intel_flags` branch in `admin.py::_auction_detail_action` (≈L26257, behind the
+existing per-action permission gate; add to the franchise-draft guard list) + a
+`fold("intel", "🧠 Auction Intelligence", …)` panel in
+`templates/admin_auction_detail.html`, and a master toggle on
+`templates/admin_economy.html`; (2) Telegram: an `intel` group in
+`services/franchise_bot_settings.py::SETTINGS` + `GROUP_LABELS`, wired so the
+bot's settings flow writes via `auction_service.set_intel_flags`. Then write
+`tests/test_auction_intel.py` (identity dup/version, career/season/form/history,
+no-record, cache, `intel_enabled` gating) + a flags-off regression test, and
+docs.
 
 ## Base-price recalculation + rating-band validation
 
