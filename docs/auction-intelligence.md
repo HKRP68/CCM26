@@ -280,6 +280,30 @@ With `strategy_room` on (owner-only):
 
 ---
 
+## Phase 4 — Smart chat (`smart_chat`)
+
+A low-priority group listener (`services/auction_smart_chat.py`, registered in
+`register_auction_handlers` in its own handler group so it blocks nothing) that
+answers a few **strict, deterministic** informational questions by routing to the
+existing read-only readers:
+
+| you type (in an auction group) | it answers with |
+|---|---|
+| `stats <player>` / `<player> stats` | the player's CMU stat card |
+| `compare <a> and <b>` (or `vs`) | a side-by-side career comparison |
+| `who bought <player>` | the player's past auction sales |
+| `who is next` / `next player` | the lot on the block and the next set |
+| `my purse` | your purse left and max legal bid now |
+| `my squad` | your squad size and overseas count |
+
+`route()` is a small anchored regex table, not a language model: a message either
+matches a known shape or is **left alone**, so ordinary chat is never disturbed.
+The listener stays silent unless the chat has an auction bound **and**
+`smart_chat` is on. **Bids stay explicit** — nothing here ever places a bid or
+writes auction state; `/bid` and the inline buttons remain the only way to bid.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are

@@ -612,6 +612,12 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 | `/abestxi` 👥 | — | Your best XI by OVR from the current squad (analytical read, not a team sheet) |
 | `/atarget [add\|remove\|note\|max\|clear …]` 👥 | `/atargets` | Your **private** target list — planning notes + a personal max-bid hint. Requires **Strategy room** enabled; owner-only; never bids or feeds auto-picks (that's `/ashortlist`) |
 
+**Smart chat** (admin enables **Smart chat**): in an auction group you can just type
+informational questions and the bot answers from the readers above — `stats <player>`,
+`compare <a> and <b>`, `who bought <player>`, `who is next`, `my purse`, `my squad`. It
+only answers these exact shapes and ignores everything else. **Bidding is always
+explicit** — free text never places a bid; use `/bid` or the buttons.
+
 ## 13a. RCPL Auction League
 
 **Group multiplayer.** Send `/rcpl`, select a Challenge League and let each

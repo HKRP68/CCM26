@@ -47,6 +47,7 @@ from services import auction_intel as AI
 from services import auction_rich as AR
 from services import auction_scouting as S
 from services import auction_service as A
+from services import auction_smart_chat as SC
 from services.auction_async import run_db, run_session, AuctionWorkerBusy, BUSY_MESSAGE
 from services.admin_ids import is_bot_admin
 from services.auction_service import AuctionError
@@ -1085,6 +1086,49 @@ async def atarget_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         logger.exception("atarget failed")
         await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — smart chat (flag-gated: "smart_chat")
+# ════════════════════════════════════════════════════════════════════
+# A low-priority group listener that answers strict informational questions
+# ("stats X", "compare X and Y", "who bought X", "who is next", "my squad/purse")
+# by routing to the read-only readers. It NEVER bids or writes, and it stays
+# silent unless the chat has an auction bound and the flag is on — so ordinary
+# conversation is untouched.
+
+async def smart_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if message is None or not message.text:
+        return
+    routed = SC.route(message.text)
+    if routed is None:
+        return
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    chat_id = message.chat_id
+
+    def work(session):
+        season = A.season_for_chat(session, chat_id) if chat_id is not None else None
+        if season is None or not A.intel_enabled(season, "smart_chat"):
+            return None
+        return SC.answer(session, season, owner_id, routed)
+
+    try:
+        result = await run_session(get_session, work)
+    except AuctionWorkerBusy:
+        return  # ambient feature: never nag the group when busy
+    except Exception:
+        logger.exception("smart_chat failed (non-fatal)")
+        return
+    if result is None:
+        return
+    if isinstance(result, str):
+        await _reply(update, result, tag=False)
+        return
+    blocks, html_text = result
+    await _reply_rich(update, context, blocks, html_text,
+                      reply_markup=AR.with_close(None, owner_id))
 
 
 def _split_two(raw):

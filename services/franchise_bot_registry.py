@@ -186,6 +186,12 @@ def register_auction_handlers(app, *, include_solo_league=False):
         app.add_handler(CallbackQueryHandler(getattr(modules[module], name), pattern=pattern))
     app.add_handler(MessageHandler(filters.TEXT & filters.ChatType.GROUPS & filters.Regex(r'^\.[A-Za-z]'),
                                    modules['auction'].dot_command_handler), group=11)
+    # Smart chat (flag-gated "smart_chat"): a low-priority listener that answers
+    # strict informational questions in an auction-bound group. Its own group so
+    # it never blocks another handler; inert unless the chat is bound and the
+    # flag is on. Bids are never placed here — only information is returned.
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.GROUPS,
+                                   modules['auction'].smart_chat_handler), group=21)
     app.add_handler(MessageHandler((filters.PHOTO | filters.Document.IMAGE) & filters.CaptionRegex(
         r'(?i)^/acall(?:teams)?(?:@[a-z0-9_]+)?(?:\s|$)'), modules['auction'].acall_handler))
     app.add_handler(MessageHandler((filters.PHOTO | filters.Document.IMAGE) & filters.CaptionRegex(

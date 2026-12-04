@@ -68,11 +68,30 @@ season carries the intel config forward.
 - **Name note confirmed:** `/atarget` (not `/ashortlist`, which is the existing preseason
   auto-pick list). `/aleaderboard` still taken → spectator (Module 6) will use another name.
 
+### Module 3 — Smart chat (`smart_chat`) — DONE (committed)
+- **`services/auction_smart_chat.py`** (new): `route(text)` — anchored regex table →
+  `(kind, args)` or None (ignores commands, dot-commands, >80 chars, multiline);
+  `answer(session, season, user_id, routed)` runs the matched read and returns
+  `(blocks, html)`, an HTML str, or None. Kinds: stats (AI.career_card), compare
+  (AI.compare_block), history (AI.history_block), next (current_lot/next_set), mypurse /
+  mysquad (franchise_for_actor). Read-only — never writes, never bids.
+- **`handlers/auction.py`**: `import auction_smart_chat as SC`; `smart_chat_handler` —
+  routes, resolves season via `season_for_chat`, gates on `intel_enabled(…, "smart_chat")`,
+  runs `answer` via `run_session` (no commit), replies rich/text/silent, swallows errors
+  quietly (ambient).
+- **`franchise_bot_registry.py`**: `MessageHandler(filters.TEXT & ~filters.COMMAND &
+  filters.ChatType.GROUPS, smart_chat_handler)` at **group=21** (own group, blocks nothing;
+  after dot-commands at 11).
+- **Wiring:** settings `('smart_chat',…)`; admin `("smart_chat","💬 Smart chat")`.
+- **Tests:** `tests/test_auction_smart_chat.py` (11) — router positive/negative, long/multiline
+  ignored, gate off by default, stats rich card, silence on unknown, compare/history/purse/squad,
+  owner vs stranger, and "answer never writes auction state".
+
 ### Next step
-Module 3 — Smart chat (flag `smart_chat`): low-priority group MessageHandler
-(`filters.TEXT & ~filters.COMMAND`, registered in `register_auction_handlers`), active only
-when `season_for_chat` is set and the flag is on; strict regex → readers; free text never
-bids. Mirror `handlers/franchise_bot.py:1105` for the handler/priority shape.
+Module 4 — Analytics (flag `analytics`, Telegram-only): `services/auction_analytics.py` from
+`AuctionLedgerEntry`/`AuctionLot`/`AuctionBid` — spend leaderboard, most-expensive,
+price-by-role, bargains, most-contested. Commands `/aanalytics`, `/arecords`. Rich tables.
+No webapp page.
 
 ---
 
