@@ -47,10 +47,32 @@ season carries the intel config forward.
   (private notes + max-bid hint, purely informational, never drives picks). Also
   `/aleaderboard` is **taken** — spectator leaderboard (Module 6) needs another name.
 
+### Module 2 — Strategy room (`strategy_room`) — DONE (committed)
+- **`models.py`**: new `AuctionTarget` table (season_id, franchise_id, player_id
+  nullable, player_name snapshot, note, max_bid_hint_lakh, created_at;
+  `UniqueConstraint(season_id, franchise_id, player_id)`). Created by `create_all`
+  (new table needs no `_try_add`). Added before the `models_community` import block.
+- **`services/auction_strategy.py`** (new): `targets`/`add`/`set_note`/`set_max_hint`/
+  `remove`/`clear` (all engine-invisible, idempotent add), `targets_block` → `(blocks,
+  html)`. The max-bid hint is a note-to-self, never compared to `max_bid_now`.
+- **`handlers/auction.py`**: `STRAT_OFF`, `NO_FRANCHISE_STRAT`, `TARGET_USAGE`;
+  `_resolve_target` (AI.resolve → identity/err), `_apply_target_action` (parses
+  add/remove/note/max/clear, grammar mirrors `/ashortlist`), `atarget_handler`. This one
+  WRITES, so it uses `run_session(get_session, work, commit=True)` + `_reply_rich` rather
+  than the read-only `_view`.
+- **Wiring:** registry row `('atarget','atargets')`; catalog line; settings
+  `('strategy_room',…)`; admin `intel_modules` `("strategy_room","🎯 Strategy room")`.
+- **Tests:** `tests/test_auction_strategy.py` (10) — gate/isolation, add/list/remove,
+  idempotent add, note+hint upsert, per-franchise privacy, hint sort, clear, block
+  builders, and "nothing written to auction state" (no lots/bids, purse/squad untouched).
+- **Name note confirmed:** `/atarget` (not `/ashortlist`, which is the existing preseason
+  auto-pick list). `/aleaderboard` still taken → spectator (Module 6) will use another name.
+
 ### Next step
-Module 2 — Strategy room (flag `strategy_room`): new `AuctionShortlist`-style table
-(call it `AuctionTarget` to avoid the preseason shortlist), `services/auction_strategy.py`,
-`/atarget` (list / `+Name [note]` / `-Name`), authz via `franchise_for_actor`, tests.
+Module 3 — Smart chat (flag `smart_chat`): low-priority group MessageHandler
+(`filters.TEXT & ~filters.COMMAND`, registered in `register_auction_handlers`), active only
+when `season_for_chat` is set and the flag is on; strict regex → readers; free text never
+bids. Mirror `handlers/franchise_bot.py:1105` for the handler/priority shape.
 
 ---
 

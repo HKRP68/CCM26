@@ -48,6 +48,7 @@ COMMANDS = (
     ('auction', ('myauction', 'amyauction'), 'myauction_handler'),
     ('auction', ('aneed', 'aneeds'), 'aneed_handler'),
     ('auction', ('abestxi', 'abestXI'), 'abestxi_handler'),
+    ('auction', ('atarget', 'atargets'), 'atarget_handler'),
     ('auction', ('asoldlist',), 'asoldlist_handler'),
     ('auction', ('aunsoldlist',), 'aunsoldlist_handler'),
     ('auction', ('aleaderboard', 'alb'), 'aleaderboard_handler'),

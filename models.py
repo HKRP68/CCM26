@@ -6004,6 +6004,38 @@ class TournamentChannelPost(Base):
     __table_args__ = (UniqueConstraint('tournament_id', 'event_key', 'chat_id', name='uq_tournament_channel_event'),)
 
 
+class AuctionTarget(Base):
+    """A franchise's private target/note on a player (Auction Intelligence —
+    Strategy Room, flag ``strategy_room``).
+
+    A purely **informational** watchlist: a note and an optional personal
+    max-bid hint the owner keeps for themselves. It is isolated per franchise
+    and **never read by the auction engine or the auto-pick shortlist** — it
+    confers no bidding advantage, which is what keeps it fair to surface at all.
+    (The separate ``/ashortlist`` / ``auction_preseason`` list is the one that
+    drives auto-picks; this is not that.) ``player_name`` is snapshotted so a
+    target survives the player's deletion from the pool.
+    """
+    __tablename__ = "auction_targets"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+    franchise_id = Column(Integer, ForeignKey("auction_franchises.id", ondelete="CASCADE"),
+                          nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id", ondelete="SET NULL"),
+                       nullable=True, index=True)
+    player_name = Column(String(120), nullable=False)
+    note = Column(Text, nullable=True)
+    max_bid_hint_lakh = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("season_id", "franchise_id", "player_id",
+                         name="uq_auction_target"),
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════
 # CMU COMMUNITY ARENA
 # ══════════════════════════════════════════════════════════════════════

@@ -253,6 +253,33 @@ board. Command-only — with `dashboard` off the three commands return a short
 
 ---
 
+## Phase 3 — Strategy room (`strategy_room`)
+
+A franchise's **private** target list, through `services/auction_strategy.py` and
+the new `AuctionTarget` table (one row per season / franchise / player, a free
+note and an optional personal max-bid *hint*). It is **engine-invisible**: nothing
+here is read by the auto-pick shortlist (`/ashortlist`) or the bidding engine, and
+the hint is never compared against `max_bid_now` — it confers no advantage, which
+is what makes it fair to keep. Each read/write is scoped to the actor's own
+franchise via `franchise_for_actor`.
+
+With `strategy_room` on (owner-only):
+
+| command | shows / does |
+|---|---|
+| `/atarget` | the franchise's private target list (player · hint · note) |
+| `/atarget add <player>` | add a target (idempotent — a repeat updates, never duplicates) |
+| `/atarget remove <player>` | drop a target |
+| `/atarget note <player> \| <text>` | set a planning note |
+| `/atarget max <player> \| <lakh>` | set a personal max-bid hint |
+| `/atarget clear` | drop every target |
+
+> Not to be confused with `/ashortlist` (the preseason auto-pick priority list,
+> `services/auction_preseason.py`) — that one *does* drive automatic picks.
+> `/atarget` is planning notes only.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are

@@ -765,6 +765,22 @@ DASH_OFF = ("🔒 The franchise dashboard is off for this auction.\n"
 NO_FRANCHISE = ("You do not own a franchise in this auction, so there is no "
                 "dashboard to show. This is a private owner view.")
 
+STRAT_OFF = ("🔒 The strategy room is off for this auction.\n"
+             "An auction admin can switch it on in the auction's "
+             "🧠 Intelligence settings.")
+
+NO_FRANCHISE_STRAT = ("You do not own a franchise in this auction. Private "
+                      "targets are an owner-only view.")
+
+TARGET_USAGE = ("🎯 <b>Private targets</b> — your own planning notes; they never "
+                "bid or feed the auto-pick shortlist.\n"
+                "<code>/atarget</code> — list\n"
+                "<code>/atarget add &lt;player&gt;</code>\n"
+                "<code>/atarget remove &lt;player&gt;</code>\n"
+                "<code>/atarget note &lt;player&gt; | &lt;text&gt;</code>\n"
+                "<code>/atarget max &lt;player&gt; | &lt;lakh&gt;</code>\n"
+                "<code>/atarget clear</code>")
+
 STAT_CB = AR.STAT_CB
 # command view → the one-letter key carried in a callback (f = form has no
 # board button; it is reachable only from /aform, so it is not in the nav).
@@ -966,6 +982,109 @@ async def aneed_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def abestxi_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/abestxi</code> — the top XI by OVR from your current squad."""
     await _dash_command(update, context, D.bestxi_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — strategy room (flag-gated: "strategy_room")
+# ════════════════════════════════════════════════════════════════════
+# A franchise's PRIVATE targets/notes. Read + write, but engine-invisible: it
+# never drives the auto-pick shortlist (that is /ashortlist) or a bid. Each
+# read/write is scoped to the actor's own franchise.
+
+def _resolve_target(session, name):
+    """``(identity, None)`` or ``(None, error_html)`` for a typed target name."""
+    r = AI.resolve(session, name)
+    if r.status == "ok":
+        if not getattr(r.identity, "base_id", None):
+            return None, f"⚠️ “{html.escape(name)}” has no stable card to target."
+        return r.identity, None
+    if r.status == "ambiguous":
+        return None, (f"⚠️ “{html.escape(name)}” matches more than one player "
+                      "— add the version or more of the name.")
+    return None, f"⚠️ No player called “{html.escape(name)}”."
+
+
+def _apply_target_action(session, season, franchise, raw):
+    """Run one /atarget sub-command. Returns an HTML string to reply with
+    (error/usage), or None to fall through to the refreshed target list."""
+    from services import auction_strategy as STR
+    if not raw:
+        return None
+    verb, _, rest = raw.partition(" ")
+    verb = verb.lower().strip()
+    rest = rest.strip()
+    if verb == "clear":
+        n = STR.clear(session, season, franchise)
+        return None if n else "🎯 No targets to clear."
+    if verb in ("add", "remove", "rm", "del", "delete", "note", "max"):
+        if verb in ("note", "max"):
+            name, sep, tail = rest.partition("|")
+            name, tail = name.strip(), tail.strip()
+        else:
+            name, tail = rest, ""
+        if not name:
+            return TARGET_USAGE
+        identity, err = _resolve_target(session, name)
+        if err:
+            return err
+        if verb == "add":
+            STR.add(session, season, franchise, identity)
+        elif verb in ("remove", "rm", "del", "delete"):
+            if not STR.remove(session, season, franchise, identity):
+                return f"🎯 {html.escape(identity.name)} was not on your list."
+        elif verb == "note":
+            STR.set_note(session, season, franchise, identity, tail)
+        elif verb == "max":
+            try:
+                lakh = int(tail.replace(",", "").split()[0])
+            except (ValueError, IndexError):
+                return "⚠️ Give the hint as a number of lakh, e.g. /atarget max Kohli | 250"
+            STR.set_max_hint(session, season, franchise, identity, lakh)
+        return None
+    return TARGET_USAGE
+
+
+async def atarget_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/atarget</code> — your private target list (owner-only).
+
+    <code>/atarget add|remove|note|max|clear …</code> manage it; bare lists it.
+    Purely informational — it never bids or feeds the auto-pick shortlist.
+    """
+    from services import auction_strategy as STR
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    raw = _arg_text(context).strip()
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "strategy_room"):
+            return STRAT_OFF
+        franchise = (A.franchise_for_actor(session, season.id, owner_id)
+                     if owner_id else None)
+        if franchise is None:
+            return NO_FRANCHISE_STRAT
+        notice = _apply_target_action(session, season, franchise, raw)
+        if isinstance(notice, str):
+            return notice
+        return STR.targets_block(session, season, franchise)
+
+    try:
+        result = await run_session(get_session, work, commit=True)
+        if isinstance(result, str):
+            await _reply(update, result)
+            return
+        blocks, html_text = result
+        await _reply_rich(update, context, blocks, html_text,
+                          reply_markup=AR.with_close(None, owner_id))
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except AuctionError as exc:
+        await _reply(update, f"⚠️ {html.escape(str(exc))}")
+    except Exception:
+        logger.exception("atarget failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
 
 
 def _split_two(raw):

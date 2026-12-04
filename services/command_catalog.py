@@ -141,6 +141,7 @@ COMMAND_CATEGORIES = (
         '/myauction - Your private franchise dashboard: purse, max legal bid, squad shape, needs (admin must enable Intelligence)',
         '/aneed - What your franchise still has to buy to meet every rule',
         '/abestxi - Your best XI by OVR from the current squad',
+        '/atarget - Your private target list (add/remove/note/max/clear); planning notes only, never bids or auto-picks',
         '/aretlock /apicks - Who kept whom, and the expansion picks',
         '/aretained - Every team\'s retained players, tap a team to expand',
         "/arelease [player] - Owners: release one of your kept players back into the auction (his price returns to your purse) while the retention / release window is open; bare lists them as buttons",
