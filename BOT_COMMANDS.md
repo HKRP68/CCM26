@@ -600,7 +600,7 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 
 | Command | Aliases | What it does |
 |---------|---------|--------------|
-| `/astats [player] [season]` 👥 | `/aplayerstats` | Career card (batting + bowling, by card edition), or a named season's lines |
+| `/astats [player] [season]` 👥 | `/aplayerstats` | Stat card as rich tables — **SEASON STATS** (the admin's featured competitions, or all) + **TOTAL CMU STATS**; role-appropriate (batting for batsmen, bowling for bowlers, both for all-rounders). A named season shows that season's lines |
 | `/aform [player]` 👥 | — | The player's most recent recorded performances |
 | `/acompare <player1>, <player2>` 👥 | — | Side-by-side verified career comparison |
 | `/ahistory [player]` 👥 | `/aplayerhistory` | Previous auction prices and franchises for the player |

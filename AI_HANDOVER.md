@@ -1,5 +1,65 @@
 # AI handover
 
+## Auction Intelligence — Phase 1/2 display refinements (PR #1)
+
+Development branch `ccr-bb2d2702-x4oytm`. Additive, under the existing
+`historical_stats` module (no new flag); the board, the bidding engine and the one
+max-bid rule are untouched. Plan: `/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md`
+("Phase 1/2 refinements" section).
+
+Three refinements from user feedback, all display-only:
+
+1. **Rich-text tables.** `auction_intel.career_card(session, identity, refs=None)` and
+   `seasons_card(session, identity, refs=None, season_query=None)` return `(blocks, html)`
+   using native `services/rich_message.py` tables — **SEASON STATS** (one row per
+   competition) + **TOTAL CMU STATS**. Helpers: `_hrow`, `_row`, `_identity_heading`,
+   `_season_tables`, `_total_tables`. HTML fallback kept (`career_block`/`seasons_block`).
+   `handlers/auction.py::_stat_view` (renamed from `_stat_html`) returns `(blocks, html)`,
+   fail-soft to `(None, html)`; `_stat_command.build` and `stat_callback` now pass `blocks`
+   to `AR.send`/`_view` (both already accept `(blocks, html, *markup)`).
+2. **Featured competitions.** `AuctionSeason.featured_seasons_json` (Text, nullable;
+   `models.py` after `intel_flags_json`; `database.py` `_try_add` beside it). Service:
+   `auction_service.featured_seasons(season)` + `set_featured_seasons(session, season, refs,
+   *, by_tg_id, by_admin, quiet)` — normalizes via `season_archive._parse_ref`, drops
+   deleted refs via `describe_ref(...)[2]`, one `log_event`. `_season_archive()` lazy-import
+   helper added (avoids an import cycle). Reader: `auction_intel._grouped_seasons` tags each
+   line `line["ref"] = "t:<id>"/"s:<id>"`; `seasons(session, card_ids, refs=None)` caches the
+   full list then filters by ref. Admin: `admin.py::admin_auction_detail` adds
+   `competition_choices` (new `season_archive.all_competition_choices(session, selected)`)
+   and `featured_choices_on`; new `_auction_detail_action` branch `featured_seasons` reads
+   `getlist("competition_ref")` behind a hidden `featured_sent` marker;
+   `templates/admin_auction_detail.html` gains a `fold("featured-seasons", …)` panel cloning
+   the season-link multiselect. Nothing ticked ⇒ show all (today's behaviour).
+   **Not** added to the franchise-draft guard list — mirrors `intel_flags` (display config,
+   allowed during drafts).
+3. **Role-based stats.** `auction_intel._role_shows(role) -> (show_bat, show_bowl)`:
+   Bowler→(F,T), Batsman/WK/unknown→(T,F), All-rounder→(T,T). Applied in `compact_line`
+   (with a fall-back to whatever data exists so the line is never empty), `_career_body`,
+   `_season_bullets`, `career_block`, `seasons_block`, and the two cards. `scout_block` has
+   no per-discipline display split (its indices are already role-normalized), so unchanged.
+
+**Modified files:** models.py, database.py, services/auction_service.py,
+services/auction_intel.py, services/season_archive.py, handlers/auction.py, admin.py,
+templates/admin_auction_detail.html, tests/test_auction_intel.py, docs/auction-intelligence.md,
+BOT_COMMANDS.md. No new commands.
+
+**Test results.** `tests/test_auction_intel.py` extended to **42 passed** (new classes:
+`SeasonRefAndFeaturedTests`, `RoleGatingTests`, `FeaturedSeasonsServiceTests` — ref tagging,
+featured filter + cache isolation, card builders return blocks+HTML, role gating by caption,
+`set_featured_seasons`/`featured_seasons` round-trip + unknown-ref drop). Note:
+`TournamentPlayerStats.user_id` is NOT NULL (seed a user). Targeted auction run
+(intel + scouting + features + bidding + franchise + settings_ui): **368 passed, 1
+pre-existing fail** (`DetailsJsonContractTests`, confirmed pre-existing via `git stash`).
+
+**Flags-off invariant:** with `historical_stats` off nothing new appears; with it on and no
+featured competitions set, SEASON STATS shows every competition (today's behaviour).
+
+**Exact next step — deliver:** commit to `ccr-bb2d2702-x4oytm` and open **PR #1** into `main`
+(not a direct push). After that: PR #2 = Phase 3 Dashboard (`services/auction_dashboard.py`,
+`/myauction /aneed /abestxi`, flag `dashboard`) — see the plan's "Phase 3 — Dashboard" section.
+
+---
+
 ## Auction Intelligence upgrade — Phase 2 (Scouting & Valuation)
 
 Development branch `ccr-bb2d2702-x4oytm`. Additive, flag-gated (`scouting`, already in

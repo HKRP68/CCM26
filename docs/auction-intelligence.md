@@ -193,6 +193,41 @@ and all other commands are byte-identical to Phase 1.
 
 ---
 
+## Display refinements (historical stats)
+
+Three refinements to how the historical-stats card reads. All stay under the
+`historical_stats` module (no new flag), read-only, and change only the display
+— the board, the bidding engine and the one max-bid rule are untouched.
+
+### Rich-text tables
+
+`/astats` and the board's **📊 Stats** buttons render as native Telegram tables
+(`services/rich_message.py`) instead of bullet lines: a **SEASON STATS** table
+(one row per competition) and a **TOTAL CMU STATS** table (the full career).
+`auction_intel.career_card` / `seasons_card` return `(blocks, html)`; the HTML is
+the fallback for clients that do not render blocks, so nothing is lost. If a card
+ever fails to build, the handler degrades to the plain-HTML block.
+
+### Featured competitions
+
+An admin can choose **which competition(s)** the SEASON STATS table highlights,
+on the auction's website detail page → **📊 Featured season stats** (multi-select;
+nothing ticked ⇒ every competition on record, today's behaviour). Stored as a JSON
+list of source-tagged refs (`["t:12","s:3"]`, matching `services/season_archive.py`)
+in `AuctionSeason.featured_seasons_json` (nullable, backward-compatible `_try_add`),
+read via `auction_service.featured_seasons` / written via `set_featured_seasons`
+(one audit event; unknown/deleted refs dropped). The TOTAL CMU STATS table always
+covers the full career whatever is featured.
+
+### Role-appropriate stats
+
+A card shows the disciplines that matter for the player's role
+(`auction_intel._role_shows`): **Bowler** → bowling only; **Batsman** /
+**Wicket-Keeper** → batting only; **All-rounder** → both. Applied to the compact
+board line and the career / season cards.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are

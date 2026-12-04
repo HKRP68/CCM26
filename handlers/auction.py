@@ -770,16 +770,33 @@ def _ident_suffix(ident):
     return f"P{ident.base_id}" if ident and ident.base_id else None
 
 
-def _stat_html(session, ident, view, season_query=None):
+def _stat_view(session, ident, view, season_query=None, refs=None):
+    """A stat view as ``(blocks, html)``: career and seasons render as native
+    rich tables (featured competitions applied via ``refs``) with an HTML
+    fallback; form and history stay plain HTML. Any failure building the rich
+    tables degrades to ``(None, html)`` so a view can never break a chat."""
     if view == "career":
-        return AI.career_block(session, ident)
+        try:
+            return AI.career_card(session, ident, refs=refs)
+        except Exception:
+            logger.warning("auction_intel: career_card failed", exc_info=True)
+            return (None, AI.career_block(session, ident))
     if view == "seasons":
-        return AI.seasons_block(session, ident, season_query)
+        try:
+            return AI.seasons_card(session, ident, refs=refs,
+                                   season_query=season_query)
+        except Exception:
+            logger.warning("auction_intel: seasons_card failed", exc_info=True)
+            return (None, AI.seasons_block(session, ident, season_query, refs=refs))
     if view == "form":
-        return AI.form_block(session, ident)
+        return (None, AI.form_block(session, ident))
     if view == "history":
-        return AI.history_block(session, ident)
-    return AI.career_block(session, ident)
+        return (None, AI.history_block(session, ident))
+    try:
+        return AI.career_card(session, ident, refs=refs)
+    except Exception:
+        logger.warning("auction_intel: career_card failed", exc_info=True)
+        return (None, AI.career_block(session, ident))
 
 
 def _resolve_identity(session, season, name, update):
@@ -832,11 +849,12 @@ async def _stat_command(update, context, view):
                 return f"“{html.escape(name)}” matches more than one player."
             return (None, f"Which <b>{html.escape(name)}</b>? Tap one:", markup)
         ident = payload
-        html_text = _stat_html(session, ident, view, season_query)
+        blocks, html_text = _stat_view(session, ident, view, season_query,
+                                       A.featured_seasons(season))
         suffix = _ident_suffix(ident)
         if suffix is None:
-            return (None, html_text)
-        return (None, html_text, AR.stat_nav(suffix, _VIEW_KEY[view]))
+            return (blocks, html_text)
+        return (blocks, html_text, AR.stat_nav(suffix, _VIEW_KEY[view]))
 
     await _view(update, context, build)
 
@@ -965,12 +983,12 @@ async def stat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ident = _ident_from_suffix(session, season, suffix)
         if ident is None:
             raise AuctionError("That player is no longer available.")
-        return _stat_html(session, ident, view, None)
+        return _stat_view(session, ident, view, None, A.featured_seasons(season))
 
     try:
-        html_text = await run_session(get_session, read)
+        blocks, html_text = await run_session(get_session, read)
         await query.answer()
-        await AR.send(context.bot, update.effective_chat.id, None, html_text,
+        await AR.send(context.bot, update.effective_chat.id, blocks, html_text,
                       reply_markup=AR.with_close(AR.stat_nav(suffix, vkey), presser))
     except AuctionWorkerBusy:
         await query.answer(BUSY_MESSAGE, show_alert=True)

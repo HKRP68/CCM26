@@ -151,6 +151,29 @@ def describe_ref(session, ref):
     return (f"{s.name} 📦", _saved_date(s), True)
 
 
+def all_competition_choices(session, selected=None):
+    """Every tournament and saved season on record, oldest first — the full
+    menu for a picker that belongs to no tournament (e.g. an auction's featured
+    competitions). ``selected`` is a collection of refs to mark ``featured``.
+
+    Returns ``[{"ref", "label", "league", "when", "saved", "date", "featured"}]``.
+    """
+    chosen = set(selected or ())
+    choices = []
+    for t in session.query(Tournament).all():
+        choices.append({"ref": tour_ref(t.id), "label": t.name,
+                        "league": t.league_name or "", "saved": False,
+                        "date": _tour_date(t), "when": _when(_tour_date(t))})
+    for s in session.query(StatsSeason).all():
+        choices.append({"ref": saved_ref(s.id), "label": s.name,
+                        "league": s.league_name or "", "saved": True,
+                        "date": _saved_date(s), "when": _when(_saved_date(s))})
+    choices.sort(key=lambda c: (c["date"] or datetime.min, c["label"]))
+    for c in choices:
+        c["featured"] = c["ref"] in chosen
+    return choices
+
+
 def season_choices(session, tour):
     """Every tournament and saved season this one could link to, oldest first.
 

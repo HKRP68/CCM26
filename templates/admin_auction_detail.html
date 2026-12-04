@@ -167,6 +167,37 @@
     </p>
   </div></details>
 
+  <!-- ── Featured season stats ─────────────────────────────────── -->
+  {{ fold("featured-seasons", "📊 Featured season stats",
+          (featured_choices_on ~ " competition(s)") if featured_choices_on
+          else "all competitions") }}
+    <p class="au-note" style="margin:.2rem 0 .8rem;">
+      Choose which competition(s) the historical <b>SEASON STATS</b> table
+      highlights. <b>Nothing ticked:</b> every competition on record is shown —
+      today's behaviour. The <b>TOTAL CMU STATS</b> table always covers the full
+      career whatever is ticked here. Only affects the display, and only while
+      <b>Historical CMU stats</b> above is on.
+    </p>
+    {% if competition_choices %}
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="featured_seasons">
+      <input type="hidden" name="back_query" value="#featured-seasons">
+      <input type="hidden" name="featured_sent" value="1">
+      {% for c in competition_choices %}
+      <label style="display:block; text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--text); margin:.15rem 0;">
+        <input type="checkbox" name="competition_ref" value="{{ c.ref }}" {{ 'checked' if c.featured else '' }}>
+        {{ '📦 ' if c.saved else '🏆 ' }}{{ c.label }}
+        <span style="color:var(--muted);">{{ ('· ' ~ c.league) if c.league else '' }}{{ (' · ' ~ c.when) if c.when else '' }}{{ ' · saved' if c.saved else '' }}</span>
+      </label>
+      {% endfor %}
+      <button class="btn btn-primary" type="submit" style="margin-top:.5rem;">Save featured season stats</button>
+    </form>
+    {% else %}
+    <p class="au-note" style="margin-bottom:0;">No competitions on record yet — stats will show every season automatically.</p>
+    {% endif %}
+  </div></details>
+
   <!-- ── Squad rules ───────────────────────────────────────────── -->
   {{ fold("squad-rules", "🧩 Squad rules",
           season.min_squad_size ~ "–" ~ season.max_squad_size ~ " players"

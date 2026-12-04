@@ -4495,6 +4495,12 @@ class AuctionSeason(Base):
     # exactly as it did before. Read only through auction_service.intel_enabled,
     # which also gates on the GameConfig.auction_intel_enabled master switch.
     intel_flags_json = Column(Text, nullable=True)
+    # Which competition(s) the historical "SEASON STATS" block highlights, as a
+    # JSON list of source-tagged refs (e.g. ["t:12", "s:3"]). NULL / empty means
+    # show every competition on record — today's behaviour — so legacy rows and
+    # auctions an admin has not configured are unchanged. Read only through
+    # auction_service.featured_seasons.
+    featured_seasons_json = Column(Text, nullable=True)
 
     # ── Retention ──────────────────────────────────────────────────────
     # Retention happens while the season is still in ``setup``: a franchise

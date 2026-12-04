@@ -25811,6 +25811,7 @@ def admin_auction_readiness(season_id):
 def admin_auction_detail(season_id):
     db = get_session()
     try:
+        from services import season_archive
         season = _auction_or_404(db, season_id)
         team_import_preview=None
         if request.method == "POST" and request.form.get('action')=='source_import_preview':
@@ -25995,6 +25996,11 @@ def admin_auction_detail(season_id):
             intel_master_on=auction_svc.intel_master_on(),
             intel_modules=[("historical_stats", "📊 Historical CMU stats"),
                            ("scouting", "🔭 Scouting & valuation")],
+            # Featured competitions for the historical "SEASON STATS" block —
+            # none ticked ⇒ show every competition on record (today's default).
+            competition_choices=season_archive.all_competition_choices(
+                db, auction_svc.featured_seasons(season)),
+            featured_choices_on=len(auction_svc.featured_seasons(season)),
             # ── Dynamic retention ──
             ret_dynamic=retention_rn.is_dynamic(season),
             ret_slots=retention_rn.slots(season),
@@ -26369,6 +26375,18 @@ def _auction_detail_action(db, season, action):
             auction_svc.set_intel_flags(db, season, updates, by_admin=True)
             log_admin(db, "auction_intel_flags", "auction", season.id, season.name)
             flash("🧠 Auction Intelligence settings saved.", "success")
+
+    elif action == "featured_seasons":
+        # Which competition(s) the historical "SEASON STATS" block highlights.
+        # Multi-select; none ticked ⇒ show all competitions (today's default).
+        # The hidden ``featured_sent`` marker tells "posted with nothing ticked"
+        # (clear → show all) apart from an older POST that predates the panel.
+        if request.form.get("featured_sent"):
+            refs = request.form.getlist("competition_ref")
+            auction_svc.set_featured_seasons(db, season, refs, by_admin=True)
+            log_admin(db, "auction_featured_seasons", "auction",
+                      season.id, season.name)
+            flash("📊 Featured season stats saved.", "success")
 
     elif action == "squad_rules":
         # Both ends of the role rule in one save, because they constrain each

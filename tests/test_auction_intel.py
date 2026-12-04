@@ -40,8 +40,9 @@ from services import auction_service as A
 _HANDS = {"bat_hand": "Right", "bowl_hand": "Right", "bowl_style": "Medium"}
 
 
-def _player(db, name, version, rating, *, parent=None, active=True):
-    p = Player(name=name, version=version, rating=rating, category="Batsman",
+def _player(db, name, version, rating, *, parent=None, active=True,
+            category="Batsman"):
+    p = Player(name=name, version=version, rating=rating, category=category,
                country="India", is_active=active,
                parent_player_id=(parent.id if parent else None), **_HANDS)
     db.add(p)
@@ -354,6 +355,185 @@ class IntelGateTests(AuctionIntelBase):
         A.set_intel_flags(self.db, season, {"bogus": True, "historical_stats": True})
         self.assertNotIn("bogus", A.intel_flags(season))
         self.assertTrue(A.intel_flags(season)["historical_stats"])
+
+
+def _tour_stat(db, tour, player, user, **cols):
+    from models import TournamentPlayerStats
+    row = TournamentPlayerStats(tournament_id=tour.id, player_id=player.id,
+                                user_id=user.id, name=player.name)
+    for k, v in cols.items():
+        setattr(row, k, v)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _saved_stat(db, season, player, **cols):
+    from models import StatsSeasonPlayer
+    row = StatsSeasonPlayer(season_id=season.id, player_id=player.id,
+                            name=player.name)
+    for k, v in cols.items():
+        setattr(row, k, v)
+    db.add(row)
+    db.flush()
+    return row
+
+
+class SeasonRefAndFeaturedTests(AuctionIntelBase):
+    """Season lines are source-tagged, and an auction's featured-competition
+    refs narrow which competitions the SEASON STATS block shows."""
+
+    def setUp(self):
+        super().setUp()
+        from models import Tournament, StatsSeason
+        self.tour = Tournament(name="IPL 2024")
+        self.db.add(self.tour)
+        self.db.flush()
+        self.saved = StatsSeason(name="World Cup 2023")
+        self.db.add(self.saved)
+        self.db.flush()
+        # Kohli's base card in each competition.
+        _tour_stat(self.db, self.tour, self.base, self.u1, matches=14,
+                   bat_innings=14, bat_runs=700, bat_balls=500, bat_outs=12,
+                   fifties=5, hundreds=1, highest_score=113)
+        _saved_stat(self.db, self.saved, self.base, matches=11, bat_innings=11,
+                    bat_runs=600, bat_balls=620, bat_outs=5, fifties=6,
+                    hundreds=1, highest_score=103)
+        self.db.commit()
+        AI.invalidate()
+
+    def test_season_lines_carry_source_tagged_refs(self):
+        rows = AI.seasons(self.db, (self.base.id,))
+        by_ref = {r["ref"]: r for r in rows}
+        self.assertIn(f"t:{self.tour.id}", by_ref)
+        self.assertIn(f"s:{self.saved.id}", by_ref)
+        self.assertEqual(by_ref[f"t:{self.tour.id}"]["runs"], 700)
+        self.assertEqual(by_ref[f"s:{self.saved.id}"]["runs"], 600)
+
+    def test_featured_refs_narrow_to_the_chosen_competitions(self):
+        only_tour = AI.seasons(self.db, (self.base.id,),
+                               refs=[f"t:{self.tour.id}"])
+        self.assertEqual([r["ref"] for r in only_tour], [f"t:{self.tour.id}"])
+        # Empty / None ⇒ every competition (today's behaviour).
+        self.assertEqual(len(AI.seasons(self.db, (self.base.id,), refs=[])), 2)
+        self.assertEqual(len(AI.seasons(self.db, (self.base.id,))), 2)
+
+    def test_featured_filter_shares_one_cached_base_list(self):
+        # Filtering must not poison the cache for a later unfiltered read.
+        AI.seasons(self.db, (self.base.id,), refs=[f"t:{self.tour.id}"])
+        self.assertEqual(len(AI.seasons(self.db, (self.base.id,))), 2)
+
+    def test_career_card_returns_blocks_and_an_html_fallback(self):
+        ident = AI.resolve(self.db, "Virat Kohli").identity
+        blocks, html_text = AI.career_card(self.db, ident)
+        self.assertTrue(blocks)
+        self.assertIn("TOTAL CMU STATS", html_text)
+        # A table block is present (native rich rendering).
+        self.assertTrue(any(b.get("type") == "table" for b in blocks))
+
+    def test_seasons_card_respects_featured_refs(self):
+        ident = AI.resolve(self.db, "Virat Kohli").identity
+        blocks, html_text = AI.seasons_card(self.db, ident,
+                                            refs=[f"s:{self.saved.id}"])
+        self.assertIn("World Cup 2023", html_text)
+        self.assertNotIn("IPL 2024", html_text)
+
+
+class RoleGatingTests(AuctionIntelBase):
+    """A card shows the stats that matter for the player's role: batting for a
+    batsman, bowling for a bowler, both for an all-rounder."""
+
+    def _card(self, name, category, bat=True, bowl=False):
+        p = _player(self.db, name, "Base", 85, category=category)
+        u = _user(self.db, 5000 + p.id, f"owner{p.id}")
+        cols = {}
+        if bat:
+            cols.update(bat_inns=10, runs=400, times_out=8, balls_faced=300,
+                        highest_score=90, highest_score_not_out=False, fifties=3)
+        if bowl:
+            cols.update(bowl_inns=10, wickets_taken=20, runs_conceded=600,
+                        balls_bowled=720, best_bowl_wickets=4, best_bowl_runs=25)
+        _bat_line(self.db, u, p, **cols)
+        self.db.commit()
+        AI.invalidate()
+        return AI.resolve(self.db, name).identity
+
+    def test_role_shows_matrix(self):
+        self.assertEqual(AI._role_shows("Bowler"), (False, True))
+        self.assertEqual(AI._role_shows("Batsman"), (True, False))
+        self.assertEqual(AI._role_shows("Wicket Keeper"), (True, False))
+        self.assertEqual(AI._role_shows("All-rounder"), (True, True))
+        self.assertEqual(AI._role_shows("Allrounder"), (True, True))
+        self.assertEqual(AI._role_shows(None), (True, False))
+
+    def _captions(self, blocks):
+        return {b.get("caption") for b in blocks if b.get("type") == "table"}
+
+    def test_bowler_card_shows_bowling_not_batting(self):
+        ident = self._card("Jasprit Bumrah", "Bowler", bat=False, bowl=True)
+        blocks, _ = AI.career_card(self.db, ident)
+        caps = self._captions(blocks)
+        self.assertIn("Bowling", caps)
+        self.assertNotIn("Batting", caps)
+
+    def test_batsman_card_shows_batting_not_bowling(self):
+        ident = self._card("Rohit Sharma", "Batsman", bat=True, bowl=False)
+        blocks, _ = AI.career_card(self.db, ident)
+        caps = self._captions(blocks)
+        self.assertIn("Batting", caps)
+        self.assertNotIn("Bowling", caps)
+
+    def test_allrounder_card_shows_both(self):
+        ident = self._card("Ben Stokes", "All-rounder", bat=True, bowl=True)
+        blocks, _ = AI.career_card(self.db, ident)
+        caps = self._captions(blocks)
+        self.assertIn("Batting", caps)
+        self.assertIn("Bowling", caps)
+
+
+class FeaturedSeasonsServiceTests(AuctionIntelBase):
+    """``auction_service.featured_seasons`` / ``set_featured_seasons`` round-trip
+    and drop refs that name no real competition."""
+
+    def setUp(self):
+        super().setUp()
+        from models import Tournament
+        self.tour = Tournament(name="IPL 2024")
+        self.db.add(self.tour)
+        self.db.flush()
+        self.db.commit()
+
+    def _season(self):
+        season = AuctionSeason(name="Featured Season")
+        self.db.add(season)
+        self.db.flush()
+        return season
+
+    def test_default_is_empty_meaning_all(self):
+        self.assertEqual(A.featured_seasons(self._season()), [])
+
+    def test_round_trips_known_refs(self):
+        season = self._season()
+        A.set_featured_seasons(self.db, season, [f"t:{self.tour.id}"])
+        self.db.flush()
+        self.assertEqual(A.featured_seasons(season), [f"t:{self.tour.id}"])
+
+    def test_unknown_refs_are_dropped(self):
+        season = self._season()
+        kept = A.set_featured_seasons(
+            self.db, season, [f"t:{self.tour.id}", "t:99999", "garbage", "s:1"])
+        self.db.flush()
+        # Only the real tournament survives; the missing/malformed refs go.
+        self.assertEqual(kept, [f"t:{self.tour.id}"])
+        self.assertEqual(A.featured_seasons(season), [f"t:{self.tour.id}"])
+
+    def test_clearing_restores_all(self):
+        season = self._season()
+        A.set_featured_seasons(self.db, season, [f"t:{self.tour.id}"])
+        A.set_featured_seasons(self.db, season, [])
+        self.db.flush()
+        self.assertEqual(A.featured_seasons(season), [])
+        self.assertIsNone(season.featured_seasons_json)
 
 
 if __name__ == "__main__":

@@ -1420,6 +1420,7 @@ def _migrate_add_columns():
     # game_config defaulting TRUE (framework available; modules still off per
     # auction). Both read-only to existing code until a module is enabled.
     _try_add("auction_seasons", "intel_flags_json", "TEXT")
+    _try_add("auction_seasons", "featured_seasons_json", "TEXT")
     _try_add("game_config", "auction_intel_enabled", "BOOLEAN DEFAULT TRUE NOT NULL")
     _try_add("auction_seasons", "opening_order_json", "TEXT")
     # The quiet gap after every bid (see AuctionLot.last_bid_at). Off by
