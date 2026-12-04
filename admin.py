@@ -25892,6 +25892,11 @@ def admin_auction_detail(season_id):
             squad_warnings=lambda f: auction_svc.squad_warnings(db, season, f),
             squad_roles_of=lambda fid: auction_svc.role_counts(db, fid),
             price_gaps=auction_svc.base_price_gaps(season),
+            base_price_validation=auction_svc.validate_base_price_rules(
+                auction_svc.base_price_rules(season)),
+            base_price_preview=_read_base_price_preview(season),
+            base_price_history=auction_svc.base_price_recalc_history(
+                db, season.id, limit=10),
             rating_band=auction_svc.render_rating_band,
             base_floor=auction_svc.DEFAULT_MIN_BASE_PRICE_LAKH,
             filters=filters,
@@ -26168,6 +26173,87 @@ def admin_auction_sets_file(season_id, fmt):
         db.close()
 
 
+def _base_price_rules_fingerprint(season):
+    """A short hash of the current base-price ladder.
+
+    A base-price preview is computed against one ladder; if the admin edits the
+    bands between Preview and Confirm, the preview is stale and must not be
+    applied. The fingerprint is stored with the preview and checked on confirm.
+    """
+    import hashlib
+    rules = auction_svc.base_price_rules(season)
+    blob = json.dumps(rules, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def _base_price_preview_key(season):
+    return f"au_bpp_{season.id}"
+
+
+def _stash_base_price_preview(db, season, report, *, include_overrides):
+    """Keep a compact, confirmable copy of a dry-run recalc in the session."""
+    sym = season.currency_label or "₹"
+    changes = [{"name": c["name"], "rating": c["rating"],
+                "old": auction_svc.render_money(c["old_lakh"], sym),
+                "new": auction_svc.render_money(c["new_lakh"], sym),
+                "lot_no": c["lot"].lot_no} for c in report["updates"][:500]]
+    gaps = report["gaps"]
+    session[_base_price_preview_key(season)] = {
+        "fingerprint": _base_price_rules_fingerprint(season),
+        "include_overrides": bool(include_overrides),
+        "scanned": report["scanned"], "updated": report["updated"],
+        "unchanged": report["unchanged"], "protected": report["protected"],
+        "overrides": report["overrides"],
+        "gaps": auction_svc.render_rating_runs(
+            [r for lo, hi in gaps for r in range(lo, hi + 1)]) if gaps else "",
+        "changes": changes,
+    }
+
+
+def _read_base_price_preview(season):
+    """The stashed preview for this season, or None — dropped if the ladder moved."""
+    preview = session.get(_base_price_preview_key(season))
+    if not preview:
+        return None
+    if preview.get("fingerprint") != _base_price_rules_fingerprint(season):
+        session.pop(_base_price_preview_key(season), None)
+        return None
+    return preview
+
+
+def _clear_base_price_preview(season):
+    session.pop(_base_price_preview_key(season), None)
+
+
+def _apply_base_price_recalc(db, season, *, include_overrides):
+    """Save-less bulk recalc + the success flash the proposal asks for."""
+    # The web admin is not a Telegram user, so the event carries no by_tg_id —
+    # by_admin=True already marks it as an admin action, and the web-admin login
+    # is recorded through log_admin below.
+    report = auction_svc.recalculate_queued_base_prices(
+        db, season, include_overrides=include_overrides, apply=True)
+    _clear_base_price_preview(season)
+    log_admin(db, "auction_base_prices_recalc", "auction", season.id,
+              season.name,
+              detail=f"{report['updated']} updated, "
+                     f"{report['protected']} protected, "
+                     f"{report['overrides']} overrides preserved")
+    gaps = report["gaps"]
+    gap_text = (auction_svc.render_rating_runs(
+        [r for lo, hi in gaps for r in range(lo, hi + 1)]) if gaps else "none")
+    if report["updated"]:
+        flash(f"✅ Base prices updated. Scanned {report['scanned']}, "
+              f"updated {report['updated']}, already correct "
+              f"{report['unchanged']}, protected {report['protected']}, "
+              f"overrides preserved {report['overrides']}, "
+              f"uncovered ratings: {gap_text}.", "success")
+    else:
+        flash(f"✅ Nothing to update — all {report['scanned']} scanned lots "
+              f"already match the ladder (protected {report['protected']}, "
+              f"overrides preserved {report['overrides']}).", "success")
+    return report
+
+
 def _auction_detail_action(db, season, action):
     """One if/elif chain, in the shape every other multi-action page uses."""
     if action=='source_import_apply':
@@ -26186,6 +26272,8 @@ def _auction_detail_action(db, season, action):
         # These legacy forms write auction fields directly. Draft settings
         # must go through its revision lock, with squad caps tied to rounds.
         if (action in {"settings", "squad_rules", "price_rules", "increment_rules",
+                       "preview_base_prices", "recalc_base_prices",
+                       "cancel_base_price_preview",
                        "lot_price", "retain", "unretain", "team_retention_final"}
                 or action.startswith(("retention_", "rtm_", "expansion_", "draft_"))):
             raise auction_svc.AuctionError(
@@ -26314,11 +26402,42 @@ def _auction_detail_action(db, season, action):
             rules.append(row)
         if not rules:
             raise auction_svc.AuctionError("Give at least one base-price band.")
+        # Validate before saving: overlaps, duplicates, out-of-range ratings and
+        # zero/negative prices are refused in a NEW config. A gap is allowed
+        # (those cards fall to the floor, as they always have) but is flagged.
+        verdict = auction_svc.validate_base_price_rules(rules)
+        if not verdict["ok"]:
+            blocking = [i["message"] for i in verdict["issues"]
+                        if i["type"] in ("overlap", "duplicate", "invalid_rating",
+                                         "non_positive_price")]
+            raise auction_svc.AuctionError(
+                "Fix the base-price ladder first — " + " ".join(blocking))
         season.base_price_rules_json = json.dumps(rules, separators=(",", ":"))
+        _clear_base_price_preview(season)     # the ladder moved; any preview is stale
         log_admin(db, "auction_price_rules", "auction", season.id, season.name)
-        flash("✅ Base prices saved. They apply to lots added from now on — a "
-              "lot already in the pool keeps the price it was built with.",
-              "success")
+
+        # "Save & recalculate" does both in one action, as the proposal asks.
+        if request.form.get("and_recalc"):
+            include = _checked("include_overrides", False)
+            flash("✅ Base prices saved.", "success")
+            _apply_base_price_recalc(db, season, include_overrides=include)
+        else:
+            flash("✅ Base prices saved. They apply to lots added from now on — "
+                  "a lot already in the pool keeps the price it was built with. "
+                  "Use Recalculate to re-price the existing pool.", "success")
+            # If the saved ladder now disagrees with queued lots, say so — a
+            # silent mismatch is the whole bug this feature fixes.
+            try:
+                preview = auction_svc.recalculate_queued_base_prices(
+                    db, season, apply=False)
+                if preview["updated"]:
+                    flash(f"⚠️ {preview['updated']} queued player"
+                          f"{'' if preview['updated'] == 1 else 's'} now "
+                          f"{'has' if preview['updated'] == 1 else 'have'} an "
+                          f"out-of-date base price. Preview & Recalculate to "
+                          f"bring the pool in line.", "warning")
+            except auction_svc.AuctionError:
+                pass
         # A gap is silent otherwise: those cards are simply built at the floor
         # and nobody finds out until the pool is already priced.
         gaps = auction_svc.base_price_gaps(season)
@@ -26329,6 +26448,31 @@ def _auction_detail_action(db, season, action):
                   f"built at "
                   f"{auction_svc.render_money(auction_svc.DEFAULT_MIN_BASE_PRICE_LAKH, season.currency_label)}"
                   f" — add a range for them, or widen one.", "warning")
+
+    elif action == "preview_base_prices":
+        include = _checked("include_overrides", False)
+        report = auction_svc.recalculate_queued_base_prices(
+            db, season, include_overrides=include, apply=False)
+        _stash_base_price_preview(db, season, report, include_overrides=include)
+        if not report["updated"]:
+            _clear_base_price_preview(season)
+            flash(f"✅ Every queued lot already matches the ladder — nothing to "
+                  f"recalculate (scanned {report['scanned']}, protected "
+                  f"{report['protected']}, overrides {report['overrides']}).",
+                  "success")
+        else:
+            flash(f"👀 Preview ready — {report['updated']} of {report['scanned']} "
+                  f"lots would change. Review the table below, then Confirm & "
+                  f"Apply.", "info")
+
+    elif action == "recalc_base_prices":
+        # Confirm & Apply. Re-run fresh against the live ladder rather than
+        # trusting the stashed preview for the mutation.
+        include = _checked("include_overrides", False)
+        _apply_base_price_recalc(db, season, include_overrides=include)
+
+    elif action == "cancel_base_price_preview":
+        _clear_base_price_preview(season)
 
     elif action == "increment_rules":
         # One row is "under this standing price, the least raise is that". A

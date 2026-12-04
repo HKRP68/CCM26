@@ -1220,3 +1220,98 @@ class PreseasonPageTests(PoolPageCase):
         self.assertEqual(200, response.status_code)
         self.assertIsNone(response.get_json()['eligible'])
         self.assertEqual('Draft side', response.get_json()['readiness']['next_team'])
+
+
+
+# The CMU Season 6 ladder as the Base Prices form posts it: each row is
+# (Rating from / high — blank means "and up", down to / low, price in Cr).
+CMU_S6_FORM_ROWS = [
+    ("", 97, "4"),
+    (96, 94, "3"),
+    (93, 91, "2"),
+    (90, 90, "1.5"),
+    (89, 87, "1"),
+    (86, 84, "0.75"),
+    (83, 82, "0.5"),
+    (81, 1, "0.2"),
+]
+
+
+class BasePriceRecalcPageTests(PoolPageCase):
+    """Save → Preview → Confirm & Apply, driven through the admin website."""
+
+    def setUp(self):
+        super().setUp()
+        from models import Player
+        # Two mid-rated players, pooled under the DEFAULT ladder → ₹20 L each,
+        # which is the reported bug (87 and 86 fall through to the floor).
+        self.shreyas = Player(name=f"Shreyas {self.tag}", rating=87,
+                              is_active=True, **PLAYER_DEFAULTS)
+        self.abhishek = Player(name=f"Abhishek {self.tag}", rating=86,
+                               is_active=True, **PLAYER_DEFAULTS)
+        self.session.add_all([self.shreyas, self.abhishek])
+        self.session.flush()
+        self.A.add_players_to_pool(self.session, self.season,
+                                   [self.shreyas, self.abhishek])
+        self.session.commit()
+
+    def _lot(self, player):
+        from models import AuctionLot
+        self.session.expire_all()
+        return (self.session.query(AuctionLot)
+                .filter(AuctionLot.season_id == self.season.id,
+                        AuctionLot.player_id == player.id).first())
+
+    def _multi(self, pairs):
+        from werkzeug.datastructures import MultiDict
+        return MultiDict(pairs)
+
+    def _save_ladder(self, rows, **extra):
+        data = [("action", "price_rules"), ("back_query", "#base-prices")]
+        for key, value in extra.items():
+            data.append((key, value))
+        for hi, lo, price in rows:
+            data += [("rule_max_rating", str(hi)),
+                     ("rule_min_rating", str(lo)),
+                     ("rule_price", price)]
+        return self.post(self._multi(data)).get_data(as_text=True)
+
+    def test_mid_ratings_are_stale_at_the_floor_before_recalc(self):
+        self.assertEqual(20, self._lot(self.shreyas).base_price_lakh)
+        self.assertEqual(20, self._lot(self.abhishek).base_price_lakh)
+
+    def test_saving_the_ladder_warns_that_the_pool_is_out_of_date(self):
+        body = self._save_ladder(CMU_S6_FORM_ROWS)
+        self.assertIn("Base prices saved", body)
+        self.assertIn("out-of-date base price", body)
+        # Saving alone never moves an existing lot.
+        self.assertEqual(20, self._lot(self.shreyas).base_price_lakh)
+
+    def test_an_overlapping_ladder_is_refused(self):
+        bad = [("", 90, "2"), (91, 1, "0.5")]     # 90+ and 91-down overlap at 91+
+        body = self._save_ladder(bad)
+        self.assertIn("Fix the base-price ladder", body)
+        # The saved ladder is unchanged (still the default), so 87 is untouched.
+        self.assertEqual(20, self._lot(self.shreyas).base_price_lakh)
+
+    def test_preview_then_confirm_reprices_the_queued_pool(self):
+        self._save_ladder(CMU_S6_FORM_ROWS)
+        preview = self.post(self._multi([("action", "preview_base_prices"),
+                             ("back_query", "#base-prices")])).get_data(as_text=True)
+        self.assertIn("Base price recalculation", preview)
+        self.assertIn(f"Shreyas {self.tag}", preview)
+        self.assertIn("₹1 Cr", preview)        # 87 → ₹1 Cr
+        self.assertIn("₹75 L", preview)        # 86 → ₹75 L
+        # Preview alone changes nothing.
+        self.assertEqual(20, self._lot(self.shreyas).base_price_lakh)
+        # Confirm & Apply.
+        self.post(self._multi([("action", "recalc_base_prices"),
+                   ("back_query", "#base-prices")]))
+        self.assertEqual(100, self._lot(self.shreyas).base_price_lakh)
+        self.assertEqual(75, self._lot(self.abhishek).base_price_lakh)
+
+    def test_save_and_recalculate_in_one_action(self):
+        body = self._save_ladder(CMU_S6_FORM_ROWS, and_recalc="1")
+        self.assertIn("Base prices updated", body)
+        self.assertEqual(100, self._lot(self.shreyas).base_price_lakh)
+        self.assertEqual(75, self._lot(self.abhishek).base_price_lakh)

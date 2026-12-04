@@ -136,17 +136,40 @@ Why explicit tops at all: under the old shape a band's ceiling was whatever the
 row above started at, so **adding a rung in the middle silently re-cut its
 neighbours**. Now 96-92 stays 96-92 whatever is inserted under it.
 
-The first band a rating fits wins, so two bands that overlap are settled by the
-dearer one rather than refused — an overlap is somebody narrowing a rung, not a
-mistake worth blocking a pool build over. A gap is the opposite, because it is
-**silent**: those cards are simply built at the floor and nobody finds out until
-the pool is priced. So `base_price_gaps()` is asked on every save and the page
-names the uncovered ratings.
+`base_price_for()` stays forgiving at read time — the first band a rating fits
+wins, so two overlapping bands are settled by the dearer one rather than
+raising — because a season **saved before** this was validated must keep
+pricing exactly as it did. But **saving a new ladder is now checked**:
+`validate_base_price_rules()` refuses overlaps, duplicate bands, ratings outside
+1–100 and zero/negative prices, naming the **exact** ratings affected, and the
+page shows a green **✅ All ratings covered** when the ladder is whole. A range
+typed back to front is read as the slip it is — swapped, not refused. A gap is
+still only a **warning**, because it is harmless-by-design — those cards are
+built at the floor — but silent otherwise, so `base_price_gaps()` is asked on
+every save and the page names the uncovered ratings.
 
 > The price is **stamped onto each lot when the lot is built**, not looked up
 > when it opens. Editing the ladder afterwards cannot move a price that a lot
 > already went on the block at, and cannot move one mid-auction. A single
 > player is overridden from the pool table, while the lot is still queued.
+
+**Recalculate queued base prices** is the explicit escape hatch for the one
+thing stamping-at-build cannot do: re-price a pool that was built under an older
+ladder. Under *Base prices by rating* → **Preview price changes** shows a
+before/after table (scanned / to-update / already-correct / protected /
+overrides / uncovered counts, all from the database) with **Confirm & Apply**,
+and **Save & recalculate** does both in one step. It only ever moves **queued**
+auction lots: sold, unsold, on-the-block, bid-on, retained and drafted players
+are never touched, ids / sets / lot numbers / versions / order are preserved,
+and a hand-set override (`AuctionLot.base_price_overridden`) is kept unless the
+admin ticks **Include manually overridden base prices**. It runs only in setup
+or paused — never with a lot live — re-stamps the cheapest-price floor, and is
+**refused whole** if the new floor would leave any franchise unable to complete
+its minimum squad. Every run is written as a `base_prices_recalculated` audit
+event (`base_price_recalc_history()`), shown on the page. Because every
+surface — board, console, pool, sets, the bot, the Mini App, previews, searches
+and exports — reads `base_price_lakh` off the lot live, the new prices appear
+everywhere at once with no cache to clear.
 
 `/arules` prints the same ladder to the room, band by band.
 

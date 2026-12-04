@@ -573,6 +573,143 @@ def render_rating_band(row):
     return f"{high}-{low}"
 
 
+# The rating domain a ladder is expected to cover, end to end.
+RATING_FLOOR = 1
+RATING_CEILING = 100
+
+
+def _rating_runs(ratings):
+    """A sorted set of ratings as contiguous ``(lo, hi)`` runs, ascending."""
+    runs, start, prev = [], None, None
+    for r in sorted(set(ratings)):
+        if start is None:
+            start = prev = r
+        elif r == prev + 1:
+            prev = r
+        else:
+            runs.append((start, prev))
+            start = prev = r
+    if start is not None:
+        runs.append((start, prev))
+    return runs
+
+
+def render_rating_runs(ratings):
+    """Ratings as the room reads them: ``"88-87, 91"`` — highest within a run first."""
+    parts = [str(hi) if lo == hi else f"{hi}-{lo}"
+             for lo, hi in _rating_runs(ratings)]
+    return ", ".join(parts)
+
+
+def validate_base_price_rules(rules):
+    """Check a base-price ladder band by band and rating by rating.
+
+    ``rules`` is a list of ``{"min_rating", "max_rating", "base_lakh"}`` rows —
+    the shape the setup page builds and the shape ``base_price_rules`` returns —
+    with ``max_rating`` of ``None``/blank meaning an open top ("and up").
+
+    Returns a report::
+
+        {
+          "ok": bool,              # safe to SAVE as a new config
+          "covered": bool,         # every rating 1..100 has a band
+          "issues": [ {"type", "message", "ratings": [...]} , ... ],
+          "gaps": [(lo, hi), ...], # uncovered rating runs, ascending
+          "overlap_ratings": [...],# ratings a band shares with another
+        }
+
+    Blocking issues (``ok`` is False): a zero or negative price, a rating value
+    outside 1..100, a range whose two ends cross, two bands that price the same
+    rating (**overlap**), and two bands with the identical range (**duplicate**).
+    A gap is reported but does **not** block — an uncovered rating simply falls
+    to the floor, exactly as it does today, and blocking it would break every
+    ladder that deliberately prices only the top of the pool.
+
+    This never mutates and never falls back to the default ladder: it judges
+    precisely what it was handed, so the admin sees the state of *their* table.
+    """
+    issues = []
+    bands = []            # (low, high_or_None, base_lakh, original_index)
+    for index, row in enumerate(rules if isinstance(rules, list) else []):
+        if not isinstance(row, dict):
+            continue
+        base = _as_int(row.get("base_lakh"), 0)
+        raw_low = row.get("min_rating")
+        raw_high = row.get("max_rating")
+        low = _as_int(raw_low, 0)
+        high = (_as_int(raw_high, 0) if raw_high not in (None, "") else None)
+        label_high = RATING_CEILING if high is None else high
+        label = (f"{label_high}+" if high is None
+                 else (str(low) if low == label_high else f"{label_high}-{low}"))
+
+        if base <= 0:
+            issues.append({"type": "non_positive_price", "ratings": [],
+                           "message": f"Band {label} has a base price of zero "
+                                      f"or less — every band needs a real price."})
+        bad = [v for v in (low, high) if v is not None
+               and (v < 0 or v > RATING_CEILING)]
+        if bad:
+            issues.append({"type": "invalid_rating", "ratings": bad,
+                           "message": "Ratings must be between 1 and 100 — "
+                                      + ", ".join(str(v) for v in bad)
+                                      + " is out of range."})
+        # A range typed back to front is read as the slip it is — swapped, not
+        # refused — exactly as base_price_rules and /apool already do.
+        if high is not None and high < low:
+            low, high = high, low
+        bands.append((low, high, base, index))
+
+    # Coverage over the real rating domain, counting how many bands hit each.
+    hits = {}
+    for low, high, _base, _i in bands:
+        lo = max(RATING_FLOOR, low)
+        hi = RATING_CEILING if high is None else min(RATING_CEILING, high)
+        for rating in range(lo, hi + 1):
+            hits[rating] = hits.get(rating, 0) + 1
+
+    overlap_ratings = [r for r in range(RATING_FLOOR, RATING_CEILING + 1)
+                       if hits.get(r, 0) > 1]
+    if overlap_ratings:
+        issues.append({"type": "overlap", "ratings": overlap_ratings,
+                       "message": "Ratings " + render_rating_runs(overlap_ratings)
+                                  + " belong to more than one band — a rating "
+                                    "may be priced only once."})
+
+    # Duplicate ranges: the same (low, high) typed twice.
+    seen = {}
+    for low, high, _base, _i in bands:
+        seen.setdefault((low, high), 0)
+        seen[(low, high)] += 1
+    for (low, high), count in seen.items():
+        if count > 1:
+            label_high = RATING_CEILING if high is None else high
+            band_label = (f"{label_high}+" if high is None
+                          else (str(low) if low == label_high
+                                else f"{label_high}-{low}"))
+            issues.append({"type": "duplicate", "ratings": [],
+                           "message": f"Ratings {band_label} have "
+                                      f"{count} duplicate pricing rules."})
+
+    gaps = _rating_runs([r for r in range(RATING_FLOOR, RATING_CEILING + 1)
+                         if hits.get(r, 0) == 0])
+    if gaps:
+        issues.append({"type": "gap", "ratings": [r for lo, hi in gaps
+                                                  for r in range(lo, hi + 1)],
+                       "message": "Ratings " + render_rating_runs(
+                           [r for lo, hi in gaps for r in range(lo, hi + 1)])
+                                  + " are not covered — cards there fall to the "
+                                    "floor."})
+
+    blocking = {"non_positive_price", "invalid_rating", "overlap", "duplicate"}
+    return {
+        "ok": not any(i["type"] in blocking for i in issues),
+        "covered": not gaps,
+        "issues": issues,
+        "gaps": gaps,
+        "overlap_ratings": overlap_ratings,
+    }
+
+
 def increment_rules(season):
     """The bid ladder, cheapest band first and the catch-all last.
 
@@ -3805,9 +3942,172 @@ def set_base_price(session, season, lot, price_lakh):
         raise AuctionError(f"{lot.name} has already left the queue — a base "
                            f"price can only be set before the lot opens.")
     lot.base_price_lakh = price
+    # A hand-set price is a deliberate one-off: the bulk rating-ladder
+    # recalculation leaves it alone unless an admin asks for overrides too.
+    lot.base_price_overridden = True
     session.flush()
     _restamp_price_floor(session, season)
     return lot
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Bulk base-price recalculation
+#
+# Editing the rating ladder never moves a lot already in the pool — that is
+# the rule base_price_for documents, and it is deliberate. This is the
+# explicit, admin-driven escape hatch: re-stamp every QUEUED lot from the
+# current ladder, in one atomic pass, touching nothing that is sold, unsold,
+# on the block, bid on, retained, drafted, or hand-overridden.
+# ──────────────────────────────────────────────────────────────────────
+
+# A queued lot is repriceable only if it is an ordinary auction lot. A lot that
+# is queued for another reason — retention rights owned through a trade, a
+# player surrendered back by a trade — is not something the ladder prices.
+_RECALC_ACQUISITIONS = (ACQ_AUCTION,)
+
+
+def _recalc_skip_reason(lot, *, include_overrides):
+    """Why the recalculation must leave ``lot`` alone, or ``None`` if it may touch it.
+
+    This is the safety list in one place: everything the proposal says must
+    never move — sold, unsold, on the block, mid-RTM, withdrawn, retained,
+    drafted, carrying a bid — and, by default, a hand-set override.
+    """
+    if lot.status != LOT_QUEUED:
+        return lot.status
+    if lot.acquisition not in _RECALC_ACQUISITIONS:
+        return lot.acquisition
+    if lot.current_bid_lakh is not None or lot.current_bidder_id is not None:
+        return "has a standing bid"
+    if lot.base_price_overridden and not include_overrides:
+        return "manual override"
+    return None
+
+
+def recalculate_queued_base_prices(session, season, *, include_overrides=False,
+                                   apply=False, by_tg_id=None):
+    """Re-price queued lots from the current rating ladder. Preview, or apply.
+
+    With ``apply`` False this is a pure dry run: it reads every lot, works out
+    what each queued lot's base price *would* become, and returns a report —
+    nothing is written, so the admin sees the exact before/after before a
+    single row changes.
+
+    With ``apply`` True it does the same and then, in the caller's transaction
+    (so the whole thing is atomic — one failure and nothing is written):
+
+    * sets ``base_price_lakh`` on each queued lot whose price the ladder moves,
+      clearing the override flag on those it re-prices;
+    * re-stamps the season's cheapest-base-price floor;
+    * refuses — raising, which rolls the transaction back — if the new floor
+      would leave any franchise unable to complete its minimum squad;
+    * writes one audit event carrying the counts, the before/after prices and
+      the ladder used.
+
+    Player ids, sets, lot numbers, versions and the running order are never
+    touched; nothing is deleted or recreated. Prices stay in lakh throughout.
+
+    The report::
+
+        {
+          "scanned": int,            # every lot in the season
+          "updates": [{"lot", "name", "rating", "old_lakh", "new_lakh"}, ...],
+          "updated": int, "unchanged": int, "protected": int,
+          "overrides": int,          # overridden lots left as they are
+          "gaps": [(lo, hi), ...],   # ratings no band covers
+          "include_overrides": bool, "applied": bool,
+        }
+    """
+    if apply and season.status not in (STATUS_SETUP, STATUS_PAUSED):
+        raise AuctionError(
+            "Recalculate base prices only while the auction is in setup or "
+            "paused — never with a lot live on the block.")
+
+    rows = (session.query(AuctionLot)
+            .filter(AuctionLot.season_id == season.id)
+            .order_by(AuctionLot.lot_no.asc()).all())
+
+    updates, unchanged, protected, overrides = [], 0, 0, 0
+    for lot in rows:
+        reason = _recalc_skip_reason(lot, include_overrides=include_overrides)
+        if reason is not None:
+            if reason == "manual override":
+                overrides += 1
+            else:
+                protected += 1
+            continue
+        new_price = base_price_for(season, lot.rating)
+        old_price = int(lot.base_price_lakh or 0)
+        if new_price == old_price:
+            unchanged += 1
+        else:
+            updates.append({"lot": lot, "name": lot.name, "rating": lot.rating,
+                            "old_lakh": old_price, "new_lakh": new_price})
+
+    report = {
+        "scanned": len(rows),
+        "updates": updates,
+        "updated": len(updates),
+        "unchanged": unchanged,
+        "protected": protected,
+        "overrides": overrides,
+        "gaps": base_price_gaps(season),
+        "include_overrides": bool(include_overrides),
+        "applied": False,
+    }
+    if not apply or not updates:
+        return report
+
+    for change in updates:
+        lot = change["lot"]
+        lot.base_price_lakh = change["new_lakh"]
+        # A lot the ladder has just re-priced is no longer a hand-set override:
+        # it now carries exactly what the ladder says.
+        lot.base_price_overridden = False
+    session.flush()
+    _restamp_price_floor(session, season)
+
+    # Reserve integrity: the floor may have risen, and a franchise that can no
+    # longer afford to fill its minimum squad at the new floor is a broken
+    # auction. Refuse the whole recalculation rather than ship that state.
+    stranded = [f for f in franchises(session, season.id)
+                if max_bid_now(season, f, winning_this_lot=False) < 0]
+    if stranded:
+        raise AuctionError(
+            "This recalculation would leave "
+            + ", ".join(f.name for f in stranded[:5])
+            + (" and others" if len(stranded) > 5 else "")
+            + " unable to complete their minimum squad at the new base-price "
+              "floor. Lower the top bands or raise the purse first.")
+
+    report["applied"] = True
+    log_event(session, season, "base_prices_recalculated",
+              f"💵 Base prices recalculated: {len(updates)} lot"
+              f"{'' if len(updates) == 1 else 's'} re-priced from the rating "
+              f"ladder.",
+              by_tg_id=by_tg_id, by_admin=True,
+              detail={
+                  "scanned": report["scanned"],
+                  "updated": report["updated"],
+                  "unchanged": report["unchanged"],
+                  "protected": report["protected"],
+                  "overrides": report["overrides"],
+                  "include_overrides": report["include_overrides"],
+                  "gaps": [list(g) for g in report["gaps"]],
+                  "rules": base_price_rules(season),
+                  "changes": [{"lot_id": c["lot"].id, "name": c["name"],
+                               "rating": c["rating"], "old_lakh": c["old_lakh"],
+                               "new_lakh": c["new_lakh"]} for c in updates],
+              })
+    return report
+
+
+def base_price_recalc_history(session, season_id, limit=25):
+    """Past bulk recalculations for this season, newest first — the audit trail."""
+    return (session.query(AuctionEvent)
+            .filter(AuctionEvent.season_id == season_id,
+                    AuctionEvent.kind == "base_prices_recalculated")
+            .order_by(AuctionEvent.id.desc()).limit(limit).all())
 
 
 def relist(session, season, lot):
