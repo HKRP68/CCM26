@@ -64,3 +64,5 @@ Score and chase forecasts use the ICC prediction project's feature ideas and mod
 Each ODI match carries the engine version and its tuning snapshot. V2 adds configuration, measured reference, and forecast digests. The saved version selects the behavior on resume. A missing or mismatched artifact causes a recoverable ODI error. Restore the matching artifact to resume. Keep `config/odi_approach.json` and the World Cup experiment directory available while V1 matches still exist.
 
 The release report records legality and seeded completion, the paired differences and uncertainty, the tactical grid, historical tolerance checks, and per-runner CPU time. Explicitly supply the independent test and its forecast report before assessing a release. The recorded p95 performance includes captain decisions and innings accounting. Live transport, database latency, and production load need separate measurements. Run the broader regression suite against the same base before a default change.
+
+The paired simulation results, independent historical comparison, and release status are available in the validation summary. [ODI V2 validation results](odi-v2-results.md)

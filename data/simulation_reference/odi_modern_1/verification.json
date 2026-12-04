@@ -1,0 +1,546 @@
+{
+  "advisory_cpu_timings": {
+    "score_range_us": {
+      "n": 874,
+      "p10": 59.929,
+      "p25": 60.928,
+      "p5": 59.421,
+      "p50": 61.951,
+      "p75": 63.168,
+      "p90": 65.103,
+      "p95": 76.433
+    },
+    "win_probability_us": {
+      "n": 794,
+      "p10": 21.893,
+      "p25": 22.373,
+      "p5": 21.629,
+      "p50": 22.959,
+      "p75": 23.633,
+      "p90": 24.253,
+      "p95": 25.011
+    }
+  },
+  "baseline_failure_reproduced": "tests/test_odi_approach.py::test_bot_difficulty_reentry_creates_a_real_odi_draft",
+  "baseline_revision": "bbb1830fc67e051a02b28e9d15fa39b18c248fc5",
+  "forecast_development_comparison": {
+    "candidates": {
+      "monte_carlo": {
+        "brier": 0.13329203218433988,
+        "coverage": 0.6268959435626102,
+        "end_to_end_seconds": 12.179604477999419,
+        "interval_score": 160.6637257495591,
+        "log_loss": 0.4664306498787577,
+        "mae": 31.548662092151677,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 225,
+            "observed": 0.16,
+            "prediction": 0.018700854700854704
+          },
+          {
+            "bin": 1,
+            "n": 57,
+            "observed": 0.08771929824561403,
+            "prediction": 0.14291497975708503
+          },
+          {
+            "bin": 2,
+            "n": 37,
+            "observed": 0.4594594594594595,
+            "prediction": 0.24553014553014552
+          },
+          {
+            "bin": 3,
+            "n": 30,
+            "observed": 0.36666666666666664,
+            "prediction": 0.3482051282051282
+          },
+          {
+            "bin": 4,
+            "n": 31,
+            "observed": 0.5483870967741935,
+            "prediction": 0.45235732009925556
+          },
+          {
+            "bin": 5,
+            "n": 38,
+            "observed": 0.7631578947368421,
+            "prediction": 0.548582995951417
+          },
+          {
+            "bin": 6,
+            "n": 33,
+            "observed": 0.7878787878787878,
+            "prediction": 0.6482517482517482
+          },
+          {
+            "bin": 7,
+            "n": 36,
+            "observed": 0.8333333333333334,
+            "prediction": 0.7487179487179487
+          },
+          {
+            "bin": 8,
+            "n": 47,
+            "observed": 0.851063829787234,
+            "prediction": 0.8518821603927986
+          },
+          {
+            "bin": 9,
+            "n": 159,
+            "observed": 0.9371069182389937,
+            "prediction": 0.9671504596032898
+          }
+        ]
+      },
+      "resource": {
+        "brier": 0.14268623061754862,
+        "coverage": 0.7824514991181658,
+        "end_to_end_seconds": 0.014603226999497565,
+        "interval_score": 154.27982804232803,
+        "log_loss": 0.4659076660656323,
+        "mae": 36.605996472663136,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 223,
+            "observed": 0.13901345291479822,
+            "prediction": 0.024778550306774033
+          },
+          {
+            "bin": 1,
+            "n": 64,
+            "observed": 0.265625,
+            "prediction": 0.14752383158801327
+          },
+          {
+            "bin": 2,
+            "n": 45,
+            "observed": 0.4222222222222222,
+            "prediction": 0.24574708212983823
+          },
+          {
+            "bin": 3,
+            "n": 42,
+            "observed": 0.5238095238095238,
+            "prediction": 0.35381724298764894
+          },
+          {
+            "bin": 4,
+            "n": 46,
+            "observed": 0.6956521739130435,
+            "prediction": 0.456966648802448
+          },
+          {
+            "bin": 5,
+            "n": 39,
+            "observed": 0.7435897435897436,
+            "prediction": 0.5509875365232696
+          },
+          {
+            "bin": 6,
+            "n": 29,
+            "observed": 0.7586206896551724,
+            "prediction": 0.6498653358211623
+          },
+          {
+            "bin": 7,
+            "n": 41,
+            "observed": 0.8536585365853658,
+            "prediction": 0.7497257248899444
+          },
+          {
+            "bin": 8,
+            "n": 48,
+            "observed": 0.8958333333333334,
+            "prediction": 0.8506040059709873
+          },
+          {
+            "bin": 9,
+            "n": 116,
+            "observed": 0.9482758620689655,
+            "prediction": 0.9674621914378942
+          }
+        ]
+      },
+      "xgboost": {
+        "brier": 0.12933855461296528,
+        "coverage": 0.772200176366843,
+        "end_to_end_seconds": 1.538880471000084,
+        "interval_score": 137.8040268270716,
+        "log_loss": 0.39976614641389113,
+        "mae": 29.718668537816885,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 109,
+            "observed": 0.009174311926605505,
+            "prediction": 0.05023568617009105
+          },
+          {
+            "bin": 1,
+            "n": 77,
+            "observed": 0.22077922077922077,
+            "prediction": 0.14723810379381302
+          },
+          {
+            "bin": 2,
+            "n": 68,
+            "observed": 0.23529411764705882,
+            "prediction": 0.25119467101552906
+          },
+          {
+            "bin": 3,
+            "n": 60,
+            "observed": 0.4,
+            "prediction": 0.34079642097155255
+          },
+          {
+            "bin": 4,
+            "n": 48,
+            "observed": 0.5208333333333334,
+            "prediction": 0.44317113732298213
+          },
+          {
+            "bin": 5,
+            "n": 50,
+            "observed": 0.56,
+            "prediction": 0.5496765172481537
+          },
+          {
+            "bin": 6,
+            "n": 49,
+            "observed": 0.7551020408163265,
+            "prediction": 0.643344155379704
+          },
+          {
+            "bin": 7,
+            "n": 50,
+            "observed": 0.86,
+            "prediction": 0.7498961007595062
+          },
+          {
+            "bin": 8,
+            "n": 46,
+            "observed": 0.8913043478260869,
+            "prediction": 0.8470088826573413
+          },
+          {
+            "bin": 9,
+            "n": 136,
+            "observed": 0.9411764705882353,
+            "prediction": 0.9520043485304889
+          }
+        ]
+      }
+    },
+    "fit_scope": "Historical states with neutral conditions and pre-match team strength proxies.",
+    "reference_sha256": "be236fda10ac95b5d3ab35b6cbf9d07165622977d94e66b6e145a01532a79454",
+    "training_matches": 795,
+    "validation_matches": 90
+  },
+  "forecast_initial_model_selection": {
+    "candidates": {
+      "monte_carlo": {
+        "brier": 0.1367887893303278,
+        "coverage": 0.6127777777777778,
+        "end_to_end_seconds": 3.91189760799989,
+        "interval_score": 164.19585317460317,
+        "log_loss": 0.5041630144877852,
+        "mae": 31.43899677579365,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 150,
+            "observed": 0.19333333333333333,
+            "prediction": 0.016717948717948718
+          },
+          {
+            "bin": 1,
+            "n": 34,
+            "observed": 0.11764705882352941,
+            "prediction": 0.13846153846153847
+          },
+          {
+            "bin": 2,
+            "n": 12,
+            "observed": 0.25,
+            "prediction": 0.2512820512820513
+          },
+          {
+            "bin": 3,
+            "n": 15,
+            "observed": 0.2,
+            "prediction": 0.33794871794871795
+          },
+          {
+            "bin": 4,
+            "n": 11,
+            "observed": 0.36363636363636365,
+            "prediction": 0.4636363636363636
+          },
+          {
+            "bin": 5,
+            "n": 13,
+            "observed": 0.7692307692307693,
+            "prediction": 0.5568047337278106
+          },
+          {
+            "bin": 6,
+            "n": 17,
+            "observed": 0.7647058823529411,
+            "prediction": 0.6429864253393665
+          },
+          {
+            "bin": 7,
+            "n": 21,
+            "observed": 0.8571428571428571,
+            "prediction": 0.7461538461538462
+          },
+          {
+            "bin": 8,
+            "n": 19,
+            "observed": 0.7894736842105263,
+            "prediction": 0.8522267206477733
+          },
+          {
+            "bin": 9,
+            "n": 95,
+            "observed": 0.9368421052631579,
+            "prediction": 0.9665587044534413
+          }
+        ]
+      },
+      "resource": {
+        "brier": 0.14222227651039196,
+        "coverage": 0.47654761904761905,
+        "end_to_end_seconds": 0.007204407999779505,
+        "interval_score": 196.56789682539682,
+        "log_loss": 0.6166454520851049,
+        "mae": 36.01063492063492,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 173,
+            "observed": 0.16184971098265896,
+            "prediction": 0.013837983700450302
+          },
+          {
+            "bin": 1,
+            "n": 19,
+            "observed": 0.21052631578947367,
+            "prediction": 0.14102266851774223
+          },
+          {
+            "bin": 2,
+            "n": 16,
+            "observed": 0.4375,
+            "prediction": 0.2542762889573786
+          },
+          {
+            "bin": 3,
+            "n": 15,
+            "observed": 0.6,
+            "prediction": 0.3468381407164173
+          },
+          {
+            "bin": 4,
+            "n": 13,
+            "observed": 0.6153846153846154,
+            "prediction": 0.45436480796366124
+          },
+          {
+            "bin": 5,
+            "n": 13,
+            "observed": 0.5384615384615384,
+            "prediction": 0.5414385936743408
+          },
+          {
+            "bin": 6,
+            "n": 12,
+            "observed": 0.8333333333333334,
+            "prediction": 0.6456322725024883
+          },
+          {
+            "bin": 7,
+            "n": 9,
+            "observed": 0.7777777777777778,
+            "prediction": 0.7438218005480478
+          },
+          {
+            "bin": 8,
+            "n": 22,
+            "observed": 0.9545454545454546,
+            "prediction": 0.8518135042831434
+          },
+          {
+            "bin": 9,
+            "n": 95,
+            "observed": 0.9157894736842105,
+            "prediction": 0.9802955312619392
+          }
+        ]
+      },
+      "xgboost": {
+        "brier": 0.13233844844003803,
+        "coverage": 0.7586904761904761,
+        "end_to_end_seconds": 0.7852934640000058,
+        "interval_score": 132.03789538526345,
+        "log_loss": 0.4107573551538406,
+        "mae": 28.33400882206266,
+        "reliability": [
+          {
+            "bin": 0,
+            "n": 70,
+            "observed": 0.014285714285714285,
+            "prediction": 0.04769046709739736
+          },
+          {
+            "bin": 1,
+            "n": 51,
+            "observed": 0.17647058823529413,
+            "prediction": 0.14994687908420376
+          },
+          {
+            "bin": 2,
+            "n": 31,
+            "observed": 0.2903225806451613,
+            "prediction": 0.2567894886578283
+          },
+          {
+            "bin": 3,
+            "n": 32,
+            "observed": 0.40625,
+            "prediction": 0.3501436719670892
+          },
+          {
+            "bin": 4,
+            "n": 25,
+            "observed": 0.4,
+            "prediction": 0.4439118683338165
+          },
+          {
+            "bin": 5,
+            "n": 21,
+            "observed": 0.38095238095238093,
+            "prediction": 0.5593198310761225
+          },
+          {
+            "bin": 6,
+            "n": 23,
+            "observed": 0.8695652173913043,
+            "prediction": 0.6387758851051331
+          },
+          {
+            "bin": 7,
+            "n": 25,
+            "observed": 0.84,
+            "prediction": 0.747811667919159
+          },
+          {
+            "bin": 8,
+            "n": 32,
+            "observed": 0.84375,
+            "prediction": 0.8545913640409708
+          },
+          {
+            "bin": 9,
+            "n": 77,
+            "observed": 0.9090909090909091,
+            "prediction": 0.9534838145429437
+          }
+        ]
+      }
+    },
+    "fit_scope": "Historical states with neutral conditions and pre-match team strength proxies.",
+    "reference_sha256": "be236fda10ac95b5d3ab35b6cbf9d07165622977d94e66b6e145a01532a79454",
+    "training_matches": 795,
+    "validation_matches": 50
+  },
+  "full_regression_verified": false,
+  "short_format_parity": {
+    "baseline": {
+      "T10": "101855d78b0bde364cc76459b83c2c54fda25139ad26ae7b2bd26e915a03d29a",
+      "T20": "390a66c712ce218362fa379677029f44bf64f8c7909d8c1268d5bee474b30314",
+      "The100": "f98b997aea3d9c956f8611c9edcbcc049c6f0446b85f647996b7269b04a44024"
+    },
+    "candidate": {
+      "T10": "101855d78b0bde364cc76459b83c2c54fda25139ad26ae7b2bd26e915a03d29a",
+      "T20": "390a66c712ce218362fa379677029f44bf64f8c7909d8c1268d5bee474b30314",
+      "The100": "f98b997aea3d9c956f8611c9edcbcc049c6f0446b85f647996b7269b04a44024"
+    },
+    "seeds": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ]
+  },
+  "test_notes": "The broader combined run stalled in both checkouts. The focused result includes the baseline bot-difficulty reentry failure.",
+  "test_runs": [
+    {
+      "failed": 1,
+      "group": "focused baseline",
+      "passed": 296
+    },
+    {
+      "failed": 1,
+      "group": "focused final candidate",
+      "passed": 341
+    },
+    {
+      "failed": 0,
+      "group": "V2 tests",
+      "included_in_focused_candidate": true,
+      "passed": 45
+    },
+    {
+      "failed": 0,
+      "group": "Event Studio and Live Event parity",
+      "passed": 104
+    },
+    {
+      "failed": 0,
+      "group": "MiniApp pause, rain and scorecard accounting",
+      "passed": 48
+    }
+  ]
+}
