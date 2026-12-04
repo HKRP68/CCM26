@@ -1351,6 +1351,10 @@ def _migrate_add_columns():
     _try_add("auction_seasons", "retention_slots_json", "TEXT")
     _try_add("auction_seasons", "retention_rules_json", "TEXT")
     _try_add("auction_lots", "retention_slot", "VARCHAR(24)")
+    # True once an admin has hand-set a lot's base price. The bulk base-price
+    # recalculation preserves an overridden lot by default. Legacy rows default
+    # False — nothing was overridden before the column existed.
+    _try_add("auction_lots", "base_price_overridden", "BOOLEAN DEFAULT FALSE NOT NULL")
     # Last season's team, tied by id — survives a franchise being renamed.
     _try_add("auction_franchises", "previous_team_id", "INTEGER")
 

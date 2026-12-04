@@ -137,6 +137,7 @@ CALLBACKS = (
     ('auction', 'info_callback', '^au_info_'),
     ('auction', 'sets_callback', '^au_sets_'),
     ('auction', 'close_callback', '^au_x_'),
+    ('auction', 'withdraw_pick_callback', '^au_wd_'),
     ('auction', 'retention_offer_callback', '^au_ret_'),
     ('auction', 'retention_final_callback', '^au_rfinal_'),
     ('auction', 'retention_talk_callback', '^au_rtn_'),

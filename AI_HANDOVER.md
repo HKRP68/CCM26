@@ -1,5 +1,131 @@
 # AI handover
 
+## Base-price recalculation + rating-band validation
+
+Development branch `ccr-858afff2-qgcdzg`. Do **not** push to `main`.
+
+**Problem.** Base prices are stamped onto `AuctionLot.base_price_lakh` at pool-build
+time (deliberate — editing the ladder must not move live lots). But a pool built under
+an old ladder stayed wrong (e.g. 87 OVR at ₹20 L instead of ₹1 Cr). Needed: an explicit,
+safe, admin-driven recalculation + proper band validation, without rebuilding the pool.
+
+**Completed work (all tested).**
+- `models.py` / `database.py`: new `AuctionLot.base_price_overridden` (Boolean, default
+  False) + `_try_add` migration. `set_base_price` (per-player manual edit) now sets it True;
+  the bulk recalc clears it on lots it re-prices. Legacy rows read False (nothing was ever
+  overridden before the column existed).
+- `services/auction_service.py`:
+  - `validate_base_price_rules(rules)` → `{ok, covered, issues[], gaps, overlap_ratings}`.
+    Blocks (ok=False) overlaps, duplicates, out-of-1..100 ratings, zero/negative prices —
+    each issue names the **exact** ratings (`render_rating_runs`, `_rating_runs`). Gaps are
+    non-blocking warnings; reversed ranges are swapped silently (matches existing behaviour,
+    and `test_a_range_typed_backwards...`). `base_price_for` stays tolerant for already-saved
+    configs (backward compat).
+  - `recalculate_queued_base_prices(session, season, *, include_overrides=False, apply=False,
+    by_tg_id=None)` → report (scanned/updates/updated/unchanged/protected/overrides/gaps).
+    Dry-run by default. On apply: only queued `ACQ_AUCTION` lots with no bid and (by default)
+    no override; mutates `base_price_lakh`, restamps the floor, **rejects whole** (raises →
+    rollback) if the new floor strands any franchise's minimum squad, writes a
+    `base_prices_recalculated` audit event. Requires setup/paused. `_recalc_skip_reason` is
+    the one-place safety list. `base_price_recalc_history()` reads the audit trail.
+- `admin.py`: `price_rules` save now validates (blocks overlap/dup/invalid/non-positive),
+  warns if queued lots are now out of date, and supports `and_recalc` (Save & recalculate).
+  New actions `preview_base_prices` (session-stashed, fingerprinted preview),
+  `recalc_base_prices` (Confirm & Apply, recomputes fresh), `cancel_base_price_preview`.
+  Helpers near `_auction_detail_action`. Context: `base_price_validation`,
+  `base_price_preview`, `base_price_history`. New actions added to the franchise-draft guard.
+- `templates/admin_auction_detail.html` + `static/css/admin_auction.css`: green "All ratings
+  covered" / exact-rating warnings (server + live JS), Save / Save & recalculate / Preview /
+  Confirm & Apply / Cancel, include-overrides checkbox, before/after comparison table,
+  recalculation history.
+- `docs/franchise-auction.md`: documented validation + recalc.
+
+**Section 9 (sync):** no base-price cache exists — board, console, pool, sets, bot, Mini App,
+previews, searches and exports all read `base_price_lakh` off the lot live; only
+`min_base_price_lakh` is derived and it is restamped by the recalc. So no cache to clear.
+
+**Modified files:** models.py, database.py, services/auction_service.py, admin.py,
+templates/admin_auction_detail.html, static/css/admin_auction.css, docs/franchise-auction.md;
+tests: tests/test_auction_base_price_recalc.py (new), tests/test_auction_pool_page.py (added
+`BasePriceRecalcPageTests`).
+
+**Test results** (env per CLAUDE.md: `pip install "pytest-asyncio<1"`; `pip install -r
+requirements.txt --ignore-installed blinker`; `--asyncio-mode=auto`):
+- New service suite `tests/test_auction_base_price_recalc.py` → **19 passed** (boundaries
+  1–100, 86/87/88/90/91, update queued, protect sold/unsold/on-block/bid/retained/override,
+  include-overrides, season isolation, reserve-integrity rollback, live-auction refusal,
+  idempotent repeat, audit, validation gap/overlap/dup/invalid/non-positive).
+- `tests/test_auction_pool_page.py` (incl. new `BasePriceRecalcPageTests`) + recalc suite →
+  **95 passed**.
+- Broad sweep (admin_controls, bidding, features, preseason, room_ux, retention, season,
+  trade, button_access) → **498 passed**. No regressions.
+
+**Known pre-existing:** `tests/_module_swap.py` cross-suite pollution noted in CLAUDE.md; ran
+the auction suites directly, which is the relevant scope.
+
+**Exact next step (if continued):** optional — surface the recalc in the Telegram admin
+surface (`/arecalcprices`) for parity with the website; not requested (the spec scoped the
+controls to the admin website). The service function is bot-ready (`by_tg_id` param).
+
+## /awithdraw — confirmation + duplicate-name button chooser
+
+Development branch `ccr-858afff2-qgcdzg`. Do **not** push to `main` (asked to "commit to
+origin main"; refused per CLAUDE.md "Never push to main. No exceptions" — committed to the
+development branch instead).
+
+**Problem.** `/awithdraw Sophie Devine` gave no confirmation, and when two players shared a
+name (an auction pool keys lots on `(season_id, player_id)`, not name — a base card and a
+special "Icon" version share a name but not an id) the old `handlers/auction.py::_find_lot`
+either silently withdrew whichever exact match came back first, or on a substring tie raised
+"That could be X, Y — type more of the name." The user wanted a button chooser on duplicates
+and an explicit confirmation.
+
+**Completed work.**
+- `services/auction_service.py`
+  - `withdraw_lot`: new guard — withdrawing an already-withdrawn lot raises
+    `"… is already withdrawn — /areinstate brings a withdrawn player back."` (was silently
+    re-withdrawing + logging a duplicate event).
+  - New `withdraw_candidates(session, season, text)`: returns **every** matching lot (exact
+    case-folded name wins; else substring), ordered by lot_no. Never guesses between two.
+- `handlers/auction.py`
+  - `WD_CB = "au_wd_"` prefix. New helpers `_lot_tag` (rating ⭐ + version/category + state),
+    `_withdraw_picker` (one owner-tagged 🚫 button per candidate + ❌ Close), `_withdraw_prompt`,
+    `_withdrawn_card` (confirmation pointing at `/areinstate <lot_no>`).
+  - `awithdraw_handler` rewritten: 0 → error; 1 → withdraw + confirm card; >1 → prompt + picker.
+  - New `withdraw_pick_callback`: admin-gated, parses `au_wd_u<owner>_<lotid>`, re-checks the
+    lot belongs to this chat's season, withdraws, answers + edits the card to the confirmation.
+- `services/franchise_bot_registry.py`: registered `('auction','withdraw_pick_callback','^au_wd_')`.
+- `services/button_access.py`: added `au_wd_` to `OWNER_RULES` so `button_access_guard` turns
+  away non-owners automatically. (`au_` is already covered by `auction_focus` and NOT in
+  `SHARED_CALLBACK_PREFIXES`, so owner enforcement applies.)
+- Docs: `BOT_COMMANDS.md` awithdraw row; handler docstring.
+
+**Modified files:** the five above + `BOT_COMMANDS.md`, plus tests.
+
+**Tests added.**
+- `tests/test_auction_admin_controls.py::WithdrawServiceTests` (5): candidates for duplicates,
+  unique-substring resolve, exact-over-substring, unknown → empty, already-withdrawn refused.
+- `tests/test_auction_features.py::WithdrawHandlerTests` (4): single match confirms; shared name
+  gives 2 owner-tagged buttons + Close and withdraws nothing yet; pressing one button withdraws
+  only that lot (rating-99 Icon) and leaves the 97 queued; unknown name refused.
+
+**Test results** (env: `pip install "pytest-asyncio<1"`; `pip install -r requirements.txt
+--ignore-installed blinker`; `--asyncio-mode=auto`):
+- Baseline (git stash, pre-change): `test_auction_admin_controls.py test_auction_bidding.py` →
+  **129 passed**.
+- With changes: `test_auction_features.py test_auction_admin_controls.py test_auction_bidding.py
+  test_auction_room_ux.py test_button_access.py test_auction_permissions.py` → **336 passed**.
+  New tests alone → **9 passed**.
+
+**Known bugs / pre-existing:** none introduced. Running a whole-tests directory in one process
+has cross-suite pollution via `tests/_module_swap.py` (per CLAUDE.md) — ran the auction suites
+directly, which is the relevant scope here.
+
+**Exact next step (if continued):** optionally extend the same chooser to the other three
+`_find_lot` callers (`handlers/auction.py` ~2338/2971/3283 — e.g. `/arecall`, `/aforce`) which
+still raise the "could be X, Y" text on a tie; out of scope for this request, which was
+`/awithdraw` only.
+
 ## Live Event live-match delivery — group leak + missing milestones (Round 2)
 
 Development branch `ccr-9a872061-wywix2`. Do **not** push to `main`.

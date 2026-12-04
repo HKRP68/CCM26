@@ -269,9 +269,28 @@
         {% endfor %}
         </tbody>
       </table>
-      <div style="margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;">
+      <!-- Live + server-side validation of the ladder. JS refreshes this as
+           the rows change; the server-rendered state below is the fallback. -->
+      <div id="au-price-validation" class="au-price-validation" style="margin-top:.7rem;">
+        {% if base_price_validation.covered and base_price_validation.ok %}
+          <span class="au-valid-ok">✅ All ratings covered</span>
+        {% else %}
+          {% for issue in base_price_validation.issues %}
+            <div class="au-valid-warn">⚠️ {{ issue.message }}</div>
+          {% endfor %}
+        {% endif %}
+      </div>
+      <div style="margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;">
         <button type="button" class="btn" id="au-add-range">➕ Add range</button>
         <button class="btn btn-primary" type="submit">Save base prices</button>
+        <button class="btn" type="submit" name="and_recalc" value="1"
+                title="Save these bands and immediately re-price the existing queued pool">
+          💾 Save &amp; recalculate pool
+        </button>
+        <label class="au-note" style="display:inline-flex;align-items:center;gap:.35rem;margin:0;">
+          <input type="checkbox" name="include_overrides">
+          Include manually overridden base prices
+        </label>
       </div>
     </form>
     {% if price_gaps %}
@@ -282,19 +301,102 @@
       them, or widen one.
     </p>
     {% endif %}
+
+    <!-- ── Recalculate the existing pool ─────────────────────────── -->
+    <div class="au-recalc" style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.9rem;">
+      <h4 style="margin:.2rem 0 .5rem;">🔁 Recalculate queued base prices</h4>
+      <p class="au-note" style="margin-top:0;">
+        Re-stamp every <b>queued</b> player from the <b>saved</b> ladder above.
+        Sold, unsold, on-the-block, bid-on, retained and drafted players are
+        never touched, and hand-set overrides are kept unless you tick the box.
+        Save the ladder first, then preview.
+      </p>
+      <form method="POST" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="preview_base_prices">
+        <input type="hidden" name="back_query" value="#base-prices">
+        <label class="au-note" style="display:inline-flex;align-items:center;gap:.35rem;margin:0;">
+          <input type="checkbox" name="include_overrides"
+                 {{ "checked" if base_price_preview and base_price_preview.include_overrides }}>
+          Include manually overridden base prices
+        </label>
+        <button class="btn btn-primary" type="submit">👀 Preview price changes</button>
+      </form>
+
+      {% if base_price_preview %}
+      <div class="au-preview" style="margin-top:.9rem;background:var(--bg-soft);border:1px solid var(--border);border-radius:12px;padding:.85rem;">
+        <h4 style="margin:.1rem 0 .5rem;">Base price recalculation</h4>
+        <ul class="au-note" style="margin:.2rem 0 .6rem;padding-left:1.1rem;">
+          <li>Total players scanned: <b>{{ base_price_preview.scanned }}</b></li>
+          <li>Players requiring updates: <b>{{ base_price_preview.updated }}</b></li>
+          <li>Players with correct prices: <b>{{ base_price_preview.unchanged }}</b></li>
+          <li>Protected players: <b>{{ base_price_preview.protected }}</b></li>
+          <li>Manual overrides{{ " (included)" if base_price_preview.include_overrides else " (preserved)" }}: <b>{{ base_price_preview.overrides }}</b></li>
+          {% if base_price_preview.gaps %}<li>Uncovered ratings: <b>{{ base_price_preview.gaps }}</b></li>{% endif %}
+        </ul>
+        {% if base_price_preview.changes %}
+        <div class="au-scroll" style="max-height:18rem;overflow:auto;">
+          <table class="au-table">
+            <thead><tr><th>Player</th><th>OVR</th><th>Old price</th><th>New price</th></tr></thead>
+            <tbody>
+            {% for c in base_price_preview.changes %}
+              <tr>
+                <td>{{ c.name }}</td>
+                <td>{{ c.rating }}</td>
+                <td class="dim">{{ c.old }}</td>
+                <td><b>{{ c.new }}</b></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top:.7rem;display:flex;gap:.5rem;flex-wrap:wrap;">
+          <form method="POST" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="recalc_base_prices">
+            <input type="hidden" name="back_query" value="#base-prices">
+            {% if base_price_preview.include_overrides %}<input type="hidden" name="include_overrides" value="on">{% endif %}
+            <button class="btn btn-primary" type="submit">✅ Confirm &amp; Apply</button>
+          </form>
+          <form method="POST" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="cancel_base_price_preview">
+            <input type="hidden" name="back_query" value="#base-prices">
+            <button class="btn" type="submit">Cancel</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if base_price_history %}
+      <details style="margin-top:.8rem;">
+        <summary class="au-note" style="cursor:pointer;">🧾 Recalculation history ({{ base_price_history|length }})</summary>
+        <div class="au-scroll au-log" style="margin-top:.4rem;">
+          {% for e in base_price_history %}
+          <div style="padding:.3rem 0;border-bottom:1px solid var(--border);">
+            <span class="dim">{{ e.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+            — {{ e.headline }}
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </div>
+
     <p class="au-note" style="margin-bottom:0;">
       A range is read <b>top first</b>, the way the room says it:
       <code>96</code> down to <code>92</code> → <code>2</code> is
       "96-92 OVR start at ₹2 Cr". Leave <b>Rating from</b> blank and the band
       runs up to just under the band above it, so the highest row means
-      "and up". Ranges may overlap — the dearer band wins — but a rating no
-      band covers falls to the floor, and saving says which ratings those are.
+      "and up". A rating no band covers falls to the floor, and saving says
+      which ratings those are. New overlapping or duplicate bands are refused.
     </p>
     <p class="au-note" style="margin-bottom:0;">
       The price is <b>stamped onto each lot when it is added to the pool</b>, so
       editing this table never moves the price of a lot that is already there —
-      and never moves one mid-auction. Override a single player in the pool
-      table below.
+      and never moves one mid-auction. Use <b>Recalculate</b> above to re-price
+      the existing pool, or override a single player in the pool table below.
     </p>
   </div></details>
 
@@ -1752,6 +1854,81 @@
         function (input) { input.value = ""; });
     }
   });
+})();
+
+// Real-time rating-ladder validation. Mirrors the server's rules
+// (auction_service.validate_base_price_rules) so the admin sees gaps, overlaps,
+// duplicates, out-of-range ratings and zero prices as they type. The server is
+// still authoritative on save; this is only the live hint.
+(function () {
+  var table = document.getElementById("au-price-rules");
+  var panel = document.getElementById("au-price-validation");
+  if (!table || !panel) { return; }
+  var body = table.tBodies[0];
+  var FLOOR = 1, CEIL = 100;
+
+  function runs(nums) {
+    nums = nums.slice().sort(function (a, b) { return a - b; });
+    var out = [], start = null, prev = null;
+    nums.forEach(function (n) {
+      if (start === null) { start = prev = n; }
+      else if (n === prev + 1) { prev = n; }
+      else { out.push([start, prev]); start = prev = n; }
+    });
+    if (start !== null) { out.push([start, prev]); }
+    return out;
+  }
+  function label(r) { return r.map(function (p) {
+    return p[0] === p[1] ? String(p[1]) : (p[1] + "-" + p[0]); }).join(", "); }
+
+  function validate() {
+    var hits = {}, dupes = {}, bad = [], issues = [], nonPos = false;
+    Array.prototype.forEach.call(body.rows, function (tr) {
+      var hiRaw = (tr.querySelector('[name="rule_max_rating"]') || {}).value;
+      var loRaw = (tr.querySelector('[name="rule_min_rating"]') || {}).value;
+      var prRaw = (tr.querySelector('[name="rule_price"]') || {}).value;
+      if (!String(hiRaw).trim() && !String(loRaw).trim() && !String(prRaw).trim()) { return; }
+      var low = parseInt(loRaw, 10); if (isNaN(low)) { low = 0; }
+      var hasHi = String(hiRaw).trim() !== "";
+      var high = hasHi ? parseInt(hiRaw, 10) : null;
+      var price = parseFloat(prRaw);
+      if (!isNaN(price) && price <= 0) { nonPos = true; }
+      [low, high].forEach(function (v) {
+        if (v !== null && (v < 0 || v > CEIL)) { bad.push(v); }
+      });
+      var key = low + ":" + (high === null ? "+" : high);
+      dupes[key] = (dupes[key] || 0) + 1;
+      var lo = Math.max(FLOOR, low), hi = high === null ? CEIL : Math.min(CEIL, high);
+      for (var r = lo; r <= hi; r++) { hits[r] = (hits[r] || 0) + 1; }
+    });
+    var gaps = [], overlaps = [];
+    for (var r = FLOOR; r <= CEIL; r++) {
+      if (!hits[r]) { gaps.push(r); } else if (hits[r] > 1) { overlaps.push(r); }
+    }
+    if (nonPos) { issues.push("A band has a base price of zero or less."); }
+    if (bad.length) { issues.push("Ratings must be 1–100 — " + bad.join(", ") + " is out of range."); }
+    if (overlaps.length) { issues.push("Ratings " + label(runs(overlaps)) + " belong to more than one band."); }
+    Object.keys(dupes).forEach(function (k) {
+      if (dupes[k] > 1) { issues.push("A band is listed more than once (" + dupes[k] + "×)."); }
+    });
+    var warn = gaps.length ? ["Ratings " + label(runs(gaps)) + " are not covered — they fall to the floor."] : [];
+
+    if (!issues.length && !warn.length) {
+      panel.innerHTML = '<span class="au-valid-ok">✅ All ratings covered</span>';
+    } else {
+      panel.innerHTML = issues.concat(warn).map(function (m) {
+        return '<div class="au-valid-warn">⚠️ ' + m + "</div>"; }).join("");
+    }
+  }
+
+  table.addEventListener("input", validate);
+  document.getElementById("au-add-range").addEventListener("click", function () {
+    setTimeout(validate, 0);
+  });
+  body.addEventListener("click", function (event) {
+    if (event.target.closest(".au-drop-range")) { setTimeout(validate, 0); }
+  });
+  validate();
 })();
 
 // Bid increment rows: add a band, drop a band (never the last one).

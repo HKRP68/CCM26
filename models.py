@@ -4909,6 +4909,13 @@ class AuctionLot(Base):
     set_name = Column(String(40), nullable=True)
     lot_no = Column(Integer, default=1, nullable=False)
     base_price_lakh = Column(Integer, default=20, nullable=False)
+    # True once an admin has set this lot's base price by hand (the per-player
+    # override, ``set_base_price``). The bulk rating-ladder recalculation leaves
+    # an overridden lot alone by default, so "recalculate everything" never
+    # silently undoes a deliberate one-off price. A lot built from the ladder,
+    # or re-priced by the recalculation, carries False. Legacy rows read NULL as
+    # False, which is correct: nothing was ever overridden before this existed.
+    base_price_overridden = Column(Boolean, default=False, nullable=False)
     # queued | on_block | sold | unsold | withdrawn
     status = Column(String(20), default="queued", nullable=False, index=True)
 

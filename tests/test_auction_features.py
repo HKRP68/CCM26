@@ -1046,6 +1046,102 @@ class RetentionOfferTests(FeatureCase):
 
 
 # ══════════════════════════════════════════════════════════════════════
+# /awithdraw — confirm, and ask by button when a name is shared
+# ══════════════════════════════════════════════════════════════════════
+
+class WithdrawHandlerTests(FeatureCase):
+    """One name, one player → confirm; one name, two players → a chooser."""
+
+    def setUp(self):
+        super().setUp()
+        from models import Player
+        # A second "Virat Kohli": a different card (an Icon), the same name.
+        # This is the duplicate the button chooser exists for.
+        icon_defaults = dict(PLAYER_DEFAULTS)
+        icon_defaults["version"] = "Icon"
+        self.kohli_icon = Player(name="Virat Kohli", rating=99, **icon_defaults)
+        self.session.add(self.kohli_icon)
+        self.session.flush()
+        self.A.add_players_to_pool(self.session, self.season,
+                                   self.players + [self.kohli_icon])
+        self.session.commit()
+
+    def _lot(self, name):
+        return self.A.withdraw_candidates(self.session, self.season, name)
+
+    def test_one_match_withdraws_and_confirms(self):
+        from handlers import auction as H
+        with AdminEnv(CAROL):
+            out = self.run_handler(H.awithdraw_handler, CAROL, ("Rashid", "Khan"))
+        self.assertIn("out of the auction", out.replies[-1])
+        self.assertIn("/areinstate", out.replies[-1])
+        lots = self._lot("Rashid Khan")
+        self.assertEqual(1, len(lots))
+        self.assertEqual(self.A.LOT_WITHDRAWN, lots[0].status)
+
+    def test_a_shared_name_asks_with_one_button_per_player(self):
+        from handlers import auction as H
+        with AdminEnv(CAROL):
+            out = self.run_handler(H.awithdraw_handler, CAROL, ("Virat", "Kohli"))
+        # Nothing is withdrawn yet — the admin has to choose first.
+        self.assertTrue(all(lot.status == self.A.LOT_QUEUED
+                            for lot in self._lot("Virat Kohli")))
+        rows = out.markups[-1].inline_keyboard
+        pick = [b for row in rows for b in row
+                if b.callback_data.startswith(H.WD_CB)]
+        self.assertEqual(2, len(pick))
+        # Owner-tagged to the admin who asked, so nobody else can finish it.
+        for b in pick:
+            self.assertIn(f"u{CAROL}", b.callback_data)
+        # A ❌ Close is offered too.
+        self.assertTrue(any(b.callback_data.startswith("au_x_")
+                            for row in rows for b in row))
+
+    def test_pressing_a_chooser_button_withdraws_just_that_player(self):
+        from handlers import auction as H
+        with AdminEnv(CAROL):
+            out = self.run_handler(H.awithdraw_handler, CAROL, ("Virat", "Kohli"))
+        pick = [b for row in out.markups[-1].inline_keyboard for b in row
+                if b.callback_data.startswith(H.WD_CB)]
+        # Press the Icon's button (the rating-99 card).
+        both = {lot.id: lot.rating for lot in self._lot("Virat Kohli")}
+        icon_id = next(i for i, r in both.items() if r == 99)
+        chosen = next(b for b in pick
+                      if b.callback_data.endswith(f"_{icon_id}"))
+
+        answers, edits = [], []
+
+        async def answer(text=None, **kwargs):
+            answers.append(text)
+
+        async def edit_message_text(text, **kwargs):
+            edits.append(text)
+
+        query = SimpleNamespace(data=chosen.callback_data, answer=answer,
+                                edit_message_text=edit_message_text)
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=CAROL),
+            effective_chat=SimpleNamespace(id=self.season.chat_id))
+        self.session.commit()
+        with AdminEnv(CAROL):
+            asyncio.run(H.withdraw_pick_callback(update, SimpleNamespace()))
+        self.session.expire_all()
+
+        by_rating = {lot.rating: lot.status for lot in self._lot("Virat Kohli")}
+        self.assertEqual(self.A.LOT_WITHDRAWN, by_rating[99])
+        self.assertEqual(self.A.LOT_QUEUED, by_rating[97])
+        self.assertIn("withdrawn", (answers[-1] or "").lower())
+        self.assertIn("out of the auction", edits[-1])
+
+    def test_an_unknown_name_is_refused(self):
+        from handlers import auction as H
+        with AdminEnv(CAROL):
+            out = self.run_handler(H.awithdraw_handler, CAROL, ("Nobody",))
+        self.assertIn("not in this auction", out.replies[-1])
+
+
+# ══════════════════════════════════════════════════════════════════════
 # Auction admins
 # ══════════════════════════════════════════════════════════════════════
 

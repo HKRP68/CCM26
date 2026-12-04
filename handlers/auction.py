@@ -71,6 +71,11 @@ BID_CB = AR.BID_CB
 RTM_CB = AR.RTM_CB
 INFO_CB = AR.INFO_CB
 RET_CB = "au_ret_"
+# The /awithdraw chooser. When a name matches two players — a base card and a
+# special version share a name but not a player_id — the admin is shown one
+# button per candidate instead of a silent guess; the chosen lot's id rides in
+# the callback data (owner-tagged, because a withdrawal is an admin action).
+WD_CB = "au_wd_"
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -1007,19 +1012,151 @@ async def aundobid_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _with_auction(update, work, admin=True, context=context)
 
 
+_LOT_STATE = {
+    A.LOT_QUEUED: "in the queue",
+    A.LOT_ON_BLOCK: "on the block now",
+    A.LOT_RTM_OFFERED: "mid-RTM",
+    A.LOT_UNSOLD: "unsold",
+    A.LOT_WITHDRAWN: "already withdrawn",
+    A.LOT_SOLD: "sold",
+}
+
+
+def _lot_tag(lot):
+    """A short label that tells one pooled lot from another of the same name.
+
+    Two Sophie Devines look identical by name; what separates them on the card
+    is the rating and the version, so those are what the chooser shows.
+    """
+    bits = [f"#{lot.lot_no}"]
+    if lot.rating:
+        bits.append(f"⭐{lot.rating}")
+    version = (lot.version or "").strip()
+    if version and version.lower() != "base":
+        bits.append(version)
+    elif lot.category:
+        bits.append(lot.category)
+    state = _LOT_STATE.get(lot.status)
+    if state and lot.status != A.LOT_QUEUED:
+        bits.append(state)
+    return " · ".join(bits)
+
+
+def _withdraw_picker(lots, owner_id):
+    """One 🚫 button per candidate, plus a ❌ Close — all owned by the admin."""
+    from services.button_access import tag_owner
+    tagged = tag_owner(WD_CB, owner_id)
+    sep = "_" if tagged != WD_CB else ""
+    rows = []
+    for lot in lots[:8]:
+        label = f"🚫 {lot.name} — {_lot_tag(lot)}"
+        rows.append([InlineKeyboardButton(
+            label[:64], callback_data=f"{tagged}{sep}{lot.id}")])
+    return AR.with_close(InlineKeyboardMarkup(rows), owner_id)
+
+
+def _withdraw_prompt(name, lots):
+    lines = [f"🤔 <b>{len(lots)}</b> players match “{html.escape(name)}” — "
+             f"which one leaves the auction?"]
+    for lot in lots[:8]:
+        lines.append(f"• <b>{html.escape(lot.name)}</b> "
+                     f"<i>{html.escape(_lot_tag(lot))}</i>")
+    return "\n".join(lines)
+
+
+def _withdrawn_card(lot):
+    """The confirmation an admin gets once a player is out of the auction."""
+    return (f"🚫 <b>{html.escape(lot.name)}</b> (#{lot.lot_no}) is out of the "
+            f"auction.\n"
+            f"<i>↩️ Bring him back any time with</i> "
+            f"<code>/areinstate {lot.lot_no}</code>")
+
+
 async def awithdraw_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/awithdraw &lt;player name&gt;</code> — pull a player out of the auction.
+
+    Confirms what left, and points at <code>/areinstate</code> to undo it. When
+    the name matches two players — a base card and a special version share a
+    name but not an id — it never guesses: it shows one button per candidate
+    (rating and version tell them apart) and withdraws only the one pressed.
+    """
     user = update.effective_user
     name = _arg_text(context)
+    owner_id = user.id if user else None
 
     def work(session, season):
         if not name:
             raise AuctionError("Usage: /awithdraw <player name>")
-        lot = _find_lot(session, season, name)
-        A.withdraw_lot(session, season, lot,
-                       by_tg_id=user.id if user else None)
-        return None
+        candidates = A.withdraw_candidates(session, season, name)
+        if not candidates:
+            raise AuctionError(f"“{name}” is not in this auction's pool.")
+        if len(candidates) > 1:
+            # Two players share this name — ask, never guess.
+            return (_withdraw_prompt(name, candidates),
+                    _withdraw_picker(candidates, owner_id))
+        lot = candidates[0]
+        A.withdraw_lot(session, season, lot, by_tg_id=owner_id)
+        return _withdrawn_card(lot)
 
     await _with_auction(update, work, admin=True, context=context)
+
+
+async def withdraw_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """A /awithdraw chooser button — pull the one duplicate the admin picked.
+
+    Owner-tagged, so ``button_access_guard`` has already turned away anyone but
+    the admin who typed the command; the admin check here covers the restart
+    case and keeps the rule explicit.
+    """
+    if not await _require_admin(update):
+        return
+    query = update.callback_query
+    if query is None:
+        return
+    user = getattr(query, "from_user", None) or update.effective_user
+    from services.button_access import split_owner
+    _owner, rest = split_owner(WD_CB, query.data or "", separator="_")
+    if not rest:
+        rest = (query.data or "")[len(WD_CB):].lstrip("_")
+    try:
+        lot_id = int(rest)
+    except (TypeError, ValueError):
+        await query.answer("That button is from an older auction.",
+                           show_alert=True)
+        return
+
+    session = get_session()
+    try:
+        from models import AuctionLot
+        lot = (session.query(AuctionLot)
+               .filter(AuctionLot.id == lot_id).first())
+        season = _season_for(session, update) if lot is not None else None
+        chat = update.effective_chat
+        if (lot is None or season is None or lot.season_id != season.id
+                or chat is None or chat.id != season.chat_id):
+            await query.answer("That player is not in this auction any more.",
+                               show_alert=True)
+            return
+        A.withdraw_lot(session, season, lot,
+                       by_tg_id=user.id if user else None)
+        session.commit()
+        await query.answer(f"{lot.name} withdrawn.")
+        try:
+            await query.edit_message_text(
+                _withdrawn_card(lot), parse_mode="HTML",
+                disable_web_page_preview=True)
+        except Exception:
+            logger.debug("auction: could not update the withdraw card",
+                         exc_info=True)
+    except AuctionError as exc:
+        session.rollback()
+        await query.answer(str(exc)[:190], show_alert=True)
+    except Exception:
+        session.rollback()
+        logger.exception("auction withdraw button failed")
+        await query.answer("That did not land — try again.", show_alert=True)
+    finally:
+        session.close()
 
 
 def _find_lot(session, season, name):
