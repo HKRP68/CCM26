@@ -559,12 +559,13 @@ An auction is a group event; these run in the chat the auction is bound to.
 | `/amybids` 👥 | `/amybidhistory` · `.mybids` | Your franchise's bid history — won, lost, live |
 | `/apurse` 👥 | `/apurses` | Every purse, or one franchise's squad |
 | `/artm` 👥 | `/rtm` | Answer a Right To Match on your former player |
-| `/ainfo` 👥 | `/amenu` | Where the auction stands, with a button for every view below |
+| `/ainfo` 👥 | `/amenu` | Where the auction stands, with shortcuts to auction views |
 | `/asets [page]` 👥 | — | Every set in running order, numbered — tap one for its first few players, or press its number for the whole set |
 | `/anextset` 👥 | — | The next set's players |
 | `/anextplayer` 👥 | `/anextplayers` | Who comes to the block next |
 | `/asquad [team]` 👥 | `/amysquad` | Full squad by category, with explicit player categories, Overall/Bat/Bowl, squad average ratings, edition, price and purse |
 | `/ateamsummary [team]` 👥 | `/asummary` · `/asquad all` | All-team purse overview and full categorized squads, limits, shortages and max bids |
+| `/asearch <player>` 👥 | — | Find a player's sale price, team, status and set. Try `/asearch Bumrah` |
 | `/asoldlist` 👥 | — | Every player sold, set by set |
 | `/aunsoldlist` 👥 | — | The ⚡ Unsold / Accelerated set |
 | `/aretained` 👥 | `/allretained` | Every franchise's retained players — one tap-to-expand list per team, with its retention count and RTM cards |

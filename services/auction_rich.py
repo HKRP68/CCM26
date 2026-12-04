@@ -1780,6 +1780,61 @@ def sold_view(session, season):
     return blocks, "\n".join(lines)
 
 
+def player_search_view(session, season, name):
+    needle = name.casefold()
+    matches = [lot for lot in A.lots(session, season.id) if needle in lot.name.casefold()]
+    if not matches:
+        return f"🔎 No players match <b>{_e(name[:150])}</b> in this auction."
+
+    matches.sort(key=lambda lot: lot.name.casefold() != needle)
+    heading = f"🔎 {season.name}"
+    blocks = [R.heading(heading, size=2)]
+    lines = [f"<b>{_e(heading)}</b>"]
+    for lot in matches[:5]:
+        title = f"{lot.name} · {lot.version or 'Base'} · #{lot.lot_no}"
+        status = {
+            A.LOT_ON_BLOCK: "On the block",
+            A.LOT_RTM_OFFERED: "RTM pending",
+        }.get(lot.status, lot.status.capitalize())
+        fields = [("Sale price", "—"), ("Team", "—")]
+        if lot.status == A.LOT_SOLD:
+            status = {
+                A.ACQ_RETAINED: "Retained",
+                A.ACQ_DRAFTED: "Drafted",
+                A.ACQ_AUTOFILL: "Auto-filled",
+                A.ACQ_RTM: "Sold (RTM)",
+            }.get(lot.acquisition, "Sold")
+            team = lot.sold_to
+            price = _money(season, lot.sold_price_lakh)
+            if lot.acquisition in (*A.ACQ_PRE_AUCTION, A.ACQ_AUTOFILL):
+                fields = [("Price", price), ("Team", team.name if team else "—")]
+            else:
+                # Trades change sold_to; the winning bid or RTM match stays on the lot.
+                buyer = (_franchise(session, lot.rtm_matched_by_id)
+                         if lot.acquisition == A.ACQ_RTM else lot.current_bidder)
+                fields = [("Sold for", price)]
+                if buyer:
+                    fields.append(("Sold to", buyer.name))
+                if team and (buyer is None or buyer.id != team.id):
+                    fields.append(("Current team", team.name))
+        elif lot.status in A.LOT_LIVE and lot.current_bid_lakh is not None:
+            fields += [("Current bid", _money(season, lot.current_bid_lakh))]
+            if lot.current_bidder:
+                fields.append(("Leading team", lot.current_bidder.name))
+
+        blocks.append(R.heading(title))
+        lines += ["", f"<b>{_e(title)}</b>"]
+        for label, value in [("Status", status), ("Set", A.set_label(lot)), *fields]:
+            blocks.append(R.paragraph([f"{label}: ", R.bold(value)]))
+            lines.append(f"{label}: <b>{_e(value)}</b>")
+
+    if len(matches) > 5:
+        note = f"Showing 5 of {len(matches)} matches. Try a more specific name."
+        blocks.append(R.paragraph(R.italic(note)))
+        lines.append(f"\n<i>{note}</i>")
+    return blocks, "\n".join(lines)
+
+
 def unsold_view(session, season):
     rows = A.unsold(session, season.id)
     blocks = [R.heading(f"❌ {A.UNSOLD_SET} — {len(rows)}", size=2)]
@@ -1904,7 +1959,7 @@ def info_menu(session, season, franchise=None):
     except Exception:
         logger.exception("ainfo: trade window line failed (non-fatal)")
     commands = ("/arules · /asets · /anextset · /anextplayer · /asquad · "
-                "/apurse · /asoldlist · /aunsoldlist · /atrades · /atradehelp")
+                "/apurse · /asearch · /asoldlist · /aunsoldlist · /atrades · /atradehelp")
     blocks.append(R.footer(["Or type: ", R.code(commands)]))
     lines.append(f"\n<i>Or type:</i> <code>{commands}</code>")
     return blocks, "\n".join(lines)
@@ -2099,7 +2154,7 @@ PLAYER_SECTION = ("👥 For owners & everyone", (
     (".bid · .purse · .squad · .board", "Dot shortcuts — the same commands, "
                                         "quicker to type"),
     ("/artm yes|no", "Answer a Right To Match"),
-    ("/ainfo", "Buttons for every view below"),
+    ("/ainfo", "Shortcuts to auction views"),
     ("/arules", "Purse, caps, base prices, bid steps, the clock — before a lot opens"),
     ("/asets · /anextset · /anextplayer", "Sets, the next set, the next players"),
     ("/asquad [team] · /apurse [team]", "Your squad, every purse"),
@@ -2108,6 +2163,7 @@ PLAYER_SECTION = ("👥 For owners & everyone", (
     ("/aready", "Retention progress, range counts, purses and the next draft turn"),
     ("/aeligible [team | range | role | country | cost | page]", "Browse eligible draft players; cost in Cr"),
     ("/ashortlist", "View your team's ordered automatic-pick preferences"),
+    ("/asearch Bumrah", "Find a player's sale price, team, status and set"),
     ("/asoldlist · /aunsoldlist", "Everyone sold, everyone unsold"),
     ("/aleaderboard · /amybids", "Who has spent most; your own bid history"),
     ("/aboard", "The live board with quick-bid buttons"),

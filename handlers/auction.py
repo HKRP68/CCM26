@@ -3528,6 +3528,15 @@ async def asoldlist_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _view(update, context, lambda s, season: AR.sold_view(s, season))
 
 
+async def asearch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/asearch Bumrah</code> — a player's auction result and set."""
+    name = _arg_text(context)
+    if not name:
+        await _reply(update, "🔎 Search by player name, e.g. <code>/asearch Bumrah</code>.")
+        return
+    await _view(update, context, lambda s, season: AR.player_search_view(s, season, name))
+
+
 async def aunsoldlist_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/aunsoldlist</code> — the ⚡ Unsold / Accelerated set."""
     await _view(update, context, lambda s, season: AR.unsold_view(s, season))

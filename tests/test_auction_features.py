@@ -1251,6 +1251,48 @@ class RoomViewTests(FeatureCase):
             self.assertTrue(out.replies, f"{handler.__name__} said nothing")
             self.assertIn(expected, out.replies[-1], handler.__name__)
 
+    def test_player_search_reports_the_sale_even_after_a_trade(self):
+        from handlers import auction as H
+
+        lot = self.buy(self.mumbai, price=1225)
+        # A trade updates the lot's current franchise, leaving the sale intact.
+        lot.sold_to_id = self.chennai.id
+        out = self.run_handler(H.asearch_handler, ERIN, ("kOhLi",))
+        text = out.replies[-1]
+        for expected in ("Virat Kohli", "Status: <b>Sold", "Set: <b>Bats",
+                         "Sold for: <b>₹12.25 Cr", "Sold to: <b>Mumbai",
+                         "Current team: <b>Chennai"):
+            self.assertIn(expected, text)
+        self.assertIn(f"au_x_u{ERIN}", [b.callback_data
+                      for row in out.markups[-1].inline_keyboard for b in row])
+
+    def test_player_search_follows_a_lot_from_queue_to_unsold(self):
+        from handlers import auction as H
+
+        args = ("Jasprit", "Bumrah")
+        out = self.run_handler(H.asearch_handler, ERIN, args)
+        self.assertIn("Status: <b>Queued", out.replies[-1])
+        lot = self.A.find_one_lot(self.session, self.season, "Bumrah")
+        self.A.pass_lot(self.session, self.season, self.A.current_lot(self.session, self.season))
+        self.A.open_lot(self.session, self.season, lot, now=NOW)
+        out = self.run_handler(H.asearch_handler, ERIN, args)
+        self.assertIn("Status: <b>On the block", out.replies[-1])
+        self.A.pass_lot(self.session, self.season, lot)
+        out = self.run_handler(H.asearch_handler, ERIN, args)
+        self.assertIn("Status: <b>Unsold", out.replies[-1])
+        self.assertIn("Set: <b>Others", out.replies[-1])
+        self.assertIn("Sale price: <b>—", out.replies[-1])
+
+    def test_player_search_handles_empty_queries_and_stays_in_its_auction(self):
+        from handlers import auction as H
+
+        out = self.run_handler(H.asearch_handler, ERIN)
+        self.assertIn("/asearch Bumrah", out.replies[-1])
+        out = self.run_handler(H.asearch_handler, ERIN, ("<unknown>",))
+        self.assertIn("No players match <b>&lt;unknown&gt;</b>", out.replies[-1])
+        out = self.run_handler(H.asearch_handler, ALICE, ("Bumrah",), chat_id=-1)
+        self.assertIn("No auction", out.replies[-1])
+
     def _info_buttons(self, user_id=ALICE):
         """(the view keys on the /ainfo card, every callback datum on it)."""
         from handlers import auction as H

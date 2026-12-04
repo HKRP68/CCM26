@@ -235,6 +235,7 @@ model, and the set numbering has one home.
 | `/asquad [franchise]` | anyone | Your own squad (or any franchise's) as a table, with purse and max bid |
 | `/aretlock` · `/apicks` | anyone | Who has kept whom; the expansion pick order and whose turn it is. Their **switches** (`/aretlock on`, `/apickset`) stay the admin's |
 | `/asoldlist` · `/aunsoldlist` | anyone | Everyone sold, set by set; the ⚡ Unsold / Accelerated set |
+| `/asearch <player>` | anyone | Search by full or partial name for the sale price, team, status and set. For example, `/asearch Bumrah` |
 | `/aleaderboard` (`/alb`) | anyone | 🏆 Franchises ranked by spend — players, purse left, top buy |
 | `/amybids [franchise]` | anyone | 📊 Every player your franchise bid on: top bid, bids, 🟢 won / 🔴 lost / 🔨 live |
 | `.bid` `.purse` `.squad` `.board` `.lb` `.mybids` … | as the command | **Dot shortcuts** — plain text, so quick on a phone; only in a group with an auction bound |

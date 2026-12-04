@@ -37,6 +37,7 @@ COMMANDS = (
     ('auction', ('anextplayer', 'anextplayers'), 'anextplayer_handler'),
     ('auction', ('asquad', 'amysquad'), 'asquad_handler'),
     ('auction', ('ateamsummary', 'asummary'), 'ateamsummary_handler'),
+    ('auction', ('asearch',), 'asearch_handler'),
     ('auction', ('asoldlist',), 'asoldlist_handler'),
     ('auction', ('aunsoldlist',), 'aunsoldlist_handler'),
     ('auction', ('aleaderboard', 'alb'), 'aleaderboard_handler'),
