@@ -924,6 +924,12 @@ SEASON_RULE_FIELDS = (
     # Trades: the master switch and the rulebook. The mid-season deadline is
     # NOT here — it is a date in this season's calendar, not a rule.
     "trades_open", "trade_rules_json",
+    # Auction Intelligence: which optional modules are on, and which
+    # competitions the historical stats feature highlights. These are the
+    # admin's configuration preferences, so a cloned (next) season keeps them
+    # rather than reverting every module to off. Both are nullable JSON that
+    # legacy/unconfigured seasons read as "everything off / show all".
+    "intel_flags_json", "featured_seasons_json",
 )
 
 # What a franchise takes with it into the next season: who it is and who runs
