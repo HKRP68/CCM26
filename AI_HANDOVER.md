@@ -1,5 +1,29 @@
 # AI handover
 
+## Batter roles in Franchise Auction
+
+- `models.py` and `services/auction_roles.py` resolve Batter and Batsman to
+  the same squad role in Python and SQL. The stored lot category stays
+  available in the original snapshot column.
+- `services/auction_service.py` applies the same role to squad limits
+  and retention eligibility. `services/auction_preseason.py` and
+  `services/auction_webapp.py` accept both labels in role filters.
+- `tests/test_auction_squad_warnings.py` covers mixed-role totals and bid
+  limits. `tests/test_auction_webapp.py` covers the pool filter.
+- On the baseline at `0f2947e`, 144 tests passed with
+  `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q
+  -o faulthandler_timeout=35 tests/test_auction_squad_warnings.py
+  tests/test_auction_trade.py tests/test_auction_retention.py
+  tests/test_auction_simulate_finish.py`. The new squad test reproduced the
+  split counts on the original code and passed with the fix.
+- With the fix, the same auction suite passed 145 tests. The same command
+  with `tests/test_auction_webapp.py tests/test_auction_preseason.py
+  tests/test_franchise_draft.py tests/test_franchise_draft_autofill.py`
+  passed 146 tests and 224 subtests. Both suites ran outside the sandbox
+  to allow worker threads to wake the async test runner.
+- Commit the verified fix, push it to `origin/main`, and verify the remote
+  branch contains the commit.
+
 ## Telegram trades during a paused Franchise Auction
 
 - `handlers/auction_trade.py` lets team owners and co-owners open and manage

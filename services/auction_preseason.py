@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func
 
+from services.auction_roles import canonical_role
+
 
 
 def claim_turn(session, season):
@@ -120,7 +122,7 @@ def eligible_players(session, season, franchise, *, rating=None, role=None,
             raise A.AuctionError("A rating range looks like 91-96 or 90+.")
         rows = rows.filter(AuctionLot.rating.between(*span))
     if role:
-        rows = rows.filter(func.lower(AuctionLot.category) == role.strip().lower())
+        rows = rows.filter(func.lower(AuctionLot.category) == canonical_role(role.strip()).lower())
     if country:
         rows = rows.filter(func.lower(AuctionLot.country) == country.strip().lower())
     if query:
