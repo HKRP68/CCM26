@@ -15,11 +15,13 @@ scheduler and the handlers share.
 """
 
 import logging
+import re
 from datetime import datetime
 from html import escape
 
 from services import auction_service as A
 from services import rich_message as R
+from services.franchise_bot_registry import COMMANDS, DOT_ALIASES, NATIVE_COMMANDS
 
 logger = logging.getLogger(__name__)
 
@@ -2052,6 +2054,8 @@ def split_html(head, lines, limit=TEXT_LIMIT - 96, joiner="\n"):
 
 ADMIN_SECTIONS = (
     ("⚙️ Setting up", (
+        ("/adminhelp", "Open this auction command guide"),
+        ("/aadmins", "List the appointed auction admins"),
         ("/anew <name>", "Create an auction and bind it to this group"),
         ("/abind <name>", "Bind an existing auction to this group"),
         ("/atimer 60 40 20 10 5", "The staged clock: open 60s · a bid under "
@@ -2158,21 +2162,29 @@ ADMIN_SECTIONS = (
         ("/aretlimits <min> <max|auto>", "Overall range retention count, e.g. 1 5; zero remains allowed"),
         ("/apickclock <seconds> | pause|skip|shortlist", "Optional expansion timer; off by default"),
         ("/apickclock pause · resume · off", "Pause, resume with full time, or disable"),
+        ("/apickorder [team | team | …]", "View or set the opening order for snake picks"),
         ("/apick <team> | <player> | [version] | [price]", "A new side signs a specific player edition"),
         ("/apickset · /apickskip · /apickundo", "Deal picks, skip a turn, undo one"),
     )),
     ("🏛 Teams", (
-        ("/addauteam Team One - @owner, @co_owner | Team Two - 123456789",
-         "Preview and add teams during setup. Use known @usernames or Telegram user IDs, with one team per line or separated by |"),
         ("/acall [message]", "Tag teams in the group and DM owners/co-owners; reply to an image or caption it"),
         ("/aremoveteam <team>", "Remove a team — players back in the pool, purse shared"),
     )),
     ("🔁 Trades", (
+        ("/atrade [team]", "Build a trade with another franchise or reopen your current offer"),
+        ("/atradecash <amount>", "Set cash in your offer. Negative means the other team pays"),
+        ("/atradecancel", "Cancel your offer or decline one made to you"),
+        ("/atradeblock [add <player> [| note] | remove <player>]",
+         "View or manage the players available for trade"),
+        ("/atrades", "View the trade log and open offers"),
         ("/atradewindow on|off", "Open or shut every trade window"),
         ("/atraderules [rule value]", "Pre/mid-auction, post, mid-season, "
                                       "cash, players per side, limits"),
         ("/atradedeadline <12 | 48h | date | off>", "The mid-season deadline "
                                                     "(the playoffs always close it)"),
+        ("/atradeapprove [id]", "Auction managers can list pending trades or approve one"),
+        ("/atradeveto <id> [reason]", "Auction managers can veto an agreed trade"),
+        ("/atradeundo <id>", "Auction managers can reverse a completed trade"),
         ("/atradehelp", "The full trade guide and every trade command"),
     )),
     ("🏁 The end", (
@@ -2182,26 +2194,22 @@ ADMIN_SECTIONS = (
     )),
 )
 
-BOT_ADMIN_SECTION = ("👮 Auction admins — bot admins only", (
+BOT_ADMIN_SECTION = ("👮 Auction admin appointments (bot admins only)", (
     ("/aadminadd <id | @user | reply>", "Let someone run auctions"),
     ("/aadminremove <id | @user | reply>", "Take it away again"),
-    ("/aadmins", "Everyone who may run auctions"),
-    ("/atradeapprove · /atradeveto <id>", "Sign off (or stop) an agreed trade "
-                                         "— bot admins only"),
-    ("/atradeundo <id>", "Reverse a completed trade exactly"),
 ))
 
 PLAYER_SECTION = ("👥 For owners & everyone", (
     ("/bid [amount]", "Bid — bare /bid is the next minimum. Or tap the "
                       "buttons under the newest bid"),
-    (".bid · .purse · .squad · .board", "Dot shortcuts — the same commands, "
-                                        "quicker to type"),
+    (" · ".join(f".{name}" for name in sorted(DOT_ALIASES)),
+     "Dot shortcuts in the bound auction group"),
     ("/artm yes|no", "Answer a Right To Match"),
     ("/ainfo", "Shortcuts to auction views"),
     ("/arules", "Purse, caps, base prices, bid steps, the clock — before a lot opens"),
     ("/asets · /anextset · /anextplayer", "Sets, the next set, the next players"),
     ("/asquad [team] · /apurse [team]", "Your squad, every purse"),
-    ("/ateamsummary [team] · /asummary", "Every team's categorized full squad, all ratings, purse use and limits"),
+    ("/ateamsummary [team]", "Every team's categorized full squad, all ratings, purse use and limits"),
     ("/aretlock · /apicks", "Who kept whom, and the expansion pick order"),
     ("/aready", "Retention progress, range counts, purses and the next draft turn"),
     ("/aeligible [team | range | role | country | cost | page]", "Browse eligible draft players; cost in Cr"),
@@ -2210,17 +2218,42 @@ PLAYER_SECTION = ("👥 For owners & everyone", (
     ("/asoldlist · /aunsoldlist", "Everyone sold, everyone unsold"),
     ("/aleaderboard · /amybids", "Who has spent most; your own bid history"),
     ("/aboard", "The live board with quick-bid buttons"),
-    ("/atrades · /atradeblock", "The trade log; who is up for offers"),
-    ("/atradehelp", "📖 How trades work, and every trade command"),
 ))
+
+INTELLIGENCE_SECTIONS = (
+    ("📊 Historical CMU stats (requires the auction setting)", (
+        ("/astats [player][, season]", "Show career stats or one season. Bare uses the current lot"),
+        ("/aform [player]", "Show the player's most recent performances"),
+        ("/acompare <player>, <player>", "Compare two players' career stats"),
+        ("/ahistory [player]", "Show past auction prices and franchises"),
+    )),
+    ("🔭 Scouting & valuation (requires the auction setting)", (
+        ("/ascout [player]", "Review the player's form, value and risk"),
+        ("/avaluation [player]", "Show an estimated value and past sales"),
+        ("/aalternatives [player]", "Find similar players, with available players first"),
+    )),
+)
 
 
 def admin_help(*, bot_admin=False):
-    """The /adminhelp card: every auction admin command, section by section."""
+    """Render the auction workspace, auction and trade commands for this role."""
     sections = list(ADMIN_SECTIONS)
     if bot_admin:
         sections.append(BOT_ADMIN_SECTION)
     sections.append(PLAYER_SECTION)
+    sections.extend(INTELLIGENCE_SECTIONS)
+    sections.append(("🏠 Auction workspace", tuple(
+        (" · ".join(f"/{name}" for name in names), description)
+        for names, description in NATIVE_COMMANDS
+    )))
+
+    command_pattern = r"/([a-z][a-z0-9_]*)"
+    documented = {name for _, rows in sections for usage, _ in rows
+                  for name in re.findall(command_pattern, usage)}
+    aliases = {
+        names[0]: [f"/{alias}" for alias in names[1:] if alias not in documented]
+        for module, names, _ in COMMANDS if module in {"auction", "trade"}
+    }
 
     blocks = [R.heading("🔨 Franchise Auction — admin help", size=1),
               R.paragraph(["Amounts are in ", R.bold("crore"),
@@ -2232,20 +2265,23 @@ def admin_help(*, bot_admin=False):
     for index, (title, rows) in enumerate(sections):
         table = [[R.cell(R.bold("Command"), header=True),
                   R.cell(R.bold("What it does"), header=True)]]
-        table += [[R.cell(R.code(cmd)), R.cell(what)] for cmd, what in rows]
+        body = []
+        for cmd, what in rows:
+            for name in re.findall(command_pattern, cmd):
+                command_aliases = aliases.pop(name, ())
+                if command_aliases:
+                    cmd += " · " + " · ".join(command_aliases)
+            table.append([R.cell(R.code(cmd)), R.cell(what)])
+            body.append(f"<code>{_e(cmd)}</code> — {_e(what)}")
         blocks.append(R.details(R.bold(title),
                                 [R.table(table, bordered=True, compact=True)],
                                 is_open=index == 0))
-        body = "\n".join(f"<code>{_e(cmd)}</code> — {_e(what)}"
-                         for cmd, what in rows)
-        lines.append(f"\n<b>{_e(title)}</b>")
-        lines.append(f"<blockquote expandable>{body}</blockquote>")
+        lines.append(f"\n<b>{_e(title)}</b>\n<blockquote expandable>"
+                     + "\n".join(body) + "</blockquote>")
     blocks.append(R.pre("/apool 85-90 | Marquee\n"
                         "/anextset Marquee\n"
                         "/aretain Mumbai | Virat Kohli | 18\n"
                         "/aremoveteam Delhi | confirm", language="text"))
-    blocks.append(R.footer("Auction admins can use every command here, and no "
-                           "other admin command in the bot."))
     lines.append("\n<b>Examples</b>\n<pre><code class=\"language-text\">"
                  "/apool 85-90 | Marquee\n/anextset Marquee\n"
                  "/aretain Mumbai | Virat Kohli | 18\n"

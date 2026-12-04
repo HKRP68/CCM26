@@ -35,8 +35,9 @@ def test_original_bot_has_no_franchise_handlers_menus_clock_or_focus_lock():
 def test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command(tmp_path):
     target=tmp_path/'not-opened.db'
     script=r'''
-import json,os,sys
+import json,os,re,sys
 from pathlib import Path
+from xml.etree import ElementTree
 os.environ['FRANCHISE_BOT_TOKEN']='123456789:'+'A'*35
 os.environ['BOT_TOKEN']='987654321:'+'B'*35
 os.environ['DATABASE_URL']='sqlite:///'+sys.argv[1]
@@ -60,7 +61,7 @@ for pattern,callback in legacy['callbacks'].items():
  assert pattern in callbacks,pattern
  assert callbacks[pattern].__module__+'.'+callbacks[pattern].__name__==callback,pattern
 from handlers.auction import DOT_COMMANDS,dot_command_handler,acall_handler
-from services.franchise_bot_registry import DOT_ALIASES
+from services.franchise_bot_registry import COMMANDS,DOT_ALIASES
 assert set(legacy['dot_aliases'])<=DOT_ALIASES
 assert all(DOT_COMMANDS.get(key)==value for key,value in legacy['dot_aliases'].items())
 assert any(isinstance(h,MessageHandler) and h.callback is dot_command_handler for h in handlers)
@@ -68,6 +69,26 @@ assert any(isinstance(h,MessageHandler) and h.callback is acall_handler for h in
 from handlers.franchise_commands import command_catalogue
 documented={name for row in command_catalogue() for name in row['names']}
 assert documented==set(commands),(documented-set(commands),set(commands)-documented)
+from services import auction_rich as AR
+draft_names={name for module,names,_ in COMMANDS if module=='draft' for name in names}
+auction_names=set(commands)-draft_names
+for bot_admin in (False,True):
+ blocks,html=AR.admin_help(bot_admin=bot_admin)
+ expected=auction_names if bot_admin else auction_names-{'aadminadd','aadminremove'}
+ rich_usage=[row[0]['text']['text'] for section in blocks if section['type']=='details'
+             for row in section['blocks'][0]['cells'][1:]]
+ fallback_usage=[]
+ for part in AR.html_parts(html):
+  assert len(part)<=AR.TEXT_LIMIT
+  # Make Telegram's boolean attribute XML-compatible to check each chunk's nesting.
+  message=ElementTree.fromstring('<message>'+part.replace('<blockquote expandable>',
+                                 '<blockquote expandable="true">')+'</message>')
+  fallback_usage.extend(node.text for node in message.iter('code'))
+ for usage in (rich_usage,fallback_usage):
+  text='\n'.join(usage)
+  names=set(re.findall(r'/([a-z][a-z0-9_]*)',text))
+  assert names==expected,(expected-names,names-expected)
+  assert set(re.findall(r'(?<!\w)\.([a-z][a-z0-9_]*)',text))==set(DOT_COMMANDS)
 assert not Path(sys.argv[1]).exists()
 assert not application.job_queue.jobs()
 assert 'bot' not in sys.modules and 'admin' not in sys.modules

@@ -1,5 +1,33 @@
 # AI handover
 
+## Franchise Auction command reference
+
+- **Completed in the worktree.** Expanded `/adminhelp` and `/ahelp` to cover the
+  auction workspace, auction and trade commands, including registered aliases
+  and dot shortcuts. The appointment commands are shown to bot admins.
+- `services/auction_rich.py` builds the complete rich card and breaks the HTML
+  fallback between sections. `services/franchise_bot_registry.py` shares the
+  workspace command reference with `handlers/franchise_commands.py`.
+  `handlers/auction.py` now names the registered help alias.
+- `tests/test_franchise_command_migration.py` checks both renderings against the
+  dedicated application's registrations and parses each HTML fallback message.
+- **Baseline on `cc9b29e`.** Using `/workspace/CCM26/.venv/bin/python -m pytest
+  --asyncio-mode=auto -q`, the help and rich builder tests in
+  `tests/test_auction_features.py -k 'admin_help or every_builder_serialises'`
+  passed (2). The run for `tests/test_franchise_command_migration.py
+  tests/test_auction_focus.py` returned 45 passed and one existing failure.
+  `TheCommandSetIsRealTests::test_every_dedicated_auction_command_is_allowed`
+  reports missing draft and intelligence entries in `auction_focus.AUCTION_COMMANDS`.
+  The combined run including every auction feature test stalled after 26 tests
+  and was stopped.
+- **Verified after the change.** The same targeted runs returned 2 passed and
+  45 passed with the same baseline focus-mode failure. The coverage check
+  verified 170 slash command names including aliases for bot admins, 168 for
+  auction managers, and 31 dot shortcuts for both. Every HTML chunk parsed
+  independently and fit Telegram's limit. `git diff --check` passed.
+- **Delivery.** Commit the verified update and push it to `origin/main`, then
+  verify the branch contains the commit.
+
 ## Auction Intelligence upgrade — Phase 2 (Scouting & Valuation)
 
 Development branch `ccr-bb2d2702-x4oytm`. Additive, flag-gated (`scouting`, already in

@@ -15,6 +15,23 @@ DOT_ALIASES = frozenset({
     'tradeblock','tradehelp',
 })
 
+# Command groups registered by the dedicated workspace, import and guide handlers.
+NATIVE_COMMANDS = (
+    (('auction', 'start', 'menu'), 'Open the auction workspace and your current roles.'),
+    (('auctions',), 'Choose an existing auction from the shared database.'),
+    (('newauction',), 'Create an auction with guided setup.'),
+    (('addauteam',), 'Preview and add teams in setup. /addauteam Team One - @owner, @co_owner | Team Two - 123456789. You can also paste one team per line.'),
+    (('bind',), 'Bind an auction to its Telegram group.'),
+    (('settings',), 'Manage every auction rule in the private controls.'),
+    (('roles',), 'Show your current global and franchise roles.'),
+    (('id',), 'Show Telegram user and group IDs. Reply to identify another user.'),
+    (('help',), 'Read the retention, picks, bidding and publishing walkthrough.'),
+    (('sampleplayers',), 'Download the example player CSV.'),
+    (('importplayers',), 'Import player CSV in the bound auction group.'),
+    (('cancel',), 'Cancel an unfinished guided input.'),
+    (('commands', 'cmds'), 'Search commands and aliases with /commands retention or /commands trade.'),
+)
+
 # module, command aliases, callable name. Kept explicit so the supported bot
 # surface can be reviewed without importing the main cricket application.
 COMMANDS = (
