@@ -40,8 +40,11 @@ python -m tools.report_odi_v2 \
   --before /tmp/odi-v1.json --after /tmp/odi-v2.json \
   --before-samples /tmp/odi-v1.jsonl --after-samples /tmp/odi-v2.jsonl \
   --development /tmp/odi-evaluation/validation.json --test /tmp/odi-evaluation/test.json \
-  --test-forecast /tmp/odi-test-forecast.json --out /tmp/odi-release-report.json
+  --test-forecast /tmp/odi-test-forecast.json --captain-audit /tmp/odi-captain-audit.json \
+  --out /tmp/odi-release-report.json
 ```
+
+Generate the captain audit with `python -m tools.odi_v2_audit captain --n 240 --out /tmp/odi-captain-audit.json`. For short formats, use `tools.odi_v2_audit short-formats` in each checkout and compare the signatures with the V2 flag enabled on the candidate.
 
 To reproduce the alternate test intake, install DuckDB in an analysis environment and run the verified completion adapter. Then run the forecast evaluator with `--validation /tmp/odi-evaluation/test.json`. The December export can change in place, so verify its checksum against the release report.
 

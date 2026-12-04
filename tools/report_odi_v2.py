@@ -6,11 +6,13 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import random
-from statistics import mean
+from statistics import mean, stdev
+from math import sqrt
 
 from engine.realism import odi, odi_v2
 from services import cipl_match as cm, odi_approach, odi_captain
 from tools.calibrate_odi_approach import team
+from tools.odi_reference import quantiles
 
 SCORE_RELATIVE = {"mean": 0.10, "median": 0.10, "sd": 0.15}
 ABSOLUTE = {"rpo": 0.50, "bucket": 0.03, "wickets": 0.005, "extras": 0.01,
@@ -49,6 +51,44 @@ def compare_history(after, historical):
               hist["wickets"] / hist["deliveries"], ABSOLUTE["wickets"])
     return {"matches": historical["n"], "passing": sum(row["pass"] for row in details),
             "total": len(details), "pass": all(row["pass"] for row in details), "checks": details}
+
+
+def describe_history(history):
+    matches = history["matches"]
+    results = []
+    for i in range(2):
+        rows = [match["innings"][i] for match in matches]
+        batting = [line for row in rows for line in row["batting"]]
+        bowling = [line for row in rows for line in row["bowling"]]
+        totals = [row["score"] for row in rows]
+        bat_runs = sum(line[0] for line in batting)
+        bowl_runs = sum(line[0] for line in bowling)
+        balls = sum(row["balls"] for row in rows)
+        results.append({"n": len(rows), "mean_se": stdev(totals) / sqrt(len(rows)) if len(rows) > 1 else None,
+                        "fifties": sum(50 <= line[0] < 100 for line in batting),
+                        "centuries": sum(line[0] >= 100 for line in batting),
+                        "double_centuries": sum(line[0] >= 200 for line in batting),
+                        "strike_rate": 100 * bat_runs / max(1, sum(line[1] for line in batting)),
+                        "batting_average": bat_runs / max(1, sum(line[2] for line in batting)),
+                        "bowling_average": bowl_runs / max(1, sum(line[1] for line in bowling)),
+                        "economy": 6 * bowl_runs / max(1, balls),
+                        "five_fors": sum(line[1] >= 5 for line in bowling),
+                        "350_plus": sum(score >= 350 for score in totals), "400_plus": sum(score >= 400 for score in totals),
+                        "partnership_runs": quantiles([stand for row in rows for stand in row["stands"]]),
+                        "collapses": sum(any(b[0] - a[0] <= 18 for a, b in zip(row["falls"], row["falls"][2:]))
+                                         for row in rows)})
+    compared = [(m["innings"][0], m["innings"][1], m["strength_gap"]) for m in matches]
+    non_equal = [(a, b, gap) for a, b, gap in compared if abs(gap) >= 5 and a["score"] != b["score"]]
+    return {"innings": results, "teams": len({team for match in matches for team in match["teams"]}),
+            "venues": len({match["venue"] for match in matches}),
+            "comparable_strength_results": len(non_equal),
+            "upset_rate": mean((a["score"] > b["score"]) != (gap > 0) for a, b, gap in non_equal) if non_equal else None,
+            "ties": sum(a["score"] == b["score"] for a, b, _ in compared),
+            "high_chases_won": sum(a["score"] >= 349 and b["score"] > a["score"] for a, b, _ in compared),
+            "low_totals_defended": sum(a["score"] < 200 and a["score"] > b["score"] for a, b, _ in compared),
+            "close_finishes": sum(0 <= a["score"] - b["score"] <= 10 or
+                                  (b["score"] > a["score"] and (b["balls"] >= 294 or b["wickets"] >= 8))
+                                  for a, b, _ in compared)}
 
 
 def compare_paired(v1_path, v2_path, seed=1710, samples=400):
@@ -129,6 +169,7 @@ def main():
     ap.add_argument("--development", type=Path)
     ap.add_argument("--test", type=Path)
     ap.add_argument("--test-forecast", type=Path)
+    ap.add_argument("--captain-audit", type=Path)
     ap.add_argument("--regressions-verified", action="store_true", help="full baseline and candidate runs compared")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
@@ -154,14 +195,20 @@ def main():
     forecast_passed = (fresh_test and forecast_test and forecast_test["validation_matches"] >= 100
                        and 0.75 <= xgb.get("coverage", 0) <= 0.85 and xgb["brier"] <= simple["brier"]
                        and xgb["mae"] <= simple["mae"])
+    captain_audit = load(args.captain_audit) if args.captain_audit else None
     gates = {"volume": all(doc["all"]["completed"] >= 10000 for doc in (before, after)),
              "legality": not after["all"]["errors"], "historical_fit": bool(fresh_test and holdout and holdout["pass"]),
              "historical_forecasts": bool(forecast_passed), "tactics": tactics["pass"],
+             "difficulty": bool(captain_audit and captain_audit["hard_points_share"] > 0.5),
              "performance": all(x["pass"] for x in performance.values()),
              "regressions": args.regressions_verified}
     report = {"gates": gates, "passed": all(gates.values()), "performance": performance, "tactical_grid": tactics,
               "development_comparison": dev_comparison, "independent_test": holdout,
               "historical_provenance": (test or {}).get("provenance"),
+              "historical_descriptive": describe_history(test) if test and test["n"] else None,
+              "v1_independent_test": compare_history(before, test) if holdout else None,
+              "captain_audit": captain_audit,
+              "independent_forecast_comparison": forecast_test,
               "paired_intervals": compare_paired(args.before_samples, args.after_samples),
               "before": before, "after": after}
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,12 @@ from dataclasses import asdict
 from time import thread_time_ns
 from types import SimpleNamespace
 
-from engine.sim import weather as weather_engine
+from engine.realism import odi_v2
+from engine.realism.styles import bowling_family
+from engine.sim import ball_aging, factors, weather as weather_engine
+from engine.sim.hook import conditions_for
+from engine.sim.player_adapter import to_bowler
+from engine.sim.time_of_day import dew_intensity
 from services import bot_captain, cipl_match as cm, odi_approach, rain_interruption
 
 
@@ -59,13 +64,15 @@ def _innings(state, commentary):
             bowling.append({"name": player["name"], "runs": p["runs"], "balls": balls,
                             "overs": f"{balls // 6}.{balls % 6}", "wkts": p["wickets"],
                             "maidens": p.get("maidens", 0), "dots": p.get("dots", 0),
-                            "kind": cm.approach_bowling_type(player)})
+                            "kind": bowling_family(cm.approach_bowling_type(player))})
+    dismissed = {p["name"]: state["bat_stats"][str(p["roster_id"])].get("bowled_by", "")
+                 for p in state["batting_order"] if state["bat_stats"][str(p["roster_id"])].get("out")}
     return {"number": number, "team": state["bat_team_name"], "bowling_team": state["bowl_team_name"],
             "runs": state["total_runs"], "wickets": state["total_wickets"], "overs": cm.format_overs(state),
             "legal_balls": cm.balls_bowled(state), "extras": state["extras_total"],
             "declared": False, "all_out": state["total_wickets"] >= state["wicket_limit"],
             "target": state.get("target"), "max_overs": state["overs"], "batting": batting, "bowling": bowling,
-            "fow": [{"runs": score, "wicket": wicket, "batter": batter, "over": over, "bowler": ""}
+            "fow": [{"runs": score, "wicket": wicket, "batter": batter, "over": over, "bowler": dismissed.get(batter, "")}
                     for score, wicket, batter, over in state["fow"]],
             "over_runs": list(state["over_runs"]), "over_wkts": list(state["over_wkts"]),
             "partnerships": [*state["partnership_history"], {"runs": state["partnership_runs"]}],
@@ -123,6 +130,12 @@ def run(match, settings):
                 observer((number, over - 1, length, row["odi_outcomes"], row["runs"], row["balls"],
                           row["wickets"], row["bat"], row["bowl"]), elapsed)
             if match.setup.commentary:
+                cond, _ = conditions_for(state, over - 1, number, match.cfg, include_ball=False)
+                age = odi_v2.ball_age(over - 1, match.overs, settings["ball_rules"])
+                ball = ball_aging.ball_at(age, cond.pitch, match.cfg, dew=dew_intensity(cond, match.cfg))
+                bowler_profile = to_bowler(bowler, match.cfg)
+                influence = factors.compose(cond, ball, match.cfg, bowler=bowler_profile, include_pitch=False)
+                match._record_effects(state, over - 1, influence, bowler_profile)
                 for event in state["last_over_commentary"]:
                     if event.get("type") not in ("card", "wicket") and event.get("text"):
                         lines.append(event["text"])

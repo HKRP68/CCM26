@@ -203,3 +203,36 @@ def test_difficulty_cannot_change_delivery_with_the_same_decisions(pin):
         cm.simulate_over(s)
     for key in ("total_runs", "total_wickets", "extras_total", "bat_stats", "bowl_stats", "approach_log"):
         assert easy[key] == hard[key]
+
+
+def test_published_live_event_accepts_its_v2_pin_after_rollback(pin, monkeypatch):
+    from services import event_studio_cricket, match_webapp_service
+
+    monkeypatch.setenv("CMU_ODI_ENGINE_V2", "0")
+    seed = "01" * 32
+    config = {"format": "ODI", "engine": pin["version"], "odi_settings": pin,
+              "reference_hash": pin["reference_sha256"], "pitch": "Dry",
+              "snapshot": {"a": {"name": "A"}, "b": {"name": "B"}}}
+    game = event_studio_cricket.build_state(config, "live-odi", "a", "b", {"a": team(1, 0), "b": team(2, 0)},
+                                           seed, batting="a")
+    choose_over(game)
+    assert event_studio_cricket.resolve_over(game, seed, 0) is None
+    assert cm.balls_bowled(game) == 6
+    assert match_webapp_service.approach_scorecard(game, official_event=True)["ok"]
+    with pytest.raises(RuntimeError, match="unavailable engine version"):
+        event_studio_cricket.build_state(dict(config, engine="odi-approach-1"), "wrong-pin", "a", "b", {}, seed)
+
+
+def test_tournament_draft_keeps_v2_pin_when_flag_changes(pin, monkeypatch):
+    from types import SimpleNamespace
+    from services import tournament_match_settings
+
+    monkeypatch.setenv("CMU_ODI_ENGINE_V2", "1")
+    monkeypatch.setenv("CMU_ODI_APPROACH_ENABLED", "1")
+    draft = {}
+    tournament = SimpleNamespace(overs=35)
+    assert tournament_match_settings.apply_format_to_draft(tournament, draft) == 35
+    assert draft["odi_settings"] == pin
+    monkeypatch.delenv("CMU_ODI_ENGINE_V2")
+    assert tournament_match_settings.apply_format_to_draft(tournament, draft) == 35
+    assert draft["odi_settings"] == pin

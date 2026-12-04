@@ -53,11 +53,25 @@ def fixture_conditions(config, seed):
     return conditions
 
 
+def _valid_engine(fmt, version, settings):
+    spec = FORMATS.get(fmt)
+    if not spec:
+        return False
+    if fmt == "ODI" and settings:
+        return version == settings.get("version") and version in (spec["engine"], match.odi.odi_v2.VERSION)
+    return version == spec["engine"]
+
+
 def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None, batting=None,
                 toss_winner=None, toss_decision=None, benches=None):
-    spec = FORMATS.get(config["format"])
-    if not spec or config["engine"] != spec["engine"]:
+    fmt = config["format"]
+    engine = config["engine"]
+    odi_settings = config.get("odi_settings")
+    if not _valid_engine(fmt, engine, odi_settings):
         raise RuntimeError("This match requires an unavailable engine version.")
+    if fmt == "ODI" and not odi_settings:
+        odi_settings = match.odi.new_settings(version=engine)
+    spec = FORMATS[fmt]
     rng = rng_for(seed, "toss")
     first = batting or rng.choice((home, away))
     second = away if first == home else home
@@ -70,7 +84,7 @@ def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None
             teams[first]["name"], teams[second]["name"], None, pitch_type=config["pitch"],
             stadium=config.get("venue") or None, conditions=conditions,
             bat_bench=deepcopy(benches.get(first)), bowl_bench=deepcopy(benches.get(second)),
-            ball_format=config["format"], odi_settings=deepcopy(config.get("odi_settings")),
+            ball_format=fmt, odi_settings=deepcopy(odi_settings),
             rng_seed=seed)
         # The published crests, keyed by team name — the same string the summary
         # payload carries as inn1_team/inn2_team. A Live Event side has no
@@ -170,11 +184,7 @@ def apply_pick(state, seed, step, human, kind, selected):
 
 
 def resolve_over(state, seed, step, *, human=None, moment=None):
-    spec = FORMATS.get(state["ball_format"])
-    expected = spec["engine"] if spec else None
-    if match.odi_approach.is_v2(state):
-        expected = match.odi.settings(state)["version"]
-    if not expected or state.get("event_engine_version") != expected:
+    if not _valid_engine(state["ball_format"], state.get("event_engine_version"), state.get("odi_settings")):
         raise RuntimeError("This match requires an unavailable engine version.")
     pause = human is not None and picks.human_picks_batsman(state)
     presentation = state.get("event_broadcast") and not moment

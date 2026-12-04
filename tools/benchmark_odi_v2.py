@@ -210,6 +210,17 @@ def summary(rows):
     output["p95_over_us"] = quantiles([v for row in good for v in row["over_us"]]).get("p95")
     output["chase_win_rate"] = mean(row["chase"] for row in good)
     output["tie_rate"] = mean(row["tie"] for row in good)
+    output["rain_matches"] = sum(bool(row["rain"]) for row in good)
+    output["high_chases_won"] = sum(row["chase"] and row["innings"][1]["target"] >= 350 for row in good)
+    output["low_totals_defended"] = sum(not (row["chase"] or row["tie"]) and row["innings"][1]["target"] <= 200
+                                        for row in good if row["overs"] == 50 and not row["rain"])
+    output["close_finishes"] = sum(
+        row["tie"] or (row["chase"] and (row["innings"][1]["wickets"] >= 8 or
+                       row["overs"] * 6 - row["innings"][1]["balls"] <= 6))
+        or (not row["chase"] and row["innings"][1]["target"] - row["innings"][1]["runs"] <= 11)
+        for row in good if not row["rain"])
+    sizes = [row["size"] / 1024 for row in good if row.get("size")]
+    output["state_p95_kib"] = quantiles(sizes).get("p95")
     output["upset_rate"] = mean([row["upset"] for row in good if row["gap"]] or [0])
     totals = defaultdict(Counter)
     tactics = Counter()
