@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from math import exp, isfinite, log, tanh
 from pathlib import Path
+import re
 
 from engine.realism.context import chase_bucket, wickets_bucket
 from engine.realism.styles import matchup_key
@@ -55,7 +56,7 @@ def config_hash(cfg):
 
 def reference_dir(version):
     # Only published versions can be read from saved state.
-    if version != "odi_modern_1":
+    if not re.fullmatch(r"odi_modern_[1-9][0-9]*", version):
         raise ValueError(f"Unknown ODI V2 reference version {version!r}")
     return ROOT / "data/simulation_reference" / version
 
@@ -241,7 +242,13 @@ def distribution(core, ctx, cfg, bat="balanced", bowl="balanced", trait_hook=Non
     # Variation works best when pitch assistance or the soft ball gives the
     # bowler tools. A predictable attack gives established batters a release.
     if bowl == "variation":
-        bh -= 0.08 if unit >= 7 or ctx.bowling_family == "spin" else 0
+        equipped = (unit >= 7 and ctx.extra.get("death_skill")) or (ctx.bowling_family == "spin" and ctx.pitch == "Dry")
+        bh += 0.13 * max(0, -ctx.extra["environment"][0]) + 0.10 * max(0, edge) + 0.10 * max(0, settled)
+        bh -= 0.13 if equipped else 0.0
+        bw += 0.06 if equipped else 0.0
+    elif bowl == "mixed":
+        bh += 0.09 * batting_push * max(0, settled + 0.35)
+        bw -= 0.04 * max(0, edge)
     repeats = ctx.extra
     bat_read = clamp((repeats.get("bat_repeat", 0) - cfg["repeat_grace"]) / 5, 0, 1)
     bowl_read = clamp((repeats.get("bowl_repeat", 0) - cfg["repeat_grace"]) / 5, 0, 1)

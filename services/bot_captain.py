@@ -704,11 +704,12 @@ def _odi_rng(state, action):
     return SimRng(f"{state['rng_seed']}/captain/{state['innings']}/{state['current_over']}/{action}")
 
 
-def _odi_v2_approach(state, *, batting):
+def _odi_v2_approach(state, *, batting, model=None):
     from services import odi_captain
 
     difficulty = normalize_difficulty(state.get("bot_difficulty"))
-    model = cipl_match.odi_approach.delivery_model(state)
+    if model is None:
+        model = cipl_match.odi_approach.delivery_model(state)
     options, scores = odi_captain.tactic_scores(model, batting=batting, difficulty=difficulty)
     if state.get("event_ai_managers"):
         from services import competition_ai

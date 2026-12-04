@@ -5,7 +5,7 @@ from time import thread_time_ns
 from types import SimpleNamespace
 
 from engine.sim import weather as weather_engine
-from services import bot_captain, cipl_match as cm, rain_interruption
+from services import bot_captain, cipl_match as cm, odi_approach, rain_interruption
 
 
 def _xi(players, side):
@@ -113,8 +113,9 @@ def run(match, settings):
             if bowler is None:
                 raise cm.odi.ODIUnavailable("The instant ODI requires a legal bowling allocation.")
             state["current_bowler"] = bowler
-            state["batting_approach"] = bot_captain.pick_batting_approach(state)
-            state["bowling_approach"] = bot_captain.pick_bowling_approach(state)
+            model = odi_approach.delivery_model(state, bowler)
+            state["batting_approach"] = bot_captain._odi_v2_approach(state, batting=True, model=model)
+            state["bowling_approach"] = bot_captain._odi_v2_approach(state, batting=False, model=model)
             cm.simulate_over(state)
             elapsed = (thread_time_ns() - t0) // 1000
             row = state["approach_log"][-1]

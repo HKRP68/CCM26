@@ -128,7 +128,9 @@ def read_regulation(doc):
         all_balls.append((rows, legal, runs, wickets))
     (_, b1, r1, w1), (_, b2, r2, w2) = all_balls
     chase = innings[1]
-    if (b1 < 300 and w1 < 10) or (b2 < 300 and w2 < 10 and r2 <= r1):
+    exhausted_first = w1 + int(innings[0].get("unavailable_batters", 0)) >= 10
+    exhausted_chase = w2 + int(innings[1].get("unavailable_batters", 0)) >= 10
+    if (b1 < 300 and not exhausted_first) or (b2 < 300 and not exhausted_chase and r2 <= r1):
         raise ValueError("truncated")
     if chase.get("target", {}).get("runs", r1 + 1) != r1 + 1:
         raise ValueError("revised_target")
@@ -229,7 +231,9 @@ class Cohort:
                     stand = 0
             stands.append(stand)
             summaries.append({"score": total, "balls": balls, "wickets": wickets_total, "stands": stands,
-                              "falls": falls, "batting": [[hits[p], faced[p], outs_by[p]] for p in hits],
+                              "falls": falls,
+                              "all_out": wickets_total + int(innings.get("unavailable_batters", 0)) >= 10,
+                              "batting": [[hits[p], faced[p], outs_by[p]] for p in hits],
                               "bowling": [[conceded[p], credited[p]] for p in conceded]})
             if index == 1:
                 target = total + 1
@@ -244,7 +248,7 @@ class Cohort:
             rows = [m["innings"][index] for m in self.matches]
             scores = [row["score"] for row in rows]
             return {"mean": mean(scores), "sd": pstdev(scores), "quantiles": quantiles(scores),
-                    "all_out": mean(r["wickets"] == 10 for r in rows)} if scores else {}
+                    "all_out": mean(r["all_out"] for r in rows)} if scores else {}
 
         return {"n": len(self.matches), "innings": [innings_summary(0), innings_summary(1)],
                 "metrics": self.metrics, "chase_wins": sum(m["innings"][1]["score"] > m["innings"][0]["score"] for m in self.matches),

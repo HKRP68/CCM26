@@ -191,3 +191,15 @@ def test_rain_can_reduce_short_odi_to_twenty_without_switching_engine(pin):
     choose_over(s)
     cm.simulate_over(s)
     assert s["approach_log"][-1]["balls"] == 6
+
+
+def test_difficulty_cannot_change_delivery_with_the_same_decisions(pin):
+    easy, hard = state(pin, seed=357), state(pin, seed=357)
+    for key, s in (("easy", easy), ("hard", hard)):
+        s["bot_difficulty"] = key
+        s["current_bowler"] = cm.eligible_bowlers(s)[0]
+        s["batting_approach"] = "rotate"
+        s["bowling_approach"] = "variation"
+        cm.simulate_over(s)
+    for key in ("total_runs", "total_wickets", "extras_total", "bat_stats", "bowl_stats", "approach_log"):
+        assert easy[key] == hard[key]

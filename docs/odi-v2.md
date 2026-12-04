@@ -14,7 +14,7 @@ Captaincy prices wicket preservation against scoring pace, considers matchups an
 
 ## Data and reproduction
 
-The initial artifact uses a mirror of the Cricsheet men's ODI archive which reaches June 2025. It contains 795 eligible training matches from 2016–2024 and 50 available validation matches from 2025. The 2026 test cohort remains a separate input. The manifest contains the archive hash, exclusions, dates, and split fingerprints. The 2019 and 2023 World Cup results informed the audit. The 2023 World Cup is part of development data for V2. [Source mirror](https://github.com/DewduSendanayake/ODI-Cricket-Analytics/blob/main/odis_male_json.zip) · [Cricsheet data definitions](https://cricsheet.org/format/json/) · [Data licence](../data/simulation_reference/odi_modern_1/CRICSHEET-LICENSE.txt)
+The initial artifact uses a mirror of the Cricsheet men's ODI archive which reaches June 2025. It contains 795 eligible training matches from 2016–2024 and 50 available validation matches from 2025. A December 3 CricStats export supplied the 2026 test cohort and a fuller 2025 development comparison. The adapter read only Cricsheet-derived records, reconciled each innings, and retained three innings that ended at nine wickets because a batter was verified unavailable. The manifest contains the archive hash, exclusions, dates, and split fingerprints. The 2019 and 2023 World Cup results informed the audit. The 2023 World Cup is part of development data for V2. [Source mirror](https://github.com/DewduSendanayake/ODI-Cricket-Analytics/blob/main/odis_male_json.zip) · [Cricsheet data definitions](https://cricsheet.org/format/json/) · [Data licence](../data/simulation_reference/odi_modern_1/CRICSHEET-LICENSE.txt) · [CricStats export](https://github.com/patilamay/cricstats/releases/tag/data)
 
 Acquire the official `odis_male_json.zip` and record where it came from. For a new release, use a new version and retain the prior artifacts for saved games. The `--test` run opens the independent split after the delivery and forecast artifacts have been frozen.
 
@@ -40,7 +40,16 @@ python -m tools.report_odi_v2 \
   --before /tmp/odi-v1.json --after /tmp/odi-v2.json \
   --before-samples /tmp/odi-v1.jsonl --after-samples /tmp/odi-v2.jsonl \
   --development /tmp/odi-evaluation/validation.json --test /tmp/odi-evaluation/test.json \
-  --out /tmp/odi-release-report.json
+  --test-forecast /tmp/odi-test-forecast.json --out /tmp/odi-release-report.json
+```
+
+To reproduce the alternate test intake, install DuckDB in an analysis environment and run the verified completion adapter. Then run the forecast evaluator with `--validation /tmp/odi-evaluation/test.json`. The December export can change in place, so verify its checksum against the release report.
+
+```sh
+python -m tools.odi_v2_cricstats \
+  --archive "$ODI_CRICSTATS_ZIP" --reference data/simulation_reference/odi_modern_1/reference.json \
+  --completions data/simulation_reference/odi_modern_1/holdout_completion.json \
+  --split test --out /tmp/odi-evaluation/test.json
 ```
 
 Install `xgboost-cpu==3.2.0` and NumPy in an offline-analysis environment to reproduce the boosted comparison. Pass `--artifact` to export the portable trees after model selection. Keep raw archives and delivery-level samples outside Git. The forecast comparison uses pre-delivery features and a pre-match team strength proxy. Conditions and card attributes are only available reliably in simulated games, so the historical comparison uses a neutral pitch and reports the limits of the proxy.

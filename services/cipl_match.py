@@ -2118,7 +2118,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
     v2_odi = odi_approach.is_v2(state)
-    if is_odi:
+    if is_odi and not state.get("_odi_instant"):
         odi.validate_reference(odi.settings(state))
     if is_odi and is_innings_over(state):
         raise odi.ODIUnavailable("This ODI innings has already ended.")
@@ -3099,7 +3099,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     # breaks on all out, overs done or target reached), so there is no way for
     # the same over to be logged twice.
     if balls_this_over or (is_odi and deliveries):
-        _cc_now = chase_chance_now(state)
+        _cc_now = None if state.get("_odi_instant") else chase_chance_now(state)
         if _cc_now:
             state.setdefault("chase_history", []).append({
                 "over": state["current_over"],

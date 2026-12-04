@@ -11,7 +11,6 @@ from statistics import mean
 from engine.realism import odi, odi_v2
 from services import cipl_match as cm, odi_approach, odi_captain
 from tools.calibrate_odi_approach import team
-from tools.odi_reference import quantiles
 
 SCORE_RELATIVE = {"mean": 0.10, "median": 0.10, "sd": 0.15}
 ABSOLUTE = {"rpo": 0.50, "bucket": 0.03, "wickets": 0.005, "extras": 0.01,
@@ -142,7 +141,7 @@ def main():
     dev_comparison = [compare_history(doc, dev) for doc in (before, after)] if dev and dev["n"] else None
     dates = ((test or {}).get("provenance", {}).get("splits", {}).get("test") or {}).get("dates", ())
     fresh_test = bool(test and test["n"] >= 100 and dates and "2026-01-01" <= dates[0] <= dates[-1] < "2026-12-01")
-    holdout = compare_history(after, test) if fresh_test else None
+    holdout = compare_history(after, test) if test and test["n"] and dates else None
     performance = {}
     for runner in ("interactive", "instant"):
         lhs, rhs = [doc["cohorts"][runner]["p95_over_us"] for doc in (before, after)]
@@ -156,12 +155,13 @@ def main():
                        and 0.75 <= xgb.get("coverage", 0) <= 0.85 and xgb["brier"] <= simple["brier"]
                        and xgb["mae"] <= simple["mae"])
     gates = {"volume": all(doc["all"]["completed"] >= 10000 for doc in (before, after)),
-             "legality": not after["all"]["errors"], "historical_fit": bool(holdout and holdout["pass"]),
+             "legality": not after["all"]["errors"], "historical_fit": bool(fresh_test and holdout and holdout["pass"]),
              "historical_forecasts": bool(forecast_passed), "tactics": tactics["pass"],
              "performance": all(x["pass"] for x in performance.values()),
              "regressions": args.regressions_verified}
     report = {"gates": gates, "passed": all(gates.values()), "performance": performance, "tactical_grid": tactics,
               "development_comparison": dev_comparison, "independent_test": holdout,
+              "historical_provenance": (test or {}).get("provenance"),
               "paired_intervals": compare_paired(args.before_samples, args.after_samples),
               "before": before, "after": after}
     args.out.parent.mkdir(parents=True, exist_ok=True)
