@@ -304,6 +304,28 @@ writes auction state; `/bid` and the inline buttons remain the only way to bid.
 
 ---
 
+## Phase 5 — Analytics (`analytics`)
+
+`services/auction_analytics.py` turns the auction's **own records** into two
+read-only market views. Nothing is duplicated into a second store — every number
+is read straight from the persisted purse columns, the sold `AuctionLot` rows and
+the `AuctionBid` log:
+
+| command | shows |
+|---|---|
+| `/aanalytics` | spend leaderboard (spent / left / squad), priciest buys, average price by role |
+| `/arecords` | most-contested lots (live bid counts) and best-value buys (rating per lakh) |
+
+Both are **public auction info** — no per-franchise authorisation, command-only,
+Telegram only (no webapp page this round). Spend is read as `total − remaining`
+(the same figure `purse_summary` reports), never reconstructed from squad prices;
+"most contested" counts **non-void** bids only; "best value" skips free buys
+(nothing to divide). Before anything sells, each card says so plainly rather than
+inventing numbers. Gated by `intel_enabled(season, "analytics")` — invisible and
+inert when off.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
@@ -320,7 +342,9 @@ Run (per `CLAUDE.md`):
 ```bash
 pip install "pytest-asyncio<1"
 pip install -r requirements.txt --ignore-installed blinker
-python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py
+python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py \
+  tests/test_auction_dashboard.py tests/test_auction_strategy.py \
+  tests/test_auction_smart_chat.py tests/test_auction_analytics.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -355,3 +379,5 @@ Phase 2 — scouting & valuation — have shipped; see the sections above.)
   `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
   existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
   the event log / job queue so they never delay a bid or extend the timer.
+  **Analytics has shipped** (`/aanalytics`, `/arecords` — see the section above);
+  `graphics` is deferred this round and stays an inert no-op.

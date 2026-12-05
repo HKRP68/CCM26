@@ -42,6 +42,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import auction_antispam as SPAM
+from services import auction_analytics as AN
 from services import auction_dashboard as D
 from services import auction_intel as AI
 from services import auction_rich as AR
@@ -770,6 +771,10 @@ STRAT_OFF = ("🔒 The strategy room is off for this auction.\n"
              "An auction admin can switch it on in the auction's "
              "🧠 Intelligence settings.")
 
+ANALYTICS_OFF = ("🔒 Auction analytics are off for this auction.\n"
+                 "An auction admin can switch them on in the auction's "
+                 "🧠 Intelligence settings.")
+
 NO_FRANCHISE_STRAT = ("You do not own a franchise in this auction. Private "
                       "targets are an owner-only view.")
 
@@ -1129,6 +1134,30 @@ async def smart_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     blocks, html_text = result
     await _reply_rich(update, context, blocks, html_text,
                       reply_markup=AR.with_close(None, owner_id))
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — analytics (flag-gated: "analytics")
+# ════════════════════════════════════════════════════════════════════
+# Read-only market/records views derived from the auction's own sale and bid
+# logs. Public auction info (no per-franchise authz); command-only, Telegram.
+
+async def _analytics_command(update, context, builder):
+    def build(session, season):
+        if not A.intel_enabled(season, "analytics"):
+            return ANALYTICS_OFF
+        return builder(session, season)
+    await _view(update, context, build)
+
+
+async def aanalytics_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aanalytics</code> — spend leaderboard, priciest buys, price by role."""
+    await _analytics_command(update, context, AN.analytics_block)
+
+
+async def arecords_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/arecords</code> — most-contested lots and best-value buys."""
+    await _analytics_command(update, context, AN.records_block)
 
 
 def _split_two(raw):

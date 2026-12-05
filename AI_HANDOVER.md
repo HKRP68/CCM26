@@ -87,11 +87,35 @@ season carries the intel config forward.
   ignored, gate off by default, stats rich card, silence on unknown, compare/history/purse/squad,
   owner vs stranger, and "answer never writes auction state".
 
+### Module 4 — Analytics (`analytics`, Telegram-only) — DONE (committed)
+- **`services/auction_analytics.py`** (new): read-only, all from existing records —
+  `spend_leaderboard` (reads persisted purse `total − remaining`, the same figure
+  `purse_summary` reports; biggest spender first), `most_expensive(n=5)`, `price_by_role`
+  (count/total/avg, dearest avg first), `bargains(n=5)` (rating-per-lakh value; skips free
+  buys), `most_contested(n=5)` (non-void bid counts via `func.count`, excludes `is_void`).
+  Formatters `analytics_block` (`/aanalytics`) and `records_block` (`/arecords`) → `(blocks,
+  html)` with an `_empty` fallback before anything sells.
+- **`handlers/auction.py`**: `import auction_analytics as AN`; `ANALYTICS_OFF`;
+  `_analytics_command(update, context, builder)` gates on `intel_enabled(…, "analytics")`
+  then posts via `_view` (owner-tagged ❌ Close); `aanalytics_handler`/`arecords_handler`.
+  Public auction info — no per-franchise authz.
+- **Wiring:** registry rows `('aanalytics','aanalysis')`→`aanalytics_handler`,
+  `('arecords',)`→`arecords_handler`; `command_catalog` two help lines; settings
+  `('analytics','Auction analytics',…)`; admin `("analytics","📈 Analytics")`.
+- **Tests:** `tests/test_auction_analytics.py` (13) — gate (off by default / one never
+  enables another / master-off), spend leaderboard, most-expensive order, price-by-role,
+  bargains + free-buy skip, most-contested excludes void, empty-state and blocks+html for
+  both cards. Targeted intel-module run: **110 passed**. Core engine run (bidding + features
+  + franchise + settings_ui): **303 passed, 1 pre-existing fail** (`DetailsJsonContractTests`).
+
 ### Next step
-Module 4 — Analytics (flag `analytics`, Telegram-only): `services/auction_analytics.py` from
-`AuctionLedgerEntry`/`AuctionLot`/`AuctionBid` — spend leaderboard, most-expensive,
-price-by-role, bargains, most-contested. Commands `/aanalytics`, `/arecords`. Rich tables.
-No webapp page.
+Module 5 — Drama commentary (flag `commentary`): a gated flavour formatter invoked inside
+`auction_scheduler.drain_events` (around `:396`) that turns selected `AuctionEvent` kinds
+(big sale / bidding war / bargain / purse milestone) into **one** extra bounded line, with
+cooldown/dedup, staying within `DRAIN_PER_TICK`/`BID_MESSAGE_GAP`. Admin flag only, no
+command. **Flag-off must leave the drain output byte-identical** — assert the inert off-path
+in tests. This is the only module that touches the scheduler path, so keep the gate at the
+very top and the formatter pure.
 
 ---
 

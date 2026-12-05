@@ -25998,7 +25998,8 @@ def admin_auction_detail(season_id):
                            ("scouting", "🔭 Scouting & valuation"),
                            ("dashboard", "📋 Franchise dashboard"),
                            ("strategy_room", "🎯 Strategy room"),
-                           ("smart_chat", "💬 Smart chat")],
+                           ("smart_chat", "💬 Smart chat"),
+                           ("analytics", "📈 Analytics")],
             # Featured competitions for the historical "SEASON STATS" block —
             # none ticked ⇒ show every competition on record (today's default).
             competition_choices=season_archive.all_competition_choices(
