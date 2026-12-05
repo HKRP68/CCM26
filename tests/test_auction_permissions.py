@@ -22,7 +22,8 @@ class AuctionPermissionTests(RoomCase):
                 self.assertFalse(H._is_auction_admin(uid))
                 for handler in (H.astart_handler, H.apause_handler, H.anext_handler,
                                 H.asold_handler, H.agrant_handler, H.afine_handler,
-                                H.aco_handler,
+                                H.aco_handler, H.aunpublish_handler,
+                                H.aaddplayer_handler, H.aremoveplayer_handler,
                                 H.aretainforce_handler, T.atrade_handler):
                     self.replies.clear()
                     self.run_handler(handler, uid)
@@ -66,6 +67,8 @@ class AuctionPermissionTests(RoomCase):
         commands = (H.astart_handler, H.apause_handler, H.anext_handler,
                     H.asold_handler, H.aunsold_handler, H.aextend_handler,
                     H.agrant_handler, H.afine_handler, H.aco_handler,
+                    H.aunpublish_handler, H.aaddplayer_handler,
+                    H.aremoveplayer_handler,
                     H.aretainforce_handler,
                     H.retain_handler, H.aunretain_handler, H.retainlock_handler,
                     H.auction_pick_handler, T.atrade_handler,

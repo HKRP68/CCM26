@@ -1,5 +1,61 @@
 # AI handover
 
+## `/aunpublish` + admin add/remove player (DONE, committed)
+
+Branch `ccr-73560f8f-jq35fg`. User ask: undo a publish and reopen the auction;
+add/remove any player for any team (adding takes a price); add new commands to
+adminhelp.
+
+**Completed work:**
+- **`services/auction_service.py`**: new `unpublish(session, season, *, by_tg_id)`
+  — mirror of `publish_to_league`. Clears `published_at`, sets status → `PAUSED`
+  (the universal editable state — every roster/pool helper requires SETUP/PAUSED;
+  COMPLETED is editable nowhere), leaves the Challenge League intact
+  (non-destructive; publish is idempotent). Auction-mode only (`require_auction_mode`
+  blocks drafts). Also **relaxed `publish_to_league`'s gate**: it now republishes a
+  reopened auction (status PAUSED, non-draft, no lot on the block) in addition to
+  COMPLETED, and sets status back to COMPLETED on success, so unpublish → correct →
+  `/apublish` round-trips cleanly and lands on the normal completed+published
+  invariant. Draft publishing stays guarded by its own branch.
+- **`handlers/auction.py`**: `aunpublish_handler` (`/aunpublish [confirm]`, bare
+  previews via `AUNPUBLISH_WARNING`); `aaddplayer_handler`
+  (`/aaddplayer <team> | <player> | <price> [| reason]`, price parsed with
+  `A.parse_amount` → lakh, delegates to `auction_management.assign_player`);
+  `aremoveplayer_handler` (`/aremoveplayer <team> | <player> [| reason]`, delegates
+  to `auction_management.remove_player`, auto-refunds). New `_find_squad_lot` helper
+  (finds a signed lot on a team's squad, never guesses). `auction_management`
+  imported as `M`.
+- **Wiring:** registry rows `aunpublish`/`areopen`, `aaddplayer`/`asignplayer`,
+  `aremoveplayer`/`aremplayer`; all six aliases added to `auction_focus.AUCTION_COMMANDS`.
+- **adminhelp (`auction_rich.ADMIN_SECTIONS`):** `/aunpublish confirm` in `🏁 The end`;
+  `/aaddplayer` and `/aremoveplayer` in `🏛 Teams`.
+- Docs: `BOT_COMMANDS.md`, `docs/franchise-auction.md`.
+- Tests: `tests/test_franchise_auction.py` — `PublishTests._complete_and_publish`
+  helper + 3 unpublish tests (reopens to paused & non-destructive; edit-then-republish
+  finalises to COMPLETED; refuses an unpublished auction).
+  `tests/test_auction_permissions.py` — three new handlers added to both admin gates.
+
+**Design note (reopen state):** chose PAUSED, not "live". A completed auction has no
+lot on the block; LIVE would block the add/remove feature the user asked for in the
+same breath (roster edits require SETUP/PAUSED), and resuming a finished auction would
+re-run accelerated/autofill (handing out free players). PAUSED is this codebase's
+editable state; `/aresume` or `/apublish` is the next step. If the user truly wants
+hard-LIVE, it's a one-line change in `unpublish`.
+
+**Test results (this session):**
+- `test_franchise_auction.py test_auction_permissions.py test_auction_focus.py
+  test_franchise_bot_runtime.py` → **140 passed, 2 failed**; both pre-existing on a
+  clean tree (the `details_json` `gender` contract test, and the focus command-set
+  test whose missing list is pre-existing draft/analytics commands — the new commands
+  are NOT in it).
+- Publish-dependent suites (`test_auction_trade`, `test_auction_expansion`,
+  `test_franchise_draft_skips_clock`, `test_auction_webapp`) → **214 passed**.
+- assign/remove coverage (`test_auction_pool_page`, `test_auction_arena_ui`,
+  `test_auction_miniapp_ui`) → **79 passed**.
+
+**Next step (if extending):** none required. Optional: a miniapp/webapp "unpublish"
+button mirroring `/aunpublish` (not requested).
+
 ## `/afine` — fine a franchise's purse (DONE, committed)
 
 Development branch `ccr-73560f8f-jq35fg`. User ask: the auction bot can grant

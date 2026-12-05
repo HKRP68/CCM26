@@ -1105,6 +1105,7 @@ workspace and `/adminhelp` shows the detailed organiser reference below.
 | `/afinish [go \| go quick \| quick \| slow \| mute]` · `/aend` · `/askip` | End or skip the rest of the auction. Bare previews it; `go` simulates every remaining lot as a bidding war (needs, purse, max bid, squad/overseas/role/rating rules, RTM), runs an accelerated round, tops short squads up free, and completes the auction — then plays it back in the group one lot per message. `go quick` posts 5 lots per message. While it plays back: `quick` switches the rest to 5 lots per message, `slow` back to one per message, `mute` skips to the final summary, bare `/afinish` shows what is left |
 | `/aclone <name>` | Start the next season from this one — `/aclone Season 3` |
 | `/apublish` | Publish bought squads as a Challenge League |
+| `/aunpublish [confirm]` (`/areopen`) | Undo a publish: the auction reopens **paused** so squads can be corrected (`/aaddplayer`, `/aremoveplayer`). Bare previews it; `confirm` reopens. Non-destructive — the published league is left as-is and `/apublish` re-syncs it |
 | `/acancel` | Cancel the auction |
 | `/apool <min>-<max> [\| set] [\| all]` | Add every card in a rating range to the pool as one set — `/apool 85-90 \| Marquee` |
 | `/aaddpl Player Name \| Version, Player Name \| Version` | Add exact player editions to matching existing sets; setup or paused auction, admin only |
@@ -1122,6 +1123,8 @@ workspace and `/adminhelp` shows the detailed organiser reference below.
 | `/asetsimport [replace]` | Reply to a sets file to load it — only queued players move; `replace` drops queued players it leaves out |
 | `/acall [message]` | Tag teams in the group and DM every owner/co-owner; reply to an image or use an image caption |
 | `/aremoveteam <franchise> [\| confirm]` | Remove a team: players back in the pool, its purse shared equally |
+| `/aaddplayer <franchise> \| <player> \| <price> [\| reason]` (`/asignplayer`) | Sign any catalogue player onto any team at a price you set — the purse is charged and it is recorded in the ledger. Pause the auction first; never while squads are published (`/aunpublish` first) — `/aaddplayer Mumbai \| Virat Kohli \| 12` |
+| `/aremoveplayer <franchise> \| <player> [\| reason]` (`/aremplayer`) | Take a player off a team — the signing price is refunded to the purse and the player returns to the pool |
 | `/aadminadd <id \| @user \| reply>` | Bot admins only: make someone an auction admin |
 | `/aadminremove <id \| @user \| reply>` · `/aadmins` | Remove one, or list them |
 

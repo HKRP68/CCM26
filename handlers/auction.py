@@ -47,6 +47,7 @@ from services import auction_spectator as SP
 from services import auction_postauction as PA
 from services import auction_dashboard as D
 from services import auction_intel as AI
+from services import auction_management as M
 from services import auction_rich as AR
 from services import auction_scouting as S
 from services import auction_service as A
@@ -1817,6 +1818,23 @@ def _find_lot(session, season, name):
                            ", ".join(lot.name for lot in hits[:5]) +
                            " — type more of the name.")
     raise AuctionError(f"“{name}” is not in this auction's pool.")
+
+
+def _find_squad_lot(session, franchise, name):
+    """Find a player on a franchise's signed squad. Never guesses between two."""
+    wanted = (name or "").strip().lower()
+    rows = A.squad(session, franchise.id)
+    exact = [lot for lot in rows if (lot.name or "").lower() == wanted]
+    if exact:
+        return exact[0]
+    hits = [lot for lot in rows if wanted in (lot.name or "").lower()]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        raise AuctionError("That could be " +
+                           ", ".join(lot.name for lot in hits[:5]) +
+                           " — type more of the name.")
+    raise AuctionError(f"{franchise.name} has no player called “{name}”.")
 
 
 def _timer_readout(season):
@@ -4028,6 +4046,99 @@ async def apublish_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         league = A.publish_to_league(session, season)
         return (f"📤 Squads published to <b>{html.escape(league.name)}</b>. "
                 f"They can play immediately.")
+
+    await _with_auction(update, work, admin=True, context=context)
+
+
+AUNPUBLISH_WARNING = (
+    "♻️ <b>Undo the publish and reopen the auction?</b>\n"
+    "<blockquote>The auction comes back <b>paused</b>, so you can add or "
+    "remove players and correct purses again. The published Challenge League "
+    "is left as it is — publishing is idempotent, so run <code>/apublish</code> "
+    "again when the squads are right and it re-syncs the same league.</blockquote>\n"
+    "Type <code>/aunpublish confirm</code> to go ahead.")
+
+
+async def aunpublish_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aunpublish confirm</code> — undo a publish, auction back to editable.
+
+    Bare <code>/aunpublish</code> only explains it: reopening a published
+    auction is not something a stray tap should manage.
+    """
+    user = update.effective_user
+    raw = (_arg_text(context) or "").strip().lower()
+
+    def work(session, season):
+        if season.published_at is None:
+            raise AuctionError("This auction has not been published, so there "
+                               "is nothing to undo.")
+        if raw not in ("confirm", "yes"):
+            return AUNPUBLISH_WARNING
+        A.unpublish(session, season, by_tg_id=user.id if user else None)
+        return None      # the sweeper announces it, within a tick
+
+    await _with_auction(update, work, admin=True, context=context)
+
+
+async def aaddplayer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aaddplayer Mumbai | Virat Kohli | 12 [| reason]</code>.
+
+    Sign any catalogue player onto any team at a price you set — the mirror of
+    <code>/aremoveplayer</code>. The purse is charged and the signing is
+    recorded in the ledger with your id. Works while the auction is paused or
+    in setup; once squads are published, <code>/aunpublish</code> first.
+    """
+    user = update.effective_user
+    raw = _arg_text(context)
+
+    def work(session, season):
+        parts = [p.strip() for p in raw.split("|")]
+        if len(parts) < 3 or not parts[0] or not parts[1] or not parts[2]:
+            raise AuctionError("Usage: /aaddplayer <team> | <player> | "
+                               "<price> [| reason]  — e.g.  /aaddplayer "
+                               "Mumbai | Virat Kohli | 12  (sign for ₹12 Cr)")
+        franchise = _find_franchise(session, season, parts[0])
+        player = _find_player(session, parts[1])
+        price_lakh = A.parse_amount(parts[2])
+        reason = (parts[3][:200] if len(parts) > 3 and parts[3]
+                  else "Admin signing via Telegram")
+        lot = M.assign_player(session, season, franchise, player.id,
+                              price_lakh=price_lakh, note=reason,
+                              by_tg_id=user.id if user else None)
+        return (f"📝 {html.escape(lot.name)} signed to "
+                f"<b>{html.escape(franchise.name)}</b> for "
+                f"<b>{A.render_money(price_lakh, season.currency_label)}</b>.")
+
+    await _with_auction(update, work, admin=True, context=context)
+
+
+async def aremoveplayer_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aremoveplayer Mumbai | Virat Kohli [| reason]</code>.
+
+    Take any player off any team. The signing price is refunded to the purse
+    and the player returns to the pool — the mirror of <code>/aaddplayer</code>.
+    Works while the auction is paused or in setup; once squads are published,
+    <code>/aunpublish</code> first.
+    """
+    user = update.effective_user
+    raw = _arg_text(context)
+
+    def work(session, season):
+        parts = [p.strip() for p in raw.split("|")]
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            raise AuctionError("Usage: /aremoveplayer <team> | <player> "
+                               "[| reason]  — e.g.  /aremoveplayer Mumbai | "
+                               "Virat Kohli")
+        franchise = _find_franchise(session, season, parts[0])
+        lot = _find_squad_lot(session, franchise, parts[1])
+        reason = (parts[2][:200] if len(parts) > 2 and parts[2]
+                  else "Admin removal via Telegram")
+        refund = M.remove_player(session, season, franchise, lot, note=reason,
+                                 by_tg_id=user.id if user else None)
+        return (f"↩️ {html.escape(lot.name)} removed from "
+                f"<b>{html.escape(franchise.name)}</b>; "
+                f"<b>{A.render_money(refund, season.currency_label)}</b> "
+                f"refunded. Player returned to the pool.")
 
     await _with_auction(update, work, admin=True, context=context)
 

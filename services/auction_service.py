@@ -6954,9 +6954,17 @@ def publish_to_league(session, season, *, league_name=None):
     master ``players`` row, so a second hand-written copy of those keys would
     mean a bought squad plays with the wrong numbers and nothing says so.
     """
-    if season.status != STATUS_COMPLETED:
+    # A completed auction, or one reopened for a correction with /aunpublish
+    # (paused, every lot already resolved — nothing on the block). Both have a
+    # finished pool; publishing the second one simply finalises it again. A
+    # draft falls through to its own stricter check in the branch below.
+    if not (season.status == STATUS_COMPLETED
+            or (season.status == STATUS_PAUSED
+                and franchise_draft_config(session, season) is None
+                and current_lot(session, season) is None)):
         raise AuctionError("Finish the auction first — only a completed "
-                           "auction can be published.")
+                           "auction, or one reopened with /aunpublish, can "
+                           "be published.")
     draft = franchise_draft_config(session, season)
     if draft is not None:
         from services import franchise_draft as D
@@ -7075,6 +7083,9 @@ def publish_to_league(session, season, *, league_name=None):
                 session.delete(cp)
 
     season.league_id = league.id
+    # A reopened auction (paused) is finished again by the act of publishing,
+    # so it lands back on the normal completed-and-published invariant.
+    season.status = STATUS_COMPLETED
     season.published_at = datetime.utcnow()
     session.flush()
     # The squads belong to the people who bought them. A tournament already
@@ -7093,6 +7104,39 @@ def publish_to_league(session, season, *, league_name=None):
               f"📤 Squads published to the “{_e(league.name)}” Challenge League.",
               by_admin=True)
     return league
+
+
+def unpublish(session, season, *, by_tg_id=None):
+    """Undo a publish: reopen a published auction so its squads can be fixed.
+
+    The mirror of :func:`publish_to_league`. Publishing stamps
+    ``season.published_at`` and locks the squads (roster corrections refuse
+    while it is set); this clears that stamp and brings the auction back to
+    **paused** — the state every roster correction needs — so an admin can
+    add or remove a player and then publish again.
+
+    Deliberately non-destructive: the Challenge League the publish wrote is
+    left in place, because publishing is idempotent and re-running it re-syncs
+    the same league. The honest sequence is unpublish → correct → publish
+    again, and nothing downstream loses its squads in the meantime.
+    """
+    require_auction_mode(session, season)
+    if by_tg_id is not None:
+        require_auction_manager(session, by_tg_id)
+    if season.published_at is None:
+        raise AuctionError("This auction has not been published, so there is "
+                           "nothing to undo.")
+    season.published_at = None
+    season.status = STATUS_PAUSED
+    season.current_lot_id = None
+    _focus_changed(season, session)
+    session.flush()
+    log_event(session, season, "season_unpublished",
+              "♻️ The publish was undone — the auction is <b>paused</b> and "
+              "its squads can be corrected (/aaddplayer, /aremoveplayer). "
+              "Run /apublish again to republish.",
+              by_tg_id=by_tg_id, by_admin=True)
+    return season
 
 
 # ──────────────────────────────────────────────────────────────────────

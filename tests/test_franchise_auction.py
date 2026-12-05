@@ -1049,6 +1049,66 @@ class PublishTests(AuctionCase):
                .first())
         self.assertEqual(400, json.loads(row.details_json)["auction_price_lakh"])
 
+    def _complete_and_publish(self, price=400):
+        """Buy one lot for Mumbai, pass the rest, complete and publish."""
+        self.build_pool()
+        self.start()
+        self._buy(self.mumbai, price)
+        while self.season.status == self.A.STATUS_LIVE:
+            lot = self.A.current_lot(self.session, self.season)
+            if lot is None:
+                lot = self.A.open_next_lot(self.session, self.season, now=NOW)
+            if lot is None:
+                break
+            self.A.pass_lot(self.session, self.season, lot)
+            self.session.commit()
+        league = self.A.publish_to_league(self.session, self.season)
+        self.session.commit()
+        return league
+
+    def test_unpublish_reopens_a_published_auction_to_paused(self):
+        league = self._complete_and_publish()
+        self.assertIsNotNone(self.season.published_at)
+        self.A.unpublish(self.session, self.season)
+        self.session.commit()
+        self.assertIsNone(self.season.published_at,
+                          "undoing a publish clears the published stamp")
+        self.assertEqual(self.A.STATUS_PAUSED, self.season.status,
+                         "the auction reopens paused so squads can be fixed")
+        # Non-destructive: the published league and its squads survive.
+        from models import ChallengePlayer, ChallengeTeam
+        self.assertEqual(self.season.league_id, league.id)
+        self.assertTrue(
+            self.session.query(ChallengePlayer)
+            .join(ChallengeTeam, ChallengePlayer.team_id == ChallengeTeam.id)
+            .filter(ChallengeTeam.league_id == league.id).count(),
+            "the published squads are left in place for a re-sync")
+
+    def test_unpublish_lets_an_admin_correct_a_squad_then_republish(self):
+        league = self._complete_and_publish()
+        bought = self.A.squad(self.session, self.mumbai.id)[0]
+        self.A.unpublish(self.session, self.season)
+        self.session.commit()
+        from services import auction_management as M
+        # The roster is editable again now that it is unpublished and paused.
+        M.remove_player(self.session, self.season, self.mumbai, bought,
+                        note="Signed the wrong player")
+        self.session.commit()
+        self.assertEqual(0, self.mumbai.squad_size)
+        self.A.publish_to_league(self.session, self.season)
+        self.session.commit()
+        self.assertIsNotNone(self.season.published_at,
+                             "a corrected squad republishes cleanly")
+        self.assertEqual(self.A.STATUS_COMPLETED, self.season.status,
+                         "republishing finalises the reopened auction again")
+
+    def test_unpublish_refuses_an_auction_that_was_never_published(self):
+        self.build_pool()
+        self.start()
+        self.session.commit()
+        with self.assertRaises(self.A.AuctionError):
+            self.A.unpublish(self.session, self.season)
+
 
 # ══════════════════════════════════════════════════════════════════════
 # Source-level guard rails
