@@ -92,7 +92,9 @@ async function renderOdiAnalysis(state, force = false) {
   document.getElementById('odi-analysis-tables').innerHTML = [
     odiTable('Phase performance', 'Phase', data.innings.map(row => row.phases)),
     odiTable('Bowling spells', 'Bowler · overs', data.innings.map(row => row.bowlingSpells)),
-    odiTable('Approach combinations', 'Batting / bowling', data.innings.map(row => row.approaches)),
+    data.approachScope === 'hidden' ? '' : data.approachScope === 'own'
+      ? odiTable('Your approaches', 'Approach', data.innings.map(row => row.approaches))
+      : odiTable('Approach combinations', 'Batting / bowling', data.innings.map(row => row.approaches)),
   ].join('');
   const graph = document.getElementById('odi-analysis-chart');
   const empty = document.getElementById('odi-analysis-empty');

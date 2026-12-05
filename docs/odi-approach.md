@@ -1,4 +1,4 @@
-# ODI Approach experiment
+# ODI Approach matches
 
 Interactive ODI entry is available by default. **CMU_ODI_APPROACH_ENABLED** defaults to **1**. New ODIs use V2 by default. Play with **/letsplay ODI @user**, **/letsplay 50**, **/lpbot ODI app** or **/lpbot 50 chat**. Reply to a player's message when omitting their username. **/lpbot** carries the chosen format through the difficulty prompt and remembers the chat or Mini App preference. [ODI V2 engine guide](odi-engine-v2.md)
 
@@ -6,7 +6,7 @@ Interactive ODI entry is available by default. **CMU_ODI_APPROACH_ENABLED** defa
 
 ODI rules apply to any innings of **21 to 50 overs**, not only the full fifty. The over count is the only switch: **services/match_formats.py** holds the range (**CUSTOM_OVERS_MIN** 1, **MEDIUM_OVERS_MIN** 21, **ODI_OVERS** and **CUSTOM_OVERS_MAX** 50) and **ball_format_for_overs** maps a count to **ODI** or **T20**. A command never decides the engine from the spelling of its argument, so **/lp 30**, **/lp t30** and **/lp 30overs** all start the same 30-over ODI, and 1 to 20 overs stay on the short-format realism engine exactly as before.
 
-Entry points: **/letsplay**, **/lp**, **/lpbot**, **/lpmulti**, and every Challenge League command — **/c&lt;league&gt; 50 @user** or a reply. A league command resolves its opponent by reply, **@username**, numeric Telegram id or a tapped no-username mention. A league with a fixed non-T20 format does not take a custom length, and tournament, CL Tour and The Hundred matches always play their full length. **/sim** keeps its own 20-over custom cap and its **ODI** keyword.
+Entry points include **/letsplay**, **/lp**, **/lpbot**, **/lpmulti**, and Challenge League commands such as **/c&lt;league&gt; 50 @user**. A league command resolves its opponent by reply, **@username**, numeric Telegram ID, or a tapped no-username mention. Fixed formats use their scheduled length. The standalone command accepts **/sim ODI** or a length from **21 to 50**.
 
 Everything the model reads scales from the innings length rather than a constant. The phase boundaries are the ODI split as fractions, **ODI_POWERPLAY_END** 0.20 and **ODI_DEATH_START** 0.80 in **engine/realism/phases.py**; at 300 balls they land on ball 60 and ball 240, the split the measured reference filed its deliveries under, so a full ODI is unchanged. **services/odi_approach.py** reads **innings_overs**, **innings_balls** and **phase_windows** from the state for the delivery context, pitch wear, required rate, pressure input, par curve, chase forecast, bowling horizon and death reserve. The per-bowler quota is already a fifth of the innings — ten overs at fifty, six at thirty — and part-timers stay capped at two. **valid_xi** takes the length and asks for that much legal bowling capacity.
 

@@ -1,3 +1,11 @@
+## ODI Approach match parity
+
+- New and resumed V2 Approach matches use the same manual controls through their ODI scoring windows. `handlers/cipl_play.py` now uses the shared ball-by-ball final-over presentation for a live V2 chase. `services/cipl_picks.py` keeps plans locked between persisted deliveries. The final-over parity test verifies both the ordinary path and the Live Event broadcast path.
+- `engine/realism/odi_v2.py` and `services/odi_approach.py` share the repetition rules with captain feedback. The Telegram and Mini App controls show the current one of ten ODI scoring windows. `services/odi_analytics.py`, `services/crickidex_arena.py`, and the Mini App renderers limit private in-play analyses to the viewer's own plans, with the appropriate side in each innings. Completed bot matches retain full post-match review.
+- With `PYTHONPATH=/tmp/ccm26-odi-python`, the command `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_odi_engine_v2.py tests/test_final_over_drama.py tests/test_live_event_cipl_parity.py tests/test_cipl_card_rich.py` passed 92 tests and 29 subtests. The sandboxed asyncio runner stalled waiting for a thread wake-up; the same command completed with normal wake-up sockets outside that sandbox. The same group on base `7694cf8` passed 86 tests and failed the stochastic `test_boundary_and_wicket_media_are_carried` when its over contained neither event. It also passed 29 subtests.
+- Sixteen mixed and four adaptive seeded 50-over ODI match signatures matched base `7694cf8` exactly. A 390-pixel Chromium fixture verified the ODI stage, read-warning rule, private approach analysis and local chart switching. JavaScript syntax and Git whitespace checks passed.
+- The development branch contains the new presentation and privacy behavior. The remaining scoring calibration finding and rollout notes are in `docs/odi-v2-validation.md`.
+
 ## ODI V2 default selection
 
 - The owner requested V2 as the default after reviewing the opt-in rollout. `engine/realism/odi.py` and `.env.example` now default `CMU_ODI_V2_ENABLED` to `1`. Set it to `0` to select the previous engine for new matches. Interactive entry still uses `CMU_ODI_APPROACH_ENABLED`. Saved matches retain their pinned settings.

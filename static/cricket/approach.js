@@ -120,7 +120,7 @@ function renderApproachControls({ promptText, promptSubtitle, waitingBlock }) {
   };
 
   // The over is being revealed — let it finish before the next pick.
-  if (playbackRunning) {
+  if (playbackRunning || a.overInProgress?.revealing) {
     showWaiting(`🏏 ${unitWord(true).toUpperCase()} IN PROGRESS`, 'Watch the balls come down…');
     return;
   }
@@ -277,7 +277,7 @@ function approachHintsHtml(a, side, withRepeat = true) {
   const chips = [];
   if (h.phase) {
     const phase = { powerplay: '⚡ Powerplay', middle: '🧭 Middle overs', death: '🔥 Death overs' }[h.phase] || h.phase;
-    chips.push(`<span class="ap-chip">${escHtml(phase)}</span>`);
+    chips.push(`<span class="ap-chip">${escHtml(h.stage || phase)}</span>`);
   }
   if (h.botStyle) chips.push(`<span class="ap-chip">🤖 ${escHtml(h.botStyle)}</span>`);
   if (h.botDifficulty) chips.push(`<span class="ap-chip">${escHtml(h.botDifficulty)}</span>`);
@@ -288,7 +288,7 @@ function approachHintsHtml(a, side, withRepeat = true) {
   }
   let warn = '';
   const repeatFrom = Number(h.repeatFrom || 4);
-  if (withRepeat && h.lastPick && Number(h.repeat || 0) >= repeatFrom - 1) {
+  if (withRepeat && h.repeatCanBeRead !== false && h.lastPick && Number(h.repeat || 0) >= repeatFrom - 1) {
     const opts = side === 'batting' ? a.battingOptions : a.bowlingOptions;
     const label = (opts || []).find(o => o.key === h.lastPick)?.label || h.lastPick;
     warn = `<p class="ap-warn">👀 ${Number(h.repeat)} ${unitWord()}s of <b>${escHtml(label)}</b> in a row —

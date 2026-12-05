@@ -23,6 +23,26 @@ def is_odi(state):
     return (state or {}).get("ball_format") == "ODI"
 
 
+def is_v2(state):
+    return is_odi(state) and odi_v2.active(state.get("odi_settings") or {})
+
+
+_STAGES = ("New ball", "Powerplay scoring", "Consolidation", "Strike rotation",
+           "Partnership building", "Controlled scoring", "Acceleration",
+           "Pre-death setup", "Death overs", "Final acceleration")
+
+
+def scoring_stage(state):
+    """The current one of ten ODI windows, scaled to the live innings length."""
+    from services.cipl_match import balls_bowled
+
+    return _STAGES[odi_v2.window(balls_bowled(state), innings_balls(state))]
+
+
+def repeat_can_be_read(state, batting, plan):
+    return odi_v2.repeat_can_be_read(odi.settings(state), batting, plan)
+
+
 def innings_overs(state):
     """Overs scheduled for one innings of this ODI (50 unless shortened)."""
     return max(1, int((state or {}).get("overs") or FULL_OVERS))
@@ -429,9 +449,10 @@ def bowling_scores(state, options):
 
 def advice(state, batting):
     """Advisory probabilities against a public opponent mix, safe to show to either captain."""
-    if not is_odi(state) or not state.get("current_bowler") or not odi_v2.active(odi.settings(state)):
+    if not is_v2(state) or not state.get("current_bowler"):
         return None
-    ctx, cfg, base, node, meta, hook = model = delivery_model(state)
+    model = delivery_model(state)
+    ctx, cfg, *_ = model
     from services import bot_tactics
 
     matrix = bot_tactics.payoff_matrix(state, state["current_bowler"])
@@ -452,6 +473,6 @@ def advice(state, batting):
     preferred = (max if batting else min)(range(len(plans)), key=utilities.__getitem__)
     from services import cipl_match as cm
     return {"options": stats, "recommended": plans[preferred], "pitch": ctx.pitch,
-            "weather": ctx.extra["weather"], "phase": ctx.phase,
+            "weather": ctx.extra["weather"], "phase": ctx.phase, "stage": scoring_stage(state),
             "ratings": [round(ctx.bat_rating), round(ctx.bowl_rating)],
             "oversLeft": cm.overs_left(state, state["current_bowler"])}

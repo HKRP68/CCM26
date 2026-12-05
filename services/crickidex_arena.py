@@ -1004,7 +1004,7 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         "inn2PartnershipHistory": inn2_partnerships,
         "winProbability": win_probability,
         "approachMode": approach_mode,
-        "approach": (_approach_payload(state, next_action, my_role)
+        "approach": (_approach_payload(state, next_action, my_role, completed=status == "completed")
                      if approach_mode else None),
     }
 
@@ -1134,7 +1134,7 @@ def _approach_last_over(state, my_role=None):
     }
 
 
-def _approach_payload(state, next_action, my_role):
+def _approach_payload(state, next_action, my_role, *, completed=False):
     """Everything the Arena needs to play an over-by-over match.
 
     Options for each pick (bowlers with overs left, the five approaches with a
@@ -1145,7 +1145,9 @@ def _approach_payload(state, next_action, my_role):
     from engine import approach_modifiers as am
     from services import cipl_match as cm
     from services.match_state_store import (
-        A_PICK_CIPL_BOWLER, A_PICK_CIPL_NEW_BATSMAN, A_PICK_CONCUSSION)
+        A_PICK_BAT_APPROACH, A_PICK_BOWL_APPROACH, A_PICK_CIPL_BOWLER,
+        A_PICK_CIPL_NEW_BATSMAN, A_PICK_CONCUSSION)
+    odi_v2 = cm.odi_approach.is_v2(state)
     payload = {
         "battingOptions": _approach_options(am.BATTING_APPROACHES, am.BATTING_BLURBS),
         "bowlingOptions": _approach_options(am.BOWLING_APPROACHES, am.BOWLING_BLURBS),
@@ -1183,6 +1185,8 @@ def _approach_payload(state, next_action, my_role):
                 "timeline": list(progress.get("over_timeline") or []),
                 "balls": _ball_rows(live_rows),
             }
+            if odi_v2 and next_action == A_PICK_BAT_APPROACH:
+                payload["overInProgress"]["revealing"] = True
         if next_action == A_PICK_CIPL_NEW_BATSMAN and cm.needs_new_batsman(state):
             for p in cm.available_batsmen(state):
                 payload["incomingBatsmen"].append({
@@ -1220,6 +1224,10 @@ def _approach_payload(state, next_action, my_role):
         elif my_role == "bowling":
             hints["lastPick"] = state.get("last_bowl_approach")
             hints["repeat"] = int(state.get("bowl_repeat") or 0)
+        if odi_v2:
+            hints["stage"] = cm.odi_approach.scoring_stage(state)
+            hints["repeatCanBeRead"] = cm.odi_approach.repeat_can_be_read(
+                state, my_role == "batting", hints.get("lastPick"))
         if state.get("is_bot_match"):
             try:
                 from services.bot_captain import difficulty_label, persona_label
@@ -1233,11 +1241,11 @@ def _approach_payload(state, next_action, my_role):
             hints["runsNeeded"] = cc.get("runs_needed")
         payload["hints"] = hints
         from services import odi_analytics
-        from services.match_state_store import A_PICK_BAT_APPROACH, A_PICK_BOWL_APPROACH
-        analytics = odi_analytics.public_payload(state)
+        analytics = odi_analytics.public_payload(state, my_role=my_role, completed=completed)
         if analytics is not None:
             payload["odiAnalytics"] = analytics
-            if ((my_role == "batting" and next_action == A_PICK_BAT_APPROACH)
+            if not completed and not isinstance(progress, dict) and (
+                    (my_role == "batting" and next_action == A_PICK_BAT_APPROACH)
                     or (my_role == "bowling" and next_action == A_PICK_BOWL_APPROACH)):
                 payload["odiAdvice"] = cm.odi_approach.advice(state, my_role == "batting")
     except Exception:

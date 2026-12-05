@@ -12,6 +12,10 @@ The existing interactive scorecard and rain paths still own legal balls, extras,
 
 Recommendations evaluate public information across all five opponent intentions. The Mini App supplies pitch, weather, phase, ratings, options, runs per over and wicket risk. Its Analysis tab uses locally served Apache ECharts to display recorded innings progression, rates, overs, partnerships, wickets, chase probability and over-derived bowler, phase and approach summaries.
 
+The captain prompt names the current ODI scoring window. Repetition warnings apply to plans whose execution can be read. In private Mini App play, the Analysis tab shows each captain their own plans across both innings. Bot plans stay hidden during play and become available for post-match review.
+
+An undecided V2 chase entering the final over reveals deliveries one at a time, as in T20 Approach. Each delivery is saved before the live reveal. The chosen plans stay locked through wides, no-balls, and incoming-batter picks. This also applies to eligible Live Event broadcasts.
+
 ## Historical data
 
 The offline builder consumes Bouncer's Cricsheet Parquet release. The snapshot contains 554 qualifying men's training games and 197 women's training games from 2015–2021. Reference tables and reports also include a separate earlier-era summary. 2022–2024 is development, and 2025 onward is the independent holdout. The held-out populations contain 189 men's and 119 women's matches. Match-level dates and exact input SHA-256 digests are recorded in the manifest. Production V2 uses the men's reference. The women's reference is provided for independent analysis.

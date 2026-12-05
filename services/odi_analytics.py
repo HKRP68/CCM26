@@ -1,14 +1,24 @@
 """Public analytics from completed ODI overs and the advisory projection."""
 from collections import defaultdict
 
-from engine.realism import odi_v2
+from engine.approach_modifiers import BATTING_APPROACHES, BOWLING_APPROACHES
 from services import odi_approach
 
 
-def public_payload(state):
-    if not odi_v2.active(state.get("odi_settings") or {}):
+_PLAN_LABELS = {
+    "bat": {key: label for key, _, label in BATTING_APPROACHES},
+    "bowl": {key: label for key, _, label in BOWLING_APPROACHES},
+}
+
+
+def public_payload(state, my_role=None, *, completed=False):
+    if not odi_approach.is_v2(state):
         return None
     innings_no = state.get("innings", 1)
+    bot_match = bool(state.get("is_bot_match") or state.get("is_vsbot"))
+    private = not completed if bot_match else state.get("play_mode") == "app"
+    my_side = {"batting": "bat", "bowling": "bowl"}.get(my_role)
+    plan_scope = ("own" if my_side else "hidden") if private else "both"
     first = state.get("inn1_approach_log") if innings_no == 2 else state.get("approach_log")
     second = state.get("approach_log") if innings_no == 2 else []
     current_stands = list(state.get("partnership_history") or [])
@@ -24,6 +34,14 @@ def public_payload(state):
                  current_stands if innings_no == 2 else []]
     result = []
     for number, (rows, partnerships) in enumerate(zip((first, second), standings), 1):
+        sides = ("bat", "bowl")
+        if private:
+            if my_side is None:
+                sides = ()
+            elif number == innings_no:
+                sides = (my_side,)
+            else:
+                sides = ("bowl" if my_side == "bat" else "bat",)
         runs = legal = 0
         series = []
         phases, plans = defaultdict(lambda: [0, 0, 0]), {}
@@ -44,9 +62,11 @@ def public_payload(state):
                 previous[name] = spell
                 spells.append(spell)
             spell[2] = row["over"]
-            for group in (phases[row["phase"]], spell[3],
-                          plans.setdefault(f"{row.get('bat') or 'balanced'} / {row.get('bowl') or 'balanced'}",
-                                           [0, 0, 0])):
+            groups = [phases[row["phase"]], spell[3]]
+            if sides:
+                plan = " / ".join(_PLAN_LABELS[side].get(row.get(side), "Balanced") for side in sides)
+                groups.append(plans.setdefault(plan, [0, 0, 0]))
+            for group in groups:
                 group[0] += row["balls"]
                 group[1] += row["runs"]
                 group[2] += row["wickets"]
@@ -59,6 +79,7 @@ def public_payload(state):
                        "partnerships": [[p.get("batsman1"), p.get("batsman2"), p["runs"], p["balls"]]
                                         for p in (partnerships or ())]})
     return {"innings": result, "currentInnings": innings_no, "scheduledOvers": state["overs"],
+            "approachScope": plan_scope,
             "projection": odi_approach.projection(state),
             "envelope": odi_approach.scoring_envelope(state),
             "chance": [{"over": row["over"], "chance": row["chasing"]}

@@ -2870,7 +2870,7 @@ def approach_prompt(state, batting, button, *, auto=False):
         label = next(label for key, _, label in options if key == plan)
         metrics = info["options"][plan]
         bat_rating, bowl_rating = info["ratings"]
-        prompt.append([f"{info['pitch']} · {info['weather']} · {info['phase'].title()} · "
+        prompt.append([f"{info['pitch']} · {info['weather']} · {info['stage']} · "
                        f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
         prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
                        f"{metrics['wicketRisk']}% chance of a wicket"])
@@ -4446,7 +4446,8 @@ def _announce_drama_async(context, state, summary, milestone_events=None):
 
 def _live_final_over(state):
     chase = cipl_match.chase(state)
-    return (not cipl_match.odi_approach.is_odi(state) and bool(chase) and chase["runs_required"] > 0
+    paced = not cipl_match.odi_approach.is_odi(state) or cipl_match.odi_approach.is_v2(state)
+    return (paced and bool(chase) and chase["runs_required"] > 0
             and 0 < chase["balls_remaining"] <= cipl_match.balls_per_unit(state)
             and not cipl_match.is_innings_over(state))
 
@@ -4577,12 +4578,12 @@ async def _run_over(context, mid, state):
     before_milestones = (state.pop("over_milestones_before", None)
                          if resuming else None) or milestones.snapshot(state)
     pause = {"pause_on_wicket": True} if _human_picks_batsman(state) else {}
-    if _live_final_over(state):
-        state["over_milestones_before"] = before_milestones
-        summary = await _simulate_live_final_over(context, mid, state, pause)
-        state.pop("over_milestones_before", None)
-    else:
-        try:
+    try:
+        if _live_final_over(state):
+            state["over_milestones_before"] = before_milestones
+            summary = await _simulate_live_final_over(context, mid, state, pause)
+            state.pop("over_milestones_before", None)
+        else:
             summary = await asyncio.to_thread(cipl_match.simulate_over, state, **pause)
             chunks = 1
             while summary.get("delivery_paused"):
@@ -4593,9 +4594,9 @@ async def _run_over(context, mid, state):
                     return
                 summary = await asyncio.to_thread(cipl_match.simulate_over, state, **pause)
                 chunks += 1
-        except cipl_match.odi.ODIUnavailable as exc:
-            await context.bot.send_message(state["chat_id"], f"{exc} Use /rcl to resume.")
-            return
+    except cipl_match.odi.ODIUnavailable as exc:
+        await context.bot.send_message(state["chat_id"], f"{exc} Use /rcl to resume.")
+        return
 
     if summary.get("paused"):
         # A wicket, and the human batting captain chooses who walks in. The
@@ -4701,6 +4702,11 @@ def _predictability_lines(state, summary):
         if bot_uid is not None and state.get(f"{side}_team_id") == bot_uid:
             continue                      # that side's picks are the hidden ones
         run = int(summary.get(f"{side}_repeat") or 0)
+        if (cipl_match.odi_approach.is_v2(state)
+                and not cipl_match.odi_approach.repeat_can_be_read(
+                    state, side == "bat",
+                    summary.get("batting_approach" if side == "bat" else "bowling_approach"))):
+            continue
         repeat_from = (cipl_match.odi.settings(state)["repeat_grace"] + 1
                        if cipl_match.odi_approach.is_odi(state) else REPEAT_FROM)
         if run >= repeat_from:

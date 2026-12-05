@@ -14,6 +14,18 @@ ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = ROOT / "config/odi_v2.json"
 OUTCOMES = baselines.OUTCOMES
 PHASES = ("powerplay", "middle", "death")
+_BOWLING_DIFFICULTY = {"defensive": 0.0, "balanced": 0.0, "mixed": 0.28,
+                       "variation": 0.85, "aggressive": 0.60}
+
+
+def repeat_can_be_read(cfg, batting, plan):
+    """Say whether repeated use of this plan can affect V2 execution."""
+    if not cfg["features"]["tactics"]:
+        return False
+    if batting:
+        weights = cfg["batting"].get(plan)
+        return bool(weights and weights[2] > 0)
+    return _BOWLING_DIFFICULTY.get(plan, 0) > 0
 
 
 def bounded(value, lo=0.0, hi=1.0):
@@ -267,8 +279,7 @@ def tactical_weights(base, ctx, cfg, bat, bowl, meta, trait_hook):
     attack = max(0.0, bat_risk)
     protection = max(0.0, -bat_risk)
     control = max(0.0, -bowl_risk)
-    difficulty = {"defensive": 0.0, "balanced": 0.0, "mixed": 0.28,
-                  "variation": 0.85, "aggressive": 0.60}[bowl]
+    difficulty = _BOWLING_DIFFICULTY[bowl]
     pressure = bounded((ctx.required_rate - cfg["phase_rates"][ctx.phase]) / 6, 0, 1) if ctx.target else 0.0
     danger = meta["danger"]
     delivery, bat_execution, bowl_execution = execution(ctx, meta, attack, difficulty)

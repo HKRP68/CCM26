@@ -12,7 +12,10 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from engine.realism import odi, odi_v2
 from engine.sim.rng import SimRng
-from services import bot_tactics, cipl_match as cm, odi_analytics, odi_approach, sim_long
+from handlers import cipl_play
+from services import bot_tactics, cipl_match as cm, cipl_picks, odi_analytics, odi_approach, sim_long
+from services.crickidex_arena import _approach_payload
+from services.match_state_store import A_PICK_BAT_APPROACH
 from tools.calibrate_odi_approach import team
 
 
@@ -206,3 +209,79 @@ def test_advice_prices_the_same_due_weather_as_delivery():
     after = odi_approach.delivery_model(state)
     assert odi_approach.probabilities(before, "rotate", "mixed") == odi_approach.probabilities(
         after, "rotate", "mixed")
+
+
+@pytest.mark.parametrize("play_mode,is_bot", [("app", False), ("chat", True)])
+def test_private_approach_analytics_only_show_the_viewers_plans(play_mode, is_bot):
+    state = live()
+    state.update(play_mode=play_mode, is_bot_match=is_bot, innings=2, target=300)
+    over = {"over": 1, "runs": 5, "balls": 6, "wickets": 0, "phase": "powerplay", "bowler": "Bowler"}
+    state["inn1_approach_log"] = [dict(over, bat="rotate", bowl="variation")]
+    state["approach_log"] = [dict(over, bat="defensive", bowl="aggressive")]
+
+    def plans(role, completed=False):
+        data = _approach_payload(state, A_PICK_BAT_APPROACH, role, completed=completed)["odiAnalytics"]
+        return [[row[0] for row in innings["approaches"]] for innings in data["innings"]]
+
+    assert plans("batting") == [["Variation"], ["Defensive"]]
+    assert plans("bowling") == [["Rotate Strike"], ["Aggressive"]]
+    assert plans("spectator") == [[], []]
+    assert plans("spectator", completed=True) == (
+        [["Rotate Strike / Variation"], ["Defensive / Aggressive"]] if is_bot else [[], []])
+    state.update(play_mode="chat", is_bot_match=False)
+    assert plans("spectator") == [["Rotate Strike / Variation"], ["Defensive / Aggressive"]]
+
+
+def test_approach_feedback_matches_the_odi_stage_and_repeat_rules():
+    state = live(overs=30)
+    state.update(current_over=7, last_bat_approach="rotate", bat_repeat=8)
+    prepare(state)
+    hints = _approach_payload(state, A_PICK_BAT_APPROACH, "batting")["hints"]
+    assert hints["stage"] == "Consolidation"
+    assert not hints["repeatCanBeRead"]
+    summary = {"batting_approach": "rotate", "bowling_approach": "variation", "bat_repeat": 8, "bowl_repeat": 8}
+    lines = cipl_play._predictability_lines(state, summary)
+    assert len(lines) == 1 and "Two" in lines[0]
+    summary["batting_approach"] = "ultra"
+    assert len(cipl_play._predictability_lines(state, summary)) == 2
+    state["odi_settings"]["features"]["tactics"] = False
+    assert cipl_play._predictability_lines(state, summary) == []
+
+
+def test_final_odi_over_reveals_saved_deliveries_with_the_same_result(monkeypatch):
+    import asyncio
+    from copy import deepcopy
+
+    state = live(overs=35)
+    state.update(innings=2, current_over=35, total_runs=250, target=261)
+    prepare(state)
+    normal = deepcopy(state)
+    assert cipl_play._live_final_over(state)
+    ordinary = cm.simulate_over(normal)
+
+    saved = []
+    revealed = []
+
+    async def save(_context, _mid, snapshot, *, next_action):
+        saved.append(snapshot["_rng_tick"])
+        if snapshot.get("over_in_progress"):
+            assert _approach_payload(snapshot, next_action, "batting")["overInProgress"]["revealing"]
+            with pytest.raises(ValueError, match="already in progress"):
+                cipl_picks.validate(snapshot, next_action, cipl_picks.PICK_BAT_APPROACH, 0)
+
+    async def reveal(_context, snapshot, summary):
+        assert saved[-1] == snapshot["_rng_tick"]
+        assert "FINAL OVER" in cipl_play._final_ball_text(snapshot, summary)
+        revealed.append(summary["over_timeline"][-1])
+
+    monkeypatch.setattr(cipl_play, "_ss", save)
+    monkeypatch.setattr(cipl_play, "_reveal_final_ball", reveal)
+    monkeypatch.setattr(cipl_play, "FINAL_OVER_BALL_DELAY", 0)
+    paced = asyncio.run(cipl_play._simulate_live_final_over(None, state["match_id"], state, {}))
+    assert revealed == paced["over_timeline"] == ordinary["over_timeline"]
+    assert cm.compute_result(state) == cm.compute_result(normal)
+    assert not cipl_play._live_final_over(state)
+
+    previous = live(overs=35, version="odi-approach-1")
+    previous.update(innings=2, current_over=35, total_runs=250, target=261)
+    assert not cipl_play._live_final_over(previous)
