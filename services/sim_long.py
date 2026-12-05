@@ -166,7 +166,8 @@ def render_match_setup(res, pitch_description=""):
         title = "Test match (5 days)"
         light = "day/night, pink ball" if t.get("day_night") else "red ball"
     else:
-        title = "ODI (50 ov)"
+        overs = res["innings"][0].get("max_overs") if res.get("innings") else None
+        title = f"ODI ({overs or 50} ov)"
         light = "day/night" if t.get("day_night") else "day game"
     toss = res.get("toss") or {}
     lines = [

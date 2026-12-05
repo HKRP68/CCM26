@@ -20,7 +20,7 @@ from engine.realism.context import chase_bucket
 from services import bot_captain, cipl_match as cm
 from tools.odi_reference import quantiles
 
-ARMS = ("neutral", "adaptive", "rating_gap", "green", "dead", "tactics", "mixed", "t20", "hundred")
+ARMS = ("neutral", "adaptive", "rating_gap", "green", "dead", "tactics", "mixed", "surfaces", "t20", "hundred")
 INTENTS = ("defensive", "rotate", "balanced", "aggressive", "ultra")
 PLANS = ("defensive", "balanced", "mixed", "aggressive", "variation")
 _SETTINGS = {}
@@ -52,11 +52,13 @@ def match(job):
     if is_odi and version not in _SETTINGS:
         _SETTINGS[version] = odi.new_settings(version=version)
     conditions = None
-    if arm == "mixed":
-        from services.pitch_report import WEATHERS, generate_conditions
+    if arm in ("mixed", "surfaces"):
         pitches = ("Dusty", "Green", "Dry", "Bouncy", "Even", "Hard", "Flat", "Dead")
         pitch = pitches[index % len(pitches)]
-        conditions = generate_conditions(pitch, rng, weather=WEATHERS[index // len(pitches) % len(WEATHERS)])
+        if arm == "mixed":
+            from services.pitch_report import WEATHERS, generate_conditions
+            weather = WEATHERS[index // len(pitches) % len(WEATHERS)]
+            conditions = generate_conditions(pitch, rng, weather=weather)
     strong_boost = 14 if arm == "rating_gap" else (index % 5 - 2) * 5 if arm == "mixed" else 0
     boosts = {1: strong_boost, 2: 0}
     state = cm.build_cipl_state(
@@ -81,7 +83,7 @@ def match(job):
         for _ in range(state["overs"] + 1):
             if cm.is_innings_over(state):
                 break
-            if arm == "mixed":
+            if arm in ("mixed", "surfaces"):
                 legal = cm.eligible_bowlers(state)
                 choice = (max(legal, key=lambda p: p["bowl_rating"]
                               - 2 * state["bowl_stats"][str(p["roster_id"])]["balls"] / 6)
@@ -109,7 +111,7 @@ def match(job):
                            "death": (4, 7, 3, 2, 5)}[phase]
                 state["batting_approach"] = rng.choices(INTENTS, batting)[0]
                 state["bowling_approach"] = rng.choices(PLANS, bowling)[0]
-            elif arm in ("neutral", "t20", "hundred"):
+            elif arm in ("neutral", "surfaces", "t20", "hundred"):
                 state["batting_approach"] = state["bowling_approach"] = "balanced"
             else:
                 state["bowling_approach"] = bot_captain.pick_bowling_approach(state)

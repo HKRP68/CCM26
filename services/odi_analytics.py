@@ -11,13 +11,23 @@ def public_payload(state):
     innings_no = state.get("innings", 1)
     first = state.get("inn1_approach_log") if innings_no == 2 else state.get("approach_log")
     second = state.get("approach_log") if innings_no == 2 else []
-    standings = [state.get("inn1_partnership_history") if innings_no == 2 else state.get("partnership_history"),
-                 state.get("partnership_history") if innings_no == 2 else []]
+    current_stands = list(state.get("partnership_history") or [])
+    if state.get("partnership_balls") or state.get("partnership_runs"):
+        order = state.get("batting_order") or []
+        indices = (state.get("striker_idx", 0), state.get("non_striker_idx", 1))
+        names = [order[i].get("name") if isinstance(i, int) and 0 <= i < len(order) else None
+                 for i in indices]
+        current_stands.append({"batsman1": names[0], "batsman2": names[1],
+                               "runs": state.get("partnership_runs", 0),
+                               "balls": state.get("partnership_balls", 0)})
+    standings = [state.get("inn1_partnership_history") if innings_no == 2 else current_stands,
+                 current_stands if innings_no == 2 else []]
     result = []
     for number, (rows, partnerships) in enumerate(zip((first, second), standings), 1):
         runs = legal = 0
         series = []
-        phases, spells, plans = defaultdict(lambda: [0, 0, 0]), defaultdict(lambda: [0, 0, 0]), {}
+        phases, plans = defaultdict(lambda: [0, 0, 0]), {}
+        spells, previous = [], {}
         for row in rows or ():
             runs += row["runs"]
             legal += row["balls"]
@@ -27,7 +37,14 @@ def public_payload(state):
                            "rate": round(6 * runs / legal, 2) if legal else None,
                            "required": round(6 * max(0, target - runs) / remain, 2)
                            if target and remain > 0 else None, "wickets": row["wickets"]})
-            for group in (phases[row["phase"]], spells[row["bowler"]],
+            name = row["bowler"]
+            spell = previous.get(name)
+            if spell is None or row["over"] - spell[2] > 2:
+                spell = [name, row["over"], row["over"], [0, 0, 0]]
+                previous[name] = spell
+                spells.append(spell)
+            spell[2] = row["over"]
+            for group in (phases[row["phase"]], spell[3],
                           plans.setdefault(f"{row.get('bat') or 'balanced'} / {row.get('bowl') or 'balanced'}",
                                            [0, 0, 0])):
                 group[0] += row["balls"]
@@ -36,11 +53,13 @@ def public_payload(state):
         order = ("powerplay", "middle", "death")
         result.append({"number": number, "overs": series,
                        "phases": [[p, *phases[p]] for p in order if p in phases],
-                       "bowlingOvers": [[name, *record] for name, record in spells.items()],
+                       "bowlingSpells": [[f"{name} · {first}–{last}", *record]
+                                         for name, first, last, record in spells],
                        "approaches": [[name, *record] for name, record in sorted(plans.items())],
                        "partnerships": [[p.get("batsman1"), p.get("batsman2"), p["runs"], p["balls"]]
                                         for p in (partnerships or ())]})
-    return {"innings": result, "projection": odi_approach.projection(state),
+    return {"innings": result, "currentInnings": innings_no, "scheduledOvers": state["overs"],
+            "projection": odi_approach.projection(state),
             "envelope": odi_approach.scoring_envelope(state),
             "chance": [{"over": row["over"], "chance": row["chasing"]}
                        for row in (state.get("chase_history") or ())]}

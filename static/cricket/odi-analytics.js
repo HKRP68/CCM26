@@ -27,7 +27,19 @@ function odiSeries(data, metric) {
   let labels = Array.from({ length: size }, (_, i) => String(i + 1));
   const names = ['Innings 1', 'Innings 2'];
   let series;
-  if (metric === 'chance') {
+  if (metric === 'projection') {
+    const current = data.innings[data.currentInnings - 1].overs;
+    const finish = Math.max(current.length, data.scheduledOvers);
+    const p = data.projection;
+    labels = Array.from({length: finish}, (_, i) => String(i + 1));
+    const actual = current.map(row => row.total);
+    const line = value => labels.map((_, i) => i === finish - 1 ? value
+      : i === current.length - 1 ? actual.at(-1) : null);
+    series = [{name: 'Score', type: 'line', data: actual},
+      {name: 'Projection', type: 'line', connectNulls: true, data: line(p.total)},
+      {name: 'Low', type: 'line', connectNulls: true, lineStyle: {type: 'dashed'}, data: line(p.low)},
+      {name: 'High', type: 'line', connectNulls: true, lineStyle: {type: 'dashed'}, data: line(p.high)}];
+  } else if (metric === 'chance') {
     labels = data.chance.map(row => String(row.over));
     series = [{ name: 'Chasing side', type: 'line', data: data.chance.map(row => row.chance) }];
   } else if (metric === 'five') {
@@ -50,9 +62,9 @@ function odiSeries(data, metric) {
   return {labels, series};
 }
 
-function odiTable(title, groups) {
+function odiTable(title, label, groups) {
   return `<h3>${title}</h3>` + groups.map((group, i) => group.length
-    ? `<p>Innings ${i + 1}</p><table><thead><tr><th>Plan</th><th>Balls</th><th>Runs</th><th>Wkts</th></tr></thead>
+    ? `<p>Innings ${i + 1}</p><table><thead><tr><th>${label}</th><th>Balls</th><th>Runs</th><th>Wkts</th></tr></thead>
       <tbody>${group.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(String(cell))}</td>`).join('')}</tr>`).join('')}</tbody></table>`
     : '').join('');
 }
@@ -69,10 +81,7 @@ async function renderOdiAnalysis(state, force = false) {
   const metric = document.getElementById('odi-chart-metric');
   metric.onchange = () => renderOdiAnalysis(odiCurrent, true);
   const next = JSON.stringify([state.matchId, metric.value, data]);
-  if (!force && next === odiSignature) {
-    odiChart?.resize();
-    return;
-  }
+  if (!force && next === odiSignature) return;
   odiSignature = next;
   const p = data.projection;
   const projected = p.win_probability === null
@@ -81,9 +90,9 @@ async function renderOdiAnalysis(state, force = false) {
   document.getElementById('odi-analysis-projection').textContent =
     `${projected} · ${p.remaining_wickets} expected wickets remaining to fall`;
   document.getElementById('odi-analysis-tables').innerHTML = [
-    odiTable('Phase performance', data.innings.map(row => row.phases)),
-    odiTable('Bowling figures by over', data.innings.map(row => row.bowlingOvers)),
-    odiTable('Approach combinations', data.innings.map(row => row.approaches)),
+    odiTable('Phase performance', 'Phase', data.innings.map(row => row.phases)),
+    odiTable('Bowling spells', 'Bowler · overs', data.innings.map(row => row.bowlingSpells)),
+    odiTable('Approach combinations', 'Batting / bowling', data.innings.map(row => row.approaches)),
   ].join('');
   const graph = document.getElementById('odi-analysis-chart');
   const empty = document.getElementById('odi-analysis-empty');
@@ -106,8 +115,12 @@ async function renderOdiAnalysis(state, force = false) {
   if (odiSignature !== next) return;
   if (!odiChart) {
     odiChart = echarts.init(graph, null, {renderer: 'canvas'});
-    odiChartObserver = new ResizeObserver(() => odiChart.resize());
-    odiChartObserver.observe(graph);
+    if (typeof ResizeObserver === 'function') {
+      odiChartObserver = new ResizeObserver(() => odiChart.resize());
+      odiChartObserver.observe(graph);
+    } else {
+      window.addEventListener('resize', () => odiChart.resize());
+    }
   }
   graph.setAttribute('aria-label', metric.selectedOptions[0].textContent);
   const colors = getComputedStyle(mount);
