@@ -92,7 +92,7 @@ def _validate_settings(cfg):
 
 
 def v2_enabled():
-    return os.getenv("CMU_ODI_V2_ENABLED", "0").strip().lower() in {"1", "yes", "true", "on"}
+    return os.getenv("CMU_ODI_V2_ENABLED", "1").strip().lower() in {"1", "yes", "true", "on"}
 
 
 def new_settings(*, version=None):

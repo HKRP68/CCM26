@@ -1,6 +1,6 @@
 # ODI Engine V2
 
-V2 is available for testing on new 21–50-over ODI matches. Set `CMU_ODI_V2_ENABLED=1` to opt in on a development instance. The existing `CMU_ODI_APPROACH_ENABLED` switch still controls interactive ODI entry. Roll back new matches by unsetting `CMU_ODI_V2_ENABLED` or setting it to `0`. Keep both reference directories in place. A live or saved match keeps its original engine, config, reference, intelligence version and seed. Local `/sim` reports include the seed and the V2 version metadata.
+V2 is the default for new 21–50-over ODI matches, including `/sim ODI` and the command-line simulator. `CMU_ODI_V2_ENABLED=0` selects the previous engine for new matches. An unset flag or a value of `1` selects V2. `CMU_ODI_APPROACH_ENABLED=0` pauses new interactive ODI matches. Live and saved matches keep their pinned engine, config, reference, intelligence version and seed. Keep both reference directories available while matches still use them. Local `/sim` reports include the seed and the V2 version metadata.
 
 ## Model and gameplay
 

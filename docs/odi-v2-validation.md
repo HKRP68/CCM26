@@ -1,6 +1,6 @@
 # ODI V2 validation
 
-V2 remains opt-in. The independent historical comparison and focused legality checks passed. The wider mixed simulation and repository regression gaps leave the default release gate unmet.
+V2 is the default for new ODIs by explicit owner request. The independent historical comparison and focused legality checks passed. The mixed all-out frequency and repository regression gaps remain open.
 
 ## Full seeded simulations
 

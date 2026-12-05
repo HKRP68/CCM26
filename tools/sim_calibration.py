@@ -4,8 +4,9 @@
     python -m tools.sim_calibration --format ODI --pitch Green --n 100
 
 Prints, per pitch: mean/median first-innings total, wickets, sixes, chase
-win %, rain % and tie %. Edit ``config/sim_engine.json`` (or a
-``sim_engine.local.json``) and re-run — no code changes needed.
+win %, rain % and tie %. ODI V2 delivery tuning comes from
+``config/odi_v2.json``. Shared conditions and other formats use
+``config/sim_engine.json`` and its local overrides.
 """
 
 import argparse

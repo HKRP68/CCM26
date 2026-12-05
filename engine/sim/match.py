@@ -8,11 +8,12 @@ does is driven by ``config/sim_engine.json``; this module is only the loop:
 toss, innings, overs, sessions, rain, new balls, follow-on, declarations.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional
 
 from engine import pitch_registry
 from engine.batter_confidence import maiden_pressure_hook
+from engine.realism import odi, odi_v2
 from engine.sim import (ball_aging, commentary, drama, factors, outcome,
                         rain_dls, situation, stadium as stadium_mod, weather as weather_mod)
 from engine.sim.config import get_config
@@ -866,6 +867,8 @@ def setup_comm(m):
 
 def simulate_match(setup, cfg=None):
     """Play one match. Returns a JSON-serialisable result dict."""
+    if setup.fmt == "ODI" and setup.odi_settings is None and odi.v2_enabled():
+        setup = replace(setup, odi_settings=odi.new_settings(version=odi_v2.VERSION))
     cfg = cfg or get_config()
     m = _Match(setup, cfg)
     result = m.run()

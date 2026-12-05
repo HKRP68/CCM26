@@ -19,7 +19,7 @@ from tools.calibrate_odi_approach import team
 def live(overs=50, pitch="Hard", seed=17, version=odi_v2.VERSION):
     return cm.build_cipl_state(800, overs, 1, 2, 11, 22, team(1, 0), team(2, 0), "One", "Two",
                                50, pitch_type=pitch, ball_format="ODI", rng_seed=seed,
-                               odi_settings=odi.new_settings(version=version),
+                               odi_settings=odi.new_settings(version=version) if version is not None else None,
                                conditions={"weather": "Overcast", "humidity": "High",
                                            "wind_strength": "Strong", "day_night": "Night",
                                            "dew": "Heavy"})
@@ -58,9 +58,8 @@ def test_probability_pipeline(over, faced, wickets, batting, bowling, pitch, dew
 
 def test_pinning_and_hidden_plans(monkeypatch):
     monkeypatch.delenv("CMU_ODI_V2_ENABLED", raising=False)
-    assert odi.new_settings()["version"] == "odi-approach-1"
-    monkeypatch.setenv("CMU_ODI_V2_ENABLED", "1")
-    state = live()
+    state = live(version=None)
+    assert odi.settings(state)["version"] == odi_v2.VERSION
     prepare(state)
     reading = odi_approach.advice(state, batting=True)
     matrix = bot_tactics.payoff_matrix(state, state["current_bowler"])
@@ -70,7 +69,11 @@ def test_pinning_and_hidden_plans(monkeypatch):
     payload = odi_analytics.public_payload(state)
     assert not payload["innings"][0]["approaches"]
     monkeypatch.setenv("CMU_ODI_V2_ENABLED", "0")
+    previous = live(version=None)
+    assert odi.settings(previous)["version"] == "odi-approach-1"
     assert odi.settings(json.loads(json.dumps(state)))["version"] == odi_v2.VERSION
+    monkeypatch.delenv("CMU_ODI_V2_ENABLED")
+    assert odi.settings(json.loads(json.dumps(previous)))["version"] == "odi-approach-1"
 
 
 def test_surface_and_window_change_the_attack_risk():

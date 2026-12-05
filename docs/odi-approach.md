@@ -1,6 +1,6 @@
 # ODI Approach experiment
 
-The ODI experiment is available by default. **CMU_ODI_APPROACH_ENABLED** defaults to **1**. The experiment supports **/letsplay ODI @user**, **/letsplay 50**, **/lpbot ODI app** and **/lpbot 50 chat**. Reply to a player's message when omitting their username. **/lpbot** carries the chosen format through the difficulty prompt and remembers the chat or Mini App preference.
+Interactive ODI entry is available by default. **CMU_ODI_APPROACH_ENABLED** defaults to **1**. New ODIs use V2 by default. Play with **/letsplay ODI @user**, **/letsplay 50**, **/lpbot ODI app** or **/lpbot 50 chat**. Reply to a player's message when omitting their username. **/lpbot** carries the chosen format through the difficulty prompt and remembers the chat or Mini App preference. [ODI V2 engine guide](odi-engine-v2.md)
 
 ## Any length from 21 to 50 overs
 
@@ -14,7 +14,7 @@ A paired-seed regression compared 24 innings of 50-over ODI play before and afte
 
 **matches.ball_format** is written as **ODI** for every such match, including Challenge League ones, so the career split below holds after the live state is gone.
 
-Set **CMU_ODI_APPROACH_ENABLED=0** to pause new ODI matches. Existing ODI matches use their saved tuning, engine version, reference version and reference SHA-256. Keep the reference version on disk while any save uses it. If a saved reference is unavailable, restore the pinned file and use **/rcl** to continue. A future tuning or data release should use a new version and retain the old settings reader for unfinished matches.
+Set **CMU_ODI_APPROACH_ENABLED=0** to pause new interactive ODI matches. Set **CMU_ODI_V2_ENABLED=0** to use the previous engine for new matches. Existing ODI matches use their saved tuning, engine version, reference version and reference SHA-256. Keep the reference version on disk while any save uses it. If a saved reference is unavailable, restore the pinned file and use **/rcl** to continue. A future tuning or data release should use a new version and retain the old settings reader for unfinished matches.
 
 ## ODI tournaments
 
