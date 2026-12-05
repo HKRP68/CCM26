@@ -24,6 +24,7 @@ from services.player_service import get_random_player_by_rarity, get_player_valu
 from services.cooldown_service import check_cooldown, format_remaining
 from services.card_generator import generate_card
 from services.activity_service import log_activity
+from services.economy_transactions import lock_user_for_update
 from services.flags import get_flag
 from services.fancy_text import compact_value
 from services import rich_message as R
@@ -629,6 +630,8 @@ async def release_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         rating = player.rating if player else 0
         mention = f'@{tg_user.username}' if tg_user.username else (tg_user.first_name or 'Owner')
 
+        # Another release can commit while Telegram edits the card.
+        user = lock_user_for_update(session, user)
         user.total_coins += sell_val
         log_activity(session, user.id, "release", f"Released {name} for {sell_val:,}",
                      coins_change=sell_val, player_name=name)
