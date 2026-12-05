@@ -371,6 +371,28 @@ Gated by `intel_enabled(season, "spectator")` — the commands return a clear
 
 ---
 
+## Phase 5 — Post-auction report & grades (`post_auction`)
+
+`services/auction_postauction.py` is the finished-auction wrap-up. It composes
+the existing squad report (`auction_squad_report.team_data` / `summary_lines`)
+and the analytics reads — no new squad or price maths — into two commands:
+
+| command | shows |
+|---|---|
+| `/agrades` | an **analytical** A–F grade per franchise |
+| `/arecap` | the season recap: total spend, headline buys, each squad |
+
+The grade is **explicitly labelled analytical** — a reading of squad strength
+against the field average plus how well the squad meets the auction's own rules
+(role minimums, squad size, overseas), not a verdict on real quality, and the
+card says so. `grade_franchise` returns the letter, a 0–100 score, the average
+OVR and the reasons; `grade_all` grades every franchise against the shared field
+average. Both commands are meaningful only once `season.status ==
+STATUS_COMPLETED`; before that each returns a clear "still running" note. Gated
+by `intel_enabled(season, "post_auction")`.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
@@ -390,7 +412,8 @@ pip install -r requirements.txt --ignore-installed blinker
 python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py \
   tests/test_auction_dashboard.py tests/test_auction_strategy.py \
   tests/test_auction_smart_chat.py tests/test_auction_analytics.py \
-  tests/test_auction_commentary.py tests/test_auction_spectator.py
+  tests/test_auction_commentary.py tests/test_auction_spectator.py \
+  tests/test_auction_postauction.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -425,6 +448,6 @@ Phase 2 — scouting & valuation — have shipped; see the sections above.)
   `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
   existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
   the event log / job queue so they never delay a bid or extend the timer.
-  **Analytics, drama commentary and spectator predictions have shipped** (see
-  the sections above); `graphics` is deferred this round and stays an inert
-  no-op.
+  **Analytics, drama commentary, spectator predictions and the post-auction
+  report & grades have shipped** (see the sections above); `graphics` is the one
+  deferred piece and stays an inert no-op.

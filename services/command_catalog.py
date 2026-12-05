@@ -146,6 +146,8 @@ COMMAND_CATEGORIES = (
         '/arecords - Most-contested lots and best-value buys from this auction',
         '/apredict - Guess the on-block lot\'s price (spectator game — never affects the auction; admin must enable Spectator)',
         '/apredictors - Spectator prediction leaderboard (closest guesses win; aliases /aguessboard)',
+        '/agrades - Post-auction analytical A–F grade per franchise (admin must enable Post-auction; after the auction finishes)',
+        '/arecap - Post-auction recap: total spend, headline buys and each squad',
         '/aretlock /apicks - Who kept whom, and the expansion picks',
         '/aretained - Every team\'s retained players, tap a team to expand',
         "/arelease [player] - Owners: release one of your kept players back into the auction (his price returns to your purse) while the retention / release window is open; bare lists them as buttons",

@@ -53,6 +53,8 @@ COMMANDS = (
     ('auction', ('arecords',), 'arecords_handler'),
     ('auction', ('apredict',), 'apredict_handler'),
     ('auction', ('apredictors', 'aguessboard'), 'apredictors_handler'),
+    ('auction', ('agrades', 'agrade'), 'agrades_handler'),
+    ('auction', ('arecap',), 'arecap_handler'),
     ('auction', ('asoldlist',), 'asoldlist_handler'),
     ('auction', ('aunsoldlist',), 'aunsoldlist_handler'),
     ('auction', ('aleaderboard', 'alb'), 'aleaderboard_handler'),

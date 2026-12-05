@@ -44,6 +44,7 @@ from database import get_session
 from services import auction_antispam as SPAM
 from services import auction_analytics as AN
 from services import auction_spectator as SP
+from services import auction_postauction as PA
 from services import auction_dashboard as D
 from services import auction_intel as AI
 from services import auction_rich as AR
@@ -789,6 +790,10 @@ PREDICT_USAGE = ("Guess what the lot on the block will sell for:\n"
                  "<code>/apredict 2</code> (₹2 Cr) or <code>/apredict 75L</code>.\n"
                  "Just for fun — it never affects the auction.")
 
+POSTAUCTION_OFF = ("🔒 The post-auction report is off for this auction.\n"
+                   "An auction admin can switch it on in the auction's "
+                   "🧠 Intelligence settings.")
+
 ANALYTICS_OFF = ("🔒 Auction analytics are off for this auction.\n"
                  "An auction admin can switch them on in the auction's "
                  "🧠 Intelligence settings.")
@@ -1248,6 +1253,31 @@ async def apredictors_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     except Exception:
         logger.exception("apredictors failed")
         await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — post-auction report (flag-gated: "post_auction")
+# ════════════════════════════════════════════════════════════════════
+# Read-only wrap-up once the auction has finished: analytical A–F franchise
+# grades and a season recap, composed from the squad report and the analytics
+# reads. Public auction info; meaningful only when the season is completed.
+
+async def _postauction_command(update, context, builder):
+    def build(session, season):
+        if not A.intel_enabled(season, "post_auction"):
+            return POSTAUCTION_OFF
+        return builder(session, season)
+    await _view(update, context, build)
+
+
+async def agrades_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/agrades</code> — an analytical A–F grade per franchise."""
+    await _postauction_command(update, context, PA.grades_block)
+
+
+async def arecap_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/arecap</code> — the season wrap-up: spend and headline buys."""
+    await _postauction_command(update, context, PA.recap_block)
 
 
 def _split_two(raw):

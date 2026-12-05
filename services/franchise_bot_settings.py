@@ -94,6 +94,7 @@ _add('intel', [
     ('analytics','Auction analytics','bool','on or off'),
     ('commentary','Drama commentary','bool','on or off'),
     ('spectator','Spectator predictions','bool','on or off'),
+    ('post_auction','Post-auction report & grades','bool','on or off'),
 ])
 GROUP_LABELS = {'general':'Season & purse','squad':'Squad rules','clock':'Clock & bidding',
                 'retention':'Retention','draft':'Draft & RTM','trades':'Trades',

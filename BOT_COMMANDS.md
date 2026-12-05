@@ -615,6 +615,8 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 | `/arecords` 👥 | — | Auction records: most-contested lots (live bid counts) and best-value buys (rating per lakh). Requires **Analytics** enabled |
 | `/apredict <amount>` 👥 | — | Spectator game: guess the on-block lot's price. Requires **Spectator predictions** enabled; cosmetic points only — never affects the auction |
 | `/apredictors` 👥 | `/aguessboard` | Spectator prediction leaderboard (closest guesses win). Requires **Spectator predictions** enabled |
+| `/agrades` 👥 | `/agrade` | Post-auction analytical A–F grade per franchise (strength vs. field + rules met; not a real-quality verdict). Requires **Post-auction** enabled; after the auction finishes |
+| `/arecap` 👥 | — | Post-auction recap: total spend, headline buys and each squad. Requires **Post-auction** enabled |
 
 **Smart chat** (admin enables **Smart chat**): in an auction group you can just type
 informational questions and the bot answers from the readers above — `stats <player>`,

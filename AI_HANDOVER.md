@@ -154,17 +154,41 @@ season carries the intel config forward.
   empty-state + table. Combined intel + franchise-auction run: **207 passed, 1 pre-existing
   fail** (`DetailsJsonContractTests`).
 
-### Next step
-Module 7 — Post-auction & Hall of Fame (flag `post_auction`): new
-`services/auction_postauction.py` composing `auction_squad_report.team_data`/`summary_lines`
-(`services/auction_squad_report.py:34/72`) into a per-franchise assessment + a **labelled-
-analytical** grade (A–F from squad ratings vs needs), plus verified records. Commands
-`/agrades` (franchise assessment) and `/arecap` (season summary). Meaningful only when
-`season.status == STATUS_COMPLETED` (`auction_service.py:124`); otherwise a clear "auction
-still running" note. Gate on `intel_enabled(season,"post_auction")`. After it lands: run the
-full baseline and **open the single combined PR into `main`** (never a direct push) — and offer
-the user the PR-structure choice recorded in the Phases 3–5 plan (merge #550 first vs. one
-combined PR), since this branch's commits ride PR #550 until it merges.
+### Module 7 — Post-auction report & grades (`post_auction`) — DONE (committed)
+- **`services/auction_postauction.py`** (new, read-only): `grade_franchise(session, season,
+  team, *, field_avg)` composes `auction_squad_report.team_data` into a **labelled-analytical**
+  A–F grade — `strength` (0..60, squad avg OVR vs the field) + `completeness` (0..40, minus
+  danger warnings / role gaps / squad-size shortfall) → 0..100 score → letter via `_BANDS`
+  (A≥85, B≥70, C≥55, D≥40, else F) — with avg OVR, spend, and `reasons`. `grade_all` grades
+  every franchise against the shared field average, best first. `grades_block` (`/agrades`) and
+  `recap_block` (`/arecap`, reuses `auction_analytics.spend_leaderboard`/`most_expensive`) →
+  `(blocks, html)`. Both return a "still running" note unless `is_complete(season)`
+  (`status == STATUS_COMPLETED`). The grade card states plainly it is analytical, "not a verdict
+  on real quality".
+- **`handlers/auction.py`**: `import auction_postauction as PA`; `POSTAUCTION_OFF`;
+  `_postauction_command` gates on `intel_enabled(…, "post_auction")` then posts via `_view`;
+  `agrades_handler`/`arecap_handler`. Public auction info.
+- **Wiring:** registry `('agrades','agrade')`, `('arecap',)`; `command_catalog` two lines;
+  settings `('post_auction',…)`; admin `("post_auction","🎓 Post-auction & grades")`.
+- **Tests:** `tests/test_auction_postauction.py` (9) — gate; stronger squad grades higher;
+  "still running" before completion (grades + recap); table + analytical label; squad short of
+  the minimum marked down; recap totals + headline buys. Full sweep (all 9 intel suites +
+  bidding/features/franchise/settings_ui/room_ux): **489 passed, 1 pre-existing fail**
+  (`DetailsJsonContractTests`).
+
+### Phases 3–5 — ALL SEVEN MODULES LANDED
+Dashboard, strategy room, smart chat, analytics, drama commentary, spectator, post-auction are
+all committed/pushed on `ccr-bb2d2702-x4oytm`, each flag-gated and off by default; `graphics`
+stays an inert no-op this round. **New commands:** `/myauction`, `/aneed`, `/abestxi`,
+`/atarget`, `/aanalytics`, `/arecords`, `/apredict`, `/apredictors` (`/aguessboard`),
+`/agrades`, `/arecap`; plus the event-driven `commentary` (no command) and the `smart_chat`
+group listener. Ten `intel_modules` now wired in settings + admin.
+
+### Next step — open the combined PR into `main`
+Run the full baseline once more, then **open one combined PR into `main`** (never a direct
+push). Because this branch's commits ride **PR #550** until it merges, offer the user the
+PR-structure choice from the plan: (a) merge #550 first so Phases 3–5 are a distinct PR, or
+(b) accept one combined PR. Do not open a second branch without explicit permission.
 
 ---
 
