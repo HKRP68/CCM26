@@ -6,7 +6,7 @@ V2 is available for testing on new 21–50-over ODI matches. Set `CMU_ODI_V2_ENA
 
 The deterministic delivery model starts with observed physical-delivery counts. Hierarchical smoothing supplies the prior for the innings, phase, wickets and chase state. The ten scoring windows adjust the within-phase distribution. Player ability, pitch, conditions, ball age, batter state and tactical intent adjust that distribution before a separate draw. The same probabilities feed the existing captain solver and the advisory options. Win forecasts are read by the interface and the captaincy evaluator. They never alter the probability of a delivery.
 
-V2 defines eight pitches and five-over scoring windows. The pitch envelope is an advisory engineering reference and scales with the available overs and conditions. The laws and existing innings state determine maximum legal balls, successful chases and dismissals. A well-set batter and a long stand can improve execution within bounds. Hitting a milestone has no simulation effect. Optional features for weather, tactical modifiers, historical head-to-head and historical form are pinned in `config/odi_v2.json`. Both historical player effects start off. The pinned ball rule supports one ball, two balls, or two until the end of over 34 and one retained thereafter.
+V2 defines eight pitches and five-over scoring windows. The pitch envelope uses the 10th, 25th, 75th and 90th percentiles from 64 seeded, ratings-matched, Balanced matches per pitch. The fifth value marks extreme scores for monitoring. New matches pin the envelope alongside the delivery config. The display scales the reference with available overs and conditions. [Surface calibration](odi-v2-validation/surfaces.json) The laws and existing innings state determine maximum legal balls, successful chases and dismissals. A well-set batter and a long stand can improve execution within bounds. Hitting a milestone has no simulation effect. Optional features for weather, tactical modifiers, historical head-to-head and historical form are pinned in `config/odi_v2.json`. Both historical player effects start off. The pinned ball rule supports one ball, two balls, or two until the end of over 34 and one retained thereafter.
 
 The existing interactive scorecard and rain paths still own legal balls, extras, free hits, bowler allocation, substitutions and results. The standalone `/sim ODI` adapter uses the same V2 probabilities with the existing standalone fixture and scorecard types. Standalone reports suppress synthetic wagon coordinates in V2. Player data and career-stat schemas require no migration. The existing Dead-pitch selectability rule still applies.
 
@@ -32,6 +32,8 @@ The builder excludes reduced and unverified outcomes, first innings that finish 
 | Hypothesis | `9563f0f` | Generated input, rule-based state machines and invariants |
 
 The four MIT references and CrickX's mechanics informed the design, with separate Apache 2.0 references for SimCricketX and ECharts and MPL 2.0 for Hypothesis. Runtime gameplay uses Python's existing simulator dependencies. DuckDB and Hypothesis are development dependencies. The ECharts distribution retains its Apache license and NOTICE.
+
+Recorded checks and the release gate are in the [validation report](odi-v2-validation.md).
 
 ## Reproduce
 

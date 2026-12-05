@@ -107,14 +107,25 @@ def _players(state, bowler):
     return striker, partner, bowler if bowler is not None else state.get("current_bowler") or {}
 
 
-def _dew(state):
-    cond = state.get("conditions") or {}
-    dew = str(cond.get("dew") or "").lower()
+def _dew(conditions):
+    dew = str(conditions.get("dew") or "").lower()
     return {"light": 0.33, "moderate": 0.66, "heavy": 1.0}.get(dew, 0.0)
 
 
-def _v2_context(state, striker, bowler):
+def _conditions_at_delivery(state, v2):
     conditions = state.get("conditions") or {}
+    if not v2 or state.get("current_ball") or not conditions.get("timeline"):
+        return conditions
+    position = (state["innings"], state["current_over"])
+    due = (event.get("set") or {} for event in conditions["timeline"]
+           if not event.get("done") and (event["inn"], event["over"]) <= position)
+    published = dict(conditions)
+    for change in due:
+        published.update(change)
+    return published
+
+
+def _v2_context(state, striker, bowler, conditions):
     weather = conditions.get("weather") or "Clear and Sunny"
     humidity = conditions.get("humidity")
     if not isinstance(humidity, (int, float)):
@@ -155,6 +166,7 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
                          required, pitch, fmt.name, total)
     bond = chemistry.partnership_bond(striker, partner) if striker and partner else 0
     carry = state.get("approach_carry") or {}
+    conditions = _conditions_at_delivery(state, v2)
     return BallContext(
         format_name="ODI", over=done // 6, ball_in_over=done % 6, innings=innings,
         balls_per_over=6, innings_balls=total, runs=state["total_runs"], wickets=state["total_wickets"],
@@ -166,7 +178,7 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
         bowling_type=cm.approach_bowling_type(bowl),
         batter_runs=faced.get("runs", 0), balls_faced=faced.get("balls", 0),
         batting_position=state.get("striker_idx", 0) + 1,
-        pitch=pitch, dew=_dew(state),
+        pitch=pitch, dew=_dew(conditions),
         pitch_wear=(min(1.0, (done + (state.get("odi_first_balls", 0) if innings == 2 else 0)) / 600)
                     if v2 else pitch_state.carry_wear(innings, done, total)),
         free_hit=bool(state.get("free_hit") if free_hit is None else free_hit),
@@ -177,7 +189,7 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
                "last_bat": state.get("last_bat_approach"), "last_bowl": state.get("last_bowl_approach"),
                "carry": 0.015 if carry else 0.0,
                "fielding": cm._fielding_quality(state.get("bowl_xi") or []) if bowl else 60,
-               **(_v2_context(state, striker, bowl) if v2 else {})},
+               **(_v2_context(state, striker, bowl, conditions) if v2 else {})},
     )
 
 

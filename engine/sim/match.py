@@ -872,7 +872,8 @@ def simulate_match(setup, cfg=None):
     from engine.sim import report
     payload = report.build_result(m, result)
     if m.odi_settings:
-        payload["odi_engine"] = {key: m.odi_settings[key] for key in
-                                 ("version", "probability_version", "reference_version",
-                                  "intelligence_version", "config_sha256", "reference_sha256")}
+        version_keys = ("version", "probability_version", "reference_version", "intelligence_version",
+                        "config_sha256", "reference_sha256", "scoring_envelope_version",
+                        "scoring_envelope_sha256")
+        payload["odi_engine"] = {key: m.odi_settings[key] for key in version_keys if key in m.odi_settings}
     return payload

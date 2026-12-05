@@ -101,8 +101,14 @@ def new_settings(*, version=None):
         use_v2 = v2_enabled() if version is None else version == odi_v2.VERSION
         if version not in (None, "odi-approach-1", odi_v2.VERSION):
             raise ValueError("Unknown ODI engine version.")
-        cfg = json.loads((odi_v2.SETTINGS if use_v2 else _SETTINGS).read_bytes())
+        raw_config = (odi_v2.SETTINGS if use_v2 else _SETTINGS).read_bytes()
+        cfg = json.loads(raw_config)
         if use_v2:
+            envelope_raw = odi_v2.SETTINGS.with_name("odi_v2_scoring_envelopes.json").read_bytes()
+            envelope = json.loads(envelope_raw)
+            cfg["pitch_envelope"] = envelope["pitch"]
+            cfg["scoring_envelope_version"] = envelope["version"]
+            cfg["scoring_envelope_sha256"] = hashlib.sha256(envelope_raw).hexdigest()
             odi_v2.validate(cfg)
         else:
             _validate_settings(cfg)
@@ -115,7 +121,7 @@ def new_settings(*, version=None):
             profile = odi_v2.intelligence(version, cfg["intelligence_sha256"])
             if profile.get("version") != cfg["intelligence_version"]:
                 raise ValueError("Invalid ODI intelligence version.")
-            cfg["config_sha256"] = hashlib.sha256(odi_v2.SETTINGS.read_bytes()).hexdigest()
+            cfg["config_sha256"] = hashlib.sha256(raw_config).hexdigest()
         cfg["reference_sha256"] = entry["sha256"]
         validate_reference(cfg)
         return cfg

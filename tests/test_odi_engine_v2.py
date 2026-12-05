@@ -188,3 +188,18 @@ def test_v2_rain_target_and_scaled_windows():
     assert state["target"] > 0
     assert state["odi_first_balls"] <= 180
     assert first > 0
+
+
+def test_advice_prices_the_same_due_weather_as_delivery():
+    from services import weather_drift
+    state = live()
+    prepare(state)
+    state["conditions"]["timeline"] = [
+        {"inn": 1, "over": 1, "set": {"weather": "Overcast", "dew": "Heavy"}, "done": False}
+    ]
+    before = odi_approach.delivery_model(state)
+    assert not state["conditions"]["timeline"][0]["done"]
+    weather_drift.apply_due(state)
+    after = odi_approach.delivery_model(state)
+    assert odi_approach.probabilities(before, "rotate", "mixed") == odi_approach.probabilities(
+        after, "rotate", "mixed")

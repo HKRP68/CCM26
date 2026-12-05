@@ -8,13 +8,14 @@ from statistics import mean
 
 from engine.realism import odi, odi_v2
 from engine.realism.context import BallContext
-from services import bot_tactics, cipl_match as cm, odi_approach
+from services import bot_captain, bot_tactics, cipl_match as cm, odi_approach
 from services.pitch_report import WEATHERS
 from tools.calibrate_odi_approach import team
 
 
 def tactics(cfg):
     batting, bowling = Counter(), Counter()
+    regrets = {difficulty: {"bat": [], "bowl": []} for difficulty in ("easy", "normal", "hard")}
     seen = set()
     for i, (pitch, weather, window, innings) in enumerate(
             product(cfg["pitch"], WEATHERS, range(10), (1, 2))):
@@ -53,8 +54,19 @@ def tactics(cfg):
             batting[bot_tactics.BAT_KEYS[max(range(5), key=column.__getitem__)]] += 1
         for row in matrix:
             bowling[bot_tactics.BOWL_KEYS[min(range(5), key=row.__getitem__)]] += 1
+        bat_values = dict(zip(bot_tactics.BAT_KEYS, map(mean, matrix)))
+        bowl_values = dict(zip(bot_tactics.BOWL_KEYS, map(mean, zip(*matrix))))
+        for difficulty, values in regrets.items():
+            state["bot_difficulty"] = difficulty
+            bat_pick = bot_captain.pick_batting_approach(state)
+            bowl_pick = bot_captain.pick_bowling_approach(state)
+            values["bat"].append(max(bat_values.values()) - bat_values[bat_pick])
+            values["bowl"].append(bowl_values[bowl_pick] - min(bowl_values.values()))
     return {"contexts": len(seen), "approach_pairs": 25 * len(seen),
-            "batting_best_responses": dict(batting), "bowling_best_responses": dict(bowling)}
+            "batting_best_responses": dict(batting), "bowling_best_responses": dict(bowling),
+            "mean_utility_regret_by_difficulty": {
+                key: {side: mean(values) for side, values in sides.items()}
+                for key, sides in regrets.items()}}
 
 
 def calibration(cfg, folder, split):
