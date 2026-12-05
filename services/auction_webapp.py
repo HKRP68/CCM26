@@ -21,6 +21,7 @@ from services import retention_negotiation as RN
 from services import auction_antispam as SPAM
 from services.admin_ids import (ADMIN_ID_ENV_VARS, OWNER_ID_ENV_VARS,
                                 configured_owner_ids, is_bot_admin, parse_id_list)
+from services.auction_roles import canonical_role
 
 
 class AccessError(A.AuctionError):
@@ -347,10 +348,11 @@ def arena_payload(db, season, tg_id):
 
 def pool_payload(db, season, data):
     query = db.query(AuctionLot).filter_by(season_id=season.id)
-    for key, column in (("status", AuctionLot.status), ("role", AuctionLot.category),
-                        ("set_name", AuctionLot.set_name)):
+    for key, column in (("status", AuctionLot.status), ("set_name", AuctionLot.set_name)):
         if data.get(key):
             query = query.filter(column == str(data[key])[:120])
+    if data.get("role"):
+        query = query.filter(AuctionLot.category == canonical_role(str(data["role"])[:120]))
     if data.get("query"):
         needle = str(data['query'])[:100].replace('%', '').replace('_', '')
         query = query.filter(AuctionLot.name.ilike('%' + needle + '%'))

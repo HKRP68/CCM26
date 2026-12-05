@@ -7,34 +7,10 @@ import re
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
-from services.franchise_bot_registry import COMMANDS
+from services.franchise_bot_registry import COMMANDS, NATIVE_COMMANDS
 
 PAGE_SIZE = 7
 SEARCH_KEY = 'franchise_command_search'
-NATIVE_COMMANDS = (
-    (('auction', 'start', 'menu'), 'Open the auction workspace and your current roles.'),
-    (('auctions',), 'Choose an existing auction from the shared database.'),
-    (('newauction',), 'Create an auction with guided setup.'),
-    (('addauteam',), 'Preview and add teams in setup. /addauteam Team One - @owner, @co_owner | Team Two - 123456789. You can also paste one team per line.'),
-    (('bind',), 'Bind an auction to its Telegram group.'),
-    (('settings',), 'Manage every auction rule in the private controls.'),
-    (('roles',), 'Show your current global and franchise roles.'),
-    (('id',), 'Show Telegram user and group IDs; reply to identify another user.'),
-    (('help',), 'Read the retention, picks, bidding and publishing walkthrough.'),
-    (('sampleplayers',), 'Download the example player CSV.'),
-    (('importplayers',), 'Import player CSV in the bound auction group.'),
-    (('cancel',), 'Cancel an unfinished guided input.'),
-    (('commands', 'cmds'), 'Search all commands and aliases: /commands retention or /commands trade.'),
-)
-
-_TRADE_HELP = {
-    'atrade': 'Propose a player and cash trade with another franchise.',
-    'atrades': 'Show the trade log and open offers.',
-    'atradecash': 'Set the cash component of your current offer.',
-    'atradecancel': 'Cancel your offer or decline one made to you.',
-    'atradeblock': 'List players available for trading and manage your trade block.',
-}
-
 _DRAFT_HELP = {
     'dautofill':('/dautofill','Draft Admin: preview filling every remaining slot for all franchises. Respects draft order, prices, purses, category/rating rules and player versions. One confirmation applies the complete plan atomically; nothing is signed if completion is impossible.'),
     'autodraft':('/autodraft','Alias for /dautofill. Review the complete allocation and final purses before confirming.'),
@@ -139,7 +115,8 @@ def command_catalogue(query=''):
     # manually shortened menu, decides which command names and aliases appear.
     from services import auction_rich as AR
     reference={}
-    for section, rows in (*AR.ADMIN_SECTIONS, AR.PLAYER_SECTION, AR.BOT_ADMIN_SECTION):
+    for section, rows in (*AR.ADMIN_SECTIONS, AR.PLAYER_SECTION,
+                          *AR.INTELLIGENCE_SECTIONS, AR.BOT_ADMIN_SECTION):
         for usage, description in rows:
             for name in re.findall(r'/([a-z][a-z0-9_]*)', usage):
                 reference.setdefault(name,(section,usage,description))
@@ -152,7 +129,7 @@ def command_catalogue(query=''):
             continue
         section,usage,description=next((reference[name] for name in names if name in reference),
             ('🤝 Trades' if module=='trade' else '🔨 Auction commands','/'+names[0],
-             _TRADE_HELP.get(names[0],'Open /adminhelp for usage, or /atradehelp for trade examples.')))
+             'Open /adminhelp for usage.'))
         result.append(dict(names=names,section=section,usage=usage,description=description))
     for names,description in NATIVE_COMMANDS:
         result.append(dict(names=names,section='🏠 Workspace',usage='/'+names[0],description=description))

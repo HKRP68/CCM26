@@ -96,6 +96,30 @@ class SquadWarningTests(F.FeatureCase):
         with self.assertRaisesRegex(self.A.AuctionError, 'limit'):
             self.sign()
 
+    def test_batter_and_batsman_share_one_squad_role(self):
+        A = self.A
+        self.season.max_squad_size = 3
+        self.season.retention_categories_json = '["Batsman"]'
+        self.sign(role='Batsman')
+        self.sign(role='Batter')
+        self.session.commit()
+        self.assertEqual({'Batsman': 2}, A.role_counts(self.session, self.mumbai.id))
+
+        self.season.role_minimums_json = '{"Batter":3}'
+        A.set_role_rules(self.session, self.season, A.role_minimums(self.season),
+                         {'Batsman': 3})
+        self.assertEqual({'Batsman': 3}, A.role_minimums(self.season))
+        self.assertIn('reserved for 1 Batsman', str(self.warnings()))
+        A.add_players_to_pool(self.session, self.season, [self.player(role=' BATTER ')])
+        lot = self.start()
+        A.place_bid(self.session, self.season, lot, self.mumbai,
+                    A.next_min_bid(self.season, lot), now=F.NOW)
+        A.sell_lot(self.session, self.season, lot, now=F.NOW)
+        self.assertEqual({'Batsman': 3}, A.role_counts(self.session, self.mumbai.id))
+        self.assertIn('Batsman: 3/3', str(self.warnings()))
+        with self.assertRaisesRegex(A.AuctionError, 'limit'):
+            A.check_role_ceiling(self.session, self.season, self.mumbai, 'Batter')
+
     def test_overseas_minimum_reserves_slots_and_accepts_an_overseas_signing(self):
         self.sign(18)
         self.season.min_overseas = 2

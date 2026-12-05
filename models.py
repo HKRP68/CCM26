@@ -3,11 +3,13 @@
 from datetime import datetime, timedelta
 from sqlalchemy import (
     Column, Integer, BigInteger, String, Float, Boolean, DateTime, ForeignKey, Index,
-    JSON, LargeBinary, Text, UniqueConstraint, text
+    JSON, LargeBinary, Text, UniqueConstraint, case, func, text
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
 from config import LEGACY_TOURNAMENT_SEASON
 from database import Base
+from services.auction_roles import BATTING_ALIASES, BATTING_ROLE, canonical_role
 
 
 class User(Base):
@@ -4922,7 +4924,7 @@ class AuctionLot(Base):
     # ── The snapshot ───────────────────────────────────────────────────
     name = Column(String(150), nullable=False, index=True)
     rating = Column(Integer, default=70, nullable=False)
-    category = Column(String(30), default="Batsman", nullable=False)
+    _category = Column("category", String(30), default=BATTING_ROLE, nullable=False)
     country = Column(String(60), default="Unknown", nullable=False)
     # Whether this player is overseas FOR THIS AUCTION: their country differed
     # from AuctionSeason.home_country at pool-build time. A boolean because
@@ -5014,6 +5016,22 @@ class AuctionLot(Base):
     player = relationship("Player")
     sold_to = relationship("AuctionFranchise", foreign_keys=[sold_to_id])
     current_bidder = relationship("AuctionFranchise", foreign_keys=[current_bidder_id])
+
+    @hybrid_property
+    def category(self):
+        """The squad role, resolved from the category stored in the lot snapshot."""
+        return canonical_role(self._category)
+
+    @category.setter
+    def category(self, value):
+        self._category = value
+
+    @category.expression
+    def category(cls):
+        return case(
+            (func.lower(func.trim(cls._category)).in_(BATTING_ALIASES), BATTING_ROLE),
+            else_=cls._category,
+        )
 
     __table_args__ = (
         Index("ix_auction_lot_player_unique", "season_id", "player_id", unique=True),

@@ -259,6 +259,80 @@ featured competitions set, SEASON STATS shows every competition (today's behavio
 
 ---
 
+## Batter roles in Franchise Auction
+
+- `models.py` and `services/auction_roles.py` resolve Batter and Batsman to
+  the same squad role in Python and SQL. The stored lot category stays
+  available in the original snapshot column.
+- `services/auction_service.py` applies the same role to squad limits
+  and retention eligibility. `services/auction_preseason.py` and
+  `services/auction_webapp.py` accept both labels in role filters.
+- `tests/test_auction_squad_warnings.py` covers mixed-role totals and bid
+  limits. `tests/test_auction_webapp.py` covers the pool filter.
+- On the baseline at `0f2947e`, 144 tests passed with
+  `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q
+  -o faulthandler_timeout=35 tests/test_auction_squad_warnings.py
+  tests/test_auction_trade.py tests/test_auction_retention.py
+  tests/test_auction_simulate_finish.py`. The new squad test reproduced the
+  split counts on the original code and passed with the fix.
+- With the fix, the same auction suite passed 145 tests. The same command
+  with `tests/test_auction_webapp.py tests/test_auction_preseason.py
+  tests/test_franchise_draft.py tests/test_franchise_draft_autofill.py`
+  passed 146 tests and 224 subtests. Both suites ran outside the sandbox
+  to allow worker threads to wake the async test runner.
+- Commit the verified fix, push it to `origin/main`, and verify the remote
+  branch contains the commit.
+
+## Telegram trades during a paused Franchise Auction
+
+- `handlers/auction_trade.py` lets team owners and co-owners open and manage
+  their own trade offers during a pause. Trade buttons check the paused state
+  and current ownership of the two franchises on each press. Auction Managers
+  still control trade settings and approvals.
+- `tests/test_auction_trade.py` covers the owner and co-owner command and button
+  flow, including a resumed auction, the wrong side, and manager approval.
+  `tests/test_auction_permissions.py` keeps the legacy squad-button checks.
+- The same command on the baseline at `500653a` with the new regression test
+  reproduced the Auction Managers error in that test. The other 76 tests
+  passed.
+- From `origin/main` at `500653a`, the verified fix passed 77 tests and 63
+  subtests using `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto
+  -q -o faulthandler_timeout=35 tests/test_auction_trade.py
+  tests/test_auction_trade_squad_rights.py tests/test_auction_permissions.py
+  tests/test_franchise_command_migration.py`. The command ran outside the
+  sandbox because Python worker threads could not wake the sandboxed async
+  event loop.
+- Delivery is pending. Commit the fix, push it to `origin/main`, and verify
+  that the remote branch contains the commit.
+
+## Franchise Auction command reference
+
+- **Completed in the worktree.** Expanded `/adminhelp` and `/ahelp` to cover the
+  auction workspace, auction and trade commands, including registered aliases
+  and dot shortcuts. The appointment commands are shown to bot admins.
+- `services/auction_rich.py` builds the complete rich card and breaks the HTML
+  fallback between sections. `services/franchise_bot_registry.py` shares the
+  workspace command reference with `handlers/franchise_commands.py`.
+  `handlers/auction.py` now names the registered help alias.
+- `tests/test_franchise_command_migration.py` checks both renderings against the
+  dedicated application's registrations and parses each HTML fallback message.
+- **Baseline on `cc9b29e`.** Using `/workspace/CCM26/.venv/bin/python -m pytest
+  --asyncio-mode=auto -q`, the help and rich builder tests in
+  `tests/test_auction_features.py -k 'admin_help or every_builder_serialises'`
+  passed (2). The run for `tests/test_franchise_command_migration.py
+  tests/test_auction_focus.py` returned 45 passed and one existing failure.
+  `TheCommandSetIsRealTests::test_every_dedicated_auction_command_is_allowed`
+  reports missing draft and intelligence entries in `auction_focus.AUCTION_COMMANDS`.
+  The combined run including every auction feature test stalled after 26 tests
+  and was stopped.
+- **Verified after the change.** The same targeted runs returned 2 passed and
+  45 passed with the same baseline focus-mode failure. The coverage check
+  verified 170 slash command names including aliases for bot admins, 168 for
+  auction managers, and 31 dot shortcuts for both. Every HTML chunk parsed
+  independently and fit Telegram's limit. `git diff --check` passed.
+- **Delivery.** Commit the verified update and push it to `origin/main`, then
+  verify the branch contains the commit.
+
 ## Auction Intelligence upgrade — Phase 2 (Scouting & Valuation)
 
 Development branch `ccr-bb2d2702-x4oytm`. Additive, flag-gated (`scouting`, already in

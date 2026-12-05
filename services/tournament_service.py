@@ -983,7 +983,7 @@ def player_identity(line):
 _player_identity = player_identity
 
 
-def _apply_line(acc, line):
+def _apply_line(acc, line, hattricks):
     """Fold one per-match player line into an in-memory accumulator dict."""
     # Latest non-empty display snapshots win.
     if line.get("name"):
@@ -1026,10 +1026,10 @@ def _apply_line(acc, line):
         acc["bowl_balls"] += int(line.get("bowl_balls", 0) or 0)
         acc["three_fers"] += int(3 <= wk < 5)
         acc["five_fers"] += int(wk >= 5)
-        if line.get("hattricks") is None or acc["hattricks"] is None:
+        if hattricks is None or acc["hattricks"] is None:
             acc["hattricks"] = None
         else:
-            acc["hattricks"] += int(line["hattricks"])
+            acc["hattricks"] += hattricks
         if _better_figure(wk, rc, acc["best_bowl_wickets"], acc["best_bowl_runs"]):
             acc["best_bowl_wickets"] = wk
             acc["best_bowl_runs"] = rc
@@ -1062,7 +1062,7 @@ def recompute_player_stats(session, tournament_id):
                .filter_by(tournament_id=tid)
                .order_by(TournamentMatch.id).all())
 
-    aggregates = _aggregate_player_stats(matches)
+    aggregates = _aggregate_player_stats(_scorecard_player_lines(matches))
     for acc in aggregates.values():
         if acc.get("user_id") is None:
             continue  # a player row requires a user_id (NOT NULL)
@@ -1073,9 +1073,7 @@ DETAILED_STAT_FIELDS = ("fifties", "hundreds", "ducks", "three_fers", "five_fers
                        "hattricks", "potm", "highest_score_not_out")
 
 
-def _aggregate_player_stats(matches):
-    """Fold stored scorecards, including the actual snapshotted POTM winner."""
-    aggregates = {}
+def _scorecard_player_lines(matches):
     for m in matches:
         if not m.scorecard_json:
             continue
@@ -1086,9 +1084,80 @@ def _aggregate_player_stats(matches):
             continue
         if not isinstance(lines, list):
             continue
-        lines = [line for line in lines if isinstance(line, dict)]
-        winner = next((line["match_potm"] for line in lines
-                       if isinstance(line.get("match_potm"), dict)), None)
+        yield m.match_id, [line for line in lines if isinstance(line, dict)]
+
+
+def _recorded_potm(lines):
+    return next((line["match_potm"] for line in lines
+                 if isinstance(line.get("match_potm"), dict)
+                 and line["match_potm"].get("name")), None)
+
+
+def _hattricks_from_deliveries(lines):
+    from services.match_engine import note_bowler_ball
+
+    detail = next((line.get("record_detail") for line in lines
+                   if isinstance(line.get("record_detail"), dict)), {})
+    if detail.get("version") != 1:
+        return {}
+    starts = detail.get("innings_starts") or {}
+    spells = {}
+    for delivery in detail.get("deliveries") or ():
+        if not isinstance(delivery, dict) or not delivery.get("legal"):
+            continue
+        innings = str(delivery.get("innings"))
+        roster_id = delivery.get("bid")
+        if roster_id is None or not (starts.get(innings) or {}).get("complete"):
+            continue
+        spell = spells.setdefault((innings, str(roster_id)), {"balls": 0, "wickets": 0})
+        spell["balls"] += 1
+        bowler_wicket = bool(delivery.get("bowler_wicket"))
+        spell["wickets"] += int(bowler_wicket)
+        note_bowler_ball(spell, bowler_wicket=bowler_wicket)
+    by_roster = {}
+    for (_, roster_id), spell in spells.items():
+        by_roster.setdefault(roster_id, []).append(spell)
+    return by_roster
+
+
+def _line_hattricks(line, spells):
+    if line.get("hattricks") is not None:
+        return int(line["hattricks"])
+    if line.get("bowl_wickets") is None:
+        return None
+    wickets = int(line["bowl_wickets"])
+    if wickets < 3:
+        return 0
+    bowled = spells.get(str(line.get("roster_id")), ())
+    if (sum(s["balls"] for s in bowled) == int(line.get("bowl_balls") or 0)
+            and sum(s["wickets"] for s in bowled) == wickets):
+        return sum(bool(s.get("hattrick")) for s in bowled)
+    return None
+
+
+def _stat_name(name):
+    return " ".join((name or "").casefold().split())
+
+
+def _aggregate_player_stats(scorecards, summary_awards=None):
+    """Fold stored scorecards, including the actual recorded POTM winner."""
+    aggregates = {}
+    summary_awards = summary_awards or {}
+    for match_id, lines in scorecards:
+        winner = _recorded_potm(lines) or summary_awards.get(match_id)
+        spells = (_hattricks_from_deliveries(lines)
+                  if any(l.get("bowled") and l.get("hattricks") is None for l in lines)
+                  else {})
+        award_keys = set()
+        if winner:
+            award_keys = {
+                player_identity(line) for line in lines
+                if _stat_name(line.get("name")) == _stat_name(winner["name"])
+                and (not winner.get("team") or
+                     _stat_name(line.get("team_name")) == _stat_name(winner["team"]))
+                and (winner.get("player_id") is None or
+                     line.get("player_id") == winner["player_id"])
+            }
         for line in lines:
             key = _player_identity(line)
             acc = aggregates.get(key)
@@ -1105,41 +1174,81 @@ def _aggregate_player_stats(matches):
                     "highest_score_not_out": False,
                 }
                 aggregates[key] = acc
-            _apply_line(acc, line)
-            if winner is None:
+            _apply_line(acc, line, _line_hattricks(line, spells) if line.get("bowled") else 0)
+            if len(award_keys) != 1:
                 acc["potm"] = None
             elif acc["potm"] is not None:
-                acc["potm"] += int(
-                    (line.get("name") or "").strip().casefold() ==
-                    (winner.get("name") or "").strip().casefold()
-                    and (line.get("team_name") or "").strip().casefold() ==
-                    (winner.get("team") or "").strip().casefold())
+                acc["potm"] += int(key in award_keys)
     return aggregates
 
 
 def detailed_player_stats(session, tournament_id, rows):
-    """Recover new counters on older live rows without changing base totals.
+    """Recover missing counters on older rows from their tournament scorecards."""
+    matches = (session.query(TournamentMatch).filter_by(tournament_id=tournament_id)
+               .order_by(TournamentMatch.id))
+    return recover_detailed_player_stats(session, rows, _scorecard_player_lines(matches))
 
-    Saved seasons with no surviving scorecards retain NULL (unknown) fields.
-    """
-    from types import SimpleNamespace
+
+def _summary_awards(session, scorecards):
+    from models import MatchScorecardImage
+
+    match_ids = {match_id for match_id, lines in scorecards
+                 if match_id is not None and lines and not _recorded_potm(lines)}
+    if not match_ids:
+        return {}
+    summaries = (session.query(MatchScorecardImage.match_id, MatchScorecardImage.payload_json)
+                 .filter(MatchScorecardImage.match_id.in_(match_ids),
+                         MatchScorecardImage.card_type == "summary",
+                         MatchScorecardImage.innings == 0))
+    awards = {}
+    for match_id, raw in summaries:
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict) and payload.get("potm_name"):
+            team = payload.get("potm_team") or ""
+            awards[match_id] = {"name": payload["potm_name"], "team": team.removesuffix(" (Bot)"),
+                                "player_id": payload.get("potm_player_id")}
+    return awards
+
+
+def _archive_player_key(values):
+    return (values.get("player_id"), _stat_name(values.get("name")),
+            _stat_name(values.get("team_name")))
+
+
+def recover_detailed_player_stats(session, rows, scorecards, *, archived=False):
+    """Fill missing counters when scorecards cover the stored player's figures."""
     rows = list(rows)
     if not any(any(getattr(row, f, None) is None for f in DETAILED_STAT_FIELDS)
                for row in rows):
         return rows
-    matches = (session.query(TournamentMatch).filter_by(tournament_id=tournament_id)
-               .order_by(TournamentMatch.id).all())
-    aggregates = _aggregate_player_stats(matches)
+    scorecards = list(scorecards)
+    awards = _summary_awards(session, scorecards) if any(r.potm is None for r in rows) else {}
+    aggregates = _aggregate_player_stats(scorecards, awards)
+    identity = player_identity
+    if archived:
+        # Saved rows no longer have a roster id. Only use unambiguous matches.
+        identity = _archive_player_key
+        by_player = {}
+        for acc in aggregates.values():
+            key = identity(acc)
+            by_player[key] = None if key in by_player else acc
+        aggregates = by_player
+    coverage = ("matches", "bat_innings", "bat_runs", "bat_balls", "bat_outs",
+                "bowl_innings", "bowl_wickets", "bowl_balls")
     out = []
     for row in rows:
         values = {col.name: getattr(row, col.name) for col in row.__table__.columns}
-        key = player_identity(values)
-        acc = aggregates.get(key)
-        if acc:
+        acc = aggregates.get(identity(values))
+        if acc and all(values[f] == acc[f] for f in coverage):
             for field in DETAILED_STAT_FIELDS:
                 if values[field] is None:
                     values[field] = acc[field]
-        out.append(SimpleNamespace(**values))
+            out.append(SimpleNamespace(**values))
+        else:
+            out.append(row)
     return out
 
 

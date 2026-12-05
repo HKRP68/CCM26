@@ -1383,7 +1383,7 @@ def _ident_from_suffix(session, season, suffix):
 # ════════════════════════════════════════════════════════════════════
 
 async def aadmin_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """<code>/adminhelp</code> (and <code>/auction</code>) — every admin command.
+    """<code>/adminhelp</code> (and <code>/ahelp</code>) — the auction command guide.
 
     Open to auction admins as well as bot admins; the section on appointing
     auction admins is shown only to the bot admins who can use it.

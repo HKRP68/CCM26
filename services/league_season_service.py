@@ -1489,23 +1489,34 @@ def titles(session, series):
                   key=lambda t: (-t[1], t[0]))
 
 
+def _archived_scorecards(session, season):
+    from services import league_records
+
+    for match in league_records.evidence(session, season):
+        yield match.get("match_id"), match.get("lines") or []
+
+
 def player_history(session, series, query):
     """One player season by season.
 
     Returns ``{"name", "breakdown": [(season title, CareerStats)], "total"}``,
     or ``{"choices": [names]}`` when the name is ambiguous, or None.
     """
-    from services.tournament_service import CareerStats
+    from services.tournament_service import (CareerStats, DETAILED_STAT_FIELDS,
+                                             detailed_player_stats,
+                                             recover_detailed_player_stats)
     want = _key(query)
     if not want:
         return None
     per_season, names = [], {}
     for season in seasons(session, series):
-        grouped = _grouped(season_rows(session, season))
-        per_season.append((season, grouped))
-        for key, stats in grouped.items():
+        candidates = {}
+        for row in season_rows(session, season):
+            key = _key(row.name)
             if want in key:
-                names.setdefault(key, stats.name)
+                names.setdefault(key, row.name)
+                candidates.setdefault(key, []).append(row)
+        per_season.append((season, candidates))
     if not names:
         return None
     if want in names:
@@ -1517,15 +1528,29 @@ def player_history(session, series, query):
             return {"choices": sorted(pool.values())[:10]}
         key = next(iter(pool))
     breakdown, total = [], CareerStats(names[key])
-    for season, grouped in per_season:
-        stats = grouped.get(key)
-        if stats is None:
+    for season, candidates in per_season:
+        rows = candidates.get(key)
+        if not rows:
             continue
+        if season_tournament(session, season) is not None:
+            rows = detailed_player_stats(session, season.tournament_id, rows)
+        else:
+            rows = recover_detailed_player_stats(
+                session, rows, _archived_scorecards(session, season), archived=True)
+        stats = _grouped(rows)[key]
         breakdown.append((season_title(season), stats))
         total.add(stats)
         total.seasons += 1
         total.team_name = stats.team_name or total.team_name
     total.breakdown = breakdown
+    # When one season has gaps, the complete seasons still give a minimum count.
+    total.recorded_counts = {}
+    for field in DETAILED_STAT_FIELDS:
+        if field == "highest_score_not_out" or getattr(total, field) is not None:
+            continue
+        recorded = sum(getattr(stats, field) or 0 for _, stats in breakdown)
+        if recorded:
+            total.recorded_counts[field] = recorded
     return {"name": names[key], "breakdown": breakdown, "total": total}
 
 

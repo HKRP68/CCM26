@@ -50,6 +50,7 @@ from models import (
 )
 from services import player_query
 from services import rating_rules as RR
+from services.auction_roles import BATTING_ROLE, canonical_role
 
 logger = logging.getLogger(__name__)
 
@@ -186,12 +187,8 @@ LAKH_PER_CRORE = 100
 DEFAULT_OPENING_PURSE_LAKH = 10_000
 DEFAULT_MIN_BASE_PRICE_LAKH = 20
 
-# The four roles a card can carry, in the order the setup page lists them. It
-# is ``config.CATEGORIES`` and ``draft_service._CATEGORIES``, spelled the same
-# way, because a role rule is matched against ``AuctionLot.category`` — which is
-# copied verbatim from the catalogue — and a fifth spelling of "All-rounder"
-# would be a rule that silently never fires.
-SQUAD_ROLES = ("Batsman", "Bowler", "All-rounder", "Wicket Keeper")
+# The four squad roles, in the order the setup page lists them.
+SQUAD_ROLES = (BATTING_ROLE, "Bowler", "All-rounder", "Wicket Keeper")
 
 # Highest band first; the first band whose ``min_rating`` the card meets wins.
 # These are the proposal's example ladder, converted to lakh.
@@ -1891,17 +1888,29 @@ def overseas_count(session, franchise_id):
 
 
 def role_counts(session, franchise_id):
-    rows = (session.query(AuctionLot.category, func.count(AuctionLot.id))
+    role = AuctionLot.category.label("squad_role")
+    rows = (session.query(role, func.count(AuctionLot.id))
             .filter(AuctionLot.sold_to_id == franchise_id,
                     AuctionLot.status == LOT_SOLD)
-            .group_by(AuctionLot.category).all())
+            .group_by(role).all())
     return {row[0]: int(row[1]) for row in rows}
+
+
+def _role_limits(raw, *, minimum):
+    limits = {}
+    lowest = 1 if minimum else 0
+    stricter = max if minimum else min
+    for role, value in (raw or {}).items():
+        number = _as_int(value, -1)
+        if number >= lowest:
+            role = canonical_role(str(role))
+            limits[role] = stricter(limits.get(role, number), number)
+    return limits
 
 
 def role_minimums(season):
     raw = _loads(getattr(season, "role_minimums_json", None), {})
-    return {str(k): _as_int(v, 0) for k, v in (raw or {}).items()
-            if _as_int(v, 0) > 0}
+    return _role_limits(raw, minimum=True)
 
 
 def role_maximums(season):
@@ -1914,12 +1923,7 @@ def role_maximums(season):
     ``set_role_rules`` below takes ``None`` for "no rule" and writes nothing.
     """
     raw = _loads(getattr(season, "role_maximums_json", None), {})
-    out = {}
-    for key, value in (raw or {}).items():
-        number = _as_int(value, -1)
-        if number >= 0:
-            out[str(key)] = number
-    return out
+    return _role_limits(raw, minimum=False)
 
 
 def set_role_rules(session, season, minimums, maximums):
@@ -1934,17 +1938,8 @@ def set_role_rules(session, season, minimums, maximums):
     surfacing as a bid refusal in the middle of a live lot.
     """
     validate_squad_limits(season)
-    lows, highs = {}, {}
-    for role, value in (minimums or {}).items():
-        number = _as_int(value, 0)
-        if number > 0:
-            lows[str(role)] = number
-    for role, value in (maximums or {}).items():
-        if value is None or (isinstance(value, str) and not value.strip()):
-            continue
-        number = _as_int(value, -1)
-        if number >= 0:
-            highs[str(role)] = number
+    lows = _role_limits(minimums, minimum=True)
+    highs = _role_limits(maximums, minimum=False)
 
     for role, low in sorted(lows.items()):
         high = highs.get(role)
@@ -2339,7 +2334,8 @@ def retention_price_for(season, nth):
 def retention_categories(season):
     """Roles a retained player may have. Empty means no restriction."""
     raw = _loads(getattr(season, "retention_categories_json", None), [])
-    return [str(v).strip() for v in (raw or []) if str(v).strip()]
+    names = (str(value).strip() for value in raw)
+    return list(dict.fromkeys(canonical_role(name) for name in names if name))
 
 
 def retained(session, franchise_id):
@@ -3144,7 +3140,7 @@ def retain(session, season, franchise, player, price_lakh=None, *,
         raise AuctionError(f"{player.name} is rated {rating}; this auction "
                            f"only allows retaining {int(high)} and below.")
     allowed = retention_categories(season)
-    if allowed and (player.category or "") not in allowed:
+    if allowed and canonical_role(player.category) not in allowed:
         raise AuctionError(f"{player.name} is a {player.category}; this "
                            f"auction only allows retaining "
                            f"{', '.join(allowed)}.")
@@ -5329,7 +5325,7 @@ def check_role_rules(session, season, franchise, lot):
     them, and then this is the only place a bid meets either.
     """
     counts = dict(role_counts(session, franchise.id))
-    role = lot.category
+    role = canonical_role(lot.category)
     check_role_ceiling(session, season, franchise, role, counts=counts)
     check_rating_rules(session, season, franchise, lot)
     check_overseas_minimum(session, season, franchise, lot)
@@ -5361,6 +5357,7 @@ def check_role_ceiling(session, season, franchise, role, *, counts=None):
     misconfiguration the setup page already refuses. A ceiling is different: a
     franchise can retain its way past one, and nothing later can undo it.
     """
+    role = canonical_role(role)
     caps = role_maximums(season)
     cap = caps.get(role)
     if cap is None:

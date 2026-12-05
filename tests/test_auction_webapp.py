@@ -901,6 +901,17 @@ class AuctionWebappTests(unittest.TestCase):
         self.assertEqual([p['name'] for p in data['players']],[self.players[1].name])
         self.assertEqual(self.read('pool',page=True)[0],400)
 
+    def test_pool_batting_role_filter_matches_both_labels(self):
+        from models import AuctionLot
+        lot = self.db.query(AuctionLot).filter_by(
+            season_id=self.sid, player_id=self.players[1].id).one()
+        lot.category = 'Batter'
+        self.db.commit()
+        for role in ('Batsman', 'Batter'):
+            data = self.assert_ok(self.read('pool', role=role))
+            self.assertCountEqual([p['name'] for p in data['players']],
+                                  [self.players[0].name, self.players[1].name])
+
     def test_admin_create_bind_and_add_franchise(self):
         data=self.assert_ok(self.action('admin_create',tg=ADMIN,name='New season'))
         sid=data['season_id']

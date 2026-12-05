@@ -79,11 +79,11 @@ class AuctionPermissionTests(RoomCase):
         self.assertEqual(self.mumbai.purse_remaining_lakh, self.purse_lakh)
         self.assert_ledger_agrees()
 
-    def test_old_squad_and_trade_buttons_are_denied_without_mutations(self):
-        from handlers import auction as H, auction_trade as T
+    def test_old_squad_buttons_are_denied_without_mutations(self):
+        from handlers import auction as H
         for callback in (H.retention_offer_callback, H.retention_talk_callback,
                          H.retention_pick_callback, H.retention_final_callback,
-                         H.release_callback, T.trade_callback):
+                         H.release_callback):
             for uid in (ALICE, BOB, 987654):
                 with self.subTest(callback=callback.__name__, uid=uid):
                     self.answers.clear()

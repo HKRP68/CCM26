@@ -448,8 +448,9 @@ def _stat_tables(r):
               R.table(_bowling_rows(r), bordered=True, compact=True,
                       caption=R.bold("🎯 Bowling")),
               R.paragraph(["🏆 POTM awards: ", R.bold(_count(r, "potm"))])]
-    if any(getattr(r, f, None) is None for f in tournament_service.DETAILED_STAT_FIELDS):
-        blocks.append(R.paragraph(R.italic("— = not recorded in older scorecards.")))
+    note = _stat_note(r)
+    if note:
+        blocks.append(R.paragraph(R.italic(note)))
     return blocks
 
 
@@ -499,17 +500,30 @@ def _stats_html(r):
         left = ": ".join(batting[index]) if index < len(batting) else ""
         right = ": ".join(bowling[index]) if index < len(bowling) else ""
         lines.append(f"{left:<22}{right}".rstrip())
+    note = _stat_note(r)
     return (f"🎮 Matches: {r.matches or 0}\n"
             f"<pre>{html.escape(chr(10).join(lines))}</pre>\n"
             f"🏆 POTM awards: {_count(r, 'potm')}" +
-            ("\n<i>— = not recorded in older scorecards.</i>"
-             if any(getattr(r, f, None) is None for f in tournament_service.DETAILED_STAT_FIELDS)
-             else ""))
+            (f"\n<i>{html.escape(note)}</i>" if note else ""))
+
+
+def _stat_note(r):
+    recorded = getattr(r, "recorded_counts", {})
+    notes = []
+    if recorded:
+        notes.append("+ = at least this many across seasons with available records.")
+    if any(getattr(r, field, None) is None and field not in recorded
+           for field in tournament_service.DETAILED_STAT_FIELDS):
+        notes.append("— = not recorded in older scorecards.")
+    return " ".join(notes)
 
 
 def _count(r, field):
     value = getattr(r, field, None)
-    return f"{int(value):,}" if value is not None else "—"
+    if value is not None:
+        return f"{int(value):,}"
+    recorded = getattr(r, "recorded_counts", {}).get(field)
+    return f"{recorded:,}+" if recorded is not None else "—"
 
 
 def _stat_pairs(r):
