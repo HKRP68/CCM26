@@ -2,6 +2,8 @@
 
 V2 remains opt-in. The historical comparison and focused legality checks passed. The full seeded simulation series is tracked independently of the release flag.
 
+The full baseline ran 10,000 seeded V1 ODI fixtures on Hard with Balanced intents and recorded zero legality or scorecard reconciliation errors. Its 2023 holdout comparison repeated the powerplay, death delivery-shape and average chase-score misses. First innings averaged 278.1 and chases averaged 249.5. V1's neutral fixture design is documented separately from the mixed stress schedule. [Full baseline](odi-v2-validation/baseline-10000.json)
+
 ## Independent historical holdout
 
 The frozen V2 neutral simulation played 160 full-length Hard-pitch matches with balanced intents. The published holdout consists of 189 eligible international men's matches from January 2025 through December 2026. A phase passes within 0.5 runs per over and three percentage points for each delivery bucket. An innings mean passes within 10%. The reference report records population coverage and per-delivery Wilson intervals. [Neutral simulation](odi-v2-validation/neutral-holdout.json) · [Historical holdout](../data/simulation_reference/odi-international-v2/male_holdout.json)
@@ -38,6 +40,22 @@ The surface run paired ratings and Balanced intents across 64 fixtures per pitch
 | Dead | 329.5 | 272–371 |
 
 Both shortened samples finished without legality or scorecard reconciliation errors. Each used 64 fixtures across the same range of pitch and weather inputs. [21 overs](odi-v2-validation/shortened-21.json) · [35 overs](odi-v2-validation/shortened-35.json)
+
+## Matched stress comparison
+
+Each engine played 256 full-length fixtures with the same seed schedule, varying team rating gaps, surfaces, weather and phase-weighted intents. V1 has five native pitch profiles. On surfaces outside that list it uses its fallback profile. The wider V2 sample exposed a release concern even though the neutral holdout passed. V2 was all out in 190 first innings, up from 122 for V1, and its average chase score dropped by 50.7 runs. The mixed schedule combines harder surfaces with rating gaps and is unsuitable for direct comparison with the historical competitions. [V1 mixed report](odi-v2-validation/baseline-mixed-256.json) · [V2 mixed report](odi-v2-validation/v2-mixed-256.json)
+
+| First-innings measure | V1 | V2 |
+| --- | ---: | ---: |
+| Mean score | 277.5 | 231.6 |
+| Standard deviation | 78.0 | 82.5 |
+| Scores below 100 | 1 | 8 |
+| Scores 400 or above | 11 | 4 |
+| All out | 122 | 190 |
+| Batting strike rate | 94.9 | 83.0 |
+| Bowling economy | 5.89 | 5.17 |
+
+Sampled before the full runs finished, peak worker RSS reached approximately 70 MiB on V1 and 65 MiB on V2. The 256-match runs took place under other active workload. Their per-over 95th percentiles were approximately 7 ms on both versions. Those are local inference and state-update timings. [V1 timings](odi-v2-validation/baseline-mixed-256.json) · [V2 timings](odi-v2-validation/v2-mixed-256.json)
 
 ## Software checks
 

@@ -8,7 +8,7 @@
 - ECharts now adds a projection view and bowling-spell groupings. The calibration tool can compare all eight surfaces with matched XIs and Balanced intents.
 - Official Live Events originally rejected the V2 engine ID. The adapter now validates either version against the pinned settings at start and delivery. The parameterized official fixture completed on V1 and V2, including replay after rollback. Eight V2 tests, 177 broad focused regressions and two subtests passed. The measured pitch envelopes and the holdout, tactics, and shortened reports are committed.
 - The Approach Mini App module timed out after eight cases at both the base and development commits. The mobile browser fixture checked the V2 analytics separately. The calibration summary now includes rarity bands, averages and strike rates.
-- The large seeded V1 and V2 simulations are still running as this handover update is written. Finish the statistical and pitch checks, record the comparison and keep the release flag off while any gate remains open.
+- The full V1 simulation finished 10,000 seeded neutral fixtures with zero legality or accounting errors, and its 2023 holdout comparison failed. The matched 256-fixture runs finished on both engines. All-out frequency in the V2 mixed sample remains a release concern. The full mixed V2 series is still running. Finish the statistical and pitch checks, record the comparison and keep the release flag off while any gate remains open.
 
 # AI handover
 
