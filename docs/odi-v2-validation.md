@@ -1,9 +1,25 @@
 # ODI V2 validation
 
-V2 remains opt-in. The historical comparison and focused legality checks passed. The full seeded simulation series is tracked independently of the release flag.
+V2 remains opt-in. The independent historical comparison and focused legality checks passed. The wider mixed simulation and repository regression gaps leave the default release gate unmet.
 
-The full baseline ran 10,000 seeded V1 ODI fixtures on Hard with Balanced intents and recorded zero legality or scorecard reconciliation errors. Its 2023 holdout comparison repeated the powerplay, death delivery-shape and average chase-score misses. First innings averaged 278.1 and chases averaged 249.5. V1's neutral fixture design is documented separately from the mixed stress schedule. [Full baseline](odi-v2-validation/baseline-10000.json)
+## Full seeded simulations
 
+Each engine completed 10,000 scheduled 50-over matches with zero legality or scorecard reconciliation errors. V1 used Hard and Balanced intents. V2 covered 1,250 matches per pitch with varying rating gaps, weather and phase-weighted intents. The matched 256-fixture runs below give a like-for-like comparison of the mixed schedule. [Full baseline](odi-v2-validation/baseline-10000.json) · [Full V2 simulation](odi-v2-validation/v2-mixed-10000.json)
+
+| Measure | V1 neutral | V2 mixed |
+| --- | ---: | ---: |
+| Mean first innings | 278.1 | 237.7 |
+| Median first innings | 288 | 235 |
+| First-innings standard deviation | 53.1 | 87.0 |
+| Approximate 95% sampling interval for the mean first innings | 277.0–279.1 | 236.0–239.4 |
+| Mean chase | 249.5 | 189.4 |
+| Median chase | 259 | 183 |
+| Successful chases | 4,881 | 5,039 |
+| Ties | 75 | 36 |
+| First-innings totals of at least 400 | 5 | 305 |
+| Per-over p95 wall time | 6.4 ms | 6.8 ms |
+
+These are fixture distributions for their stated schedules. The V2 full run recorded 1,741 lower-rated wins in 8,000 rating-gap fixtures. The per-pitch first-innings means ranged from 165.8 on Dusty to 321.6 on Dead. The full baseline repeated the powerplay, death delivery-shape and average chase-score misses against the 2023 holdout.
 ## Independent historical holdout
 
 The frozen V2 neutral simulation played 160 full-length Hard-pitch matches with balanced intents. The published holdout consists of 189 eligible international men's matches from January 2025 through December 2026. A phase passes within 0.5 runs per over and three percentage points for each delivery bucket. An innings mean passes within 10%. The reference report records population coverage and per-delivery Wilson intervals. [Neutral simulation](odi-v2-validation/neutral-holdout.json) · [Historical holdout](../data/simulation_reference/odi-international-v2/male_holdout.json)

@@ -8,7 +8,8 @@
 - ECharts now adds a projection view and bowling-spell groupings. The calibration tool can compare all eight surfaces with matched XIs and Balanced intents.
 - Official Live Events originally rejected the V2 engine ID. The adapter now validates either version against the pinned settings at start and delivery. The parameterized official fixture completed on V1 and V2, including replay after rollback. Eight V2 tests, 177 broad focused regressions and two subtests passed. The measured pitch envelopes and the holdout, tactics, and shortened reports are committed.
 - The Approach Mini App module timed out after eight cases at both the base and development commits. The mobile browser fixture checked the V2 analytics separately. The calibration summary now includes rarity bands, averages and strike rates.
-- The full V1 simulation finished 10,000 seeded neutral fixtures with zero legality or accounting errors, and its 2023 holdout comparison failed. The matched 256-fixture runs finished on both engines. All-out frequency in the V2 mixed sample remains a release concern. The full mixed V2 series is still running. Finish the statistical and pitch checks, record the comparison and keep the release flag off while any gate remains open.
+- Both large simulations finished. V1 completed 10,000 neutral fixtures and V2 completed 10,000 mixed fixtures, each with zero recorded legality or accounting errors. The full reports and the detailed paired 256-match samples are committed. The V2 mixed all-out frequency and known upstream regression gaps leave the default release gate unmet. Leave `CMU_ODI_V2_ENABLED=0` for routine deployments.
+- For release work, recalibrate all-out and lower-order survival with a fresh development split, then repeat the independent historical and matched simulation gates. The implementation and evidence are in `docs/odi-engine-v2.md` and `docs/odi-v2-validation.md`.
 
 # AI handover
 
