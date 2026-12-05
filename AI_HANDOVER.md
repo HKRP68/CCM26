@@ -184,11 +184,18 @@ stays an inert no-op this round. **New commands:** `/myauction`, `/aneed`, `/abe
 `/agrades`, `/arecap`; plus the event-driven `commentary` (no command) and the `smart_chat`
 group listener. Ten `intel_modules` now wired in settings + admin.
 
-### Next step — open the combined PR into `main`
-Run the full baseline once more, then **open one combined PR into `main`** (never a direct
-push). Because this branch's commits ride **PR #550** until it merges, offer the user the
-PR-structure choice from the plan: (a) merge #550 first so Phases 3–5 are a distinct PR, or
-(b) accept one combined PR. Do not open a second branch without explicit permission.
+### PR — DONE (one combined PR, #550)
+The user was offered the split (separate Phase 3–5 PR vs. one combined) and, after the
+environment's safety classifier refused the force-push needed to narrow #550 to
+refinements-only, chose **one combined PR**. **PR #550** (`ccr-bb2d2702-x4oytm` → `main`, 9
+commits) now carries the whole upgrade — its title and body were rewritten to cover the
+display refinements **and** all of Phases 3–5. Nothing is pending on the code side.
+
+Housekeeping: a throwaway branch `claude/auction-intel-phases-3-5-179643803715283` (a snapshot
+of the 7 Phase 3–5 commits, created while exploring the split) is still on origin — its content
+is entirely within #550. It could not be deleted from here (`git push --delete` fails at the
+proxy and the REST ref-delete returns 403); delete it from the GitHub UI if desired. No PR is
+attached to it.
 
 ---
 
