@@ -2172,6 +2172,12 @@ ADMIN_SECTIONS = (
     ("🏛 Teams", (
         ("/acall [message]", "Tag teams in the group and DM owners/co-owners; reply to an image or caption it"),
         ("/aremoveteam <team>", "Remove a team — players back in the pool, purse shared"),
+        ("/aaddplayer <team> | <player> | <price> [| reason]",
+         "Sign any player onto any team at a price you set — charges the "
+         "purse. Pause the auction first (never while published)"),
+        ("/aremoveplayer <team> | <player> [| reason]",
+         "Take a player off a team — the signing price is refunded and he "
+         "goes back to the pool"),
     )),
     ("🔁 Trades", (
         ("/atrade [team]", "Build a trade with another franchise or reopen your current offer"),
@@ -2192,6 +2198,8 @@ ADMIN_SECTIONS = (
     )),
     ("🏁 The end", (
         ("/apublish", "Publish squads as a Challenge League"),
+        ("/aunpublish confirm", "Undo a publish — the auction reopens paused so "
+                                "you can fix squads, then /apublish again"),
         ("/aclone <name>", "Start next season from this one"),
         ("/acancel", "Cancel the auction"),
     )),
