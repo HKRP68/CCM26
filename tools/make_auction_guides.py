@@ -1165,7 +1165,9 @@ def admin_guide():
         h1("12. Money, and the ledger behind it"),
         code(["/apurse                     every purse, max bid, squad count",
               "/agrant Mumbai | 5          add ₹5 Cr",
-              "/agrant Mumbai | -2         take ₹2 Cr back"]),
+              "/agrant Mumbai | -2         take ₹2 Cr back",
+              "/afine Mumbai | 2           fine ₹2 Cr as a penalty",
+              "/afine Mumbai | 50L | note  fine, with a recorded reason"]),
         bullets([
             B("A bid moves no money.") + " The purse is debited exactly once, "
             "when a lot sells. Losing bids are kept as history — that is "
@@ -1177,6 +1179,12 @@ def admin_guide():
             "evidence survives.",
             C("/agrant") + " is the honest way to fix a mistake: it is recorded "
             "as an admin correction, with your id on it.",
+            C("/afine") + " docks a purse as a penalty — a positive amount, "
+            "recorded under its own " + B("fine") + " ledger kind (not a "
+            "correction) so the record says why the money left. Add a reason "
+            "after a second " + C("|") + ", and the same purse floors apply: a "
+            "fine can never push a team below zero or below its standing "
+            "bid and squad reserve.",
         ]),
 
         h1("13. Finishing"),
@@ -1285,7 +1293,7 @@ def admin_guide():
                             "/awithdraw"],
             ["Running it", "/astart · /apause · /aresume · /anext · /aextend · "
                            "/asold · /aunsold · /aundobid · /aaccel"],
-            ["Money", "/agrant"],
+            ["Money", "/agrant · /afine"],
             ["Retention", "/aretain · /aretainforce · /aoffers · /aretcancel · "
                           "/aunretain · /aretlock on"],
             ["Right To Match", "/artmset · /artmcards · /artmforce · /artmundo"],

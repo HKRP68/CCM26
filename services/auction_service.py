@@ -173,6 +173,7 @@ LEDGER_OPENING = "opening"
 LEDGER_PURCHASE = "purchase"
 LEDGER_REFUND = "refund"
 LEDGER_CORRECTION = "correction"
+LEDGER_FINE = "fine"             # a penalty — money taken off as a sanction
 LEDGER_RETENTION = "retention"   # phase 2
 LEDGER_RTM = "rtm"               # phase 2
 LEDGER_DRAFT = "draft"           # an expansion side's pre-auction pick
@@ -1819,14 +1820,18 @@ def set_opening_purse(session, season, purse_lakh, *, by_tg_id=None,
     return changed
 
 
-def correct_purse(session, season, franchise, amount_lakh, *, note=None,
-                  by_tg_id=None, expected_balance=None):
-    """An admin's hand on a purse — the escape hatch for anything unforeseen.
+def _move_purse(session, season, franchise, amount_lakh, *, kind, note,
+                by_tg_id, expected_balance, zero_message, log_slug,
+                log_message):
+    """Shift a franchise's purse by a signed amount, recording one ledger row.
 
-    Signed, like every ledger row: a positive number is a grant, a negative one
-    takes money back. It is a first-class ledger kind rather than a quiet
-    column edit precisely because it is the one operation with no rule behind
-    it, so it had better be the most visible.
+    The shared spine behind every hand-on-the-purse admin action — a plain
+    correction (:func:`correct_purse`) or a fine (:func:`fine_franchise`).
+    ``amount_lakh`` is signed: a positive number adds, a negative one takes
+    away. The invariant is the same whatever the reason — a purse never drops
+    below zero, nor below what the team's standing bid and squad reserve need —
+    and the move lands as one conditional UPDATE so two admins at once cannot
+    overdraw it. ``log_message`` is called with ``(amount, new_balance)``.
     """
     if by_tg_id is not None:
         require_season_manager(session, season, by_tg_id)
@@ -1834,7 +1839,7 @@ def correct_purse(session, season, franchise, amount_lakh, *, note=None,
         session.refresh(franchise)
     amount = _as_int(amount_lakh, 0)
     if amount == 0:
-        raise AuctionError("A correction of nothing is not a correction.")
+        raise AuctionError(zero_message)
     new_balance = int(franchise.purse_remaining_lakh or 0) + amount
     if new_balance < 0:
         raise AuctionError(
@@ -1858,14 +1863,62 @@ def correct_purse(session, season, franchise, amount_lakh, *, note=None,
     session.flush()
     session.refresh(franchise)
     new_balance = int(franchise.purse_remaining_lakh)
-    _ledger(session, franchise, LEDGER_CORRECTION, amount, note=note,
-            by_tg_id=by_tg_id)
-    log_event(session, season, "purse_corrected",
-              f"🧾 {_e(franchise.name)}'s purse adjusted by "
-              f"{render_money(amount, season.currency_label)} — now "
-              f"{render_money(new_balance, season.currency_label)}.",
+    _ledger(session, franchise, kind, amount, note=note, by_tg_id=by_tg_id)
+    log_event(session, season, log_slug, log_message(amount, new_balance),
               franchise=franchise, by_tg_id=by_tg_id, by_admin=True)
     return new_balance
+
+
+def correct_purse(session, season, franchise, amount_lakh, *, note=None,
+                  by_tg_id=None, expected_balance=None):
+    """An admin's hand on a purse — the escape hatch for anything unforeseen.
+
+    Signed, like every ledger row: a positive number is a grant, a negative one
+    takes money back. It is a first-class ledger kind rather than a quiet
+    column edit precisely because it is the one operation with no rule behind
+    it, so it had better be the most visible.
+    """
+    symbol = season.currency_label
+    return _move_purse(
+        session, season, franchise, amount_lakh,
+        kind=LEDGER_CORRECTION, note=note, by_tg_id=by_tg_id,
+        expected_balance=expected_balance,
+        zero_message="A correction of nothing is not a correction.",
+        log_slug="purse_corrected",
+        log_message=lambda amount, balance: (
+            f"🧾 {_e(franchise.name)}'s purse adjusted by "
+            f"{render_money(amount, symbol)} — now "
+            f"{render_money(balance, symbol)}."))
+
+
+def fine_franchise(session, season, franchise, amount_lakh, *, note=None,
+                   by_tg_id=None, expected_balance=None):
+    """A fine: money taken off a franchise's purse as a sanction.
+
+    The mirror of a grant. ``amount_lakh`` is the *size* of the fine — a
+    positive number, the money to dock — and the ledger row it writes is
+    negative, like every spend. It is its own ledger kind rather than a
+    negative :func:`correct_purse`, so the record says plainly *why* the money
+    left: a penalty handed down, not a bookkeeping fix. The purse-floor rules
+    apply, so a fine can never push a team below zero or below what its
+    standing bid and squad reserve need.
+    """
+    symbol = season.currency_label
+    fine = _as_int(amount_lakh, 0)
+    if fine <= 0:
+        raise AuctionError(
+            "A fine is a positive amount — the money to take off the purse. "
+            "To hand money back, use /agrant.")
+    return _move_purse(
+        session, season, franchise, -fine,
+        kind=LEDGER_FINE, note=note, by_tg_id=by_tg_id,
+        expected_balance=expected_balance,
+        zero_message="A fine of nothing is not a fine.",
+        log_slug="purse_fined",
+        log_message=lambda amount, balance: (
+            f"⚖️ {_e(franchise.name)} fined "
+            f"{render_money(-amount, symbol)} — purse now "
+            f"{render_money(balance, symbol)}."))
 
 
 # ──────────────────────────────────────────────────────────────────────

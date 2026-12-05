@@ -1,5 +1,59 @@
 # AI handover
 
+## `/afine` — fine a franchise's purse (DONE, committed)
+
+Development branch `ccr-73560f8f-jq35fg`. User ask: the auction bot can grant
+money to a team (`/agrant`); add the mirror — a **fine** command — and update the
+adminhelp command list.
+
+**Completed work:**
+- **`services/auction_service.py`**: added `LEDGER_FINE = "fine"` ledger kind.
+  Refactored the body of `correct_purse` into a shared private `_move_purse(...)`
+  (same purse invariants, conditional UPDATE, ledger row, log event — behaviour of
+  `correct_purse` is byte-identical, verified by the existing suite). Added
+  `fine_franchise(session, season, franchise, amount_lakh, *, note, by_tg_id,
+  expected_balance)`: takes a **positive** fine amount, writes a **negative**
+  `LEDGER_FINE` row, logs `purse_fined`. Rejects ≤ 0 and obeys the same floors
+  (never below zero / standing-bid + squad reserve).
+- **`handlers/auction.py`**: `afine_handler` — `/afine <team> | <amount> [| reason]`.
+  Admin-gated via `_with_auction(..., admin=True)`, reason stored as the ledger note
+  (defaults to "Admin fine", capped 200 chars).
+- **`services/franchise_bot_registry.py`**: registered `('auction', ('afine',),
+  'afine_handler')` after `agrant`.
+- **`services/auction_focus.py`**: added `"afine"` to `AUCTION_COMMANDS` (next to
+  `agrant`) so focus mode never locks it out.
+- **`services/auction_rich.py`**: added `/afine` to the `💰 Money` section of
+  `ADMIN_SECTIONS` (the live `/adminhelp` card, also feeds `/commands` search).
+- Docs/guides: `BOT_COMMANDS.md`, `docs/franchise-auction.md`,
+  `tools/make_auction_guides.py` (Money code block, prose, and section-16 table).
+- Tests: `tests/test_franchise_auction.py` — 3 new tests (dock + own ledger kind +
+  signed row + note; must be positive; cannot go below zero).
+  `tests/test_auction_permissions.py` — `afine_handler` added to both admin-gate
+  lists.
+
+**Test results (this session, `--asyncio-mode=auto`, `pytest-asyncio<1`):**
+- `test_franchise_auction.py test_auction_permissions.py test_auction_focus.py
+  test_franchise_bot_runtime.py test_auction_squad_report.py` → **145 passed, 2
+  failed**. Both failures pre-existing on a clean tree (verified by `git stash`):
+  `DetailsJsonContractTests::test_the_shared_helper_writes_exactly_what_admin_used_to`
+  (a `gender` field in `details_json`, unrelated) and
+  `test_auction_focus.py::...test_every_dedicated_auction_command_is_allowed` (a long
+  list of pre-existing draft/analytics commands missing from `AUCTION_COMMANDS`;
+  `agrant`/`afine` are NOT among them).
+- Combined `correct_purse`-dependent run (trade, rtm, draft_autofill, webapp,
+  expansion, features, draft_guards, team_import, draft_team_removal) → **462 passed,
+  4 failed**. The 4 (`test_franchise_draft_guards.py::
+  test_unpublished_draft_trades_cannot_move_players_or_money[*]`) are **pre-existing
+  cross-suite pollution** (`tests/_module_swap.py`): identical 462/4 on a clean
+  `git stash` tree, and that suite is **46/46 in isolation**.
+
+**Known pre-existing bugs (not this session's):** the two + four failures above.
+
+**Next step (if extending):** none required; `/afine` is complete and wired. A
+natural follow-on, if the user wants it, is a miniapp/webapp "fine" action mirroring
+the existing `purse` correction branch in `services/auction_webapp.py` (~line 816) —
+not requested, so not done.
+
 ## Auction Intelligence — Phases 3–5 (ONE combined PR, in progress)
 
 Development branch `ccr-bb2d2702-x4oytm`. Per user decisions: implement **all of
