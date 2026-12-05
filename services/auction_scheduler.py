@@ -393,6 +393,26 @@ def last_lot_id(run):
 
 # ── The event drain ──────────────────────────────────────────────────
 
+async def _speak_commentary(bot, session, season, event):
+    """One gated flavour line after a sale (flag ``commentary``).
+
+    **Flag off ⇒ this does nothing at all** — no send, no state — so the drain
+    output stays byte-identical to today. Fail-soft: a commentary error is
+    swallowed and the drain carries on.
+    """
+    from services import auction_service as A
+    if not A.intel_enabled(season, "commentary"):
+        return
+    from services import auction_commentary as CM
+    try:
+        text = CM.line(session, season, event)
+    except Exception:
+        logger.debug("commentary line failed", exc_info=True)
+        return
+    if text:
+        await _send(bot, season.chat_id, text)
+
+
 async def drain_events(bot, session, season, *, limit=DRAIN_PER_TICK):
     """Say everything that has happened since the last tick, oldest first.
 
@@ -485,6 +505,8 @@ async def drain_events(bot, session, season, *, limit=DRAIN_PER_TICK):
                 else:
                     await _send(bot, season.chat_id,
                                 AR.event_html(session, season, event))
+                    if event.kind == "lot_sold":
+                        await _speak_commentary(bot, session, season, event)
                 spoken += 1
         season.announced_event_id = last.id
         # Commit the cursor per message: a crash halfway through a drain must

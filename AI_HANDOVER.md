@@ -108,14 +108,36 @@ season carries the intel config forward.
   both cards. Targeted intel-module run: **110 passed**. Core engine run (bidding + features
   + franchise + settings_ui): **303 passed, 1 pre-existing fail** (`DetailsJsonContractTests`).
 
+### Module 5 — Drama commentary (`commentary`) — DONE (committed)
+- **`services/auction_commentary.py`** (new): `classify(session, season, event)` — pure read
+  over the auction's own sold rows + the buyer's purse, returns the single most newsworthy
+  angle `(category, text)` or None in priority order record → bidding_war → big_sale → bargain
+  → purse_low. `line(session, season, event, *, now=None)` adds a per-season cooldown
+  (`COMMENTARY_GAP=6s`) + last-category dedup via module-global `_last`; `invalidate()` for
+  tests. Thresholds: `MIN_SALES_FOR_CONTEXT=3`, `BIG_SALE_MULTIPLE=2.0`, `BARGAIN_FRACTION=0.5`,
+  `BIDDING_WAR_BIDS=8`, `PURSE_LOW_FRACTION=0.1`. Fail-soft to None; never writes/bids.
+- **`services/auction_scheduler.py`**: new `_speak_commentary(bot, session, season, event)`
+  **gates on `intel_enabled(…, "commentary")` at the top → flag-off does nothing at all** (no
+  send, no state); called in `drain_events` right after the `lot_sold` line is sent (one line
+  added: `if event.kind == "lot_sold": await _speak_commentary(...)`). The only scheduler-path
+  change; off-path is byte-identical (witnessed by the unchanged announcement suites).
+- **Wiring:** settings `('commentary','Drama commentary',…)`; admin `("commentary","🎭 Drama
+  commentary")`. **No command** (event-driven, admin flag only).
+- **Tests:** `tests/test_auction_commentary.py` (16) — gate; each classify category + the
+  silent/early/non-sale cases; cooldown + dedup; and the hook (flag-off ⇒ no send AND no
+  cooldown state; flag-on ⇒ exactly one line for a newsworthy sale, none for an ordinary one).
+  Byte-identical witness: `test_auction_features`/`test_auction_room_ux`/`simulate_finish`/
+  `bidding` → **297 passed** with commentary off by default.
+
 ### Next step
-Module 5 — Drama commentary (flag `commentary`): a gated flavour formatter invoked inside
-`auction_scheduler.drain_events` (around `:396`) that turns selected `AuctionEvent` kinds
-(big sale / bidding war / bargain / purse milestone) into **one** extra bounded line, with
-cooldown/dedup, staying within `DRAIN_PER_TICK`/`BID_MESSAGE_GAP`. Admin flag only, no
-command. **Flag-off must leave the drain output byte-identical** — assert the inert off-path
-in tests. This is the only module that touches the scheduler path, so keep the gate at the
-very top and the formatter pure.
+Module 6 — Spectator (flag `spectator`): new isolated tables (mirror `Poll`/`PollVote` in
+`models.py` + `_try_add` in `database.py`) `AuctionPrediction(id, season_id, lot_id, user_id,
+guess_lakh, created_at, UniqueConstraint(lot_id, user_id))` and a per-user points tally. New
+`services/auction_spectator.py` scores **closed** lots by closeness to `sold_price_lakh`;
+points are **cosmetic, non-redeemable, cannot touch purse/bids/outcomes**. Commands
+`/apredict <amount>` (current lot) and a leaderboard — **`/aleaderboard` is TAKEN** (existing
+`aleaderboard_handler`, alias `alb`), so use e.g. `/apredictors` or `/aguessboard`. Gate on
+`intel_enabled(season,"spectator")`; verify command-name uniqueness against the registry.
 
 ---
 

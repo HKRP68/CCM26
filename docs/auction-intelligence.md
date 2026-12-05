@@ -326,6 +326,28 @@ inert when off.
 
 ---
 
+## Phase 5 — Drama commentary (`commentary`)
+
+`services/auction_commentary.py` adds **one** short line of colour after a sale —
+a record, a bidding war, a bargain, or a nearly-empty war chest — and nothing
+when the sale is unremarkable. It is **event-driven, not a new timer**: the
+scheduler's existing drain (`auction_scheduler.drain_events`) calls
+`_speak_commentary` right after it has announced a `lot_sold` event, and that
+helper gates on `intel_enabled(season, "commentary")` at the very top. **With the
+flag off it does nothing — no message, no state — so the drain output is
+byte-identical to today** (the existing announcement tests, which run every intel
+flag off, are the witness).
+
+`classify(session, season, event)` is a pure read over the auction's own sold
+rows and the buyer's purse; it picks the single most newsworthy angle (record →
+bidding war → big money → bargain → low purse) or returns `None`. `line(...)`
+adds a light per-season cooldown (`COMMENTARY_GAP`) and a last-category dedup so a
+tick that drains several sales never floods the room or repeats the same beat. It
+never writes, bids, or extends the clock, and any error fails soft to silence.
+Admin flag only — there is no command.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
@@ -344,7 +366,8 @@ pip install "pytest-asyncio<1"
 pip install -r requirements.txt --ignore-installed blinker
 python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py \
   tests/test_auction_dashboard.py tests/test_auction_strategy.py \
-  tests/test_auction_smart_chat.py tests/test_auction_analytics.py
+  tests/test_auction_smart_chat.py tests/test_auction_analytics.py \
+  tests/test_auction_commentary.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -379,5 +402,5 @@ Phase 2 — scouting & valuation — have shipped; see the sections above.)
   `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
   existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
   the event log / job queue so they never delay a bid or extend the timer.
-  **Analytics has shipped** (`/aanalytics`, `/arecords` — see the section above);
+  **Analytics and drama commentary have shipped** (see the sections above);
   `graphics` is deferred this round and stays an inert no-op.
