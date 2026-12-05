@@ -45,6 +45,7 @@ from models import Player
 from services.player_query import master_player_query, ordered
 from services.player_name_display import _name_key, compact_player_name
 from services import global_stats_service as G
+from services import rich_message as R
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +289,8 @@ def _season_line(name, summed, hs):
     }
 
 
-def _grouped_seasons(session, model, join_model, join_on, group_col, name_col, ids):
+def _grouped_seasons(session, model, join_model, join_on, group_col, name_col,
+                     ids, ref_prefix):
     cols = [func.sum(getattr(model, n)) for n in _SEASON_SUMS]
     rows = (session.query(group_col, name_col, func.max(model.highest_score), *cols)
             .join(join_model, join_on)
@@ -301,17 +303,23 @@ def _grouped_seasons(session, model, join_model, join_on, group_col, name_col, i
         summed = {n: int(v or 0) for n, v in zip(_SEASON_SUMS, row[3:])}
         line = _season_line(name, summed, int(hs or 0))
         line["id"] = gid
+        # A source-aware ref ("t:<id>" live tournament, "s:<id>" archived
+        # season) — the two stores are grouped separately, so the source is
+        # known here. This is what the auction's "featured competitions" filter
+        # matches on (see services/season_archive.py's ref encoding).
+        line["ref"] = f"{ref_prefix}:{gid}"
         out.append(line)
     return out
 
 
-def seasons(session, card_ids):
+def seasons(session, card_ids, refs=None):
     """Season-wise lines across live tournaments and archived past seasons.
 
     One line per competition, summed across every manager who played the card.
     Best bowling is deliberately left to the career block (its wickets-then-runs
     tiebreak can't be a single grouped aggregate); a season line shows wickets
-    and economy.
+    and economy. ``refs`` (a collection of ``"t:<id>"``/``"s:<id>"`` strings, an
+    auction's *featured competitions*) narrows the result; empty/None ⇒ all.
     """
     ids = tuple(sorted(int(i) for i in card_ids))
     if not ids:
@@ -324,21 +332,27 @@ def seasons(session, card_ids):
             lines += _grouped_seasons(
                 session, TournamentPlayerStats, Tournament,
                 Tournament.id == TournamentPlayerStats.tournament_id,
-                TournamentPlayerStats.tournament_id, Tournament.name, list(ids))
+                TournamentPlayerStats.tournament_id, Tournament.name, list(ids), "t")
         except Exception:
             logger.warning("auction_intel: tournament seasons failed", exc_info=True)
         try:
             lines += _grouped_seasons(
                 session, StatsSeasonPlayer, StatsSeason,
                 StatsSeason.id == StatsSeasonPlayer.season_id,
-                StatsSeasonPlayer.season_id, StatsSeason.name, list(ids))
+                StatsSeasonPlayer.season_id, StatsSeason.name, list(ids), "s")
         except Exception:
             logger.warning("auction_intel: archived seasons failed", exc_info=True)
         # Most active first.
         lines.sort(key=lambda s: (-(s.get("matches") or 0), s.get("season") or ""))
         return lines
 
-    return _cached(("seasons", ids), build)
+    # Cache the full (unfiltered) list, then narrow — so two auctions with
+    # different featured sets never read each other's cached slice.
+    full = _cached(("seasons", ids), build)
+    wanted = {r for r in (refs or []) if r}
+    if wanted:
+        return [line for line in full if line.get("ref") in wanted]
+    return full
 
 
 def recent_form(session, card_ids, n=5):
@@ -398,6 +412,21 @@ def _e(text):
     return html.escape(str(text if text is not None else ""))
 
 
+def _role_shows(role):
+    """Which stat halves to show for a role: (show_batting, show_bowling).
+
+    Bowler → bowling only; All-rounder → both; Batsman / Wicket-Keeper / unknown
+    → batting only. Keeps a card to the stats that matter for the player's job
+    rather than padding it with the discipline they barely practise.
+    """
+    r = (role or "").lower()
+    if "all" in r or "round" in r:
+        return (True, True)
+    if "bowl" in r and "keep" not in r and "wk" not in r:
+        return (False, True)
+    return (True, False)
+
+
 def header(identity):
     """A one-line player header: ⭐ rating · role · country · version."""
     bits = [f"<b>{_e(identity.name)}</b>"]
@@ -426,16 +455,55 @@ def compact_line(session, identity):
     if not data["has_data"]:
         return f"📊 CMU: {NO_RECORD}"
     t, d = data["totals"], data["derived"]
-    parts = []
-    if t.get("bat_inns"):
-        parts.append(f"{t['runs']} runs @ {d['bat_avg']} (SR {d['bat_sr']})")
-    if t.get("bowl_inns"):
-        parts.append(f"{t['wickets_taken']} wkt @ {d['economy']} econ")
+    show_bat, show_bowl = _role_shows(getattr(identity, "role", None))
+    bat = (f"{t['runs']} runs @ {d['bat_avg']} (SR {d['bat_sr']})"
+           if t.get("bat_inns") else "")
+    bowl = (f"{t['wickets_taken']} wkt @ {d['economy']} econ"
+            if t.get("bowl_inns") else "")
+    parts = [p for p, ok in ((bat, show_bat), (bowl, show_bowl)) if p and ok]
+    # If the role-appropriate half has no data, fall back to whatever exists so
+    # the line is never an empty "📊 CMU:".
+    if not parts:
+        parts = [p for p in (bat, bowl) if p]
     return "📊 CMU: " + " · ".join(parts)
 
 
+def _career_body(data, show_bat, show_bowl):
+    """The career stat lines (no header), role-gated, as HTML bullets."""
+    t, d = data["totals"], data["derived"]
+    lines = []
+    if show_bat:
+        lines.append("🏏 <b>Batting</b>")
+        lines.append(f"• Inns {t['bat_inns']} · Runs {t['runs']} · HS {data['hs']}")
+        lines.append(f"• Avg {d['bat_avg']} · SR {d['bat_sr']} · "
+                     f"50s {t['fifties']} · 100s {t['hundreds']}")
+        lines.append(f"• 4s {t['fours']} · 6s {t['sixes']} · Ducks {t['ducks']}")
+    if show_bowl:
+        if lines:
+            lines.append("")
+        lines.append("🎯 <b>Bowling</b>")
+        lines.append(f"• Inns {t['bowl_inns']} · Wkts {t['wickets_taken']} · "
+                     f"Best {data['bbf']}")
+        lines.append(f"• Avg {d['bowl_avg']} · Econ {d['economy']} · "
+                     f"SR {d['bowl_sr']} · 5w {t['five_fers']}")
+    if t.get("potm"):
+        lines.append("")
+        lines.append(f"🏅 Player of the Match: {t['potm']}")
+    return lines
+
+
+def _season_bullets(rows, show_bat, show_bowl):
+    lines = []
+    for r in rows:
+        bat = (f"{r['runs']} runs @ {r['bat_avg']}" if show_bat and r["bat_inns"] else "")
+        bowl = (f"{r['wickets']} wkt @ {r['economy']}" if show_bowl and r["wickets"] else "")
+        stat = " · ".join(p for p in (bat, bowl) if p) or "no play"
+        lines.append(f"• <b>{_e(r['season'])}</b> ({r['matches']}m): {stat}")
+    return lines
+
+
 def career_block(session, identity, *, combined=True):
-    """The full career card for /astats (and the board's Career button)."""
+    """The full career card (HTML) for /astats and the board's Career button."""
     ids = (identity.card_ids if combined
            else tuple(x for x in (identity.player_id,) if x is not None))
     data = career(session, ids)
@@ -443,21 +511,8 @@ def career_block(session, identity, *, combined=True):
     if not data["has_data"]:
         lines.append(NO_RECORD)
         return "\n".join(lines)
-    t, d = data["totals"], data["derived"]
-    lines.append("🏏 <b>Batting</b>")
-    lines.append(f"• Inns {t['bat_inns']} · Runs {t['runs']} · HS {data['hs']}")
-    lines.append(f"• Avg {d['bat_avg']} · SR {d['bat_sr']} · "
-                 f"50s {t['fifties']} · 100s {t['hundreds']}")
-    lines.append(f"• 4s {t['fours']} · 6s {t['sixes']} · Ducks {t['ducks']}")
-    lines.append("")
-    lines.append("🎯 <b>Bowling</b>")
-    lines.append(f"• Inns {t['bowl_inns']} · Wkts {t['wickets_taken']} · "
-                 f"Best {data['bbf']}")
-    lines.append(f"• Avg {d['bowl_avg']} · Econ {d['economy']} · "
-                 f"SR {d['bowl_sr']} · 5w {t['five_fers']}")
-    if t.get("potm"):
-        lines.append("")
-        lines.append(f"🏅 Player of the Match: {t['potm']}")
+    show_bat, show_bowl = _role_shows(getattr(identity, "role", None))
+    lines += _career_body(data, show_bat, show_bowl)
     vers = per_version(session, identity.card_ids)
     if vers:
         lines.append("")
@@ -471,24 +526,130 @@ def career_block(session, identity, *, combined=True):
     return "\n".join(lines)
 
 
-def seasons_block(session, identity, season_query=None):
-    """Season-wise lines for /astats [season] (and the Season button)."""
-    rows = seasons(session, identity.card_ids)
+def seasons_block(session, identity, season_query=None, refs=None):
+    """Season-wise lines (HTML) for /astats [season] and the Season button."""
+    rows = seasons(session, identity.card_ids, refs=refs)
     if season_query:
         key = _name_key(season_query)
         rows = [r for r in rows if key in _name_key(r["season"] or "")]
+    show_bat, show_bowl = _role_shows(getattr(identity, "role", None))
     lines = [header(identity), ""]
     if not rows:
         lines.append(NO_RECORD if not season_query
                      else f"No CMU record for a season matching “{_e(season_query)}”.")
         return "\n".join(lines)
     lines.append("📅 <b>Season by season</b>")
-    for r in rows:
-        bat = (f"{r['runs']} runs @ {r['bat_avg']}" if r["bat_inns"] else "")
-        bowl = (f"{r['wickets']} wkt @ {r['economy']}" if r["wickets"] else "")
-        stat = " · ".join(p for p in (bat, bowl) if p) or "no play"
-        lines.append(f"• <b>{_e(r['season'])}</b> ({r['matches']}m): {stat}")
+    lines += _season_bullets(rows, show_bat, show_bowl)
     return "\n".join(lines)
+
+
+# ── Rich-text (native table) stat cards ──────────────────────────────
+# Telegram aligns native tables itself (services/rich_message.py); numeric
+# cells auto-right-align. Each card returns (blocks, html_fallback) — the HTML
+# is what older clients / the fallback path render, so it must stand alone.
+
+def _hrow(labels):
+    return [R.cell(x, header=True) for x in labels]
+
+
+def _row(values):
+    return [R.cell("" if v is None else str(v)) for v in values]
+
+
+def _identity_heading(identity):
+    tail = []
+    if identity.rating:
+        tail.append(f"⭐ {identity.rating}")
+    if identity.role:
+        tail.append(str(identity.role))
+    if identity.country:
+        tail.append(str(identity.country))
+    ver = identity.version
+    if ver and str(ver).lower() != "base":
+        tail.append(str(ver))
+    blocks = [R.heading(identity.name, 3)]
+    if tail:
+        blocks.append(R.paragraph(" · ".join(tail)))
+    return blocks
+
+
+def _season_tables(rows, show_bat, show_bowl):
+    blocks = []
+    if show_bat:
+        cells = [_hrow(["Competition", "Inns", "Runs", "50", "100", "Avg", "SR"])]
+        for r in rows:
+            cells.append(_row([r["season"], r["bat_inns"], r["runs"], r["fifties"],
+                               r["hundreds"], r["bat_avg"], r["bat_sr"]]))
+        blocks.append(R.table(cells, caption="Batting"))
+    if show_bowl:
+        cells = [_hrow(["Competition", "M", "Wkts", "Econ", "5w"])]
+        for r in rows:
+            cells.append(_row([r["season"], r["matches"], r["wickets"],
+                               r["economy"], r["five_fers"]]))
+        blocks.append(R.table(cells, caption="Bowling"))
+    return blocks
+
+
+def _total_tables(data, show_bat, show_bowl):
+    t, d = data["totals"], data["derived"]
+    blocks = []
+    if show_bat:
+        cells = [_hrow(["Inns", "Runs", "HS", "50", "100", "Avg", "SR"]),
+                 _row([t["bat_inns"], t["runs"], data["hs"], t["fifties"],
+                       t["hundreds"], d["bat_avg"], d["bat_sr"]])]
+        blocks.append(R.table(cells, caption="Batting"))
+    if show_bowl:
+        cells = [_hrow(["Inns", "Wkts", "Best", "Econ", "Avg", "5w"]),
+                 _row([t["bowl_inns"], t["wickets_taken"], data["bbf"],
+                       d["economy"], d["bowl_avg"], t["five_fers"]])]
+        blocks.append(R.table(cells, caption="Bowling"))
+    return blocks
+
+
+def career_card(session, identity, refs=None):
+    """The main stats card: SEASON STATS (featured competitions) + TOTAL CMU
+    STATS, as native tables with an HTML fallback. ``refs`` is the auction's
+    featured-competition list (empty/None ⇒ all competitions)."""
+    data = career(session, identity.card_ids)
+    show_bat, show_bowl = _role_shows(getattr(identity, "role", None))
+    rows = seasons(session, identity.card_ids, refs=refs)
+
+    blocks = list(_identity_heading(identity))
+    html_lines = [header(identity), ""]
+    if rows:
+        blocks.append(R.heading("📅 SEASON STATS", 4))
+        blocks += _season_tables(rows, show_bat, show_bowl)
+        html_lines.append("📅 <b>SEASON STATS</b>")
+        html_lines += _season_bullets(rows, show_bat, show_bowl)
+        html_lines.append("")
+    blocks.append(R.heading("📊 TOTAL CMU STATS", 4))
+    html_lines.append("📊 <b>TOTAL CMU STATS</b>")
+    if not data["has_data"]:
+        blocks.append(R.paragraph(NO_RECORD))
+        html_lines.append(NO_RECORD)
+        return blocks, "\n".join(html_lines)
+    blocks += _total_tables(data, show_bat, show_bowl)
+    html_lines += _career_body(data, show_bat, show_bowl)
+    owners = data["totals"].get("owners", 0)
+    blocks.append(R.footer(f"Across {owners} manager(s) · verified CMU match records"))
+    html_lines += ["", f"<i>Across {owners} manager(s) · verified CMU match records</i>"]
+    return blocks, "\n".join(html_lines)
+
+
+def seasons_card(session, identity, refs=None, season_query=None):
+    """Season-by-season card as native tables (+ HTML fallback)."""
+    rows = seasons(session, identity.card_ids, refs=refs)
+    if season_query:
+        key = _name_key(season_query)
+        rows = [r for r in rows if key in _name_key(r["season"] or "")]
+    show_bat, show_bowl = _role_shows(getattr(identity, "role", None))
+    html = seasons_block(session, identity, season_query=season_query, refs=refs)
+    if not rows:
+        return None, html
+    blocks = list(_identity_heading(identity))
+    blocks.append(R.heading("📅 SEASON STATS", 4))
+    blocks += _season_tables(rows, show_bat, show_bowl)
+    return blocks, html
 
 
 def form_block(session, identity, n=5):

@@ -600,13 +600,29 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 
 | Command | Aliases | What it does |
 |---------|---------|--------------|
-| `/astats [player] [season]` 👥 | `/aplayerstats` | Career card (batting + bowling, by card edition), or a named season's lines |
+| `/astats [player] [season]` 👥 | `/aplayerstats` | Stat card as rich tables — **SEASON STATS** (the admin's featured competitions, or all) + **TOTAL CMU STATS**; role-appropriate (batting for batsmen, bowling for bowlers, both for all-rounders). A named season shows that season's lines |
 | `/aform [player]` 👥 | — | The player's most recent recorded performances |
 | `/acompare <player1>, <player2>` 👥 | — | Side-by-side verified career comparison |
 | `/ahistory [player]` 👥 | `/aplayerhistory` | Previous auction prices and franchises for the player |
 | `/ascout [player]` 👥 | `/ascouting` | Scouting read: fair value, value index, recent form, consistency, rating-vs-record, risk, 💎 hidden-gem flag. Requires **Scouting & valuation** enabled; advisory only, never a bid target |
 | `/avaluation [player]` 👥 | `/avalue` | Estimated fair value (rating anchor blended with past sale prices) and the player's past auctions |
 | `/aalternatives [player]` 👥 | `/aalts` | Similar players by role and rating — those still available in this auction first |
+| `/myauction` 👥 | `/amyauction` | Your **private** franchise dashboard: purse left/spent, max legal bid now, squad size, average OVR, overseas, and the top need. Requires **Franchise dashboard** enabled; owner/co-owner only |
+| `/aneed` 👥 | `/aneeds` | What your franchise still has to buy to meet every rule, plus a role-shape table |
+| `/abestxi` 👥 | — | Your best XI by OVR from the current squad (analytical read, not a team sheet) |
+| `/atarget [add\|remove\|note\|max\|clear …]` 👥 | `/atargets` | Your **private** target list — planning notes + a personal max-bid hint. Requires **Strategy room** enabled; owner-only; never bids or feeds auto-picks (that's `/ashortlist`) |
+| `/aanalytics` 👥 | `/aanalysis` | Auction analytics: spend leaderboard, priciest buys, average price by role. Requires **Analytics** enabled; public auction info |
+| `/arecords` 👥 | — | Auction records: most-contested lots (live bid counts) and best-value buys (rating per lakh). Requires **Analytics** enabled |
+| `/apredict <amount>` 👥 | — | Spectator game: guess the on-block lot's price. Requires **Spectator predictions** enabled; cosmetic points only — never affects the auction |
+| `/apredictors` 👥 | `/aguessboard` | Spectator prediction leaderboard (closest guesses win). Requires **Spectator predictions** enabled |
+| `/agrades` 👥 | `/agrade` | Post-auction analytical A–F grade per franchise (strength vs. field + rules met; not a real-quality verdict). Requires **Post-auction** enabled; after the auction finishes |
+| `/arecap` 👥 | — | Post-auction recap: total spend, headline buys and each squad. Requires **Post-auction** enabled |
+
+**Smart chat** (admin enables **Smart chat**): in an auction group you can just type
+informational questions and the bot answers from the readers above — `stats <player>`,
+`compare <a> and <b>`, `who bought <player>`, `who is next`, `my purse`, `my squad`. It
+only answers these exact shapes and ignores everything else. **Bidding is always
+explicit** — free text never places a bid; use `/bid` or the buttons.
 
 ## 13a. RCPL Auction League
 

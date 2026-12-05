@@ -42,10 +42,15 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import auction_antispam as SPAM
+from services import auction_analytics as AN
+from services import auction_spectator as SP
+from services import auction_postauction as PA
+from services import auction_dashboard as D
 from services import auction_intel as AI
 from services import auction_rich as AR
 from services import auction_scouting as S
 from services import auction_service as A
+from services import auction_smart_chat as SC
 from services.auction_async import run_db, run_session, AuctionWorkerBusy, BUSY_MESSAGE
 from services.admin_ids import is_bot_admin
 from services.auction_service import AuctionError
@@ -358,6 +363,15 @@ def _tag_user(user):
     name = (getattr(user, "first_name", None) or getattr(user, "username", None)
             or "you")
     return f'<a href="tg://user?id={int(user.id)}">{html.escape(str(name))}</a>'
+
+
+def _display_name(user):
+    """A plain (unescaped) name to snapshot for a leaderboard, or None."""
+    if user is None:
+        return None
+    full = getattr(user, "full_name", None)
+    return (full or getattr(user, "first_name", None)
+            or getattr(user, "username", None) or None)
 
 
 def _beaten_text(session, season, lot):
@@ -757,6 +771,45 @@ SCOUT_OFF = ("🔒 Scouting & valuation are off for this auction.\n"
              "An auction admin can switch them on in the auction's "
              "🧠 Intelligence settings.")
 
+DASH_OFF = ("🔒 The franchise dashboard is off for this auction.\n"
+            "An auction admin can switch it on in the auction's "
+            "🧠 Intelligence settings.")
+
+NO_FRANCHISE = ("You do not own a franchise in this auction, so there is no "
+                "dashboard to show. This is a private owner view.")
+
+STRAT_OFF = ("🔒 The strategy room is off for this auction.\n"
+             "An auction admin can switch it on in the auction's "
+             "🧠 Intelligence settings.")
+
+SPECTATOR_OFF = ("🔒 Spectator predictions are off for this auction.\n"
+                 "An auction admin can switch them on in the auction's "
+                 "🧠 Intelligence settings.")
+
+PREDICT_USAGE = ("Guess what the lot on the block will sell for:\n"
+                 "<code>/apredict 2</code> (₹2 Cr) or <code>/apredict 75L</code>.\n"
+                 "Just for fun — it never affects the auction.")
+
+POSTAUCTION_OFF = ("🔒 The post-auction report is off for this auction.\n"
+                   "An auction admin can switch it on in the auction's "
+                   "🧠 Intelligence settings.")
+
+ANALYTICS_OFF = ("🔒 Auction analytics are off for this auction.\n"
+                 "An auction admin can switch them on in the auction's "
+                 "🧠 Intelligence settings.")
+
+NO_FRANCHISE_STRAT = ("You do not own a franchise in this auction. Private "
+                      "targets are an owner-only view.")
+
+TARGET_USAGE = ("🎯 <b>Private targets</b> — your own planning notes; they never "
+                "bid or feed the auto-pick shortlist.\n"
+                "<code>/atarget</code> — list\n"
+                "<code>/atarget add &lt;player&gt;</code>\n"
+                "<code>/atarget remove &lt;player&gt;</code>\n"
+                "<code>/atarget note &lt;player&gt; | &lt;text&gt;</code>\n"
+                "<code>/atarget max &lt;player&gt; | &lt;lakh&gt;</code>\n"
+                "<code>/atarget clear</code>")
+
 STAT_CB = AR.STAT_CB
 # command view → the one-letter key carried in a callback (f = form has no
 # board button; it is reachable only from /aform, so it is not in the nav).
@@ -770,16 +823,33 @@ def _ident_suffix(ident):
     return f"P{ident.base_id}" if ident and ident.base_id else None
 
 
-def _stat_html(session, ident, view, season_query=None):
+def _stat_view(session, ident, view, season_query=None, refs=None):
+    """A stat view as ``(blocks, html)``: career and seasons render as native
+    rich tables (featured competitions applied via ``refs``) with an HTML
+    fallback; form and history stay plain HTML. Any failure building the rich
+    tables degrades to ``(None, html)`` so a view can never break a chat."""
     if view == "career":
-        return AI.career_block(session, ident)
+        try:
+            return AI.career_card(session, ident, refs=refs)
+        except Exception:
+            logger.warning("auction_intel: career_card failed", exc_info=True)
+            return (None, AI.career_block(session, ident))
     if view == "seasons":
-        return AI.seasons_block(session, ident, season_query)
+        try:
+            return AI.seasons_card(session, ident, refs=refs,
+                                   season_query=season_query)
+        except Exception:
+            logger.warning("auction_intel: seasons_card failed", exc_info=True)
+            return (None, AI.seasons_block(session, ident, season_query, refs=refs))
     if view == "form":
-        return AI.form_block(session, ident)
+        return (None, AI.form_block(session, ident))
     if view == "history":
-        return AI.history_block(session, ident)
-    return AI.career_block(session, ident)
+        return (None, AI.history_block(session, ident))
+    try:
+        return AI.career_card(session, ident, refs=refs)
+    except Exception:
+        logger.warning("auction_intel: career_card failed", exc_info=True)
+        return (None, AI.career_block(session, ident))
 
 
 def _resolve_identity(session, season, name, update):
@@ -832,11 +902,12 @@ async def _stat_command(update, context, view):
                 return f"“{html.escape(name)}” matches more than one player."
             return (None, f"Which <b>{html.escape(name)}</b>? Tap one:", markup)
         ident = payload
-        html_text = _stat_html(session, ident, view, season_query)
+        blocks, html_text = _stat_view(session, ident, view, season_query,
+                                       A.featured_seasons(season))
         suffix = _ident_suffix(ident)
         if suffix is None:
-            return (None, html_text)
-        return (None, html_text, AR.stat_nav(suffix, _VIEW_KEY[view]))
+            return (blocks, html_text)
+        return (blocks, html_text, AR.stat_nav(suffix, _VIEW_KEY[view]))
 
     await _view(update, context, build)
 
@@ -899,6 +970,314 @@ async def avaluation_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def aalternatives_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/aalternatives [player]</code> — similar players, available first."""
     await _scout_command(update, context, S.alternatives_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — franchise dashboard (flag-gated: "dashboard")
+# ════════════════════════════════════════════════════════════════════
+# A private "where do I stand" read for a franchise's owner/co-owners. Read-only,
+# composes existing auction_service helpers (purse/max-bid/squad/warnings) — no
+# new bidding logic. Each card is scoped to the actor's own franchise.
+
+async def _dash_command(update, context, builder):
+    """Shared body for the dashboard commands. ``builder(session, season,
+    franchise)`` is a ``services.auction_dashboard`` block function. Resolves the
+    actor's own franchise; a non-owner gets a clear private-view note."""
+    user = update.effective_user
+
+    def build(session, season):
+        if not A.intel_enabled(season, "dashboard"):
+            return DASH_OFF
+        franchise = (A.franchise_for_actor(session, season.id, user.id)
+                     if user else None)
+        if franchise is None:
+            return NO_FRANCHISE
+        return builder(session, season, franchise)
+
+    await _view(update, context, build)
+
+
+async def myauction_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/myauction</code> — your franchise dashboard: purse, max legal bid,
+    squad shape and the top need."""
+    await _dash_command(update, context, D.dashboard_block)
+
+
+async def aneed_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aneed</code> — every outstanding mandatory need and role shape."""
+    await _dash_command(update, context, D.needs_block)
+
+
+async def abestxi_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/abestxi</code> — the top XI by OVR from your current squad."""
+    await _dash_command(update, context, D.bestxi_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — strategy room (flag-gated: "strategy_room")
+# ════════════════════════════════════════════════════════════════════
+# A franchise's PRIVATE targets/notes. Read + write, but engine-invisible: it
+# never drives the auto-pick shortlist (that is /ashortlist) or a bid. Each
+# read/write is scoped to the actor's own franchise.
+
+def _resolve_target(session, name):
+    """``(identity, None)`` or ``(None, error_html)`` for a typed target name."""
+    r = AI.resolve(session, name)
+    if r.status == "ok":
+        if not getattr(r.identity, "base_id", None):
+            return None, f"⚠️ “{html.escape(name)}” has no stable card to target."
+        return r.identity, None
+    if r.status == "ambiguous":
+        return None, (f"⚠️ “{html.escape(name)}” matches more than one player "
+                      "— add the version or more of the name.")
+    return None, f"⚠️ No player called “{html.escape(name)}”."
+
+
+def _apply_target_action(session, season, franchise, raw):
+    """Run one /atarget sub-command. Returns an HTML string to reply with
+    (error/usage), or None to fall through to the refreshed target list."""
+    from services import auction_strategy as STR
+    if not raw:
+        return None
+    verb, _, rest = raw.partition(" ")
+    verb = verb.lower().strip()
+    rest = rest.strip()
+    if verb == "clear":
+        n = STR.clear(session, season, franchise)
+        return None if n else "🎯 No targets to clear."
+    if verb in ("add", "remove", "rm", "del", "delete", "note", "max"):
+        if verb in ("note", "max"):
+            name, sep, tail = rest.partition("|")
+            name, tail = name.strip(), tail.strip()
+        else:
+            name, tail = rest, ""
+        if not name:
+            return TARGET_USAGE
+        identity, err = _resolve_target(session, name)
+        if err:
+            return err
+        if verb == "add":
+            STR.add(session, season, franchise, identity)
+        elif verb in ("remove", "rm", "del", "delete"):
+            if not STR.remove(session, season, franchise, identity):
+                return f"🎯 {html.escape(identity.name)} was not on your list."
+        elif verb == "note":
+            STR.set_note(session, season, franchise, identity, tail)
+        elif verb == "max":
+            try:
+                lakh = int(tail.replace(",", "").split()[0])
+            except (ValueError, IndexError):
+                return "⚠️ Give the hint as a number of lakh, e.g. /atarget max Kohli | 250"
+            STR.set_max_hint(session, season, franchise, identity, lakh)
+        return None
+    return TARGET_USAGE
+
+
+async def atarget_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/atarget</code> — your private target list (owner-only).
+
+    <code>/atarget add|remove|note|max|clear …</code> manage it; bare lists it.
+    Purely informational — it never bids or feeds the auto-pick shortlist.
+    """
+    from services import auction_strategy as STR
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    raw = _arg_text(context).strip()
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "strategy_room"):
+            return STRAT_OFF
+        franchise = (A.franchise_for_actor(session, season.id, owner_id)
+                     if owner_id else None)
+        if franchise is None:
+            return NO_FRANCHISE_STRAT
+        notice = _apply_target_action(session, season, franchise, raw)
+        if isinstance(notice, str):
+            return notice
+        return STR.targets_block(session, season, franchise)
+
+    try:
+        result = await run_session(get_session, work, commit=True)
+        if isinstance(result, str):
+            await _reply(update, result)
+            return
+        blocks, html_text = result
+        await _reply_rich(update, context, blocks, html_text,
+                          reply_markup=AR.with_close(None, owner_id))
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except AuctionError as exc:
+        await _reply(update, f"⚠️ {html.escape(str(exc))}")
+    except Exception:
+        logger.exception("atarget failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — smart chat (flag-gated: "smart_chat")
+# ════════════════════════════════════════════════════════════════════
+# A low-priority group listener that answers strict informational questions
+# ("stats X", "compare X and Y", "who bought X", "who is next", "my squad/purse")
+# by routing to the read-only readers. It NEVER bids or writes, and it stays
+# silent unless the chat has an auction bound and the flag is on — so ordinary
+# conversation is untouched.
+
+async def smart_chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if message is None or not message.text:
+        return
+    routed = SC.route(message.text)
+    if routed is None:
+        return
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    chat_id = message.chat_id
+
+    def work(session):
+        season = A.season_for_chat(session, chat_id) if chat_id is not None else None
+        if season is None or not A.intel_enabled(season, "smart_chat"):
+            return None
+        return SC.answer(session, season, owner_id, routed)
+
+    try:
+        result = await run_session(get_session, work)
+    except AuctionWorkerBusy:
+        return  # ambient feature: never nag the group when busy
+    except Exception:
+        logger.exception("smart_chat failed (non-fatal)")
+        return
+    if result is None:
+        return
+    if isinstance(result, str):
+        await _reply(update, result, tag=False)
+        return
+    blocks, html_text = result
+    await _reply_rich(update, context, blocks, html_text,
+                      reply_markup=AR.with_close(None, owner_id))
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — analytics (flag-gated: "analytics")
+# ════════════════════════════════════════════════════════════════════
+# Read-only market/records views derived from the auction's own sale and bid
+# logs. Public auction info (no per-franchise authz); command-only, Telegram.
+
+async def _analytics_command(update, context, builder):
+    def build(session, season):
+        if not A.intel_enabled(season, "analytics"):
+            return ANALYTICS_OFF
+        return builder(session, season)
+    await _view(update, context, build)
+
+
+async def aanalytics_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/aanalytics</code> — spend leaderboard, priciest buys, price by role."""
+    await _analytics_command(update, context, AN.analytics_block)
+
+
+async def arecords_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/arecords</code> — most-contested lots and best-value buys."""
+    await _analytics_command(update, context, AN.records_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — spectator predictions (flag-gated: "spectator")
+# ════════════════════════════════════════════════════════════════════
+# A free, non-redeemable guessing game. Guesses live only in their own table and
+# never touch a purse, a bid or a lot outcome — a spectator can play, a bidder
+# gains nothing. Scoring is pulled lazily when the leaderboard is viewed.
+
+async def apredict_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/apredict &lt;amount&gt;</code> — guess the on-block lot's price."""
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    name = _display_name(user)
+    raw = _arg_text(context).strip()
+    if not raw:
+        await _reply(update, PREDICT_USAGE)
+        return
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "spectator"):
+            return SPECTATOR_OFF
+        if owner_id is None:
+            return "⚠️ I couldn't tell who you are — try again."
+        guess = A.parse_amount(raw)
+        lot = A.current_lot(session, season)
+        SP.predict(session, season, lot, owner_id, guess, user_name=name)
+        return (f"🔮 Guess locked in: <b>{html.escape(lot.name)}</b> for "
+                f"{html.escape(A.render_money(guess, season.currency_label))}. "
+                f"Points land when it sells — just for fun.")
+
+    try:
+        text = await run_session(get_session, work, commit=True)
+        await _reply(update, text)
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except AuctionError as exc:
+        await _reply(update, f"⚠️ {html.escape(str(exc))}")
+    except Exception:
+        logger.exception("apredict failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+async def apredictors_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/apredictors</code> — the spectator prediction leaderboard."""
+    owner_id = getattr(update.effective_user, "id", None)
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "spectator"):
+            return SPECTATOR_OFF
+        SP.score_pending(session, season)      # pull-score any closed lots
+        return SP.leaderboard_block(session, season)
+
+    try:
+        result = await run_session(get_session, work, commit=True)
+        if isinstance(result, str):
+            await _reply(update, result)
+            return
+        blocks, html_text = result
+        await _reply_rich(update, context, blocks, html_text,
+                          reply_markup=AR.with_close(None, owner_id))
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except Exception:
+        logger.exception("apredictors failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — post-auction report (flag-gated: "post_auction")
+# ════════════════════════════════════════════════════════════════════
+# Read-only wrap-up once the auction has finished: analytical A–F franchise
+# grades and a season recap, composed from the squad report and the analytics
+# reads. Public auction info; meaningful only when the season is completed.
+
+async def _postauction_command(update, context, builder):
+    def build(session, season):
+        if not A.intel_enabled(season, "post_auction"):
+            return POSTAUCTION_OFF
+        return builder(session, season)
+    await _view(update, context, build)
+
+
+async def agrades_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/agrades</code> — an analytical A–F grade per franchise."""
+    await _postauction_command(update, context, PA.grades_block)
+
+
+async def arecap_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/arecap</code> — the season wrap-up: spend and headline buys."""
+    await _postauction_command(update, context, PA.recap_block)
 
 
 def _split_two(raw):
@@ -965,12 +1344,12 @@ async def stat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ident = _ident_from_suffix(session, season, suffix)
         if ident is None:
             raise AuctionError("That player is no longer available.")
-        return _stat_html(session, ident, view, None)
+        return _stat_view(session, ident, view, None, A.featured_seasons(season))
 
     try:
-        html_text = await run_session(get_session, read)
+        blocks, html_text = await run_session(get_session, read)
         await query.answer()
-        await AR.send(context.bot, update.effective_chat.id, None, html_text,
+        await AR.send(context.bot, update.effective_chat.id, blocks, html_text,
                       reply_markup=AR.with_close(AR.stat_nav(suffix, vkey), presser))
     except AuctionWorkerBusy:
         await query.answer(BUSY_MESSAGE, show_alert=True)

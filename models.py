@@ -4497,6 +4497,12 @@ class AuctionSeason(Base):
     # exactly as it did before. Read only through auction_service.intel_enabled,
     # which also gates on the GameConfig.auction_intel_enabled master switch.
     intel_flags_json = Column(Text, nullable=True)
+    # Which competition(s) the historical "SEASON STATS" block highlights, as a
+    # JSON list of source-tagged refs (e.g. ["t:12", "s:3"]). NULL / empty means
+    # show every competition on record — today's behaviour — so legacy rows and
+    # auctions an admin has not configured are unchanged. Read only through
+    # auction_service.featured_seasons.
+    featured_seasons_json = Column(Text, nullable=True)
 
     # ── Retention ──────────────────────────────────────────────────────
     # Retention happens while the season is still in ``setup``: a franchise
@@ -6014,6 +6020,71 @@ class TournamentChannelPost(Base):
     message_ids_json = Column(Text, nullable=True)
     last_error = Column(String(500), nullable=True)
     __table_args__ = (UniqueConstraint('tournament_id', 'event_key', 'chat_id', name='uq_tournament_channel_event'),)
+
+
+class AuctionTarget(Base):
+    """A franchise's private target/note on a player (Auction Intelligence —
+    Strategy Room, flag ``strategy_room``).
+
+    A purely **informational** watchlist: a note and an optional personal
+    max-bid hint the owner keeps for themselves. It is isolated per franchise
+    and **never read by the auction engine or the auto-pick shortlist** — it
+    confers no bidding advantage, which is what keeps it fair to surface at all.
+    (The separate ``/ashortlist`` / ``auction_preseason`` list is the one that
+    drives auto-picks; this is not that.) ``player_name`` is snapshotted so a
+    target survives the player's deletion from the pool.
+    """
+    __tablename__ = "auction_targets"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+    franchise_id = Column(Integer, ForeignKey("auction_franchises.id", ondelete="CASCADE"),
+                          nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id", ondelete="SET NULL"),
+                       nullable=True, index=True)
+    player_name = Column(String(120), nullable=False)
+    note = Column(Text, nullable=True)
+    max_bid_hint_lakh = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("season_id", "franchise_id", "player_id",
+                         name="uq_auction_target"),
+    )
+
+
+class AuctionPrediction(Base):
+    """A spectator's price guess for a lot (Auction Intelligence — Spectator,
+    flag ``spectator``).
+
+    A **free, non-redeemable** game of nerve: anyone in the room guesses what a
+    lot will sell for, and points are scored by closeness once it is sold. The
+    points are **purely cosmetic** — they are stored only here and **never touch
+    a purse, a bid, or the lot outcome**, so a spectator who never bids can still
+    play and a player gains no auction advantage from it. One guess per person
+    per lot (the unique constraint); a repeat before the lot closes overwrites.
+    ``user_tg_id`` is the guesser's Telegram id (spectators need no ``users``
+    row), with ``user_name`` snapshotted for the leaderboard. ``scored``/``points``
+    are filled in lazily when the lot has sold.
+    """
+    __tablename__ = "auction_predictions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+    lot_id = Column(Integer, ForeignKey("auction_lots.id", ondelete="CASCADE"),
+                    nullable=False, index=True)
+    user_tg_id = Column(BigInteger, nullable=False, index=True)
+    user_name = Column(String(120), nullable=True)
+    guess_lakh = Column(Integer, nullable=False)
+    scored = Column(Boolean, nullable=False, default=False)
+    points = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("lot_id", "user_tg_id", name="uq_auction_prediction"),
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════

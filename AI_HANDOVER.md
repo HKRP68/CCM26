@@ -1,5 +1,264 @@
 # AI handover
 
+## Auction Intelligence — Phases 3–5 (ONE combined PR, in progress)
+
+Development branch `ccr-bb2d2702-x4oytm`. Per user decisions: implement **all of
+Phases 3–5**, **analytics Telegram-only**, **graphics skipped** this round (its
+`graphics` flag stays inert — no admin row, no code). Each module is flag-gated, off
+by default, additive; the board, `place_bid`/`validate_bid`/`max_bid_now` and the
+timer are untouched. Plan: `/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md`
+("Phases 3–5" section). Built module-by-module, committed + pushed per module; **one
+combined PR** opens into `main` at the end.
+
+> **Branch/PR note:** PR #550 (the display refinements) is open and tracks this same
+> branch, so until it merges these new commits also appear in #550. At PR time, offer
+> the user either (a) merge #550 first so Phases 3–5 form a distinct PR, or (b) accept
+> one combined PR. Do not create a second branch without explicit permission.
+
+**Baseline before 3–5:** 412 passed, 1 pre-existing fail (`DetailsJsonContractTests`).
+Fixed a latent failure first (committed): `RuleCarryTests` required every new
+`AuctionSeason` column to be classified — added `intel_flags_json` +
+`featured_seasons_json` to `SEASON_RULE_FIELDS` (`auction_service.py:889`) so a cloned
+season carries the intel config forward.
+
+### Module 1 — Franchise dashboard (`dashboard`) — DONE (committed)
+- **`services/auction_dashboard.py`** (new, read-only, pure composition): `overview`
+  (purse via `purse_summary`, **max bid via `max_bid_now` — the one rule**, avg OVR =
+  mean of `squad_ratings`, `overseas_count`), `role_rows` (have/min/max per role via
+  `role_counts`/`role_minimums`/`role_maximums`), `best_xi` (top 11 of `squad` by
+  rating). Formatters `dashboard_block`/`needs_block`/`bestxi_block` → `(blocks, html)`
+  (rich tables + HTML fallback).
+- **`handlers/auction.py`**: `import auction_dashboard as D`; `DASH_OFF`, `NO_FRANCHISE`;
+  `_dash_command(update, context, builder)` resolves the actor's own franchise via
+  `A.franchise_for_actor` (non-owner ⇒ `NO_FRANCHISE`), gates on
+  `intel_enabled(season,"dashboard")`, posts through `_view` (which already resolves the
+  season in group **or** DM via `_read_season`→`season_for_actor`). Handlers
+  `myauction_handler`, `aneed_handler`, `abestxi_handler`.
+- **Wiring:** 3 `COMMANDS` rows (`myauction`/`amyauction`, `aneed`/`aneeds`,
+  `abestxi`); 3 `command_catalog` lines; `('dashboard','Franchise dashboard','bool',…)`
+  in `franchise_bot_settings` intel group; `("dashboard","📋 Franchise dashboard")` in
+  `admin.py` `intel_modules`. The admin `intel_flags` POST branch already writes any
+  `INTEL_MODULES` key, so no admin-action change.
+- **Tests:** `tests/test_auction_dashboard.py` (11 passing) — gate off by default /
+  master-off / isolation, overview numbers (max_bid 480 = 500 − 2×10), needs reflect a
+  configured role minimum, best XI top-11 by rating, empty squad.
+- **NOTE for Module 2:** `/ashortlist` is **taken** (existing preseason auto-pick list,
+  `ashortlist_handler` + `auction_preseason`). Strategy room will use **`/atarget`**
+  (private notes + max-bid hint, purely informational, never drives picks). Also
+  `/aleaderboard` is **taken** — spectator leaderboard (Module 6) needs another name.
+
+### Module 2 — Strategy room (`strategy_room`) — DONE (committed)
+- **`models.py`**: new `AuctionTarget` table (season_id, franchise_id, player_id
+  nullable, player_name snapshot, note, max_bid_hint_lakh, created_at;
+  `UniqueConstraint(season_id, franchise_id, player_id)`). Created by `create_all`
+  (new table needs no `_try_add`). Added before the `models_community` import block.
+- **`services/auction_strategy.py`** (new): `targets`/`add`/`set_note`/`set_max_hint`/
+  `remove`/`clear` (all engine-invisible, idempotent add), `targets_block` → `(blocks,
+  html)`. The max-bid hint is a note-to-self, never compared to `max_bid_now`.
+- **`handlers/auction.py`**: `STRAT_OFF`, `NO_FRANCHISE_STRAT`, `TARGET_USAGE`;
+  `_resolve_target` (AI.resolve → identity/err), `_apply_target_action` (parses
+  add/remove/note/max/clear, grammar mirrors `/ashortlist`), `atarget_handler`. This one
+  WRITES, so it uses `run_session(get_session, work, commit=True)` + `_reply_rich` rather
+  than the read-only `_view`.
+- **Wiring:** registry row `('atarget','atargets')`; catalog line; settings
+  `('strategy_room',…)`; admin `intel_modules` `("strategy_room","🎯 Strategy room")`.
+- **Tests:** `tests/test_auction_strategy.py` (10) — gate/isolation, add/list/remove,
+  idempotent add, note+hint upsert, per-franchise privacy, hint sort, clear, block
+  builders, and "nothing written to auction state" (no lots/bids, purse/squad untouched).
+- **Name note confirmed:** `/atarget` (not `/ashortlist`, which is the existing preseason
+  auto-pick list). `/aleaderboard` still taken → spectator (Module 6) will use another name.
+
+### Module 3 — Smart chat (`smart_chat`) — DONE (committed)
+- **`services/auction_smart_chat.py`** (new): `route(text)` — anchored regex table →
+  `(kind, args)` or None (ignores commands, dot-commands, >80 chars, multiline);
+  `answer(session, season, user_id, routed)` runs the matched read and returns
+  `(blocks, html)`, an HTML str, or None. Kinds: stats (AI.career_card), compare
+  (AI.compare_block), history (AI.history_block), next (current_lot/next_set), mypurse /
+  mysquad (franchise_for_actor). Read-only — never writes, never bids.
+- **`handlers/auction.py`**: `import auction_smart_chat as SC`; `smart_chat_handler` —
+  routes, resolves season via `season_for_chat`, gates on `intel_enabled(…, "smart_chat")`,
+  runs `answer` via `run_session` (no commit), replies rich/text/silent, swallows errors
+  quietly (ambient).
+- **`franchise_bot_registry.py`**: `MessageHandler(filters.TEXT & ~filters.COMMAND &
+  filters.ChatType.GROUPS, smart_chat_handler)` at **group=21** (own group, blocks nothing;
+  after dot-commands at 11).
+- **Wiring:** settings `('smart_chat',…)`; admin `("smart_chat","💬 Smart chat")`.
+- **Tests:** `tests/test_auction_smart_chat.py` (11) — router positive/negative, long/multiline
+  ignored, gate off by default, stats rich card, silence on unknown, compare/history/purse/squad,
+  owner vs stranger, and "answer never writes auction state".
+
+### Module 4 — Analytics (`analytics`, Telegram-only) — DONE (committed)
+- **`services/auction_analytics.py`** (new): read-only, all from existing records —
+  `spend_leaderboard` (reads persisted purse `total − remaining`, the same figure
+  `purse_summary` reports; biggest spender first), `most_expensive(n=5)`, `price_by_role`
+  (count/total/avg, dearest avg first), `bargains(n=5)` (rating-per-lakh value; skips free
+  buys), `most_contested(n=5)` (non-void bid counts via `func.count`, excludes `is_void`).
+  Formatters `analytics_block` (`/aanalytics`) and `records_block` (`/arecords`) → `(blocks,
+  html)` with an `_empty` fallback before anything sells.
+- **`handlers/auction.py`**: `import auction_analytics as AN`; `ANALYTICS_OFF`;
+  `_analytics_command(update, context, builder)` gates on `intel_enabled(…, "analytics")`
+  then posts via `_view` (owner-tagged ❌ Close); `aanalytics_handler`/`arecords_handler`.
+  Public auction info — no per-franchise authz.
+- **Wiring:** registry rows `('aanalytics','aanalysis')`→`aanalytics_handler`,
+  `('arecords',)`→`arecords_handler`; `command_catalog` two help lines; settings
+  `('analytics','Auction analytics',…)`; admin `("analytics","📈 Analytics")`.
+- **Tests:** `tests/test_auction_analytics.py` (13) — gate (off by default / one never
+  enables another / master-off), spend leaderboard, most-expensive order, price-by-role,
+  bargains + free-buy skip, most-contested excludes void, empty-state and blocks+html for
+  both cards. Targeted intel-module run: **110 passed**. Core engine run (bidding + features
+  + franchise + settings_ui): **303 passed, 1 pre-existing fail** (`DetailsJsonContractTests`).
+
+### Module 5 — Drama commentary (`commentary`) — DONE (committed)
+- **`services/auction_commentary.py`** (new): `classify(session, season, event)` — pure read
+  over the auction's own sold rows + the buyer's purse, returns the single most newsworthy
+  angle `(category, text)` or None in priority order record → bidding_war → big_sale → bargain
+  → purse_low. `line(session, season, event, *, now=None)` adds a per-season cooldown
+  (`COMMENTARY_GAP=6s`) + last-category dedup via module-global `_last`; `invalidate()` for
+  tests. Thresholds: `MIN_SALES_FOR_CONTEXT=3`, `BIG_SALE_MULTIPLE=2.0`, `BARGAIN_FRACTION=0.5`,
+  `BIDDING_WAR_BIDS=8`, `PURSE_LOW_FRACTION=0.1`. Fail-soft to None; never writes/bids.
+- **`services/auction_scheduler.py`**: new `_speak_commentary(bot, session, season, event)`
+  **gates on `intel_enabled(…, "commentary")` at the top → flag-off does nothing at all** (no
+  send, no state); called in `drain_events` right after the `lot_sold` line is sent (one line
+  added: `if event.kind == "lot_sold": await _speak_commentary(...)`). The only scheduler-path
+  change; off-path is byte-identical (witnessed by the unchanged announcement suites).
+- **Wiring:** settings `('commentary','Drama commentary',…)`; admin `("commentary","🎭 Drama
+  commentary")`. **No command** (event-driven, admin flag only).
+- **Tests:** `tests/test_auction_commentary.py` (16) — gate; each classify category + the
+  silent/early/non-sale cases; cooldown + dedup; and the hook (flag-off ⇒ no send AND no
+  cooldown state; flag-on ⇒ exactly one line for a newsworthy sale, none for an ordinary one).
+  Byte-identical witness: `test_auction_features`/`test_auction_room_ux`/`simulate_finish`/
+  `bidding` → **297 passed** with commentary off by default.
+
+### Module 6 — Spectator predictions (`spectator`) — DONE (committed)
+- **`models.py`**: new `AuctionPrediction` (table `auction_predictions`) after `AuctionTarget`
+  — `id, season_id FK, lot_id FK, user_tg_id BigInteger, user_name, guess_lakh, scored, points,
+  created_at`, `UniqueConstraint(lot_id, user_tg_id)`. Created by `create_all` (no `_try_add`
+  needed — new table, like `AuctionTarget`). Identity is the guesser's **Telegram id** so a
+  spectator needs no `users` row; points are aggregated by GROUP BY (no separate tally table).
+- **`services/auction_spectator.py`** (new, isolated): `predict(session, season, lot,
+  user_tg_id, guess_lakh, *, user_name)` upserts one guess per (lot, user), refuses once the lot
+  is in `LOT_RESOLVED`; `score_pending(session, season)` is **pull, not push** — scores sold
+  lots with unscored guesses (closest to `sold_price_lakh` wins, `CLOSEST_BONUS` for the single
+  closest), idempotent, writes only this table; `leaderboard`/`leaderboard_block` tally by
+  Telegram id. Never touches purse/bids/outcomes.
+- **`handlers/auction.py`**: `import auction_spectator as SP`; `SPECTATOR_OFF`, `PREDICT_USAGE`;
+  `_display_name(user)` helper; `apredict_handler` (parses amount via `A.parse_amount`, guesses
+  on `A.current_lot`, `run_session` commit) and `apredictors_handler` (`score_pending` then
+  `leaderboard_block`, `run_session` commit).
+- **Wiring:** registry `('apredict',)`→`apredict_handler`, `('apredictors','aguessboard')`→
+  `apredictors_handler` (**`/aleaderboard` left untouched** — it's the existing franchise board);
+  `command_catalog` two lines; settings `('spectator',…)`; admin `("spectator","🔮 Spectator
+  predictions")`.
+- **Tests:** `tests/test_auction_spectator.py` (13) — gate; predict upsert + post-hammer refusal
+  + **purse/bid untouched**; scoring (sold-only, closest wins, idempotent); leaderboard order +
+  empty-state + table. Combined intel + franchise-auction run: **207 passed, 1 pre-existing
+  fail** (`DetailsJsonContractTests`).
+
+### Module 7 — Post-auction report & grades (`post_auction`) — DONE (committed)
+- **`services/auction_postauction.py`** (new, read-only): `grade_franchise(session, season,
+  team, *, field_avg)` composes `auction_squad_report.team_data` into a **labelled-analytical**
+  A–F grade — `strength` (0..60, squad avg OVR vs the field) + `completeness` (0..40, minus
+  danger warnings / role gaps / squad-size shortfall) → 0..100 score → letter via `_BANDS`
+  (A≥85, B≥70, C≥55, D≥40, else F) — with avg OVR, spend, and `reasons`. `grade_all` grades
+  every franchise against the shared field average, best first. `grades_block` (`/agrades`) and
+  `recap_block` (`/arecap`, reuses `auction_analytics.spend_leaderboard`/`most_expensive`) →
+  `(blocks, html)`. Both return a "still running" note unless `is_complete(season)`
+  (`status == STATUS_COMPLETED`). The grade card states plainly it is analytical, "not a verdict
+  on real quality".
+- **`handlers/auction.py`**: `import auction_postauction as PA`; `POSTAUCTION_OFF`;
+  `_postauction_command` gates on `intel_enabled(…, "post_auction")` then posts via `_view`;
+  `agrades_handler`/`arecap_handler`. Public auction info.
+- **Wiring:** registry `('agrades','agrade')`, `('arecap',)`; `command_catalog` two lines;
+  settings `('post_auction',…)`; admin `("post_auction","🎓 Post-auction & grades")`.
+- **Tests:** `tests/test_auction_postauction.py` (9) — gate; stronger squad grades higher;
+  "still running" before completion (grades + recap); table + analytical label; squad short of
+  the minimum marked down; recap totals + headline buys. Full sweep (all 9 intel suites +
+  bidding/features/franchise/settings_ui/room_ux): **489 passed, 1 pre-existing fail**
+  (`DetailsJsonContractTests`).
+
+### Phases 3–5 — ALL SEVEN MODULES LANDED
+Dashboard, strategy room, smart chat, analytics, drama commentary, spectator, post-auction are
+all committed/pushed on `ccr-bb2d2702-x4oytm`, each flag-gated and off by default; `graphics`
+stays an inert no-op this round. **New commands:** `/myauction`, `/aneed`, `/abestxi`,
+`/atarget`, `/aanalytics`, `/arecords`, `/apredict`, `/apredictors` (`/aguessboard`),
+`/agrades`, `/arecap`; plus the event-driven `commentary` (no command) and the `smart_chat`
+group listener. Ten `intel_modules` now wired in settings + admin.
+
+### PR — DONE (one combined PR, #550)
+The user was offered the split (separate Phase 3–5 PR vs. one combined) and, after the
+environment's safety classifier refused the force-push needed to narrow #550 to
+refinements-only, chose **one combined PR**. **PR #550** (`ccr-bb2d2702-x4oytm` → `main`, 9
+commits) now carries the whole upgrade — its title and body were rewritten to cover the
+display refinements **and** all of Phases 3–5. Nothing is pending on the code side.
+
+Housekeeping: a throwaway branch `claude/auction-intel-phases-3-5-179643803715283` (a snapshot
+of the 7 Phase 3–5 commits, created while exploring the split) is still on origin — its content
+is entirely within #550. It could not be deleted from here (`git push --delete` fails at the
+proxy and the REST ref-delete returns 403); delete it from the GitHub UI if desired. No PR is
+attached to it.
+
+---
+
+## Auction Intelligence — Phase 1/2 display refinements (PR #550)
+
+Development branch `ccr-bb2d2702-x4oytm`. Additive, under the existing
+`historical_stats` module (no new flag); the board, the bidding engine and the one
+max-bid rule are untouched. Plan: `/root/.claude/plans/ccm26-franchise-auction-swift-wilkes.md`
+("Phase 1/2 refinements" section).
+
+Three refinements from user feedback, all display-only:
+
+1. **Rich-text tables.** `auction_intel.career_card(session, identity, refs=None)` and
+   `seasons_card(session, identity, refs=None, season_query=None)` return `(blocks, html)`
+   using native `services/rich_message.py` tables — **SEASON STATS** (one row per
+   competition) + **TOTAL CMU STATS**. Helpers: `_hrow`, `_row`, `_identity_heading`,
+   `_season_tables`, `_total_tables`. HTML fallback kept (`career_block`/`seasons_block`).
+   `handlers/auction.py::_stat_view` (renamed from `_stat_html`) returns `(blocks, html)`,
+   fail-soft to `(None, html)`; `_stat_command.build` and `stat_callback` now pass `blocks`
+   to `AR.send`/`_view` (both already accept `(blocks, html, *markup)`).
+2. **Featured competitions.** `AuctionSeason.featured_seasons_json` (Text, nullable;
+   `models.py` after `intel_flags_json`; `database.py` `_try_add` beside it). Service:
+   `auction_service.featured_seasons(season)` + `set_featured_seasons(session, season, refs,
+   *, by_tg_id, by_admin, quiet)` — normalizes via `season_archive._parse_ref`, drops
+   deleted refs via `describe_ref(...)[2]`, one `log_event`. `_season_archive()` lazy-import
+   helper added (avoids an import cycle). Reader: `auction_intel._grouped_seasons` tags each
+   line `line["ref"] = "t:<id>"/"s:<id>"`; `seasons(session, card_ids, refs=None)` caches the
+   full list then filters by ref. Admin: `admin.py::admin_auction_detail` adds
+   `competition_choices` (new `season_archive.all_competition_choices(session, selected)`)
+   and `featured_choices_on`; new `_auction_detail_action` branch `featured_seasons` reads
+   `getlist("competition_ref")` behind a hidden `featured_sent` marker;
+   `templates/admin_auction_detail.html` gains a `fold("featured-seasons", …)` panel cloning
+   the season-link multiselect. Nothing ticked ⇒ show all (today's behaviour).
+   **Not** added to the franchise-draft guard list — mirrors `intel_flags` (display config,
+   allowed during drafts).
+3. **Role-based stats.** `auction_intel._role_shows(role) -> (show_bat, show_bowl)`:
+   Bowler→(F,T), Batsman/WK/unknown→(T,F), All-rounder→(T,T). Applied in `compact_line`
+   (with a fall-back to whatever data exists so the line is never empty), `_career_body`,
+   `_season_bullets`, `career_block`, `seasons_block`, and the two cards. `scout_block` has
+   no per-discipline display split (its indices are already role-normalized), so unchanged.
+
+**Modified files:** models.py, database.py, services/auction_service.py,
+services/auction_intel.py, services/season_archive.py, handlers/auction.py, admin.py,
+templates/admin_auction_detail.html, tests/test_auction_intel.py, docs/auction-intelligence.md,
+BOT_COMMANDS.md. No new commands.
+
+**Test results.** `tests/test_auction_intel.py` extended to **42 passed** (new classes:
+`SeasonRefAndFeaturedTests`, `RoleGatingTests`, `FeaturedSeasonsServiceTests` — ref tagging,
+featured filter + cache isolation, card builders return blocks+HTML, role gating by caption,
+`set_featured_seasons`/`featured_seasons` round-trip + unknown-ref drop). Note:
+`TournamentPlayerStats.user_id` is NOT NULL (seed a user). Targeted auction run
+(intel + scouting + features + bidding + franchise + settings_ui): **368 passed, 1
+pre-existing fail** (`DetailsJsonContractTests`, confirmed pre-existing via `git stash`).
+
+**Flags-off invariant:** with `historical_stats` off nothing new appears; with it on and no
+featured competitions set, SEASON STATS shows every competition (today's behaviour).
+
+**Exact next step — deliver:** commit to `ccr-bb2d2702-x4oytm` and open **PR #1** into `main`
+(not a direct push). After that: PR #2 = Phase 3 Dashboard (`services/auction_dashboard.py`,
+`/myauction /aneed /abestxi`, flag `dashboard`) — see the plan's "Phase 3 — Dashboard" section.
+
+---
+
 ## Batter roles in Franchise Auction
 
 - `models.py` and `services/auction_roles.py` resolve Batter and Batsman to

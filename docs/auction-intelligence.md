@@ -193,6 +193,206 @@ and all other commands are byte-identical to Phase 1.
 
 ---
 
+## Display refinements (historical stats)
+
+Three refinements to how the historical-stats card reads. All stay under the
+`historical_stats` module (no new flag), read-only, and change only the display
+— the board, the bidding engine and the one max-bid rule are untouched.
+
+### Rich-text tables
+
+`/astats` and the board's **📊 Stats** buttons render as native Telegram tables
+(`services/rich_message.py`) instead of bullet lines: a **SEASON STATS** table
+(one row per competition) and a **TOTAL CMU STATS** table (the full career).
+`auction_intel.career_card` / `seasons_card` return `(blocks, html)`; the HTML is
+the fallback for clients that do not render blocks, so nothing is lost. If a card
+ever fails to build, the handler degrades to the plain-HTML block.
+
+### Featured competitions
+
+An admin can choose **which competition(s)** the SEASON STATS table highlights,
+on the auction's website detail page → **📊 Featured season stats** (multi-select;
+nothing ticked ⇒ every competition on record, today's behaviour). Stored as a JSON
+list of source-tagged refs (`["t:12","s:3"]`, matching `services/season_archive.py`)
+in `AuctionSeason.featured_seasons_json` (nullable, backward-compatible `_try_add`),
+read via `auction_service.featured_seasons` / written via `set_featured_seasons`
+(one audit event; unknown/deleted refs dropped). The TOTAL CMU STATS table always
+covers the full career whatever is featured.
+
+### Role-appropriate stats
+
+A card shows the disciplines that matter for the player's role
+(`auction_intel._role_shows`): **Bowler** → bowling only; **Batsman** /
+**Wicket-Keeper** → batting only; **All-rounder** → both. Applied to the compact
+board line and the career / season cards.
+
+---
+
+## Phase 3 — Franchise dashboard (`dashboard`)
+
+A **private** "where do I stand" read for a franchise's owner/co-owners, through
+`services/auction_dashboard.py` — read-only, composing existing `auction_service`
+helpers with **no new bidding logic**. It reuses the one max-bid rule
+(`auction_service.max_bid_now`) verbatim, so the dashboard shows the exact ceiling
+the engine enforces. Each card is scoped to the actor's own franchise (resolved
+via `franchise_for_actor`); an owner never sees a rival's, and a user who owns no
+franchise gets a clear private-view note. Works in the auction group or in a DM
+(a DM resolves the one auction the user has a team in).
+
+With `dashboard` on for an auction (owner-tagged ❌ Close, like every intel card):
+
+| command | aliases | shows |
+|---|---|---|
+| `/myauction` | `/amyauction` | purse left / spent / opening, **max legal bid now**, squad size, average OVR, overseas, and the single most urgent need |
+| `/aneed` | `/aneeds` | every outstanding mandatory need (`squad_warnings`) and a role-shape table (have / min / max) |
+| `/abestxi` | — | the top XI by OVR from the current squad — an **analytical** read, highest-rated first, not a team sheet the engine uses |
+
+Advisory only: nothing here writes auction state, feeds a bid, or changes the
+board. Command-only — with `dashboard` off the three commands return a short
+"off" note and nothing else changes.
+
+---
+
+## Phase 3 — Strategy room (`strategy_room`)
+
+A franchise's **private** target list, through `services/auction_strategy.py` and
+the new `AuctionTarget` table (one row per season / franchise / player, a free
+note and an optional personal max-bid *hint*). It is **engine-invisible**: nothing
+here is read by the auto-pick shortlist (`/ashortlist`) or the bidding engine, and
+the hint is never compared against `max_bid_now` — it confers no advantage, which
+is what makes it fair to keep. Each read/write is scoped to the actor's own
+franchise via `franchise_for_actor`.
+
+With `strategy_room` on (owner-only):
+
+| command | shows / does |
+|---|---|
+| `/atarget` | the franchise's private target list (player · hint · note) |
+| `/atarget add <player>` | add a target (idempotent — a repeat updates, never duplicates) |
+| `/atarget remove <player>` | drop a target |
+| `/atarget note <player> \| <text>` | set a planning note |
+| `/atarget max <player> \| <lakh>` | set a personal max-bid hint |
+| `/atarget clear` | drop every target |
+
+> Not to be confused with `/ashortlist` (the preseason auto-pick priority list,
+> `services/auction_preseason.py`) — that one *does* drive automatic picks.
+> `/atarget` is planning notes only.
+
+---
+
+## Phase 4 — Smart chat (`smart_chat`)
+
+A low-priority group listener (`services/auction_smart_chat.py`, registered in
+`register_auction_handlers` in its own handler group so it blocks nothing) that
+answers a few **strict, deterministic** informational questions by routing to the
+existing read-only readers:
+
+| you type (in an auction group) | it answers with |
+|---|---|
+| `stats <player>` / `<player> stats` | the player's CMU stat card |
+| `compare <a> and <b>` (or `vs`) | a side-by-side career comparison |
+| `who bought <player>` | the player's past auction sales |
+| `who is next` / `next player` | the lot on the block and the next set |
+| `my purse` | your purse left and max legal bid now |
+| `my squad` | your squad size and overseas count |
+
+`route()` is a small anchored regex table, not a language model: a message either
+matches a known shape or is **left alone**, so ordinary chat is never disturbed.
+The listener stays silent unless the chat has an auction bound **and**
+`smart_chat` is on. **Bids stay explicit** — nothing here ever places a bid or
+writes auction state; `/bid` and the inline buttons remain the only way to bid.
+
+---
+
+## Phase 5 — Analytics (`analytics`)
+
+`services/auction_analytics.py` turns the auction's **own records** into two
+read-only market views. Nothing is duplicated into a second store — every number
+is read straight from the persisted purse columns, the sold `AuctionLot` rows and
+the `AuctionBid` log:
+
+| command | shows |
+|---|---|
+| `/aanalytics` | spend leaderboard (spent / left / squad), priciest buys, average price by role |
+| `/arecords` | most-contested lots (live bid counts) and best-value buys (rating per lakh) |
+
+Both are **public auction info** — no per-franchise authorisation, command-only,
+Telegram only (no webapp page this round). Spend is read as `total − remaining`
+(the same figure `purse_summary` reports), never reconstructed from squad prices;
+"most contested" counts **non-void** bids only; "best value" skips free buys
+(nothing to divide). Before anything sells, each card says so plainly rather than
+inventing numbers. Gated by `intel_enabled(season, "analytics")` — invisible and
+inert when off.
+
+---
+
+## Phase 5 — Drama commentary (`commentary`)
+
+`services/auction_commentary.py` adds **one** short line of colour after a sale —
+a record, a bidding war, a bargain, or a nearly-empty war chest — and nothing
+when the sale is unremarkable. It is **event-driven, not a new timer**: the
+scheduler's existing drain (`auction_scheduler.drain_events`) calls
+`_speak_commentary` right after it has announced a `lot_sold` event, and that
+helper gates on `intel_enabled(season, "commentary")` at the very top. **With the
+flag off it does nothing — no message, no state — so the drain output is
+byte-identical to today** (the existing announcement tests, which run every intel
+flag off, are the witness).
+
+`classify(session, season, event)` is a pure read over the auction's own sold
+rows and the buyer's purse; it picks the single most newsworthy angle (record →
+bidding war → big money → bargain → low purse) or returns `None`. `line(...)`
+adds a light per-season cooldown (`COMMENTARY_GAP`) and a last-category dedup so a
+tick that drains several sales never floods the room or repeats the same beat. It
+never writes, bids, or extends the clock, and any error fails soft to silence.
+Admin flag only — there is no command.
+
+---
+
+## Phase 5 — Spectator predictions (`spectator`)
+
+`services/auction_spectator.py` adds a **free, non-redeemable** guessing game.
+Anyone in the room plays `/apredict <amount>` to guess what the lot on the block
+will sell for; `/apredictors` (alias `/aguessboard`) shows the leaderboard.
+Points live only in the `auction_predictions` table and are **purely cosmetic —
+they never touch a purse, a bid or a lot outcome**, so a spectator who never bids
+can play and a bidding player gains no advantage. (`/aleaderboard` already exists
+for franchise standings, so the spectator board uses a different name.)
+
+- `predict(...)` records **one guess per person per lot** (a repeat before the
+  hammer overwrites) and refuses a guess once the lot has resolved.
+- `score_pending(...)` is **pull, not push** — it scores sold lots whose guesses
+  are still unscored, run lazily when the leaderboard is viewed, so nothing hooks
+  the hammer or the scheduler. Closest guess to `sold_price_lakh` scores highest,
+  with a small bonus for the single closest.
+- `leaderboard(...)` / `leaderboard_block(...)` tally points per Telegram id.
+
+Gated by `intel_enabled(season, "spectator")` — the commands return a clear
+"off" notice when the flag is down.
+
+---
+
+## Phase 5 — Post-auction report & grades (`post_auction`)
+
+`services/auction_postauction.py` is the finished-auction wrap-up. It composes
+the existing squad report (`auction_squad_report.team_data` / `summary_lines`)
+and the analytics reads — no new squad or price maths — into two commands:
+
+| command | shows |
+|---|---|
+| `/agrades` | an **analytical** A–F grade per franchise |
+| `/arecap` | the season recap: total spend, headline buys, each squad |
+
+The grade is **explicitly labelled analytical** — a reading of squad strength
+against the field average plus how well the squad meets the auction's own rules
+(role minimums, squad size, overseas), not a verdict on real quality, and the
+card says so. `grade_franchise` returns the letter, a 0–100 score, the average
+OVR and the reasons; `grade_all` grades every franchise against the shared field
+average. Both commands are meaningful only once `season.status ==
+STATUS_COMPLETED`; before that each returns a clear "still running" note. Gated
+by `intel_enabled(season, "post_auction")`.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
@@ -209,7 +409,11 @@ Run (per `CLAUDE.md`):
 ```bash
 pip install "pytest-asyncio<1"
 pip install -r requirements.txt --ignore-installed blinker
-python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py
+python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py \
+  tests/test_auction_dashboard.py tests/test_auction_strategy.py \
+  tests/test_auction_smart_chat.py tests/test_auction_analytics.py \
+  tests/test_auction_commentary.py tests/test_auction_spectator.py \
+  tests/test_auction_postauction.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -244,3 +448,6 @@ Phase 2 — scouting & valuation — have shipped; see the sections above.)
   `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
   existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
   the event log / job queue so they never delay a bid or extend the timer.
+  **Analytics, drama commentary, spectator predictions and the post-auction
+  report & grades have shipped** (see the sections above); `graphics` is the one
+  deferred piece and stays an inert no-op.

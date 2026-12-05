@@ -273,6 +273,13 @@ def _dumps(value):
     return json.dumps(value, separators=(",", ":"))
 
 
+def _season_archive():
+    """Lazy import of the competition-enumeration helper (avoids an import cycle
+    at module load, since season_archive pulls in tournament_service)."""
+    from services import season_archive
+    return season_archive
+
+
 def _as_int(raw, default=0):
     try:
         return int(str(raw).strip())
@@ -914,6 +921,12 @@ SEASON_RULE_FIELDS = (
     # Trades: the master switch and the rulebook. The mid-season deadline is
     # NOT here — it is a date in this season's calendar, not a rule.
     "trades_open", "trade_rules_json",
+    # Auction Intelligence: which optional modules are on, and which
+    # competitions the historical stats feature highlights. These are the
+    # admin's configuration preferences, so a cloned (next) season keeps them
+    # rather than reverting every module to off. Both are nullable JSON that
+    # legacy/unconfigured seasons read as "everything off / show all".
+    "intel_flags_json", "featured_seasons_json",
 )
 
 # What a franchise takes with it into the next season: who it is and who runs
@@ -4996,6 +5009,65 @@ def set_intel_flags(session, season, updates, *, by_tg_id=None,
                   "🧠 Auction Intelligence: " + "; ".join(parts) + ".",
                   by_tg_id=by_tg_id, by_admin=by_admin)
     return flags
+
+
+def featured_seasons(season):
+    """The competition refs the historical SEASON STATS block highlights for
+    this auction, as a list like ``["t:12", "s:3"]``. Empty/unreadable ⇒ ``[]``,
+    which every reader treats as "show all competitions" (today's behaviour)."""
+    data = _loads(getattr(season, "featured_seasons_json", None), [])
+    if not isinstance(data, list):
+        return []
+    out = []
+    for ref in data:
+        parsed = _season_archive()._parse_ref(ref)
+        if parsed:
+            text = f"{parsed[0]}:{parsed[1]}"
+            if text not in out:
+                out.append(text)
+    return out
+
+
+def set_featured_seasons(session, season, refs, *, by_tg_id=None,
+                         by_admin=True, quiet=False):
+    """Set which competition(s) the SEASON STATS block highlights for this
+    auction and log the change. ``refs`` is an iterable of source-tagged refs
+    (``"t:<id>"`` / ``"s:<id>"``); malformed or unknown refs are dropped, so a
+    stale form cannot store junk. An empty result restores "show all". Returns
+    the normalized list after the change."""
+    arch = _season_archive()
+    clean = []
+    for ref in refs or ():
+        parsed = arch._parse_ref(ref)
+        if not parsed:
+            continue
+        text = f"{parsed[0]}:{parsed[1]}"
+        if text in clean:
+            continue
+        # Drop refs that name no real competition (deleted/removed).
+        try:
+            if not arch.describe_ref(session, text)[2]:
+                continue
+        except Exception:
+            pass
+        clean.append(text)
+    before = featured_seasons(season)
+    season.featured_seasons_json = _dumps(clean) if clean else None
+    if clean != before and not quiet:
+        if clean:
+            labels = []
+            for text in clean:
+                try:
+                    labels.append(arch.describe_ref(session, text)[0])
+                except Exception:
+                    labels.append(text)
+            detail = "featured " + ", ".join(labels)
+        else:
+            detail = "cleared — showing all competitions"
+        log_event(session, season, "featured_seasons",
+                  "📊 Season stats: " + detail + ".",
+                  by_tg_id=by_tg_id, by_admin=by_admin)
+    return clean
 
 
 def set_timer(session, season, seconds):
