@@ -613,6 +613,8 @@ record are clearly marked *estimate*, and nothing here is a bid instruction.
 | `/atarget [add\|remove\|note\|max\|clear …]` 👥 | `/atargets` | Your **private** target list — planning notes + a personal max-bid hint. Requires **Strategy room** enabled; owner-only; never bids or feeds auto-picks (that's `/ashortlist`) |
 | `/aanalytics` 👥 | `/aanalysis` | Auction analytics: spend leaderboard, priciest buys, average price by role. Requires **Analytics** enabled; public auction info |
 | `/arecords` 👥 | — | Auction records: most-contested lots (live bid counts) and best-value buys (rating per lakh). Requires **Analytics** enabled |
+| `/apredict <amount>` 👥 | — | Spectator game: guess the on-block lot's price. Requires **Spectator predictions** enabled; cosmetic points only — never affects the auction |
+| `/apredictors` 👥 | `/aguessboard` | Spectator prediction leaderboard (closest guesses win). Requires **Spectator predictions** enabled |
 
 **Smart chat** (admin enables **Smart chat**): in an auction group you can just type
 informational questions and the bot answers from the readers above — `stats <player>`,

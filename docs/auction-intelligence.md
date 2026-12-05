@@ -348,6 +348,29 @@ Admin flag only — there is no command.
 
 ---
 
+## Phase 5 — Spectator predictions (`spectator`)
+
+`services/auction_spectator.py` adds a **free, non-redeemable** guessing game.
+Anyone in the room plays `/apredict <amount>` to guess what the lot on the block
+will sell for; `/apredictors` (alias `/aguessboard`) shows the leaderboard.
+Points live only in the `auction_predictions` table and are **purely cosmetic —
+they never touch a purse, a bid or a lot outcome**, so a spectator who never bids
+can play and a bidding player gains no advantage. (`/aleaderboard` already exists
+for franchise standings, so the spectator board uses a different name.)
+
+- `predict(...)` records **one guess per person per lot** (a repeat before the
+  hammer overwrites) and refuses a guess once the lot has resolved.
+- `score_pending(...)` is **pull, not push** — it scores sold lots whose guesses
+  are still unscored, run lazily when the leaderboard is viewed, so nothing hooks
+  the hammer or the scheduler. Closest guess to `sold_price_lakh` scores highest,
+  with a small bonus for the single closest.
+- `leaderboard(...)` / `leaderboard_block(...)` tally points per Telegram id.
+
+Gated by `intel_enabled(season, "spectator")` — the commands return a clear
+"off" notice when the flag is down.
+
+---
+
 ## Testing
 
 `tests/test_auction_intel.py` and `tests/test_auction_scouting.py` are
@@ -367,7 +390,7 @@ pip install -r requirements.txt --ignore-installed blinker
 python -m pytest --asyncio-mode=auto tests/test_auction_intel.py tests/test_auction_scouting.py \
   tests/test_auction_dashboard.py tests/test_auction_strategy.py \
   tests/test_auction_smart_chat.py tests/test_auction_analytics.py \
-  tests/test_auction_commentary.py
+  tests/test_auction_commentary.py tests/test_auction_spectator.py
 ```
 
 > The cache is module-global and keyed by card-id tuples that repeat across
@@ -402,5 +425,6 @@ Phase 2 — scouting & valuation — have shipped; see the sections above.)
   `commentary`, `graphics`, `spectator`, `post_auction`): all derived from the
   existing `AuctionBid`/`AuctionEvent`/`AuctionLot` logs; drama/graphics run off
   the event log / job queue so they never delay a bid or extend the timer.
-  **Analytics and drama commentary have shipped** (see the sections above);
-  `graphics` is deferred this round and stays an inert no-op.
+  **Analytics, drama commentary and spectator predictions have shipped** (see
+  the sections above); `graphics` is deferred this round and stays an inert
+  no-op.

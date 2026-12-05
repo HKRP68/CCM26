@@ -43,6 +43,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from services import auction_antispam as SPAM
 from services import auction_analytics as AN
+from services import auction_spectator as SP
 from services import auction_dashboard as D
 from services import auction_intel as AI
 from services import auction_rich as AR
@@ -361,6 +362,15 @@ def _tag_user(user):
     name = (getattr(user, "first_name", None) or getattr(user, "username", None)
             or "you")
     return f'<a href="tg://user?id={int(user.id)}">{html.escape(str(name))}</a>'
+
+
+def _display_name(user):
+    """A plain (unescaped) name to snapshot for a leaderboard, or None."""
+    if user is None:
+        return None
+    full = getattr(user, "full_name", None)
+    return (full or getattr(user, "first_name", None)
+            or getattr(user, "username", None) or None)
 
 
 def _beaten_text(session, season, lot):
@@ -771,6 +781,14 @@ STRAT_OFF = ("🔒 The strategy room is off for this auction.\n"
              "An auction admin can switch it on in the auction's "
              "🧠 Intelligence settings.")
 
+SPECTATOR_OFF = ("🔒 Spectator predictions are off for this auction.\n"
+                 "An auction admin can switch them on in the auction's "
+                 "🧠 Intelligence settings.")
+
+PREDICT_USAGE = ("Guess what the lot on the block will sell for:\n"
+                 "<code>/apredict 2</code> (₹2 Cr) or <code>/apredict 75L</code>.\n"
+                 "Just for fun — it never affects the auction.")
+
 ANALYTICS_OFF = ("🔒 Auction analytics are off for this auction.\n"
                  "An auction admin can switch them on in the auction's "
                  "🧠 Intelligence settings.")
@@ -1158,6 +1176,78 @@ async def aanalytics_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def arecords_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/arecords</code> — most-contested lots and best-value buys."""
     await _analytics_command(update, context, AN.records_block)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Auction Intelligence — spectator predictions (flag-gated: "spectator")
+# ════════════════════════════════════════════════════════════════════
+# A free, non-redeemable guessing game. Guesses live only in their own table and
+# never touch a purse, a bid or a lot outcome — a spectator can play, a bidder
+# gains nothing. Scoring is pulled lazily when the leaderboard is viewed.
+
+async def apredict_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/apredict &lt;amount&gt;</code> — guess the on-block lot's price."""
+    user = update.effective_user
+    owner_id = getattr(user, "id", None)
+    name = _display_name(user)
+    raw = _arg_text(context).strip()
+    if not raw:
+        await _reply(update, PREDICT_USAGE)
+        return
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "spectator"):
+            return SPECTATOR_OFF
+        if owner_id is None:
+            return "⚠️ I couldn't tell who you are — try again."
+        guess = A.parse_amount(raw)
+        lot = A.current_lot(session, season)
+        SP.predict(session, season, lot, owner_id, guess, user_name=name)
+        return (f"🔮 Guess locked in: <b>{html.escape(lot.name)}</b> for "
+                f"{html.escape(A.render_money(guess, season.currency_label))}. "
+                f"Points land when it sells — just for fun.")
+
+    try:
+        text = await run_session(get_session, work, commit=True)
+        await _reply(update, text)
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except AuctionError as exc:
+        await _reply(update, f"⚠️ {html.escape(str(exc))}")
+    except Exception:
+        logger.exception("apredict failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
+
+
+async def apredictors_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """<code>/apredictors</code> — the spectator prediction leaderboard."""
+    owner_id = getattr(update.effective_user, "id", None)
+
+    def work(session):
+        season = _read_season(session, update)
+        if season is None:
+            return _no_auction(update)
+        if not A.intel_enabled(season, "spectator"):
+            return SPECTATOR_OFF
+        SP.score_pending(session, season)      # pull-score any closed lots
+        return SP.leaderboard_block(session, season)
+
+    try:
+        result = await run_session(get_session, work, commit=True)
+        if isinstance(result, str):
+            await _reply(update, result)
+            return
+        blocks, html_text = result
+        await _reply_rich(update, context, blocks, html_text,
+                          reply_markup=AR.with_close(None, owner_id))
+    except AuctionWorkerBusy:
+        await _reply(update, BUSY_MESSAGE)
+    except Exception:
+        logger.exception("apredictors failed")
+        await _reply(update, "⚠️ Something went wrong. Try again.")
 
 
 def _split_two(raw):

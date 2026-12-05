@@ -6036,6 +6036,39 @@ class AuctionTarget(Base):
     )
 
 
+class AuctionPrediction(Base):
+    """A spectator's price guess for a lot (Auction Intelligence — Spectator,
+    flag ``spectator``).
+
+    A **free, non-redeemable** game of nerve: anyone in the room guesses what a
+    lot will sell for, and points are scored by closeness once it is sold. The
+    points are **purely cosmetic** — they are stored only here and **never touch
+    a purse, a bid, or the lot outcome**, so a spectator who never bids can still
+    play and a player gains no auction advantage from it. One guess per person
+    per lot (the unique constraint); a repeat before the lot closes overwrites.
+    ``user_tg_id`` is the guesser's Telegram id (spectators need no ``users``
+    row), with ``user_name`` snapshotted for the leaderboard. ``scored``/``points``
+    are filled in lazily when the lot has sold.
+    """
+    __tablename__ = "auction_predictions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"),
+                       nullable=False, index=True)
+    lot_id = Column(Integer, ForeignKey("auction_lots.id", ondelete="CASCADE"),
+                    nullable=False, index=True)
+    user_tg_id = Column(BigInteger, nullable=False, index=True)
+    user_name = Column(String(120), nullable=True)
+    guess_lakh = Column(Integer, nullable=False)
+    scored = Column(Boolean, nullable=False, default=False)
+    points = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("lot_id", "user_tg_id", name="uq_auction_prediction"),
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════
 # CMU COMMUNITY ARENA
 # ══════════════════════════════════════════════════════════════════════

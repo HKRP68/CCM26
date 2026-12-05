@@ -129,15 +129,42 @@ season carries the intel config forward.
   Byte-identical witness: `test_auction_features`/`test_auction_room_ux`/`simulate_finish`/
   `bidding` → **297 passed** with commentary off by default.
 
+### Module 6 — Spectator predictions (`spectator`) — DONE (committed)
+- **`models.py`**: new `AuctionPrediction` (table `auction_predictions`) after `AuctionTarget`
+  — `id, season_id FK, lot_id FK, user_tg_id BigInteger, user_name, guess_lakh, scored, points,
+  created_at`, `UniqueConstraint(lot_id, user_tg_id)`. Created by `create_all` (no `_try_add`
+  needed — new table, like `AuctionTarget`). Identity is the guesser's **Telegram id** so a
+  spectator needs no `users` row; points are aggregated by GROUP BY (no separate tally table).
+- **`services/auction_spectator.py`** (new, isolated): `predict(session, season, lot,
+  user_tg_id, guess_lakh, *, user_name)` upserts one guess per (lot, user), refuses once the lot
+  is in `LOT_RESOLVED`; `score_pending(session, season)` is **pull, not push** — scores sold
+  lots with unscored guesses (closest to `sold_price_lakh` wins, `CLOSEST_BONUS` for the single
+  closest), idempotent, writes only this table; `leaderboard`/`leaderboard_block` tally by
+  Telegram id. Never touches purse/bids/outcomes.
+- **`handlers/auction.py`**: `import auction_spectator as SP`; `SPECTATOR_OFF`, `PREDICT_USAGE`;
+  `_display_name(user)` helper; `apredict_handler` (parses amount via `A.parse_amount`, guesses
+  on `A.current_lot`, `run_session` commit) and `apredictors_handler` (`score_pending` then
+  `leaderboard_block`, `run_session` commit).
+- **Wiring:** registry `('apredict',)`→`apredict_handler`, `('apredictors','aguessboard')`→
+  `apredictors_handler` (**`/aleaderboard` left untouched** — it's the existing franchise board);
+  `command_catalog` two lines; settings `('spectator',…)`; admin `("spectator","🔮 Spectator
+  predictions")`.
+- **Tests:** `tests/test_auction_spectator.py` (13) — gate; predict upsert + post-hammer refusal
+  + **purse/bid untouched**; scoring (sold-only, closest wins, idempotent); leaderboard order +
+  empty-state + table. Combined intel + franchise-auction run: **207 passed, 1 pre-existing
+  fail** (`DetailsJsonContractTests`).
+
 ### Next step
-Module 6 — Spectator (flag `spectator`): new isolated tables (mirror `Poll`/`PollVote` in
-`models.py` + `_try_add` in `database.py`) `AuctionPrediction(id, season_id, lot_id, user_id,
-guess_lakh, created_at, UniqueConstraint(lot_id, user_id))` and a per-user points tally. New
-`services/auction_spectator.py` scores **closed** lots by closeness to `sold_price_lakh`;
-points are **cosmetic, non-redeemable, cannot touch purse/bids/outcomes**. Commands
-`/apredict <amount>` (current lot) and a leaderboard — **`/aleaderboard` is TAKEN** (existing
-`aleaderboard_handler`, alias `alb`), so use e.g. `/apredictors` or `/aguessboard`. Gate on
-`intel_enabled(season,"spectator")`; verify command-name uniqueness against the registry.
+Module 7 — Post-auction & Hall of Fame (flag `post_auction`): new
+`services/auction_postauction.py` composing `auction_squad_report.team_data`/`summary_lines`
+(`services/auction_squad_report.py:34/72`) into a per-franchise assessment + a **labelled-
+analytical** grade (A–F from squad ratings vs needs), plus verified records. Commands
+`/agrades` (franchise assessment) and `/arecap` (season summary). Meaningful only when
+`season.status == STATUS_COMPLETED` (`auction_service.py:124`); otherwise a clear "auction
+still running" note. Gate on `intel_enabled(season,"post_auction")`. After it lands: run the
+full baseline and **open the single combined PR into `main`** (never a direct push) — and offer
+the user the PR-structure choice recorded in the Phases 3–5 plan (merge #550 first vs. one
+combined PR), since this branch's commits ride PR #550 until it merges.
 
 ---
 
