@@ -100,6 +100,7 @@ COMMANDS = (
     ('auction', ('afocus', 'afocusmode'), 'afocus_handler'),
     ('auction', ('adirect', 'adirectbids'), 'adirect_handler'),
     ('auction', ('agrant',), 'agrant_handler'),
+    ('auction', ('afine',), 'afine_handler'),
     ('auction', ('aco',), 'aco_handler'),
     ('auction', ('apublish',), 'apublish_handler'),
     ('auction', ('acancel',), 'acancel_handler'),

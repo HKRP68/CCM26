@@ -324,7 +324,7 @@ Admin: `/adminhelp` (the reference card, also `/auction`), `/anew`, `/abind`, `/
 `/apause`, `/aresume`, `/anext`, `/aextend`, `/asold`, `/aunsold`,
 `/aundobid`, `/awithdraw`, `/areinstate`, `/aforce`, `/aunsold <list>`,
 `/aincrement`, `/atimer`, `/acountdown`, `/arestart`, `/abidgap`, `/asnipe`, `/afocus`, `/adirect`,
-`/agrant`, `/aco`,
+`/agrant`, `/afine`, `/aco`,
 `/apublish`, `/acancel`, plus retention's `/aretlock on`, `/aretain`,
 `/aunretain`, RTM's `/artmset`, `/artmcards`, `/artmforce`, `/artmundo`, the
 accelerated round's `/aaccel`, `/aclone` for the next season, and the

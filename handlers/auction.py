@@ -2069,6 +2069,34 @@ async def agrant_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _with_auction(update, work, admin=True, context=context)
 
 
+async def afine_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    raw = _arg_text(context)
+
+    def work(session, season):
+        if "|" not in raw:
+            raise AuctionError("Usage: /afine <franchise> | <amount> [| reason]"
+                               "  — for example  /afine Mumbai | 2  "
+                               "(dock ₹2 Cr)  or  /afine Mumbai | 50L | "
+                               "Slow over-rate")
+        parts = [part.strip() for part in raw.split("|")]
+        name, amount_text = parts[0], parts[1]
+        reason = parts[2][:200] if len(parts) > 2 and parts[2] else None
+        franchise = _find_franchise(session, season, name)
+        amount = A.parse_amount(amount_text.lstrip().lstrip("-"))
+        new_balance = A.fine_franchise(session, season, franchise, amount,
+                                       note=reason or "Admin fine",
+                                       by_tg_id=user.id if user else None)
+        tail = f"\n<i>{html.escape(reason)}</i>" if reason else ""
+        return (f"⚖️ {html.escape(franchise.name)} fined "
+                f"<b>{A.render_money(amount, season.currency_label)}</b> — "
+                f"purse now "
+                f"<b>{A.render_money(new_balance, season.currency_label)}</b>."
+                f"{tail}")
+
+    await _with_auction(update, work, admin=True, context=context)
+
+
 async def aco_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raw = _arg_text(context)
 

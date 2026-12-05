@@ -1088,7 +1088,8 @@ workspace and `/adminhelp` shows the detailed organiser reference below.
 | `/asnipe <window> <extend> <max>` | Anti-snipe window, extension and cap — `/asnipe 10 10 5` |
 | `/afocus on\|off` | Focus mode: while the auction is live or paused, this group answers auction commands and nothing else (default **on**). Bare `/afocus` reads it back |
 | `/adirect on\|off` | Direct bids: may a bidder type their own amount (`/bid 12`), or only take the next step? Default **on**. Off still allows bare `/bid` and the board's buttons |
-| `/agrant <franchise> \| <amount>` | Correct a franchise purse |
+| `/agrant <franchise> \| <amount>` | Correct a franchise purse — `\| 5` adds ₹5 Cr, `\| -2` takes ₹2 Cr back |
+| `/afine <franchise> \| <amount> [\| reason]` | Fine a franchise — docks the purse as a penalty (a positive amount, recorded as its own ledger kind) — `/afine Mumbai \| 2` or `/afine Mumbai \| 50L \| Slow over-rate` |
 | `/aco <franchise> \| <telegram id>` | Add a co-owner who may bid |
 | `/aretain <franchise> [\| <player> \| price]` | Retain one of that franchise's **last-season** players — `/aretain Kochi \| Gill \| 25`. The name is looked up in its old squad only, so no edition is ever asked for and a surname is enough. `/aretain Kochi` alone lists the squad as buttons |
 | `/aprevious [league name \| id]` (`/alastseason`) | Link last season's league, and see which team each franchise was. A franchise nobody matched (a renamed side) gets buttons to pick its old team |

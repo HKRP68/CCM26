@@ -2117,6 +2117,9 @@ ADMIN_SECTIONS = (
     )),
     ("💰 Money", (
         ("/agrant <team> | <amount>", "Correct a purse — | 5 adds ₹5 Cr, | -2 takes ₹2 Cr"),
+        ("/afine <team> | <amount> [| reason]", "Fine a team — docks the purse "
+                                                "as a penalty, e.g. | 2 or | "
+                                                "50L | Slow over-rate"),
     )),
     ("🔒 Retention", (
         ("/aprevious [league]", "Last season's league, and which team each "

@@ -467,6 +467,34 @@ class LedgerTests(AuctionCase):
             self.A.correct_purse(self.session, self.season, self.mumbai,
                                  -(self.purse_lakh + 1))
 
+    def test_a_fine_docks_the_purse_and_is_its_own_ledger_kind(self):
+        balance = self.A.fine_franchise(self.session, self.season, self.mumbai,
+                                        200, note="Slow over-rate")
+        self.session.commit()
+        self.assertEqual(self.purse_lakh - 200, balance,
+                         "a fine's amount is positive but takes money off")
+        self.assert_ledger_agrees("after a fine")
+        rows = self.A.ledger(self.session, self.mumbai.id)
+        kinds = [r.kind for r in rows]
+        self.assertIn(self.A.LEDGER_FINE, kinds)
+        self.assertNotIn(self.A.LEDGER_CORRECTION, kinds,
+                         "a fine is recorded as a fine, not a correction")
+        fine_row = next(r for r in rows if r.kind == self.A.LEDGER_FINE)
+        self.assertEqual(-200, fine_row.amount_lakh,
+                         "the ledger row is negative, like every spend")
+        self.assertEqual("Slow over-rate", fine_row.note)
+
+    def test_a_fine_must_be_a_positive_amount(self):
+        for bad in (0, -5):
+            with self.assertRaises(self.A.AuctionError):
+                self.A.fine_franchise(self.session, self.season, self.mumbai,
+                                      bad)
+
+    def test_a_fine_cannot_push_a_purse_below_zero(self):
+        with self.assertRaises(self.A.AuctionError):
+            self.A.fine_franchise(self.session, self.season, self.mumbai,
+                                  self.purse_lakh + 1)
+
     def test_reconcile_finds_a_hand_corrupted_purse_and_repairs_the_record(self):
         self.mumbai.purse_remaining_lakh = 4242
         self.session.commit()

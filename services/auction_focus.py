@@ -78,7 +78,7 @@ AUCTION_COMMANDS = frozenset({
     "areinstate", "aunwithdraw", "aforce", "aforcenext", "arecall", "aresell",
     "aincrement", "aincrements",
     "asnipe", "afocus", "afocusmode", "adirect", "adirectbids",
-    "agrant", "aco", "apublish", "acancel",
+    "agrant", "afine", "aco", "apublish", "acancel",
     "aretain", "aretainforce", "aoffers", "aretcancel", "aunretain",
     "arelease", "aretlock", "retainlock", "aretention", "aretained", "allretained",
     "aretlimits", "aretranges",
