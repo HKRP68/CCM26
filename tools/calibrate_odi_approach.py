@@ -208,12 +208,26 @@ def summarize(matches):
     for idx in range(2):
         rows = [s["inn"][idx] for s in matches]
         scores = [r["runs"] for r in rows]
+        batting_runs = sum(row["batter_runs"] for row in rows)
+        bowler_runs = sum(row["bowler_runs"] for row in rows)
+        bowler_wickets = sum(row["bowler_wickets"] for row in rows)
+        legal_balls = sum(row["balls"] for row in rows)
         innings[f"inn{idx + 1}"] = {
             "n": len(rows), "mean": mean(scores), "sd": pstdev(scores), "quantiles": quantiles(scores),
-            "350_plus": sum(r >= 350 for r in scores), "400_plus": sum(r >= 400 for r in scores),
+            **{f"{n}_plus": sum(r >= n for r in scores) for n in (300, 350, 400, 450, 500)},
+            **{f"below_{n}": sum(r < n for r in scores) for n in (100, 150)},
+            "all_out": sum(r["wickets"] >= 10 for r in rows),
+            "collapses": sum(r["collapse"] for r in rows),
+            "mean_best_partnership": mean(r["best_stand"] for r in rows),
+            "batting_average": batting_runs / max(1, sum(r["batter_dismissals"] for r in rows)),
+            "batting_strike_rate": 100 * batting_runs / max(1, sum(r["batter_balls"] for r in rows)),
+            "bowling_average": bowler_runs / max(1, bowler_wickets),
+            "bowling_economy": 6 * bowler_runs / max(1, legal_balls),
+            "bowling_strike_rate": legal_balls / max(1, bowler_wickets),
             "wickets": mean(r["wickets"] for r in rows),
             "early_endings": sum(r["balls"] < sample["overs"] * 6 for r, sample in zip(rows, matches)),
-            **{field: sum(r[field] for r in rows) for field in ("extras", "fifties", "centuries", "double_centuries", "five_wicket_hauls")},
+            **{field: sum(r[field] for r in rows) for field in
+               ("extras", "fifties", "centuries", "double_centuries", "five_wicket_hauls")},
         }
     return {"matches": len(matches), "errors": dict(errors), "phases": phases, "innings": innings,
             "first_innings_by_pitch": {key: {"n": len(scores), "mean": mean(scores),

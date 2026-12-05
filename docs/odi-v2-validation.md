@@ -45,6 +45,7 @@ Both shortened samples finished without legality or scorecard reconciliation err
 - Standalone simulation, Conditions Engine, rain and DLS passed 91 tests.
 - A separate simulation, conditions, weather, projection and win-probability regression group passed 177 cases and two subtests.
 - The baseline and repeat ODI/realism/AI group each passed 107 cases and failed `test_bot_difficulty_reentry_creates_a_real_odi_draft`. It failed on upstream `f90dabb` before any changes.
+- The full Approach Mini App suite stopped making progress after eight cases on both V2 and upstream. Each bounded test run timed out at 85 seconds.
 - Official Live Events passed an end-to-end fifty-over replay on both pinned engines after disabling new V2 matches.
 - A 390-pixel Chromium fixture loaded the local Apache ECharts package and verified live metric switching. It used the real public analytics payload and bundled assets. Production Telegram and production database latency have not been measured.
 
