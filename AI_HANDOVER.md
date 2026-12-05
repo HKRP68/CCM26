@@ -1,3 +1,11 @@
+## ODI Engine V2 development checkout
+
+- Base `f90dabb`. Work is on `codex/odi-engine-v2` inside `/workspace/CCM26-ODI-V2`.
+- Implemented the opt-in deterministic probability model, eight pitch profiles, chronological reference builder, pinned settings, interactive and standalone adapters, captaincy integration, projections, Telegram advice and Mini App analytics. See `docs/odi-engine-v2.md` for locations and reproduction commands.
+- Baseline before edits was 107 passed and 1 failed with `python -m pytest --asyncio-mode=auto -q tests/test_odi_approach.py tests/test_realism_reliability.py tests/test_realism_deterministic.py tests/test_realism_ai_parity.py tests/test_bot_tactics.py`. The same pre-existing `test_bot_difficulty_reentry_creates_a_real_odi_draft` failure remained on rerun.
+- A focused Hypothesis run using `PYTHONPATH=/tmp/ccm26-odi-python` passed the first five V2 tests. A repeat with concurrency and DLS cases is running. V2 is off by default.
+- Current next step is to finish the post-freeze historical and software checks. Collect the seeded JSON checkpoints, compute gate statuses and add the technical validation report before considering a rollout. Keep the release flag off while the gates remain open.
+
 # AI handover
 
 ## Auction Intelligence — Phases 3–5 (ONE combined PR, in progress)

@@ -1,0 +1,48 @@
+{
+  "version": "odi-approach-2",
+  "probability_version": "odi-probabilities-2.0",
+  "reference_version": "odi-international-v2",
+  "intelligence_version": "odi-intelligence-v1",
+  "features": {"weather": true, "tactics": true, "historical_matchups": false, "historical_form": false},
+  "ball_rules": "two_then_one",
+  "pitch": {
+    "Dusty": [0.83, 1.17, -0.07, 0.06, 0.24, 0.30],
+    "Green": [0.90, 1.09, -0.035, 0.25, 0.01, 0.08],
+    "Dry": [0.94, 1.05, -0.045, 0.04, 0.14, 0.23],
+    "Bouncy": [0.97, 1.04, 0.005, 0.11, 0.03, 0.09],
+    "Even": [1.01, 1.00, 0.0, 0.04, 0.04, 0.08],
+    "Hard": [1.06, 0.97, 0.035, 0.06, 0.025, 0.07],
+    "Flat": [1.15, 0.91, 0.065, 0.025, 0.02, 0.04],
+    "Dead": [1.22, 0.86, 0.09, 0.006, 0.01, 0.02]
+  },
+  "pitch_envelope": {
+    "Dusty": [160, 205, 245, 295, 365],
+    "Green": [175, 220, 265, 315, 380],
+    "Dry": [185, 235, 280, 330, 395],
+    "Bouncy": [195, 245, 295, 345, 410],
+    "Even": [210, 260, 310, 360, 425],
+    "Hard": [225, 275, 325, 380, 440],
+    "Flat": [245, 300, 355, 410, 475],
+    "Dead": [260, 325, 380, 440, 500]
+  },
+  "batting": {
+    "defensive": [-0.18, -0.13, -0.65],
+    "rotate": [-0.035, -0.13, -0.28],
+    "balanced": [0.0, 0.0, 0.0],
+    "aggressive": [0.085, 0.075, 0.46],
+    "ultra": [0.16, 0.13, 1.02]
+  },
+  "bowling": {
+    "defensive": [-0.10, -0.095, -0.33],
+    "balanced": [0.0, 0.0, 0.0],
+    "mixed": [-0.015, -0.025, 0.015],
+    "variation": [0.025, -0.04, 0.16],
+    "aggressive": [0.085, 0.055, 0.27]
+  },
+  "projection": {"context_weight": 0.25, "dispersion": 2.4},
+  "phase_scoring": {"powerplay": 0.96, "middle": 0.925, "death": 0.98},
+  "phase_rates": {"powerplay": 5.2, "middle": 5.35, "death": 7.35},
+  "fatigue": {"pace": [1.13, 0.31, 1.7], "spin": [0.75, 0.36, 2.5]},
+  "repeat_grace": 6,
+  "run_out_completed_runs": [55, 40, 5]
+}

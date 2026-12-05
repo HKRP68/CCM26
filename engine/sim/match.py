@@ -16,6 +16,7 @@ from engine.batter_confidence import maiden_pressure_hook
 from engine.sim import (ball_aging, commentary, drama, factors, outcome,
                         rain_dls, situation, stadium as stadium_mod, weather as weather_mod)
 from engine.sim.config import get_config
+from engine.sim import odi as odi_adapter
 from engine.sim.models import Conditions, MatchTime, Stadium, Weather
 from engine.sim.player_adapter import to_batter, to_bowler
 from engine.sim.rng import SimRng
@@ -42,17 +43,26 @@ class MatchSetup:
     seed: Optional[object] = None
     overs: Optional[int] = None             # override the format's overs
     commentary: bool = True
+    odi_settings: Optional[dict] = None
 
 
 # ── per-innings bookkeeping ─────────────────────────────────────────────
 
 class _Innings:
-    def __init__(self, number, bat_team, bowl_team, cfg):
+    def __init__(self, number, bat_team, bowl_team, cfg, *, odi_v2=False):
         self.number = number
         self.bat_team = bat_team
         self.bowl_team = bowl_team
         self.batters = [to_batter(p, cfg) for p in bat_team.players]
         self.bowlers = [to_bowler(p, cfg) for p in bowl_team.players]
+        if odi_v2:
+            self.raw_bat = {b.id: p for b, p in zip(self.batters, bat_team.players)}
+            self.odi_history = []
+            self.odi_wickets = []
+            self.odi_stand_balls = self.odi_dots = self.odi_bat_repeat = self.odi_bowl_repeat = 0
+            self.odi_bat = self.odi_bowl = None
+            self.odi_fielding = sum(float(p.get("field_rating") or p.get("fielding_rating") or 65)
+                                    for p in bowl_team.players) / max(1, len(bowl_team.players))
         self.raw_bowl = {b.id: p for b, p in zip(self.bowlers, bowl_team.players)}
         self.runs = self.wkts = self.legal_balls = self.extras = 0
         self.striker, self.non_striker, self.next_in = 0, 1, 2
@@ -117,6 +127,7 @@ class _Match:
         seed = setup.seed if setup.seed is not None else cfg["meta"].get("seed")
         self.rng = SimRng(seed)
         self.seed = self.rng.seed
+        self.odi_settings = setup.odi_settings if self.fmt == "ODI" else None
         self.stadium = setup.stadium or stadium_mod.neutral(cfg)
         self.pitch = pitch_registry.normalise(setup.pitch)
         wrng = self.rng.derive("weather-init")
@@ -354,7 +365,10 @@ class _Match:
         cfg = self.cfg
         end = "A" if over_idx % 2 == 0 else "B"
         ball = ball_holder[end]
-        bowler = self.pick_bowler(inn, over_idx, end, ball)
+        if self.odi_settings:
+            bowler, batting_plan, bowling_plan = odi_adapter.plans(self, inn, over_idx)
+        else:
+            bowler = self.pick_bowler(inn, over_idx, end, ball)
         inn.prev_bowler = bowler.id
         if self.fmt == "Test":
             inn.spells[bowler.id] = (over_idx, inn.spell_overs(bowler.id, over_idx) + 1)
@@ -367,7 +381,7 @@ class _Match:
         runs_needed = (inn.target - inn.runs) if inn.target else None
         balls_left = ((inn.max_overs * 6 - inn.legal_balls) if inn.max_overs else None)
         close = drama.is_close_chase(runs_needed, balls_left) if inn.target and balls_left else False
-        event = drama.roll_over(brng.derive("drama"), cfg, bowler_is_spin=bowler.is_spin,
+        event = None if self.odi_settings else drama.roll_over(brng.derive("drama"), cfg, bowler_is_spin=bowler.is_spin,
                                 close_chase=close, is_chase=bool(inn.target))
 
         over_runs = over_wkts = legal = 0
@@ -377,54 +391,58 @@ class _Match:
             if self._innings_done(inn):
                 break
             batter = inn.batters[inn.striker]
-            bstat = inn.bat[batter.id]
-            saving = self._saving_match(inn)
-            cond = self.conditions(inn, over_idx, end)
-            fs = factors.compose(cond, ball, cfg, bowler=bowler)
-            runs_needed = (inn.target - inn.runs) if inn.target else None
-            balls_left = ((inn.max_overs * 6 - inn.legal_balls) if inn.max_overs else None)
-            sit = situation.evaluate(situation.Situation(
-                fmt=self.fmt, innings=inn.number, over=over_idx,
-                runs_needed=runs_needed, balls_left=balls_left, wickets_down=inn.wkts,
-                batter_balls=bstat["balls"], batting_position=bstat["position"],
-                last_event=inn.last_event, bowler_death_specialist=bowler.is_death_specialist,
-                is_chase=bool(inn.target) and self.fmt != "Test",
-                save_match=saving, total_overs=inn.max_overs), cfg)
-            fat = cfg["situation"]["fatigue"]
-            fatigue_acc = fat["lowStaminaAccuracy"] if inn.stamina[bowler.id] < fat["lowStaminaBelow"] else 1.0
-            mults = outcome.bucket_multipliers(batter, bowler, fs, cfg, sit, fatigue_acc, self.fmt)
-            if inn.target and inn.max_overs:
-                bat_t, bowl_t = drama.close_finish_tilt(
-                    cfg, runs_needed=runs_needed, balls_left=balls_left,
-                    wickets_left=10 - inn.wkts, over=over_idx, total_overs=inn.max_overs)
-                for k in ("Four", "Six"):
-                    mults[k] *= bat_t / bowl_t
-                mults["Wicket"] *= bowl_t / bat_t
-            _, shot_q, _, _ = outcome.edges(batter, bowler, fs, sit, cfg, fatigue_acc, self.fmt)
-            ball_no = legal + 1
-            drop = cfg["drama"]["baseDropChance"] + fs.drop_add
-            ev_text = None
-            res = None
-            if event and event.ball == ball_no:
-                res, ev_text = self._drama_ball(event, bowler, brng, free_hit=inn.free_hit)
-            if res is None and sixes_forced and ball_no >= 4:
-                sixes_forced -= 1
-                res = outcome.BallResult("Six", runs=6)
-                if sixes_forced == 0:
-                    ev_text = event.text
-            if res is None:
-                rotation = (maiden_pressure_hook(legal, bowler_runs_this_over)
-                            if self.fmt != "Test" else None)
-                res = outcome.resolve(cfg["outcome"]["base"][self._base_key()], mults, brng, cfg,
-                                      bowler=bowler, fs=fs, shot_quality=shot_q, drop_chance=drop,
-                                      free_hit=inn.free_hit, weight_hook=rotation)
-            if ev_text:
-                self.drama_events.append({"innings": inn.number, "over": over_idx + 1,
-                                          "kind": event.kind, "text": ev_text})
-                self.events.append({"innings": inn.number, "over": over_idx + 1,
-                                    "score": 12 if self.fmt == "Test" else 22, "text": ev_text})
-                event = None
-            self._record_effects(inn, over_idx, fs, bowler)
+            if self.odi_settings:
+                res = odi_adapter.delivery(self, inn, bowler, batting_plan, bowling_plan, brng)
+                fs = ev_text = None
+            else:
+                bstat = inn.bat[batter.id]
+                saving = self._saving_match(inn)
+                cond = self.conditions(inn, over_idx, end)
+                fs = factors.compose(cond, ball, cfg, bowler=bowler)
+                runs_needed = (inn.target - inn.runs) if inn.target else None
+                balls_left = ((inn.max_overs * 6 - inn.legal_balls) if inn.max_overs else None)
+                sit = situation.evaluate(situation.Situation(
+                    fmt=self.fmt, innings=inn.number, over=over_idx,
+                    runs_needed=runs_needed, balls_left=balls_left, wickets_down=inn.wkts,
+                    batter_balls=bstat["balls"], batting_position=bstat["position"],
+                    last_event=inn.last_event, bowler_death_specialist=bowler.is_death_specialist,
+                    is_chase=bool(inn.target) and self.fmt != "Test",
+                    save_match=saving, total_overs=inn.max_overs), cfg)
+                fat = cfg["situation"]["fatigue"]
+                fatigue_acc = fat["lowStaminaAccuracy"] if inn.stamina[bowler.id] < fat["lowStaminaBelow"] else 1.0
+                mults = outcome.bucket_multipliers(batter, bowler, fs, cfg, sit, fatigue_acc, self.fmt)
+                if inn.target and inn.max_overs:
+                    bat_t, bowl_t = drama.close_finish_tilt(
+                        cfg, runs_needed=runs_needed, balls_left=balls_left,
+                        wickets_left=10 - inn.wkts, over=over_idx, total_overs=inn.max_overs)
+                    for k in ("Four", "Six"):
+                        mults[k] *= bat_t / bowl_t
+                    mults["Wicket"] *= bowl_t / bat_t
+                _, shot_q, _, _ = outcome.edges(batter, bowler, fs, sit, cfg, fatigue_acc, self.fmt)
+                ball_no = legal + 1
+                drop = cfg["drama"]["baseDropChance"] + fs.drop_add
+                ev_text = None
+                res = None
+                if event and event.ball == ball_no:
+                    res, ev_text = self._drama_ball(event, bowler, brng, free_hit=inn.free_hit)
+                if res is None and sixes_forced and ball_no >= 4:
+                    sixes_forced -= 1
+                    res = outcome.BallResult("Six", runs=6)
+                    if sixes_forced == 0:
+                        ev_text = event.text
+                if res is None:
+                    rotation = (maiden_pressure_hook(legal, bowler_runs_this_over)
+                                if self.fmt != "Test" else None)
+                    res = outcome.resolve(cfg["outcome"]["base"][self._base_key()], mults, brng, cfg,
+                                          bowler=bowler, fs=fs, shot_quality=shot_q, drop_chance=drop,
+                                          free_hit=inn.free_hit, weight_hook=rotation)
+                if ev_text:
+                    self.drama_events.append({"innings": inn.number, "over": over_idx + 1,
+                                              "kind": event.kind, "text": ev_text})
+                    self.events.append({"innings": inn.number, "over": over_idx + 1,
+                                        "score": 12 if self.fmt == "Test" else 22, "text": ev_text})
+                    event = None
+                self._record_effects(inn, over_idx, fs, bowler)
             label = f"{inn.legal_balls // 6}.{inn.legal_balls % 6 + 1}"
             if commentary_rng:
                 inn.lines.append(commentary.line(label, bowler.name, batter.name, res, commentary_rng,
@@ -435,11 +453,19 @@ class _Match:
                 legal += 1
             if res.is_wicket:
                 over_wkts += 1
-            if not (res.extra_type in ("Leg Bye", "Bye")):
+            if self.odi_settings:
+                bowler_runs_this_over += r - res.uncharged_extras
+            elif res.extra_type not in ("Leg Bye", "Bye"):
                 bowler_runs_this_over += r
         # end of over
         inn.over_runs.append(over_runs)
         inn.over_wkts.append(over_wkts)
+        if self.odi_settings:
+            inn.odi_history.append({"over": over_idx + 1, "innings": inn.number, "balls": legal,
+                                    "bowler_rid": bowler.id, "bat": batting_plan, "bowl": bowling_plan})
+            inn.odi_bat_repeat = inn.odi_bat_repeat + 1 if inn.odi_bat == batting_plan else 1
+            inn.odi_bowl_repeat = inn.odi_bowl_repeat + 1 if inn.odi_bowl == bowling_plan else 1
+            inn.odi_bat, inn.odi_bowl = batting_plan, bowling_plan
         bs = inn.bowl[bowler.id]
         if legal == 6 and bowler_runs_this_over == 0:
             bs["maidens"] += 1
@@ -513,7 +539,7 @@ class _Match:
         if res.extra_type:
             inn.extras += res.extra_runs
             if res.extra_type in ("Wide", "No Ball"):
-                wstat["runs"] += total
+                wstat["runs"] += total - res.uncharged_extras
             if res.runs:
                 bstat["runs"] += res.runs
         else:
@@ -537,7 +563,7 @@ class _Match:
         elif res.runs == 6 and off_bat:
             bstat["sixes"] += 1
             inn.last_event = "bat"
-        if res.runs and off_bat:
+        if res.runs and off_bat and not self.odi_settings:
             zone = rng.choice(_ZONES)
             inn.wagon[zone] = inn.wagon.get(zone, 0) + res.runs
         if res.dropped:
@@ -548,10 +574,12 @@ class _Match:
             inn.wkts += 1
             inn.last_event = "bowl"
             out_id = batter.id
-            if res.wicket_type == "Run Out" and rng.chance(0.35):
-                out_id = inn.batters[inn.non_striker].id
+            if res.wicket_type == "Run Out":
+                non_striker_out = res.non_striker_out if self.odi_settings else rng.chance(0.35)
+                if non_striker_out:
+                    out_id = inn.batters[inn.non_striker].id
             ostat = inn.bat[out_id]
-            if res.wicket_type != "Run Out":
+            if res.wicket_type not in ("Run Out", "Obstructing The Field", "Hit The Ball Twice", "Retired Out"):
                 wstat["wkts"] += 1
                 ostat["out"] = f"{res.wicket_type.lower()} b {bowler.name}" if res.wicket_type != "Bowled" else f"b {bowler.name}"
                 if res.wicket_type == "LBW":
@@ -564,7 +592,7 @@ class _Match:
                 if res.wicket_type == "Stumped":
                     ostat["out"] = f"st b {bowler.name}"
             else:
-                ostat["out"] = "run out"
+                ostat["out"] = res.wicket_type.lower()
             inn.fow.append({"wicket": inn.wkts, "runs": inn.runs, "over": inn.overs_str,
                             "batter": ostat["name"], "bowler": bowler.name})
             inn.partnerships.append({"wicket": inn.wkts, "runs": inn.partnership})
@@ -587,7 +615,18 @@ class _Match:
             self._collapse_check(inn, over_idx)
         # Odd runs actually run swap ends — including off the bat from a no-ball.
         ran = res.runs + (res.extra_runs if res.extra_type in ("Leg Bye", "Bye") else 0)
-        if not res.is_wicket and (res.legal or res.extra_type == "No Ball") and ran % 2 == 1:
+        if self.odi_settings:
+            if res.is_wicket:
+                inn.odi_wickets.append(inn.legal_balls)
+                inn.odi_stand_balls = inn.odi_dots = 0
+                ran = res.crossed_runs + res.crossed_on_wicket if res.wicket_type == "Run Out" else 0
+            else:
+                inn.odi_stand_balls += res.legal
+                inn.odi_dots = inn.odi_dots + 1 if res.legal and total == 0 else 0
+                ran = res.crossed_runs
+            if ran % 2:
+                inn.striker, inn.non_striker = inn.non_striker, inn.striker
+        elif not res.is_wicket and (res.legal or res.extra_type == "No Ball") and ran % 2 == 1:
             inn.striker, inn.non_striker = inn.non_striker, inn.striker
         return total
 
@@ -716,11 +755,11 @@ class _Match:
         self.toss_info = {"winner": winner.name, "decision": call}
         if self.fmt == "Test":
             return self._run_test(bat_first, bowl_first)
-        inn1 = _Innings(1, bat_first, bowl_first, self.cfg)
+        inn1 = _Innings(1, bat_first, bowl_first, self.cfg, odi_v2=bool(self.odi_settings))
         inn1.max_overs = self.overs
         self.innings.append(inn1)
         self.play_limited_innings(inn1)
-        inn2 = _Innings(2, bowl_first, bat_first, self.cfg)
+        inn2 = _Innings(2, bowl_first, bat_first, self.cfg, odi_v2=bool(self.odi_settings))
         inn2.max_overs = inn1.max_overs if inn1.max_overs < self.overs else self.overs
         inn2.target = inn1.runs + 1
         if inn1.max_overs < self.overs and getattr(self, "_inn1_rain", None):
@@ -831,4 +870,9 @@ def simulate_match(setup, cfg=None):
     m = _Match(setup, cfg)
     result = m.run()
     from engine.sim import report
-    return report.build_result(m, result)
+    payload = report.build_result(m, result)
+    if m.odi_settings:
+        payload["odi_engine"] = {key: m.odi_settings[key] for key in
+                                 ("version", "probability_version", "reference_version",
+                                  "intelligence_version", "config_sha256", "reference_sha256")}
+    return payload

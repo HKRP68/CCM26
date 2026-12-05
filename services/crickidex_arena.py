@@ -1232,6 +1232,14 @@ def _approach_payload(state, next_action, my_role):
             hints["chasingChance"] = cc.get("chasing_chance")
             hints["runsNeeded"] = cc.get("runs_needed")
         payload["hints"] = hints
+        from services import odi_analytics
+        from services.match_state_store import A_PICK_BAT_APPROACH, A_PICK_BOWL_APPROACH
+        analytics = odi_analytics.public_payload(state)
+        if analytics is not None:
+            payload["odiAnalytics"] = analytics
+            if ((my_role == "batting" and next_action == A_PICK_BAT_APPROACH)
+                    or (my_role == "bowling" and next_action == A_PICK_BOWL_APPROACH)):
+                payload["odiAdvice"] = cm.odi_approach.advice(state, my_role == "batting")
     except Exception:
         logger.exception("arena approach payload failed (non-fatal)")
     return payload

@@ -2860,9 +2860,21 @@ def approach_prompt(state, batting, button, *, auto=False):
     actor = state["bat_user_tg"] if batting else state["bowl_user_tg"]
     role = "Batting Approach" if batting else "Bowling Approach"
     icon = "🏏 " if batting else ""
-    text, blocks = _approach_card_renderings(state, [
+    prompt = [
         ["🎳 Bowler: ", R.bold(bowler), note],
-        [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"]])
+        [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"],
+    ]
+    info = cipl_match.odi_approach.advice(state, batting)
+    if info:
+        plan = info["recommended"]
+        label = next(label for key, _, label in options if key == plan)
+        metrics = info["options"][plan]
+        bat_rating, bowl_rating = info["ratings"]
+        prompt.append([f"{info['pitch']} · {info['weather']} · {info['phase'].title()} · "
+                       f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
+        prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
+                       f"{metrics['wicketRisk']}% chance of a wicket"])
+    text, blocks = _approach_card_renderings(state, prompt)
     return text, rows, blocks
 
 

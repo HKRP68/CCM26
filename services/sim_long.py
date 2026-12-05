@@ -57,8 +57,10 @@ def simulate_long_match(home_xi, away_xi, home_name, away_name, fmt_key,
     """
     if fmt_key not in LONG_FORMATS:
         raise ValueError(f"not a long format: {fmt_key!r}")
+    from engine.realism import odi
+    tuning = odi.new_settings() if fmt_key == "ODI" and odi.v2_enabled() else None
     setup = MatchSetup(
-        fmt=fmt_key,
+        fmt=fmt_key, odi_settings=tuning,
         team1=Team(name=home_name, players=_batting_order(home_xi)),
         team2=Team(name=away_name, players=_batting_order(away_xi)),
         pitch=pitch,

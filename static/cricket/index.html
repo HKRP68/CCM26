@@ -375,6 +375,23 @@
       </div>
 
       <div id="panel-analysis" class="tab-panel">
+        <section id="odi-analysis" class="scorecard-wrapper hidden" aria-label="ODI analysis">
+          <h2 class="scorecard-section-title">ODI analysis</h2>
+          <p id="odi-analysis-projection"></p>
+          <label for="odi-chart-metric">Chart</label>
+          <select id="odi-chart-metric">
+            <option value="worm">Innings comparison</option>
+            <option value="manhattan">Runs per over</option>
+            <option value="rates">Run rates</option>
+            <option value="five">Five-over scoring</option>
+            <option value="chance">Chase win probability</option>
+            <option value="wickets">Wicket timeline</option>
+            <option value="partnerships">Partnerships</option>
+          </select>
+          <div id="odi-analysis-chart" role="img"></div>
+          <p id="odi-analysis-empty" class="sc-empty-msg hidden">This chart appears once the match has recorded the relevant overs.</p>
+          <details><summary>Phase, bowler and approach figures</summary><div id="odi-analysis-tables"></div></details>
+        </section>
         <div class="scorecard-wrapper">
           <h2 class="scorecard-section-title">Run progression</h2>
           <div id="arena-run-progression"></div>
@@ -725,8 +742,9 @@
     <ol id="live-batting-order"></ol>
     <button type="button" id="save-live-order-btn" class="btn btn-primary btn-block btn-green" disabled>Save batting order</button>
   </dialog>
-  <script src="app.js?v=official-events-3"></script>
+  <script src="app.js?v=odi-v2-1"></script>
   <script src="live-batting.js?v=official-events-1"></script>
-  <script src="approach.js?v=official-events-2"></script>
+  <script src="approach.js?v=odi-v2-1"></script>
+  <script src="odi-analytics.js?v=1"></script>
 </body>
 </html>
