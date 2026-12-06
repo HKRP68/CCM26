@@ -1661,6 +1661,12 @@ def record_manual_result(session, fixture_id, *,
     except Exception:
         logger.exception("Tournament dynamics (manual) failed for tournament %s",
                          tm.tournament_id)
+    try:
+        from services import captain_review
+        captain_review.persist_reviews_unavailable(session, tm, "no_ball_by_ball")
+    except Exception:
+        logger.exception("Captain review (manual) failed for tournament %s",
+                         tm.tournament_id)
 
     logger.info("Manually recorded tournament fixture %s (winner_team=%s)", tm.id, win_id)
     from services.tournament_only_service import refresh_restrictions
@@ -2103,6 +2109,14 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
         tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)
     except Exception:
         logger.exception("Tournament dynamics recording failed for tournament %s", tid)
+    # Captain Decision Review — score each side's human manager from the live
+    # decision log. Pure analytics; it never touches the result. Keyed like the
+    # dynamics facts, so reverse_match_dynamics clears it on a replay.
+    try:
+        from services import captain_review
+        captain_review.persist_reviews(session, state, tm)
+    except Exception:
+        logger.exception("Captain decision review failed for tournament %s", tid)
 
     # If this was a knockout match, advance the winner/loser into the next round.
     try:

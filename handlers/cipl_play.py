@@ -3613,6 +3613,17 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
 
         if kind != PICK_NEW_BATSMAN:
             apply_cipl_pick(state, kind, selected)
+            # Captain Decision Review — log this human choice, attributed to the
+            # controller who actually made it (actor_tg is the validated
+            # controlling captain, handover included). Bot picks never reach
+            # submit_pick, so they are excluded by construction. Never disturbs
+            # the live match.
+            if kind in (PICK_BOWLER, PICK_BOWL_APPROACH, PICK_BAT_APPROACH):
+                try:
+                    from services import captain_review
+                    captain_review.capture_decision(state, kind, selected, actor_tg)
+                except Exception:
+                    logger.debug("decision capture failed", exc_info=True)
         if kind == PICK_BOWLER:
             try:
                 await _ss(context, mid, state)

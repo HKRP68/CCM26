@@ -219,6 +219,29 @@ DEFAULTS = {
         # Admin /tsim and any ineligible result never move fans (anti-farming).
         "simulated_eligible": False,
     },
+
+    # ── Captain Decision Review (rule-based, deterministic) ──────────────────
+    # A post-match tactical review of the HUMAN manager who controlled a side.
+    # Pure analytics; never alters the result. Each rule yields a 0..100
+    # sub-score (50 = par); the overall score is their weighted mean. No LLM.
+    "decision_review": {
+        # A bowler counts as "frontline" by category, or by bowling rating.
+        "frontline_rating": 70.0,
+        # Reward using frontline bowlers at the death / in the powerplay.
+        "death_bowling_weight": 1.0,
+        "powerplay_bowling_weight": 0.6,
+        # Reward a chase intent that fits the situation (aggression when the
+        # required rate is high and wickets are in hand; restraint when not).
+        "chase_intent_weight": 1.0,
+        # Penalize throwing the batting to the wind with wickets already gone.
+        "wicket_preservation_weight": 0.8,
+        # A high required rate (runs/over) that calls for aggression.
+        "high_rrr": 9.0,
+        # "Wickets in hand" threshold (lost strictly fewer than this).
+        "wickets_in_hand_max": 6,
+        # Score bands for the templated summary.
+        "band_excellent": 75, "band_good": 60, "band_fair": 45,
+    },
 }
 
 # Columns on the row that mirror top-level boolean keys in DEFAULTS.

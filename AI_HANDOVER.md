@@ -153,15 +153,50 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
 - Regression: dynamics core+postmatch+match_init+realpost (58) + tournament_injuries (50)
   + table_admin (14) + super_over (48) + league_records (50) → all passed (flag off is a
   no-op on the record path).
-- NEXT: Phase 6 — Captain Decision Review. New `services/captain_review.py`:
-  `capture_decision()` appends to `state["decision_log"]` at the bowler-selection and
-  approach-pick points in `handlers/cipl_play.py`, tagging `controller_uid =
-  match_handover.controller_uid(state, seat_uid)` so a decision is attributed to the
-  human who actually made it (accepted handovers included). `build_review()` = a
-  deterministic rule-based score 0..100 + best[]/improve[]/context + templated summary
-  (no LLM), persisted to CaptainDecisionReview (UNIQUE source_match_id+tournament_team_id),
-  written from the same post-match hook; `build_review_unavailable(reason)` for abstract
-  results. Must never alter match results. Test category 15.
+### Phase 6 — Captain Decision Review (DONE, committed)
+- `services/captain_review.py` (new): deterministic, rule-based, no LLM.
+  - `capture_decision(state, kind, selected, actor_tg)` appends a compact situational
+    fact (kind, phase, innings/over, wickets, chase rrr, bowler rating/category or the
+    approach, and the team name) to `state["decision_log"]`. Called from the SINGLE human
+    pick choke point `handlers/cipl_play.submit_pick` right after `apply_cipl_pick`, for
+    PICK_BOWLER / PICK_BOWL_APPROACH / PICK_BAT_APPROACH. `actor_tg` is the validated
+    controlling captain, so attribution follows an accepted handover automatically; bot
+    picks never reach submit_pick, so they are excluded by construction.
+  - `build_review(decisions, tm, cfg)` → 0..100 from four interpretable rules
+    (frontline bowling at the death / in the powerplay, chase intent vs required rate,
+    wicket preservation), each 0..100, weighted mean; plus best[]/improve[] and a
+    templated summary. Pure — no DB, no RNG, no result mutation → replay-stable.
+    `build_review_unavailable(reason)` for no-evidence results.
+  - `persist_reviews(session, state, tm)` scores each side, resolves the DOMINANT
+    controller (the telegram id that made the most of a side's calls) to a User for
+    `manager_user_id`/`manager_name`, and UPSERTS one CaptainDecisionReview row per side
+    (idempotent on the UNIQUE). A side with no human decisions → `ai_controlled`
+    unavailable. Keyed on the same `match_id`/`-tm.id` sentinel, so
+    `reverse_match_dynamics` (already deletes CaptainDecisionReview by key) clears it.
+  - `persist_reviews_unavailable(session, tm, reason)` for the abstract path.
+- Config: new `decision_review` block in `tournament_dynamics_config.DEFAULTS`
+  (frontline_rating, per-rule weights, high_rrr, wickets_in_hand_max, score bands); gated
+  by the existing `decision_review_enabled` sub-flag.
+- Wiring (`services/tournament_service.py`): `record_tournament_match` calls
+  `persist_reviews` right after `record_match_dynamics`; `record_manual_result` calls
+  `persist_reviews_unavailable(..., "no_ball_by_ball")`. Both wrapped; neither can alter
+  the result.
+- Tests: `tests/test_captain_review.py` — 11 passed. Scorer rules (frontline death
+  bowling high; part-timers flagged; chase-intent reward/penalty; wicket preservation;
+  neutral-only = par-50-with-evidence; unavailable has no score), determinism, and the
+  DB path (dominant-controller attribution with a handover stand-in, AI-controlled side
+  marked unavailable, reversal clears the rows, idempotent upsert).
+- Regression: review + all four dynamics suites + lp_tournament + rounds_and_sim +
+  cipl_no_rewind + cipl_launch_recovery + super_over → all passed.
+- NEXT: Phase 7 — UI touchpoints. `services/cl_tournament_view.py`: a
+  `render_team_dynamics(...)` (morale/unity/CPI/momentum/reputation/fans each with a
+  one-line reason + the previous match's Decision Review), add a flag-gated
+  `"management"` view to `VIEWS`/`views_for` and dispatch in `render()`.
+  `handlers/cl_tournament.py`: a "Team Management" button + `ct_view_callback` branch.
+  `services/tournament_webapp.py`: per-team `dynamics` + `last_review` in
+  `tournament_payload`. A post-match card line "Captain Review: NN/100" + button in
+  `handlers/cipl_play.py`. Optional admin read-only viewer. Gate every surface on
+  `tournament_dynamics.is_enabled`. No new engine/record behavior — presentation only.
 
 ## ODI V2 integration into main
 
