@@ -1805,3 +1805,10 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 - **Next step:** none required. (Match-summary preview was checked and is already
   consistent for S6 franchise-vs-franchise: clash separation is skipped when both
   sides have presets.)
+
+## 2026-12-06 · Shared tournament pages for multi-stage formats
+
+- Tournament Studio now opens on the standard Manage page after creation. Its stage plan lives in a Manage section, qualification and fairness use the existing Schedule preview, and the same Schedule and Overview pages show saved fixtures and standings through a stage filter. The old URL redirects existing bookmarks. No database or scheduling changes are required.
+- `admin.py`, the tournament templates and the stage plan and fairness partials route the existing forms, exports and release controls through the normal tournament workflow. `services/tournament_service.py` supplies the selected stage to the existing Overview points table. `templates/webapp.html` keeps the standard Table, Fixtures and Stats tabs with stage filters inside them. `docs/tournament-studio.md` and `tests/test_tournament_studio.py` cover that workflow.
+- Baseline on `f972c5f` passed 43 tests and 6 subtests with `.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_tournament_studio.py tests/test_partial_round_robin_admin.py tests/test_webapp_tournament.py`. The expanded command with `tests/test_tournament_rounds_and_sim.py tests/test_lp_tournament.py tests/test_tournament_recap.py` added passed 173 tests and 6 subtests. The Schedule form-count assertion already documented in the Studio guide remains outside these passing suites.
+- The next release check is to open Create Tournament, select Tournament Studio and confirm that the draft opens under Manage. Then load the preset, preview and save the first stage through Schedule, and switch between stages on Overview. The production branch was outside this change.

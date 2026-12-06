@@ -1,0 +1,46 @@
+  {% if report %}
+  <section class="section-card">
+    <h2 class="section-title">Schedule fairness</h2>
+    <a href="{{ url_for(request.endpoint, tournament_id=t.id, stage=stage.position, export='fairness', manual_teams=request.args.get("manual_teams")) }}">Export fairness report</a>
+    <p>{{ report.total_fixtures }} fixtures · Minimum rematch spacing {{ report.minimum_rematch_spacing or '—' }} rounds
+       {% if report.seeding_basis %} · Seeded by {{ report.seeding_basis }}{% endif %}</p>
+    {% if report.violations %}<ul>{% for message in report.violations %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
+    <label>Fairness team <select id="studio-fair-team"><option value="">All teams</option>
+      {% for id in report.teams %}<option value="{{ id }}">{{ tt_map[id].name }}</option>{% endfor %}</select></label>
+    {% if report.pot_by_team %}
+    <label>Scheduling pot <select id="studio-fair-pot"><option value="">All pots</option>
+      {% for pot in report.pot_by_team.values() | unique | sort %}<option value="{{ pot }}">Pot {{ pot }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <div style="overflow-x:auto;"><table class="table">
+      <thead><tr><th>Team</th><th>Matches</th><th>Home</th><th>Away</th><th>Byes</th><th>Unique</th><th>Repeats</th><th>By pot (matches / distinct / repeats)</th><th>Home run</th><th>Away run</th><th>Opponent strength</th></tr></thead>
+      <tbody>{% for id, row in report.teams.items() %}
+        <tr data-fair-team="{{ id }}" data-fair-pot="{{ report.pot_by_team.get(id, '') }}"><td>{{ tt_map[id].name }}</td><td>{{ row.matches }}</td><td>{{ row.home }}</td>
+        <td>{{ row.away }}</td><td>{{ row.byes }}</td><td>{{ row.unique_opponents }}</td><td>{{ row.repeat_opponents }}</td>
+        <td>{% for count in row.matches_by_pot %}<span>Pot {{ loop.index }} {{ count }}/{{ row.unique_by_pot[loop.index0] }}/{{ row.repeats_by_pot[loop.index0] }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td>{{ row.longest_home_run }}</td><td>{{ row.longest_away_run }}</td>
+        <td>{{ '%.2f' | format(row.average_opponent_strength) if row.average_opponent_strength is not none else '—' }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    <details><summary>Opponent matrix</summary>
+      <div style="overflow-x:auto;"><table class="table">
+        <thead><tr><th>Team</th>{% for id in report.teams %}<th>{{ tt_map[id].name }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for id, opponents in report.opponent_matrix.items() %}<tr data-fair-team="{{ id }}" data-fair-pot="{{ report.pot_by_team.get(id, '') }}"><th>{{ tt_map[id].name }}</th>
+          {% for count in opponents.values() %}<td>{{ count }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </section>
+  {% endif %}
+<script>
+(() => {
+  if (!document.getElementById("studio-fair-team")) return;
+  const fairTeam = document.getElementById('studio-fair-team');
+  const fairPot = document.getElementById('studio-fair-pot');
+  function filterFairness() {
+    document.querySelectorAll('[data-fair-team]').forEach(row => {
+      row.hidden = (fairTeam.value && row.dataset.fairTeam !== fairTeam.value)
+        || (fairPot?.value && row.dataset.fairPot !== fairPot.value);
+    });
+  }
+  fairTeam?.addEventListener('change', filterFairness);
+  fairPot?.addEventListener('change', filterFairness);
+})();
+</script>
