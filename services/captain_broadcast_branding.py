@@ -182,6 +182,23 @@ def player_revision(player):
     return f"{player.source_player_id}:{player.created_at.isoformat() if player.created_at else ''}"
 
 
+def designated_captain(session, team):
+    """Read the Challenge Data captain, scoped to this exact franchise squad."""
+    if team is None:
+        return None
+    data = read_branding(team)
+    player_id = data.get("captain_id")
+    if not isinstance(player_id, int) or isinstance(player_id, bool) or player_id <= 0:
+        return None
+    player = session.get(ChallengePlayer, player_id)
+    if player is None or player.team_id != team.id:
+        return None
+    revision = data.get("captain_revision")
+    if revision is not None and revision != player_revision(player):
+        return None
+    return player
+
+
 def save_branding(session, team, form, files, *, editor=None):
     data = read_branding(team)
     action = form.get("action")
