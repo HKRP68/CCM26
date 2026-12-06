@@ -154,8 +154,40 @@ class DynamicsAdminWebTests(unittest.TestCase):
         self.assertIn('value="save_dynamics"', body)
         self.assertIn('name="dynamics_master"', body)
         self.assertIn('name="dynamics_enabled"', body)
+        # The form must carry a CSRF token or the save returns "session
+        # expired" under Flask-WTF (which is on in production).
+        self.assertIn('name="csrf_token"', body)
         # Starts off, so the header carries the "system off" hint.
         self.assertIn("system off", body)
+
+    def test_save_requires_a_csrf_token(self):
+        """With CSRF enforcement on (as in production), a form that carries a
+        valid csrf_token saves instead of returning 'session expired'."""
+        import re as _re
+        app = self.admin.app
+        prev = app.config.get("WTF_CSRF_ENABLED")
+        app.config["WTF_CSRF_ENABLED"] = True
+        try:
+            client = app.test_client()
+            with client.session_transaction() as sess:
+                sess["admin"] = True
+            # Render the page to mint a token tied to this client's session,
+            # then post it back — mirrors a real browser round-trip.
+            body = client.get(f"/tournaments/{self.tour.id}").get_data(as_text=True)
+            m = _re.search(r'name="csrf_token"\s+value="([^"]+)"', body)
+            self.assertIsNotNone(m, "detail page did not render a csrf_token")
+            resp = client.post(f"/tournaments/{self.tour.id}",
+                               data={"action": "save_dynamics",
+                                     "dynamics_master": "on",
+                                     "dynamics_enabled": "on",
+                                     "csrf_token": m.group(1)},
+                               follow_redirects=True)
+            self.assertEqual(200, resp.status_code)
+            self.session.expire_all()
+            self.assertTrue(self.tour.dynamics_enabled)
+            self.assertNotIn("session expired", resp.get_data(as_text=True).lower())
+        finally:
+            app.config["WTF_CSRF_ENABLED"] = prev
 
     def test_both_gates_turn_on_and_is_enabled_agrees(self):
         from services import tournament_dynamics as td

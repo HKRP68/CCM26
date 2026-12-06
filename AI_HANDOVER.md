@@ -12,7 +12,9 @@ opted in while the master is off. Both gates must be on for the system to act.
   then `invalidate_cache()` and redirect back to the `#dynamics` anchor). Also
   passes `dynamics_master` into the render context.
 - `templates/admin_tournament_detail.html`: the card (a self-contained form with
-  `action=save_dynamics`), inserted after the Settings section.
+  `action=save_dynamics`), inserted after the Settings section. The form carries
+  `<input name="csrf_token">` — without it Flask-WTF rejects the POST and the
+  page shows "Your session expired" (fixed after first report).
 - Tests: `tests/test_dynamics_admin_web.py` (5 tests — card renders, both gates
   on and `is_enabled` agrees, unchecked boxes turn each gate back off, opted-in
   without master warns + stays disabled, admin-log entry written). Mirrors the

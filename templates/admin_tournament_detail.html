@@ -336,6 +336,7 @@
       Captain Review. <b>Both</b> switches below must be on for this tournament,
       and it only affects matches played from when it is turned on.</p>
     <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="save_dynamics">
       <div><label>Global master switch</label>
         <label style="text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--text);">
