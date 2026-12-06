@@ -1,0 +1,35 @@
+{% macro overseas_settings(mode, minimum, maximum, tournament=false, home_country='', inherited='') %}
+<div>
+  <label>Overseas Rule
+    <select name="overseas_rule_mode" data-overseas-mode>
+      {% if tournament %}<option value="inherit"{% if mode == 'inherit' %} selected{% endif %}>Inherit League Rules</option>{% endif %}
+      <option value="none"{% if mode == 'none' %} selected{% endif %}>No Overseas Rule</option>
+      <option value="custom"{% if mode == 'custom' %} selected{% endif %}>Custom Overseas Restrictions</option>
+    </select>
+  </label>
+  <small data-overseas-disabled{% if mode != 'none' %} hidden{% endif %}>Overseas Rule: Disabled</small>
+  {% if tournament %}
+  <small data-overseas-inherited{% if mode != 'inherit' %} hidden{% endif %}>Inherited Overseas Rule: {{ inherited }}</small>
+  <small data-overseas-custom{% if mode != 'custom' %} hidden{% endif %}>A blank limit uses the league default for that bound.</small>
+  {% endif %}
+</div>
+{% if not tournament %}
+<div>
+  <label>Home Country <small>(optional)</small>
+    <input name="home_country" value="{{ home_country or '' }}" placeholder="India">
+  </label>
+</div>
+{% endif %}
+<div data-overseas-custom{% if mode != 'custom' %} hidden{% endif %}>
+  <label>Min Overseas in XI
+    <input type="number" name="min_overseas" min="0" max="11" value="{{ '' if minimum is none else minimum }}"
+           {% if tournament %}placeholder="League default"{% endif %}{% if mode != 'custom' %} disabled{% endif %}>
+  </label>
+</div>
+<div data-overseas-custom{% if mode != 'custom' %} hidden{% endif %}>
+  <label>Max Overseas in XI
+    <input type="number" name="max_overseas" min="0" max="11" value="{{ '' if maximum is none else maximum }}"
+           {% if tournament %}placeholder="League default"{% endif %}{% if mode != 'custom' %} disabled{% endif %}>
+  </label>
+</div>
+{% endmacro %}

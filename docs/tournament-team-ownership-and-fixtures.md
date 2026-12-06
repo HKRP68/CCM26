@@ -9,7 +9,7 @@ behaves exactly as it did before.
 | --- | --- | --- |
 | A team may only be played by the people who run it | `tournaments.enforce_team_owner` | off |
 | Each fixture fixes the pitch it is played on | `tournaments.pitch_mode` | `host` (the host picks) |
-| Overseas-in-XI limits for this tournament | `tournaments.min_overseas` / `max_overseas` | inherit the league |
+| Overseas Rule for this tournament | `tournaments.overseas_rule_mode` | `inherit` |
 
 ---
 
@@ -97,16 +97,18 @@ neutral venue.
 
 ## 3. Overseas in the XI, per tournament
 
-`Tournament.min_overseas` / `max_overseas` override
-`ChallengeLeague.min_overseas` / `max_overseas` for that tournament's matches.
-Each bound inherits **independently**, and `NULL` is the only value that means
-"inherit":
+In **Admin → Tournament → Challenge League → Tournament Settings**, choose how
+the tournament applies the Challenge League's overseas rule.
 
-* an **empty box** on the admin form → inherit the league's rule;
-* a typed **`0`** → a real rule, *no overseas players at all*.
+- **Inherit League Rules** uses the league's current mode and limits.
+- **No Overseas Rule** disables nationality checks for this tournament's Playing
+  XIs and Impact Player substitutions.
+- **Custom Overseas Restrictions** applies this tournament's minimum and maximum
+  and the IPL-style Impact Player rule. A blank bound uses the league's effective
+  bound. A maximum of zero permits only domestic players.
 
-The XI picker's live rule checkbox reads the tournament's numbers whenever the
-match is a tournament match.
+Changing the mode keeps the tournament's saved custom limits. The league's
+configuration and the rules of other tournaments are independent.
 
 ---
 

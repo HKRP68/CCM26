@@ -32,6 +32,7 @@ from services.telegram_user_service import user_lookup_filter
 from services.player_service import not_career
 from services import player_query
 from services import player_gender
+from services.xi_rules import resolve_overseas_rule, tournament_overseas_rule_mode
 from services import auction_service as auction_svc
 from services import auction_sets_io as auction_sets_io
 from services import retention_negotiation as retention_rn
@@ -16408,6 +16409,30 @@ def _overseas_form(name):
         return None
 
 
+def _apply_overseas_tournament_form(tournament):
+    mode = request.form.get("overseas_rule_mode")
+    if mode is not None and mode not in ("inherit", "none", "custom"):
+        raise ValueError("Select a valid Overseas Rule.")
+    if mode is None:
+        # Older forms submitted the two optional bounds without a selector.
+        if not any(key in request.form for key in ("min_overseas", "max_overseas")):
+            return
+        mode = ("custom" if any(_overseas_form(key) is not None
+                                for key in ("min_overseas", "max_overseas")) else "inherit")
+    tournament.overseas_rule_mode = mode
+    if mode != "custom":
+        return
+    lo = (_overseas_form("min_overseas") if "min_overseas" in request.form
+          else tournament.min_overseas)
+    hi = (_overseas_form("max_overseas") if "max_overseas" in request.form
+          else tournament.max_overseas)
+    if lo is not None and hi is not None and lo > hi:
+        lo, hi = hi, lo
+        flash("Min overseas was above max — the two were swapped.", "info")
+    tournament.min_overseas = lo
+    tournament.max_overseas = hi
+
+
 def _tg_id_form(name):
     """Read an optional Telegram id from the form; blank/invalid comes back None."""
     raw = (request.form.get(name) or "").strip()
@@ -16488,13 +16513,18 @@ def _apply_overseas_league_form(league):
     ``min``/``max`` are clamped to 0..11 and min is never allowed above max so the
     XI picker can't be handed an unsatisfiable rule.
     """
-    league.home_country = (request.form.get("home_country") or "").strip()[:60] or None
-    lo = max(0, min(11, _int_form("min_overseas")))
-    hi = max(0, min(11, _int_form("max_overseas", 11)))
-    if hi < lo:
-        hi = lo
-    league.min_overseas = lo
-    league.max_overseas = hi
+    mode = request.form.get("overseas_rule_mode", league.overseas_rule_mode or "custom")
+    if mode not in ("none", "custom"):
+        raise ValueError("Select a valid Overseas Rule.")
+    league.overseas_rule_mode = mode
+    if "home_country" in request.form:
+        league.home_country = request.form["home_country"].strip()[:60] or None
+    if mode == "custom":
+        lo = max(0, min(11, _int_form("min_overseas", league.min_overseas or 0)))
+        hi = max(0, min(11, _int_form("max_overseas",
+                                     11 if league.max_overseas is None else league.max_overseas)))
+        league.min_overseas = lo
+        league.max_overseas = max(lo, hi)
     # Match format: "T20" (20-over) or "The100" (The Hundred). Unknown values
     # fall back to the over-based default so league play always has a valid mode.
     fmt = (request.form.get("match_format") or "T20").strip()
@@ -18013,8 +18043,6 @@ def admin_tournaments_list():
                             points_no_result=_int_form("points_no_result", 1),
                             min_balls_for_sr=_int_form("min_balls_for_sr", 20),
                             min_balls_for_econ=_int_form("min_balls_for_econ", 12),
-                            min_overseas=_overseas_form("min_overseas"),
-                            max_overseas=_overseas_form("max_overseas"),
                             enforce_team_owner=_checked("enforce_team_owner"),
                             fixtures_all_at_once=_checked("fixtures_all_at_once"),
                             injuries_enabled=_checked("injuries_enabled"),
@@ -18030,6 +18058,7 @@ def admin_tournaments_list():
                                           _lss.DEFAULT_PREFERRED_LIMIT))),
                             status="draft",
                         )
+                        _apply_overseas_tournament_form(t)
                         try:
                             _lss.set_tour_preferred_pitches(
                                 t, request.form.getlist("preferred_pitches"))
@@ -18188,6 +18217,7 @@ def admin_tournaments_list():
         return render_template(
             "admin_tournaments.html",
             current=current, history=history, leagues=leagues, league_teams=league_teams,
+            league_overseas={lg.id: resolve_overseas_rule(lg).description for lg in leagues},
             saved_seasons=season_archive.saved_seasons(db),
             link_running=[{"id": t.id, "name": t.name,
                            "league": t.league_name or "",
@@ -18333,16 +18363,8 @@ def admin_tournament_detail(tournament_id):
                     t.points_no_result = _int_form("points_no_result", t.points_no_result)
                     t.min_balls_for_sr = _int_form("min_balls_for_sr", t.min_balls_for_sr)
                     t.min_balls_for_econ = _int_form("min_balls_for_econ", t.min_balls_for_econ)
-                    # Overseas-in-XI rule. Blank means "inherit the league's own
-                    # limit", which is why these are not run through _int_form
-                    # (it would turn an empty box into 0 — a real, much stricter
-                    # rule).
-                    t.min_overseas = _overseas_form("min_overseas")
-                    t.max_overseas = _overseas_form("max_overseas")
-                    if (t.min_overseas is not None and t.max_overseas is not None
-                            and t.min_overseas > t.max_overseas):
-                        t.min_overseas, t.max_overseas = t.max_overseas, t.min_overseas
-                        flash("Min overseas was above max — the two were swapped.", "info")
+                    if tournament_service.tournament_kind(t) == tournament_service.KIND_CHALLENGE:
+                        _apply_overseas_tournament_form(t)
                     # Rating rule rows: "at least N players rated ≤X in every
                     # XI". Only a form that carries the rows (Challenge League
                     # tournaments) touches the rule; a row with a blank box is
@@ -19233,6 +19255,9 @@ def admin_tournament_detail(tournament_id):
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
                                team_names={team.id: team.name for team in teams},
                                stage_preset=tournament_studio.preset(), preset_name=tournament_studio.PRESET_NAME,
+                               overseas_mode=tournament_overseas_rule_mode(t),
+                               inherited_overseas=resolve_overseas_rule(
+                                   db.get(ChallengeLeague, t.league_id) if t.league_id else None).description,
                                playoff_qualifiers=qualifier_count(t) if t.knockout_type == "top_n" else 4,
                                stadium_choices=[(r.get("name"), r.get("city") or "")
                                                 for r in _tstad.all_rows()],

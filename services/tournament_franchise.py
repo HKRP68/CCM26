@@ -34,12 +34,12 @@ def save_note(session, team, text):
 
 
 def _suggest(session, tour, players):
-    lo, hi = ts.overseas_limits(session, tour)
-    rules = ts.rating_rules(tour)
     if len(players) < 11:
         return None
-    lineup = bot_xi_builder.build_challenge_bot_xi(players, lo, hi, rules)
-    valid, _ = xi_rules.validate_challenge_xi(lineup, lo, hi, rules)
+    overseas = ts.tournament_overseas_rule(session, tour)
+    xi_args = (*overseas.limits, ts.rating_rules(tour), overseas.overseas_rule_mode)
+    lineup = bot_xi_builder.build_challenge_bot_xi(players, *xi_args)
+    valid, _ = xi_rules.validate_challenge_xi(lineup, *xi_args)
     return [{"id": player.id, "name": player.name} for player in lineup] if valid else None
 
 

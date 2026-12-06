@@ -1062,7 +1062,7 @@ def previous_squads_text(session, league):
     return "\n".join(lines)
 
 
-LEAGUE_COPY_FIELDS = ("home_country", "min_overseas", "max_overseas",
+LEAGUE_COPY_FIELDS = ("home_country", "overseas_rule_mode", "min_overseas", "max_overseas",
                       "match_format", "same_team_allowed", "multi_enabled",
                       "auction_enabled", "image_url")
 
@@ -1213,7 +1213,7 @@ TOURNAMENT_RULE_FIELDS = (
     "group_points_mode", "knockout_type",
     "points_win", "points_tie", "points_loss", "points_no_result",
     "min_balls_for_sr", "min_balls_for_econ",
-    "min_overseas", "max_overseas", "rating_rules_json",
+    "overseas_rule_mode", "min_overseas", "max_overseas", "rating_rules_json",
     "enforce_team_owner", "fixtures_all_at_once", "fixture_round_window",
     "pitch_mode", "preferred_pitches_json", "preferred_pitch_pct",
     "preferred_pitch_limit",

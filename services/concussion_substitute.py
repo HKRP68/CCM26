@@ -62,7 +62,8 @@ def swap_error(state, side, outgoing, incoming):
         return 'That reserve is unavailable.'
     if not _role(outgoing) or _role(outgoing) != _role(incoming):
         return 'A like-for-like substitute must have the same role.'
-    if bool(outgoing.get('is_overseas')) != bool(incoming.get('is_overseas')):
+    if (not impact_player.overseas_rule_disabled(state, side)
+            and bool(outgoing.get('is_overseas')) != bool(incoming.get('is_overseas'))):
         return 'The substitute must have the same overseas status.'
     for key in ('bat_rating', 'bowl_rating'):
         try:
@@ -86,8 +87,9 @@ def swap_error(state, side, outgoing, incoming):
     resolved = impact_player._rules_for(state, side)
     if resolved:
         from services.xi_rules import validate_challenge_xi_dicts
-        rules, lo, hi = resolved
-        ok, error = validate_challenge_xi_dicts(after, lo, hi, rules.get('rating_rules') or None)
+        rules, overseas = resolved
+        ok, error = validate_challenge_xi_dicts(
+            after, *overseas.limits, rules.get('rating_rules'), overseas.overseas_rule_mode)
         return '' if ok else error
     if state.get('is_letsplay') or state.get('lpmulti'):
         from services.xi_rules import validate_roster_xi

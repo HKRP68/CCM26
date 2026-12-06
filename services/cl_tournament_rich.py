@@ -575,7 +575,7 @@ def overview_blocks(session, tour):
     rows = V.teams(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
     tables = tournament_service.standings_tables(session, tour)
-    lo, hi = tournament_service.overseas_limits(session, tour)
+    overseas = tournament_service.tournament_overseas_rule(session, tour)
 
     facts = [
         [R.cell(R.bold("Status")), R.cell(V.status_label(tour))],
@@ -591,9 +591,7 @@ def overview_blocks(session, tour):
     elif rows:
         facts.append([R.cell(R.bold("Schedule")),
                       R.cell("free-play (no fixture list)")])
-    if lo > 0 or hi < 11:
-        facts.append([R.cell(R.bold("Overseas in XI")),
-                      R.cell(f"min {lo} · max {hi}")])
+    facts.append([R.cell(R.bold("Overseas Rule")), R.cell(overseas.description)])
     rating_line = tournament_service.rating_rule_line(tour)
     if rating_line:
         facts.append([R.cell(R.bold("Rating rule (XI)")),

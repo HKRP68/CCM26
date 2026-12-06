@@ -679,6 +679,7 @@ class OverseasLimitTests(TournamentCase):
             self.ts.overseas_limits(self.session, self.tour, self.league), (2, 4))
 
     def test_tournament_limits_win(self):
+        self.tour.overseas_rule_mode = "custom"
         self.tour.min_overseas = 1
         self.tour.max_overseas = 3
         self.session.commit()
@@ -686,12 +687,14 @@ class OverseasLimitTests(TournamentCase):
             self.ts.overseas_limits(self.session, self.tour, self.league), (1, 3))
 
     def test_each_bound_inherits_independently(self):
+        self.tour.overseas_rule_mode = "custom"
         self.tour.max_overseas = 6
         self.session.commit()
         self.assertEqual(
             self.ts.overseas_limits(self.session, self.tour, self.league), (2, 6))
 
     def test_zero_is_a_real_limit_not_an_empty_box(self):
+        self.tour.overseas_rule_mode = "custom"
         self.tour.min_overseas = 0
         self.tour.max_overseas = 0
         self.session.commit()
@@ -699,6 +702,7 @@ class OverseasLimitTests(TournamentCase):
             self.ts.overseas_limits(self.session, self.tour, self.league), (0, 0))
 
     def test_values_are_clamped_and_never_inverted(self):
+        self.tour.overseas_rule_mode = "custom"
         self.tour.min_overseas = 9
         self.tour.max_overseas = 2
         self.session.commit()

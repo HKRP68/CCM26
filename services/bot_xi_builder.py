@@ -343,7 +343,7 @@ def _fix_overseas(xi, bench, min_overseas, max_overseas):
     return xi, bench
 
 
-def _fix_rating_rules(xi, bench, rating_rules, min_overseas, max_overseas):
+def _fix_rating_rules(xi, bench, rating_rules, overseas_rule):
     """Swap players in until the XI meets every "N players rated ≤X" rule.
 
     Tightest cap first. Each swap brings in the best-rated bench player under
@@ -368,8 +368,10 @@ def _fix_rating_rules(xi, bench, rating_rules, min_overseas, max_overseas):
 
     def _still_legal(trial):
         keepers, bowling, overseas = _counts(trial)
-        if not (keepers >= 1 and bowling >= 5
-                and min_overseas <= overseas <= max_overseas):
+        if keepers < 1 or bowling < 5:
+            return False
+        if (not overseas_rule.disabled
+                and not overseas_rule.min_overseas <= overseas <= overseas_rule.max_overseas):
             return False
         # A swap must not give back progress already made on another rule.
         return all(_met(trial, r) >= _met(xi, r) for r in rules)
@@ -405,7 +407,7 @@ def _fix_rating_rules(xi, bench, rating_rules, min_overseas, max_overseas):
 
 
 def build_challenge_bot_xi(players, min_overseas=0, max_overseas=11,
-                           rating_rules=None):
+                           rating_rules=None, overseas_rule_mode="custom"):
     """Pick the bot's Playing XI out of one league team's squad.
 
     ``players`` is that team's ``ChallengePlayer`` rows (see
@@ -441,13 +443,14 @@ def build_challenge_bot_xi(players, min_overseas=0, max_overseas=11,
     while len(xi) < 11 and remaining:
         xi.append(remaining.pop(0))
 
-    xi, remaining = _fix_overseas(xi, remaining, min_overseas, max_overseas)
+    rule = xi_rules.overseas_rule(overseas_rule_mode, min_overseas, max_overseas)
+    if not rule.disabled:
+        xi, remaining = _fix_overseas(xi, remaining, *rule.limits)
     if rating_rules:
-        xi, remaining = _fix_rating_rules(xi, remaining, rating_rules,
-                                          min_overseas, max_overseas)
+        xi, remaining = _fix_rating_rules(xi, remaining, rating_rules, rule)
 
-    ok, error = xi_rules.validate_challenge_xi(xi, min_overseas, max_overseas,
-                                               rating_rules)
+    ok, error = xi_rules.validate_challenge_xi(
+        xi, *rule.limits, rating_rules, rule.overseas_rule_mode)
     if not ok:
         logger.warning("ciplbot: generated XI failed validation (%s) — "
                        "falling back to the top 11 by rating", error)
@@ -490,13 +493,6 @@ def league_player_dict(cp):
     return out
 
 
-def league_overseas_limits(league):
-    """``(min_overseas, max_overseas)`` for a ChallengeLeague (or None)."""
-    lo = getattr(league, "min_overseas", None)
-    hi = getattr(league, "max_overseas", None)
-    return (int(lo) if lo is not None else 0, int(hi) if hi is not None else 11)
-
-
 def build_league_team_xi(session, league_id, team_name):
     """``(xi, bench, error)`` for a league team fielded in /lpmulti.
 
@@ -526,11 +522,13 @@ def build_league_team_xi(session, league_id, team_name):
     if len(players) < 11:
         return [], [], (f"{team_name} has only {len(players)} players — "
                         "it can't field an XI.")
-    min_os, max_os = league_overseas_limits(league)
-    xi = build_challenge_bot_xi(players, min_os, max_os)
+    rule = xi_rules.resolve_overseas_rule(league)
+    xi = build_challenge_bot_xi(players, *rule.limits,
+                                overseas_rule_mode=rule.overseas_rule_mode)
     # build_challenge_bot_xi falls back to the top 11 when the squad can't
     # meet the rules; /lpmulti promises a legal XI, so refuse that instead.
-    ok, _error = xi_rules.validate_challenge_xi(xi, min_os, max_os)
+    ok, _error = xi_rules.validate_challenge_xi(
+        xi, *rule.limits, overseas_rule_mode=rule.overseas_rule_mode)
     if len(xi) != 11 or not ok:
         return [], [], f"{team_name} couldn't field a legal XI."
     xi_ids = {int(p.id) for p in xi}

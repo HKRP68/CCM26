@@ -1045,8 +1045,7 @@ def _approach_impact_payload(state, viewer_uid, next_action):
         "side": side,
         "incomingOptions": [_p(p) for p in opts.get("incoming_options", [])],
         "replaceablePlayers": replaceable,
-        # The IPL overseas rule, so the picker can say why an overseas sub is
-        # missing. None when the match has no overseas cap.
+        # The picker shows disabled mode or why the cap can hide a reserve.
         "overseas": _approach_overseas(state, side),
         "summary": summary,
     }
@@ -1054,6 +1053,8 @@ def _approach_impact_payload(state, viewer_uid, next_action):
 
 def _approach_overseas(state, side):
     from services import impact_player as ip
+    if side and ip.overseas_rule_disabled(state, side):
+        return {"mode": "none", "text": ip.overseas_status_line(state, side)}
     status = ip.overseas_status(state, side) if side else None
     if status is None:
         return None

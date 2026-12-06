@@ -1463,8 +1463,7 @@ def _inline_saved_order(draft, side, players):
             players)
     try:
         from services.bot_xi_builder import build_challenge_bot_xi
-        lo, hi, rules = _challenge_xi_limits(draft, side)
-        xi = build_challenge_bot_xi(list(players), lo, hi, rules)
+        xi = build_challenge_bot_xi(players, *_challenge_xi_args(draft, side))
         return [int(p.id) for p in xi]
     except Exception:
         logger.exception("auction league: could not build the best XI")
@@ -1559,34 +1558,7 @@ def _load_team_players_with_retry(draft, side, attempts=2):
         try:
             players = _query_team_players(session, draft, side)
             team_id = _resolve_team_id(session, draft, side)
-            league = _resolve_draft_league(session, draft, side)
-            league_cfg = None
-            if league is not None:
-                # Read scalars now, before the session closes — defaults apply only to
-                # missing/NULL values so an explicit 0 ("no overseas") is preserved.
-                min_raw = getattr(league, "min_overseas", None)
-                max_raw = getattr(league, "max_overseas", None)
-                league_cfg = {
-                    "overseas_min": int(min_raw) if min_raw is not None else 0,
-                    "overseas_max": int(max_raw) if max_raw is not None else 11,
-                    "ball_format": getattr(league, "match_format", "T20") or "T20",
-                }
-                # A tournament may tighten (or relax) the league's overseas rule
-                # for its own matches; its limits win where they are set.
-                if draft.get("is_tournament") and draft.get("tournament_id"):
-                    from models import Tournament
-                    from services import tournament_service
-                    tour = session.get(Tournament, int(draft["tournament_id"]))
-                    if tour is not None:
-                        lo, hi = tournament_service.overseas_limits(
-                            session, tour, league)
-                        league_cfg["overseas_min"] = lo
-                        league_cfg["overseas_max"] = hi
-                        # "At least N players rated ≤X" in every XI.
-                        league_cfg["rating_rules"] = (
-                            tournament_service.rating_rules(tour))
-            if league_cfg is None:
-                league_cfg = {}
+            league_cfg = _league_xi_config(session, draft, side)
             league_cfg["injured_out"] = (
                 (draft.get("injured_out") or {}).get(side) or [])
             return players, team_id, league_cfg
@@ -1684,66 +1656,67 @@ _challenge_is_overseas = xi_rules.challenge_is_overseas
 _challenge_xi_validation = xi_rules.validate_challenge_xi
 
 
-def _challenge_overseas_limits(draft, side=None):
-    """Return ``(min_overseas, max_overseas)`` for the draft, defaulting to 0/11.
-
-    A /cipl multi draft keeps each side's own league limits under
-    ``side_overseas`` — an IPL side still plays to IPL's overseas cap.
-    """
-    per_side = (draft.get("side_overseas") or {}).get(side) if side else None
+def _challenge_overseas_rule(draft, side=None):
+    """Read the selected side's rule, including drafts saved before rule modes."""
+    per_side = (draft.get("side_overseas") or {}).get(side)
+    if isinstance(per_side, dict):
+        return xi_rules.overseas_rule(per_side.get("overseas_rule_mode"),
+                                      per_side.get("min_overseas"), per_side.get("max_overseas"))
     if per_side:
-        return int(per_side[0]), int(per_side[1])
-    try:
-        lo = int(draft.get("overseas_min") or 0)
-    except (TypeError, ValueError):
-        lo = 0
-    try:
-        hi = int(draft.get("overseas_max", 11))
-    except (TypeError, ValueError):
-        hi = 11
-    return lo, hi
+        return xi_rules.overseas_rule(None, *per_side)
+    return xi_rules.overseas_rule(draft.get("overseas_rule_mode"),
+                                  draft.get("overseas_min"), draft.get("overseas_max"))
 
 
-def fresh_overseas_limits(draft):
-    """``(min_overseas, max_overseas)`` read from the league (and a tournament's
-    override) right now, or ``None`` when the draft has no league to read.
-
-    The limits on the draft are cached when Select XI opens; this is the same
-    lookup, so a match that reached the toss another way still plays to the
-    real cap. /cipl multi (per-side limits), /cdraft (no league) and Auction
-    League (limits set from its own league when the draft is built) keep what
-    the draft carries.
-    """
-    if (not draft or draft.get("multi")
-            or draft.get("mode") in ("cdraft", "auction_league")):
-        return None
-    session = get_session()
-    try:
-        league = _resolve_draft_league(session, draft)
-        if league is None:
-            return None
-        if draft.get("is_tournament") and draft.get("tournament_id"):
-            from models import Tournament
-            from services import tournament_service
-            tour = session.get(Tournament, int(draft["tournament_id"]))
-            if tour is not None:
-                return tournament_service.overseas_limits(session, tour, league)
-        lo = getattr(league, "min_overseas", None)
-        hi = getattr(league, "max_overseas", None)
-        return (int(lo) if lo is not None else 0,
-                int(hi) if hi is not None else 11)
-    except Exception:
-        logger.exception("challenge: could not resolve overseas limits")
-        return None
-    finally:
-        session.close()
+def _league_rule_config(rule):
+    return {"overseas_rule_mode": rule.overseas_rule_mode,
+            "overseas_min": rule.min_overseas, "overseas_max": rule.max_overseas}
 
 
-def _challenge_xi_limits(draft, side=None):
-    """``(min_overseas, max_overseas, rating_rules)`` — every XI rule the
-    draft carries beyond the fixed keeper / bowling ones."""
-    lo, hi = _challenge_overseas_limits(draft, side)
-    return lo, hi, list(draft.get("rating_rules") or [])
+def _league_xi_config(session, draft, side):
+    """Read league and tournament settings while the database session is open."""
+    if draft.get("mode") in ("cdraft", "auction_league"):
+        return {}
+    league = _resolve_draft_league(session, draft, side)
+    config = {}
+    if league is not None:
+        config["ball_format"] = getattr(league, "match_format", None) or "T20"
+    if draft.get("is_tournament") and draft.get("tournament_id"):
+        from models import Tournament
+        from services import tournament_service
+
+        tour = session.get(Tournament, int(draft["tournament_id"]))
+        if tour is not None:
+            rule = tournament_service.tournament_overseas_rule(session, tour, league)
+            config.update(_league_rule_config(rule))
+            config["rating_rules"] = tournament_service.rating_rules(tour)
+            return config
+    if league is not None:
+        config.update(_league_rule_config(xi_rules.resolve_overseas_rule(league)))
+    return config
+
+
+def _apply_league_xi_config(draft, side, config):
+    if "overseas_rule_mode" in config:
+        if draft.get("multi"):
+            rule = _challenge_overseas_rule(config)
+            draft.setdefault("side_overseas", {})[side] = rule._asdict()
+        else:
+            for key in ("overseas_rule_mode", "overseas_min", "overseas_max"):
+                draft[key] = config[key]
+    if "ball_format" in config and not draft.get("ball_format_locked"):
+        draft["ball_format"] = config["ball_format"]
+    if "rating_rules" in config:
+        draft["rating_rules"] = config["rating_rules"]
+
+
+def refresh_challenge_xi_rules(session, draft, side):
+    _apply_league_xi_config(draft, side, _league_xi_config(session, draft, side))
+
+
+def _challenge_xi_args(draft, side=None):
+    rule = _challenge_overseas_rule(draft, side)
+    return (*rule.limits, draft.get("rating_rules"), rule.overseas_rule_mode)
 
 
 def _rating_rule_checks(draft, picked):
@@ -1826,8 +1799,8 @@ def _challenge_xi_text(draft, side, team_name, players, selected_ids):
     selected_players.sort(key=lambda player: selected_ids.index(int(getattr(player, "id"))))
     keeper_count = sum(1 for player in selected_players if _challenge_is_wicket_keeper(player))
     bowling_options = sum(1 for player in selected_players if _challenge_is_bowling_option(player))
-    min_overseas, max_overseas = _challenge_overseas_limits(draft, side)
-    overseas_count = sum(1 for player in selected_players if _challenge_is_overseas(player))
+    rule = _challenge_overseas_rule(draft, side)
+    min_overseas, max_overseas = rule.limits
     lines = [
         f"🏏 <b>{_esc(team_name)} Playing XI Selection</b>",
         f"{_mention(owner.get('tg_id'), _esc(owner.get('name') or 'Player'))}, select exactly 11 players.",
@@ -1840,8 +1813,10 @@ def _challenge_xi_text(draft, side, team_name, players, selected_ids):
         f"{_challenge_rule_checkbox(keeper_count >= 1)} 1 Wicket Keeper ({keeper_count}/1)",
         f"{_challenge_rule_checkbox(bowling_options >= 5)} At least 5 Bowling Options ({bowling_options}/5)",
     ]
-    # Only surface the overseas rule when the league actually configured a limit.
-    if min_overseas > 0 or max_overseas < 11:
+    if rule.disabled:
+        lines.append("Overseas Rule: Disabled")
+    elif min_overseas > 0 or max_overseas < 11:
+        overseas_count = sum(1 for player in selected_players if _challenge_is_overseas(player))
         overseas_ok = min_overseas <= overseas_count <= max_overseas
         lines.append(
             f"{_challenge_rule_checkbox(overseas_ok)} Overseas ✈️ {overseas_count} "
@@ -1948,14 +1923,15 @@ def _challenge_xi_picker_tree(draft, side, team_name, players, selected_ids):
     picked.sort(key=lambda p: selected_ids.index(int(getattr(p, "id"))))
     keepers = sum(1 for p in picked if _challenge_is_wicket_keeper(p))
     bowling = sum(1 for p in picked if _challenge_is_bowling_option(p))
-    lo, hi = _challenge_overseas_limits(draft, side)
-    overseas = sum(1 for p in picked if _challenge_is_overseas(p))
+    rule = _challenge_overseas_rule(draft, side)
+    lo, hi = rule.limits
 
     label, tg_id = _mention_parts(owner.get("tg_id"),
                                   owner.get("name") or "Player")
     rules = [(keepers >= 1, f"1 Wicket Keeper ({keepers}/1)"),
              (bowling >= 5, f"At least 5 Bowling Options ({bowling}/5)")]
-    if lo > 0 or hi < 11:
+    if not rule.disabled and (lo > 0 or hi < 11):
+        overseas = sum(1 for p in picked if _challenge_is_overseas(p))
         rules.append((lo <= overseas <= hi,
                       f"Overseas ✈️ {overseas} (min {lo} / max {hi})"))
     rules.extend(_rating_rule_checks(draft, picked))
@@ -1969,8 +1945,10 @@ def _challenge_xi_picker_tree(draft, side, team_name, players, selected_ids):
         R.paragraph([R.bold("Selected: "),
                      R.bold(f"{len(selected_ids)}/11")]),
         R.checklist(rules),
-        R.paragraph(R.italic("Selection order becomes batting order.")),
     ]
+    if rule.disabled:
+        blocks.append(R.paragraph("Overseas Rule: Disabled"))
+    blocks.append(R.paragraph(R.italic("Selection order becomes batting order.")))
     injured = (draft.get("injured_out") or {}).get(side) or []
     if injured:
         blocks.append(R.details(
@@ -2431,12 +2409,7 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         # resolves correctly (see _resolve_draft_league).
         draft["league_id"] = league_record.id
         draft["ball_format"] = getattr(league_record, "match_format", "T20") or "T20"
-        # Default only when the value is actually absent — an explicit 0 cap
-        # ("no overseas allowed") must be preserved (matches the XI callback).
-        min_raw = getattr(league_record, "min_overseas", None)
-        max_raw = getattr(league_record, "max_overseas", None)
-        draft["overseas_min"] = int(min_raw) if min_raw is not None else 0
-        draft["overseas_max"] = int(max_raw) if max_raw is not None else 11
+        draft.update(_league_rule_config(xi_rules.resolve_overseas_rule(league_record)))
 
     # Both teams are already chosen for a CL Tour fixture: pin their stable
     # ChallengeTeam ids now so the whole match runs off ids, not names.
@@ -2493,7 +2466,8 @@ async def launch_auction_league_match(context, *, chat_id, host, opponent,
                                      host_team, target_team, host_squad,
                                      target_squad, tag, home_team=None,
                                      team_codes=None, session=None,
-                                     pitch=None, venue=None, vs_bot=True):
+                                     pitch=None, venue=None, vs_bot=True,
+                                     overseas_rule_mode="custom"):
     """Open a live Auction League fixture using both auction-built squads."""
     if _active_draft_in_chat(context.bot_data, chat_id) or _waiting_cm_lobby_in_chat(context.bot_data, chat_id):
         return False, ("⚠️ A match setup is already in progress in this chat. "
@@ -2552,6 +2526,7 @@ async def launch_auction_league_match(context, *, chat_id, host, opponent,
         max_raw = getattr(league_record, "max_overseas", None)
         draft["overseas_min"] = int(min_raw) if min_raw is not None else 0
         draft["overseas_max"] = int(max_raw) if max_raw is not None else 11
+    draft["overseas_rule_mode"] = overseas_rule_mode
     context.bot_data[_challenge_team_draft_key(draft_id)] = draft
     context.bot_data[_challenge_draft_chat_key(chat_id)] = draft_id
 
@@ -3152,23 +3127,19 @@ def _autoconfirm_bot_xi(draft):
     session = get_session()
     try:
         players = _query_team_players(session, draft, "target")
-        if "rating_rules" not in draft and draft.get("is_tournament") \
-                and draft.get("tournament_id"):
-            from models import Tournament
-            from services import tournament_service
-            tour = session.get(Tournament, int(draft["tournament_id"]))
-            draft["rating_rules"] = tournament_service.rating_rules(tour)
+        refresh_challenge_xi_rules(session, draft, "target")
         if draft.get("mode") == "auction_league":
             # The Auction League AI fields its own shape: 4 BAT · 1 WK · 3 AR
             # · 3 BOWL, batting order by batting rating.
             from services import auction_league_service as _als
             cards = (draft.get("inline_squads") or {}).get("target") or []
-            order = [int(c["id"]) for c in _als.ai_playing_xi(
-                cards, _challenge_xi_limits(draft, "target")[1], draft.get("pitch_type"))]
+            rule = _challenge_overseas_rule(draft, "target")
+            cap = None if rule.disabled else rule.max_overseas
+            order = [int(c["id"]) for c in _als.ai_playing_xi(cards, cap, draft.get("pitch_type"))]
             by_id = {int(p.id): p for p in players}
             xi = [by_id[i] for i in order if i in by_id]
         else:
-            xi = build_challenge_bot_xi(players, *_challenge_xi_limits(draft, "target"))
+            xi = build_challenge_bot_xi(players, *_challenge_xi_args(draft, "target"))
         if len(xi) != 11:
             logger.error("ciplbot: could not build an XI for %s (%s players)",
                          draft.get("target_team"), len(players))
@@ -3409,10 +3380,7 @@ async def challenge_multi_league_callback(update: Update, context: ContextTypes.
             record = session.get(ChallengeLeague, int(league["id"]))
             teams = _league_teams(session, league["key"], record) if record else []
             codes = {t: (_team_short_code(t, league["key"], session) or t) for t in teams}
-            min_raw = getattr(record, "min_overseas", None)
-            max_raw = getattr(record, "max_overseas", None)
-            overseas = [int(min_raw) if min_raw is not None else 0,
-                        int(max_raw) if max_raw is not None else 11]
+            overseas = xi_rules.resolve_overseas_rule(record)
         finally:
             session.close()
         if not teams:
@@ -3423,7 +3391,7 @@ async def challenge_multi_league_callback(update: Update, context: ContextTypes.
         draft[f"{side}_league_name"] = league["name"]
         draft[f"{side}_team_codes"] = codes
         # Each side plays to its own league's overseas rule.
-        draft.setdefault("side_overseas", {})[side] = overseas
+        draft.setdefault("side_overseas", {})[side] = overseas._asdict()
         draft["teams"] = teams
         await query.answer(f"Selected {league['name']}")
 
@@ -3955,22 +3923,7 @@ async def challenge_xi_callback(update: Update, context: ContextTypes.DEFAULT_TY
             show_alert=True)
         return
     if league_cfg:
-        # Cache the league's overseas limits + match format on the draft so the
-        # picker render and confirm callbacks enforce them without re-hitting the
-        # DB. ``.get`` throughout: a league that failed to resolve still returns a
-        # dict carrying the injury list, and must not clobber earlier values.
-        multi = bool(draft.get("multi"))
-        for key in ("overseas_min", "overseas_max", "ball_format",
-                    "rating_rules"):
-            if key == "ball_format" and draft.get("ball_format_locked"):
-                continue  # set on the command (/cipl multi 100B)
-            if multi and key in ("overseas_min", "overseas_max"):
-                continue  # per side, below
-            if key in league_cfg:
-                draft[key] = league_cfg[key]
-        if multi and "overseas_min" in league_cfg:
-            draft.setdefault("side_overseas", {})[side] = [
-                league_cfg["overseas_min"], league_cfg["overseas_max"]]
+        _apply_league_xi_config(draft, side, league_cfg)
         # Who this side is missing, for the note on the picker.
         draft.setdefault("injured_out", {})[side] = league_cfg.get("injured_out") or []
     if not players:
@@ -4088,7 +4041,7 @@ async def challenge_xi_useprev_callback(update: Update, context: ContextTypes.DE
     # Fully valid saved XI → one-tap select + confirm.
     if len(saved_subset) == 11:
         selected_players = [player_map[pid] for pid in saved_subset if pid in player_map]
-        valid, _error = _challenge_xi_validation(selected_players, *_challenge_xi_limits(draft, side))
+        valid, _error = _challenge_xi_validation(selected_players, *_challenge_xi_args(draft, side))
         if valid:
             await query.answer("Loaded & confirmed your last XI!")
             await _finalize_xi_confirm(context, query, draft, draft_id, side,
@@ -4164,7 +4117,7 @@ async def challenge_xi_pick_callback(update: Update, context: ContextTypes.DEFAU
         proposed_ids = selected_ids + [player_id]
         proposed_players = [player_map[pid] for pid in proposed_ids if pid in player_map]
         if len(proposed_ids) == 11:
-            valid, error = _challenge_xi_validation(proposed_players, *_challenge_xi_limits(draft, side))
+            valid, error = _challenge_xi_validation(proposed_players, *_challenge_xi_args(draft, side))
             if not valid:
                 await query.answer(error, show_alert=True)
                 return
@@ -4221,7 +4174,7 @@ async def challenge_xi_confirm_callback(update: Update, context: ContextTypes.DE
         return
 
     selected_players = [player_map[pid] for pid in selected_ids if pid in player_map]
-    valid, error = _challenge_xi_validation(selected_players, *_challenge_xi_limits(draft, side))
+    valid, error = _challenge_xi_validation(selected_players, *_challenge_xi_args(draft, side))
     if not valid:
         await query.answer(error, show_alert=True)
         return
@@ -4453,7 +4406,7 @@ async def challenge_xi_quickselect(update: Update, context: ContextTypes.DEFAULT
     # A full XI must satisfy the rules; a partial pick (<11) is accepted as-is
     # and simply won't surface the Confirm XI button until it reaches 11.
     if len(numbers) == 11:
-        valid, error = _challenge_xi_validation(selected_players, *_challenge_xi_limits(draft, side))
+        valid, error = _challenge_xi_validation(selected_players, *_challenge_xi_args(draft, side))
         if not valid:
             await message.reply_text(f"❌ {error}")
             return
@@ -4543,7 +4496,7 @@ async def challenge_change_handler(update: Update, context: ContextTypes.DEFAULT
     new_ids = xi_rules.change_xi_slots(selected_ids, pid_order, out_no, in_no)
 
     new_players = [pid_map[pid] for pid in new_ids if pid in pid_map]
-    valid, error = _challenge_xi_validation(new_players, *_challenge_xi_limits(draft, side))
+    valid, error = _challenge_xi_validation(new_players, *_challenge_xi_args(draft, side))
     if not valid:
         await message.reply_text(f"❌ {error}\nNo change made.")
         return

@@ -338,7 +338,7 @@ def _can_field_legal_xi(players, min_overseas, max_overseas):
                for sel, ov, bw, kp in states)
 
 
-def _team_xi_issue(session, team_id, team_label, min_overseas, max_overseas):
+def _team_xi_issue(session, team_id, team_label, rule):
     """Return a human-readable reason this team can't field a legal XI, else None.
 
     A CL-tour locks both players (``is_user_in_active_cl_tour``) until it ends,
@@ -360,9 +360,9 @@ def _team_xi_issue(session, team_id, team_label, min_overseas, max_overseas):
     if sum(1 for p in players if _challenge_is_bowling_option(p)) < 5:
         return f"{team_label} needs at least 5 bowling options (bowlers/all-rounders)."
     # Joint feasibility: the rules above plus the league's overseas cap, together.
-    if not _can_field_legal_xi(players, min_overseas, max_overseas):
+    if not rule.disabled and not _can_field_legal_xi(players, *rule.limits):
         return (f"{team_label} can't field a legal XI under the league's rules "
-                f"together (overseas min {min_overseas} / max {max_overseas}).")
+                f"together (overseas min {rule.min_overseas} / max {rule.max_overseas}).")
     return None
 
 
@@ -390,13 +390,12 @@ async def cltset_count_callback(update: Update, context: ContextTypes.DEFAULT_TY
         # Refuse to create a tour with a team that can never field a legal XI —
         # otherwise both players would be locked in an unplayable active tour.
         league = session.get(ChallengeLeague, draft["league_id"])
-        min_raw = getattr(league, "min_overseas", None) if league else None
-        max_raw = getattr(league, "max_overseas", None) if league else None
-        min_ov = int(min_raw) if min_raw is not None else 0
-        max_ov = int(max_raw) if max_raw is not None else 11
+        from services.xi_rules import resolve_overseas_rule
+
+        rule = resolve_overseas_rule(league)
         for team_id, label in ((draft["host_team_id"], draft["host_team_name"]),
                                (draft["guest_team_id"], draft["guest_team_name"])):
-            issue = _team_xi_issue(session, team_id, label, min_ov, max_ov)
+            issue = _team_xi_issue(session, team_id, label, rule)
             if issue:
                 await q.answer(issue, show_alert=True)
                 return

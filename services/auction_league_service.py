@@ -322,7 +322,7 @@ def new_state(league, teams, user_team, *, ai_retain=True, difficulty="normal",
     """A fresh career, in the retention phase.
 
     ``league`` — ``{"id", "name", "key", "home_country", "overseas_min",
-    "overseas_max", "ball_format"}``. ``teams`` — a list of
+    "overseas_max", "overseas_rule_mode", "ball_format"}``. ``teams`` — a list of
     ``{"name", "short", "players": [card, …]}`` in league order.
     """
     if seed is None:
@@ -364,6 +364,7 @@ def new_state(league, teams, user_team, *, ai_retain=True, difficulty="normal",
             "name": league.get("name") or "League",
             "key": league.get("key"),
             "home_country": league.get("home_country"),
+            "overseas_rule_mode": league.get("overseas_rule_mode") or "custom",
             "overseas_min": int(league.get("overseas_min") or 0),
             "overseas_max": int(11 if league.get("overseas_max") is None
                                 else league.get("overseas_max")),
@@ -1617,7 +1618,7 @@ def ai_playing_xi(cards, overseas_max=11, pitch=None):
     overseas = 0
 
     def fits(c):
-        return not c.get("is_overseas") or overseas < overseas_max
+        return overseas_max is None or not c.get("is_overseas") or overseas < overseas_max
 
     def take(c):
         nonlocal overseas
@@ -1634,7 +1635,7 @@ def ai_playing_xi(cards, overseas_max=11, pitch=None):
 
     def score(c):
         return _selection_score(c, pitch)
-    while overseas > overseas_max:
+    while overseas_max is not None and overseas > overseas_max:
         swaps = []
         for x in (x for x in xi if x.get("is_overseas")):
             sub = next((c for c in pool if c["category"] == x["category"]
@@ -1663,6 +1664,8 @@ def ai_playing_xi(cards, overseas_max=11, pitch=None):
 
 
 def _xi_overseas_max(state):
+    if state["league"].get("overseas_rule_mode") == "none":
+        return None
     if not state.get("overseas_cap"):
         return 11
     return int(state["league"].get("overseas_max", 11))
@@ -2918,6 +2921,7 @@ def league_dict(league, key):
         "name": league.name,
         "key": key,
         "home_country": getattr(league, "home_country", None),
+        "overseas_rule_mode": getattr(league, "overseas_rule_mode", None) or "custom",
         "overseas_min": getattr(league, "min_overseas", 0) or 0,
         "overseas_max": (11 if getattr(league, "max_overseas", None) is None
                          else league.max_overseas),

@@ -2780,8 +2780,9 @@ class ChallengeLeague(Base):
     auction_enabled = Column(Boolean, default=True, nullable=False)
     # Overseas-player rules. ``home_country`` (when set) auto-flags any player
     # whose country differs from it as overseas when added to a team. The XI
-    # picker then enforces ``min_overseas``/``max_overseas`` (11 = no cap).
+    # picker enforces the stored limits only in custom mode.
     home_country = Column(String(60), nullable=True)
+    overseas_rule_mode = Column(String(10), default="custom", server_default="custom", nullable=False)
     min_overseas = Column(Integer, default=0, nullable=False)
     max_overseas = Column(Integer, default=11, nullable=False)
     # Match format for league play: "T20" (20 overs x 6 balls) or "The100"
@@ -3100,11 +3101,9 @@ class Tournament(Base):
     min_balls_for_econ = Column(Integer, default=12, nullable=False)
 
     # ── Tournament rules that override the league's own settings ──────────
-    # Overseas-in-XI limits for *this* tournament. NULL means "inherit the
-    # league's ``min_overseas`` / ``max_overseas``", so an existing tournament
-    # keeps behaving exactly as it did before these columns existed. An
-    # explicit 0 is a real value ("no overseas allowed"), which is why these
-    # are nullable rather than defaulted.
+    # Inherit the league, disable its restrictions, or use these custom bounds.
+    # A missing custom bound still inherits that bound for legacy overrides.
+    overseas_rule_mode = Column(String(10), default="inherit", nullable=True)
     min_overseas = Column(Integer, nullable=True)
     max_overseas = Column(Integer, nullable=True)
     # [{"max_rating": 83, "min_players": 3}] — every Playing XI in this

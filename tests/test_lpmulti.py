@@ -274,7 +274,9 @@ class PickerFlowTests(unittest.TestCase):
         self.assertEqual(draft["guest_team"], "Titans")
         self.assertEqual(len(draft["bot_xi"]), 11)
         self.assertEqual(len(draft["guest_bench"]), 3)
-        self.assertEqual(draft["guest_overseas"], [0, 4])
+        self.assertEqual(draft["guest_overseas_rule"], {
+            "overseas_rule_mode": "custom", "min_overseas": 0, "max_overseas": 4,
+        })
         pitch.assert_not_awaited()
 
     def _to_traits_stage(self, vs_bot=True):

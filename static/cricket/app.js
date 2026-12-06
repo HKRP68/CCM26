@@ -1737,7 +1737,6 @@ function renderImpactPlayerPicker() {
     stepText.innerText = impactSelection.incoming
       ? 'Step 2 — pick the player to replace:'
       : 'Step 1 — pick the substitute coming in:';
-    // IPL overseas rule: an overseas sub only while the XI is under the cap.
     if (impact.overseas && impact.overseas.text) {
       stepText.innerText = impact.overseas.text + '\n' + stepText.innerText;
     }

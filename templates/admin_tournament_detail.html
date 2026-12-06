@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}{{ t.name }} — Manage{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -193,16 +194,8 @@
       </div>
       {% if not is_lp %}
       <div class="tour-form-grid" style="margin-top:.6rem;">
-        <div><label>Min overseas in XI</label>
-          <input type="number" name="min_overseas" min="0" max="11"
-                 value="{{ '' if t.min_overseas is none else t.min_overseas }}"
-                 placeholder="league default">
-        </div>
-        <div><label>Max overseas in XI</label>
-          <input type="number" name="max_overseas" min="0" max="11"
-                 value="{{ '' if t.max_overseas is none else t.max_overseas }}"
-                 placeholder="league default">
-        </div>
+        {{ overseas_settings(overseas_mode, t.min_overseas, t.max_overseas,
+                             tournament=true, inherited=inherited_overseas) }}
         <div><label>Pitch</label>
           <select name="pitch_mode">
             <option value="host" {{ 'selected' if (t.pitch_mode or 'host') == 'host' else '' }}>Host picks (default)</option>
@@ -310,8 +303,7 @@
       <p style="color:var(--muted); font-size:.82rem; margin:.5rem 0 0;">
         A <strong>rating rule</strong> row "83 / 3" means every Playing XI must field at least 3
         players rated 83 or lower (the bot's XI follows it too); leave a row blank to remove it.
-        <br>Leave the overseas boxes <strong>empty</strong> to inherit the league's rule; a typed
-        <code>0</code> is a real limit (no overseas players). With a fixed pitch the host's pitch
+        <br>With a fixed pitch the host's pitch
         picker is skipped and the surface stamped on the fixture is used — change one below on the
         <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Schedule</a> page.
         <br>With <strong>injuries</strong> on, finishing a match can rule a player out of their team's

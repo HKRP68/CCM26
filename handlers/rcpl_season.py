@@ -121,6 +121,7 @@ async def _launch(context, room, fixture):
             host_squad=AL.match_cards(state, host_team), target_squad=AL.match_cards(state, opponent_team),
             tag=tag, home_team=fixture["home"], pitch=AL.fixture_pitch(state, fixture),
             venue=fixture.get("venue"), session=session, vs_bot=vs_bot,
+            overseas_rule_mode=state["league"].get("overseas_rule_mode", "custom"),
             team_codes={team: state["teams"][team]["short"] for team in (host_team, opponent_team)})
 
 
