@@ -98,6 +98,23 @@ class WebappPayloadTests(_UICase):
         pay = tournament_webapp._team_dynamics_payload(self.session, tt)
         self.assertIsNone(pay["last_review"])
 
+    def test_payload_preserves_zero_cpi_and_reputation(self):
+        # A genuine 0 must serialize as 0, not the 50 default (parity with the
+        # Telegram management renderer).
+        from services import tournament_webapp
+        from models import ClubProfile
+        self.finish_round(1)
+        tt = next(iter(self.teams.values()))
+        tt.cpi = 0
+        from services import tournament_dynamics as td
+        cp = self.session.query(ClubProfile).filter_by(
+            club_key=td.club_key_for_tteam(tt)).first()
+        cp.reputation = 0
+        self.session.flush()
+        pay = tournament_webapp._team_dynamics_payload(self.session, tt)
+        self.assertEqual(pay["cpi"], 0)
+        self.assertEqual(pay["reputation"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

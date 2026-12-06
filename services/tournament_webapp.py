@@ -417,7 +417,9 @@ def _team_dynamics_payload(session, team):
     out = {
         "morale": int(getattr(team, "morale", 50) or 50),
         "unity": int(getattr(team, "unity", 50) or 50),
-        "cpi": int(getattr(team, "cpi", 50) or 50),
+        # Use 50 only when cpi is None — a genuine 0 must survive (matches the
+        # Telegram management renderer in cl_tournament_view).
+        "cpi": int(_cpi if (_cpi := getattr(team, "cpi", 50)) is not None else 50),
         "momentum": int(getattr(team, "campaign_momentum", 0) or 0),
         "reputation": None, "reputation_tier": None, "fans": None,
         "last_review": None,
@@ -425,7 +427,8 @@ def _team_dynamics_payload(session, team):
     ck = td.club_key_for_tteam(team)
     cp = session.query(ClubProfile).filter_by(club_key=ck).first() if ck else None
     if cp is not None:
-        out["reputation"] = int(cp.reputation or 50)
+        # 50 only when reputation is None; a stored 0 (the floor) must survive.
+        out["reputation"] = int(cp.reputation if cp.reputation is not None else 50)
         out["reputation_tier"] = cp.reputation_tier
         out["fans"] = int(cp.fans or 0)
     rev = (session.query(CaptainDecisionReview)

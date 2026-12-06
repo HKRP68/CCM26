@@ -130,6 +130,17 @@ persistence (both PostgreSQL-specific poisoning risks):
   dynamics suites → green (76 passed across core/match_init/ui/captain_review).
   Flag-off regression intact. Do NOT merge.
 
+### PR #555 review follow-up — Mini App zero-value parity (DONE, this session)
+Codex's review of `88c1a38` flagged (P2) that the webapp payload builder still
+had the `or 50` zero-bug I'd fixed in the Telegram renderer — so the two surfaces
+disagreed on a genuine `0`. Fixed `services/tournament_webapp.py::_team_dynamics_payload`:
+`cpi` and `reputation` now use an explicit `is not None` check (50 only when
+None), matching `cl_tournament_view`. Added
+`test_payload_preserves_zero_cpi_and_reputation`. UI + webapp suites → 19 passed.
+- Codex's other P2 (rebuild XI-continuity `unity_input_json` of *subsequent*
+  fixtures when an earlier result is retracted) is the already-tracked
+  deferred reversal/correction item — a larger admin-flow change, left deferred.
+
 Note (CI/reviewers): chatgpt-codex review is failing on the account's Codex
 usage limit (infra/billing, not a code defect); CodeRabbit hit its free OSS
 review rate limit (resets ~hourly). Third-party `check_suite.completed` is clean
