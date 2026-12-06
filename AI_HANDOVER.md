@@ -10,6 +10,41 @@ so idempotency / replay / reversal / restart are correct by construction. Off by
 default (global master switch in `tournament_dynamics_config.enabled` AND per-tournament
 `Tournament.dynamics_enabled`).
 
+### PR #555 review follow-up — quick-win correctness fixes (DONE, this session)
+After the 8 phases merged-forward (merge commit `f88ffe95`), two review bots
+(chatgpt-codex = P2/optional, CodeRabbit = Major) left ~16 non-blocking findings.
+CI is green and the PR is mergeable. The user chose to fix only the 5 confirmed
+quick-win correctness bugs now and defer the medium / heavy-lift items (tracked
+on their PR threads). All 5 verified against head before fixing; none change
+flag-off behaviour.
+1. **Captain evidence preserved when `match_power_enabled=False`.** `build_match_snapshot`
+   now resolves `captain_role` unconditionally; both match-init handlers
+   (`handlers/cipl_play.py`, `handlers/letsplay.py`) store `state["dynamics"]` whenever a
+   snapshot is returned and apply rating deltas to the XI only when `enabled`. So
+   CaptainMatchPerformance/CPI are recorded even with match power off; no rating/per-ball
+   effect leaks in (`_make_dynamics_hook` already no-ops on a disabled snapshot).
+2. **`CaptainMatchPerformance.captain_name` widened `String(120)`→`String(150)`** to match
+   `ChallengePlayer.name` (prevents a long captain name overflowing on Postgres). No
+   migration: the table is new in this PR, so `create_all` builds it at 150 on first deploy.
+3. **Savepoint around the optional review writes.** `captain_review.persist_reviews` /
+   `persist_reviews_unavailable` wrap each per-side `_upsert` in `session.begin_nested()`,
+   so a DB error writing the review rolls back only the review and can't poison the
+   post-match transaction that commits the match result.
+4. **`settings_json` validated before `_deep_merge`.** `get_config` rejects a non-object
+   root (e.g. `[1]`); `_deep_merge` refuses to let a scalar/null override wipe a required
+   dict section (e.g. `{"fans": null}`). Valid partial overrides still apply.
+5. **Reversal clears the cached captain when no performance survives.**
+   `recompute_team_dynamics` now sets `captain_roster_id`/`captain_player_id` to `None`
+   when the fold finds no CaptainMatchPerformance rows, so deleting the only
+   captain-bearing fixture can't leave a stale captain for the next launch's fallback.
+- Tests added (extend existing suites): `test_dynamics_realpost.py`
+  (match-power-off evidence + reversal-clears-captain), `test_captain_review.py`
+  (review-write-failure doesn't poison the transaction),
+  `test_tournament_dynamics_core.py` (settings_json validation × 3).
+- Results: dynamics + review + core suites → **87 passed** (80 + 7 new). Documented
+  baseline combined command → **3 failed / 84 passed**, identical to the pre-feature
+  baseline (the 3 are the known `test_match_handover` cross-suite pollution). Do NOT merge.
+
 ### Baseline (taken before any change, on 58af3d1)
 - `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
   "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.

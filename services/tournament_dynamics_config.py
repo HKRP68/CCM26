@@ -261,6 +261,11 @@ def _deep_merge(base: dict, override: dict) -> dict:
     for key, val in (override or {}).items():
         if isinstance(val, dict) and isinstance(out.get(key), dict):
             out[key] = _deep_merge(out[key], val)
+        elif isinstance(out.get(key), dict) and not isinstance(val, dict):
+            # Never let a scalar / null override wipe a required dict section
+            # (e.g. ``{"fans": null}``); retain the default section.
+            logger.warning("tournament_dynamics settings_json: ignoring non-object "
+                           "override for section %r", key)
         else:
             out[key] = copy.deepcopy(val)
     return out
@@ -290,6 +295,12 @@ def _refresh(session=None):
                     stored = json.loads(row.settings_json) or {}
                 except (ValueError, TypeError):
                     logger.warning("tournament_dynamics settings_json invalid; using defaults")
+                    stored = {}
+                if not isinstance(stored, dict):
+                    # A non-object root (e.g. ``[1]``) would break _deep_merge;
+                    # keep the defaults rather than fail even a disabled load.
+                    logger.warning("tournament_dynamics settings_json is not an "
+                                   "object; using defaults")
                     stored = {}
         merged = _deep_merge(DEFAULTS, stored)
         # The boolean COLUMNS are the source of truth for the switches.

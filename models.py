@@ -3385,7 +3385,7 @@ class CaptainMatchPerformance(Base):
     seq = Column(Integer, default=0, nullable=False)
     captain_roster_id = Column(Integer, nullable=True)
     captain_player_id = Column(Integer, nullable=True)
-    captain_name = Column(String(120), nullable=True)
+    captain_name = Column(String(150), nullable=True)  # match ChallengePlayer.name
     # Batsman | Bowler | All-rounder | Wicket Keeper (canonical, from xi_rules).
     role = Column(String(20), nullable=True)
     ball_format = Column(String(10), nullable=True)

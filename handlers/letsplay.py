@@ -2583,9 +2583,13 @@ async def _launch_match(context, draft, decision, winner_side):
                  {"user_tg_id": bowl_info["tg_id"], "xi": bowl_xi}],
                 ball_format=draft.get("ball_format") or "T20",
                 reserved_fixture_id=draft.get("lpt_reserved_fixture_id"))
-            if snap and snap.get("enabled"):
-                tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
-                tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
+            if snap:
+                # Rating deltas / captaincy band only when match power is on,
+                # but always freeze the snapshot so captain-performance + CPI
+                # are recorded even with the match-power sub-switch off.
+                if snap.get("enabled"):
+                    tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
+                    tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
                 state["dynamics"] = snap
         except Exception:
             logger.exception("Tournament dynamics snapshot failed for Lets Play match %s",

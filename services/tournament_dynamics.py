@@ -277,11 +277,14 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
     for side in sides:
         xi = side.get("xi") or []
         cap_id = side.get("captain_roster_id")
-        cap_role = None
+        # Resolve the captain role even when match power is off: the snapshot is
+        # still frozen into state["dynamics"] so captain-performance/CPI can be
+        # recorded, and the post-match scorer reads this role. Rating deltas and
+        # the captaincy band remain gated on ``active``.
+        cap_role = _captain_role(xi, cap_id)
         deltas = {}
         band = None
         if active:
-            cap_role = _captain_role(xi, cap_id)
             deltas = _role_bonus_deltas(xi, cap_id, cap_role, mp)
             nudge = _small_team_nudge(side.get("morale", 50), side.get("unity", 50), mp)
             for p in xi:
@@ -1021,6 +1024,12 @@ def recompute_team_dynamics(session, tournament_team_id):
         last = perf[-1]
         tt.captain_roster_id = last.captain_roster_id
         tt.captain_player_id = last.captain_player_id
+    else:
+        # No performance evidence survives (e.g. the only captain-bearing
+        # fixture was reversed): clear the cache so the next launch's fallback
+        # (prepare_match_snapshot) does not reuse a captain from a deleted match.
+        tt.captain_roster_id = None
+        tt.captain_player_id = None
 
 
 def _morale_step(morale, rt, margin_bucket, is_knockout, facts, streak, m):

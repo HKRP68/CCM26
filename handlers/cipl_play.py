@@ -2443,9 +2443,14 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                      {"challenge_team_id": second_id, "xi": bowl_xi}],
                     ball_format=ball_format,
                     reserved_fixture_id=state.get("reserved_fixture_id"))
-                if snap and snap.get("enabled"):
-                    tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
-                    tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
+                if snap:
+                    # Apply the rating deltas / captaincy band only when match
+                    # power is on, but always freeze the snapshot into state so
+                    # captain-performance + CPI are recorded even when the
+                    # match-power sub-switch is off.
+                    if snap.get("enabled"):
+                        tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
+                        tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
                     state["dynamics"] = snap
             except Exception:
                 logger.exception("Tournament dynamics snapshot failed for match %s", match.id)

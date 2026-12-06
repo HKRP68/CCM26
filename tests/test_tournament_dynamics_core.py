@@ -500,5 +500,37 @@ class FansTests(_Base):
         self.assertEqual(cp.fans, self.cfg["fans"]["base"])
 
 
+class SettingsJsonValidationTests(_Base):
+    """get_config must survive a malformed settings_json: a non-object root and
+    a null/scalar section override both fall back to defaults instead of raising
+    (which would break even a disabled tournament's load)."""
+
+    def _set_settings(self, raw):
+        from models import TournamentDynamicsConfig
+        self.session.query(TournamentDynamicsConfig).first().settings_json = raw
+        self.session.flush()
+        self.tdc.invalidate_cache()
+
+    def test_non_object_root_falls_back_to_defaults(self):
+        self._set_settings("[1]")
+        cfg = self.tdc.get_config(self.session)       # must not raise
+        self.assertIsInstance(cfg, dict)
+        self.assertIn("fans", cfg)
+        self.assertEqual(cfg["fans"]["base"], self.tdc.DEFAULTS["fans"]["base"])
+
+    def test_null_section_does_not_wipe_required_defaults(self):
+        self._set_settings(json.dumps({"fans": None}))
+        cfg = self.tdc.get_config(self.session)       # must not raise
+        self.assertIsInstance(cfg["fans"], dict)       # section retained
+        self.assertEqual(cfg["fans"]["base"], self.tdc.DEFAULTS["fans"]["base"])
+
+    def test_valid_partial_override_still_applies(self):
+        self._set_settings(json.dumps({"fans": {"base": 1234}}))
+        cfg = self.tdc.get_config(self.session)
+        self.assertEqual(cfg["fans"]["base"], 1234)
+        # Untouched keys in the same section keep their defaults.
+        self.assertEqual(cfg["fans"]["min"], self.tdc.DEFAULTS["fans"]["min"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -155,6 +155,85 @@ class CaptainPerformanceTests(_DynCase):
         self.assertEqual(self.session.get(TournamentTeam, fx.team1_id).cpi, 50)
 
 
+class MatchPowerOffEvidenceTests(_DynCase):
+    """Regression: with the master + per-tournament switches ON but the
+    match-power sub-switch OFF, the match-init snapshot must still freeze the
+    captain identity (so CaptainMatchPerformance / CPI are recorded) while
+    applying no rating deltas and no per-ball captaincy band."""
+
+    def _mp_off(self):
+        from models import TournamentDynamicsConfig
+        self.session.query(TournamentDynamicsConfig).first().match_power_enabled = False
+        self.session.commit()
+        self.tdc.invalidate_cache()
+
+    def test_disabled_snapshot_still_carries_captain_and_no_deltas(self):
+        self._mp_off()
+        xi = [{"roster_id": 101, "category": "Batsman", "bat_rating": 80,
+               "bowl_rating": 40}] + [
+              {"roster_id": 110 + i, "category": "Batsman", "bat_rating": 70,
+               "bowl_rating": 40} for i in range(10)]
+        snap = self.td.build_match_snapshot(
+            self.session, tournament_id=self.tour.id, ball_format="T20",
+            is_knockout=True,
+            sides=[{"tournament_team_id": None, "captain_roster_id": 101,
+                    "xi": xi, "morale": 97, "unity": 97, "cpi": 99}])
+        self.assertFalse(snap["enabled"])                 # match power off
+        side = snap["sides"][0]
+        self.assertEqual(side["captain_roster_id"], 101)  # identity preserved
+        self.assertEqual(side["captain_role"], "Batsman")  # role resolved anyway
+        self.assertEqual(side["rating_deltas"], {})        # no pinned deltas
+        self.assertIsNone(side["captaincy_band"])          # no per-ball band
+
+    def test_captain_perf_recorded_with_match_power_off(self):
+        from models import CaptainMatchPerformance
+        self._mp_off()
+        fx = self.fixtures(1)[0]
+        lines = ([_bat_line(101, 1001, 70, 40, "Skip1")] + _filler(110, 1001, 10)
+                 + [_bowl_line(201, 1002, 3, 20, 24, "Skip2")] + _filler(210, 1002, 10))
+        self._complete(fx, winner_slot="1", lines=lines, match_id=5101)
+        # A snapshot with enabled=False (as the handler now stores it) but the
+        # captain identity frozen in — exactly what build_match_snapshot returns.
+        st = {"tournament_id": self.tour.id, "ball_format": "T20",
+              "dynamics": {"enabled": False, "sides": [
+                  {"tournament_team_id": fx.team1_id, "captain_roster_id": 101,
+                   "captain_role": "Batsman"},
+                  {"tournament_team_id": fx.team2_id, "captain_roster_id": 201,
+                   "captain_role": "Bowler"}]}}
+        self.td.record_match_dynamics(self.session, st, fx, simulated=False)
+        self.session.commit()
+        p1 = (self.session.query(CaptainMatchPerformance)
+              .filter_by(tournament_team_id=fx.team1_id).one())
+        self.assertEqual(p1.captain_roster_id, 101)
+        self.assertTrue(p1.evidence_available)             # evidence NOT dropped
+
+
+class ReversalClearsCaptainTests(_DynCase):
+    def test_reversing_only_captain_fixture_clears_cached_captain(self):
+        from models import TournamentTeam, TournamentMatch, CaptainMatchPerformance
+        fx = self.fixtures(1)[0]
+        lines = ([_bat_line(101, 1001, 60, 40, "Skip1")] + _filler(110, 1001, 10)
+                 + [_bowl_line(201, 1002, 2, 30, 24, "Skip2")] + _filler(210, 1002, 10))
+        self._complete(fx, winner_slot="1", lines=lines, match_id=5201)
+        st = self._state(fx, 101, "Batsman", 201, "Bowler")
+        self.td.record_match_dynamics(self.session, st, fx, simulated=False)
+        self.session.commit()
+        t1 = self.session.get(TournamentTeam, fx.team1_id)
+        self.assertEqual(t1.captain_roster_id, 101)        # cached from the fold
+
+        tm = self.session.get(TournamentMatch, fx.id)
+        self.td.reverse_match_dynamics(self.session, tm)
+        self.session.commit()
+        self.session.refresh(t1)
+        # No performance survives → the cache must be cleared, not left stale,
+        # so the next launch's fallback can't reuse a deleted match's captain.
+        self.assertEqual((self.session.query(CaptainMatchPerformance)
+                          .filter_by(tournament_team_id=fx.team1_id).count()), 0)
+        self.assertIsNone(t1.captain_roster_id)
+        self.assertIsNone(t1.captain_player_id)
+        self.assertEqual(t1.cpi, 50)                       # CPI back to neutral
+
+
 class XiContinuityTests(_DynCase):
     def _team_pair_across_rounds(self):
         # Find a team that appears in both round 1 and round 2, and the two

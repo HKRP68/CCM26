@@ -150,7 +150,15 @@ def persist_reviews(session, state, tm):
                     session, state, decisions)
             else:
                 review = build_review_unavailable("ai_controlled")
-            _upsert(session, tm, tt, review)
+            # A savepoint per side: a DB error writing this optional analytics
+            # row rolls back only the row, never the surrounding post-match
+            # transaction that commits the match result.
+            try:
+                with session.begin_nested():
+                    _upsert(session, tm, tt, review)
+            except Exception:
+                logger.exception("captain review write failed for team %s in "
+                                 "fixture %s", team_id, getattr(tm, "id", None))
     except Exception:
         logger.exception("persist_reviews failed for fixture %s",
                          getattr(tm, "id", None))
@@ -170,7 +178,12 @@ def persist_reviews_unavailable(session, tm, reason):
             tt = session.get(TournamentTeam, team_id)
             if tt is None:
                 continue
-            _upsert(session, tm, tt, build_review_unavailable(reason))
+            try:
+                with session.begin_nested():
+                    _upsert(session, tm, tt, build_review_unavailable(reason))
+            except Exception:
+                logger.exception("captain review write failed for team %s in "
+                                 "fixture %s", team_id, getattr(tm, "id", None))
     except Exception:
         logger.exception("persist_reviews_unavailable failed for fixture %s",
                          getattr(tm, "id", None))

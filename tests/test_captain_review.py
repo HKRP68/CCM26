@@ -200,6 +200,44 @@ class PersistenceTests(_DBCase):
         self.assertEqual((self.session.query(CaptainDecisionReview)
                           .filter_by(source_match_id=8802).count()), 2)  # one per side
 
+    def test_review_write_failure_does_not_poison_the_transaction(self):
+        # A DB error while writing the optional review must roll back ONLY the
+        # review (via the per-side savepoint), leaving the surrounding post-match
+        # transaction usable so the match result still commits. Simulate a real
+        # failed flush (UNIQUE violation) inside the review write.
+        from models import CaptainDecisionReview, TournamentTeam
+        fx = self.fixtures(1)[0]
+        fx, t1, t2 = self._complete(fx, match_id=8803)
+        log = [{"kind": "bowler", "actor_tg": t1.owner_tg_id, "innings": 1,
+                "over": 18, "phase": "death", "wickets": 3, "team_name": t1.name,
+                "bowler_rating": 85, "bowler_category": "Bowler"}]
+
+        def _boom(session, tm, tt, review):
+            key = cr._source_key(tm)
+            # Two rows with the same UNIQUE (source_match_id, tournament_team_id)
+            # → IntegrityError on flush, the kind that poisons a transaction.
+            for _ in range(2):
+                session.add(CaptainDecisionReview(
+                    tournament_id=tm.tournament_id, tournament_team_id=tt.id,
+                    source_match_id=key))
+            session.flush()
+
+        orig = cr._upsert
+        cr._upsert = _boom
+        try:
+            # Must not raise out — the savepoint + guard swallow the failure.
+            cr.persist_reviews(self.session, self._state(t1, log), fx)
+        finally:
+            cr._upsert = orig
+
+        # The transaction is NOT poisoned: a legitimate write still commits.
+        t1.morale = 42
+        self.session.commit()
+        self.assertEqual(self.session.get(TournamentTeam, t1.id).morale, 42)
+        # Nothing was left behind by the failed review write.
+        self.assertEqual((self.session.query(CaptainDecisionReview)
+                          .filter_by(source_match_id=8803).count()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
