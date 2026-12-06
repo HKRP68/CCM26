@@ -2568,6 +2568,28 @@ async def _launch_match(context, draft, decision, winner_side):
         state["_planned_super_overs"] = draft.get("_planned_super_overs", 0)
         state["_planned_winner_user_id"] = draft.get("_planned_winner_user_id")
         state["lpt_name"] = lpt.get("tournament_name")
+        # Tournament Dynamics — same bounded match-power snapshot as the
+        # Challenge path (handlers/cipl_play.py), resolved by user id because a
+        # Lets Play team is a user with no ChallengeTeam. Applied in place to
+        # both XIs (is_captain stamp + clamped effective-rating deltas, card_*
+        # preserved) and frozen into state["dynamics"] for a replay-stable,
+        # persist-safe per-ball captaincy band. A no-op unless enabled.
+        try:
+            from services import tournament_dynamics
+            snap = await asyncio.to_thread(
+                tournament_dynamics.prepare_match_snapshot,
+                tournament_id,
+                [{"user_tg_id": bat_info["tg_id"], "xi": bat_xi},
+                 {"user_tg_id": bowl_info["tg_id"], "xi": bowl_xi}],
+                ball_format=draft.get("ball_format") or "T20",
+                reserved_fixture_id=draft.get("lpt_reserved_fixture_id"))
+            if snap and snap.get("enabled"):
+                tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
+                tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
+                state["dynamics"] = snap
+        except Exception:
+            logger.exception("Tournament dynamics snapshot failed for Lets Play match %s",
+                             getattr(match, "id", None))
     from services.player_stats_service import team_overall, is_stat_farming_mismatch
     state["bat_team_ovr"] = team_overall(bat_xi)
     state["bowl_team_ovr"] = team_overall(bowl_xi)

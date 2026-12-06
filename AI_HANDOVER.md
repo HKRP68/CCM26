@@ -85,12 +85,49 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
 - Regression: tournament_rounds_and_sim + parallel + knockout + qualification →
   68 passed (flag paths unchanged when off; abstract recording only fires when a
   TournamentDynamicsConfig row has enabled=True AND tour.dynamics_enabled).
-- NEXT: Phase 4 — match-init wiring in `handlers/cipl_play.py` (~:2365 tournament
-  branch): resolve each side's (tournament_team_id, challenge_team_id, captain
-  roster id, XI, morale/unity/cpi), call `build_match_snapshot`, `apply_snapshot_to_xi`
-  (stamps is_captain + rating deltas), store `state["dynamics"]`; add
-  `_make_dynamics_hook` to cipl_match `_compose_hooks` (:2584) using
-  `captaincy_multiplier`. Mirror in `handlers/letsplay.py`. Tests 3,6,7,8,16.
+### Phase 4 — match-init wiring (DONE, committed)
+- `services/tournament_dynamics.py`: `prepare_match_snapshot(tournament_id, sides,
+  ball_format, reserved_fixture_id, is_knockout)` — the handler bridge: owns its own
+  session, resolves each side's TournamentTeam (by `challenge_team_id` OR `user_tg_id`),
+  reads live morale/unity/cpi, resolves the captain (challenge → `_branding_captain`,
+  which mirrors `captain_broadcast_card.match_captain`; then a fallback to the stored
+  `TournamentTeam.captain_roster_id`, the ONLY captain a Lets Play side has), detects a
+  knockout stage from the reserved fixture, and returns the frozen `build_match_snapshot`.
+  Never raises out (returns None). `apply_snapshot_to_xi` already `setdefault`s `card_*`,
+  so it is safe on Lets Play dicts that lack them.
+- `services/cipl_match.py`: `_make_dynamics_hook(state)` (added earlier) reads the frozen
+  band from `state["dynamics"]`, picks the BATTING side by innings (side[0] inn 1,
+  side[1] inn 2), and returns a bounded `_mult_hook` (Four/Six/Double up, Dot down,
+  Single half-weighted) via `captaincy_multiplier`; None when disabled. Composed into the
+  per-ball `_compose_hooks(...)` list.
+- `handlers/cipl_play.py` (~:2438, after `playing_captains`) and `handlers/letsplay.py`
+  (~:2570, inside the `lpt and not _fixed_guest` branch): build the snapshot in a worker
+  thread, `apply_snapshot_to_xi` both XIs in place, set `state["dynamics"]`. Applied
+  AFTER `playing_captains` so the existing broadcast-captain behaviour is unchanged; the
+  stamp then makes later `match_captain` reads `recorded=True`. Challenge resolves sides
+  by `challenge_team_id`; Lets Play by `user_tg_id` (a Lets Play team is a user, no
+  ChallengeTeam). Both wrapped try/except — a snapshot failure never blocks the match.
+- Tests: `tests/test_dynamics_match_init.py` — 11 passed. Apply (deltas added, card_*
+  preserved, is_captain stamped, JSON string keys, disabled no-op); axis partition
+  (small-team nudge depends only on morale/unity, captaincy band only on cpi/knockout —
+  proves no double-apply); the per-ball hook (None when off, innings→batting-side band,
+  bounded within ±width, negative band suppresses scoring); and seeded-replay
+  determinism through a REAL `build_cipl_state`+`simulate_over` loop (same rng_seed +
+  same global seed + same snapshot → identical innings). NOTE: the T20 bot bowler pick
+  and (realism-off) ball outcomes draw from the GLOBAL `random`, not SimRng, so a true
+  replay must pin `random.seed` too — the test does.
+- Regression (flag off): dynamics core+postmatch+match_init (53) + knockout (6) +
+  parallel (7) + rounds_and_sim (49) + lp_tournament (72) + sim_match (13) +
+  long_format (138) + tournament_only_service (7) → all passed.
+- NEXT: Phase 5 — REAL post-match dynamics. In `tournament_service.record_tournament_match`
+  hooks region (~:2073, before `maybe_auto_knockout`), call `record_match_dynamics`
+  (wrapped like the injury block) for the engine path. Fill the Phase-3 stubs in
+  `tournament_dynamics.py`: `_captain_perf_from_state` (derive each captain's batting/
+  bowling line from the final scorecard in `state`, feed `normalize_captain_contribution`
+  → CaptainMatchPerformance with `evidence_available=True`) and `_xi_continuity`
+  (xi_overlap vs the team's previous match, for the unity fold). Test category 4
+  (captain performance / CPI from real scorecards). Keep abstract path intact for
+  manual/sim results.
 
 ## ODI V2 integration into main
 

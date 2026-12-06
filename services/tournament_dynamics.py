@@ -304,6 +304,89 @@ def build_match_snapshot(session, *, tournament_id, ball_format, sides,
     return snap
 
 
+def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
+                           reserved_fixture_id=None, is_knockout=False):
+    """Bridge for the match-init handlers: open a session, resolve each side's
+    TournamentTeam + current morale/unity/cpi + player captain, and return a
+    frozen, JSON-safe snapshot ready for ``apply_snapshot_to_xi`` and
+    ``state["dynamics"]``. Returns None (a no-op) when the system is off.
+
+    ``sides`` is in first-batting order; each is::
+
+        {"challenge_team_id": int|None, "user_tg_id": int|None,
+         "xi": [player_dict, ...], "captain_roster_id": int|None}
+
+    Safe to run in a worker thread — it owns its session and never raises out."""
+    from database import get_session
+    session = get_session()
+    try:
+        if not is_enabled(session, tournament_id):
+            return None
+        if reserved_fixture_id and not is_knockout:
+            from models import TournamentMatch
+            fx = session.get(TournamentMatch, int(reserved_fixture_id))
+            if fx is not None:
+                is_knockout = _is_knockout_stage(fx.stage)
+        resolved = []
+        for s in sides:
+            tt = _resolve_tteam(session, tournament_id, s)
+            cap_id = s.get("captain_roster_id")
+            if cap_id is None and s.get("challenge_team_id"):
+                cap_id = _branding_captain(session, s["challenge_team_id"], s.get("xi") or [])
+            # Fall back to the captain the team has stored on its TournamentTeam
+            # row — the only captain source a Lets Play side has (no franchise
+            # branding), and a backstop for a challenge side whose branding
+            # names no one. None simply means no role bonus this match; morale,
+            # unity and the captaincy band still apply.
+            if cap_id is None and tt is not None and tt.captain_roster_id is not None:
+                cap_id = int(tt.captain_roster_id)
+            resolved.append({
+                "tournament_team_id": tt.id if tt else None,
+                "club_key": club_key_for_tteam(tt) if tt else None,
+                "captain_roster_id": cap_id,
+                "xi": s.get("xi") or [],
+                "morale": tt.morale if tt else 50,
+                "unity": tt.unity if tt else 50,
+                "cpi": tt.cpi if tt else 50,
+            })
+        return build_match_snapshot(session, tournament_id=tournament_id,
+                                    ball_format=ball_format, sides=resolved,
+                                    is_knockout=is_knockout)
+    except Exception:
+        logger.exception("prepare_match_snapshot failed for tournament %s", tournament_id)
+        return None
+    finally:
+        session.close()
+
+
+def _resolve_tteam(session, tournament_id, side):
+    from models import TournamentTeam
+    if side.get("challenge_team_id"):
+        from services.tournament_service import tournament_team_for_challenge_team
+        return tournament_team_for_challenge_team(
+            session, tournament_id, side["challenge_team_id"])
+    if side.get("user_tg_id"):
+        return (session.query(TournamentTeam)
+                .filter_by(tournament_id=tournament_id, user_tg_id=int(side["user_tg_id"]))
+                .first())
+    return None
+
+
+def _branding_captain(session, challenge_team_id, xi):
+    """The franchise's declared captain's roster id, if that player is in the XI
+    (the same rule captain_broadcast_card.match_captain uses). None otherwise."""
+    try:
+        from models import ChallengeTeam
+        from services.captain_broadcast_card import match_captain
+        team = session.get(ChallengeTeam, int(challenge_team_id))
+        if team is None:
+            return None
+        cap = match_captain(team, xi)
+        return cap.get("player_id") if cap else None
+    except Exception:
+        return None
+
+
 def _captain_role(xi, captain_roster_id):
     if captain_roster_id is None:
         return None
@@ -410,9 +493,12 @@ def apply_snapshot_to_xi(xi, side_snapshot):
 
 
 def captaincy_multiplier(band, *, pressure=0.0):
-    """Turn a frozen captaincy band into a bounded per-ball multiplier. ``pressure``
-    is a live −1..1 signal (deterministic in replay). Used by the cipl_match
-    hook. Returns 1.0 when no band."""
+    """Turn a frozen captaincy band into a bounded per-ball multiplier for the
+    batting side. The steady lean comes from the captain's CPI (and a knockout
+    lift); live match ``pressure`` (a 0..1 magnitude) AMPLIFIES it, so a composed
+    captain (lean>0) holds up a little better under pressure and a poor one
+    (lean<0) cracks a little more. Always within ±width of 1.0. Deterministic in
+    replay (``pressure`` is derived from the seeded state). 1.0 when no band."""
     if not band:
         return 1.0
     width = float(band.get("width", 0.0))
@@ -420,7 +506,8 @@ def captaincy_multiplier(band, *, pressure=0.0):
         return 1.0
     lean = float(band.get("lean", 0.0))
     pw = float(band.get("pressure_weight", 0.0))
-    tilt = _clamp(lean + pw * _clamp(pressure, -1.0, 1.0), -1.0, 1.0)
+    pmag = _clamp(abs(pressure), 0.0, 1.0)
+    tilt = _clamp(lean * (1.0 + pw * pmag), -1.0, 1.0)
     return 1.0 + width * tilt
 
 

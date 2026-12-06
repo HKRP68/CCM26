@@ -1358,6 +1358,50 @@ def _mult_hook(mult):
     return _hook
 
 
+def _make_dynamics_hook(state):
+    """Tournament Dynamics — Captaincy Factors (the per-ball situational layer).
+
+    A narrow, bounded multiplier on the BATTING side's scoring, driven by the
+    frozen captaincy band in ``state["dynamics"]`` (the captain's CPI and
+    knockout importance) and amplified by live match pressure. This is the ONLY
+    place the captaincy *situational* effect enters the ball outcome; the fixed
+    captain role bonus and the morale/unity small-team factors are applied once
+    at match init through the effective ratings (never here), so nothing is
+    double-counted. Inert unless the system is enabled for this match.
+    """
+    dyn = state.get("dynamics")
+    if not dyn or not dyn.get("enabled"):
+        return None
+    sides = dyn.get("sides") or []
+    if not sides:
+        return None
+    # Innings 1 → sides[0] bats; innings 2 → sides[1] bats (snapshot is built in
+    # first-batting order to match cipl_play's bat/bowl arguments).
+    idx = 0 if state.get("innings", 1) == 1 else 1
+    if idx >= len(sides):
+        return None
+    band = (sides[idx] or {}).get("captaincy_band")
+    if not band:
+        return None
+    try:
+        from services import tournament_dynamics as _tdyn
+        import math as _math
+        # Pressure magnitude 0..1 from the chase accumulator; bounded so the
+        # scale of ``pressure`` can never push the effect past the band width.
+        pmag = _math.tanh(abs(float(state.get("pressure", 0.0))) / 50.0)
+        m = _tdyn.captaincy_multiplier(band, pressure=pmag)
+    except Exception:
+        return None
+    if abs(m - 1.0) < 1e-6:
+        return None
+    dot_scale = (1.0 / m) if m > 0 else 1.0
+    # Scale the batting side's scoring outcomes up (and dots down) when the
+    # captaincy tilt is positive; the inverse when negative. Keys absent from the
+    # raw weights are ignored by _mult_hook.
+    return _mult_hook({"Four": m, "Six": m, "Double": m,
+                       "Single": 1.0 + (m - 1.0) * 0.5, "Dot": dot_scale})
+
+
 def _make_dps_hook(state, pitch):
     """Dynamic Pitch State (v3.0 section 2): the *character* the surface takes on
     in the second innings.
@@ -2581,6 +2625,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             chase_hook = (_make_chase_hook(state, fielding_q, is_free_hit_ball,
                                            extra_free_ball_share=sum(split[:2]))
                           if chase_active else None)
+            dynamics_hook = _make_dynamics_hook(state)
             weight_hook = _compose_hooks(trait_hook, env_hook,
                                          wicket_hook, drama_hook,
                                          floor_hook, corridor_hook, variance_hook,
@@ -2588,7 +2633,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          dps_hook, mpi_hook, pitch_hook, dot_hook,
                                          confidence_hook,
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
-                                         clutch_hook, chase_hook, finisher_hook)
+                                         clutch_hook, chase_hook, finisher_hook,
+                                         dynamics_hook)
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.

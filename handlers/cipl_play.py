@@ -2425,6 +2425,30 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                     [(first_id, bat_xi), (second_id, bowl_xi)])
             except Exception:
                 logger.exception("Could not capture broadcast captains for match %s", match.id)
+
+            # Tournament Dynamics — freeze the bounded match-power snapshot (fixed
+            # captain role bonus + morale/unity small-team factors + the
+            # situational captaincy band) and apply it to the two XIs in place,
+            # stamping is_captain and nudging effective ratings while leaving the
+            # printed card_* ratings untouched. Stored in state["dynamics"] so a
+            # mid-match persist/admin edit can never rewrite the earlier
+            # calculation and a seeded replay reuses identical modifiers. A no-op
+            # unless the system is enabled for this tournament.
+            try:
+                from services import tournament_dynamics
+                snap = await asyncio.to_thread(
+                    tournament_dynamics.prepare_match_snapshot,
+                    state["tournament_id"],
+                    [{"challenge_team_id": first_id, "xi": bat_xi},
+                     {"challenge_team_id": second_id, "xi": bowl_xi}],
+                    ball_format=ball_format,
+                    reserved_fixture_id=state.get("reserved_fixture_id"))
+                if snap and snap.get("enabled"):
+                    tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
+                    tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
+                    state["dynamics"] = snap
+            except Exception:
+                logger.exception("Tournament dynamics snapshot failed for match %s", match.id)
         state["_planned_super_overs"] = draft.get("_planned_super_overs", 0)
         state["_planned_winner_user_id"] = draft.get("_planned_winner_user_id")
         # Carry CL Tour identity so the series score updates when the match ends.
