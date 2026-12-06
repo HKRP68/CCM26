@@ -110,6 +110,26 @@ Verified and fixed; this is the same bad-config family as the prior points_scale
   (and guards non-numeric). `test_non_positive_points_scale_falls_back_to_default_scale`
   asserts a 0 / negative scale yields the same result as the default scale.
 
+### PR #555 review follow-up — captain-review transaction hardening (DONE, this session)
+CodeRabbit flagged two remaining transaction-boundary gaps in the review
+persistence (both PostgreSQL-specific poisoning risks):
+1. **Pre-write queries unguarded.** `_review_enabled()` (Tournament + config
+   SELECTs) and the per-team `session.get(TournamentTeam, …)` ran *before* the
+   per-side savepoints, so a failed query there could poison the outer
+   post-match transaction. Both `persist_reviews` and `persist_reviews_unavailable`
+   now wrap their whole body in an **outer** `session.begin_nested()` (with the
+   per-side savepoints nested inside), so any pre-write DB error rolls back to
+   that savepoint and the match-result commit still succeeds.
+2. **`_resolve_manager` swallowed DB errors.** Its internal `try/except` hid a
+   poisoned transaction behind the later `_upsert` flush. Removed — a lookup
+   error now propagates to the per-side savepoint, which rolls back cleanly.
+- Tests added (`test_captain_review`): `test_pre_write_db_failure_is_contained_by_outer_savepoint`
+  (a real duplicate-key flush in the pre-loop region → outer commit still
+  succeeds, no rows left behind) and `test_resolve_manager_propagates_db_errors`
+  (a `.query()` that raises propagates, not swallowed). captain_review + the four
+  dynamics suites → green (76 passed across core/match_init/ui/captain_review).
+  Flag-off regression intact. Do NOT merge.
+
 Note (CI/reviewers): chatgpt-codex review is failing on the account's Codex
 usage limit (infra/billing, not a code defect); CodeRabbit hit its free OSS
 review rate limit (resets ~hourly). Third-party `check_suite.completed` is clean

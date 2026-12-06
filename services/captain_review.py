@@ -131,36 +131,42 @@ def persist_reviews(session, state, tm):
     the sub-flag is off. Never raises out."""
     try:
         tid = getattr(tm, "tournament_id", None)
-        if not tid or not _review_enabled(session, tid):
+        if not tid:
             return
-        from services.tournament_dynamics_config import get_config
-        cfg = get_config(session)["decision_review"]
-        from models import TournamentTeam
-        log = (state or {}).get("decision_log") or []
-        for team_id in (tm.team1_id, tm.team2_id):
-            if not team_id:
-                continue
-            tt = session.get(TournamentTeam, team_id)
-            if tt is None:
-                continue
-            decisions = [d for d in log if d.get("team_name") == tt.name]
-            # A savepoint per side: any DB error building OR writing this
-            # optional analytics row — including the _resolve_manager user
-            # lookup, which on PostgreSQL could otherwise poison the outer
-            # transaction — rolls back only this side's work, never the
-            # surrounding post-match transaction that commits the match result.
-            try:
-                with session.begin_nested():
-                    if decisions:
-                        review = build_review(decisions, tm, cfg)
-                        review["manager_user_id"], review["manager_name"] = \
-                            _resolve_manager(session, state, decisions)
-                    else:
-                        review = build_review_unavailable("ai_controlled")
-                    _upsert(session, tm, tt, review)
-            except Exception:
-                logger.exception("captain review write failed for team %s in "
-                                 "fixture %s", team_id, getattr(tm, "id", None))
+        # One OUTER savepoint around ALL of this optional analytics work,
+        # including the enablement check, config load and the per-team lookups:
+        # a DB error in any of those (which on PostgreSQL would otherwise leave
+        # the outer post-match transaction unusable) rolls back only to here,
+        # never the surrounding transaction that commits the match result.
+        with session.begin_nested():
+            if not _review_enabled(session, tid):
+                return
+            from services.tournament_dynamics_config import get_config
+            cfg = get_config(session)["decision_review"]
+            from models import TournamentTeam
+            log = (state or {}).get("decision_log") or []
+            for team_id in (tm.team1_id, tm.team2_id):
+                if not team_id:
+                    continue
+                tt = session.get(TournamentTeam, team_id)
+                if tt is None:
+                    continue
+                decisions = [d for d in log if d.get("team_name") == tt.name]
+                # A further savepoint per side so one side's write (or its
+                # _resolve_manager user lookup) failing does not lose the other
+                # side's review.
+                try:
+                    with session.begin_nested():
+                        if decisions:
+                            review = build_review(decisions, tm, cfg)
+                            review["manager_user_id"], review["manager_name"] = \
+                                _resolve_manager(session, state, decisions)
+                        else:
+                            review = build_review_unavailable("ai_controlled")
+                        _upsert(session, tm, tt, review)
+                except Exception:
+                    logger.exception("captain review write failed for team %s in "
+                                     "fixture %s", team_id, getattr(tm, "id", None))
     except Exception:
         logger.exception("persist_reviews failed for fixture %s",
                          getattr(tm, "id", None))
@@ -171,21 +177,27 @@ def persist_reviews_unavailable(session, tm, reason):
     ball-by-ball play). Idempotent; no-op when off."""
     try:
         tid = getattr(tm, "tournament_id", None)
-        if not tid or not _review_enabled(session, tid):
+        if not tid:
             return
-        from models import TournamentTeam
-        for team_id in (tm.team1_id, tm.team2_id):
-            if not team_id:
-                continue
-            tt = session.get(TournamentTeam, team_id)
-            if tt is None:
-                continue
-            try:
-                with session.begin_nested():
-                    _upsert(session, tm, tt, build_review_unavailable(reason))
-            except Exception:
-                logger.exception("captain review write failed for team %s in "
-                                 "fixture %s", team_id, getattr(tm, "id", None))
+        # Outer savepoint: see persist_reviews — isolate the enablement check and
+        # team lookups too, so a failed query there cannot poison the outer
+        # post-match transaction on PostgreSQL.
+        with session.begin_nested():
+            if not _review_enabled(session, tid):
+                return
+            from models import TournamentTeam
+            for team_id in (tm.team1_id, tm.team2_id):
+                if not team_id:
+                    continue
+                tt = session.get(TournamentTeam, team_id)
+                if tt is None:
+                    continue
+                try:
+                    with session.begin_nested():
+                        _upsert(session, tm, tt, build_review_unavailable(reason))
+                except Exception:
+                    logger.exception("captain review write failed for team %s in "
+                                     "fixture %s", team_id, getattr(tm, "id", None))
     except Exception:
         logger.exception("persist_reviews_unavailable failed for fixture %s",
                          getattr(tm, "id", None))
@@ -202,13 +214,13 @@ def _resolve_manager(session, state, decisions):
     names = (state or {}).get("user_names") or {}
     if str(actor_tg) in names:
         name = names[str(actor_tg)]
-    try:
-        from models import User
-        u = session.query(User).filter_by(telegram_id=actor_tg).first()
-        if u is not None:
-            return u.id, (name or u.username or getattr(u, "first_name", None))
-    except Exception:
-        logger.debug("manager resolve failed", exc_info=True)
+    # No try/except here: a DB error in this lookup must propagate to the
+    # caller's per-side savepoint so it rolls back cleanly. Swallowing it would
+    # hide a poisoned transaction (on PostgreSQL) behind a later flush failure.
+    from models import User
+    u = session.query(User).filter_by(telegram_id=actor_tg).first()
+    if u is not None:
+        return u.id, (name or u.username or getattr(u, "first_name", None))
     return None, name
 
 

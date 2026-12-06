@@ -273,6 +273,47 @@ class PersistenceTests(_DBCase):
         self.session.commit()
         self.assertEqual(self.session.get(TournamentTeam, t1.id).morale, 37)
 
+    def test_pre_write_db_failure_is_contained_by_outer_savepoint(self):
+        # A DB failure BEFORE the per-side writes (the enablement check / team
+        # lookups) must be contained by the outer savepoint, leaving the
+        # match-result transaction committable.
+        from models import TournamentTeam, CaptainDecisionReview
+        fx = self.fixtures(1)[0]
+        fx, t1, t2 = self._complete(fx, match_id=8805)
+
+        def _poison(session, tid):
+            # Real failed flush (UNIQUE violation) in the pre-loop region.
+            for _ in range(2):
+                session.add(CaptainDecisionReview(
+                    tournament_id=fx.tournament_id, tournament_team_id=t1.id,
+                    source_match_id=977002))
+            session.flush()
+            return True
+
+        orig = cr._review_enabled
+        cr._review_enabled = _poison
+        try:
+            cr.persist_reviews(self.session, self._state(t1, []), fx)
+        finally:
+            cr._review_enabled = orig
+
+        t1.morale = 41
+        self.session.commit()
+        self.assertEqual(self.session.get(TournamentTeam, t1.id).morale, 41)
+        self.assertEqual((self.session.query(CaptainDecisionReview)
+                          .filter_by(source_match_id=977002).count()), 0)
+
+    def test_resolve_manager_propagates_db_errors(self):
+        # The internal swallow was removed: a DB error in the User lookup must
+        # propagate so the caller's savepoint can roll back, rather than be
+        # hidden (which on PostgreSQL leaves a poisoned transaction).
+        class _BoomSession:
+            def query(self, *a, **k):
+                raise RuntimeError("db down")
+        with self.assertRaises(RuntimeError):
+            cr._resolve_manager(_BoomSession(), {"user_names": {}},
+                                [{"actor_tg": 123}])
+
 
 if __name__ == "__main__":
     unittest.main()
