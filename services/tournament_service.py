@@ -2092,6 +2092,18 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
         logger.exception("Injury processing failed for tournament %s", tid)
         tm._injury_report = {"new": [], "recovered": []}
 
+    # ── Tournament Dynamics (morale / unity / CPI / momentum / reputation / fans) ──
+    # Ball-by-ball result: record the richer per-side facts (captain performance
+    # from the scorecard, XI continuity) and re-fold the caches. A no-op unless
+    # the system is enabled for this tournament; wrapped so a dynamics failure can
+    # never cost the match its recorded result. The abstract (manual/sim) path is
+    # recorded separately in record_manual_result.
+    try:
+        from services import tournament_dynamics
+        tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)
+    except Exception:
+        logger.exception("Tournament dynamics recording failed for tournament %s", tid)
+
     # If this was a knockout match, advance the winner/loser into the next round.
     try:
         from services import knockout_service

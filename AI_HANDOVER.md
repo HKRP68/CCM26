@@ -119,15 +119,49 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
 - Regression (flag off): dynamics core+postmatch+match_init (53) + knockout (6) +
   parallel (7) + rounds_and_sim (49) + lp_tournament (72) + sim_match (13) +
   long_format (138) + tournament_only_service (7) → all passed.
-- NEXT: Phase 5 — REAL post-match dynamics. In `tournament_service.record_tournament_match`
-  hooks region (~:2073, before `maybe_auto_knockout`), call `record_match_dynamics`
-  (wrapped like the injury block) for the engine path. Fill the Phase-3 stubs in
-  `tournament_dynamics.py`: `_captain_perf_from_state` (derive each captain's batting/
-  bowling line from the final scorecard in `state`, feed `normalize_captain_contribution`
-  → CaptainMatchPerformance with `evidence_available=True`) and `_xi_continuity`
-  (xi_overlap vs the team's previous match, for the unity fold). Test category 4
-  (captain performance / CPI from real scorecards). Keep abstract path intact for
-  manual/sim results.
+### Phase 5 — real (ball-by-ball) post-match dynamics (DONE, committed)
+- `services/tournament_dynamics.py`: filled the Phase-3 stubs.
+  - `_captain_perf_from_state`: the captain identity comes from the FROZEN match-init
+    snapshot (`state["dynamics"]` side whose `tournament_team_id` matches), i.e. exactly
+    who the handover audit + broadcast card recorded — never re-derived. Its scorecard
+    line (by `roster_id`) feeds `normalize_captain_contribution` → a CaptainMatchPerformance
+    row with `evidence_available=True`. None when no snapshot captain (CPI holds neutral).
+  - `_xi_continuity`: `xi_overlap` = fraction of the PREVIOUS fixture's XI retained
+    (roster sets read from each match's scorecard, mapped to the team via team1/team2 +
+    host/target user), `voluntary_changes` = players dropped, captain_retained/_changed vs
+    the previous CaptainMatchPerformance row. None for a team's first match. All from
+    recorded data → a replay/correction re-derives it exactly.
+  - `_detect_collapse`: all-out (10 down) under 4.5 rpo, from the recorded innings.
+  - helpers `_captain_from_snapshot`, `_line_for_roster`, `_user_for_tt_in_match`,
+    `_roster_set`, `_previous_match_for_team`.
+- `reverse_match_dynamics` now clears BOTH the abstract key (−tm.id) AND the real match_id
+  for the fixture (via `source_match_id.in_({...})`). This closes a double-count hole: a
+  /tsim fixture is logged under −id, but by replay time it may already be bound to its
+  match_id, so the old single-key reverse would miss the abstract rows and the real record
+  (under match_id) would double-count. Harmless when only one key has rows.
+- `services/tournament_service.py`: `record_tournament_match` calls
+  `tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)` in the
+  hooks region (after injuries, before knockout advancement), wrapped try/except like the
+  injury block — a dynamics failure never costs the match its result. Abstract (manual/sim)
+  path unchanged; the two paths use disjoint keys and the replace flow reverses first
+  (`_retract_simulated` → reverse, now both-key).
+- Tests: `tests/test_dynamics_realpost.py` — 5 passed. Scorecard → captain perf + CPI up
+  for the winner with a big knock; a bowler captain who never batted still scores well
+  (role-fair, test category 4); no snapshot captain → no perf row, CPI stays 50; XI
+  overlap 1.0 recorded in unity_input across two matches with the same XI; both-key
+  reversal clears abstract rows even after a real match_id is bound.
+- Regression: dynamics core+postmatch+match_init+realpost (58) + tournament_injuries (50)
+  + table_admin (14) + super_over (48) + league_records (50) → all passed (flag off is a
+  no-op on the record path).
+- NEXT: Phase 6 — Captain Decision Review. New `services/captain_review.py`:
+  `capture_decision()` appends to `state["decision_log"]` at the bowler-selection and
+  approach-pick points in `handlers/cipl_play.py`, tagging `controller_uid =
+  match_handover.controller_uid(state, seat_uid)` so a decision is attributed to the
+  human who actually made it (accepted handovers included). `build_review()` = a
+  deterministic rule-based score 0..100 + best[]/improve[]/context + templated summary
+  (no LLM), persisted to CaptainDecisionReview (UNIQUE source_match_id+tournament_team_id),
+  written from the same post-match hook; `build_review_unavailable(reason)` for abstract
+  results. Must never alter match results. Test category 15.
 
 ## ODI V2 integration into main
 

@@ -774,21 +774,151 @@ def _scorecard_lines(tm):
         return []
 
 
+def _captain_from_snapshot(state, tt):
+    """(captain_roster_id, captain_role) for ``tt`` from the frozen match-init
+    snapshot in ``state["dynamics"]`` — the authoritative record of who actually
+    captained (stamped is_captain at init). (None, None) when absent."""
+    dyn = state.get("dynamics") if isinstance(state, dict) else None
+    if not dyn:
+        return None, None
+    for side in dyn.get("sides", []) or []:
+        if side.get("tournament_team_id") == tt.id:
+            return side.get("captain_roster_id"), side.get("captain_role")
+    return None, None
+
+
+def _line_for_roster(lines, rid):
+    if rid is None:
+        return None
+    for ln in lines or []:
+        lr = ln.get("roster_id")
+        if lr == rid or (lr is not None and int(lr) == int(rid)):
+            return ln
+    return None
+
+
+def _user_for_tt_in_match(tm, tt):
+    """The controlling user id for ``tt`` in ``tm`` (team1 bats first → host)."""
+    if tm.team1_id == tt.id:
+        return tm.host_user_id
+    if tm.team2_id == tt.id:
+        return tm.target_user_id
+    return None
+
+
+def _roster_set(lines, uid):
+    """The roster ids ``uid`` fielded in a match (every selected player appears
+    in the scorecard lines, batted or not)."""
+    if uid is None:
+        return set()
+    out = set()
+    for ln in lines or []:
+        if ln.get("user_id") == uid and ln.get("roster_id") is not None:
+            out.add(int(ln["roster_id"]))
+    return out
+
+
 def _captain_perf_from_state(state, lines, tt, tm, cfg):
-    """Resolve the player captain's own match line, normalized. Returns None when
-    no captain is known (CPI then holds neutral). Filled in fully in a later step
-    once decision/scorecard capture is wired; defensive for now."""
-    return None  # populated by the real post-match wiring step
+    """Resolve the player captain's own match line from the scorecard, normalized
+    role-fairly to 0..100 (50 = par). Returns None when no captain is known for
+    this side (CPI then holds neutral). The captain identity is the one frozen in
+    the match-init snapshot, so it is exactly who the handover audit and the
+    broadcast card recorded — never re-derived from post-match ratings."""
+    cap_rid, cap_role = _captain_from_snapshot(state, tt)
+    if cap_rid is None:
+        return None
+    line = _line_for_roster(lines, cap_rid)
+    ball_format = (state.get("ball_format") if isinstance(state, dict) else None) or "T20"
+    knockout = _is_knockout_stage(tm.stage)
+    runs = int(line.get("bat_runs", 0) or 0) if line else 0
+    balls = int(line.get("bat_balls", 0) or 0) if line else 0
+    wickets = int(line.get("bowl_wickets", 0) or 0) if line else 0
+    runs_conceded = int(line.get("bowl_runs", 0) or 0) if line else 0
+    balls_bowled = int(line.get("bowl_balls", 0) or 0) if line else 0
+    if not cap_role and line:
+        cap_role = line.get("role") or line.get("category")
+    norm = normalize_captain_contribution(
+        cap_role, ball_format, runs=runs, balls=balls, wickets=wickets,
+        runs_conceded=runs_conceded, balls_bowled=balls_bowled,
+        is_knockout=knockout, cfg=cfg)
+    return {
+        "roster_id": cap_rid,
+        "player_id": (line.get("player_id") if line else None),
+        "name": (line.get("name") if line else None),
+        "role": normalize_role(cap_role),
+        "ball_format": ball_format,
+        "runs": runs, "balls": balls, "wickets": wickets,
+        "runs_conceded": runs_conceded, "balls_bowled": balls_bowled,
+        "contribution_norm": norm,
+        "evidence_available": line is not None,
+    }
+
+
+def _previous_match_for_team(session, tm, tt):
+    """This team's most recent completed fixture BEFORE ``tm`` (by completion
+    time, id as tie-break). None for the team's first match."""
+    from sqlalchemy import or_
+    from models import TournamentMatch
+    rows = (session.query(TournamentMatch)
+            .filter(TournamentMatch.tournament_id == tm.tournament_id,
+                    TournamentMatch.status == "completed",
+                    TournamentMatch.id != tm.id,
+                    or_(TournamentMatch.team1_id == tt.id,
+                        TournamentMatch.team2_id == tt.id))
+            .order_by(TournamentMatch.completed_at.desc(),
+                      TournamentMatch.id.desc()).all())
+    for pm in rows:
+        if tm.completed_at and pm.completed_at and pm.completed_at > tm.completed_at:
+            continue
+        return pm
+    return None
 
 
 def _xi_continuity(session, state, tt, tm):
-    """XI overlap vs this team's previous fixture (Unity). Defensive stub until
-    the match-init wiring records the fielded XI; abstract-like until then."""
-    return {"xi_overlap": None}
+    """XI overlap vs this team's previous fixture (Team Unity). ``xi_overlap`` is
+    the fraction of the previous XI retained; ``voluntary_changes`` the number
+    dropped; plus captain continuity from the persisted performance rows. All
+    derived from recorded scorecards, so a replay/correction re-derives it
+    exactly. ``xi_overlap`` is None for a team's first match (no baseline)."""
+    cur_uid = _user_for_tt_in_match(tm, tt)
+    cur_set = _roster_set(_scorecard_lines(tm), cur_uid)
+    if not cur_set:
+        return {"xi_overlap": None}
+    prev = _previous_match_for_team(session, tm, tt)
+    if prev is None:
+        return {"xi_overlap": None}
+    prev_set = _roster_set(_scorecard_lines(prev), _user_for_tt_in_match(prev, tt))
+    if not prev_set:
+        return {"xi_overlap": None}
+    retained = len(prev_set & cur_set)
+    overlap = retained / len(prev_set)
+    voluntary = len(prev_set - cur_set)
+    from models import CaptainMatchPerformance
+    prev_cap = (session.query(CaptainMatchPerformance)
+                .filter_by(tournament_team_id=tt.id,
+                           source_match_id=_match_key(prev)).first())
+    cur_rid, _role = _captain_from_snapshot(state, tt)
+    cap_retained = bool(prev_cap and cur_rid is not None
+                        and prev_cap.captain_roster_id == cur_rid)
+    cap_changed = bool(prev_cap and cur_rid is not None
+                       and prev_cap.captain_roster_id != cur_rid)
+    return {"xi_overlap": overlap, "voluntary_changes": voluntary,
+            "captain_retained": cap_retained, "captain_changed": cap_changed}
 
 
 def _detect_collapse(tm, tt):
-    return False
+    """A true batting collapse: this side was bowled out (10 down) at a poor run
+    rate. Deterministic from the recorded innings, so reversal-safe."""
+    if tm.team1_id == tt.id:
+        runs, wkts, balls = tm.inn1_runs, tm.inn1_wickets, tm.inn1_balls
+    elif tm.team2_id == tt.id:
+        runs, wkts, balls = tm.inn2_runs, tm.inn2_wickets, tm.inn2_balls
+    else:
+        return False
+    if not balls or wkts is None or int(wkts) < 10:
+        return False
+    overs = balls / 6.0
+    return overs > 0 and ((runs or 0) / overs) < 4.5
 
 
 def reverse_match_dynamics(session, tm):
@@ -802,21 +932,34 @@ def reverse_match_dynamics(session, tm):
     from models import (TournamentTeamDynamicsEvent, CaptainMatchPerformance,
                         CaptainDecisionReview, ClubLedger)
     tid = tm.tournament_id
-    key = _match_key(tm)
+    # Clear BOTH possible keys for the fixture: the abstract sentinel (−tm.id)
+    # and the real match id. A /tsim fixture is recorded under −tm.id, but by
+    # the time it is replayed it may already be bound to its real match_id, so
+    # ``_match_key`` would miss the abstract rows. Clearing both makes the
+    # reverse exact whichever key the earlier record used, and is harmless when
+    # only one key has rows.
+    keys = {_match_key(tm)}
+    if getattr(tm, "match_id", None):
+        keys.add(int(tm.match_id))
+    keys.add(-int(tm.id))
     team_ids, clubs = set(), set()
     for ev in (session.query(TournamentTeamDynamicsEvent)
-               .filter_by(tournament_id=tid, source_match_id=key).all()):
+               .filter(TournamentTeamDynamicsEvent.tournament_id == tid,
+                       TournamentTeamDynamicsEvent.source_match_id.in_(keys)).all()):
         team_ids.add(ev.tournament_team_id)
         session.delete(ev)
     for r in (session.query(CaptainMatchPerformance)
-              .filter_by(tournament_id=tid, source_match_id=key).all()):
+              .filter(CaptainMatchPerformance.tournament_id == tid,
+                      CaptainMatchPerformance.source_match_id.in_(keys)).all()):
         team_ids.add(r.tournament_team_id)
         session.delete(r)
     for r in (session.query(CaptainDecisionReview)
-              .filter_by(tournament_id=tid, source_match_id=key).all()):
+              .filter(CaptainDecisionReview.tournament_id == tid,
+                      CaptainDecisionReview.source_match_id.in_(keys)).all()):
         session.delete(r)
     for r in (session.query(ClubLedger)
-              .filter_by(tournament_id=tid, source_match_id=key).all()):
+              .filter(ClubLedger.tournament_id == tid,
+                      ClubLedger.source_match_id.in_(keys)).all()):
         clubs.add(r.club_key)
         session.delete(r)
     session.flush()
