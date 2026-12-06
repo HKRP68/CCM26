@@ -200,6 +200,8 @@ review as "unavailable".
 
 ## 6. Where it shows up
 
+The `/ctour` Management room uses a native sortable leaderboard and collapsible team profiles when rich messages are supported. Five teams per page keep the view compact; sort by morale, unity, CPI, campaign momentum, reputation or fans. Team buttons open a detailed profile on both rich and legacy HTML clients, with back and page navigation. Profiles include recent form, latest recorded captain, last five captain contribution scores, morale/unity rating nudge and latest decision review. The view is read-only and uses the existing tournament opt-in and master flag.
+
 - **`/ctour` → 📊 Management tab** (`cl_tournament_view.render_team_dynamics`):
   each team's morale/unity meter, CPI, momentum, reputation + tier, fans, and the
   previous match's review line. The tab appears only when the tournament opted in.
