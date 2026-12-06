@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}Challenge League Tournaments{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -72,7 +73,7 @@
         <div>
           <label>Challenge League</label>
           <select name="league_id" id="league_select" required>
-            {% for lg in leagues %}<option value="{{ lg.id }}">{{ lg.name }}{% if lg.tournament_command %} ({{ lg.tournament_command }}){% endif %}</option>{% endfor %}
+            {% for lg in leagues %}<option value="{{ lg.id }}" data-overseas-description="{{ league_overseas[lg.id] }}">{{ lg.name }}{% if lg.tournament_command %} ({{ lg.tournament_command }}){% endif %}</option>{% endfor %}
           </select>
         </div>
       </div>
@@ -181,8 +182,8 @@
           <div><label>Points: No result</label><input type="number" name="points_no_result" value="1"></div>
           <div><label>Min balls (SR)</label><input type="number" name="min_balls_for_sr" value="20"></div>
           <div><label>Min balls (Econ)</label><input type="number" name="min_balls_for_econ" value="12"></div>
-          <div><label>Min overseas in XI</label><input type="number" name="min_overseas" min="0" max="11" placeholder="league default"></div>
-          <div><label>Max overseas in XI</label><input type="number" name="max_overseas" min="0" max="11" placeholder="league default"></div>
+          {{ overseas_settings('inherit', none, none, tournament=true,
+                               inherited=league_overseas[leagues[0].id] if leagues else '') }}
           <div><label>Pitch</label>
             <select name="pitch_mode">
               <option value="host">Host picks</option>
@@ -222,8 +223,7 @@
           </div>
         </div>
         <p class="fmt-desc" style="margin:.5rem 0 0;">
-          Leave the overseas boxes <strong>empty</strong> to inherit the league's rule — a typed
-          <code>0</code> means “no overseas players at all”. A fixed pitch is stamped on every
+          A fixed pitch is stamped on every
           fixture when the schedule is generated and the host's pitch picker is skipped.
           Owners are inherited automatically from the Tournament Draft this league came from.
           With <strong>injuries</strong> on, finishing a match can rule a player out of their team's

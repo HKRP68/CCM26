@@ -910,6 +910,16 @@ def _migrate_add_columns():
     # until an admin opts in.
     _try_add("tournaments", "min_overseas", "INTEGER")
     _try_add("tournaments", "max_overseas", "INTEGER")
+    _try_add("tournaments", "overseas_rule_mode", "VARCHAR(10)")
+    if existing is None or "tournaments" in existing:
+        with engine.begin() as conn:
+            conn.execute(text("""
+                UPDATE tournaments
+                SET overseas_rule_mode = CASE
+                    WHEN min_overseas IS NOT NULL OR max_overseas IS NOT NULL THEN 'custom'
+                    ELSE 'inherit' END
+                WHERE overseas_rule_mode IS NULL
+            """))
     _try_add("tournaments", "enforce_team_owner", "BOOLEAN DEFAULT FALSE")
     _try_add("tournaments", "fixtures_all_at_once", "BOOLEAN DEFAULT FALSE")
     _try_add("tournaments", "fixture_round_window", "INTEGER DEFAULT 1")
@@ -1012,6 +1022,7 @@ def _migrate_add_columns():
     # Overseas-player rules: league home country + min/max overseas in the XI,
     # and the per-challenge-player overseas flag.
     _try_add("challenge_leagues", "home_country", "VARCHAR(60)")
+    _try_add("challenge_leagues", "overseas_rule_mode", "VARCHAR(10) DEFAULT 'custom' NOT NULL")
     _try_add("challenge_leagues", "min_overseas", "INTEGER DEFAULT 0")
     _try_add("challenge_leagues", "max_overseas", "INTEGER DEFAULT 11")
     # Per-league match format: "T20" (20-over) or "The100" (The Hundred, 100 balls).

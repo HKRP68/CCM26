@@ -808,7 +808,7 @@ def render_overview(session, tour):
     rows = teams(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
     tables = tournament_service.standings_tables(session, tour)
-    lo, hi = tournament_service.overseas_limits(session, tour)
+    overseas = tournament_service.tournament_overseas_rule(session, tour)
     out = [f"🏆 <b>{escape(tour.name)}</b>",
            "━━━━━━━━━━━━━━━━━━━",
            f"<b>Status:</b> {status_label(tour)}",
@@ -819,8 +819,7 @@ def render_overview(session, tour):
         out.append(f"<b>Played:</b> {played}/{total} league matches")
     elif rows:
         out.append("<b>Schedule:</b> free-play (no fixture list)")
-    if lo > 0 or hi < 11:
-        out.append(f"<b>Overseas in XI:</b> min {lo} · max {hi}")
+    out.append(f"<b>Overseas Rule:</b> {overseas.description}")
     rating_line = tournament_service.rating_rule_line(tour)
     if rating_line:
         out.append(f"<b>Rating rule (XI):</b> {escape(rating_line)}")
@@ -1015,6 +1014,9 @@ def render_studio(session, tour, view, *, position=None, round_no=None, team_id=
     stage = next((p for p in plans if p.position == position), None) if position else default
     out = [f"🏆 <b>{escape(tour.name)}</b>"]
     if view == "overview":
+        if tournament_service.tournament_kind(tour) == tournament_service.KIND_CHALLENGE:
+            overseas = tournament_service.tournament_overseas_rule(session, tour)
+            out.append(f"<b>Overseas Rule:</b> {overseas.description}")
         for item in plans:
             query = studio.match_query(session, item)
             played, total = query.filter_by(status="completed").count(), query.count()

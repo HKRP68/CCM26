@@ -266,8 +266,8 @@ class MultiPickerFlowTests(unittest.TestCase):
             s.close()
 
         # Each side keeps its own league's overseas rule.
-        self.assertEqual(self.challenge._challenge_overseas_limits(self.draft, "host"), (0, 4))
-        self.assertEqual(self.challenge._challenge_overseas_limits(self.draft, "target"), (1, 11))
+        self.assertEqual(self.challenge._challenge_overseas_rule(self.draft, "host").limits, (0, 4))
+        self.assertEqual(self.challenge._challenge_overseas_rule(self.draft, "target").limits, (1, 11))
 
         # Loading a squad must not replace the format chosen on the command.
         players, team_id, cfg = self.challenge._load_team_players_with_retry(self.draft, "host")

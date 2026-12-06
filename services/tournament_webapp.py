@@ -357,6 +357,8 @@ def tournament_payload(session, tour, tg_id=None):
                      if tournament_service.uses_separate_group_tables(tour)
                      else tables[0][1])
     table_rows = _table_rows(session, combined_rows, mine, marks, spots)
+    overseas = (tournament_service.tournament_overseas_rule(session, tour)
+                if kind == KIND_CHALLENGE else None)
     return {
         "tournament": {
             "id": tid, "name": tour.name, "kind": kind,
@@ -367,6 +369,7 @@ def tournament_payload(session, tour, tg_id=None):
             "status": tour.status,
             "status_label": STATUS_LABEL.get((tour.status or "").lower(), tour.status),
             "format": tour.format, "overs": tour.overs,
+            "overseas_rule": overseas.description if overseas else None,
             "league_format": tour.league_format,
             "league_match_target": tour.league_match_target,
             "qualify": qualification.spots_for(tour) or None,

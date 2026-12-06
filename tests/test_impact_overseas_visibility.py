@@ -94,33 +94,32 @@ class MiniAppPayloadTests(unittest.TestCase):
 
 
 class FreshLimitsTests(unittest.TestCase):
-    def _run(self, draft, league, tour_limits=None):
+    def _run(self, draft, league, tour=None):
         session = mock.MagicMock()
-        session.get.return_value = object() if tour_limits else None
-        with mock.patch.object(challenge, "get_session", return_value=session), \
-             mock.patch.object(challenge, "_resolve_draft_league",
-                               return_value=league), \
-             mock.patch("services.tournament_service.overseas_limits",
-                        return_value=tour_limits):
-            return challenge.fresh_overseas_limits(draft)
+        session.get.return_value = tour
+        with mock.patch.object(challenge, "_resolve_draft_league", return_value=league):
+            challenge.refresh_challenge_xi_rules(session, draft, "host")
+        return challenge._challenge_overseas_rule(draft, "host")
 
     def test_league_cap_is_read_without_the_xi_cache(self):
         league = mock.Mock(min_overseas=0, max_overseas=4)
-        self.assertEqual(self._run({"league_key": "ipl"}, league), (0, 4))
+        self.assertEqual(self._run({"league_key": "ipl"}, league).limits, (0, 4))
 
     def test_tournament_override_wins(self):
-        league = mock.Mock(min_overseas=0, max_overseas=4)
+        league = mock.Mock(id=1, min_overseas=0, max_overseas=4)
+        tour = mock.Mock(league_id=1, overseas_rule_mode="custom",
+                         min_overseas=1, max_overseas=3, rating_rules_json=None)
         draft = {"league_key": "ipl", "is_tournament": True, "tournament_id": 7}
-        self.assertEqual(self._run(draft, league, (1, 3)), (1, 3))
+        self.assertEqual(self._run(draft, league, tour).limits, (1, 3))
 
-    def test_multi_and_cdraft_keep_the_draft_values(self):
-        self.assertIsNone(challenge.fresh_overseas_limits({"multi": True}))
-        self.assertIsNone(challenge.fresh_overseas_limits({"mode": "cdraft"}))
-        self.assertIsNone(
-            challenge.fresh_overseas_limits({"mode": "auction_league"}))
+    def test_inline_modes_keep_the_draft_values(self):
+        league = mock.Mock(min_overseas=0, max_overseas=4)
+        for mode in ("cdraft", "auction_league"):
+            draft = {"mode": mode, "overseas_min": 1, "overseas_max": 3}
+            self.assertEqual(self._run(draft, league).limits, (1, 3))
 
     def test_no_league_falls_back(self):
-        self.assertIsNone(self._run({"league_key": "x"}, None))
+        self.assertEqual(self._run({"league_key": "x", "overseas_max": 5}, None).limits, (0, 5))
 
 
 if __name__ == "__main__":

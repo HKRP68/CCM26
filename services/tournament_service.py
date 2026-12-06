@@ -749,28 +749,19 @@ def rating_rule_line(tour):
     return " · ".join(RR.describe(rule) for rule in rating_rules(tour))
 
 
-def overseas_limits(session, tour, league=None):
-    """``(min_overseas, max_overseas)`` in force for a tournament.
+def tournament_overseas_rule(session, tour, league=None):
+    """Load the selected league and resolve the tournament's effective rule."""
+    from services.xi_rules import resolve_overseas_rule
 
-    The tournament's own columns win when set; each falls back independently to
-    the league's rule, and then to 0 / 11 ("no cap"). ``None`` is the only value
-    that means "inherit" — an explicit 0 is a real limit.
-    """
-    lo = hi = None
-    if tour is not None:
-        lo = getattr(tour, "min_overseas", None)
-        hi = getattr(tour, "max_overseas", None)
-    if (lo is None or hi is None) and tour is not None and league is None and tour.league_id:
-        league = session.get(ChallengeLeague, int(tour.league_id))
-    if lo is None:
-        lo = getattr(league, "min_overseas", None)
-    if hi is None:
-        hi = getattr(league, "max_overseas", None)
-    lo = 0 if lo is None else max(0, min(11, int(lo)))
-    hi = 11 if hi is None else max(0, min(11, int(hi)))
-    if hi < lo:
-        hi = lo
-    return lo, hi
+    league_id = getattr(tour, "league_id", None)
+    if league_id and (league is None or league.id != league_id):
+        league = session.get(ChallengeLeague, int(league_id))
+    return resolve_overseas_rule(league, tour)
+
+
+def overseas_limits(session, tour, league=None):
+    """The effective limits for callers that only need the numeric bounds."""
+    return tournament_overseas_rule(session, tour, league).limits
 
 
 def _find_open_fixture(session, tournament_id, team1_id, team2_id):
@@ -2144,14 +2135,15 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
 # Dashboard queries
 # ──────────────────────────────────────────────────────────────────────
 
-def points_table(session, tournament_id, group_id=None):
+def points_table(session, tournament_id, group_id=None, *, stage=None):
     """Teams ordered by points, then net run-rate.
 
     Pass ``group_id`` to restrict to one group's teams (used to render separate
     per-group tables); ``None`` returns every participating team (combined table).
     """
     from services import tournament_studio
-    stage = tournament_studio.current_table_stage(session, int(tournament_id))
+    if stage is None:
+        stage = tournament_studio.current_table_stage(session, int(tournament_id))
     if stage is not None:
         from types import SimpleNamespace
         teams = {team.id: team for team in session.query(TournamentTeam).filter_by(

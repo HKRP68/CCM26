@@ -23,6 +23,82 @@ existing names, so every current call site is unchanged.
 """
 
 import json
+from typing import NamedTuple
+
+
+class OverseasRule(NamedTuple):
+    overseas_rule_mode: str
+    min_overseas: int
+    max_overseas: int
+
+    @property
+    def disabled(self):
+        return self.overseas_rule_mode == "none"
+
+    @property
+    def limits(self):
+        return self.min_overseas, self.max_overseas
+
+    @property
+    def description(self):
+        if self.disabled:
+            return "Disabled"
+        return f"Min {self.min_overseas} / max {self.max_overseas} in XI"
+
+
+def overseas_rule(mode=None, minimum=None, maximum=None):
+    """Read an effective rule, including old snapshots that only carry limits."""
+    if mode == "none":
+        return OverseasRule("none", 0, 11)
+
+    def bound(value, default):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    return OverseasRule("custom", bound(minimum, 0), bound(maximum, 11))
+
+
+def tournament_overseas_rule_mode(tournament):
+    mode = getattr(tournament, "overseas_rule_mode", None)
+    if mode in ("none", "custom", "inherit"):
+        return mode
+    # A row without an explicit mode can still carry a legacy partial override.
+    if (getattr(tournament, "min_overseas", None) is not None
+            or getattr(tournament, "max_overseas", None) is not None):
+        return "custom"
+    return "inherit"
+
+
+def resolve_overseas_rule(league=None, tournament=None):
+    """Resolve the applicable XI rule without altering the stored configuration."""
+    mode = tournament_overseas_rule_mode(tournament)
+    if mode == "none":
+        return overseas_rule("none")
+    inherited = overseas_rule(getattr(league, "overseas_rule_mode", None),
+                              getattr(league, "min_overseas", None),
+                              getattr(league, "max_overseas", None))
+    if mode == "inherit" and (tournament is None or inherited.disabled):
+        return inherited
+    if mode == "custom":
+        lo = getattr(tournament, "min_overseas", None)
+        hi = getattr(tournament, "max_overseas", None)
+        inherited = overseas_rule("custom",
+                                   inherited.min_overseas if lo is None else lo,
+                                   inherited.max_overseas if hi is None else hi)
+    # Tournament limits historically clamp the merged bounds to a legal range.
+    lo = max(0, min(11, inherited.min_overseas))
+    hi = max(lo, min(11, inherited.max_overseas))
+    return OverseasRule("custom", lo, hi)
+
+
+def _overseas_xi_error(overseas, minimum, maximum):
+    if overseas > maximum:
+        return f"Max {maximum} overseas ✈️ allowed in XI (you have {overseas})"
+    if overseas < minimum:
+        return f"Min {minimum} overseas ✈️ required in XI (you have {overseas})"
+    return ""
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -278,7 +354,7 @@ def challenge_rating_rule_error(players, rating_rules):
 
 
 def validate_challenge_xi(players, min_overseas=0, max_overseas=11,
-                          rating_rules=None):
+                          rating_rules=None, overseas_rule_mode="custom"):
     """Validate a Challenge League Playing XI. Returns ``(valid, error)``.
 
     Unlike the roster rulebook this reports a single error string, because the
@@ -294,11 +370,11 @@ def validate_challenge_xi(players, min_overseas=0, max_overseas=11,
                           if challenge_is_bowling_option(player))
     if bowling_options < 5:
         return False, "At least 5 Bowling Option Must (Bowlers + Allrounders)"
-    overseas = sum(1 for player in players if challenge_is_overseas(player))
-    if overseas > max_overseas:
-        return False, f"Max {max_overseas} overseas ✈️ allowed in XI (you have {overseas})"
-    if overseas < min_overseas:
-        return False, f"Min {min_overseas} overseas ✈️ required in XI (you have {overseas})"
+    if overseas_rule_mode != "none":
+        overseas = sum(1 for player in players if challenge_is_overseas(player))
+        error = _overseas_xi_error(overseas, min_overseas, max_overseas)
+        if error:
+            return False, error
     rating_error = challenge_rating_rule_error(players, rating_rules)
     if rating_error:
         return False, f"⭐ {rating_error}"
@@ -306,7 +382,7 @@ def validate_challenge_xi(players, min_overseas=0, max_overseas=11,
 
 
 def validate_challenge_xi_dicts(players, min_overseas=0, max_overseas=11,
-                                rating_rules=None):
+                                rating_rules=None, overseas_rule_mode="custom"):
     """``validate_challenge_xi`` for engine player dicts (a live match's XI).
 
     Used to stop an Impact Player swap from leaving a Challenge League XI that
@@ -324,11 +400,11 @@ def validate_challenge_xi_dicts(players, min_overseas=0, max_overseas=11,
                           if _category_is_bowling_option(p.get("category")))
     if bowling_options < 5:
         return False, "At least 5 Bowling Option Must (Bowlers + Allrounders)"
-    overseas = sum(1 for p in players if p.get("is_overseas"))
-    if overseas > max_overseas:
-        return False, f"Max {max_overseas} overseas ✈️ allowed in XI (you have {overseas})"
-    if overseas < min_overseas:
-        return False, f"Min {min_overseas} overseas ✈️ required in XI (you have {overseas})"
+    if overseas_rule_mode != "none":
+        overseas = sum(1 for p in players if p.get("is_overseas"))
+        error = _overseas_xi_error(overseas, min_overseas, max_overseas)
+        if error:
+            return False, error
     if rating_rules:
         from services import rating_rules as RR
         ratings = []

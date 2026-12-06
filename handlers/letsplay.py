@@ -2622,11 +2622,14 @@ async def _launch_match(context, draft, decision, winner_side):
         # picked under (keeper, five bowling options, the league's overseas
         # cap). ``by_user_only`` leaves the host's roster side unchecked, as in
         # every other /letsplay match. See impact_player._rules_for.
-        lo, hi = draft.get("guest_overseas") or (0, 11)
+        from services.xi_rules import overseas_rule
+
+        guest_rule = draft.get("guest_overseas_rule")
+        if guest_rule is None:  # /lpmulti setup saved before rule modes
+            guest_rule = overseas_rule(None, *(draft.get("guest_overseas") or (0, 11)))._asdict()
         state["xi_rules"] = {
-            "min_overseas": 0, "max_overseas": 11, "by_user_only": True,
-            "by_user": {str(guest_info["tg_id"]): {
-                "min_overseas": int(lo), "max_overseas": int(hi)}},
+            "by_user_only": True,
+            "by_user": {str(guest_info["tg_id"]): guest_rule},
         }
     if draft.get("vs_bot"):
         # /lpbot: unranked practice, and the AI captain plays the bot's turns.

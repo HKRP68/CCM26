@@ -1774,7 +1774,8 @@ async def _launch_fixture(q, context, car, no):
         target_squad=AL.match_cards(state, opp),
         tag=tag, home_team=fx["home"],
         team_codes={n: state["teams"][n]["short"] for n in (me, opp)},
-        session=session, pitch=pitch, venue=fx.get("venue"))
+        session=session, pitch=pitch, venue=fx.get("venue"),
+        overseas_rule_mode=state["league"].get("overseas_rule_mode", "custom"))
     if not ok:
         await q.answer(err or "Couldn't start the match.", show_alert=True)
         return

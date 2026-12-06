@@ -221,12 +221,54 @@ def _from_telegram(row):
         return None
 
 
-def mirror_missing_to_telegram(limit=None):
+def mirror_key(key):
+    """Give one already-stored asset its storage-channel copy, if it lacks one.
+
+    This is the on-write durability path for assets that are written straight to
+    ``stored_assets`` through a *caller's own* session rather than through
+    :func:`put` — team crests (``services/team_logo_service``) and
+    captain-broadcast artwork (``services/captain_broadcast_branding``). Those
+    land without a ``telegram_file_id``, so until now a database prune or
+    migration took them with it and the crest simply stopped drawing on the
+    scorecard. This gives them the third copy Telegram keeps forever, which
+    :func:`ensure` then restores from when the database bytes are gone.
+
+    Best-effort and safe to call *after* the caller has committed: the bytes are
+    read in one short session and the ``file_id`` recorded in another, so two are
+    never held at once (the pool-exhaustion trap documented in
+    ``services/player_image_service``). Returns the ``file_id``, or ``None``.
+    """
+    if not key:
+        return None
+    from models import StoredAsset
+    session = _session()
+    try:
+        row = session.query(StoredAsset).filter(StoredAsset.key == key).first()
+        if row is None:
+            return None
+        if row.telegram_file_id:
+            return row.telegram_file_id          # already mirrored
+        data = row.data
+    except Exception:
+        logger.exception("asset_store could not read %s to mirror", key)
+        return None
+    finally:
+        session.close()
+    if not data:
+        return None
+    return _mirror_to_telegram(key, data)
+
+
+def mirror_missing_to_telegram(limit=None, prefix=None):
     """Push every stored asset that has no ``file_id`` yet to the channel.
 
     Retroactive, so turning storage on later still covers what is already
     stored — every asset saved before ``STORAGE_CHAT_ID`` was configured has no
     ``file_id``, and nothing else would ever give it one. Returns how many went.
+
+    ``prefix`` scopes the backfill to one durable root (e.g.
+    ``data/team_logos/`` or ``data/captain_broadcast/42/``), so an admin save can
+    cover just the handful it touched without walking the whole table.
 
     Deliberately not called from :func:`sync_on_boot`: it is one network upload
     per asset, and boot is the one moment nothing should be waiting on
@@ -238,6 +280,8 @@ def mirror_missing_to_telegram(limit=None):
         query = (session.query(StoredAsset.key)
                  .filter(StoredAsset.telegram_file_id.is_(None))
                  .order_by(StoredAsset.key))
+        if prefix:
+            query = query.filter(StoredAsset.key.like(f"{prefix}%"))
         if limit:
             query = query.limit(int(limit))
         keys = [row[0] for row in query.all()]

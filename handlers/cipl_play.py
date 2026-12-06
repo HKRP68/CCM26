@@ -745,24 +745,31 @@ def _rematch_row(state):
     return [[InlineKeyboardButton("🔁 Rematch the Bot", callback_data=data)]]
 
 
-def build_xi_from_draft(session, draft, side):
+def build_xi_from_draft(session, draft, side, *, xi_args=None):
     """Return the selected XI for ``side`` as engine player dicts, in the
-    captain's selection order (which is the batting order)."""
-    from handlers.challenge import _challenge_xi_selection
+    captain's selection order (which is the batting order).
+
+    At kickoff, ``xi_args`` validates the squad cards before engine conversion.
+    """
+    from handlers.challenge import _challenge_xi_selection, inline_squad_cards
+
     selection = _challenge_xi_selection(draft, side)
     selected_ids = [int(pid) for pid in selection.get("player_ids", [])]
-    if not selected_ids:
-        return []
-    from handlers.challenge import inline_squad_cards
     # A /cdraft or Auction League squad lives on the draft itself — there are
     # no ChallengePlayer rows to query.
     rows = inline_squad_cards(draft, side)
     if rows is None:
         rows = (session.query(ChallengePlayer)
                 .filter(ChallengePlayer.id.in_(selected_ids))
-                .all())
+                .all()) if selected_ids else []
     by_id = {int(r.id): r for r in rows}
     ordered = [by_id[pid] for pid in selected_ids if pid in by_id]
+    if xi_args is not None:
+        from services.xi_rules import validate_challenge_xi
+
+        valid, error = validate_challenge_xi(ordered, *xi_args)
+        if not valid:
+            raise ValueError(f"{draft.get(f'{side}_team') or 'Playing XI'}: {error}")
     return [cipl_match.cp_to_player_dict(cp) for cp in ordered]
 
 
@@ -1993,6 +2000,24 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         bat_team_code = draft_codes.get(bat_team_name) or bat_team_code
         bowl_team_code = draft_codes.get(bowl_team_name) or bowl_team_code
 
+        from handlers.challenge import _challenge_xi_args, refresh_challenge_xi_rules
+
+        if draft.get("standalone_super_over") or draft.get("mode") in ("cdraft", "auction_league"):
+            bat_xi = build_xi_from_draft(session, draft, bat_side)
+            bowl_xi = build_xi_from_draft(session, draft, bowl_side)
+        else:
+            refresh_challenge_xi_rules(session, draft, "host")
+            if draft.get("multi"):
+                refresh_challenge_xi_rules(session, draft, "target")
+            try:
+                bat_xi = build_xi_from_draft(
+                    session, draft, bat_side, xi_args=_challenge_xi_args(draft, bat_side))
+                bowl_xi = build_xi_from_draft(
+                    session, draft, bowl_side, xi_args=_challenge_xi_args(draft, bowl_side))
+            except ValueError as error:
+                await _fail(f"{error} Restart the challenge to choose a legal XI.")
+                return
+
         # ── Challenge League Tournament tagging ──
         # An official tournament match is recorded against the active tournament.
         # The same two teams may meet any number of times in a tournament.
@@ -2072,10 +2097,6 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                     draft["pitch_type"] = locked
                     draft["pitch_locked"] = True
 
-        bat_side = "host" if bat_is_host else "target"
-        bowl_side = "target" if bat_is_host else "host"
-        bat_xi = build_xi_from_draft(session, draft, bat_side)
-        bowl_xi = build_xi_from_draft(session, draft, bowl_side)
         # Impact Player substitute pools, snapshotted now — the draft is gone by
         # the time an over is bowled. See services/impact_player.py.
         if draft.get("standalone_super_over"):
@@ -2501,34 +2522,19 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                                     else None)
         state["cl_tour_match_no"] = draft.get("cl_tour_match_no")
         state["cl_tour_match_count"] = draft.get("cl_tour_match_count")
-        # The Playing XI rules the picker enforced (keeper, bowling options,
-        # overseas min/max, a tournament's rating rules), so an Impact Player
-        # swap can be held to the same rules. See impact_player.cipl_swap_error.
-        try:
-            from handlers.challenge import (_challenge_xi_limits,
-                                            fresh_overseas_limits)
-            lo, hi, rules = _challenge_xi_limits(draft)
-            # The draft's limits are cached when Select XI opens; read the
-            # league / tournament again so the cap holds whatever path led
-            # here (a CL Tour draft only ever cached the league's numbers).
-            fresh = fresh_overseas_limits(draft)
-            if fresh is not None:
-                lo, hi = fresh
-            state["xi_rules"] = {"min_overseas": lo, "max_overseas": hi,
-                                 "rating_rules": rules}
-            # /cipl multi: each captain's own league overseas rule, keyed by
-            # Telegram id because bat/bowl swap between innings.
-            if draft.get("side_overseas"):
-                by_user = {}
-                for _side in ("host", "target"):
-                    _lo, _hi, _r = _challenge_xi_limits(draft, _side)
-                    _tg = (draft.get(_side) or {}).get("tg_id")
-                    if _tg is not None:
-                        by_user[str(_tg)] = {"min_overseas": _lo, "max_overseas": _hi}
-                state["xi_rules"]["by_user"] = by_user
-        except Exception:
-            logger.exception("cipl: could not carry the XI rules onto match %s",
-                             match.id)
+        # Snapshot the same rules used at kickoff. Telegram ids follow each
+        # captain's configuration when batting and bowling sides change.
+        from handlers.challenge import _challenge_overseas_rule
+
+        state["xi_rules"] = {
+            **_challenge_overseas_rule(draft)._asdict(),
+            "rating_rules": draft.get("rating_rules") or [],
+        }
+        if draft.get("side_overseas"):
+            state["xi_rules"]["by_user"] = {
+                str(draft[side]["tg_id"]): _challenge_overseas_rule(draft, side)._asdict()
+                for side in ("host", "target") if (draft.get(side) or {}).get("tg_id") is not None
+            }
         # A mode that is not a league names itself (e.g. Challenge Draft).
         if draft.get("mode") == "cdraft":
             state["mode_name"] = draft.get("league_name") or "Challenge Draft"
@@ -3832,10 +3838,12 @@ async def _prompt_concussion(context, mid, state):
         return
     side = opts.get('side') or impact_player.cipl_side(state, incident['user_id'])
     actor = state.get(f'{side}_user_tg')
+    same_role = ("Same role" if impact_player.overseas_rule_disabled(state, side)
+                 else "Same role and overseas status")
     text = (f"{_header(state)}\n\n🩺 <b>MEDICAL TIMEOUT</b>\n"
             f"{html.escape(incident['out_player'])} — {html.escape(incident['injury'])}.\n"
             f"{_mention_tg(state, actor)}, choose one concussion substitute.\n"
-            "Same role and overseas status; both ratings within 10 points.\n"
+            f"{same_role}. Both ratings within 10 points.\n"
             "✅ Playing XI rules apply · Impact Player unchanged.\n"
             "The injured player cannot return. No wicket is charged.\n\n")
     rows = [[InlineKeyboardButton(
@@ -4029,7 +4037,7 @@ def impact_batting_slots(state, side, outgoing):
 
 
 def _impact_overseas_block(state, side, offered=None, bench=None):
-    """The IPL overseas rule as the picker shows it, or ``""`` with no cap.
+    """The effective overseas rule as the picker shows it.
 
     Overseas substitutes the rule filters out simply vanish from the buttons,
     so step 2 also says how many were held back and why.
@@ -4038,12 +4046,12 @@ def _impact_overseas_block(state, side, offered=None, bench=None):
     if not line:
         return ""
     out = [html.escape(line)]
-    if offered is not None and bench:
-        status = impact_player.overseas_status(state, side)
+    status = impact_player.overseas_status(state, side)
+    if offered is not None and bench and status and status[0] >= status[1]:
         offered_ids = {p.get("roster_id") for p in offered}
         hidden = sum(1 for p in bench if p.get("is_overseas")
                      and p.get("roster_id") not in offered_ids)
-        if hidden and status and status[0] >= status[1]:
+        if hidden:
             subs = "sub" if hidden == 1 else "subs"
             out.append(f"🚫 {hidden} overseas {subs} hidden — XI already has "
                        f"{status[0]}/{status[1]} overseas")
@@ -4117,7 +4125,7 @@ async def cipl_impact_out_callback(update: Update, context: ContextTypes.DEFAULT
         legal_in = impact_player.cipl_incoming_for(
             state, opts["side"], out_rid, opts["incoming_options"])
         if not legal_in:
-            await q.answer(impact_player.NO_LEGAL_SWAP_MESSAGE, show_alert=True)
+            await q.answer(impact_player.no_legal_swap_message(state, opts["side"]), show_alert=True)
             return
         await q.answer()
         owner_tg = q.from_user.id

@@ -56,36 +56,25 @@ the break *is* the bowler pick before the first over of the chase.
 
 ### Playing XI rules and overseas players
 
-In a Challenge League, tournament or Auction League match, a swap must keep the
-XI legal (`impact_player.cipl_swap_error`): a Wicket Keeper, 5 bowling options
-and any tournament rating rule. Overseas follows the **IPL rule**
-(`impact_player.overseas_swap_error`):
+In a Challenge League, tournament or Auction League match, an Impact swap must
+leave a wicket keeper, at least five bowling options and meet any tournament
+rating rules.
 
-* an **overseas** Impact Player may come on only while the XI on the field has
-  **fewer overseas than the cap**. With a cap of 4 and 3 overseas in the XI, he
-  may replace anyone, domestic or overseas. With 4 of 4, no overseas substitute
-  at all, not even for an overseas player going off;
-* a **domestic** substitute is held only to the overseas minimum, which an
-  overseas player going off could break.
+- **No Overseas Rule** allows any domestic or overseas replacement that meets
+  the other XI rules. A team can start 11 overseas players and bring in a
+  12th overseas player. The outgoing player leaves the active XI.
+- **Custom Overseas Restrictions** apply the IPL-style rule. An overseas reserve
+  can enter when the active XI has fewer overseas players than the maximum.
+  A domestic replacement must leave enough overseas players to meet the minimum.
 
-The picker only offers swaps that pass, and the AI captain uses the same check.
+Telegram and the Mini App display **Overseas Rule: Disabled** for unrestricted
+matches and keep the overseas flag on individual players. For restricted
+matches, the picker can show when the cap has ruled out overseas reserves. The
+human and AI pickers use the same swap validation.
 
-**Making the rule visible.** A filtered-out sub just vanishes, so the picker
-says why:
-
-* every overseas name carries ✈️ (`cipl_play._impact_label`, `isOverseas` in the
-  Mini App payload);
-* both picker steps show `✈️ Overseas in XI: 3/4 — an overseas Impact Player may
-  come on` or `… 4/4 — overseas Impact Player not allowed (IPL rule)`
-  (`impact_player.overseas_status_line`); a match with no cap shows nothing;
-* step 2 adds `🚫 N overseas subs hidden` when the cap held them back.
-
-**Where the cap comes from.** `begin_cipl_match` re-reads it at launch with
-`challenge.fresh_overseas_limits`: the league's `min/max_overseas`, then
-`tournament_service.overseas_limits` for a tournament. This doesn't rely on the
-values Select XI caches on the draft (a CL Tour draft only cached the league's
-numbers, not the tournament override). `/cipl multi` (per-side caps) and
-`/cdraft` (no league) and Auction League keep what the draft carries.
+At kickoff the match snapshots the league's effective rule or the tournament's
+override. Cross-league matches snapshot each captain's rule separately, and the
+rules follow the captains across innings.
 
 ### The batting-position rule
 

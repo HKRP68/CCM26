@@ -32,6 +32,7 @@ from services.telegram_user_service import user_lookup_filter
 from services.player_service import not_career
 from services import player_query
 from services import player_gender
+from services.xi_rules import resolve_overseas_rule, tournament_overseas_rule_mode
 from services import auction_service as auction_svc
 from services import auction_sets_io as auction_sets_io
 from services import retention_negotiation as retention_rn
@@ -16408,6 +16409,30 @@ def _overseas_form(name):
         return None
 
 
+def _apply_overseas_tournament_form(tournament):
+    mode = request.form.get("overseas_rule_mode")
+    if mode is not None and mode not in ("inherit", "none", "custom"):
+        raise ValueError("Select a valid Overseas Rule.")
+    if mode is None:
+        # Older forms submitted the two optional bounds without a selector.
+        if not any(key in request.form for key in ("min_overseas", "max_overseas")):
+            return
+        mode = ("custom" if any(_overseas_form(key) is not None
+                                for key in ("min_overseas", "max_overseas")) else "inherit")
+    tournament.overseas_rule_mode = mode
+    if mode != "custom":
+        return
+    lo = (_overseas_form("min_overseas") if "min_overseas" in request.form
+          else tournament.min_overseas)
+    hi = (_overseas_form("max_overseas") if "max_overseas" in request.form
+          else tournament.max_overseas)
+    if lo is not None and hi is not None and lo > hi:
+        lo, hi = hi, lo
+        flash("Min overseas was above max — the two were swapped.", "info")
+    tournament.min_overseas = lo
+    tournament.max_overseas = hi
+
+
 def _tg_id_form(name):
     """Read an optional Telegram id from the form; blank/invalid comes back None."""
     raw = (request.form.get(name) or "").strip()
@@ -16488,13 +16513,18 @@ def _apply_overseas_league_form(league):
     ``min``/``max`` are clamped to 0..11 and min is never allowed above max so the
     XI picker can't be handed an unsatisfiable rule.
     """
-    league.home_country = (request.form.get("home_country") or "").strip()[:60] or None
-    lo = max(0, min(11, _int_form("min_overseas")))
-    hi = max(0, min(11, _int_form("max_overseas", 11)))
-    if hi < lo:
-        hi = lo
-    league.min_overseas = lo
-    league.max_overseas = hi
+    mode = request.form.get("overseas_rule_mode", league.overseas_rule_mode or "custom")
+    if mode not in ("none", "custom"):
+        raise ValueError("Select a valid Overseas Rule.")
+    league.overseas_rule_mode = mode
+    if "home_country" in request.form:
+        league.home_country = request.form["home_country"].strip()[:60] or None
+    if mode == "custom":
+        lo = max(0, min(11, _int_form("min_overseas", league.min_overseas or 0)))
+        hi = max(0, min(11, _int_form("max_overseas",
+                                     11 if league.max_overseas is None else league.max_overseas)))
+        league.min_overseas = lo
+        league.max_overseas = max(lo, hi)
     # Match format: "T20" (20-over) or "The100" (The Hundred). Unknown values
     # fall back to the over-based default so league play always has a valid mode.
     fmt = (request.form.get("match_format") or "T20").strip()
@@ -17826,6 +17856,20 @@ def admin_challenge_team_detail(league_id, team_id):
                 else:
                     flash("Unknown team action.", "error")
                 db.commit()
+                # A Captain Broadcast header/portrait is written straight to
+                # stored_assets in the transaction above, so it has no
+                # telegram_file_id yet. Give it the third, un-prunable copy now
+                # that it is safely committed — best-effort, and scoped to just
+                # this team's artwork so it never walks the whole table.
+                if "broadcast" in action:
+                    try:
+                        from services import asset_store
+                        asset_store.mirror_missing_to_telegram(
+                            prefix=f"data/captain_broadcast/{team.id}/")
+                    except Exception:
+                        logger.warning("could not mirror captain broadcast art "
+                                       "for team %s to storage", team.id,
+                                       exc_info=True)
             except Exception as e:
                 db.rollback()
                 logger.exception("challenge team detail mutation failed")
@@ -18013,8 +18057,6 @@ def admin_tournaments_list():
                             points_no_result=_int_form("points_no_result", 1),
                             min_balls_for_sr=_int_form("min_balls_for_sr", 20),
                             min_balls_for_econ=_int_form("min_balls_for_econ", 12),
-                            min_overseas=_overseas_form("min_overseas"),
-                            max_overseas=_overseas_form("max_overseas"),
                             enforce_team_owner=_checked("enforce_team_owner"),
                             fixtures_all_at_once=_checked("fixtures_all_at_once"),
                             injuries_enabled=_checked("injuries_enabled"),
@@ -18030,6 +18072,7 @@ def admin_tournaments_list():
                                           _lss.DEFAULT_PREFERRED_LIMIT))),
                             status="draft",
                         )
+                        _apply_overseas_tournament_form(t)
                         try:
                             _lss.set_tour_preferred_pitches(
                                 t, request.form.getlist("preferred_pitches"))
@@ -18083,7 +18126,7 @@ def admin_tournaments_list():
                             log_admin(db, "tournament_create", "tournament", t.id, t.name)
                             db.commit()
                             flash(f"Created draft tournament {t.name}.", "success")
-                            return redirect(url_for("admin_tournament_studio", tournament_id=t.id))
+                            return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="stage-plan"))
                         # One-step setup: build the structure the chosen format implies.
                         setup_msg = ""
                         try:
@@ -18188,6 +18231,7 @@ def admin_tournaments_list():
         return render_template(
             "admin_tournaments.html",
             current=current, history=history, leagues=leagues, league_teams=league_teams,
+            league_overseas={lg.id: resolve_overseas_rule(lg).description for lg in leagues},
             saved_seasons=season_archive.saved_seasons(db),
             link_running=[{"id": t.id, "name": t.name,
                            "league": t.league_name or "",
@@ -18210,19 +18254,41 @@ def admin_tournament_detail(tournament_id):
         t = _get_tournament_or_404(db, tournament_id)
         if not t:
             return redirect(url_for("admin_tournaments_list"))
+        from services import tournament_studio
+        stage_ui = _tournament_stage_context(db, t)
+        studio_enabled = bool(stage_ui["stages"])
         if request.method == "POST":
             action = request.form.get("action", "")
 
-            from services import tournament_studio
-            studio_enabled = tournament_studio.is_enabled(db, t.id)
+            stage_action = ("publish" if studio_enabled and action == "generate_schedule"
+                            else action.removeprefix("stage_") if action.startswith("stage_") else None)
+            if stage_action:
+                if stage_action == "publish" and not request.form.get("revision"):
+                    return redirect(url_for("admin_tournament_schedule_preview", tournament_id=t.id,
+                                            stage=request.form.get("position")))
+                position = request.form.get("position", type=int)
+                destination = {"schedule": "admin_tournament_schedule",
+                               "preview": "admin_tournament_schedule_preview",
+                               "dashboard": "admin_tournament_dashboard"}.get(
+                                   request.form.get("return_to"), "admin_tournament_detail")
+                try:
+                    _save_tournament_stage(db, t, stage_action)
+                    db.commit()
+                    if destination == "admin_tournament_schedule_preview":
+                        destination = "admin_tournament_schedule"
+                except (ValueError, KeyError, TypeError) as err:
+                    db.rollback()
+                    flash(str(err), "error")
+                return redirect(url_for(destination, tournament_id=t.id, stage=position,
+                                        _anchor="stage-plan" if destination == "admin_tournament_detail" else None))
             if studio_enabled and action in {
                 "save_knockout", "generate_knockout", "draw_balanced_groups", "add_group",
                 "set_group_rr", "delete_group", "assign_team_group", "generate_schedule",
                 "generate_series", "add_fixture", "delete_fixture", "swap_team", "add_team",
                 "add_lp_team", "remove_team", "reset", "delete",
             }:
-                flash("Manage this stage plan through Tournament Studio.", "error")
-                return redirect(url_for("admin_tournament_studio", tournament_id=t.id))
+                flash("Manage multi-stage fixtures through the tournament’s stage plan.", "error")
+                return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="stage-plan"))
 
             def _allow_structural_edit():
                 """Gate edits that would invalidate an existing schedule.
@@ -18234,7 +18300,7 @@ def admin_tournament_detail(tournament_id):
                 may proceed.
                 """
                 if studio_enabled:
-                    flash("Configure the competition format in Tournament Studio.", "error")
+                    flash("Change the competition format in the stage plan.", "error")
                     return False
                 from services.tournament_service import league_progress
                 played, total = league_progress(db, t.id)
@@ -18311,16 +18377,8 @@ def admin_tournament_detail(tournament_id):
                     t.points_no_result = _int_form("points_no_result", t.points_no_result)
                     t.min_balls_for_sr = _int_form("min_balls_for_sr", t.min_balls_for_sr)
                     t.min_balls_for_econ = _int_form("min_balls_for_econ", t.min_balls_for_econ)
-                    # Overseas-in-XI rule. Blank means "inherit the league's own
-                    # limit", which is why these are not run through _int_form
-                    # (it would turn an empty box into 0 — a real, much stricter
-                    # rule).
-                    t.min_overseas = _overseas_form("min_overseas")
-                    t.max_overseas = _overseas_form("max_overseas")
-                    if (t.min_overseas is not None and t.max_overseas is not None
-                            and t.min_overseas > t.max_overseas):
-                        t.min_overseas, t.max_overseas = t.max_overseas, t.min_overseas
-                        flash("Min overseas was above max — the two were swapped.", "info")
+                    if tournament_service.tournament_kind(t) == tournament_service.KIND_CHALLENGE:
+                        _apply_overseas_tournament_form(t)
                     # Rating rule rows: "at least N players rated ≤X in every
                     # XI". Only a form that carries the rows (Challenge League
                     # tournaments) touches the rule; a row with a blank box is
@@ -19195,7 +19253,25 @@ def admin_tournament_detail(tournament_id):
                              .order_by(TournamentPrizeCorrection.id.desc()).all())
         prize_redistributions = (db.query(TournamentPrizeRedistribution).filter_by(tournament_id=t.id)
                                  .order_by(TournamentPrizeRedistribution.id.desc()).all())
+        stage = stage_ui["stage"]
+        stage_fixtures = (tournament_studio.match_query(db, stage).order_by(TournamentMatch.match_no).all()
+                          if stage else [])
+        stage_history = []
+        if stage:
+            from models import TournamentStageTransition
+            stage_history = db.query(TournamentStageTransition).filter_by(stage_id=stage.id).order_by(
+                TournamentStageTransition.id.desc()).all()
+        can_set_stage_plan = bool(stage_ui["stages"]) or (
+            not t.schedule_generated and not t.knockout_generated and t.status not in {"completed", "cancelled"}
+            and not db.query(TournamentMatch.id).filter_by(tournament_id=t.id).first())
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               **stage_ui, can_set_stage_plan=can_set_stage_plan,
+                               stage_fixtures=stage_fixtures, stage_history=stage_history,
+                               team_names={team.id: team.name for team in teams},
+                               stage_preset=tournament_studio.preset(), preset_name=tournament_studio.PRESET_NAME,
+                               overseas_mode=tournament_overseas_rule_mode(t),
+                               inherited_overseas=resolve_overseas_rule(
+                                   db.get(ChallengeLeague, t.league_id) if t.league_id else None).description,
                                playoff_qualifiers=qualifier_count(t) if t.knockout_type == "top_n" else 4,
                                stadium_choices=[(r.get("name"), r.get("city") or "")
                                                 for r in _tstad.all_rows()],
@@ -19471,10 +19547,19 @@ def admin_tournament_dashboard(tournament_id):
             except Exception:
                 db.rollback()
                 logger.exception("tournament dashboard recompute failed for %s", t.id)
-        table = tournament_service.points_table(db, t.id)
+        from services import tournament_studio
+
+        current_table_stage = tournament_studio.current_table_stage(db, t.id)
+        stage_ui = _tournament_stage_context(db, t, default_position=(
+            current_table_stage.position if current_table_stage else None))
+        stage = stage_ui["stage"]
+        league_stage = stage and stage.config["format"] in tournament_studio.LEAGUE_FORMATS
+        if league_stage and request.args.get("export") == "standings":
+            return _tournament_stage_export(stage, "standings", table=tournament_studio.stage_table(db, stage))
+        table = tournament_service.points_table(db, t.id, stage=stage) if not stage or league_stage else []
         # Per-group tables when the tournament uses groups with separate tables.
         group_tables = None
-        if t.league_format == "groups" and t.group_points_mode == "separate":
+        if not stage and t.league_format == "groups" and t.group_points_mode == "separate":
             groups = (db.query(TournamentGroup).filter_by(tournament_id=t.id)
                       .order_by(TournamentGroup.sort_order, TournamentGroup.id).all())
             group_tables = [(g, tournament_service.points_table(db, t.id, group_id=g.id))
@@ -19493,6 +19578,9 @@ def admin_tournament_dashboard(tournament_id):
         fixtures = (db.query(TournamentMatch).filter_by(tournament_id=t.id)
                     .order_by(TournamentMatch.match_no, TournamentMatch.round_no,
                               TournamentMatch.id).all())
+        if stage:
+            fixtures = [fixture for fixture in fixtures if fixture.tournament_stage_id == stage.id]
+            matches = [match for match in matches if match.tournament_stage_id == stage.id]
         next_fixture_id = next(
             (f.id for f in fixtures
              if f.status == "scheduled" and f.team1_id and f.team2_id), None)
@@ -19507,10 +19595,12 @@ def admin_tournament_dashboard(tournament_id):
             match_cards.append((m, lines))
         champion = tournament_service.tournament_champion(db, t.id)
         played, total = tournament_service.league_progress(db, t.id)
+        if stage:
+            played, total = len(matches), len(fixtures)
         return render_template(
             "admin_tournament_dashboard.html",
-            t=t, table=table, group_tables=group_tables, leaders=leaders,
-            qualifying_spots=qualification.spots_for(t),
+            t=t, **stage_ui, table=table, group_tables=group_tables, leaders=leaders,
+            qualifying_spots=0 if stage else qualification.spots_for(t),
             match_cards=match_cards, tt_map=tt_map, players=players,
             fixtures=fixtures, next_fixture_id=next_fixture_id,
             fixture_sections=fixture_sections(fixtures),
@@ -19519,138 +19609,114 @@ def admin_tournament_dashboard(tournament_id):
         db.close()
 
 
-@app.route("/tournaments/<int:tournament_id>/studio", methods=["GET", "POST"])
-@login_required
-def admin_tournament_studio(tournament_id):
-    """Edit a draft plan and manage the publication boundary between stages."""
+def _tournament_stage_context(db, t, *, default_position=None):
+    """Select a stage without changing the existing tournament navigation."""
+    from services import tournament_studio
+
+    stages = tournament_studio.stages(db, t.id)
+    active = next((stage for stage in stages if stage.state == "active"), None)
+    if default_position is None:
+        default_position = next((stage.position for stage in stages
+                                 if stage.state in {"draft", "ready", "awaiting qualification"}), None)
+        if active:
+            default_position = active.position
+    position = request.args.get("stage", type=int) or default_position
+    stage = next((item for item in stages if item.position == position), None)
+    stage = stage or (stages[-1] if stages else None)
+    can_preview = bool(stage and not active and t.status not in {"completed", "cancelled"}
+                       and (stage.state in {"ready", "awaiting qualification"}
+                            or (stage.position == 1 and stage.state == "draft")))
+    return dict(stages=stages, active_stage=active, stage=stage, can_preview_stage=can_preview)
+
+
+def _save_tournament_stage(db, t, action):
     from services import tournament_studio as studio
+
+    position = request.form.get("position", type=int)
+    if action == "save":
+        studio.save_plan(db, t.id, json.loads(request.form["plan"]))
+    elif action == "publish":
+        raw = request.form.get("manual_teams", "").strip()
+        ids = [int(value) for value in raw.split(",")] if raw else None
+        count = studio.publish(db, t.id, position, actor=session.get("admin_user", "admin"), manual_ids=ids,
+                       expected_revision=int(request.form["revision"]))
+        flash(f"Generated {count} fixtures." if count else "Stage fixtures are already saved.", "success")
+    elif action == "withdraw":
+        studio.rollback(db, t.id, position, actor=session.get("admin_user", "admin"))
+    elif action == "archive":
+        studio.archive(db, t.id, position, actor=session.get("admin_user", "admin"))
+    elif action == "edit_upcoming":
+        studio.amend_unpublished_stage(
+            db, t.id, position, json.loads(request.form["stage_config"]),
+            expected_revision=int(request.form["revision"]), actor=session.get("admin_user", "admin"))
+    elif action == "resolve_result":
+        studio.record_result_resolution(
+            db, t.id, position, int(request.form["fixture_id"]), request.form["note"],
+            actor=session.get("admin_user", "admin"))
+    elif action == "carry":
+        studio.amend_next_stage(db, t.id, position, json.loads(request.form["carry"]),
+                                actor=session.get("admin_user", "admin"))
+    elif action in {"deadline", "extend_deadline"}:
+        from services import tournament_watch
+        studio._lock(db, t.id)
+        active = studio.active_stage(db, t.id)
+        if active is None or active.position != position:
+            raise ValueError("These controls require the active stage.")
+        amount = int(request.form["amount"])
+        if action == "deadline" and amount == 0:
+            tournament_watch.set_round_hours(db, t, None)
+        elif 1 <= amount <= tournament_watch.MAX_ROUND_HOURS:
+            if action == "deadline":
+                tournament_watch.set_round_hours(db, t, amount)
+            else:
+                tournament_watch.extend_deadline(db, t, amount)
+        else:
+            raise ValueError("Enter a supported deadline in hours.")
+        studio._event(db, active, action, actor=session.get("admin_user", "admin"), amount=amount)
+    else:
+        raise ValueError("Unknown stage action.")
+    log_admin(db, f"tournament_studio_{action}", "tournament", t.id,
+              f"stage {position}" if position else t.name)
+    if action != "publish":
+        flash("Stage settings saved.", "success")
+
+
+def _tournament_stage_export(stage, export, *, fixtures=(), table=(), report=None):
     import csv
     import io
 
-    db = get_session()
-    try:
-        tour = _get_tournament_or_404(db, tournament_id)
-        if not tour:
-            return redirect(url_for("admin_tournaments_list"))
-        if request.method == "POST":
-            try:
-                action = request.form.get("action")
-                position = request.form.get("position", type=int)
-                if action == "save":
-                    studio.save_plan(db, tour.id, json.loads(request.form["plan"]))
-                elif action == "publish":
-                    raw = request.form.get("manual_teams", "").strip()
-                    ids = [int(value) for value in raw.split(",")] if raw else None
-                    studio.publish(db, tour.id, position, actor=session.get("admin_user", "admin"), manual_ids=ids,
-                                   expected_revision=int(request.form["revision"]))
-                elif action == "withdraw":
-                    studio.rollback(db, tour.id, position, actor=session.get("admin_user", "admin"))
-                elif action == "archive":
-                    studio.archive(db, tour.id, position, actor=session.get("admin_user", "admin"))
-                elif action == "edit_upcoming":
-                    studio.amend_unpublished_stage(
-                        db, tour.id, position, json.loads(request.form["stage_config"]),
-                        expected_revision=int(request.form["revision"]), actor=session.get("admin_user", "admin"))
-                elif action == "resolve_result":
-                    studio.record_result_resolution(
-                        db, tour.id, position, int(request.form["fixture_id"]), request.form["note"],
-                        actor=session.get("admin_user", "admin"))
-                elif action == "carry":
-                    studio.amend_next_stage(db, tour.id, position, json.loads(request.form["carry"]),
-                                            actor=session.get("admin_user", "admin"))
-                elif action in {"open_rounds", "deadline", "extend_deadline"}:
-                    from services import league_schedule_service as scheduler, tournament_watch
-                    studio._lock(db, tour.id)
-                    active = studio.active_stage(db, tour.id)
-                    if active is None or active.position != position:
-                        raise ValueError("These controls require the active stage.")
-                    amount = int(request.form["amount"])
-                    if action == "open_rounds":
-                        scheduler.open_next_rounds(db, tour, amount)
-                    elif action == "deadline" and amount == 0:
-                        tournament_watch.set_round_hours(db, tour, None)
-                    elif 1 <= amount <= tournament_watch.MAX_ROUND_HOURS:
-                        if action == "deadline":
-                            tournament_watch.set_round_hours(db, tour, amount)
-                        else:
-                            tournament_watch.extend_deadline(db, tour, amount)
-                    else:
-                        raise ValueError("Enter a supported deadline in hours.")
-                    studio._event(db, active, action, actor=session.get("admin_user", "admin"), amount=amount)
-                elif action == "adjustment":
-                    studio.set_adjustment(db, tour.id, int(request.form["stage_id"]),
-                                          int(request.form["team_id"]), int(request.form["adjustment"]),
-                                          reason=request.form["reason"], actor=session.get("admin_user", "admin"))
-                else:
-                    raise ValueError("Choose a Tournament Studio action.")
-                log_admin(db, f"tournament_studio_{action}", "tournament", tour.id,
-                          f"stage {position}" if position else tour.name)
-                db.commit()
-                flash("Tournament Studio saved.", "success")
-            except (ValueError, TypeError, KeyError) as err:
-                db.rollback()
-                flash(str(err), "error")
-            return redirect(url_for("admin_tournament_studio", tournament_id=tour.id,
-                                    stage=request.form.get("position")))
-        plans = studio.stages(db, tour.id)
-        selected_position = request.args.get("stage", type=int)
-        selected = next((stage for stage in plans if stage.position == selected_position), None)
-        selected = selected or next((stage for stage in plans if stage.state == "active"), None)
-        selected = selected or (plans[0] if plans else None)
-        teams = {team.id: team.name for team in db.query(TournamentTeam).filter_by(tournament_id=tour.id)}
-        table, fixtures, pending, preview_error, report, history = [], [], None, None, None, []
-        manual_teams = request.args.get("manual_teams", "").strip()
-        progress = {}
-        for stage in plans:
-            query = studio.match_query(db, stage)
-            progress[stage.id] = (query.filter_by(status="completed").count(), query.count())
-        if selected:
-            from models import TournamentStageTransition
-            table = studio.stage_table(db, selected)
-            fixtures = studio.match_query(db, selected).order_by(TournamentMatch.match_no).all()
-            history = db.query(TournamentStageTransition).filter_by(stage_id=selected.id).order_by(
-                TournamentStageTransition.id.desc()).all()
-            if selected.state in {"draft", "ready", "awaiting qualification"}:
-                try:
-                    proposed = [int(team.strip()) for team in manual_teams.split(",")] if manual_teams else None
-                    if proposed and selected.position == 1:
-                        raise ValueError("Manual qualification begins with the second stage.")
-                    pending = studio.preview(db, selected, manual_ids=proposed)
-                    if pending[2]:
-                        report = pending[2][3]
-                except (ValueError, KeyError, TypeError) as err:
-                    preview_error = str(err)
-            elif fixtures and selected.config["format"] in studio.LEAGUE_FORMATS:
-                report = studio.published_fairness(db, selected)
-        export = request.args.get("export")
-        if export == "fairness" and selected and report:
-            result = jsonify(report)
-            result.headers["Content-Disposition"] = f"attachment; filename=stage-{selected.position}-fairness.json"
-            return result
-        if export in {"fixtures", "standings"} and selected:
-            stream = io.StringIO()
-            writer = csv.writer(stream)
-            if export == "fixtures":
-                writer.writerow(("Match", "Round", "Team 1", "Team 2", "Home", "Status"))
-                writer.writerows((f.match_no, f.round_no, f.team1_id, f.team2_id, f.home_team_id, f.status)
-                                 for f in fixtures)
-            else:
-                writer.writerow(("Rank", "Team ID", "Played", "Starting points", "Match points",
-                                 "Adjustment", "Points", "NRR"))
-                writer.writerows(tuple(row[key] for key in ("rank", "id", "played", "starting_points",
-                                 "match_points", "adjustment", "points", "nrr")) for row in table)
-            return app.response_class(stream.getvalue(), mimetype="text/csv", headers={
-                "Content-Disposition": f"attachment; filename=stage-{selected.position}-{export}.csv"
-            })
-        return render_template("admin_tournament_studio.html", t=tour, stages=plans, stage=selected,
-                               team_names=teams, table=table, fixtures=fixtures, pending=pending,
-                               report=report, history=history, preview_error=preview_error,
-                               manual_teams=manual_teams,
-                               progress=progress, preset_name=studio.PRESET_NAME, preset=studio.preset(),
-                               plan=[stage.config for stage in plans],
-                               editable=all(stage.state == "draft" for stage in plans))
-    finally:
-        db.close()
+    filename = f"stage-{stage.position}-{export}"
+    if export == "fairness":
+        result = jsonify(report)
+        result.headers["Content-Disposition"] = f"attachment; filename={filename}.json"
+        return result
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    if export == "fixtures":
+        writer.writerow(("Match", "Round", "Team 1", "Team 2", "Home", "Status"))
+        writer.writerows((f.match_no, f.round_no, f.team1_id, f.team2_id, f.home_team_id, f.status)
+                         for f in fixtures)
+    else:
+        keys = ("rank", "id", "played", "starting_points", "match_points", "adjustment", "points", "nrr")
+        writer.writerow(("Rank", "Team ID", "Played", "Starting points", "Match points",
+                         "Adjustment", "Points", "NRR"))
+        writer.writerows(tuple(row[key] for key in keys) for row in table)
+    return app.response_class(stream.getvalue(), mimetype="text/csv", headers={
+        "Content-Disposition": f"attachment; filename={filename}.csv"
+    })
+
+
+@app.route("/tournaments/<int:tournament_id>/studio")
+@login_required
+def admin_tournament_studio(tournament_id):
+    """Redirect existing bookmarks to the corresponding tournament page."""
+    export = request.args.get("export")
+    endpoint = {"fixtures": "admin_tournament_schedule", "fairness": "admin_tournament_schedule",
+                "standings": "admin_tournament_dashboard"}.get(export, "admin_tournament_detail")
+    if request.args.get("manual_teams"):
+        endpoint = "admin_tournament_schedule_preview"
+    return redirect(url_for(endpoint, tournament_id=tournament_id, stage=request.args.get("stage"),
+                            export=export, manual_teams=request.args.get("manual_teams")))
 
 
 @app.route("/tournaments/<int:tournament_id>/schedule/preview")
@@ -19663,6 +19729,38 @@ def admin_tournament_schedule_preview(tournament_id):
         t = _get_tournament_or_404(db, tournament_id)
         if not t:
             return redirect(url_for("admin_tournaments_list"))
+        stage_ui = _tournament_stage_context(db, t)
+        if stage_ui["stages"]:
+            from services import tournament_studio
+
+            stage = stage_ui["stage"]
+            if not stage_ui["can_preview_stage"]:
+                return redirect(url_for("admin_tournament_schedule", tournament_id=t.id, stage=stage.position))
+            teams = {team.id: team for team in db.query(TournamentTeam).filter_by(tournament_id=t.id)}
+            pending, plan, report, preview_error = None, None, None, None
+            manual_teams = request.args.get("manual_teams", "").strip()
+            try:
+                if manual_teams and stage.position == 1:
+                    raise ValueError("Manual qualification begins with the second stage.")
+                ids = [int(value) for value in manual_teams.split(",")] if manual_teams else None
+                pending = tournament_studio.preview(db, stage, manual_ids=ids)
+                if pending[2]:
+                    rounds, _, _, report = pending[2]
+                    plan = {
+                        "teams": [{"team_id": team} for team in pending[0]],
+                        "rounds": [
+                            dict(round_no=no, phase=report["phases"].get(no), pairs=pairs,
+                                 byes=[team for team in pending[0] if team not in {side for pair in pairs for side in pair}])
+                            for no, pairs in enumerate(rounds, 1)
+                        ],
+                    }
+            except (ValueError, KeyError, TypeError) as err:
+                preview_error = str(err)
+            if report and request.args.get("export") == "fairness":
+                return _tournament_stage_export(stage, "fairness", report=report)
+            return render_template("admin_tournament_schedule_preview.html", t=t, plan=plan, tt_map=teams,
+                                   **stage_ui, report=report, pending=pending, manual_teams=manual_teams,
+                                   preview_error=preview_error)
         try:
             plan = league_schedule_service.preview_schedule(db, t.id)
         except ValueError as exc:
@@ -19701,13 +19799,27 @@ def admin_tournament_schedule(tournament_id):
         groups = (db.query(TournamentGroup).filter_by(tournament_id=t.id)
                   .order_by(TournamentGroup.sort_order, TournamentGroup.id).all())
         g_map = {g.id: g for g in groups}
-        fixtures = league_schedule_service.list_fixtures(db, t.id)
         from services import tournament_studio
-        active = tournament_studio.active_stage(db, t.id)
-        if active:
-            fixtures = [fixture for fixture in fixtures if fixture.tournament_stage_id == active.id]
-        elif tournament_studio.is_enabled(db, t.id):
-            return redirect(url_for("admin_tournament_studio", tournament_id=t.id))
+
+        stage_ui = _tournament_stage_context(db, t)
+        stage = stage_ui["stage"]
+        active = stage_ui["active_stage"]
+        report = None
+        if stage:
+            fixtures = tournament_studio.match_query(db, stage).order_by(TournamentMatch.match_no).all()
+            export = request.args.get("export")
+            if export == "fairness" and not fixtures and stage_ui["can_preview_stage"]:
+                return redirect(url_for("admin_tournament_schedule_preview", tournament_id=t.id,
+                                        stage=stage.position, export=export))
+            if export == "fixtures":
+                return _tournament_stage_export(stage, export, fixtures=fixtures)
+            if fixtures and stage.config["format"] in tournament_studio.LEAGUE_FORMATS:
+                report = tournament_studio.published_fairness(db, stage)
+                if export == "fairness":
+                    return _tournament_stage_export(stage, export, report=report)
+                teams = [team for team in teams if team.id in report["teams"]]
+        else:
+            fixtures = league_schedule_service.list_fixtures(db, t.id)
         from services.knockout_service import KNOCKOUT_STAGES
         # League/group fixtures grouped by round; knockout matches listed in order.
         rounds = {}
@@ -19724,7 +19836,7 @@ def admin_tournament_schedule(tournament_id):
         if selected_team not in tt_map:
             selected_team = None
         round_byes = {}
-        if t.league_format in league_schedule_service.PREVIEW_FORMATS:
+        if report or t.league_format in league_schedule_service.PREVIEW_FORMATS:
             for rno, fxs in rounds:
                 playing = {side for fx in fxs for side in (fx.team1_id, fx.team2_id)}
                 round_byes[rno] = [tt for tt in teams if tt.id not in playing]
@@ -19732,14 +19844,25 @@ def admin_tournament_schedule(tournament_id):
         # League-stage-only progress (exclude knockout rows so the count is honest).
         league_total = sum(len(fxs) for _, fxs in rounds)
         league_played = sum(1 for _, fxs in rounds for fx in fxs if fx.status == "completed")
-        open_round = league_schedule_service.open_round(db, t.id)
-        _, locked, progress = league_schedule_service.split_open_round(db, t.id, fixtures)
-        round_banner = league_schedule_service.round_banner(progress, locked, t)
-        round_summaries = league_schedule_service.round_summaries(db, t.id)
+        if stage:
+            league_total = len(fixtures)
+            league_played = sum(fixture.status == "completed" for fixture in fixtures)
+        open_round, round_banner, round_summaries = None, "", {}
+        if stage is None or stage == active:
+            open_round = league_schedule_service.open_round(db, t.id)
+            _, locked, progress = league_schedule_service.split_open_round(db, t.id, fixtures)
+            round_banner = league_schedule_service.round_banner(progress, locked, t)
+            round_summaries = league_schedule_service.round_summaries(db, t.id)
+        elif stage:
+            round_summaries = {
+                no: dict(status="Completed", played=sum(f.status == "completed" for f in matches),
+                         total=len(matches), phase=matches[0].league_phase, pitch_locked=True)
+                for no, matches in rounds
+            }
         if selected_team:
             rounds = [(rno, [fx for fx in fxs if selected_team in (fx.team1_id, fx.team2_id)])
                       for rno, fxs in rounds]
-        return render_template("admin_tournament_schedule.html", t=t, teams=teams,
+        return render_template("admin_tournament_schedule.html", t=t, teams=teams, **stage_ui, report=report,
                                selected_team=selected_team, round_byes=round_byes,
                                open_round=open_round,
                                round_banner=round_banner,
@@ -22043,6 +22166,23 @@ def admin_storage():
                               .scalar() or 0)
         images_total = db.query(_sf.count(PlayerImage.id)).scalar() or 0
 
+        # Durable uploads (team crests, captain-broadcast art, flags, templates …)
+        # and how many already have the third, un-prunable storage-channel copy.
+        from models import StoredAsset
+        assets_total = db.query(_sf.count(StoredAsset.id)).scalar() or 0
+        assets_mirrored = (db.query(_sf.count(StoredAsset.id))
+                           .filter(StoredAsset.telegram_file_id.isnot(None))
+                           .scalar() or 0)
+
+        def _unmirrored(prefix):
+            return (db.query(_sf.count(StoredAsset.id))
+                    .filter(StoredAsset.telegram_file_id.is_(None),
+                            StoredAsset.key.like(f"{prefix}%"))
+                    .scalar() or 0)
+
+        logos_unmirrored = _unmirrored("data/team_logos/")
+        captain_unmirrored = _unmirrored("data/captain_broadcast/")
+
         est_30 = activity_archive_service.estimate_archivable(db, 30)
         est_7 = activity_archive_service.estimate_archivable(db, 7)
 
@@ -22055,6 +22195,11 @@ def admin_storage():
             total_archived=total_archived,
             images_with_fileid=images_with_fileid,
             images_total=images_total,
+            assets_total=assets_total,
+            assets_mirrored=assets_mirrored,
+            assets_unmirrored=assets_total - assets_mirrored,
+            logos_unmirrored=logos_unmirrored,
+            captain_unmirrored=captain_unmirrored,
             est_30=est_30,
             est_7=est_7,
         )
@@ -22092,6 +22237,45 @@ def admin_storage_archive():
         return redirect(url_for("admin_storage"))
     finally:
         db.close()
+
+
+@app.route("/storage/mirror", methods=["POST"])
+@login_required
+def admin_storage_mirror():
+    """Backfill the storage channel with every uploaded asset that lacks a copy.
+
+    Team crests and captain-broadcast art are written straight to
+    ``stored_assets`` through the uploader's own session, so until now they never
+    got a ``telegram_file_id`` — a database prune or migration took them with it,
+    and the crest quietly stopped drawing on the scorecard. This gives every
+    unmirrored asset the third copy Telegram keeps forever, which
+    ``asset_store.ensure`` restores from on a miss. Idempotent: anything already
+    mirrored is skipped. Scope with ``prefix`` from the form, or leave it blank
+    for everything.
+    """
+    from services import asset_store, tg_storage_service
+    if not tg_storage_service.is_configured():
+        flash("❌ Storage channel is not configured (set STORAGE_CHAT_ID).", "error")
+        return redirect(url_for("admin_storage"))
+    _PREFIXES = {
+        "logos": "data/team_logos/",
+        "captain": "data/captain_broadcast/",
+        "all": None,
+    }
+    scope = request.form.get("scope", "all")
+    prefix = _PREFIXES.get(scope, None)
+    try:
+        sent = asset_store.mirror_missing_to_telegram(prefix=prefix)
+        if sent:
+            flash(f"✅ Protected {sent} asset{'s' if sent != 1 else ''} — "
+                  "copied to the storage channel.", "info")
+        else:
+            flash("Nothing to do — every asset in that scope already has a "
+                  "storage-channel copy.", "info")
+    except Exception as e:
+        logger.exception("storage-channel backfill failed")
+        flash(f"❌ Backfill failed: {e}", "error")
+    return redirect(url_for("admin_storage"))
 
 
 # ─── Referral competitions ─────────────────────────────────────────────

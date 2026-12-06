@@ -30,6 +30,7 @@ import logging
 from services.match_state_store import (
     A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH, A_PICK_BAT_APPROACH,
 )
+from services.xi_rules import overseas_rule, validate_challenge_xi_dicts
 
 logger = logging.getLogger(__name__)
 
@@ -302,7 +303,7 @@ NO_LEGAL_SWAP_MESSAGE = (
 
 
 def _rules_for(state, side):
-    """``(rules, min_overseas, max_overseas)`` for ``side``, or ``None`` when
+    """``(rules, overseas_rule)`` for ``side``, or ``None`` when
     the match carries no Playing XI rules."""
     rules = state.get("xi_rules")
     if not isinstance(rules, dict):
@@ -315,30 +316,39 @@ def _rules_for(state, side):
         return None
     if isinstance(own, dict):
         rules = {**rules, **own}
-    try:
-        lo = int(rules.get("min_overseas") or 0)
-    except (TypeError, ValueError):
-        lo = 0
-    try:
-        hi = int(rules.get("max_overseas", 11))
-    except (TypeError, ValueError):
-        hi = 11
-    return rules, lo, hi
+    return rules, overseas_rule(
+        rules.get("overseas_rule_mode"),
+        rules.get("min_overseas"), rules.get("max_overseas"))
+
+
+def overseas_rule_disabled(state, side):
+    resolved = _rules_for(state, side)
+    return resolved is not None and resolved[1].disabled
+
+
+def no_legal_swap_message(state, side):
+    if overseas_rule_disabled(state, side):
+        return ("No legal Impact Player swap keeps the Playing XI requirements "
+                "(wicket keeper, five bowling options and any rating rules).")
+    return NO_LEGAL_SWAP_MESSAGE
 
 
 def overseas_status(state, side):
     """``(have, max_overseas)`` for ``side``'s XI on the field, or ``None``
     when there is no overseas cap to show (no XI rules, or a cap of 11)."""
     resolved = _rules_for(state, side)
-    if resolved is None or resolved[2] >= 11:
+    if resolved is None or resolved[1].disabled or resolved[1].max_overseas >= 11:
         return None
+    _, rule = resolved
     have = sum(1 for p in active_players(state.get(f"{side}_xi") or [])
                if p.get("is_overseas"))
-    return have, resolved[2]
+    return have, rule.max_overseas
 
 
 def overseas_status_line(state, side):
-    """The picker's ✈️ line, or ``""`` when there is no cap."""
+    """Explain the effective overseas rule in the Impact Player picker."""
+    if overseas_rule_disabled(state, side):
+        return "Overseas Rule: Disabled"
     status = overseas_status(state, side)
     if status is None:
         return ""
@@ -362,17 +372,17 @@ def cipl_swap_error(state, side, out_roster_id, incoming):
     resolved = _rules_for(state, side)
     if resolved is None or not isinstance(incoming, dict):
         return ""
-    rules, lo, hi = resolved
-    from services.xi_rules import validate_challenge_xi_dicts
+    rules, rule = resolved
     before = active_players(state.get(f"{side}_xi") or [])
     after = [p for p in before if p.get("roster_id") != out_roster_id]
     after.append(incoming)
-    error = overseas_swap_error(before, after, incoming, lo, hi)
+    error = overseas_swap_error(before, after, incoming, *rule.limits,
+                                overseas_rule_mode=rule.overseas_rule_mode)
     if error:
         return error
     # Overseas is settled above; the keeper / bowling / rating rules are not.
     ok, error = validate_challenge_xi_dicts(
-        after, 0, 11, rules.get("rating_rules") or None)
+        after, rating_rules=rules.get("rating_rules"), overseas_rule_mode="none")
     if not ok:
         return error
     if state.get("event_impact"):
@@ -391,7 +401,8 @@ def cipl_swap_error(state, side, out_roster_id, incoming):
     return ""
 
 
-def overseas_swap_error(before, after, incoming, min_overseas, max_overseas):
+def overseas_swap_error(before, after, incoming, min_overseas, max_overseas,
+                        overseas_rule_mode="custom"):
     """The IPL overseas rule for an Impact swap: ``""`` when it holds.
 
     An overseas Impact Player may come on only while the XI fielding right now
@@ -400,6 +411,8 @@ def overseas_swap_error(before, after, incoming, min_overseas, max_overseas):
     Under the cap he may replace anyone. A domestic substitute is held only to
     the minimum, which an overseas player going off could break.
     """
+    if overseas_rule_mode == "none":
+        return ""
     have = sum(1 for p in before if p.get("is_overseas"))
     if incoming.get("is_overseas"):
         if have >= max_overseas:
@@ -477,7 +490,7 @@ def cipl_options(state, user_id, next_action):
     elif not all_replaceable:
         message = blocked_note
     elif not replaceable:
-        message = NO_LEGAL_SWAP_MESSAGE
+        message = no_legal_swap_message(state, side)
     else:
         message = f"Impact Player is available ({legal_label})."
 

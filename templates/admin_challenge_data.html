@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}{% if page == 'league' %}{{ league.name }} League Settings{% elif page == 'team' %}{{ team.name }} Team Settings{% else %}Challenge Mode Leagues{% endif %}{% endblock %}
 
 {% macro colour_field(name, label, value) %}
@@ -98,9 +99,7 @@
       {% endif %}
       <div><label>Sort</label><input type="number" name="league_sort_order" value="0"></div>
       <div><label>League image</label><input type="file" name="league_image" accept="image/*"></div>
-      <div><label>Home country ✈️</label><input name="home_country" placeholder="India"></div>
-      <div><label>Min overseas in XI</label><input type="number" name="min_overseas" value="0" min="0" max="11"></div>
-      <div><label>Max overseas in XI</label><input type="number" name="max_overseas" value="11" min="0" max="11"></div>
+      {{ overseas_settings('custom', 0, 11) }}
       <div><label>Match format 🏏</label><select name="match_format">
         <option value="T20" selected>20 Over (T20)</option>
         <option value="The100">The Hundred (100-ball)</option>
@@ -126,7 +125,7 @@
           {% if league.multi_enabled %}<span>·</span><span>🔀 In Multi</span>{% endif %}
           {% if league.auction_enabled is not sameas false %}<span>·</span><span>🏷 In RCPL</span>{% endif %}
           <span>·</span><span>🏏 {{ 'The Hundred' if league.match_format == 'The100' else '20 Over' }}</span>
-          {% if league.min_overseas or league.max_overseas < 11 %}<span>·</span><span>✈️ Overseas {{ league.min_overseas }}–{{ league.max_overseas }}</span>{% endif %}
+          {% if league.overseas_rule_mode == 'none' %}<span>·</span><span>Overseas Rule: Disabled</span>{% elif league.min_overseas or league.max_overseas < 11 %}<span>·</span><span>✈️ Overseas {{ league.min_overseas }}–{{ league.max_overseas }}</span>{% endif %}
           {% if league.home_country %}<span>·</span><span>🏠 {{ league.home_country }}</span>{% endif %}
         </div>
       </div>
@@ -175,9 +174,8 @@
       {% endif %}
       <div><label>Sort</label><input type="number" name="league_sort_order" value="{{ league.sort_order }}"></div>
       <div><label>League image</label><input type="file" name="league_image" accept="image/*"></div>
-      <div><label>Home country ✈️</label><input name="home_country" value="{{ league.home_country or '' }}" placeholder="India"></div>
-      <div><label>Min overseas in XI</label><input type="number" name="min_overseas" value="{{ league.min_overseas }}" min="0" max="11"></div>
-      <div><label>Max overseas in XI</label><input type="number" name="max_overseas" value="{{ league.max_overseas }}" min="0" max="11"></div>
+      {{ overseas_settings(league.overseas_rule_mode, league.min_overseas,
+                           league.max_overseas, home_country=league.home_country) }}
       <div><label>Match format 🏏</label><select name="match_format">
         {% if league.match_format == 'The100' %}
           <option value="T20">20 Over (T20)</option>
@@ -421,6 +419,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>
 {{ super() }}
 <script>
   document.querySelectorAll('[data-team-colour]').forEach(field => {

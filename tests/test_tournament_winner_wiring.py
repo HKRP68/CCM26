@@ -18,8 +18,6 @@ from test_super_over import (
 
 @pytest.mark.parametrize("injury_chance", [0, 35, 100])
 def test_challenge_kickoff_preserves_the_selected_winner_in_saved_state(monkeypatch, injury_chance):
-    import handlers.challenge as challenge
-
     saved = []
 
     async def save(context, mid, state, **kwargs):
@@ -28,8 +26,6 @@ def test_challenge_kickoff_preserves_the_selected_winner_in_saved_state(monkeypa
     monkeypatch.setattr(cp, "_ss", save)
     monkeypatch.setattr(cp, "_cleanup_setup_and_announce", AsyncMock())
     monkeypatch.setattr(cp, "_prompt_bowler", AsyncMock())
-    monkeypatch.setattr(challenge, "_challenge_xi_limits", lambda draft: (0, 11, []))
-    monkeypatch.setattr(challenge, "fresh_overseas_limits", lambda draft: None)
     match = SimpleNamespace(id=9001, overs=20, stadium="Eden Gardens")
     host = SimpleNamespace(id=HOST_UID, telegram_id=HOST_TG, username="host", first_name="Host")
     guest = SimpleNamespace(id=GUEST_UID, telegram_id=GUEST_TG, username="guest", first_name="Guest")

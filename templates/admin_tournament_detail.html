@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}{{ t.name }} — Manage{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -68,7 +69,6 @@
       <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}"><i class="fas fa-chart-line"></i> Overview</a>
       <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="active"><i class="fas fa-sliders-h"></i> Manage</a>
       <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}"><i class="fas fa-calendar-week"></i> Schedule</a>
-      <a href="{{ url_for('admin_tournament_studio', tournament_id=t.id) }}">Tournament Studio</a>
     </div>
   </div>
 
@@ -156,6 +156,7 @@
         <div><label>Overs</label><input type="number" name="overs" value="{{ t.overs }}"></div>
         <div><label>Max teams</label><input type="number" name="max_teams" value="{{ t.max_teams }}"></div>
       </div>
+      {% if not stages %}
       <div class="tour-form-grid" style="margin-top:.6rem;">
         <div><label>League stage</label>
           <select name="league_format">
@@ -185,21 +186,16 @@
         <div><label>Points: Tie</label><input type="number" name="points_tie" value="{{ t.points_tie }}"></div>
         <div><label>Points: Loss</label><input type="number" name="points_loss" value="{{ t.points_loss }}"></div>
         <div><label>Points: No result</label><input type="number" name="points_no_result" value="{{ t.points_no_result }}"></div>
+      {% else %}
+      <div class="tour-form-grid" style="margin-top:.6rem;">
+      {% endif %}
         <div><label>Min balls (Strike rate)</label><input type="number" name="min_balls_for_sr" value="{{ t.min_balls_for_sr }}"></div>
         <div><label>Min balls (Economy)</label><input type="number" name="min_balls_for_econ" value="{{ t.min_balls_for_econ }}"></div>
       </div>
       {% if not is_lp %}
       <div class="tour-form-grid" style="margin-top:.6rem;">
-        <div><label>Min overseas in XI</label>
-          <input type="number" name="min_overseas" min="0" max="11"
-                 value="{{ '' if t.min_overseas is none else t.min_overseas }}"
-                 placeholder="league default">
-        </div>
-        <div><label>Max overseas in XI</label>
-          <input type="number" name="max_overseas" min="0" max="11"
-                 value="{{ '' if t.max_overseas is none else t.max_overseas }}"
-                 placeholder="league default">
-        </div>
+        {{ overseas_settings(overseas_mode, t.min_overseas, t.max_overseas,
+                             tournament=true, inherited=inherited_overseas) }}
         <div><label>Pitch</label>
           <select name="pitch_mode">
             <option value="host" {{ 'selected' if (t.pitch_mode or 'host') == 'host' else '' }}>Host picks (default)</option>
@@ -237,7 +233,7 @@
             Only a team's owner may play with it
           </label>
         </div>
-        {{ release_controls(t) }}
+        {{ release_controls(t, allow_phased=not stages) }}
         <div><label>🚑 Injuries</label>
           <label style="text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--text);">
             <input type="checkbox" name="injuries_enabled" {{ 'checked' if t.injuries_enabled else '' }}>
@@ -307,8 +303,7 @@
       <p style="color:var(--muted); font-size:.82rem; margin:.5rem 0 0;">
         A <strong>rating rule</strong> row "83 / 3" means every Playing XI must field at least 3
         players rated 83 or lower (the bot's XI follows it too); leave a row blank to remove it.
-        <br>Leave the overseas boxes <strong>empty</strong> to inherit the league's rule; a typed
-        <code>0</code> is a real limit (no overseas players). With a fixed pitch the host's pitch
+        <br>With a fixed pitch the host's pitch
         picker is skipped and the surface stamped on the fixture is used — change one below on the
         <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Schedule</a> page.
         <br>With <strong>injuries</strong> on, finishing a match can rule a player out of their team's
@@ -527,7 +522,7 @@
             <input name="team_name" value="{{ tt.name }}" style="max-width:170px;">
             <button class="btn" type="submit">Rename</button>
           </form>
-          <form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>
+        {% if not stages %}<form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>{% endif %}
         </span>
         {% else %}
         {% set co_ids = co_owners.get(tt.id, []) %}
@@ -592,7 +587,7 @@
               </span>
             </details>
           </form>
-          <form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>
+        {% if not stages %}<form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>{% endif %}
         </span>
         {% endif %}
       </div>
@@ -601,7 +596,7 @@
     {% else %}
     <p style="color:var(--muted);">{% if is_lp %}Nobody entered yet.{% else %}No teams added yet.{% endif %}</p>
     {% endif %}
-    {% if is_lp %}
+    {% if is_lp and not stages %}
     <form method="POST" style="margin-top:.7rem; display:flex; gap:.5rem; flex-wrap:wrap; align-items:end;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="add_lp_team">
@@ -617,7 +612,7 @@
       <button class="btn" type="submit">🔄 Refresh names from Telegram accounts</button>
     </form>
     {% endif %}
-    {% if available %}
+    {% if available and not stages %}
     <form method="POST" style="margin-top:.7rem; display:flex; gap:.5rem; flex-wrap:wrap; align-items:end;">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="add_team">
@@ -625,7 +620,7 @@
       <select name="challenge_team_id">{% for ct in available %}<option value="{{ ct.id }}">{{ ct.name }}</option>{% endfor %}</select></div>
       <button class="btn btn-primary" type="submit">+ Add</button>
     </form>
-    {% elif t.league_id %}
+    {% elif t.league_id and not stages %}
     <p style="color:var(--muted); margin-top:.6rem;">All teams from this league are already participating.</p>
     {% endif %}
     {% if not is_lp %}
@@ -735,6 +730,7 @@
     {% endfor %}
   </section>
   {% endif %}
+  {% if not stages %}
   <section class="tour-card">
     <h3 style="margin-top:0;">Groups</h3>
     {% if t.league_format == 'cross_group_rr' %}
@@ -816,6 +812,11 @@
     {% endif %}
   </section>
 
+  {% endif %}
+  {% if can_set_stage_plan and teams|length >= 2 %}
+  {% include "_tournament_stage_plan.html" %}
+  {% endif %}
+  {% if not stages %}
   <!-- Schedule -->
   <section class="tour-card">
     <h3 style="margin-top:0;">Schedule</h3>
@@ -897,6 +898,8 @@
     </div>
     {% if t.knockout_generated %}<p style="color:#86efac; font-size:.82rem; margin:.6rem 0 0;">✅ A knockout bracket has been generated.</p>{% endif %}
   </section>
+
+  {% endif %}
 
   <!-- Next season -->
   {% if follows %}
