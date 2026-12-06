@@ -310,7 +310,8 @@
     <div class="save-bar"><a class="btn btn-ghost" href="{{ url_for('admin_challenge_league_detail', league_id=league.id) }}">Back to {{ league.name }}</a><a class="btn btn-primary" href="#add-players">Add Players</a><button class="btn btn-primary" type="submit">Save Changes</button></div>
     <p style="margin:.75rem 0 0;color:var(--muted);font-size:.85rem;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">
       🔎 Debug identity — League: <b>{{ league.name }}</b> · League ID: <code>{{ league.id }}</code> · Team ID: <code>{{ team.id }}</code>
-      <br><span style="font-size:.8rem;">Edits, imports and copies affect this Team ID only. The same name/short name in another league is a different Team ID.</span>
+      {% if team_ref %}<br>🔗 Reference: <code>{{ team_ref }}</code> <span style="font-size:.8rem;">(the <code>#id</code> parts are the real identity; the names are just a label)</span>{% endif %}
+      <br><span style="font-size:.8rem;">Edits, imports and copies affect this Team ID only. The same name/short name in another league is a different Team ID. You can paste this reference into team search and into the <code>TEAM NAME</code> column of a squad import to target this exact team.</span>
     </p>
     <div class="cm-form-grid" style="margin-top:1rem;">
       <div><label>Team name</label><input name="team_name" value="{{ team.name }}" required></div>

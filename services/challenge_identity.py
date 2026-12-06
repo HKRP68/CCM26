@@ -26,8 +26,12 @@ to be reselected.
 """
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
+
+# A ``#<digits>`` id token inside a canonical reference segment.
+_ID_TOKEN = re.compile(r"#(\d+)")
 
 
 def resolve_league(session, *, league_id=None, league_key=None):
@@ -165,3 +169,105 @@ def resolve_team_id(session, **kwargs):
     """``resolve_team`` returning just the id (or ``None``)."""
     team = resolve_team(session, **kwargs)
     return team.id if team is not None else None
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Canonical reference: a human-readable address whose *ids* are the truth.
+#
+# Format ``<LEAGUE>#<league_id>/<TEAM>#<team_id>`` — e.g. ``IPL#7/SRH#42``.
+# The ``<LEAGUE>``/``<TEAM>`` words are a label for people to read; only the
+# ``#<id>`` parts are used to resolve. A renamed team keeps the same id, and two
+# leagues that share the word "IPL" are still told apart by ``#7`` vs ``#9``.
+# ──────────────────────────────────────────────────────────────────────
+
+def _label(value):
+    """A compact, parser-safe label: letters/digits kept, runs of anything else
+    collapsed to ``_``, upper-cased. ``Sunrisers Hyderabad`` -> ``SUNRISERS_HYDERABAD``.
+    Never contains ``#`` or ``/`` so it cannot break ``parse_ref``."""
+    cleaned = re.sub(r"[^0-9A-Za-z]+", "_", str(value or "")).strip("_")
+    return cleaned.upper()
+
+
+def canonical_ref(team, league=None):
+    """The canonical reference string for a ``ChallengeTeam``.
+
+    ``IPL#7/SRH#42`` when the league is known, else ``SRH#42``. The short name
+    (or full name) is only a readable label; ``#<team_id>`` is the identity.
+    """
+    if team is None:
+        return ""
+    team_id = getattr(team, "id", None)
+    if not team_id:
+        return ""
+    league = league or getattr(team, "league", None)
+    team_label = _label(getattr(team, "short_name", None) or getattr(team, "name", None))
+    team_part = f"{team_label}#{team_id}" if team_label else f"#{team_id}"
+    league_id = getattr(league, "id", None) or getattr(team, "league_id", None)
+    if not league_id:
+        return team_part
+    league_label = _label(getattr(league, "short_code", None) or getattr(league, "name", None))
+    league_part = f"{league_label}#{league_id}" if league_label else f"#{league_id}"
+    return f"{league_part}/{team_part}"
+
+
+def parse_ref(text):
+    """Parse a canonical reference into ``{"league_id", "team_id"}`` ints, or
+    ``None`` when no team id can be read.
+
+    Only the ``#<digits>`` tokens (or a pure-integer segment) are read — the
+    name/short-name words are ignored, so a renamed team still resolves.
+    Accepted forms::
+
+        IPL#7/SRH#42   -> {"league_id": 7,    "team_id": 42}
+        SRH#42         -> {"league_id": None,  "team_id": 42}
+        #42            -> {"league_id": None,  "team_id": 42}
+        7/42           -> {"league_id": 7,    "team_id": 42}
+        42             -> {"league_id": None,  "team_id": 42}
+    """
+    s = str(text or "").strip()
+    if not s:
+        return None
+
+    def one_id(segment):
+        if segment is None:
+            return None
+        segment = segment.strip()
+        match = _ID_TOKEN.search(segment)
+        if match:
+            return int(match.group(1))
+        return int(segment) if segment.isdigit() else None
+
+    if "/" in s:
+        left, right = s.split("/", 1)
+    else:
+        left, right = None, s
+    league_id = one_id(left)
+    team_id = one_id(right)
+    if team_id is None:
+        return None
+    return {"league_id": league_id, "team_id": team_id}
+
+
+def looks_like_ref(text):
+    """True when ``text`` carries an explicit id token (``#`` or a ``/``).
+
+    Lets callers keep plain-name behaviour for ordinary input and only switch to
+    reference resolution for something that is clearly an address.
+    """
+    s = str(text or "")
+    return "#" in s or "/" in s
+
+
+def resolve_ref(session, text, expected_league_id=None):
+    """Resolve a canonical reference to a ``ChallengeTeam`` (strictly), or ``None``.
+
+    ``expected_league_id`` (when given) is the league the team must belong to —
+    it wins over the league named in the reference, and a team in any other
+    league is rejected. Otherwise the reference's own league id is used for the
+    membership check.
+    """
+    parsed = parse_ref(text)
+    if not parsed:
+        return None
+    league_id = expected_league_id if expected_league_id is not None else parsed.get("league_id")
+    return resolve_team(session, team_id=parsed["team_id"], league_id=league_id)

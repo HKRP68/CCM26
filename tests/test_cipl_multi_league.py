@@ -505,6 +505,58 @@ class StrictTeamIdentityTests(unittest.TestCase):
         self.assertEqual(self.challenge._query_team_players(self.s, draft, "host"), [])
         self.assertIsNone(self.challenge._resolve_team_id(self.s, draft, "host"))
 
+    # ── canonical reference (id is the truth, name is a label) ──────────────
+    def test_parse_ref_reads_only_ids(self):
+        p = self.ci.parse_ref
+        self.assertEqual(p("IPL#7/SRH#42"), {"league_id": 7, "team_id": 42})
+        self.assertEqual(p("SRH#42"), {"league_id": None, "team_id": 42})
+        self.assertEqual(p("#42"), {"league_id": None, "team_id": 42})
+        self.assertEqual(p("7/42"), {"league_id": 7, "team_id": 42})
+        self.assertEqual(p("42"), {"league_id": None, "team_id": 42})
+        self.assertIsNone(p("Strikers"))   # a bare name is not an id
+        self.assertIsNone(p(""))
+
+    def test_canonical_ref_roundtrips_and_is_rename_proof(self):
+        from models import ChallengeTeam
+        tid = self.NEW_IDS[("REGB", "Titans")]
+        team = self.s.get(ChallengeTeam, tid)
+        ref = self.ci.canonical_ref(team, team.league)
+        # Human-readable, with the two real ids embedded.
+        self.assertEqual(ref, f"REGB#{self.NEW_IDS['REGB']}/TT#{tid}")
+        got = self.ci.resolve_ref(self.s, ref)
+        self.assertEqual(got.id, tid)
+        # Rename the team: the reference still resolves to the same squad,
+        # because only the #id is used.
+        original = team.name
+        try:
+            team.name = "Totally Different Name"
+            self.s.commit()
+            self.assertEqual(self.ci.resolve_ref(self.s, ref).id, tid)
+        finally:
+            self.s.get(ChallengeTeam, tid).name = original
+            self.s.commit()
+
+    def test_resolve_ref_validates_expected_league(self):
+        ref = f"REGA#{self.NEW_IDS['REGA']}/TT#{self.NEW_IDS[('REGA', 'Titans')]}"
+        # Correct league → resolves.
+        self.assertEqual(self.ci.resolve_ref(
+            self.s, ref, expected_league_id=self.NEW_IDS["REGA"]).id,
+            self.NEW_IDS[("REGA", "Titans")])
+        # A different expected league → rejected, never a cross-league match.
+        self.assertIsNone(self.ci.resolve_ref(
+            self.s, ref, expected_league_id=self.NEW_IDS["REGB"]))
+
+    def test_matches_accepts_canonical_ref(self):
+        from services import challenge_squad
+        rows = challenge_squad.team_rows(self.s)
+        tid = self.NEW_IDS[("REGA", "Titans")]
+        found = challenge_squad.matches(
+            rows, f"REGA#{self.NEW_IDS['REGA']}/TT#{tid}", ("name", "short_name"))
+        self.assertEqual([r.id for r in found], [tid])
+        # A bare "#id" works too.
+        self.assertEqual(
+            [r.id for r in challenge_squad.matches(rows, f"#{tid}", ("name",))], [tid])
+
     def test_audit_reports_shared_names_and_duplicate_keys(self):
         from tools.audit_challenge_identity import run_audit
         report = run_audit(self.s)

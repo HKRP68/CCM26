@@ -87,6 +87,15 @@ python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_impor
 are already id-based FKs, so stored rows were never contaminated — only the
 transient name→team resolution was. Nothing is reset/deleted/rebuilt.
 
+**Canonical reference added (follow-up request):** a human-readable squad address
+whose ids are the identity — `IPL#7/SRH#42`. `services/challenge_identity.py`
+gains `canonical_ref`, `parse_ref`, `resolve_ref`, `looks_like_ref`. Admin team
+search (`challenge_squad.matches`) and the squad import (`TEAM NAME` column)
+accept it; the import resolves to the exact team in the current league and
+rejects a reference to another league's team. The admin team-detail page shows
+the reference. Rename-proof and collision-proof because only the `#<id>` tokens
+resolve. Tests added to both named files.
+
 **Next step:** none required for this task. If an operator wants to clean flagged
 rows, run `python tools/audit_challenge_identity.py` against production and act
 on its "need reselection" / "contaminated saved XIs" lists manually.

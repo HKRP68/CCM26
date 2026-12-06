@@ -127,6 +127,44 @@ foreign keys are reused. Because `ChallengePlayer.team_id` and
 `UserTeamLastXI.team_id` are already id-based FKs, no data migration is required;
 the contamination was in transient resolution, not in stored rows.
 
+## Canonical reference (human-readable, id is the truth)
+
+A readable address for a squad whose **ids** — not names — are what resolve it.
+
+```
+IPL#7/SRH#42
+└─┬─┘ └─┬─┘
+ label  real ChallengeLeague.id / ChallengeTeam.id
+```
+
+Implemented in `services/challenge_identity.py`:
+
+- `canonical_ref(team, league=None)` → `"IPL#7/SRH#42"` (short name/name are a
+  label; `#<id>` is the identity). Falls back to `"SRH#42"` with no league.
+- `parse_ref(text)` → `{"league_id", "team_id"}`, reading only the `#<digits>`
+  (or pure-integer) tokens. Accepts `IPL#7/SRH#42`, `SRH#42`, `#42`, `7/42`,
+  `42`. A bare name returns `None`.
+- `resolve_ref(session, text, expected_league_id=None)` → strict `ChallengeTeam`
+  resolution; `expected_league_id` (when given) is enforced, so a reference to a
+  team in another league is rejected rather than retargeted.
+- `looks_like_ref(text)` → only input containing `#` or `/` is treated as a
+  reference, so ordinary name input is untouched.
+
+Because the reference carries the ids, it is **rename-proof** (a renamed team
+keeps the same `#id`) and **collision-proof** (two leagues both called "IPL" are
+told apart by `#7` vs `#9`).
+
+Wired in:
+
+- **Admin team search** (`services/challenge_squad.matches`) accepts a reference
+  and resolves by team id.
+- **Squad import** (`TEAM NAME | PLAYER | VERSION`): a `TEAM NAME` cell that is a
+  reference targets that exact existing team *in the current league*. The import
+  never creates a team from a reference, and a reference pointing at another
+  league's team is reported, not retargeted.
+- **Admin team-detail page** shows the reference (copy-paste ready) alongside the
+  league id / team id debug fields.
+
 ## Requirement checklist
 
 | Requirement | Status |

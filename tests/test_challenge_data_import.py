@@ -428,7 +428,8 @@ class ChallengeDataImportTests(unittest.TestCase):
 
     def test_team_detail_page_shows_identity_debug_fields(self):
         from models import ChallengeTeam
-        team = ChallengeTeam(league_id=IDS["league"], name="Debug Fields XI")
+        team = ChallengeTeam(league_id=IDS["league"], name="Debug Fields XI",
+                             short_name="DBG")
         self.session.add(team)
         self.session.commit()
         page = self.client.get(
@@ -438,6 +439,47 @@ class ChallengeDataImportTests(unittest.TestCase):
         self.assertIn("Team ID", page)
         self.assertIn(f">{IDS['league']}<", page)   # league id rendered
         self.assertIn(f">{team.id}<", page)         # team id rendered
+        # The canonical reference (ids are the truth, names a label).
+        self.assertIn(f"IPL#{IDS['league']}/DBG#{team.id}", page)
+
+    def test_squad_import_targets_exact_team_by_canonical_ref(self):
+        from models import ChallengePlayer, ChallengeTeam
+        # Two same-named teams; the ref must hit the one with the matching id.
+        other_league_id = self._make_league("Ref Import Other")
+        a = ChallengeTeam(league_id=IDS["league"], name="Ref Target XI", short_name="RT")
+        b = ChallengeTeam(league_id=other_league_id, name="Ref Target XI", short_name="RT")
+        self.session.add_all([a, b])
+        self.session.commit()
+        a_id, b_id = a.id, b.id
+        ref = f"IPL#{IDS['league']}/RT#{a_id}"
+        resp = self.client.post(f"/challenge-data/leagues/{IDS['league']}", data={
+            "action": "import_teams",
+            "teams_text": f"{ref} | Rohit Sharma | Base\n"},
+            content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 302)
+        self.session.expire_all()
+        # The targeted team got the player; the same-named team did not, and no
+        # stray team named after the reference string was created.
+        self.assertEqual([p.source_player_id for p in self.session.query(ChallengePlayer)
+                          .filter_by(team_id=a_id).all()], [IDS[("Rohit Sharma", "Base")]])
+        self.assertEqual(self.session.query(ChallengePlayer).filter_by(team_id=b_id).count(), 0)
+        self.assertIsNone(self.session.query(ChallengeTeam).filter_by(name=ref).first())
+
+    def test_squad_import_rejects_ref_from_another_league(self):
+        from models import ChallengePlayer, ChallengeTeam
+        foreign_league_id = self._make_league("Ref Foreign League")
+        foreign = ChallengeTeam(league_id=foreign_league_id, name="Foreign XI", short_name="FX")
+        self.session.add(foreign)
+        self.session.commit()
+        # Reference a team that lives in another league → reported, not retargeted.
+        ref = f"FX#{foreign.id}"
+        resp = self.client.post(f"/challenge-data/leagues/{IDS['league']}", data={
+            "action": "import_teams", "teams_text": f"{ref} | Rohit Sharma | Base\n"},
+            content_type="multipart/form-data", follow_redirects=True)
+        self.assertIn("no team with that id", resp.get_data(as_text=True))
+        self.session.expire_all()
+        self.assertEqual(self.session.query(ChallengePlayer)
+                         .filter_by(team_id=foreign.id).count(), 0)
 
     # ── RCPL league toggle ────────────────────────────────────────────────
     def test_league_out_of_auction_is_not_offered_by_rcpl(self):
