@@ -257,9 +257,19 @@ def test_preview_release_and_legacy_opt_in(database):
         assert scheduler.reserve_fixture(session, staged.id, locked.team1_id, locked.team2_id) is None
         assert "Custom League" in telegram.render_studio(session, staged, "overview")
         assert "Custom League" in telegram.render_studio(session, staged, "table")
-        assert "No released fixtures" in telegram.render_studio(session, staged, "fixtures", round_no=2)
+        # The schedule shows the whole road: a round that has not opened for play
+        # is kept and tagged 🔒, not hidden, so players can see what is coming.
+        def _fixture_line(text):
+            return next(ln for ln in text.splitlines() if f"#{locked.match_no} ·" in ln)
+
+        locked_view = telegram.render_studio(session, staged, "fixtures", round_no=2)
+        assert "No released fixtures" not in locked_view
+        assert _fixture_line(locked_view).startswith("🔒")  # a later round
         assert scheduler.open_next_rounds(session, staged, 1)
         assert scheduler.fixture_in_open_round(session, locked)
+        # Once the round opens, the fixture is tagged 🔓 (open) rather than 🔒.
+        opened_view = telegram.render_studio(session, staged, "fixtures", round_no=2)
+        assert _fixture_line(opened_view).startswith("🔓")  # open now
 
 
 def test_studio_admin_preview_and_exports(database, monkeypatch):
@@ -458,3 +468,59 @@ def test_create_studio_tournament_from_admin_team_selection(database, monkeypatc
         stage, = studio.stages(session, tour.id)
         assert stage.state == "draft" and stage.config["teams"] == 4
         assert session.query(TournamentMatch).filter_by(tournament_id=tour.id).count() == 0
+
+
+def test_studio_rich_blocks_show_locked_schedule(database):
+    """Multi-stage tournaments get native rich tables, and the schedule keeps a
+    locked round or a locked future stage rather than hiding it."""
+    import json
+    from services import cl_tournament_rich as rich, cl_tournament_view as V
+
+    with Session(database, autoflush=False) as session:
+        from models import Tournament, TournamentTeam
+        tour = Tournament(name="Blocks cup", status="active", kind="letsplay", is_active=True)
+        session.add(tour)
+        session.flush()
+        for i in range(4):
+            session.add(TournamentTeam(tournament_id=tour.id, user_tg_id=i + 201, name=f"Team {i}"))
+        session.flush()
+        studio.save_plan(session, tour.id, [
+            dict(name="Group Stage", teams=4, format="single",
+                 release_mode="manual", deadline_hours=48),
+            dict(name="Final", teams=2, format="single"),
+        ])
+        studio.publish(session, tour.id, 1)
+
+        # Fixtures render as a native table (not <code>-padded text). Under manual
+        # release round 1 is open (🔓) and the later rounds are locked (🔒) — the
+        # whole road is shown, both glyphs present.
+        blocks = rich.studio_blocks(session, tour, "fixtures")
+        assert blocks is not None
+        assert any(isinstance(b, dict) and b.get("type") == "table" for b in blocks)
+        flat_fx = json.dumps(blocks, default=str, ensure_ascii=False)
+        assert "🔓" in flat_fx and "🔒" in flat_fx
+
+        # The points table renders as a native table too.
+        tblocks = rich.studio_blocks(session, tour, "table")
+        assert tblocks is not None
+        assert any(isinstance(b, dict) and b.get("type") == "table" for b in tblocks)
+
+        # The still-unpublished Final is a stage still to come (🔐): it is
+        # selectable from the schedule and shows a lock message, not an empty list.
+        final = studio.stages(session, tour.id)[1]
+        assert V.studio_stage_locked(final)
+        locked = rich.studio_blocks(session, tour, "fixtures", position=final.position)
+        flat = json.dumps(locked, default=str, ensure_ascii=False).lower()
+        assert "🔐" in flat and "still to come" in flat
+
+        # Views without a block twin fall through to the plain HTML renderer.
+        assert rich.studio_blocks(session, tour, "overview") is None
+
+        # /clsd for a Studio tournament lists every match (not a summary) grouped
+        # by stage, with the lock vocabulary.
+        team = session.query(TournamentTeam).filter_by(tournament_id=tour.id).first()
+        sched = rich.team_schedule_blocks(session, tour, team)
+        assert sched is not None
+        assert any(isinstance(b, dict) and b.get("type") == "table" for b in sched)
+        flat_sched = json.dumps(sched, default=str, ensure_ascii=False)
+        assert "🔓" in flat_sched and "🔒" in flat_sched
