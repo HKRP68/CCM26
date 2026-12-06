@@ -240,6 +240,22 @@ def _ink(colour):
     return "#FFFFFF" if readable_text(hex_to_rgb(colour)) == (255, 255, 255) else "#101014"
 
 
+def preview_header(side, mode, preset, *, remove=False):
+    """Resolve a branding-preview header so its colour tracks the side's live
+    colours and the chosen Season 6 preset, matching the saved render.
+
+    Returns ``(uri_or_None, is_custom)``. A saved custom upload is kept as-is
+    (uploads are never recoloured) unless it is being removed; otherwise the
+    season artwork is regenerated from the current colours so the preview never
+    shows a stale colourway or a static bundled fallback.
+    """
+    if side["custom"].get(mode) and not remove:
+        return side[mode], True
+    if preset in branding.presets():
+        return branding.season_artwork(preset, mode, side["primary"], side["secondary"]), False
+    return None, False
+
+
 def _side_view(session, side, name, pose):
     preset = side.get("preset")
     revision = side.get("artwork_revision")

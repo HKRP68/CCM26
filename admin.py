@@ -17906,12 +17906,16 @@ def admin_challenge_broadcast_preview(league_id, team_id):
                 if colour:
                     side[name] = colour
                     side[ink] = card._ink(colour)
-            if request.form.get("remove_header") or (request.form.get("use_preset") == "1"
-                                                    and not side["custom"][mode]):
-                preset = request.form.get("preset")
-                side[mode] = (branding.bundled(f"{preset.lower()}-{mode}.webp")
-                              if preset in branding.presets() else None)
-                side["custom"][mode] = False
+            # Regenerate the Season 6 header from the chosen preset and the live
+            # colours so the preview's artwork never lags the header bar or shows
+            # a static bundled colourway. A newly uploaded header is handled below.
+            header_file = request.files.get("header_file")
+            if "preset" in request.form and not (header_file and header_file.filename):
+                selected = request.form["preset"]
+                preset = (branding.resolve_preset(team, None, {}) if selected == "auto"
+                          else selected if selected in branding.presets() else None)
+                side[mode], side["custom"][mode] = card.preview_header(
+                    side, mode, preset, remove=bool(request.form.get("remove_header")))
             try:
                 for field in ("header_file", "portrait"):
                     upload = request.files.get(field)

@@ -1759,3 +1759,49 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 - **Next step:** none required — change is complete. If desired later, the
   no-winner band could adopt the studio's navy (`#24385D`) instead of the lime
   accent for closer parity with the standalone studio file.
+
+## S6 Captain Broadcast — branding preview showed the wrong header colour
+
+- **Problem:** In the per-team branding editor ("Captain Broadcast branding" →
+  "Season 6 artwork"), the live preview's header **bar** fill tracked the team's
+  colour pickers, but the header **artwork** did not. The artwork was baked once
+  in `_side_view` from the DB snapshot colours; the preview handler then
+  overrode `side["primary"]/["secondary"]` from the form without re-rendering the
+  artwork. Changing the **Season 6 artwork preset** was worse — the handler swapped
+  in a *static bundled* `{code}-{mode}.webp` (a fixed legacy colourway) instead of
+  the dynamic, recoloured `season_artwork(...)` the saved render actually uses. So
+  the preview showed the wrong colour on a team/colour/preset change.
+- **Fix:**
+  - New helper `services/captain_broadcast_card.py::preview_header(side, mode,
+    preset, *, remove=False)` → `(uri_or_None, is_custom)`. Keeps a saved custom
+    upload as-is (uploads are never recoloured) unless removed; otherwise
+    regenerates `branding.season_artwork(preset, mode, side.primary,
+    side.secondary)` from the **live** colours. Returns `(None, False)` for
+    "Team colours only" (no preset).
+  - `admin.py::admin_challenge_broadcast_preview` POST now resolves the selected
+    preset ("auto" → `resolve_preset` by franchise name; a code → itself; else
+    None) and calls `preview_header` to set the active mode's artwork + custom
+    flag, **unless** a new header file is being uploaded (handled just below).
+    The old `branding.bundled(...)` override is gone.
+- **Why it was subtle:** the view's `side["preset"]` is `None` whenever the team's
+  colours are custom (it only drives the ink reference), yet the artwork is still
+  rendered from the snapshot preset. So the handler must resolve the preset code
+  itself (from the form / franchise name), not read `side["preset"]`.
+- **Modified files:**
+  - `services/captain_broadcast_card.py` — add `preview_header`.
+  - `admin.py` — rewrite the preview POST header-artwork block.
+  - `tests/test_captain_broadcast.py` — add
+    `test_branding_preview_header_tracks_live_colours_and_preset`.
+- **Verification:**
+  - `python -c "import ast; ast.parse(open('admin.py').read())"` → OK.
+  - Confirmed the bug first with a throwaway repro: after a colour edit the baked
+    `side["home"]` stayed stale and `bundled != season_artwork`.
+  - New regression test asserts the artwork follows the new colours, is not the
+    bundled file, clears for no preset, and preserves/removes custom uploads.
+  - Rendered the fixed preview HTML in headless Chromium: header bar and artwork
+    motifs now render in the same (new) colourway; no console errors.
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 11 passed, 1 skipped.
+- **Next step:** none required. (Match-summary preview was checked and is already
+  consistent for S6 franchise-vs-franchise: clash separation is skipped when both
+  sides have presets.)

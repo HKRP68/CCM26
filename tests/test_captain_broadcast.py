@@ -410,3 +410,42 @@ def test_v4_hyderabad_legacy_alias_custom_colours_and_replay(event):
     team.primary_color = "#123456"
     assert card._side_snapshot(team, None, None, 1, 6)["primary"] == "#123456"
     assert card._side_snapshot(team, None, None, 1, 7)["preset"] is None
+
+
+
+
+def test_branding_preview_header_tracks_live_colours_and_preset(event):
+    """The team branding preview must recolour the Season 6 header to the live
+    colours and chosen preset — never a stale colourway or a static bundled file.
+    Regression for the preview showing the wrong colour on a team/colour change."""
+    db, _, teams, _, *_ = event
+    team = teams[0]
+    preset = branding.resolve_preset(team, None, {})  # "VIM" by franchise name
+    assert preset == "VIM"
+
+    view = card.preview_view(db, [team, None], [None, None], tournament=team.name,
+                             season=branding.SEASON, headers=["home", "home"], poses={1: {}})
+    side = view["sides"][0]
+    snapshot_home = side["home"]
+    assert snapshot_home == branding.season_artwork(preset, "home", side["primary"], side["secondary"])
+
+    # The user edits the franchise colours; the handler overrides the side colours.
+    side["primary"], side["secondary"] = "#112233", "#AABBCC"
+    uri, custom = card.preview_header(side, "home", preset, remove=False)
+    assert custom is False
+    # Artwork now follows the NEW colours, no longer the stale snapshot colourway,
+    # and is the dynamic season artwork rather than the static bundled webp.
+    assert uri == branding.season_artwork("VIM", "home", "#112233", "#AABBCC")
+    assert uri != snapshot_home
+    assert uri != branding.bundled("vim-home.webp")
+
+    # "Team colours only" (no preset) clears the header artwork.
+    assert card.preview_header(side, "home", None, remove=False) == (None, False)
+
+    # A saved custom upload is preserved as-is unless it is being removed.
+    side["custom"]["home"] = True
+    side["home"] = "data:image/webp;base64,QUJD"
+    assert card.preview_header(side, "home", preset, remove=False) == (side["home"], True)
+    kept = card.preview_header(side, "home", preset, remove=True)[0]
+    assert kept == branding.season_artwork("VIM", "home", side["primary"], side["secondary"])
+
