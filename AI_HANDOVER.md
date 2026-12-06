@@ -1721,3 +1721,41 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 ```sh
 .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_statistics_dispatch.py tests/test_event_studio_global_participation.py tests/test_live_event_gameplay_registration.py tests/test_event_rich_ui.py
 ```
+
+## S6 Captain Broadcast — result band matches the winning team's header
+
+- **Problem:** On the S6 Captain Broadcast match-summary graphic, the result
+  band (the "WON BY…" strip at `y=638`) was filled with the global brand accent
+  (`accent`: lime for normal S6 stages, gold for finals). That clashed with the
+  team innings headers above it, which carry each franchise's own colour — the
+  result header did not match the team header.
+- **Fix:** `static/js/captain-broadcast.js` (the production renderer, rasterised
+  server-side via headless Chromium) now resolves the winning side and fills the
+  result band with that side's own header colour via the existing
+  `palette(team, mode)` helper (`band.base`/`band.ink`). The brand accent is kept
+  as the fallback for **finals** (championship gold, takes precedence) and for
+  matches with **no decisive winner** (tie / no result), so those render exactly
+  as before. Winner↔side is matched by team name (case-folded); no match falls
+  back to the accent, so the change is safe for unexpected data.
+- **Studio source kept in sync:** `templates/graphics/CMU_S6_Captain_Broadcast.html`
+  (the standalone design-lab copy) already computed `resultBg`/`resultInk`
+  (winner primary/ink, final → `#B99145`/`#18120A`, no winner → `#24385D`/white)
+  but left them unused; its result band (line 45) now uses them.
+- **Modified files:**
+  - `static/js/captain-broadcast.js` — compute `winnerIndex` + `band`; result
+    band rect fill and both result text inks now use `band.base`/`band.ink`.
+  - `templates/graphics/CMU_S6_Captain_Broadcast.html` — line 45 result band now
+    uses the pre-existing `resultBg`/`resultInk`.
+- **Verification:**
+  - `node --check static/js/captain-broadcast.js` → OK.
+  - Rendered the production JS (real wrapper + sample payload) in headless
+    Chromium, no console errors. Confirmed: winner A → maroon band + white ink
+    (matches A header); winner B → blue band + white ink (matches B header); tie
+    → lime accent band + dark ink (unchanged); THE FINAL → gold band (unchanged).
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 10 passed, 1 skipped. No Python logic was changed, so the suite is a
+    baseline confirmation rather than coverage of the JS change (the renderer is
+    exercised in the browser).
+- **Next step:** none required — change is complete. If desired later, the
+  no-winner band could adopt the studio's navy (`#24385D`) instead of the lime
+  accent for closer parity with the standalone studio file.
