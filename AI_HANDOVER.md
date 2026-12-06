@@ -9,7 +9,20 @@
 - `config/odi_v2.json` and `engine/realism/odi_v2.py` pin lower-order wicket relief for new ODIs. The previous settings still apply to saved matches. `tools/calibrate_odi_approach.py` reports lower-order exposure and dismissals. `docs/odi-v2-validation.md` records the development data, commands and results.
 - The matched 256-fixture runs reduced first-innings lower-order dismissals from 9.23% to 7.00% of balls faced and first-innings all-outs from 190 to 179. The independent 160-fixture neutral run passed every historical tolerance and recorded a 5.47% first-innings lower-order dismissal rate. All three simulations had zero legality or reconciliation errors.
 - The ODI baseline on `2028ec7` passed 172 cases and failed `test_bot_difficulty_reentry_creates_a_real_odi_draft`. The test double could not accept the busy guard's `include_events` keyword. `tests/test_odi_approach.py` now verifies the keyword, and `tests/test_odi_engine_v2.py` verifies that the correction is pinned and preserves rating order.
-- Pending verification for this branch is the full SQLite and PostgreSQL Live Event reruns and the consolidated ODI rerun. Native Telegram rendering and the Tournament Intelligence rollout require a connected staging deployment.
+- The full SQLite Live Event rerun passed 129 tests. The six headless Chromium cases also passed on the final code. The consolidated ODI, simulation, and Tournament Intelligence rerun passed 174 tests with Hypothesis available on `PYTHONPATH`.
+- The disposable PostgreSQL 16.2 rerun passed 123 tests. It used the SQLite suite command below with `CCM26_EVENT_TEST_POSTGRES` pointed at a private PostgreSQL socket and `-k 'not miniapp and not mobile_and_desktop and not chromium'` appended. Initialize the disposable cluster with UTF-8 so PostgreSQL can read emoji from JSON columns.
+- Staging deployment is the next operational step. Use a staging event to verify native Telegram rendering, the Tournament Intelligence rollout and its historical data coverage.
+
+```sh
+export DATABASE_URL=sqlite:// ADMIN_SECRET=handover-local-test
+python -m pytest -q --asyncio-mode=auto --tb=short -o faulthandler_timeout=35 \
+  tests/test_match_resolver.py tests/test_live_event_cipl_parity.py \
+  tests/test_live_event_gameplay_registration.py tests/test_event_competitions.py \
+  tests/test_live_event_statistics.py
+python -m pytest --asyncio-mode=auto -q --tb=short tests/test_odi_engine_v2.py \
+  tests/test_odi_approach.py tests/test_sim_long.py tests/test_final_over_drama.py \
+  tests/test_tournament_intelligence.py
+```
 
 ## Tournament Intelligence integration into main
 
@@ -22,7 +35,7 @@
 
 - Integrated ODI branch `1e5e99b` with main at `f972c5f` on the owner's request. The merge preserves the newer Tournament Studio and auction commits. ODI V2 remains the default code path for new ODI matches, and the settings snapshot stays pinned for existing games.
 - The baseline command `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_final_over_drama.py tests/test_live_event_cipl_parity.py tests/test_long_format_matches.py tests/test_tournament_studio.py` passed 201 tests on `f972c5f`. The merged tree passed 255 tests with `PYTHONPATH=/tmp/ccm26-odi-main-deps` and the same command plus `tests/test_odi_engine_v2.py tests/test_sim_long.py tests/test_event_studio.py::test_official_odi_pins_reference_and_finishes_fifty_over_state`. The temporary directory supplied Hypothesis. JavaScript syntax and Git whitespace checks passed.
-- The existing ODI mixed-sample all-out finding is tracked in `docs/odi-v2-validation.md`. The next scoring task is to calibrate lower-order survival against a fresh development split and repeat the independent and paired checks.
+- Lower-order survival was recalibrated in the handover follow-up above. The remaining mixed-sample all-out finding is tracked in `docs/odi-v2-validation.md`.
 
 ## ODI Approach match parity
 
@@ -1417,10 +1430,9 @@ rolls back together — but the seed makes a replay identical
 (`rng_for(seed, f"delivery:{step}:{tick}")`), so nothing a spectator saw can
 change underneath them.
 
-## Pending
+## Follow-up verification
 
-- `BOT_COMMANDS.md` (99 KB generated reference) not regenerated.
-- PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and Chromium runs.
+The handover follow-up above records the updated `BOT_COMMANDS.md` reference and the database and browser checks.
 
 ### Deliberately out of scope (decided, documented)
 
@@ -1437,24 +1449,11 @@ change underneath them.
   be deleted would be worse. The parity test asserts the controls are
   *reachable* between overs instead.
 
-## Exact next implementation step
+## Staging check
 
-The plan's scope is complete; what remains is verification that this container
-cannot do alone.
-
-1. Run the PostgreSQL pass — the resolver's borrowed-session path (`db=`), the
-   `in_progress` index hit and `studio.lock(skip_locked=True)` all behave
-   differently there, and the last is a no-op on SQLite:
-   `CCM26_EVENT_TEST_POSTGRES=<dsn> python3 -m pytest -q --asyncio-mode=auto
-   tests/test_match_resolver.py tests/test_live_event_cipl_parity.py
-   tests/test_live_event_gameplay_registration.py tests/test_event_competitions.py
-   -k 'not miniapp'`
-2. Run the Chromium cases (they `importorskip` and were skipped here).
-3. Regenerate `BOT_COMMANDS.md` if the project has a generator for it; otherwise
-   hand-edit `/rcl`'s line to match `services/command_catalog.py`.
-4. Staging check of the one thing no test covers: that a real Telegram client
-   renders the pinned-HTML over recap and the spaced final-over cards as
-   intended. The transport is asserted, the appearance is not.
+On a connected staging bot, play through a Live Event chase and verify the
+pinned HTML over recap and the spacing of the final-over cards in native
+Telegram. The integration suite exercises the transport with a test bot.
 
 ## Modified files
 
@@ -1537,7 +1536,7 @@ Both new behavioural fixes were verified to **fail without the change**: the
 media-timing test fails when the `media_only` pass is removed, and the parity
 harness was red on all three gaps before they were closed.
 
-Not yet run: PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and the Chromium cases.
+See the handover follow-up above for PostgreSQL and Chromium results.
 
 **Three flaky assertions were caught and fixed before they shipped**, all the
 same root cause — the engine's drama and wicket outcomes are not reproducible,
