@@ -17,6 +17,7 @@ from models import MatchState, User
 from models_events import StudioCompetition, StudioFixture, StudioGame
 from services import event_studio as studio
 from services import event_studio_competition as competitions
+from services import event_studio_participation as participation
 from services import event_studio_play as play
 from services import match_resolver as mr
 from tests.test_event_competitions import _new, _users  # noqa: F401
@@ -182,12 +183,7 @@ def test_multiplayer_fixture_resolves_for_both_captains(sessions, monkeypatch):
         assert set(ref.actor_tgs) == {first.telegram_id, second.telegram_id}
 
 
-def test_one_live_fixture_per_captain_is_enforced_by_the_services(sessions, monkeypatch):
-    """Starting a second fixture is refused, so the resolver has one answer.
-
-    ``event_studio_competition._launch`` holds this rule. It is the reason a bare
-    command can resolve without asking the player which fixture they meant.
-    """
+def test_another_live_event_is_refused_while_a_fixture_is_active(sessions, monkeypatch):
     monkeypatch.setattr(competitions, "randbelow", lambda _: 0)
     with sessions() as db:
         config = _tournament_config(_campaign_config(db))
@@ -196,8 +192,9 @@ def test_one_live_fixture_per_captain_is_enforced_by_the_services(sessions, monk
         host = _users(db)[0]
         live = _solo(db, host, here, chat_id=-691)
 
-        with pytest.raises(ValueError, match="already has an active Event fixture"):
+        with pytest.raises(participation.AlreadyParticipating) as blocked:
             _solo(db, host, elsewhere, chat_id=-999)
+        assert blocked.value.current["event_id"] == here.id
         db.rollback()
 
         assert mr.event_fallback(host.telegram_id, chat_id=-691, db=db).id == live.id
@@ -221,7 +218,9 @@ def test_a_fixture_hosted_in_this_group_is_preferred(sessions, monkeypatch):
 
         # A second live fixture for the same captain, hosted in another group,
         # with a higher id so "newest first" alone would pick it.
-        competitions.create(db, host, elsewhere.id, "solo", "team-0", NOW, chat_id=-999)
+        with monkeypatch.context() as legacy:
+            legacy.setattr(participation, "active", lambda *_: [])
+            competitions.create(db, host, elsewhere.id, "solo", "team-0", NOW, chat_id=-999)
         db.commit()
         other = db.scalar(select(StudioFixture)
                           .where(StudioFixture.id != in_group.id,
@@ -331,7 +330,9 @@ def test_a_tournament_fixture_outranks_a_campaign_game(sessions, monkeypatch):
         _event, user, game = _campaign_game(db, campaign)
         tournament = _publish_as(db, _tournament_config(campaign),
                                  "Both Cup", "both-cup")
-        fixture = _solo(db, user, tournament)
+        with monkeypatch.context() as legacy:
+            legacy.setattr(participation, "active", lambda *_: [])
+            fixture = _solo(db, user, tournament)
         assert game.status == mr.LIVE_STATUS
 
         ref = mr.event_fallback(user.telegram_id, db=db)

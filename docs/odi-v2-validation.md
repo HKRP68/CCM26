@@ -1,6 +1,6 @@
 # ODI V2 validation
 
-V2 is the default for new ODIs by explicit owner request. The independent historical comparison and focused legality checks passed. The mixed all-out frequency and repository regression gaps remain open.
+V2 is the default for new ODIs. The original and recalibrated configurations both passed the independent historical comparison and legality checks. First-innings all-outs remain frequent in the mixed stress schedule.
 
 ## Full seeded simulations
 
@@ -59,7 +59,7 @@ Both shortened samples finished without legality or scorecard reconciliation err
 
 ## Matched stress comparison
 
-Each engine played 256 full-length fixtures with the same seed schedule, varying team rating gaps, surfaces, weather and phase-weighted intents. V1 has five native pitch profiles. On surfaces outside that list it uses its fallback profile. The wider V2 sample exposed a release concern even though the neutral holdout passed. V2 was all out in 190 first innings, up from 122 for V1, and its average chase score dropped by 50.7 runs. The mixed schedule combines harder surfaces with rating gaps and is unsuitable for direct comparison with the historical competitions. [V1 mixed report](odi-v2-validation/baseline-mixed-256.json) · [V2 mixed report](odi-v2-validation/v2-mixed-256.json)
+Each engine played 256 full-length fixtures with the same seed schedule, varying team rating gaps, surfaces, weather and phase-weighted intents. V1 has five native pitch profiles. On surfaces outside that list it uses its fallback profile. The original V2 sample was all out in 190 first innings, up from 122 for V1, and its average chase score dropped by 50.7 runs. The mixed schedule combines harder surfaces with rating gaps. The neutral run provides the historical comparison. [V1 mixed report](odi-v2-validation/baseline-mixed-256.json) · [Original V2 mixed report](odi-v2-validation/v2-mixed-256.json)
 
 | First-innings measure | V1 | V2 |
 | --- | ---: | ---: |
@@ -72,6 +72,28 @@ Each engine played 256 full-length fixtures with the same seed schedule, varying
 | Bowling economy | 5.89 | 5.17 |
 
 Sampled before the full runs finished, peak worker RSS reached approximately 70 MiB on V1 and 65 MiB on V2. The 256-match runs took place under other active workload. Their per-over 95th percentiles were approximately 7 ms on both versions. Those are local inference and state-update timings. [V1 timings](odi-v2-validation/baseline-mixed-256.json) · [V2 timings](odi-v2-validation/v2-mixed-256.json)
+
+## Lower-order calibration
+
+The 2022–2024 men's development split contains 370 matches. Batters at positions 8–11 were dismissed 721 times over 13,426 legal deliveries faced in first innings, a 5.37% rate. The analysis used the committed match IDs and ordered the public Cricsheet deliveries by match, innings, over and ball. Batting position comes from the first appearance of each striker or non-striker. [Development split](../data/simulation_reference/odi-international-v2/male_development.json) · [Cricsheet delivery data](https://github.com/peteowen1/bouncerdata/releases/tag/cricsheet)
+
+Probability settings 2.1 reduce the extra wicket pressure on batting positions 8–11, where the model already accounts for wickets lost and the batter's rating. The reduction increases with batting position and leaves the rating advantage intact. Existing ODI matches continue to use their saved probability settings.
+
+| First-innings measure | Original V2 mixed | Recalibrated V2 mixed | Recalibrated V2 neutral |
+| --- | ---: | ---: | ---: |
+| Matches | 256 | 256 | 160 |
+| Lower-order dismissals per ball faced | 9.23% | 7.00% | 5.47% |
+| All out | 190 | 179 | 67 |
+| Mean runs | 231.6 | 238.4 | 274.8 |
+
+All three runs passed legality and scorecard reconciliation. The paired mixed schedule still produced 179 first-innings all-outs in 256 matches. The neutral run passed the phase and innings-mean tolerances against the independent 2025–2026 holdout. Its first-innings all-out rate was 41.9%, compared with 42.9% in the holdout.
+
+Run these commands to repeat the matched schedule and the independent neutral holdout. The original run used `config/odi_v2.json` from `2028ec7` with the same seed and fixture schedule.
+
+```sh
+python -m tools.calibrate_odi_approach --n 256 --arm mixed --seed 261923 --jobs 2 --out /tmp/odi-mixed.json
+python -m tools.calibrate_odi_approach --n 160 --arm neutral --holdout --seed 261923 --jobs 2 --out /tmp/odi-neutral.json
+```
 
 ## Software checks
 

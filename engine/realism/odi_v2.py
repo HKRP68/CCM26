@@ -45,6 +45,8 @@ def validate(config):
             or set(config["bowling"]) != {"defensive", "balanced", "mixed", "variation", "aggressive"}
             or config["ball_rules"] not in {"one", "two", "two_then_one"}):
         raise ValueError("Invalid ODI V2 configuration.")
+    if not 0 <= config.get("lower_order_wicket_relief", 0) <= 1:
+        raise ValueError("Invalid ODI V2 lower-order wicket relief.")
     for key, width in (("pitch", 6), ("pitch_envelope", 5), ("batting", 3), ("bowling", 3)):
         if any(len(row) != width or not all(math.isfinite(value) for value in row)
                for row in config[key].values()):
@@ -226,10 +228,13 @@ def baseline(ctx, cfg):
                 + 0.055 * fatigue - 0.025 * heat * settled + 0.020 * stand
                 + 0.014 * stand * x["chemistry"] + 0.026 * dew - 0.054 * tail
                 - 0.028 * fielding - 0.10 * degradation + evidence)
+    # Historical wicket state, ratings and batting position already penalize
+    # weak tails. New match settings pin the correction to their combined risk.
+    tail_relief = cfg.get("lower_order_wicket_relief", 0) * tail
     wicket_log = (-0.55 * edge + danger + 0.13 * (0.43 - settled)
                   - 0.051 * confidence + 0.028 * recent_wickets * (1 - settled)
                   - 0.068 * stand - 0.09 * fatigue + 0.045 * fielding
-                  + 0.07 * tail - 0.03 * dew + 0.011 * dots)
+                  + 0.07 * tail - tail_relief - 0.03 * dew + 0.011 * dots)
     runs = run_expectancy(base) * pitch_runs * cfg["phase_scoring"][ctx.phase] * math.exp(bounded(runs_log, -0.53, 0.43))
     wicket = base["Wicket"] * pitch_wickets * math.exp(bounded(wicket_log, -0.72, 0.82))
     extras = bounded(base["Extras"] * (1 + (74 - bowler) * 0.004 + 0.19 * dew + 0.12 * wind),
