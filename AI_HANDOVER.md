@@ -1,3 +1,10 @@
+## Handover follow-up on `2028ec7`
+
+- Checked the pending auction entries against GitHub. Paused owner trading is on main in `0f2947e`. Auction Intelligence phases 3–5 shipped in PR #550.
+- Updated the `/rcl` entry in `BOT_COMMANDS.md` for current Live Event routing. The repository has no generator for that reference.
+- A fresh PostgreSQL 16.2 schema from `2028ec7` failed with `auction_intel_enabled is of type boolean but default expression is of type integer` in the Live Event integration suite. `models.py` now uses a Boolean SQL default, consistent with the existing startup migration in `database.py`.
+- Next, rerun the Live Event resolver, gameplay, competition and statistics suites against disposable PostgreSQL and Chromium. Calibrate ODI lower-order survival against historical development data and rerun the independent checks. Telegram rendering on a deployed bot still requires staging access.
+
 ## Tournament Intelligence integration into main
 
 - Transplanted the opt-in upgrade from `e325760` onto current main at `58af3d1` on the owner's request. Preserved the existing Mini App registration, stage navigation, and command menu behavior. All intelligence modules default to off.

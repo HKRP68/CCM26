@@ -1273,7 +1273,7 @@ class GameConfig(Base):
     # but the default and server_default are True so an existing single-row
     # config keeps the framework available after migration.
     auction_intel_enabled = Column(Boolean, default=True, nullable=False,
-                                   server_default=text("1"))
+                                   server_default=text("true"))
     # GSpin gem range (for blue outcome)
     gspin_gem_min = Column(Integer, default=3)
     gspin_gem_max = Column(Integer, default=150)
