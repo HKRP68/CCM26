@@ -1,5 +1,24 @@
 # Tournament Dynamics — Advanced Team Management & Captaincy System
 
+### Post-merge follow-up — `/dynamics` admin command (DONE, this session)
+PR #555 (the whole feature) merged to `main`. The one piece left out of scope
+was an in-chat way to turn the system on, so this adds the **`/dynamics`** bot-admin
+command (branch restarted from latest `main`). It flips the global master switch,
+a tournament's opt-in, and the sub-flags — no DB access needed — and prints a
+status read-out of both gates.
+- `handlers/tournament_admin.py`: `dynamics_handler` + helpers (`_dyn_onoff`,
+  `_dyn_get_or_create_row`, `_dyn_status_text`, `_DYN_SUBFLAGS`/`_DYN_SUB_LABEL`/`_DYN_USAGE`).
+- `bot.py`: registered `CommandHandler(["dynamics","teamdynamics","tdynamics"])`
+  and added it to `ADMIN_MENU_COMMANDS` (admin-only slash bucket).
+- `handlers/tournament_help.py`: `/dynamics` line in the admin "Running tournament" section.
+- `docs/tournament-dynamics.md`: "Turning it on" now documents `/dynamics` as the
+  recommended path.
+- Tests: `tests/test_dynamics_admin.py` (9 tests — master on/off creates/updates the
+  row, per-tournament opt-in incl. master-off warning, sub-flag toggles, status both
+  gates, non-admin blocked). Uses `_module_swap` to save/restore
+  `handlers.tournament_admin` symmetrically (a bare pop polluted `test_season_archive`).
+  Combined run with dynamics + bot + season_archive suites → **158 passed**, no new failures.
+
 Building the 12-system Team Management feature (morale, unity, captain role bonus,
 captain performance, CPI, captaincy factors, small-team factors, club reputation,
 fans, campaign momentum, captain decision review). Plan:

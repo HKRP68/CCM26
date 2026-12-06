@@ -497,6 +497,7 @@ ADMIN_MENU_COMMANDS = (
     ("tpointsclear", "Admin: clear a team's points adjustment"),
     ("taddmatch", "Admin: record a fixture from a bot match id or a replied scorecard"),
     ("tfixsync", "Admin: un-stick fixtures still showing as live"),
+    ("dynamics", "Admin: turn the Team Management (Tournament Dynamics) system on/off"),
     ("tournamentonly", "Admin: restrict a user to tournament games"),
     ("remindmatch", "Admin: nudge two teams to play their pending fixture"),
 )
@@ -2248,7 +2249,7 @@ def main():
         from handlers.tournament_admin import (
             tpoints_handler, tpointsclear_handler, taddmatch_handler,
             taddmatch_callback, tfixsync_handler, CB_IMPORT,
-            tratingrule_handler, tseasons_handler,
+            tratingrule_handler, tseasons_handler, dynamics_handler,
             tsim_handler, tsim_callback, CB_SIM,
             tsetchat_handler, tdeadline_handler, tdeadline_callback,
             tfixturemode_handler,
@@ -2268,6 +2269,8 @@ def main():
         app.add_handler(CommandHandler(["tfixsync", "tfixheal"], tfixsync_handler))
         app.add_handler(CommandHandler(["tratingrule", "tratingrules"], tratingrule_handler))
         app.add_handler(CommandHandler(["tseasons", "tseason"], tseasons_handler))
+        app.add_handler(CommandHandler(["dynamics", "teamdynamics", "tdynamics"],
+                                       dynamics_handler))
         app.add_handler(CommandHandler(["tsim", "tsimulate"], tsim_handler))
         # /tourhelp — every tournament command on one card (admin sections for
         # bot admins). Advertised from /commands and the tournament hubs: the

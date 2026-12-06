@@ -21,6 +21,22 @@ Two switches must both be on for anything to happen:
 2. **Per-tournament opt-in** — `Tournament.dynamics_enabled` on the specific
    tournament.
 
+**From chat (recommended):** bot admins use the **`/dynamics`** command — no
+database access needed:
+
+- `/dynamics` — show the full status (master, each sub-flag, and per-tournament
+  opt-in for every running tournament).
+- `/dynamics on` / `/dynamics off` — the global master switch (creates the config
+  row on first use).
+- `/dynamics tour on [#id]` / `/dynamics tour off [#id]` — a tournament's opt-in
+  (the `#id` is optional when only one tournament is running).
+- `/dynamics sub <name> on|off` — a sub-system flag (`power`, `reputation`,
+  `fans`, `review`, `letsplay`).
+
+A safe rollout: `/dynamics on`, then `/dynamics tour on #<test-tournament>`,
+play a few fixtures, and check the **📊 Management** tab before opting a live
+tournament in. To stop everything instantly: `/dynamics off`.
+
 `services.tournament_dynamics.is_enabled(session, tournament_id)` is the one
 gate every surface checks (`master AND tournament.dynamics_enabled`). With
 either off, behaviour is **byte-identical to before the feature existed**: no
