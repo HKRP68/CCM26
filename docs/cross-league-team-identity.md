@@ -40,6 +40,7 @@ Affected resolvers:
 | `handlers/challenge.py` `_resolve_team_id` / `_league_squad_sizes` | saved-XI + bot-pick keyed across leagues |
 | `handlers/cipl_play.py` `_resolve_challenge_team_id` / `_resolve_team_identity` | wrong scorecard code / colour |
 | `services/card_identity.py` `_challenge_team` | wrong crest / colour on cards |
+| `services/bot_xi_builder.py` `build_league_team_xi` | wrong squad for an /lpmulti league team when no league id |
 
 ## The fix
 

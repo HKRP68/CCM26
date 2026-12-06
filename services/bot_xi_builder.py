@@ -510,10 +510,13 @@ def build_league_team_xi(session, league_id, team_name):
     league = session.get(ChallengeLeague, int(league_id)) if league_id else None
     if league_id and league is None:
         return [], [], "That league no longer exists — pick again."
-    query = session.query(ChallengeTeam).filter(ChallengeTeam.name == team_name)
-    if league is not None:
-        query = query.filter(ChallengeTeam.league_id == league.id)
-    team = query.first()
+    # Strict, league-scoped identity: a team is only ever resolved inside its
+    # own league, never by a global name scan that could match another league's
+    # same-named team.
+    from services import challenge_identity
+    team = challenge_identity.resolve_team(
+        session, team_name=team_name,
+        league_id=(league.id if league is not None else None))
     if team is None:
         return [], [], "That team no longer exists."
     players = (session.query(ChallengePlayer)

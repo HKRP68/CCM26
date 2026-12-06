@@ -31,6 +31,10 @@ league *key* (short_code/command/name). When that league resolution returned
   restore. `_cipl_challenge_team_id` falls back to it for casual matches.
 - `services/card_identity.py`: `_challenge_team` is strict (id-first, else
   league-scoped only); `team_logo_png`/`team_colour` thread `challenge_team_id`.
+- `services/bot_xi_builder.py`: `build_league_team_xi` (/lpmulti) resolves the
+  team strictly via `challenge_identity` instead of an unscoped name lookup when
+  no league id is present. Auction/draft/trade team→ChallengeTeam lookups were
+  already league-scoped (verified, unchanged).
 - `services/challenge_squad.py` was already FK-first + unambiguous-only; unchanged.
 - Admin copy (`admin.py` ~17555) already creates independent team + player ids
   while sharing `source_player_id` (master card) — verified, unchanged.
