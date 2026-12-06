@@ -188,6 +188,13 @@ def project_first_innings(state):
     bowled = _balls_bowled(state)
     remaining = max(0, innings_balls - bowled)
 
+    if (state.get("odi_settings") or {}).get("version") == "odi-approach-2":
+        from services import odi_approach
+        estimate = odi_approach.projection(state)
+        return {"runs": runs, "wickets": wkts, "expected": estimate["total"],
+                "low": estimate["low"], "high": estimate["high"], "approximate": False,
+                "complete": wkts >= wicket_limit or remaining <= 0}
+
     # All out, or the innings has run its full distance: nothing to project.
     if wkts >= wicket_limit or remaining <= 0:
         return {"runs": runs, "wickets": wkts, "expected": runs,

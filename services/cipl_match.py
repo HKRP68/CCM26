@@ -764,6 +764,10 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
             raise odi.ODIUnavailable(
                 f"ODI requires two XIs with at least {overs} overs of legal bowling capacity.")
         odi_settings = odi_settings if odi_settings is not None else odi.new_settings()
+    if rng_seed is None:
+        rng_seed = random.SystemRandom().randrange(1 << 62)
+    weather_rng = (random.Random(f"{rng_seed}/odi-weather")
+                   if ball_format == "ODI" and odi_settings["version"] == "odi-approach-2" else None)
     bat_stats = {str(p["roster_id"]): _new_bat_stat() for p in bat_xi}
     bowl_stats = {str(p["roster_id"]): _new_bowl_stat() for p in bowl_xi}
     return {
@@ -829,7 +833,7 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         # callers) — drives the environmental weight hook in the ball loop.
         # ``weather_drift.plan`` adds the in-match forecast: weather and dew
         # that change as the match goes on (never rain).
-        "conditions": (weather_drift.plan(conditions, overs)
+        "conditions": (weather_drift.plan(conditions, overs, rng=weather_rng)
                        if conditions else conditions),
         "wicket_limit": WICKET_LIMIT,
         # Dramatic-finish steering (armed at the innings break for 20-over chases).
@@ -847,7 +851,7 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         # reproducible from this seed and never collide with another concurrent
         # match's global random state. ``engine_version`` pins the engine that
         # produced them, for debugging a saved match.
-        "rng_seed": rng_seed if rng_seed is not None else random.SystemRandom().randrange(1 << 62),
+        "rng_seed": rng_seed,
         "engine_version": odi_settings["version"] if ball_format == "ODI" else ENGINE_VERSION,
         # Balanced Drama preset recorded at match creation (Codex Prompt 05,
         # §19/§20), so a competition records the engine version and preset used
@@ -2214,7 +2218,11 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         approach_ctx = {} if is_odi else resume.get("approach_ctx") or approach_context(state, bowler)
     # The name of the special combination these two picks make (None for most
     # pairs) and the line that describes the over they tend to produce.
-    combo_name, combo_flavour = approach_modifiers.over_flavour(bat_app, bowl_app)
+    is_odi_v2 = is_odi and odi.odi_v2.active(odi.settings(state))
+    if is_odi_v2:
+        combo_name, combo_flavour = odi.odi_v2.combination(bat_app, bowl_app, pitch, approach_phase(state))
+    else:
+        combo_name, combo_flavour = approach_modifiers.over_flavour(bat_app, bowl_app)
 
     ball_history = list(state.get("ball_history", []))
     streaks = dict(state.get("batter_streaks", {}))
@@ -3043,6 +3051,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     bws["last_over_wickets"] = bws["wickets"] - bowl_wkts_before
     approach_carry = approach_modifiers.combo_carry(
         bat_app, bowl_app, over_runs, over_wkts) if over_completed else None
+    if is_odi_v2:
+        approach_carry = {"rotate": True} if over_completed and combo_name == "Tactical Chess" else None
     state["approach_carry"] = approach_carry
     # Track the current bowling spell for The Hundred's 5/10-ball rule: a bowler
     # may bowl up to two consecutive sets, then must hand the ball over. (Unused
@@ -3117,6 +3127,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # pitch_stats rates every approach per six balls — so it needs the
             # denominator rather than assuming one.
             "balls": balls_this_over,
+            **({"target": state.get("target"), "overs_limit": state["overs"]}
+               if is_odi_v2 else {}),
             "combo": combo_name,
             # The over's ball marks. Kept only because the match analysis report
             # lists the duel over by over; ``last_over_timeline`` above holds the
@@ -3587,6 +3599,8 @@ def end_first_innings(state):
     state["inn1_fow"] = state["fow"]
     state["inn1_timeline"] = state["timeline"]
     state["inn1_over_runs"] = list(state.get("over_runs") or [])
+    if state.get("engine_version") == "odi-approach-2":
+        state["odi_first_balls"] = balls_bowled(state)
     # Per-over wickets snapshot, frozen for the 2nd-innings score comparison.
     state["inn1_over_wkts"] = list(state.get("over_wkts") or [])
     # v3.0 traces, frozen for the match analysis report. The chase history and

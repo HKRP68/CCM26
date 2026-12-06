@@ -12,6 +12,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from models import ChallengeLeague, ChallengePlayer, ChallengeTeam, FantasyLeague, Match, User
+from services import challenge_identity
 from services import match_rich
 from services import challenge_rich as chr_
 from services import rich_message as R
@@ -1232,20 +1233,26 @@ def _team_button_label(prefix, team_name):
     return f"{prefix} {code} XI" if code else f"{prefix} XI"
 
 
-def _team_short_code(team_name, league_key=None, session=None):
+def _team_short_code(team_name, league_key=None, session=None, team_id=None):
+    """Short code (branding) for a team, resolved strictly within its league.
+
+    ``team_id`` is the authoritative identity when the caller has it. Otherwise
+    the stored ``short_name`` is read only from a team resolved inside the given
+    ``league_key``'s league — never from a global name scan, which would leak a
+    same-named team's branding from another league. With no league context the
+    code is derived from the name's initials instead.
+    """
     team_name = (team_name or "").strip()
-    if not team_name:
+    if not team_id and not team_name:
         return ""
     if team_name in IPL_TEAM_META:
         return IPL_TEAM_META[team_name][0]
-    if session is not None:
+    if session is not None and (team_id or league_key):
         try:
-            query = session.query(ChallengeTeam).filter(ChallengeTeam.name == team_name)
-            if league_key:
-                league = _get_challenge_league_record(session, league_key)
-                if league is not None:
-                    query = query.filter(ChallengeTeam.league_id == league.id)
-            team = query.first()
+            league = _get_challenge_league_record(session, league_key) if league_key else None
+            team = challenge_identity.resolve_team(
+                session, team_id=team_id, team_name=team_name,
+                league_id=(league.id if league is not None else None))
             short = (getattr(team, "short_name", None) or "").strip() if team else ""
             if short:
                 return short.upper()
@@ -1309,36 +1316,91 @@ def _challenge_created_text(draft, session=None):
     return "\n".join(lines)
 
 
+def _side_team_id(draft, side):
+    """The ChallengeTeam.id pinned on the draft for ``side`` at selection, or None.
+
+    This is the authoritative identity: it is stored the moment a team is chosen
+    (see ``_pin_team_identity``) and does not depend on re-resolving a name or a
+    league key later, so a same-named team in another league can never be
+    substituted downstream.
+    """
+    if side not in ("host", "target"):
+        return None
+    raw = (draft or {}).get(f"{side}_team_id")
+    try:
+        return int(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _resolve_team_id(session, draft, side):
     """Return the ChallengeTeam.id for ``side``'s team in this draft, or None.
 
-    League-scoped (filters by the draft's league), so the same team name in two
-    leagues maps to two distinct ids — the key used to remember a user's last XI
-    per team.
+    Prefers the id pinned at selection time (``{side}_team_id``) — the stable,
+    league-scoped identity. Falls back, for legacy drafts that predate pinned
+    ids, to an exact league-scoped name lookup via the centralized strict
+    resolver. Never performs an unscoped cross-league name lookup, so the same
+    team name in two leagues maps to two distinct ids — the key used to remember
+    a user's last XI per team.
     """
     team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
-    if not team_name:
-        return None
     # An Auction League squad shares its franchise's NAME with the league team
     # but not its players: remembering its XI against that team would
     # overwrite the captain's saved /cipl XI with eleven strangers.
     if draft.get("mode") in INLINE_SQUAD_MODES:
         return None
+    pinned = _side_team_id(draft, side)
+    if not pinned and not team_name:
+        return None
     try:
         league = _resolve_draft_league(session, draft, side)
-        if league is None:
-            # No resolvable league means we can't pin the team to one league;
-            # disable XI memory rather than risk a same-named team in another
-            # league and break per-team isolation.
-            return None
-        team = (session.query(ChallengeTeam)
-                .filter(ChallengeTeam.name == team_name,
-                        ChallengeTeam.league_id == league.id)
-                .first())
-        return team.id if team else None
+        league_id = league.id if league is not None else None
+        team = challenge_identity.resolve_team(
+            session, team_id=pinned, team_name=team_name, league_id=league_id)
+        return team.id if team is not None else None
     except Exception:
         logger.exception("Failed to resolve challenge team id for XI memory")
         return None
+
+
+def _pin_team_identity(draft, side, session=None):
+    """Resolve ``side``'s selected team to its ChallengeTeam.id and pin it.
+
+    Stores ``{side}_team_id`` and ``{side}_league_id`` on the draft the moment a
+    team is chosen, so every later step (XI picker, saved XI, bot XI, scorecard,
+    stats, match state) uses the stable id instead of re-resolving a name. Pins
+    nothing for modes whose squads live on the draft (``INLINE_SQUAD_MODES``) —
+    their "team" is not a league ``ChallengeTeam``. Best-effort: a resolution
+    failure leaves the id unset (the legacy name path still applies) and never
+    interrupts selection.
+    """
+    if side not in ("host", "target"):
+        return None
+    if draft.get("mode") in INLINE_SQUAD_MODES:
+        return None
+    team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
+    if not team_name:
+        return None
+    own_session = session is None
+    if own_session:
+        session = get_session()
+    try:
+        league = _resolve_draft_league(session, draft, side)
+        if league is None:
+            return None
+        team = challenge_identity.resolve_team(
+            session, team_name=team_name, league_id=league.id)
+        if team is None:
+            return None
+        draft[f"{side}_team_id"] = int(team.id)
+        draft[f"{side}_league_id"] = int(league.id)
+        return int(team.id)
+    except Exception:
+        logger.exception("Failed to pin challenge team identity for %s", side)
+        return None
+    finally:
+        if own_session:
+            session.close()
 
 
 def _persist_last_xi(draft, side, tg_id, player_ids):
@@ -1423,13 +1485,17 @@ def _query_team_players(session, draft, side):
         return inline
 
     team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
-    if not team_name:
+    pinned = _side_team_id(draft, side)
+    if not pinned and not team_name:
         return []
-    query = session.query(ChallengeTeam).filter(ChallengeTeam.name == team_name)
+    # Strict, league-scoped identity: load by the pinned id when present,
+    # otherwise an exact league-scoped name lookup. Never a cross-league name
+    # scan — a team whose league cannot be resolved loads an empty roster rather
+    # than borrowing a same-named team's players from another league.
     league = _resolve_draft_league(session, draft, side)
-    if league is not None:
-        query = query.filter(ChallengeTeam.league_id == league.id)
-    team = query.first()
+    league_id = league.id if league is not None else None
+    team = challenge_identity.resolve_team(
+        session, team_id=pinned, team_name=team_name, league_id=league_id)
     if not team:
         return []
     players = (session.query(ChallengePlayer)
@@ -2372,6 +2438,11 @@ async def launch_cl_tour_match(context, *, message_obj, chat_id, host, target,
         draft["overseas_min"] = int(min_raw) if min_raw is not None else 0
         draft["overseas_max"] = int(max_raw) if max_raw is not None else 11
 
+    # Both teams are already chosen for a CL Tour fixture: pin their stable
+    # ChallengeTeam ids now so the whole match runs off ids, not names.
+    _pin_team_identity(draft, "host", session)
+    _pin_team_identity(draft, "target", session)
+
     # The teams are already set, so the next step is the host's pitch pick —
     # exactly the message the normal flow posts once both teams are chosen. Send
     # it to the tour chat (not wherever the Play button was tapped) so the whole
@@ -3033,10 +3104,14 @@ def _league_squad_sizes(session, draft):
 
     try:
         league = _resolve_draft_league(session, draft)
+        if league is None:
+            # No resolvable league → no league to size. Returning {} keeps bot
+            # team selection inside a single league instead of counting (and
+            # colliding) same-named teams from every league.
+            return {}
         query = (session.query(ChallengeTeam.name, func.count(ChallengePlayer.id))
-                 .outerjoin(ChallengePlayer, ChallengePlayer.team_id == ChallengeTeam.id))
-        if league is not None:
-            query = query.filter(ChallengeTeam.league_id == league.id)
+                 .outerjoin(ChallengePlayer, ChallengePlayer.team_id == ChallengeTeam.id)
+                 .filter(ChallengeTeam.league_id == league.id))
         return {name: count for name, count in query.group_by(ChallengeTeam.name).all()}
     except Exception:
         logger.exception("ciplbot: reading league squad sizes failed")
@@ -3190,14 +3265,17 @@ async def challenge_team_callback(update: Update, context: ContextTypes.DEFAULT_
         # Vs the bot there is no second human to wait on: the bot takes one of
         # the remaining teams straight away and the draft moves to the pitch.
         draft["host_team"] = selected_team
+        _pin_team_identity(draft, "host")
         bot_team = _pick_bot_league_team(draft, selected_team)
         if not bot_team:
             await query.answer(
                 "No other team in this league has a full squad to play with.",
                 show_alert=True)
             draft["host_team"] = None
+            draft.pop("host_team_id", None)
             return
         draft["target_team"] = bot_team
+        _pin_team_identity(draft, "target")
         draft["turn"] = "complete"
         await query.answer(f"Selected {selected_team} — bot takes {bot_team}")
         lines = [
@@ -3210,11 +3288,13 @@ async def challenge_team_callback(update: Update, context: ContextTypes.DEFAULT_
         message = "\n".join(lines)
     elif turn == "host":
         draft["host_team"] = selected_team
+        _pin_team_identity(draft, "host")
         draft["turn"] = "target"
         await query.answer(f"Selected {selected_team}")
         message = _team_picker_prompt(draft, "target")
     else:
         draft["target_team"] = selected_team
+        _pin_team_identity(draft, "target")
         draft["turn"] = "complete"
         await query.answer(f"Selected {selected_team}")
         lines = [
@@ -3312,7 +3392,7 @@ async def challenge_multi_league_callback(update: Update, context: ContextTypes.
         return
 
     if choice == "back":
-        for suffix in ("league_key", "league_id", "league_name", "team_codes"):
+        for suffix in ("league_key", "league_id", "league_name", "team_codes", "team_id"):
             draft.pop(f"{side}_{suffix}", None)
         (draft.get("side_overseas") or {}).pop(side, None)
         draft["teams"] = []

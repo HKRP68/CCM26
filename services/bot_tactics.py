@@ -54,7 +54,7 @@ from engine.ball_outcome import (DEFAULT_SCORING_MATRIX, PITCH_SCORING_MATRIX,
 from engine import ground_config, pitch_registry
 from engine import batter_confidence
 from engine.realism import win_probability
-from engine.realism import odi
+from engine.realism import odi, odi_v2
 from services import odi_approach
 from services import cipl_match
 
@@ -690,7 +690,7 @@ def _fingerprint(state, bowler):
         cfg = odi.settings(state)
         picked_bowler = bowler if bowler is not None else state.get("current_bowler") or {}
         return ("ODI", state.get("match_id"), cfg["version"], cfg["reference_sha256"],
-                ctx.innings, ctx.balls_bowled, ctx.wickets, ctx.target, ctx.runs,
+                ctx.innings, ctx.innings_balls, ctx.balls_bowled, ctx.wickets, ctx.target, ctx.runs,
                 ctx.pitch, ctx.dew, ctx.bat_rating, ctx.bowl_rating, ctx.balls_faced,
                 ctx.batter_runs, ctx.batting_position, ctx.bat_style, ctx.bowl_style,
                 ctx.bowl_hand, ctx.free_hit, tuple(ctx.extra.items()),
@@ -737,6 +737,11 @@ def _odi_payoff_matrix(state, bowler):
     settled_value = 2 * min(1, ctx.balls_faced / 45)
     price = (3.1 + 0.22 * overs_to_bat + settled_value) * tail
     price *= 1.0 + max(0, 5 - hand) * 0.13
+    if odi_v2.active(cfg):
+        # A long innings turns over several batting positions after a wicket.
+        # As resources expire, immediate runs gradually become more valuable.
+        price = (3.4 + 0.32 * overs_to_bat + 2.5 * (1 - ctx.extra["depth"])
+                 + settled_value) * (1 + max(0, 6 - hand) * 0.12)
     projected = ctx.runs + odi_approach.mean_remaining(ctx.balls_remaining, hand, ctx, cfg, edge=edge)
     par = odi_approach.mean_remaining(ctx.innings_balls, 10, ctx, cfg)
     if projected > par:

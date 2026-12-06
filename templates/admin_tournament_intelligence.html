@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{{ tour.name }} · Tournament Intelligence{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block content %}
+<div class="tournament-hero">
+  <div class="hero-content">
+    <div class="hero-left">
+      <div class="hero-text">
+        <h1 class="hero-title">Tournament Intelligence</h1>
+        <p>{{ tour.name }}</p>
+        <a class="btn" href="{{ url_for('admin_tournament_detail', tournament_id=tour.id) }}">Tournament settings</a>
+        <a class="btn" href="{{ url_for('admin_tournament_dashboard', tournament_id=tour.id) }}">Fixtures and standings</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Features</h2>
+  <p>Telegram views use the tournament announcement group. Owners and co-owners can also open their tournaments in the Mini App.</p>
+  <p>Use <code>/thub #{{ tour.id }}</code> to open the Telegram hub. Progress announcements use the existing tournament channels.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.5rem;">
+      {% for key, label in features.items() %}
+      <label><input type="checkbox" name="{{ key }}"{% if config.get(key) %} checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+    </div>
+    <h3>Module settings</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.75rem;">
+      <label>Availability duration (minutes)<input name="availability_minutes" type="number" min="5" max="720" value="{{ config.availability_minutes }}"></label>
+      <label>Recent form window (matches)<input name="form_window" type="number" min="1" max="20" value="{{ config.form_window }}"></label>
+      <label>Minimum balls per phase<input name="min_phase_balls" type="number" min="1" max="240" value="{{ config.min_phase_balls }}"></label>
+      <label>Progress interval (completed matches)<input name="pulse_every" type="number" min="1" max="100" value="{{ config.pulse_every }}"></label>
+      <label>Progress cooldown (minutes)<input name="pulse_cooldown" type="number" min="10" max="1440" value="{{ config.pulse_cooldown }}"></label>
+      <label>Inactivity reminder threshold (hours)<input name="inactivity_hours" type="number" min="24" max="720" value="{{ config.inactivity_hours }}"></label>
+      <label>Completion thresholds (percent)<input name="pulse_thresholds" maxlength="100" value="{{ config.pulse_thresholds | join(', ') }}"></label>
+    </div>
+    <p>
+      <label><input type="checkbox" name="pulse_counts"{% if config.pulse_counts %} checked{% endif %}> Announce completed match intervals</label>
+      <label><input type="checkbox" name="pulse_percentages"{% if config.pulse_percentages %} checked{% endif %}> Announce completion thresholds</label>
+    </p>
+    <button class="btn btn-primary" type="submit">Save intelligence settings</button>
+  </form>
+</section>
+{% if activity %}
+<section class="card">
+  <h2>Activity and reconciliation</h2>
+  <p>{{ activity.progress.completed }}/{{ activity.progress.confirmed }} confirmed fixtures completed · {{ activity.progress.live }} live · {{ activity.progress.remaining }} remaining.</p>
+  <p>{{ activity.pending_challenges }} unanswered challenges · {{ activity.job_retries }} channel jobs awaiting retry · {{ activity.without_scorecard }} results without scorecards.</p>
+  <p>Current deadline (UTC) · {{ activity.deadline or "No deadline configured" }}</p>
+  {% if activity.drift %}<p>Standings discrepancies · {{ activity.drift | join(', ') }}</p>{% endif %}
+  {% if activity.stage_scoped %}<p>For stage standings and adjustments, open Tournament Studio.</p>{% endif %}
+  {% if activity.duplicate_match_ids %}<p>Duplicate match IDs · {{ activity.duplicate_match_ids | join(', ') }}</p>{% endif %}
+  <table>
+    <thead><tr><th>Team</th><th>Completed</th><th>Confirmed</th><th>Last result (UTC)</th></tr></thead>
+    <tbody>{% for entry in activity.teams %}
+      <tr><td>{{ entry.name }}</td><td>{{ entry.completed }}</td><td>{{ entry.total }}</td><td>{{ entry.last or "No recorded result" }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <p><a class="btn" href="{{ url_for('admin_tournament_intelligence', tournament_id=tour.id, export='activity') }}">Export activity CSV</a></p>
+</section>
+{% endif %}
+{% if report %}
+<section class="card">
+  <h2>{{ report.title }}</h2>
+  {% for line in report.lines[1:] %}<p>{{ line }}</p>{% endfor %}
+  {% for result in report.result_cards %}
+  <a class="btn" href="{{ url_for('admin_tournament_intelligence_result', tournament_id=tour.id, fixture_id=result.id) }}">{{ result.teams }} result graphic</a>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

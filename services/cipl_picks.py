@@ -36,6 +36,9 @@ def validate(state, next_action, kind, value):
         raise ValueError("Invalid selection.")
     if next_action != PICK_ACTION[kind]:
         raise ValueError(ALREADY_CHOSEN[kind])
+    if (kind != PICK_NEW_BATSMAN and cipl_match.odi_approach.is_v2(state)
+            and cipl_match.awaiting_new_batsman(state)):
+        raise ValueError("The over is already in progress.")
     if kind == PICK_BOWLER:
         for player in cipl_match.eligible_bowlers(state):
             if player["roster_id"] == value:

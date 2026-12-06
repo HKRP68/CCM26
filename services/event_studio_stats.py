@@ -9,7 +9,7 @@ from models_events import (StudioCompetition, StudioEnrollment, StudioHonourSnap
                            StudioRevision, StudioTeamPerformance)
 from services import cipl_match, event_studio_rules as rules, t20_championship_rich as boards
 from services import t20_championship_stats as stats, tournament_mvp as mvp
-from services.tournament_service import _apply_line, _collect_player_lines
+from services.tournament_service import _apply_line, _collect_player_lines, _line_hattricks
 
 
 def player_key(line):
@@ -215,7 +215,7 @@ def aggregate(matches, *, team=None, stage=None, controller=None):
             acc.update(team_id=side, version=line.get("version"), slug=slug,
                        role=line.get("role") or acc.get("role"))
             before = (acc["highest_score"], acc["highest_score_not_out"])
-            _apply_line(acc, line)
+            _apply_line(acc, line, _line_hattricks(line, {}) if line["bowled"] else 0)
             # A zero-ball opener at the crease is an appearance, as is a DNB.
             acc["matches"] += int(not (line["batted"] or line["bowled"]))
             optional = ("bowl_dots", "keeper_catches", "stumpings", "runouts")

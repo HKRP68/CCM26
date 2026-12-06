@@ -152,6 +152,8 @@ UNPUBLISHED_ON_PURPOSE = {
     "managebatting", "matchremind", "restorematch", "wtctoday",
     # The player menus are at capacity. Events is discoverable in /commands and the MiniApp.
     "events", "eventplay",
+    # Per-tournament opt-in commands. The admin settings and docs link /thub.
+    "thub",
     # Existing tournament/medical commands are on /tourhelp; pause/clear and
     # website shortcuts are in /commands or BOT_COMMANDS.md. Player menus are
     # still at their 100-entry limit after moving auction-only admin entries.

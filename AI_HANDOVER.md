@@ -1,3 +1,183 @@
+## Cross-league team identity isolation (COMPLETE)
+
+**Goal:** stop teams in different leagues that share a name / short name from
+resolving to the same squad, branding or stats. Identity is now the immutable
+`ChallengeTeam.id`, never a name.
+
+**Root cause:** the challenge/match flow tracked teams by *name* and re-resolved
+`(name, league_id)` on every read, where `league_id` came from re-resolving a
+league *key* (short_code/command/name). When that league resolution returned
+`None`, the code dropped the `league_id` filter and did an **unscoped, global**
+`name == team_name` lookup — handing back a same-named team from another league
+(its roster, logo, colour, short code). Found in `_query_team_players`,
+`_team_short_code` (challenge.py), `_resolve_challenge_team_id`,
+`_resolve_team_identity` (cipl_play.py) and `_challenge_team` (card_identity.py).
+
+**Completed so far:**
+- New `services/challenge_identity.py` — the single strict resolver. `resolve_team`
+  prefers an authoritative `team_id` (validated against the expected league),
+  else an exact league-scoped name lookup; **never** an unscoped cross-league
+  scan. `team_in_league`, `resolve_league`, `resolve_team_id` helpers.
+- `handlers/challenge.py`: `_pin_team_identity` stores `{side}_team_id` +
+  `{side}_league_id` the moment a team is selected (interactive callback, vs-bot
+  path, CL-Tour launch). `_side_team_id` accessor. `_resolve_team_id`,
+  `_query_team_players`, `_team_short_code`, `_league_squad_sizes` now go through
+  the strict resolver / prefer the pinned id, and no longer fall back to an
+  unscoped name lookup. Multi "back" clears the pinned id too.
+- `handlers/cipl_play.py`: `_resolve_challenge_team_id` / `_resolve_team_identity`
+  are strict + accept a `team_id`; toss passes the pinned ids. Match state now
+  carries `challenge_team_by_user` (user_id → ChallengeTeam.id) for *all* league
+  matches, so scorecards/crests/colours/stats resolve by id after serialize +
+  restore. `_cipl_challenge_team_id` falls back to it for casual matches.
+- `services/card_identity.py`: `_challenge_team` is strict (id-first, else
+  league-scoped only); `team_logo_png`/`team_colour` thread `challenge_team_id`.
+- `services/bot_xi_builder.py`: `build_league_team_xi` (/lpmulti) resolves the
+  team strictly via `challenge_identity` instead of an unscoped name lookup when
+  no league id is present. Auction/draft/trade team→ChallengeTeam lookups were
+  already league-scoped (verified, unchanged).
+- `services/challenge_squad.py` was already FK-first + unambiguous-only; unchanged.
+- Admin copy (`admin.py` ~17555) already creates independent team + player ids
+  while sharing `source_player_id` (master card) — verified, unchanged.
+
+**Modified files:** `services/challenge_identity.py` (new), `handlers/challenge.py`,
+`handlers/cipl_play.py`, `services/card_identity.py`.
+
+**Known bugs (pre-existing, not from this work):**
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`
+  fails on a clean checkout of this branch (verified before any edit). Asserts a
+  checkbox block count; unrelated to identity resolution.
+
+**Test results:** baseline (pre-change) on the identity-relevant suite =
+`1 failed, 184 passed` (the failure above). After all changes so far = identical
+`1 failed, 184 passed`, i.e. no regressions. Command:
+```sh
+pip install "pytest-asyncio<1"; pip install -r requirements.txt --ignore-installed blinker
+python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_import.py \
+  tests/test_challenge_squad.py tests/test_cipl_duplicate_picker.py \
+  tests/test_ciplbot_team_pick.py tests/test_challenge_league_commands.py \
+  tests/test_retention_previous_squad.py tests/test_live_event_cipl_parity.py \
+  tests/test_cipl_launch_recovery.py --asyncio-mode=auto -q
+```
+
+**Also done since:**
+- `templates/admin_challenge_data.html`: team-detail page shows league name /
+  league id / team id + a scope note.
+- `tools/audit_challenge_identity.py`: read-only audit (duplicate league keys,
+  cross-league shared names, dangling players, contaminated saved XIs, legacy
+  tournament entries → repairable vs needs-reselection). Repairs nothing.
+- `docs/cross-league-team-identity.md`: full root-cause report, fix design,
+  audit, requirement checklist, test results.
+- Tests extended in both named files; audit smoke test added.
+
+**Final test results:**
+- Identity suite: `1 failed, 184 passed` → unchanged after the fix; the one
+  failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) is pre-existing.
+- New tests: `tests/test_cipl_multi_league.py` 26 pass; `tests/test_challenge_data_import.py` 19 pass.
+- Broader curated run (live-event parity, cipl card/impact/drama/rewind/rating/
+  approach, lpmulti, super-over squad, rcpl, multi-auction, letsplay rich):
+  346 passed.
+- Two PRE-EXISTING failure sets, both confirmed independent of this work:
+  1. `test_picker_blocks_tick_the_rules_the_text_ticks` (fails on clean branch).
+  2. `tests/test_match_handover.py` 3 tests fail only in a *combined* run (the
+     `_module_swap` cross-suite pollution CLAUDE.md documents); the file passes
+     alone (14 passed), and the combined failure reproduces with only
+     pre-existing test files, so it is not caused by these changes.
+
+**No data migration:** `ChallengePlayer.team_id` and `UserTeamLastXI.team_id`
+are already id-based FKs, so stored rows were never contaminated — only the
+transient name→team resolution was. Nothing is reset/deleted/rebuilt.
+
+**Canonical reference added (follow-up request):** a human-readable squad address
+whose ids are the identity — `IPL#7/SRH#42`. `services/challenge_identity.py`
+gains `canonical_ref`, `parse_ref`, `resolve_ref`, `looks_like_ref`. Admin team
+search (`challenge_squad.matches`) and the squad import (`TEAM NAME` column)
+accept it; the import resolves to the exact team in the current league and
+rejects a reference to another league's team. The admin team-detail page shows
+the reference. Rename-proof and collision-proof because only the `#<id>` tokens
+resolve. Tests added to both named files.
+
+**Next step:** none required for this task. If an operator wants to clean flagged
+rows, run `python tools/audit_challenge_identity.py` against production and act
+on its "need reselection" / "contaminated saved XIs" lists manually.
+
+---
+
+## Telegram bot startup hotfix
+
+- Reproduced the reported silent bot on main at `8b5f4af`. The admin `/health` returned HTTP 200 while Telegram startup crashed before polling. Tournament Intelligence added a handler that referenced `filters` before a later function-local import assigned it.
+- `bot.py` uses the existing module-level `MessageHandler` and `filters` imports for the affected handlers. Handler filters and groups are preserved. `tests/test_bot_startup.py` starts the bot against a disposable SQLite database and checks that handler registration reaches polling with the Tournament Intelligence text handler present.
+- The new startup test failed on `8b5f4af` with `UnboundLocalError`. After the fix, `DATABASE_URL=sqlite:// ADMIN_SECRET=startup-test /workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto tests/test_bot_startup.py tests/test_bot_menu_commands.py tests/test_database_startup.py tests/test_forward_broadcast.py tests/test_tournament_intelligence.py` passed all 55 tests. A startup smoke test using a stubbed Telegram API also reached `getUpdates` and sent a reply to `/start`.
+- Deploy the hotfix to the primary Render bot service, then confirm the live startup log reaches polling and that the Telegram bot answers `/start`.
+
+## Handover follow-up on `2028ec7`
+
+- Checked the pending auction entries against GitHub. Paused owner trading is on main in `0f2947e`. Auction Intelligence phases 3–5 shipped in PR #550.
+- Updated the `/rcl` entry in `BOT_COMMANDS.md` for current Live Event routing. The repository has no generator for that reference.
+- A fresh PostgreSQL 16.2 schema from `2028ec7` failed with `auction_intel_enabled is of type boolean but default expression is of type integer` in the Live Event integration suite. `models.py` now uses a Boolean SQL default, consistent with the existing startup migration in `database.py`.
+- `services/event_studio_stats.py` now passes the archived hat-trick count to the shared player-stat accumulator. Older bowling lines with insufficient evidence retain an unknown count. This repairs event statistics and the Honour Board path that runs during fixture settlement.
+- The SQLite baseline on `2028ec7` passed 123 cases and failed six across the resolver, parity, registration, competition and statistics suites. Three statistics cases raised a missing-argument error. Three resolver fixtures predated the global participation guard. `tests/test_match_resolver.py` now checks that guard and explicitly seeds the two legacy conflict scenarios. `tests/test_live_event_statistics.py` checks both recorded and unknown hat-trick counts.
+- `DATABASE_URL=sqlite:// ADMIN_SECRET=handover-local-test /workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto --tb=short tests/test_match_resolver.py tests/test_live_event_statistics.py` passed all 59 tests after the fixes, including two headless Chromium cases.
+- `config/odi_v2.json` and `engine/realism/odi_v2.py` pin lower-order wicket relief for new ODIs. The previous settings still apply to saved matches. `tools/calibrate_odi_approach.py` reports lower-order exposure and dismissals. `docs/odi-v2-validation.md` records the development data, commands and results.
+- The matched 256-fixture runs reduced first-innings lower-order dismissals from 9.23% to 7.00% of balls faced and first-innings all-outs from 190 to 179. The independent 160-fixture neutral run passed every historical tolerance and recorded a 5.47% first-innings lower-order dismissal rate. All three simulations had zero legality or reconciliation errors.
+- The ODI baseline on `2028ec7` passed 172 cases and failed `test_bot_difficulty_reentry_creates_a_real_odi_draft`. The test double could not accept the busy guard's `include_events` keyword. `tests/test_odi_approach.py` now verifies the keyword, and `tests/test_odi_engine_v2.py` verifies that the correction is pinned and preserves rating order.
+- The full SQLite Live Event rerun passed 129 tests. The six headless Chromium cases also passed on the final code. The consolidated ODI, simulation, and Tournament Intelligence rerun passed 174 tests with Hypothesis available on `PYTHONPATH`.
+- The disposable PostgreSQL 16.2 rerun passed 123 tests. It used the SQLite suite command below with `CCM26_EVENT_TEST_POSTGRES` pointed at a private PostgreSQL socket and `-k 'not miniapp and not mobile_and_desktop and not chromium'` appended. Initialize the disposable cluster with UTF-8 so PostgreSQL can read emoji from JSON columns.
+- Staging deployment is the next operational step. Use a staging event to verify native Telegram rendering, the Tournament Intelligence rollout and its historical data coverage.
+
+```sh
+export DATABASE_URL=sqlite:// ADMIN_SECRET=handover-local-test
+python -m pytest -q --asyncio-mode=auto --tb=short -o faulthandler_timeout=35 \
+  tests/test_match_resolver.py tests/test_live_event_cipl_parity.py \
+  tests/test_live_event_gameplay_registration.py tests/test_event_competitions.py \
+  tests/test_live_event_statistics.py
+python -m pytest --asyncio-mode=auto -q --tb=short tests/test_odi_engine_v2.py \
+  tests/test_odi_approach.py tests/test_sim_long.py tests/test_final_over_drama.py \
+  tests/test_tournament_intelligence.py
+```
+
+## Tournament Intelligence integration into main
+
+- Transplanted the opt-in upgrade from `e325760` onto current main at `58af3d1` on the owner's request. Preserved the existing Mini App registration, stage navigation, and command menu behavior. All intelligence modules default to off.
+- `admin.py`, `bot.py`, `models.py`, and the tournament templates wire the new settings, signed Mini App views, Telegram commands, and additive tables. The tournament intelligence, coordination, franchise, history, pulse, query, scenario, and spectator services and the Mini App script implement the opt-in features. The hub, coordination, and progress use published Tournament Studio stages. ODI analytics use the engine's phase boundaries and verified delivery order. The settings page and coverage limits are documented in `docs/tournament-intelligence.md`.
+- On `58af3d1`, the qualification, season archive, schedule, Mini App tournament API, and bot menu baseline passed 51 tests. The Tournament Studio and long-format baseline passed 150 tests. The integrated tree passed 223 tests with `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_tournament_intelligence.py tests/test_qualification.py tests/test_season_archive.py tests/test_league_schedule.py tests/test_tournament_miniapp_ui.py tests/test_webapp_tournament.py tests/test_bot_menu_commands.py tests/test_tournament_studio.py tests/test_long_format_matches.py`. The tests used an isolated SQLite `DATABASE_URL`, a test-only `ADMIN_SECRET`, and normal asyncio socket access. JavaScript syntax, Python compilation, and Git whitespace checks passed.
+- Tournament Studio forecasting displays uncertainty while its stage-specific ranking and qualification rules remain unmodeled. For staging rollout, run normal database startup and enable the desired modules on a staging tournament through Tournament Intelligence. Check Telegram delivery and historical source coverage there before enabling the same modules on a live tournament.
+
+## ODI V2 integration into main
+
+- Integrated ODI branch `1e5e99b` with main at `f972c5f` on the owner's request. The merge preserves the newer Tournament Studio and auction commits. ODI V2 remains the default code path for new ODI matches, and the settings snapshot stays pinned for existing games.
+- The baseline command `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_final_over_drama.py tests/test_live_event_cipl_parity.py tests/test_long_format_matches.py tests/test_tournament_studio.py` passed 201 tests on `f972c5f`. The merged tree passed 255 tests with `PYTHONPATH=/tmp/ccm26-odi-main-deps` and the same command plus `tests/test_odi_engine_v2.py tests/test_sim_long.py tests/test_event_studio.py::test_official_odi_pins_reference_and_finishes_fifty_over_state`. The temporary directory supplied Hypothesis. JavaScript syntax and Git whitespace checks passed.
+- Lower-order survival was recalibrated in the handover follow-up above. The remaining mixed-sample all-out finding is tracked in `docs/odi-v2-validation.md`.
+
+## ODI Approach match parity
+
+- New and resumed V2 Approach matches use the same manual controls through their ODI scoring windows. `handlers/cipl_play.py` now uses the shared ball-by-ball final-over presentation for a live V2 chase. `services/cipl_picks.py` keeps plans locked between persisted deliveries. The final-over parity test verifies both the ordinary path and the Live Event broadcast path.
+- `engine/realism/odi_v2.py` and `services/odi_approach.py` share the repetition rules with captain feedback. The Telegram and Mini App controls show the current one of ten ODI scoring windows. `services/odi_analytics.py`, `services/crickidex_arena.py`, and the Mini App renderers limit private in-play analyses to the viewer's own plans, with the appropriate side in each innings. Completed bot matches retain full post-match review.
+- With `PYTHONPATH=/tmp/ccm26-odi-python`, the command `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_odi_engine_v2.py tests/test_final_over_drama.py tests/test_live_event_cipl_parity.py tests/test_cipl_card_rich.py` passed 92 tests and 29 subtests. The sandboxed asyncio runner stalled waiting for a thread wake-up; the same command completed with normal wake-up sockets outside that sandbox. The same group on base `7694cf8` passed 86 tests and failed the stochastic `test_boundary_and_wicket_media_are_carried` when its over contained neither event. It also passed 29 subtests.
+- Sixteen mixed and four adaptive seeded 50-over ODI match signatures matched base `7694cf8` exactly. A 390-pixel Chromium fixture verified the ODI stage, read-warning rule, private approach analysis and local chart switching. JavaScript syntax and Git whitespace checks passed.
+- The development branch contains the new presentation and privacy behavior. The remaining scoring calibration finding and rollout notes are in `docs/odi-v2-validation.md`.
+
+## ODI V2 default selection
+
+- The owner requested V2 as the default after reviewing the opt-in rollout. `engine/realism/odi.py` and `.env.example` now default `CMU_ODI_V2_ENABLED` to `1`. Set it to `0` to select the previous engine for new matches. Interactive entry still uses `CMU_ODI_APPROACH_ENABLED`. Saved matches retain their pinned settings.
+- `engine/sim/match.py` owns the standalone default for both `/sim ODI` and the CLI. `services/sim_long.py` relies on that selector. Updated the environment example, ODI and calibration docs, and tests for CLI, live state, tournament and league defaults.
+- Baseline before this change was 320 passed and two failures. After the default switch the same group passed 321 tests and reproduced the same two failures, `test_bot_difficulty_reentry_creates_a_real_odi_draft` and `CiplXiHybridTests.test_picker_blocks_tick_the_rules_the_text_ticks`. Command, with `PYTHONPATH=/tmp/ccm26-odi-python`: `/workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_odi_engine_v2.py tests/test_odi_approach.py tests/test_sim_long.py tests/test_long_format_matches.py tests/test_challenge_league_commands.py tests/test_event_studio.py::test_official_odi_pins_reference_and_finishes_fifty_over_state tests/test_event_studio.py::test_venue_countries_narrow_the_draw_and_odi_keeps_its_reference_pitches`.
+- After moving selection to the standalone engine, `PYTHONPATH=/tmp/ccm26-odi-python /workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_sim_long.py tests/test_sim_engine.py tests/test_rain_interruption.py tests/test_rain_dls.py tests/test_odi_engine_v2.py` passed all 161 tests.
+- Verified CLI selection with `python -m tools.sim_match --format ODI --seed 7 --no-commentary --summary-only --json /tmp/ccm26-odi-default-result.json` with the flag unset, and the same match with the flag set to `0`. The output reported V2 in the first case and the previous standalone engine in the second.
+- For rollout, use the development branch and check whether the target environment already pins the rollback flag to `0`. The existing mixed-sample all-out finding remains documented in `docs/odi-v2-validation.md`.
+
+## ODI Engine V2 development checkout
+
+- Base `f90dabb`. Work is on `codex/odi-engine-v2` inside `/workspace/CCM26-ODI-V2`.
+- Implemented the opt-in deterministic probability model, eight pitch profiles, chronological reference builder, pinned settings, interactive and standalone adapters, captaincy integration, projections, Telegram advice and Mini App analytics. See `docs/odi-engine-v2.md` for locations and reproduction commands.
+- Baseline before edits was 107 passed and 1 failed with `python -m pytest --asyncio-mode=auto -q tests/test_odi_approach.py tests/test_realism_reliability.py tests/test_realism_deterministic.py tests/test_realism_ai_parity.py tests/test_bot_tactics.py`. The same pre-existing `test_bot_difficulty_reentry_creates_a_real_odi_draft` failure remained on rerun.
+- A focused Hypothesis run using `PYTHONPATH=/tmp/ccm26-odi-python` passed the first five V2 tests. The concurrency and DLS cases passed in the completed suite.
+- Seven V2 property and integration tests passed. The independent standalone and rain group passed all 91 cases. A mobile Chromium fixture verified the local chart distribution and metric switching. The 160-match frozen V2 neutral simulation passed the provisional comparison against the 2025–2026 holdout.
+- ECharts now adds a projection view and bowling-spell groupings. The calibration tool can compare all eight surfaces with matched XIs and Balanced intents.
+- Official Live Events originally rejected the V2 engine ID. The adapter now validates either version against the pinned settings at start and delivery. The parameterized official fixture completed on V1 and V2, including replay after rollback. Eight V2 tests, 177 broad focused regressions and two subtests passed. The measured pitch envelopes and the holdout, tactics, and shortened reports are committed.
+- The Approach Mini App module timed out after eight cases at both the base and development commits. The mobile browser fixture checked the V2 analytics separately. The calibration summary now includes rarity bands, averages and strike rates.
+- Both large simulations finished. V1 completed 10,000 neutral fixtures and V2 completed 10,000 mixed fixtures, each with zero recorded legality or accounting errors. The full reports and the detailed paired 256-match samples are committed. The V2 mixed all-out frequency and known upstream regression gaps are recorded in the validation report.
+- For release work, recalibrate all-out and lower-order survival with a fresh development split, then repeat the independent historical and matched simulation gates. The implementation and evidence are in `docs/odi-engine-v2.md` and `docs/odi-v2-validation.md`.
+
 # AI handover
 
 ## `/aunpublish` + admin add/remove player (DONE, committed)
@@ -390,8 +570,7 @@ featured competitions set, SEASON STATS shows every competition (today's behavio
   tests/test_franchise_draft.py tests/test_franchise_draft_autofill.py`
   passed 146 tests and 224 subtests. Both suites ran outside the sandbox
   to allow worker threads to wake the async test runner.
-- Commit the verified fix, push it to `origin/main`, and verify the remote
-  branch contains the commit.
+- Shipped on main in `1f2b7b4`.
 
 ## Telegram trades during a paused Franchise Auction
 
@@ -412,8 +591,7 @@ featured competitions set, SEASON STATS shows every competition (today's behavio
   tests/test_franchise_command_migration.py`. The command ran outside the
   sandbox because Python worker threads could not wake the sandboxed async
   event loop.
-- Delivery is pending. Commit the fix, push it to `origin/main`, and verify
-  that the remote branch contains the commit.
+- Shipped on main in `0f2947e`.
 
 ## Franchise Auction command reference
 
@@ -1363,10 +1541,9 @@ rolls back together — but the seed makes a replay identical
 (`rng_for(seed, f"delivery:{step}:{tick}")`), so nothing a spectator saw can
 change underneath them.
 
-## Pending
+## Follow-up verification
 
-- `BOT_COMMANDS.md` (99 KB generated reference) not regenerated.
-- PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and Chromium runs.
+The handover follow-up above records the updated `BOT_COMMANDS.md` reference and the database and browser checks.
 
 ### Deliberately out of scope (decided, documented)
 
@@ -1383,24 +1560,11 @@ change underneath them.
   be deleted would be worse. The parity test asserts the controls are
   *reachable* between overs instead.
 
-## Exact next implementation step
+## Staging check
 
-The plan's scope is complete; what remains is verification that this container
-cannot do alone.
-
-1. Run the PostgreSQL pass — the resolver's borrowed-session path (`db=`), the
-   `in_progress` index hit and `studio.lock(skip_locked=True)` all behave
-   differently there, and the last is a no-op on SQLite:
-   `CCM26_EVENT_TEST_POSTGRES=<dsn> python3 -m pytest -q --asyncio-mode=auto
-   tests/test_match_resolver.py tests/test_live_event_cipl_parity.py
-   tests/test_live_event_gameplay_registration.py tests/test_event_competitions.py
-   -k 'not miniapp'`
-2. Run the Chromium cases (they `importorskip` and were skipped here).
-3. Regenerate `BOT_COMMANDS.md` if the project has a generator for it; otherwise
-   hand-edit `/rcl`'s line to match `services/command_catalog.py`.
-4. Staging check of the one thing no test covers: that a real Telegram client
-   renders the pinned-HTML over recap and the spaced final-over cards as
-   intended. The transport is asserted, the appearance is not.
+On a connected staging bot, play through a Live Event chase and verify the
+pinned HTML over recap and the spacing of the final-over cards in native
+Telegram. The integration suite exercises the transport with a test bot.
 
 ## Modified files
 
@@ -1483,7 +1647,7 @@ Both new behavioural fixes were verified to **fail without the change**: the
 media-timing test fails when the `media_only` pass is removed, and the parity
 harness was red on all three gaps before they were closed.
 
-Not yet run: PostgreSQL (`CCM26_EVENT_TEST_POSTGRES`) and the Chromium cases.
+See the handover follow-up above for PostgreSQL and Chromium results.
 
 **Three flaky assertions were caught and fixed before they shipped**, all the
 same root cause — the engine's drama and wicket outcomes are not reproducible,
@@ -1557,6 +1721,90 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 ```sh
 .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_statistics_dispatch.py tests/test_event_studio_global_participation.py tests/test_live_event_gameplay_registration.py tests/test_event_rich_ui.py
 ```
+
+## S6 Captain Broadcast — result band matches the winning team's header
+
+- **Problem:** On the S6 Captain Broadcast match-summary graphic, the result
+  band (the "WON BY…" strip at `y=638`) was filled with the global brand accent
+  (`accent`: lime for normal S6 stages, gold for finals). That clashed with the
+  team innings headers above it, which carry each franchise's own colour — the
+  result header did not match the team header.
+- **Fix:** `static/js/captain-broadcast.js` (the production renderer, rasterised
+  server-side via headless Chromium) now resolves the winning side and fills the
+  result band with that side's own header colour via the existing
+  `palette(team, mode)` helper (`band.base`/`band.ink`). The brand accent is kept
+  as the fallback for **finals** (championship gold, takes precedence) and for
+  matches with **no decisive winner** (tie / no result), so those render exactly
+  as before. Winner↔side is matched by team name (case-folded); no match falls
+  back to the accent, so the change is safe for unexpected data.
+- **Studio source kept in sync:** `templates/graphics/CMU_S6_Captain_Broadcast.html`
+  (the standalone design-lab copy) already computed `resultBg`/`resultInk`
+  (winner primary/ink, final → `#B99145`/`#18120A`, no winner → `#24385D`/white)
+  but left them unused; its result band (line 45) now uses them.
+- **Modified files:**
+  - `static/js/captain-broadcast.js` — compute `winnerIndex` + `band`; result
+    band rect fill and both result text inks now use `band.base`/`band.ink`.
+  - `templates/graphics/CMU_S6_Captain_Broadcast.html` — line 45 result band now
+    uses the pre-existing `resultBg`/`resultInk`.
+- **Verification:**
+  - `node --check static/js/captain-broadcast.js` → OK.
+  - Rendered the production JS (real wrapper + sample payload) in headless
+    Chromium, no console errors. Confirmed: winner A → maroon band + white ink
+    (matches A header); winner B → blue band + white ink (matches B header); tie
+    → lime accent band + dark ink (unchanged); THE FINAL → gold band (unchanged).
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 10 passed, 1 skipped. No Python logic was changed, so the suite is a
+    baseline confirmation rather than coverage of the JS change (the renderer is
+    exercised in the browser).
+- **Next step:** none required — change is complete. If desired later, the
+  no-winner band could adopt the studio's navy (`#24385D`) instead of the lime
+  accent for closer parity with the standalone studio file.
+
+## S6 Captain Broadcast — branding preview showed the wrong header colour
+
+- **Problem:** In the per-team branding editor ("Captain Broadcast branding" →
+  "Season 6 artwork"), the live preview's header **bar** fill tracked the team's
+  colour pickers, but the header **artwork** did not. The artwork was baked once
+  in `_side_view` from the DB snapshot colours; the preview handler then
+  overrode `side["primary"]/["secondary"]` from the form without re-rendering the
+  artwork. Changing the **Season 6 artwork preset** was worse — the handler swapped
+  in a *static bundled* `{code}-{mode}.webp` (a fixed legacy colourway) instead of
+  the dynamic, recoloured `season_artwork(...)` the saved render actually uses. So
+  the preview showed the wrong colour on a team/colour/preset change.
+- **Fix:**
+  - New helper `services/captain_broadcast_card.py::preview_header(side, mode,
+    preset, *, remove=False)` → `(uri_or_None, is_custom)`. Keeps a saved custom
+    upload as-is (uploads are never recoloured) unless removed; otherwise
+    regenerates `branding.season_artwork(preset, mode, side.primary,
+    side.secondary)` from the **live** colours. Returns `(None, False)` for
+    "Team colours only" (no preset).
+  - `admin.py::admin_challenge_broadcast_preview` POST now resolves the selected
+    preset ("auto" → `resolve_preset` by franchise name; a code → itself; else
+    None) and calls `preview_header` to set the active mode's artwork + custom
+    flag, **unless** a new header file is being uploaded (handled just below).
+    The old `branding.bundled(...)` override is gone.
+- **Why it was subtle:** the view's `side["preset"]` is `None` whenever the team's
+  colours are custom (it only drives the ink reference), yet the artwork is still
+  rendered from the snapshot preset. So the handler must resolve the preset code
+  itself (from the form / franchise name), not read `side["preset"]`.
+- **Modified files:**
+  - `services/captain_broadcast_card.py` — add `preview_header`.
+  - `admin.py` — rewrite the preview POST header-artwork block.
+  - `tests/test_captain_broadcast.py` — add
+    `test_branding_preview_header_tracks_live_colours_and_preset`.
+- **Verification:**
+  - `python -c "import ast; ast.parse(open('admin.py').read())"` → OK.
+  - Confirmed the bug first with a throwaway repro: after a colour edit the baked
+    `side["home"]` stayed stale and `bundled != season_artwork`.
+  - New regression test asserts the artwork follows the new colours, is not the
+    bundled file, clears for no preset, and preserves/removes custom uploads.
+  - Rendered the fixed preview HTML in headless Chromium: header bar and artwork
+    motifs now render in the same (new) colourway; no console errors.
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 11 passed, 1 skipped.
+- **Next step:** none required. (Match-summary preview was checked and is already
+  consistent for S6 franchise-vs-franchise: clash separation is skipped when both
+  sides have presets.)
 
 ## 2026-12-06 · Shared tournament pages for multi-stage formats
 

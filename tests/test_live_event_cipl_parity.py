@@ -333,7 +333,8 @@ def _chase_state(*, need, balls_left=6):
     return _ready_to_bowl(state)
 
 
-def test_a_live_final_over_is_revealed_ball_by_ball():
+@pytest.mark.parametrize("fmt", ["T20", "ODI"])
+def test_a_live_final_over_is_revealed_ball_by_ball(fmt):
     """CIPL reveals the last over one delivery at a time; so must a fixture.
 
     A Live Event over is one transaction, so the balls are captured for delivery
@@ -341,6 +342,14 @@ def test_a_live_final_over_is_revealed_ball_by_ball():
     nothing a spectator saw can change underneath them.
     """
     state = _chase_state(need=12)
+    if fmt == "ODI":
+        from engine.realism import odi, odi_v2
+
+        tuning = odi.new_settings(version=odi_v2.VERSION)
+        state.update(ball_format="ODI", overs=50, current_over=50, inn1_overs="50.0",
+                     odi_settings=tuning, engine_version=tuning["version"],
+                     event_engine_version=tuning["version"])
+        _ready_to_bowl(state)
     assert cipl_play._live_final_over(state), "the fixture is not a live final over"
 
     resolved = cricket.resolve_over(state, "f" * 64, 0, human="Alpha")

@@ -244,37 +244,47 @@ def _hex_to_circle(hex_color):
     return "🏏"
 
 
-def _resolve_challenge_team_id(team_name, league_key, session):
-    """Return the ChallengeTeam.id for ``team_name`` within ``league_key`` (or None)."""
+def _resolve_challenge_team_id(team_name, league_key, session, team_id=None):
+    """Return the ChallengeTeam.id for a team within ``league_key`` (or None).
+
+    Strict and league-scoped via the centralized resolver: a pinned ``team_id``
+    wins, otherwise an exact league-scoped name lookup. Never an unscoped
+    cross-league name scan.
+    """
     try:
         from handlers.challenge import _get_challenge_league_record
-        from models import ChallengeTeam
-        q = session.query(ChallengeTeam).filter(ChallengeTeam.name == team_name)
-        league = _get_challenge_league_record(session, league_key)
-        if league is not None:
-            q = q.filter(ChallengeTeam.league_id == league.id)
-        team = q.first()
-        return team.id if team else None
+        from services import challenge_identity
+        league = _get_challenge_league_record(session, league_key) if league_key else None
+        return challenge_identity.resolve_team_id(
+            session, team_id=team_id, team_name=team_name,
+            league_id=(league.id if league is not None else None))
     except Exception:
         logger.exception("cipl challenge team id resolution failed for %s", team_name)
         return None
 
 
-def _resolve_team_identity(team_name, league_key, session):
+def _resolve_team_identity(team_name, league_key, session, team_id=None):
     """Return ``(short_code, colour_emoji)`` for the scorecard card.
 
     Reuses the challenge helpers (which already know IPL teams and custom-league
     short names); falls back to a hue-mapped circle from the team's stored
-    primary_color when the team isn't an IPL side.
+    primary_color when the team isn't an IPL side. Resolution is strict and
+    league-scoped — the colour is read from the team pinned by ``team_id`` or
+    found inside ``league_key``'s league, never from a global name scan that
+    could borrow another league's branding.
     """
     try:
         from handlers import challenge
-        code = challenge._team_short_code(team_name, league_key, session) or ""
+        from services import challenge_identity
+        code = challenge._team_short_code(
+            team_name, league_key, session, team_id=team_id) or ""
         emoji = challenge._team_emoji(team_name)
         if emoji == "🏏" and session is not None:
-            from models import ChallengeTeam
-            team = (session.query(ChallengeTeam)
-                    .filter(ChallengeTeam.name == team_name).first())
+            from handlers.challenge import _get_challenge_league_record
+            league = _get_challenge_league_record(session, league_key) if league_key else None
+            team = challenge_identity.resolve_team(
+                session, team_id=team_id, team_name=team_name,
+                league_id=(league.id if league is not None else None))
             if team and getattr(team, "primary_color", None):
                 emoji = _hex_to_circle(team.primary_color)
         return code, emoji
@@ -1970,14 +1980,16 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         # resolver would derive from it.
         # /cipl multi: the two teams come from different leagues, so each is
         # resolved against its own side's league.
-        from handlers.challenge import _side_league_key
+        from handlers.challenge import _side_league_key, _side_team_id
         league_key = draft.get("league_key")
         bat_side, bowl_side = ("host", "target") if bat_is_host else ("target", "host")
         draft_codes = draft.get("team_codes") or {}
         bat_team_code, bat_team_emoji = _resolve_team_identity(
-            bat_team_name, _side_league_key(draft, bat_side), session)
+            bat_team_name, _side_league_key(draft, bat_side), session,
+            team_id=_side_team_id(draft, bat_side))
         bowl_team_code, bowl_team_emoji = _resolve_team_identity(
-            bowl_team_name, _side_league_key(draft, bowl_side), session)
+            bowl_team_name, _side_league_key(draft, bowl_side), session,
+            team_id=_side_team_id(draft, bowl_side))
         bat_team_code = draft_codes.get(bat_team_name) or bat_team_code
         bowl_team_code = draft_codes.get(bowl_team_name) or bowl_team_code
 
@@ -2404,6 +2416,24 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         state["mid_match_injury_chance"] = medical.chance_percent(draft.get("mid_match_injury_chance"))
         state["tournament_team_by_user"] = draft.get("tournament_team_by_user") or {}
         state["reserved_fixture_id"] = draft.get("reserved_fixture_id")
+        # Pin each side's stable ChallengeTeam id onto the match state, keyed by
+        # user id, so every scorecard, crest, colour and stat lookup through the
+        # match (and on resume/restore) resolves the team by its immutable id
+        # rather than re-resolving a name that may collide across leagues. Set
+        # for casual league matches too, where tournament_team_by_user is empty.
+        try:
+            from handlers.challenge import _side_team_id as _cl_side_team_id
+            _team_by_user = {}
+            for _side in ("host", "target"):
+                _uid = draft.get(f"{_side}_user_id")
+                _tid = _cl_side_team_id(draft, _side)
+                if _uid is not None and _tid:
+                    _team_by_user[str(_uid)] = int(_tid)
+            if _team_by_user:
+                state["challenge_team_by_user"] = _team_by_user
+        except Exception:
+            logger.exception("cipl: could not pin challenge team ids onto match %s",
+                             getattr(match, "id", None))
         if state["tournament_id"]:
             first_id = _cipl_challenge_team_id(state, bat_user.id)
             second_id = _cipl_challenge_team_id(state, bowl_user.id)
@@ -2860,9 +2890,21 @@ def approach_prompt(state, batting, button, *, auto=False):
     actor = state["bat_user_tg"] if batting else state["bowl_user_tg"]
     role = "Batting Approach" if batting else "Bowling Approach"
     icon = "🏏 " if batting else ""
-    text, blocks = _approach_card_renderings(state, [
+    prompt = [
         ["🎳 Bowler: ", R.bold(bowler), note],
-        [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"]])
+        [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"],
+    ]
+    info = cipl_match.odi_approach.advice(state, batting)
+    if info:
+        plan = info["recommended"]
+        label = next(label for key, _, label in options if key == plan)
+        metrics = info["options"][plan]
+        bat_rating, bowl_rating = info["ratings"]
+        prompt.append([f"{info['pitch']} · {info['weather']} · {info['stage']} · "
+                       f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
+        prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
+                       f"{metrics['wicketRisk']}% chance of a wicket"])
+    text, blocks = _approach_card_renderings(state, prompt)
     return text, rows, blocks
 
 
@@ -4434,7 +4476,8 @@ def _announce_drama_async(context, state, summary, milestone_events=None):
 
 def _live_final_over(state):
     chase = cipl_match.chase(state)
-    return (not cipl_match.odi_approach.is_odi(state) and bool(chase) and chase["runs_required"] > 0
+    paced = not cipl_match.odi_approach.is_odi(state) or cipl_match.odi_approach.is_v2(state)
+    return (paced and bool(chase) and chase["runs_required"] > 0
             and 0 < chase["balls_remaining"] <= cipl_match.balls_per_unit(state)
             and not cipl_match.is_innings_over(state))
 
@@ -4565,12 +4608,12 @@ async def _run_over(context, mid, state):
     before_milestones = (state.pop("over_milestones_before", None)
                          if resuming else None) or milestones.snapshot(state)
     pause = {"pause_on_wicket": True} if _human_picks_batsman(state) else {}
-    if _live_final_over(state):
-        state["over_milestones_before"] = before_milestones
-        summary = await _simulate_live_final_over(context, mid, state, pause)
-        state.pop("over_milestones_before", None)
-    else:
-        try:
+    try:
+        if _live_final_over(state):
+            state["over_milestones_before"] = before_milestones
+            summary = await _simulate_live_final_over(context, mid, state, pause)
+            state.pop("over_milestones_before", None)
+        else:
             summary = await asyncio.to_thread(cipl_match.simulate_over, state, **pause)
             chunks = 1
             while summary.get("delivery_paused"):
@@ -4581,9 +4624,9 @@ async def _run_over(context, mid, state):
                     return
                 summary = await asyncio.to_thread(cipl_match.simulate_over, state, **pause)
                 chunks += 1
-        except cipl_match.odi.ODIUnavailable as exc:
-            await context.bot.send_message(state["chat_id"], f"{exc} Use /rcl to resume.")
-            return
+    except cipl_match.odi.ODIUnavailable as exc:
+        await context.bot.send_message(state["chat_id"], f"{exc} Use /rcl to resume.")
+        return
 
     if summary.get("paused"):
         # A wicket, and the human batting captain chooses who walks in. The
@@ -4689,6 +4732,11 @@ def _predictability_lines(state, summary):
         if bot_uid is not None and state.get(f"{side}_team_id") == bot_uid:
             continue                      # that side's picks are the hidden ones
         run = int(summary.get(f"{side}_repeat") or 0)
+        if (cipl_match.odi_approach.is_v2(state)
+                and not cipl_match.odi_approach.repeat_can_be_read(
+                    state, side == "bat",
+                    summary.get("batting_approach" if side == "bat" else "bowling_approach"))):
+            continue
         repeat_from = (cipl_match.odi.settings(state)["repeat_grace"] + 1
                        if cipl_match.odi_approach.is_odi(state) else REPEAT_FROM)
         if run >= repeat_from:
@@ -6634,13 +6682,21 @@ def _cipl_challenge_team_id(state, user_id):
 
     ``tournament_team_by_user`` is written at draft time and survives a round
     trip through the state store's JSON, which turns its integer keys into
-    strings — so both spellings are tried. ``None`` for a casual league match,
-    which has no mapping and falls back to resolving the franchise by name.
+    strings — so both spellings are tried. A casual league match has no
+    tournament mapping but still carries ``challenge_team_by_user`` (pinned at
+    toss from the team each side selected), so its franchise is resolved by its
+    immutable id rather than by a name that may repeat across leagues.
     """
-    mapping = state.get("tournament_team_by_user") or {}
-    if not isinstance(mapping, dict) or user_id is None:
+    if user_id is None:
         return None
-    return mapping.get(user_id) or mapping.get(str(user_id))
+    for key in ("tournament_team_by_user", "challenge_team_by_user"):
+        mapping = state.get(key) or {}
+        if not isinstance(mapping, dict):
+            continue
+        found = mapping.get(user_id) or mapping.get(str(user_id))
+        if found:
+            return found
+    return None
 
 
 def _build_cipl_summary_image(state, result):

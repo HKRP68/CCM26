@@ -53,10 +53,22 @@ def fixture_conditions(config, seed):
     return conditions
 
 
+
+def _engine_available(fmt, version, settings):
+    spec = FORMATS.get(fmt)
+    if not spec:
+        return False
+    if fmt == "ODI":
+        from engine.realism import odi, odi_v2
+
+        return (version in (spec["engine"], odi_v2.VERSION) and
+                version == odi.settings({"odi_settings": settings})["version"])
+    return version == spec["engine"]
+
 def build_state(config, game_id, home, away, xis, seed, *, human=None, mode=None, batting=None,
                 toss_winner=None, toss_decision=None, benches=None):
     spec = FORMATS.get(config["format"])
-    if not spec or config["engine"] != spec["engine"]:
+    if not _engine_available(config["format"], config["engine"], config.get("odi_settings")):
         raise RuntimeError("This match requires an unavailable engine version.")
     rng = rng_for(seed, "toss")
     first = batting or rng.choice((home, away))
@@ -170,8 +182,7 @@ def apply_pick(state, seed, step, human, kind, selected):
 
 
 def resolve_over(state, seed, step, *, human=None, moment=None):
-    spec = FORMATS.get(state["ball_format"])
-    if not spec or state.get("event_engine_version") != spec["engine"]:
+    if not _engine_available(state["ball_format"], state.get("event_engine_version"), state.get("odi_settings")):
         raise RuntimeError("This match requires an unavailable engine version.")
     pause = human is not None and picks.human_picks_batsman(state)
     presentation = state.get("event_broadcast") and not moment

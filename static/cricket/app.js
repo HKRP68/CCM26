@@ -3359,6 +3359,7 @@ function inningsTeamNames() {
 let arenaAnalysisSignature;
 function renderArenaAnalysis() {
   if (!matchState) return;
+  if (typeof renderOdiAnalysis === 'function') renderOdiAnalysis(matchState);
   const series = [matchState.inn1OverRuns || [], matchState.inn2OverRuns || []];
   const teams = inningsTeamNames();
   const signature = JSON.stringify([series, teams, matchState.isHundred]);

@@ -1,0 +1,187 @@
+{
+  "version": "odi-approach-2",
+  "config_sha256": "e198dcd521198c31255084402b900c382a66daa205355d1e42c969409b3b77cd",
+  "tactics": {
+    "contexts": 1120,
+    "approach_pairs": 28000,
+    "batting_best_responses": {
+      "rotate": 2626,
+      "defensive": 2277,
+      "ultra": 547,
+      "aggressive": 149,
+      "balanced": 1
+    },
+    "bowling_best_responses": {
+      "aggressive": 1991,
+      "mixed": 1153,
+      "variation": 816,
+      "defensive": 1461,
+      "balanced": 179
+    },
+    "mean_utility_regret_by_difficulty": {
+      "easy": {
+        "bat": 0.8537916694133059,
+        "bowl": 0.32603216591411854
+      },
+      "normal": {
+        "bat": 0.7819376397044729,
+        "bowl": 0.2768305228597343
+      },
+      "hard": {
+        "bat": 0.5887024225119892,
+        "bowl": 0.2136985553331652
+      }
+    }
+  },
+  "projection": {
+    "matches": 189,
+    "checkpoints": 767,
+    "dates": [
+      "2025-01-05",
+      "2026-12-01"
+    ],
+    "models": {
+      "context": {
+        "brier": 0.15376569839470586,
+        "calibration_bins": [
+          {
+            "from_percent": 0,
+            "n": 213,
+            "prediction": 0.02352389835831913,
+            "observed": 0.1267605633802817
+          },
+          {
+            "from_percent": 10,
+            "n": 58,
+            "prediction": 0.14771857148469547,
+            "observed": 0.22413793103448276
+          },
+          {
+            "from_percent": 20,
+            "n": 49,
+            "prediction": 0.24709102251838452,
+            "observed": 0.22448979591836735
+          },
+          {
+            "from_percent": 30,
+            "n": 39,
+            "prediction": 0.3556132995704059,
+            "observed": 0.3333333333333333
+          },
+          {
+            "from_percent": 40,
+            "n": 52,
+            "prediction": 0.4474554978121191,
+            "observed": 0.4423076923076923
+          },
+          {
+            "from_percent": 50,
+            "n": 44,
+            "prediction": 0.5513077313557343,
+            "observed": 0.5909090909090909
+          },
+          {
+            "from_percent": 60,
+            "n": 48,
+            "prediction": 0.6470470503850821,
+            "observed": 0.6458333333333334
+          },
+          {
+            "from_percent": 70,
+            "n": 46,
+            "prediction": 0.7575969518966396,
+            "observed": 0.717391304347826
+          },
+          {
+            "from_percent": 80,
+            "n": 44,
+            "prediction": 0.8466636233969188,
+            "observed": 0.7045454545454546
+          },
+          {
+            "from_percent": 90,
+            "n": 174,
+            "prediction": 0.9752728057833537,
+            "observed": 0.9310344827586207
+          }
+        ]
+      },
+      "phase_only": {
+        "brier": 0.15903158007704424,
+        "calibration_bins": [
+          {
+            "from_percent": 0,
+            "n": 264,
+            "prediction": 0.0162431317182893,
+            "observed": 0.13257575757575757
+          },
+          {
+            "from_percent": 10,
+            "n": 45,
+            "prediction": 0.1475895865741697,
+            "observed": 0.26666666666666666
+          },
+          {
+            "from_percent": 20,
+            "n": 28,
+            "prediction": 0.24870784357053005,
+            "observed": 0.35714285714285715
+          },
+          {
+            "from_percent": 30,
+            "n": 33,
+            "prediction": 0.3495969913902605,
+            "observed": 0.3333333333333333
+          },
+          {
+            "from_percent": 40,
+            "n": 37,
+            "prediction": 0.4457801163447863,
+            "observed": 0.43243243243243246
+          },
+          {
+            "from_percent": 50,
+            "n": 31,
+            "prediction": 0.5465580239442117,
+            "observed": 0.5483870967741935
+          },
+          {
+            "from_percent": 60,
+            "n": 37,
+            "prediction": 0.6552451832756429,
+            "observed": 0.6486486486486487
+          },
+          {
+            "from_percent": 70,
+            "n": 34,
+            "prediction": 0.7466638666587064,
+            "observed": 0.6764705882352942
+          },
+          {
+            "from_percent": 80,
+            "n": 47,
+            "prediction": 0.8561056703459524,
+            "observed": 0.7021276595744681
+          },
+          {
+            "from_percent": 90,
+            "n": 211,
+            "prediction": 0.9848010448125126,
+            "observed": 0.8957345971563981
+          }
+        ]
+      },
+      "base_rate": {
+        "brier": 0.25,
+        "calibration_bins": [
+          {
+            "from_percent": 50,
+            "n": 767,
+            "prediction": 0.5,
+            "observed": 0.48239895697522817
+          }
+        ]
+      }
+    }
+  }
+}

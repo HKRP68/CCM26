@@ -1938,7 +1938,7 @@ def main():
         # Serves two awaited inputs, both in a DM: the owner's image and an
         # admin's typed rejection reason. Own group (9) so it stays purely
         # additive, and it returns on a miss for everyone who asked for
-        # neither. Same local-alias reason as the block above.
+        # neither.
         from telegram.ext import MessageHandler as _TlMsgHandler
         from telegram.ext import filters as _tl_filters
         app.add_handler(_TlMsgHandler(
@@ -1995,13 +1995,8 @@ def main():
         app.add_handler(CommandHandler(["ipl160", "16o", "iplsim"], ipl160_handler))
         # The literal "/16-0IPL" isn't a valid Telegram command (hyphen +
         # uppercase), so it never arrives as a bot_command — catch the text.
-        # Use local aliases: main() rebinds `MessageHandler`/`filters` via later
-        # `from telegram.ext import ...` lines, which makes them function-locals
-        # for the whole scope, so the module-level names are unbound here.
-        from telegram.ext import MessageHandler as _IplMsgHandler
-        from telegram.ext import filters as _ipl_filters
-        app.add_handler(_IplMsgHandler(
-            _ipl_filters.Regex(r"(?i)^/16-0ipl\b"), ipl160_handler), group=5)
+        app.add_handler(MessageHandler(
+            filters.Regex(r"(?i)^/16-0ipl\b"), ipl160_handler), group=5)
         logger.info("Registered /ipl160 handler (16-0 IPL Sim Mini App)")
 
         # ── Chat membership tracking ────────────────────────────────
@@ -2015,9 +2010,8 @@ def main():
         from handlers.welcome import (
             new_member_handler, enable_welcome_handler, disable_welcome_handler,
         )
-        from telegram.ext import MessageHandler, filters as _filters
         app.add_handler(MessageHandler(
-            _filters.StatusUpdate.NEW_CHAT_MEMBERS, new_member_handler))
+            filters.StatusUpdate.NEW_CHAT_MEMBERS, new_member_handler))
         app.add_handler(CommandHandler("ewm", enable_welcome_handler))
         app.add_handler(CommandHandler("dwm", disable_welcome_handler))
 
@@ -2046,7 +2040,7 @@ def main():
         from handlers.letsplay import change_router as _change_router
         app.add_handler(CommandHandler("change", _change_router))
         app.add_handler(MessageHandler(
-            _filters.Regex(r"^/[A-Za-z0-9_]+(?:@\w+)?(?:\s|$)"),
+            filters.Regex(r"^/[A-Za-z0-9_]+(?:@\w+)?(?:\s|$)"),
             challenge_league_handler,
         ), group=1)
         app.add_handler(CallbackQueryHandler(challenge_accept_callback, pattern=r"^cm_accept_"))
@@ -2074,7 +2068,7 @@ def main():
         # group, so sharing a group would starve those games. It is an O(1)
         # no-op for any text that isn't an active XI quick-select.
         app.add_handler(MessageHandler(
-            _filters.TEXT & ~_filters.COMMAND,
+            filters.TEXT & ~filters.COMMAND,
             challenge_xi_quickselect,
         ), group=6)
         # Challenge League over-by-over "approach" match flow
@@ -2229,6 +2223,20 @@ def main():
         app.add_handler(CommandHandler("lptlist", lptlist_handler))
         app.add_handler(CommandHandler("lptuse", lptuse_handler))
         app.add_handler(CommandHandler("lptdelete", lptdelete_handler))
+
+        from handlers import tournament_intelligence as tournament_intel
+        app.add_handler(CommandHandler(
+            ["thub", "tfixtures", "tlive", "tpending", "tresults", "ttable", "tstats",
+             "tcompare", "tqualify", "tnrr", "tform", "tanalytics", "tlegacy", "treport",
+             "tready", "tbusy", "tavailable", "tchallenge", "tfans", "tscout", "tfinishers"], tournament_intel.command))
+        app.add_handler(CallbackQueryHandler(tournament_intel.callback,
+                         pattern=r"^tintel:[1-9]\d{0,9}:[a-z_]+:\d{1,16}$"))
+        app.add_handler(CallbackQueryHandler(tournament_intel.invitation_callback,
+                         pattern=r"^tinvite:[1-9]\d{0,9}:[1-9]\d{0,9}:[a-f0-9]{16}:[yn]$"))
+        app.add_handler(CallbackQueryHandler(tournament_intel.fan_callback,
+                         pattern=r"^tifan:[1-9]\d{0,9}:[1-9]\d{0,9}:[1-9]\d{0,9}$"))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
+                                       tournament_intel.smart_query), group=19)
 
         # ── Tournament admin: the table, and matches played off the bot ──
         # One set of commands for whichever tournament is running — Challenge
@@ -2568,7 +2576,6 @@ def main():
         # Text fallback: in DM only, catches bare codes typed after /debut.
         # text_code_handler checks the `awaiting_referral_code` flag and
         # returns early if not set, so other text messages pass through.
-        from telegram.ext import MessageHandler, filters
         app.add_handler(MessageHandler(
             filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE,
             text_code_handler,
@@ -2830,6 +2837,11 @@ def main():
                                             name="tournament_channel_publications")
         except Exception:
             logger.exception("Failed to schedule tournament channel publications")
+
+        if app.job_queue:
+            from services.tournament_pulse import job as tournament_pulse_job
+            app.job_queue.run_repeating(tournament_pulse_job, interval=120, first=120,
+                                        name="tournament_intelligence_progress")
 
         # Schedule periodic tour expiry (every hour)
         try:

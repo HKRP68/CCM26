@@ -8,7 +8,7 @@ import math
 import os
 from pathlib import Path
 
-from engine.realism import baselines
+from engine.realism import baselines, odi_v2
 from engine.realism.approaches import COUNTERS
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -91,14 +91,37 @@ def _validate_settings(cfg):
         raise ValueError("invalid ODI rating settings")
 
 
-def new_settings():
+def v2_enabled():
+    return os.getenv("CMU_ODI_V2_ENABLED", "1").strip().lower() in {"1", "yes", "true", "on"}
+
+
+def new_settings(*, version=None):
     """Read and verify the settings before committing a new match."""
     try:
-        cfg = json.loads(_SETTINGS.read_bytes())
-        _validate_settings(cfg)
+        use_v2 = v2_enabled() if version is None else version == odi_v2.VERSION
+        if version not in (None, "odi-approach-1", odi_v2.VERSION):
+            raise ValueError("Unknown ODI engine version.")
+        raw_config = (odi_v2.SETTINGS if use_v2 else _SETTINGS).read_bytes()
+        cfg = json.loads(raw_config)
+        if use_v2:
+            envelope_raw = odi_v2.SETTINGS.with_name("odi_v2_scoring_envelopes.json").read_bytes()
+            envelope = json.loads(envelope_raw)
+            cfg["pitch_envelope"] = envelope["pitch"]
+            cfg["scoring_envelope_version"] = envelope["version"]
+            cfg["scoring_envelope_sha256"] = hashlib.sha256(envelope_raw).hexdigest()
+            odi_v2.validate(cfg)
+        else:
+            _validate_settings(cfg)
         version = cfg["reference_version"]
         path = Path(baselines.manifest_path(version))
-        entry = json.loads(path.read_bytes())["formats"]["ODI"]
+        manifest = json.loads(path.read_bytes())
+        entry = manifest["formats"]["ODI"]
+        if use_v2:
+            cfg["intelligence_sha256"] = manifest["intelligence_sha256"]
+            profile = odi_v2.intelligence(version, cfg["intelligence_sha256"])
+            if profile.get("version") != cfg["intelligence_version"]:
+                raise ValueError("Invalid ODI intelligence version.")
+            cfg["config_sha256"] = hashlib.sha256(raw_config).hexdigest()
         cfg["reference_sha256"] = entry["sha256"]
         validate_reference(cfg)
         return cfg
@@ -112,7 +135,7 @@ def enabled():
 
 def settings(state):
     cfg = state.get("odi_settings")
-    if (not isinstance(cfg, dict) or cfg.get("version") != "odi-approach-1"
+    if (not isinstance(cfg, dict) or cfg.get("version") not in {"odi-approach-1", odi_v2.VERSION}
             or not cfg.get("reference_version") or not cfg.get("reference_sha256")):
         raise ODIUnavailable("This ODI is missing its saved engine settings.")
     return cfg
@@ -182,6 +205,8 @@ def boundary_expectancy(dist):
 
 
 def baseline(ctx, cfg):
+    if odi_v2.active(cfg):
+        return odi_v2.baseline(ctx, cfg)
     doc = _reference(cfg["reference_version"], cfg["reference_sha256"])
     comp = doc["default_competition"]
     base, node, meta = baselines.lookup(doc, ctx.node_path(comp))
@@ -225,7 +250,11 @@ def baseline(ctx, cfg):
     return shaped, node, meta
 
 
-def approach_distribution(base, ctx, cfg, bat=None, bowl=None, trait_hook=None):
+def approach_distribution(base, ctx, cfg, bat=None, bowl=None, trait_hook=None, *, meta=None):
+    if odi_v2.active(cfg):
+        if meta is None:
+            _, _, meta = odi_v2.baseline(ctx, cfg)
+        return odi_v2.tactical_weights(base, ctx, cfg, bat, bowl, meta, trait_hook)
     bat = bat or "balanced"
     bowl = bowl or "balanced"
     bat_runs, bat_bound, bat_wkt = cfg["batting"][bat]

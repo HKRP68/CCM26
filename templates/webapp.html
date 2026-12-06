@@ -10224,6 +10224,7 @@ function renderTnDirectory(filter = tnDirectoryFilter) {
       <button class="hub-button" aria-pressed="${archive}" onclick="renderTnDirectory('archive')">Completed</button>
       <button class="hub-button" aria-pressed="${filter === 'upcoming'}" onclick="renderTnDirectory('upcoming')">Registration</button>
     </div>${cards || '<div class="empty">' + (archive ? 'No completed tournaments yet.' : filter === 'upcoming' ? 'No tournaments are accepting entries.' : 'No tournament is live right now.') + '</div>'}`;
+  tiDirectory(tnDirectoryData.intelligence || [], document.getElementById('tn-content'));
 }
 
 async function joinTournament(id, button) {
@@ -10820,5 +10821,6 @@ function handleHashDeepLink() {
 })();
 
 </script>
+<script src="{{ url_for('static', filename='js/tournament-intelligence.js') }}"></script>
 </body>
 </html>
