@@ -554,10 +554,15 @@ class FanCurveRobustnessTests(_Base):
         val = self.td._fans_from_points(-1_000_000_000.0, fc)
         self.assertEqual(val, fc["min"])
 
-    def test_non_positive_points_scale_does_not_divide_by_zero(self):
-        fc = dict(self.cfg["fans"], points_scale=0)
-        val = self.td._fans_from_points(100.0, fc)          # must not raise
-        self.assertGreaterEqual(val, fc["min"])
+    def test_non_positive_points_scale_falls_back_to_default_scale(self):
+        # A non-positive points_scale must not divide by zero, AND must fall back
+        # to the DEFAULT scale (not an arbitrary 1.0 that would inflate fans).
+        from services.tournament_dynamics_config import DEFAULTS
+        ref = dict(self.cfg["fans"], points_scale=DEFAULTS["fans"]["points_scale"])
+        for bad_scale in (0, -5):
+            bad = dict(self.cfg["fans"], points_scale=bad_scale)
+            self.assertEqual(self.td._fans_from_points(1000.0, bad),       # no raise
+                             self.td._fans_from_points(1000.0, ref))
 
     def test_normal_points_still_grow_fans(self):
         fc = self.cfg["fans"]

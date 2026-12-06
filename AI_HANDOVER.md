@@ -104,6 +104,11 @@ Verified and fixed; this is the same bad-config family as the prior points_scale
   negative divisor both fall back to defaults (no raise; score == default-config
   score). Core+realpost+postmatch+review → 73 passed; match_init+integration+ui
   → 22 passed. Flag-off regression intact. Do NOT merge.
+- **Follow-on (same commit series):** CodeRabbit noted the `points_scale<=0`
+  guard fell back to `1.0`, which avoids the crash but massively inflates fan
+  gains vs. the default `800.0`. Now falls back to `DEFAULTS["fans"]["points_scale"]`
+  (and guards non-numeric). `test_non_positive_points_scale_falls_back_to_default_scale`
+  asserts a 0 / negative scale yields the same result as the default scale.
 
 Note (CI/reviewers): chatgpt-codex review is failing on the account's Codex
 usage limit (infra/billing, not a code defect); CodeRabbit hit its free OSS

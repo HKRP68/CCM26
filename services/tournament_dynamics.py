@@ -1248,10 +1248,12 @@ def _fans_from_points(points, fc):
     tapers as it approaches ``base + taper_ref``; negative points shrink the base
     (down to ``min``)."""
     scale = fc["points_scale"]
-    if scale <= 0:
-        # Defensive: a non-positive points_scale (bad config) would divide by
-        # zero. Fall back to a sane positive scale instead of crashing the fold.
-        scale = 1.0
+    if not (isinstance(scale, (int, float)) and not isinstance(scale, bool)) or scale <= 0:
+        # Defensive: a non-positive (or non-numeric) points_scale (bad config)
+        # would divide by zero. Fall back to the DEFAULT scale — not an arbitrary
+        # 1.0, which would avoid the crash but massively inflate fan gains —
+        # so a bad override behaves like the default configuration.
+        scale = DEFAULTS["fans"]["points_scale"]
     exponent = -points / scale
     taper = fc["taper_ref"]
     if taper <= 0:
