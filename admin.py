@@ -17856,6 +17856,20 @@ def admin_challenge_team_detail(league_id, team_id):
                 else:
                     flash("Unknown team action.", "error")
                 db.commit()
+                # A Captain Broadcast header/portrait is written straight to
+                # stored_assets in the transaction above, so it has no
+                # telegram_file_id yet. Give it the third, un-prunable copy now
+                # that it is safely committed — best-effort, and scoped to just
+                # this team's artwork so it never walks the whole table.
+                if "broadcast" in action:
+                    try:
+                        from services import asset_store
+                        asset_store.mirror_missing_to_telegram(
+                            prefix=f"data/captain_broadcast/{team.id}/")
+                    except Exception:
+                        logger.warning("could not mirror captain broadcast art "
+                                       "for team %s to storage", team.id,
+                                       exc_info=True)
             except Exception as e:
                 db.rollback()
                 logger.exception("challenge team detail mutation failed")
@@ -22152,6 +22166,23 @@ def admin_storage():
                               .scalar() or 0)
         images_total = db.query(_sf.count(PlayerImage.id)).scalar() or 0
 
+        # Durable uploads (team crests, captain-broadcast art, flags, templates …)
+        # and how many already have the third, un-prunable storage-channel copy.
+        from models import StoredAsset
+        assets_total = db.query(_sf.count(StoredAsset.id)).scalar() or 0
+        assets_mirrored = (db.query(_sf.count(StoredAsset.id))
+                           .filter(StoredAsset.telegram_file_id.isnot(None))
+                           .scalar() or 0)
+
+        def _unmirrored(prefix):
+            return (db.query(_sf.count(StoredAsset.id))
+                    .filter(StoredAsset.telegram_file_id.is_(None),
+                            StoredAsset.key.like(f"{prefix}%"))
+                    .scalar() or 0)
+
+        logos_unmirrored = _unmirrored("data/team_logos/")
+        captain_unmirrored = _unmirrored("data/captain_broadcast/")
+
         est_30 = activity_archive_service.estimate_archivable(db, 30)
         est_7 = activity_archive_service.estimate_archivable(db, 7)
 
@@ -22164,6 +22195,11 @@ def admin_storage():
             total_archived=total_archived,
             images_with_fileid=images_with_fileid,
             images_total=images_total,
+            assets_total=assets_total,
+            assets_mirrored=assets_mirrored,
+            assets_unmirrored=assets_total - assets_mirrored,
+            logos_unmirrored=logos_unmirrored,
+            captain_unmirrored=captain_unmirrored,
             est_30=est_30,
             est_7=est_7,
         )
@@ -22201,6 +22237,45 @@ def admin_storage_archive():
         return redirect(url_for("admin_storage"))
     finally:
         db.close()
+
+
+@app.route("/storage/mirror", methods=["POST"])
+@login_required
+def admin_storage_mirror():
+    """Backfill the storage channel with every uploaded asset that lacks a copy.
+
+    Team crests and captain-broadcast art are written straight to
+    ``stored_assets`` through the uploader's own session, so until now they never
+    got a ``telegram_file_id`` — a database prune or migration took them with it,
+    and the crest quietly stopped drawing on the scorecard. This gives every
+    unmirrored asset the third copy Telegram keeps forever, which
+    ``asset_store.ensure`` restores from on a miss. Idempotent: anything already
+    mirrored is skipped. Scope with ``prefix`` from the form, or leave it blank
+    for everything.
+    """
+    from services import asset_store, tg_storage_service
+    if not tg_storage_service.is_configured():
+        flash("❌ Storage channel is not configured (set STORAGE_CHAT_ID).", "error")
+        return redirect(url_for("admin_storage"))
+    _PREFIXES = {
+        "logos": "data/team_logos/",
+        "captain": "data/captain_broadcast/",
+        "all": None,
+    }
+    scope = request.form.get("scope", "all")
+    prefix = _PREFIXES.get(scope, None)
+    try:
+        sent = asset_store.mirror_missing_to_telegram(prefix=prefix)
+        if sent:
+            flash(f"✅ Protected {sent} asset{'s' if sent != 1 else ''} — "
+                  "copied to the storage channel.", "info")
+        else:
+            flash("Nothing to do — every asset in that scope already has a "
+                  "storage-channel copy.", "info")
+    except Exception as e:
+        logger.exception("storage-channel backfill failed")
+        flash(f"❌ Backfill failed: {e}", "error")
+    return redirect(url_for("admin_storage"))
 
 
 # ─── Referral competitions ─────────────────────────────────────────────

@@ -15,6 +15,7 @@ bytes go through ``asset_store``: the host filesystem is rebuilt on deploy, so
 anything written only to disk is gone by the next release.
 """
 
+import asyncio
 import html
 import logging
 
@@ -438,8 +439,12 @@ async def _approve(query, context, session, request):
         await query.answer("Already decided.", show_alert=True)
         await _settle(context, request, f"Already decided ({request.status}).")
         return
+    # Grab the key before the commit can expire the row — it is what the crest
+    # now lives under on the user, and what we mirror to the storage channel.
+    approved_key = request.asset_key
     session.commit()
     await query.answer("Approved.")
+    await _mirror_to_storage(approved_key)
     delivered = await _dm(
         context.bot, request.telegram_id,
         "🎉 <b>Your team logo is approved!</b>\n\n"
@@ -449,6 +454,25 @@ async def _approve(query, context, session, request):
     await _settle(context, request,
                   f"✅ Approved by {html.escape(_reviewer(query))}."
                   + ("" if delivered else " (Could not DM the owner.)"))
+
+
+async def _mirror_to_storage(asset_key):
+    """Give an approved crest its third, un-prunable copy in the storage channel.
+
+    The bytes are already in ``stored_assets``; this is what gets them a
+    ``telegram_file_id``, so a later database prune or migration can no longer
+    wipe the crest off everyone's scorecards. Best-effort and off the event loop
+    (the upload is bounded but still a network call): a storage hiccup must never
+    unwind an approval the admin has already been told went through.
+    """
+    if not asset_key:
+        return
+    try:
+        from services import asset_store
+        await asyncio.to_thread(asset_store.mirror_key, asset_key)
+    except Exception:
+        logger.warning("could not mirror team logo %s to the storage channel",
+                       asset_key, exc_info=True)
 
 
 async def _offer_reasons(query, request):

@@ -1,3 +1,74 @@
+## Team logos & captain photos get a storage-channel copy — can no longer be wiped (COMPLETE)
+
+**Goal:** stop an approved team crest and a Captain Broadcast photo ever
+disappearing from the scorecard. The operator reported a team logo that "got
+wiped — didn't come in the scorecard." Asked for them stored in the storage
+channel as a file (PNG), and optionally the GitHub repo.
+
+**Root cause:** both are written straight to `stored_assets` through the
+caller's *own* session — `team_logo_service._store` and
+`captain_broadcast_branding.store_upload` — on purpose (the "don't open a second
+session mid-transaction" rule). But `asset_store.put` is the **only** code path
+that mirrors bytes to the Telegram storage channel, and these bypass it. So a
+crest/photo had just two copies: the on-disk cache (wiped every deploy) and the
+`stored_assets.data` DB column. If that column is pruned/migrated the asset is
+gone for good — `asset_store.ensure` falls back to Telegram, but there was no
+`telegram_file_id` to fall back to. `mirror_missing_to_telegram` existed but had
+**no caller anywhere**, so even the backfill never ran. The docs *claimed* a
+third tier the code never produced for these two asset kinds.
+
+**Completed:**
+- `services/asset_store.py`: new `mirror_key(key)` — gives one already-stored
+  asset its channel copy (reads bytes in one short session, records the
+  `file_id` in another, never two at once), idempotent (skips if `file_id`
+  already set), best-effort. `mirror_missing_to_telegram` now takes an optional
+  `prefix=` to scope a backfill to one durable root.
+- `handlers/team_logo.py`: `_approve` captures `approved_key` before the commit
+  (so the row can't expire it), then `await _mirror_to_storage(approved_key)` —
+  runs `asset_store.mirror_key` via `asyncio.to_thread` so the bounded upload
+  never blocks the event loop. `import asyncio` added.
+- `admin.py`: the Challenge-team detail handler, after `db.commit()` on any
+  `*_broadcast_*` action, calls
+  `asset_store.mirror_missing_to_telegram(prefix="data/captain_broadcast/{team.id}/")`
+  (best-effort, scoped to that team). `admin_storage()` now passes
+  asset-mirror counts; new route **`/storage/mirror`** (`admin_storage_mirror`)
+  backfills existing assets, scope = logos / captain / all.
+- `templates/admin_storage.html`: new "🛡 Protect uploaded artwork" card with the
+  counts and the backfill button.
+- `docs/team-logo-approval.md`: "Where the bytes live" now documents the three
+  copies and the backfill accurately (it previously overclaimed).
+
+**On the GitHub-repo request:** deliberately NOT done. `.gitignore` explicitly
+excludes `data/team_logos/` and `data/captain_broadcast/` with a rationale —
+"committing them would mean somebody's uploaded artwork landing in the repo."
+The DB + storage-channel pair is the intended durable store. Left for the
+operator to decide; flagged in the chat reply.
+
+**Modified files:** `services/asset_store.py`, `handlers/team_logo.py`,
+`admin.py`, `templates/admin_storage.html`, `tests/test_asset_store.py`,
+`docs/team-logo-approval.md`.
+
+**Tests:** `pip install "pytest-asyncio<1"`, deps via
+`pip install -r requirements.txt --ignore-installed blinker`.
+- Baseline (before changes): `python -m pytest tests/test_asset_store.py
+  tests/test_team_logo_approval.py tests/test_captain_broadcast.py
+  --asyncio-mode=auto -q` → **73 passed, 1 skipped**.
+- After: **77 passed, 1 skipped** (4 new in `CallerSessionMirrorTests`:
+  `mirror_key` sets the file_id, is idempotent, prefix-scoped backfill, unscoped
+  backfill). No regressions.
+
+**Known bugs:** none introduced. The mirror only runs when `STORAGE_CHAT_ID`
+(and `BOT_TOKEN`) are set — without storage configured the behaviour is
+unchanged (DB + disk only), which is the existing opt-in contract.
+
+**Exact next step (if extending):** the on-approve mirror covers *new* crests;
+existing ones need one click of `/storage` → 🛡 Protect uploaded artwork (or a
+console call to `asset_store.mirror_missing_to_telegram()`). If an automatic
+one-time backfill at boot is wanted, note `sync_on_boot` deliberately avoids
+Telegram uploads — add a separate deferred/admin task, not a boot call.
+
+---
+
 ## Cross-league team identity isolation (COMPLETE)
 
 **Goal:** stop teams in different leagues that share a name / short name from

@@ -403,5 +403,97 @@ class TelegramTierTests(unittest.TestCase):
         self.assertFalse(self.store.ensure(self.path))
 
 
+class CallerSessionMirrorTests(unittest.TestCase):
+    """Team crests and captain-broadcast art are written straight to
+    ``stored_assets`` through the uploader's own session, not through
+    :func:`put`, so they never pick up a ``file_id`` on the way in. Without the
+    backfill below, a database prune or migration took them with it — which is
+    exactly a crest that stops drawing on the scorecard.
+    """
+
+    def setUp(self):
+        from database import get_session
+        from models import StoredAsset
+        from services import asset_store
+        self.store = asset_store
+        # Two crests and one captain photo, written the way their real services
+        # write them: a row with bytes but no telegram_file_id.
+        self.keys = {
+            "data/team_logos/1-aaa.png": _png_bytes(),
+            "data/team_logos/2-bbb.png": _png_bytes(),
+            "data/captain_broadcast/7/home-ccc.webp": _png_bytes(),
+        }
+        session = get_session()
+        try:
+            for key, data in self.keys.items():
+                session.add(StoredAsset(key=key, filename=os.path.basename(key),
+                                        data=data, byte_size=len(data)))
+            session.commit()
+        finally:
+            session.close()
+
+    def tearDown(self):
+        for key in self.keys:
+            self.store.drop(self.store.absolute_path(key))
+
+    def _file_id(self, key):
+        from database import get_session
+        from models import StoredAsset
+        session = get_session()
+        try:
+            return (session.query(StoredAsset.telegram_file_id)
+                    .filter(StoredAsset.key == key).scalar())
+        finally:
+            session.close()
+
+    def test_mirror_key_gives_a_caller_written_asset_its_file_id(self):
+        import services.tg_storage_service as tg
+        key = "data/team_logos/1-aaa.png"
+        with unittest.mock.patch.object(tg, "is_configured", return_value=True), \
+                unittest.mock.patch.object(tg, "upload_bytes_sync",
+                                           return_value="LOGO-ID") as upload:
+            self.assertEqual(self.store.mirror_key(key), "LOGO-ID")
+        upload.assert_called_once()
+        self.assertEqual(self._file_id(key), "LOGO-ID")
+
+    def test_mirror_key_is_idempotent(self):
+        """A crest already in the channel is not re-uploaded on the next approve."""
+        import services.tg_storage_service as tg
+        key = "data/team_logos/1-aaa.png"
+        with unittest.mock.patch.object(tg, "is_configured", return_value=True), \
+                unittest.mock.patch.object(tg, "upload_bytes_sync",
+                                           return_value="LOGO-ID"):
+            self.store.mirror_key(key)
+        with unittest.mock.patch.object(tg, "is_configured", return_value=True), \
+                unittest.mock.patch.object(tg, "upload_bytes_sync") as upload:
+            self.assertEqual(self.store.mirror_key(key), "LOGO-ID")
+        upload.assert_not_called()
+
+    def test_backfill_can_be_scoped_to_one_prefix(self):
+        """A captain-broadcast save mirrors only that team's art, not every crest."""
+        import services.tg_storage_service as tg
+        with unittest.mock.patch.object(tg, "is_configured", return_value=True), \
+                unittest.mock.patch.object(tg, "upload_bytes_sync",
+                                           return_value="CAP-ID") as upload:
+            sent = self.store.mirror_missing_to_telegram(
+                prefix="data/captain_broadcast/7/")
+        self.assertEqual(sent, 1)
+        self.assertEqual(upload.call_count, 1)
+        self.assertEqual(self._file_id("data/captain_broadcast/7/home-ccc.webp"),
+                         "CAP-ID")
+        # The crests under a different prefix were left untouched.
+        self.assertIsNone(self._file_id("data/team_logos/1-aaa.png"))
+
+    def test_unscoped_backfill_covers_everything_unmirrored(self):
+        import services.tg_storage_service as tg
+        with unittest.mock.patch.object(tg, "is_configured", return_value=True), \
+                unittest.mock.patch.object(tg, "upload_bytes_sync",
+                                           return_value="ANY-ID"):
+            sent = self.store.mirror_missing_to_telegram()
+        self.assertGreaterEqual(sent, len(self.keys))
+        for key in self.keys:
+            self.assertEqual(self._file_id(key), "ANY-ID")
+
+
 if __name__ == "__main__":
     unittest.main()

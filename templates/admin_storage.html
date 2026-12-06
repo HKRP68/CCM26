@@ -45,6 +45,43 @@
   </div>
 </div>
 
+<div class="card-section" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1.2rem;margin-bottom:1.5rem;">
+  <h3 style="margin:0 0 .6rem;">🛡 Protect uploaded artwork</h3>
+  <p style="color:var(--muted);font-size:.88rem;margin:0 0 1rem;line-height:1.5;">
+    Team logos and Captain Broadcast photos are kept in the database and on disk.
+    This copies them to the Telegram storage channel as well, as PNG/WebP
+    <em>files</em> (documents, so nothing is re-compressed) — the one copy a
+    database prune or migration can never wipe. That is what stops a crest
+    vanishing from the scorecard. New uploads are copied automatically; use this
+    to protect everything uploaded before now.<br>
+    <span style="color:var(--accent);">Idempotent — anything already copied is skipped.</span>
+  </p>
+  <div style="display:flex;gap:1.2rem;flex-wrap:wrap;margin-bottom:1rem;">
+    <div><span style="color:var(--muted);font-size:.78rem;">Team logos not yet copied:</span>
+      <strong style="color:{{ 'var(--accent)' if logos_unmirrored else 'var(--green)' }};">{{ logos_unmirrored }}</strong></div>
+    <div><span style="color:var(--muted);font-size:.78rem;">Captain photos not yet copied:</span>
+      <strong style="color:{{ 'var(--accent)' if captain_unmirrored else 'var(--green)' }};">{{ captain_unmirrored }}</strong></div>
+    <div><span style="color:var(--muted);font-size:.78rem;">All assets copied:</span>
+      <strong style="color:var(--blue);">{{ assets_mirrored }}/{{ assets_total }}</strong></div>
+  </div>
+  {% if configured %}
+  <form method="POST" action="{{ url_for('admin_storage_mirror') }}" style="display:flex;gap:.6rem;align-items:flex-end;flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label style="display:block;font-size:.75rem;color:var(--muted);margin-bottom:.2rem;">What to protect</label>
+      <select name="scope" style="padding:.55rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+        <option value="all">Everything ({{ assets_unmirrored }} left)</option>
+        <option value="logos">Team logos only ({{ logos_unmirrored }})</option>
+        <option value="captain">Captain photos only ({{ captain_unmirrored }})</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">🛡 Copy to storage channel now</button>
+  </form>
+  {% else %}
+  <p style="color:var(--accent);font-size:.82rem;margin:0;">Configure the storage channel below to enable this.</p>
+  {% endif %}
+</div>
+
 {% if configured %}
 <div class="card-section" style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:1.2rem;margin-bottom:1.5rem;">
   <h3 style="margin:0 0 .6rem;">Archive old logs</h3>
