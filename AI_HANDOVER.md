@@ -1,3 +1,10 @@
+## Telegram bot startup hotfix
+
+- Reproduced the reported silent bot on main at `8b5f4af`. The admin `/health` returned HTTP 200 while Telegram startup crashed before polling. Tournament Intelligence added a handler that referenced `filters` before a later function-local import assigned it.
+- `bot.py` uses the existing module-level `MessageHandler` and `filters` imports for the affected handlers. Handler filters and groups are preserved. `tests/test_bot_startup.py` starts the bot against a disposable SQLite database and checks that handler registration reaches polling with the Tournament Intelligence text handler present.
+- The new startup test failed on `8b5f4af` with `UnboundLocalError`. After the fix, `DATABASE_URL=sqlite:// ADMIN_SECRET=startup-test /workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto tests/test_bot_startup.py tests/test_bot_menu_commands.py tests/test_database_startup.py tests/test_forward_broadcast.py tests/test_tournament_intelligence.py` passed all 55 tests. A startup smoke test using a stubbed Telegram API also reached `getUpdates` and sent a reply to `/start`.
+- Deploy the hotfix to the primary Render bot service, then confirm the live startup log reaches polling and that the Telegram bot answers `/start`.
+
 ## Handover follow-up on `2028ec7`
 
 - Checked the pending auction entries against GitHub. Paused owner trading is on main in `0f2947e`. Auction Intelligence phases 3–5 shipped in PR #550.
