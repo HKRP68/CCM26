@@ -54,8 +54,14 @@ def matches(rows, query, fields, *, partial=True):
     needle = normal(query)
     if not needle:
         return []
-    if needle.startswith('#') and needle[1:].isdigit():
-        return [row for row in rows if row.id == int(needle[1:])]
+    # A canonical reference (e.g. "#42", "IPL#7/SRH#42") resolves by its team id
+    # — the names in it are only a label. Only triggered for input that clearly
+    # carries an id token, so ordinary name searches are unaffected.
+    from services import challenge_identity
+    if challenge_identity.looks_like_ref(query):
+        ref = challenge_identity.parse_ref(query)
+        if ref is not None:
+            return [row for row in rows if row.id == ref["team_id"]]
     def labels(row):
         return [normal(getattr(row, field, '')) for field in fields]
     exact = [row for row in rows if needle in labels(row)]

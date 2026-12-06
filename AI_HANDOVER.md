@@ -291,6 +291,110 @@ flag-off behaviour.
 off by default; enabling needs the global `tournament_dynamics_config.enabled` master
 switch AND per-tournament `Tournament.dynamics_enabled`.
 
+## Cross-league team identity isolation (COMPLETE)
+
+**Goal:** stop teams in different leagues that share a name / short name from
+resolving to the same squad, branding or stats. Identity is now the immutable
+`ChallengeTeam.id`, never a name.
+
+**Root cause:** the challenge/match flow tracked teams by *name* and re-resolved
+`(name, league_id)` on every read, where `league_id` came from re-resolving a
+league *key* (short_code/command/name). When that league resolution returned
+`None`, the code dropped the `league_id` filter and did an **unscoped, global**
+`name == team_name` lookup — handing back a same-named team from another league
+(its roster, logo, colour, short code). Found in `_query_team_players`,
+`_team_short_code` (challenge.py), `_resolve_challenge_team_id`,
+`_resolve_team_identity` (cipl_play.py) and `_challenge_team` (card_identity.py).
+
+**Completed so far:**
+- New `services/challenge_identity.py` — the single strict resolver. `resolve_team`
+  prefers an authoritative `team_id` (validated against the expected league),
+  else an exact league-scoped name lookup; **never** an unscoped cross-league
+  scan. `team_in_league`, `resolve_league`, `resolve_team_id` helpers.
+- `handlers/challenge.py`: `_pin_team_identity` stores `{side}_team_id` +
+  `{side}_league_id` the moment a team is selected (interactive callback, vs-bot
+  path, CL-Tour launch). `_side_team_id` accessor. `_resolve_team_id`,
+  `_query_team_players`, `_team_short_code`, `_league_squad_sizes` now go through
+  the strict resolver / prefer the pinned id, and no longer fall back to an
+  unscoped name lookup. Multi "back" clears the pinned id too.
+- `handlers/cipl_play.py`: `_resolve_challenge_team_id` / `_resolve_team_identity`
+  are strict + accept a `team_id`; toss passes the pinned ids. Match state now
+  carries `challenge_team_by_user` (user_id → ChallengeTeam.id) for *all* league
+  matches, so scorecards/crests/colours/stats resolve by id after serialize +
+  restore. `_cipl_challenge_team_id` falls back to it for casual matches.
+- `services/card_identity.py`: `_challenge_team` is strict (id-first, else
+  league-scoped only); `team_logo_png`/`team_colour` thread `challenge_team_id`.
+- `services/bot_xi_builder.py`: `build_league_team_xi` (/lpmulti) resolves the
+  team strictly via `challenge_identity` instead of an unscoped name lookup when
+  no league id is present. Auction/draft/trade team→ChallengeTeam lookups were
+  already league-scoped (verified, unchanged).
+- `services/challenge_squad.py` was already FK-first + unambiguous-only; unchanged.
+- Admin copy (`admin.py` ~17555) already creates independent team + player ids
+  while sharing `source_player_id` (master card) — verified, unchanged.
+
+**Modified files:** `services/challenge_identity.py` (new), `handlers/challenge.py`,
+`handlers/cipl_play.py`, `services/card_identity.py`.
+
+**Known bugs (pre-existing, not from this work):**
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`
+  fails on a clean checkout of this branch (verified before any edit). Asserts a
+  checkbox block count; unrelated to identity resolution.
+
+**Test results:** baseline (pre-change) on the identity-relevant suite =
+`1 failed, 184 passed` (the failure above). After all changes so far = identical
+`1 failed, 184 passed`, i.e. no regressions. Command:
+```sh
+pip install "pytest-asyncio<1"; pip install -r requirements.txt --ignore-installed blinker
+python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_import.py \
+  tests/test_challenge_squad.py tests/test_cipl_duplicate_picker.py \
+  tests/test_ciplbot_team_pick.py tests/test_challenge_league_commands.py \
+  tests/test_retention_previous_squad.py tests/test_live_event_cipl_parity.py \
+  tests/test_cipl_launch_recovery.py --asyncio-mode=auto -q
+```
+
+**Also done since:**
+- `templates/admin_challenge_data.html`: team-detail page shows league name /
+  league id / team id + a scope note.
+- `tools/audit_challenge_identity.py`: read-only audit (duplicate league keys,
+  cross-league shared names, dangling players, contaminated saved XIs, legacy
+  tournament entries → repairable vs needs-reselection). Repairs nothing.
+- `docs/cross-league-team-identity.md`: full root-cause report, fix design,
+  audit, requirement checklist, test results.
+- Tests extended in both named files; audit smoke test added.
+
+**Final test results:**
+- Identity suite: `1 failed, 184 passed` → unchanged after the fix; the one
+  failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) is pre-existing.
+- New tests: `tests/test_cipl_multi_league.py` 26 pass; `tests/test_challenge_data_import.py` 19 pass.
+- Broader curated run (live-event parity, cipl card/impact/drama/rewind/rating/
+  approach, lpmulti, super-over squad, rcpl, multi-auction, letsplay rich):
+  346 passed.
+- Two PRE-EXISTING failure sets, both confirmed independent of this work:
+  1. `test_picker_blocks_tick_the_rules_the_text_ticks` (fails on clean branch).
+  2. `tests/test_match_handover.py` 3 tests fail only in a *combined* run (the
+     `_module_swap` cross-suite pollution CLAUDE.md documents); the file passes
+     alone (14 passed), and the combined failure reproduces with only
+     pre-existing test files, so it is not caused by these changes.
+
+**No data migration:** `ChallengePlayer.team_id` and `UserTeamLastXI.team_id`
+are already id-based FKs, so stored rows were never contaminated — only the
+transient name→team resolution was. Nothing is reset/deleted/rebuilt.
+
+**Canonical reference added (follow-up request):** a human-readable squad address
+whose ids are the identity — `IPL#7/SRH#42`. `services/challenge_identity.py`
+gains `canonical_ref`, `parse_ref`, `resolve_ref`, `looks_like_ref`. Admin team
+search (`challenge_squad.matches`) and the squad import (`TEAM NAME` column)
+accept it; the import resolves to the exact team in the current league and
+rejects a reference to another league's team. The admin team-detail page shows
+the reference. Rename-proof and collision-proof because only the `#<id>` tokens
+resolve. Tests added to both named files.
+
+**Next step:** none required for this task. If an operator wants to clean flagged
+rows, run `python tools/audit_challenge_identity.py` against production and act
+on its "need reselection" / "contaminated saved XIs" lists manually.
+
+---
+
 ## Telegram bot startup hotfix
 
 - Reproduced the reported silent bot on main at `8b5f4af`. The admin `/health` returned HTTP 200 while Telegram startup crashed before polling. Tournament Intelligence added a handler that referenced `filters` before a later function-local import assigned it.
@@ -1910,3 +2014,87 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
 ```sh
 .venv/bin/python -m pytest --asyncio-mode=auto -q --tb=short tests/test_event_competitions.py tests/test_live_event_statistics_dispatch.py tests/test_event_studio_global_participation.py tests/test_live_event_gameplay_registration.py tests/test_event_rich_ui.py
 ```
+
+## S6 Captain Broadcast — result band matches the winning team's header
+
+- **Problem:** On the S6 Captain Broadcast match-summary graphic, the result
+  band (the "WON BY…" strip at `y=638`) was filled with the global brand accent
+  (`accent`: lime for normal S6 stages, gold for finals). That clashed with the
+  team innings headers above it, which carry each franchise's own colour — the
+  result header did not match the team header.
+- **Fix:** `static/js/captain-broadcast.js` (the production renderer, rasterised
+  server-side via headless Chromium) now resolves the winning side and fills the
+  result band with that side's own header colour via the existing
+  `palette(team, mode)` helper (`band.base`/`band.ink`). The brand accent is kept
+  as the fallback for **finals** (championship gold, takes precedence) and for
+  matches with **no decisive winner** (tie / no result), so those render exactly
+  as before. Winner↔side is matched by team name (case-folded); no match falls
+  back to the accent, so the change is safe for unexpected data.
+- **Studio source kept in sync:** `templates/graphics/CMU_S6_Captain_Broadcast.html`
+  (the standalone design-lab copy) already computed `resultBg`/`resultInk`
+  (winner primary/ink, final → `#B99145`/`#18120A`, no winner → `#24385D`/white)
+  but left them unused; its result band (line 45) now uses them.
+- **Modified files:**
+  - `static/js/captain-broadcast.js` — compute `winnerIndex` + `band`; result
+    band rect fill and both result text inks now use `band.base`/`band.ink`.
+  - `templates/graphics/CMU_S6_Captain_Broadcast.html` — line 45 result band now
+    uses the pre-existing `resultBg`/`resultInk`.
+- **Verification:**
+  - `node --check static/js/captain-broadcast.js` → OK.
+  - Rendered the production JS (real wrapper + sample payload) in headless
+    Chromium, no console errors. Confirmed: winner A → maroon band + white ink
+    (matches A header); winner B → blue band + white ink (matches B header); tie
+    → lime accent band + dark ink (unchanged); THE FINAL → gold band (unchanged).
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 10 passed, 1 skipped. No Python logic was changed, so the suite is a
+    baseline confirmation rather than coverage of the JS change (the renderer is
+    exercised in the browser).
+- **Next step:** none required — change is complete. If desired later, the
+  no-winner band could adopt the studio's navy (`#24385D`) instead of the lime
+  accent for closer parity with the standalone studio file.
+
+## S6 Captain Broadcast — branding preview showed the wrong header colour
+
+- **Problem:** In the per-team branding editor ("Captain Broadcast branding" →
+  "Season 6 artwork"), the live preview's header **bar** fill tracked the team's
+  colour pickers, but the header **artwork** did not. The artwork was baked once
+  in `_side_view` from the DB snapshot colours; the preview handler then
+  overrode `side["primary"]/["secondary"]` from the form without re-rendering the
+  artwork. Changing the **Season 6 artwork preset** was worse — the handler swapped
+  in a *static bundled* `{code}-{mode}.webp` (a fixed legacy colourway) instead of
+  the dynamic, recoloured `season_artwork(...)` the saved render actually uses. So
+  the preview showed the wrong colour on a team/colour/preset change.
+- **Fix:**
+  - New helper `services/captain_broadcast_card.py::preview_header(side, mode,
+    preset, *, remove=False)` → `(uri_or_None, is_custom)`. Keeps a saved custom
+    upload as-is (uploads are never recoloured) unless removed; otherwise
+    regenerates `branding.season_artwork(preset, mode, side.primary,
+    side.secondary)` from the **live** colours. Returns `(None, False)` for
+    "Team colours only" (no preset).
+  - `admin.py::admin_challenge_broadcast_preview` POST now resolves the selected
+    preset ("auto" → `resolve_preset` by franchise name; a code → itself; else
+    None) and calls `preview_header` to set the active mode's artwork + custom
+    flag, **unless** a new header file is being uploaded (handled just below).
+    The old `branding.bundled(...)` override is gone.
+- **Why it was subtle:** the view's `side["preset"]` is `None` whenever the team's
+  colours are custom (it only drives the ink reference), yet the artwork is still
+  rendered from the snapshot preset. So the handler must resolve the preset code
+  itself (from the form / franchise name), not read `side["preset"]`.
+- **Modified files:**
+  - `services/captain_broadcast_card.py` — add `preview_header`.
+  - `admin.py` — rewrite the preview POST header-artwork block.
+  - `tests/test_captain_broadcast.py` — add
+    `test_branding_preview_header_tracks_live_colours_and_preset`.
+- **Verification:**
+  - `python -c "import ast; ast.parse(open('admin.py').read())"` → OK.
+  - Confirmed the bug first with a throwaway repro: after a colour edit the baked
+    `side["home"]` stayed stale and `bundled != season_artwork`.
+  - New regression test asserts the artwork follows the new colours, is not the
+    bundled file, clears for no preset, and preserves/removes custom uploads.
+  - Rendered the fixed preview HTML in headless Chromium: header bar and artwork
+    motifs now render in the same (new) colourway; no console errors.
+  - `python -m pytest tests/test_captain_broadcast.py -q --asyncio-mode=auto`
+    → 11 passed, 1 skipped.
+- **Next step:** none required. (Match-summary preview was checked and is already
+  consistent for S6 franchise-vs-franchise: clash separation is skipped when both
+  sides have presets.)
