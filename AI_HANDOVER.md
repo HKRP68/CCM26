@@ -3,6 +3,9 @@
 - Checked the pending auction entries against GitHub. Paused owner trading is on main in `0f2947e`. Auction Intelligence phases 3–5 shipped in PR #550.
 - Updated the `/rcl` entry in `BOT_COMMANDS.md` for current Live Event routing. The repository has no generator for that reference.
 - A fresh PostgreSQL 16.2 schema from `2028ec7` failed with `auction_intel_enabled is of type boolean but default expression is of type integer` in the Live Event integration suite. `models.py` now uses a Boolean SQL default, consistent with the existing startup migration in `database.py`.
+- `services/event_studio_stats.py` now passes the archived hat-trick count to the shared player-stat accumulator. Older bowling lines with insufficient evidence retain an unknown count. This repairs event statistics and the Honour Board path that runs during fixture settlement.
+- The SQLite baseline on `2028ec7` passed 123 cases and failed six across the resolver, parity, registration, competition and statistics suites. Three statistics cases raised a missing-argument error. Three resolver fixtures predated the global participation guard. `tests/test_match_resolver.py` now checks that guard and explicitly seeds the two legacy conflict scenarios. `tests/test_live_event_statistics.py` checks both recorded and unknown hat-trick counts.
+- `DATABASE_URL=sqlite:// ADMIN_SECRET=handover-local-test /workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto --tb=short tests/test_match_resolver.py tests/test_live_event_statistics.py` passed all 59 tests after the fixes, including two headless Chromium cases.
 - Next, rerun the Live Event resolver, gameplay, competition and statistics suites against disposable PostgreSQL and Chromium. Calibrate ODI lower-order survival against historical development data and rerun the independent checks. Telegram rendering on a deployed bot still requires staging access.
 
 ## Tournament Intelligence integration into main

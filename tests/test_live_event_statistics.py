@@ -206,9 +206,9 @@ def test_official_aggregation_uses_per_innings_figures_and_cricket_rates():
         result = SimpleNamespace(winner="a")
         line = dict(player_id=1, version="Gold", team_id="a", name="A", team_name="Alpha",
                     batted=True, bat_runs=runs, bat_balls=balls, bat_out=out, bat_fours=5, bat_sixes=2,
-                    bowled=True, bowl_balls=legal, bowl_runs=conceded, bowl_wickets=2, bowl_dots=10,
+                    bowled=True, bowl_balls=legal, bowl_runs=conceded, bowl_wickets=3, bowl_dots=10,
                     catches=1, keeper_catches=0, stumpings=0, runouts=0,
-                    balls_to_50=20 if runs >= 50 else None, hattricks=0, maidens=1)
+                    balls_to_50=20 if runs >= 50 else None, hattricks=int(index == 1), maidens=1)
         card = {"players": [line], "potm": stats.player_slug(line), "controllers": {"a": "ai"}}
         return fixture, result, {"stage": stage, "round": index}, card
 
@@ -218,6 +218,7 @@ def test_official_aggregation_uses_per_innings_figures_and_cricket_rates():
     assert row["fifties"] == row["hundreds"] == 1
     assert row["potm"] == row["maidens"] == row["matches"] == 2
     assert row["bowl_balls"] == 110
+    assert row["hattricks"] == 1
     details = {section["title"]: dict(section["rows"]) for section in stats.profile_sections(row)}
     assert list(details["Batting"]) == ["Inns", "Runs", "50s", "100s", "4s/6s", "Avg", "SR", "Ducks", "HS"]
     assert list(details["Bowling"]) == ["Inns", "Wkts", "3-Fers", "5-Fers", "Hattricks", "Avg", "Econ", "SR", "BBF", "Overs"]
@@ -228,6 +229,8 @@ def test_official_aggregation_uses_per_innings_figures_and_cricket_rates():
     assert [row["bat_runs"] for row in stats.ranked("hs", [row], innings)] == [100, 50]
     assert stats.aggregate(matches, stage="playoff", controller="ai")[0][0]["bat_runs"] == 100
     assert not stats.aggregate(matches, controller="human")[0]
+    matches[1][3]["players"][0].pop("hattricks")
+    assert stats.aggregate(matches)[0][0]["hattricks"] is None
 
 
 @pytest.mark.parametrize("width", [390, 1280])
