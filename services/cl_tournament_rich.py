@@ -913,6 +913,14 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
     return blocks
 
 
+@_guarded("team management")
+def management_blocks(session, tour, viewer_tg_id=None, data=None):
+    from services import ctour_management as M
+    if data is None:
+        data = M.load(session, tour, viewer_tg_id)
+    return M.blocks(tour, data)
+
+
 def render_blocks(session, tour, view, viewer_tg_id=None):
     """The block twin of ``cl_tournament_view.render`` — same view names.
 
@@ -920,9 +928,8 @@ def render_blocks(session, tour, view, viewer_tg_id=None):
     to send the HTML rendering: a broken block builder must never cost a player
     the answer.
     """
-    # The Team Management view has no block twin — always use its HTML render.
     if view == "management":
-        return None
+        return management_blocks(session, tour, viewer_tg_id=viewer_tg_id)
     try:
         # Studio (multi-stage) tournaments render through ``studio_blocks``; the
         # single-table twins below assume one flat table, so step aside for them

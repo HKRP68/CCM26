@@ -137,6 +137,13 @@ async def _show(update, view, league_id=None, args=()):
         viewer = update.effective_user.id if update.effective_user else None
         from services.tournament_studio import stages
         plans = stages(session, tour.id)
+        if view == "management":
+            from services import ctour_management as M
+            data = M.load(session, tour, viewer)
+            await _reply(update, M.html(tour, data),
+                         reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)),
+                         blocks=ctr.management_blocks(session, tour, viewer_tg_id=viewer, data=data))
+            return
         text, blocks = None, None
         if plans and view in {"table", "fixtures"}:
             limit = 1 if view == "table" else 4
@@ -708,6 +715,17 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         from services.tournament_studio import stages
         plans = stages(session, tour.id)
+        if view == "management":
+            from services import ctour_management as M
+            page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
+            metric = parts[4] if len(parts) > 4 else "morale"
+            team_id = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else None
+            data = M.load(session, tour, q.from_user.id, page, metric, team_id)
+            await q.answer()
+            await R.edit_rich(q, ctr.management_blocks(session, tour, viewer_tg_id=q.from_user.id, data=data),
+                              M.html(tour, data),
+                              reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)))
+            return
         position = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
         text = ctv.render_studio(session, tour, view, position=position) if plans else None
         blocks = None

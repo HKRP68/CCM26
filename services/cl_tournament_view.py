@@ -951,53 +951,9 @@ def _fans_text(v):
 
 
 def render_team_dynamics(session, tour, viewer_tg_id=None):
-    """The Team Management room: each team's morale, unity, captaincy index,
-    campaign momentum, club reputation + fans, and the previous match's Captain
-    Decision Review. Read-only; mirrors the injuries view's shape."""
-    from services import tournament_dynamics as td
-    head = f"📊 <b>{escape(tour.name)}</b> — Team Management"
-    if not td.is_enabled(session, tour.id):
-        return (f"{head}\n\nThe advanced team-management system is off for this "
-                "tournament right now.")
-    from models import ClubProfile, CaptainDecisionReview
-    tts = teams(session, tour.id)
-    if not tts:
-        return f"{head}\n\nNo teams yet."
-    mine = {tt.id for tt in tts if viewer_tg_id is not None
-            and tournament_service.is_team_member(tt, viewer_tg_id)}
-    out = [head, ""]
-    for tt in sorted(tts, key=lambda t: (t.sort_order or 0, t.name or "")):
-        flag = " 👈 <b>yours</b>" if tt.id in mine else ""
-        out.append(f"<b>{escape(tt.name or 'Team')}</b>{flag}")
-        out.append(f"  🔥 Morale {_dyn_meter(tt.morale)} {int(tt.morale or 0)} · "
-                   f"{_morale_word(int(tt.morale or 50))}")
-        out.append(f"  🤝 Unity {_dyn_meter(tt.unity)} {int(tt.unity or 0)} · "
-                   f"{_unity_word(int(tt.unity or 50))}")
-        _cpi = int(tt.cpi if tt.cpi is not None else 50)
-        out.append(f"  🧠 CPI {_cpi} · {_cpi_word(_cpi)}")
-        out.append(f"  📈 Momentum {_momentum_text(tt.campaign_momentum)}")
-        ck = td.club_key_for_tteam(tt)
-        cp = (session.query(ClubProfile).filter_by(club_key=ck).first()
-              if ck else None)
-        if cp is not None:
-            tier = escape(cp.reputation_tier or "—")
-            _rep = int(cp.reputation if cp.reputation is not None else 50)
-            out.append(f"  ⭐ Reputation {_rep} ({tier}) · "
-                       f"👥 Fans {_fans_text(cp.fans)}")
-        rev = (session.query(CaptainDecisionReview)
-               .filter_by(tournament_team_id=tt.id)
-               .order_by(CaptainDecisionReview.id.desc()).first())
-        if rev is not None:
-            if rev.evidence_available and rev.score is not None:
-                out.append(f"  📝 Captain review: {rev.score}/100 — "
-                           f"{escape(rev.summary_text or '')}")
-            else:
-                out.append("  📝 Captain review: n/a (no live captaincy this match)")
-        out.append("")
-    out.append("<i>Morale, Unity, CPI and Momentum give a small, capped in-match "
-               "edge; Reputation and Fans are prestige only. Everything here is "
-               "off unless the tournament opts in.</i>")
-    return "\n".join(out)
+    """HTML fallback for the paginated, read-only management room."""
+    from services import ctour_management as M
+    return M.html(tour, M.load(session, tour, viewer_tg_id))
 
 
 # A stage is "released" once it begins: before that (draft, ready, awaiting

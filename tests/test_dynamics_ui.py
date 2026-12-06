@@ -78,6 +78,35 @@ class RenderTests(_UICase):
         self.assertIn("Team Management", out)
 
 
+class RichManagementTests(_UICase):
+    def test_native_table_details_and_html_team_expansion(self):
+        from services import ctour_management as M, cl_tournament_rich as rich
+        self.finish_round(1)
+        data = M.load(self.session, self.tour)
+        blocks = rich.management_blocks(self.session, self.tour, data=data)
+        self.assertTrue(any(b["type"] == "table" for b in blocks))
+        self.assertEqual(len([b for b in blocks if b["type"] == "details"]), len(self.teams))
+        row = data["rows"][0]
+        expanded = M.load(self.session, self.tour, team_id=row["id"])
+        self.assertEqual(expanded["selected"]["id"], row["id"])
+        self.assertIn("Last recorded captain", M.html(self.tour, expanded))
+        self.assertIsNone(M.load(self.session, self.tour, team_id=-1)["selected"])
+
+    def test_sort_clamp_and_disabled(self):
+        from services import ctour_management as M
+        for i, team in enumerate(self.teams.values()):
+            team.cpi = i * 10
+        self.session.flush()
+        data = M.load(self.session, self.tour, page=999, metric="cpi")
+        self.assertEqual(data["page"], data["pages"])
+        self.assertEqual([r["cpi"] for r in data["rows"]], [30, 20, 10, 0])
+        self._disable_master()
+        data = M.load(self.session, self.tour)
+        self.assertFalse(data["enabled"])
+        self.assertEqual(data["rows"], [])
+        self.assertFalse(any(b["type"] == "table" for b in M.blocks(self.tour, data)))
+
+
 class WebappPayloadTests(_UICase):
     def test_team_dynamics_payload_shape(self):
         from services import tournament_webapp
