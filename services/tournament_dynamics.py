@@ -36,7 +36,7 @@ import logging
 import math
 from datetime import datetime
 
-from services.tournament_dynamics_config import get_config
+from services.tournament_dynamics_config import get_config, DEFAULTS
 
 logger = logging.getLogger(__name__)
 
@@ -189,24 +189,37 @@ def normalize_captain_contribution(role, ball_format, *, runs=0, balls=0,
     if cfg is None:
         cfg = get_config(None)
     cp = cfg["captain_perf"]
-    ref = cp.get(ball_format) or cp["T20"]
+    _fmt = ball_format if cp.get(ball_format) else "T20"
+    ref = cp[_fmt] if _fmt in cp else cp["T20"]
+    _def_ref = DEFAULTS["captain_perf"].get(_fmt) or DEFAULTS["captain_perf"]["T20"]
     role_n = normalize_role(role)
+
+    def _ref(key):
+        # Reference points are divisors; a settings_json override of 0 (or a
+        # negative/non-numeric value) would raise ZeroDivisionError or produce a
+        # nonsensical score. Fall back to the format default for a non-positive
+        # value — _deep_merge already blocks non-numeric overrides, but guard here
+        # too so a bad config can never crash the fold.
+        v = ref.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            return v
+        return _def_ref[key]
 
     def bat_score():
         if balls <= 0 and runs <= 0:
             return None
-        runs_c = runs / ref["bat_runs_ref"]
+        runs_c = runs / _ref("bat_runs_ref")
         sr = (runs / balls * 100.0) if balls > 0 else 0.0
-        sr_c = sr / ref["bat_sr_ref"]
+        sr_c = sr / _ref("bat_sr_ref")
         return 50.0 * (0.6 * runs_c + 0.4 * sr_c)
 
     def bowl_score():
         if balls_bowled <= 0:
             return None
         overs = balls_bowled / 6.0
-        wkt_c = wickets / ref["bowl_wkt_ref"]
-        econ = (runs_conceded / overs) if overs > 0 else ref["bowl_econ_ref"]
-        econ_c = ref["bowl_econ_ref"] / max(0.5, econ)
+        wkt_c = wickets / _ref("bowl_wkt_ref")
+        econ = (runs_conceded / overs) if overs > 0 else _ref("bowl_econ_ref")
+        econ_c = _ref("bowl_econ_ref") / max(0.5, econ)
         return 50.0 * (0.6 * wkt_c + 0.4 * econ_c)
 
     b, w = bat_score(), bowl_score()

@@ -89,6 +89,28 @@ PR still mergeable). Both fixed:
   Core+review+realpost+postmatch → 71 passed; integration+match_init+ui → 22 passed.
   Flag-off regression intact. Do NOT merge.
 
+### PR #555 review follow-up — fourth micro-batch (DONE, this session)
+CodeRabbit's reply thread on `8c10c3bb` surfaced a further divisor-guard gap
+(it was rate-limited out of a full re-review, so no new inline findings landed).
+Verified and fixed; this is the same bad-config family as the prior points_scale
+/ taper_ref guards:
+- **Reference-point divide-by-zero** (`normalize_captain_contribution`): the
+  `captain_perf` reference points `bat_runs_ref`, `bat_sr_ref`, `bowl_wkt_ref`
+  (and `bowl_econ_ref`) are divisors; a `settings_json` override of `0` passes
+  `_deep_merge`'s numeric check but raised `ZeroDivisionError`. A new local
+  `_ref(key)` helper returns the configured value only when it is numeric and
+  **positive**, else falls back to the format default (`DEFAULTS["captain_perf"]`).
+- Tests added (`ReferenceDivisorRobustnessTests`): a zeroed divisor set and a
+  negative divisor both fall back to defaults (no raise; score == default-config
+  score). Core+realpost+postmatch+review → 73 passed; match_init+integration+ui
+  → 22 passed. Flag-off regression intact. Do NOT merge.
+
+Note (CI/reviewers): chatgpt-codex review is failing on the account's Codex
+usage limit (infra/billing, not a code defect); CodeRabbit hit its free OSS
+review rate limit (resets ~hourly). Third-party `check_suite.completed` is clean
+on each head. PR mergeable; `main` was merged forward (merge commit `4b53ab38`,
+AI_HANDOVER.md keep-both; code auto-merged).
+
 ### Baseline (taken before any change, on 58af3d1)
 - `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
   "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.

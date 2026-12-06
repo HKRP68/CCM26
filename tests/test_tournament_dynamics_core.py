@@ -574,5 +574,36 @@ class FanCurveRobustnessTests(_Base):
         self.assertEqual(self.td._fans_from_points(500.0, fc), base)
 
 
+class ReferenceDivisorRobustnessTests(_Base):
+    """normalize_captain_contribution divides by the captain_perf reference
+    points. A settings_json override of 0 passes _deep_merge's (numeric) check
+    but would raise ZeroDivisionError — a non-positive reference must fall back
+    to the format default instead."""
+
+    def test_zero_reference_divisor_falls_back_to_default(self):
+        import copy
+        bad = copy.deepcopy(self.cfg)
+        for k in ("bat_runs_ref", "bat_sr_ref", "bowl_wkt_ref", "bowl_econ_ref"):
+            bad["captain_perf"]["T20"][k] = 0
+        kw = dict(runs=40, balls=25, wickets=2, runs_conceded=30, balls_bowled=24)
+        # Must not raise, and must match the default-config score (defaults kept).
+        score = self.td.normalize_captain_contribution("All-rounder", "T20",
+                                                       cfg=bad, **kw)
+        ref_score = self.td.normalize_captain_contribution("All-rounder", "T20",
+                                                           cfg=self.cfg, **kw)
+        self.assertTrue(0.0 <= score <= 100.0)
+        self.assertAlmostEqual(score, ref_score)
+
+    def test_negative_reference_divisor_also_falls_back(self):
+        import copy
+        bad = copy.deepcopy(self.cfg)
+        bad["captain_perf"]["T20"]["bat_runs_ref"] = -5
+        score = self.td.normalize_captain_contribution(
+            "Batsman", "T20", runs=50, balls=30, cfg=bad)   # must not misbehave
+        ref_score = self.td.normalize_captain_contribution(
+            "Batsman", "T20", runs=50, balls=30, cfg=self.cfg)
+        self.assertAlmostEqual(score, ref_score)
+
+
 if __name__ == "__main__":
     unittest.main()
