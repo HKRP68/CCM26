@@ -1,3 +1,43 @@
+# Tournament Dynamics — Advanced Team Management & Captaincy System
+
+Building the 12-system Team Management feature (morale, unity, captain role bonus,
+captain performance, CPI, captaincy factors, small-team factors, club reputation,
+fans, campaign momentum, captain decision review). Plan:
+`/root/.claude/plans/ccm26-advanced-tournament-linked-hippo.md`. Branch
+`ccr-a1388484-gk532i`. Core principle: every system is an append-only fact log keyed
+by `source_match_id` + a pure ordered fold into caches (like `recompute_standings`),
+so idempotency / replay / reversal / restart are correct by construction. Off by
+default (global master switch in `tournament_dynamics_config.enabled` AND per-tournament
+`Tournament.dynamics_enabled`).
+
+### Baseline (taken before any change, on 58af3d1)
+- `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
+  "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.
+- `pytest tests/test_tournament_rounds_and_sim.py tests/test_parallel_tournaments.py
+  tests/test_knockout.py tests/test_match_handover.py tests/test_webapp_tournament.py`
+  → 3 FAILED, 84 passed. The 3 failures are all `test_match_handover.py` and are the
+  KNOWN cross-suite pollution (CLAUDE.md): `test_match_handover.py` passes 14/14 alone.
+  So baseline = green modulo that documented pollution.
+
+### Phase 1 — Schema + feature flags (DONE, committed)
+- `models.py`: added to `TournamentTeam` the derived caches `morale`(50), `unity`(50),
+  `campaign_momentum`(0), `cpi`(50), `captain_roster_id`, `captain_player_id`; added
+  `Tournament.dynamics_enabled`(bool, default false). Added 5 fact tables
+  (`TournamentTeamDynamicsEvent`, `CaptainMatchPerformance`, `CaptainDecisionReview`,
+  `ClubProfile`, `ClubLedger`) each with a UNIQUE on (team/club, source_match_id) for
+  idempotency, plus the single-row `TournamentDynamicsConfig` (master + sub switches +
+  settings_json).
+- `database.py`: registered the new models in `init_db`'s import list; added
+  `_migrate_add_columns` entries for the `tournaments`/`tournament_teams` columns (new
+  tables come from `create_all`). All columns defaulted so existing rows are unchanged.
+- Verified: temp-SQLite `create_all` builds all 6 tables + columns; defaults round-trip
+  (morale/unity 50, momentum 0, cpi 50, dynamics_enabled False, reputation 50, fans 1000).
+  `pytest test_tournament_rounds_and_sim.py test_webapp_tournament.py` → 60 passed.
+- NEXT: Phase 2 — create `services/tournament_dynamics.py` + `tournament_dynamics_config.py`
+  (feature flag `is_enabled`, club_key resolution, `build_match_snapshot`/
+  `apply_snapshot_to_xi`/`cap_rating_deltas`, folds `recompute_team_dynamics`/
+  `recompute_club`, and all formulas), with pure-unit tests.
+
 ## ODI V2 integration into main
 
 - Integrated ODI branch `1e5e99b` with main at `f972c5f` on the owner's request. The merge preserves the newer Tournament Studio and auction commits. ODI V2 remains the default code path for new ODI matches, and the settings snapshot stays pinned for existing games.

@@ -3215,6 +3215,13 @@ class Tournament(Base):
     channels_json = Column(Text, nullable=True)
     best_catch_json = Column(Text, nullable=True)
 
+    # Team Management System (Tournament Dynamics) per-tournament opt-in. OFF by
+    # default so existing and freshly-created tournaments behave exactly as they
+    # do today until an admin turns it on; the global master switch in
+    # CommunityConfig must also be on (see services.tournament_dynamics.is_enabled).
+    dynamics_enabled = Column(Boolean, default=False, server_default="false",
+                              nullable=False)
+
     activated_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -3258,6 +3265,215 @@ class TournamentGroup(Base):
     __table_args__ = (
         Index("ix_tournament_group_unique", "tournament_id", "name", unique=True),
     )
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Tournament Dynamics (Team Management System) — append-only fact logs.
+#
+# Every one of these tables is written once per completed fixture and keyed by
+# the originating ``matches.id`` (``source_match_id``) with a UNIQUE constraint,
+# so re-processing the same fixture is a no-op and a replay/correction deletes
+# the fact rows and re-folds the caches on ``TournamentTeam`` /
+# ``ClubProfile`` — mirroring how ``recompute_standings`` treats ``points``.
+# A ``version`` stamp lets a formula change recompute old rows deterministically.
+# ``services.tournament_dynamics`` owns all reads/writes here.
+# ══════════════════════════════════════════════════════════════════════
+
+class TournamentTeamDynamicsEvent(Base):
+    """One row per side per completed fixture: the raw inputs that move a team's
+    Morale, Unity and Campaign Momentum. The caches on ``TournamentTeam`` are a
+    pure ordered fold over these rows (ordered by ``seq`` then ``id``)."""
+
+    __tablename__ = "tournament_team_dynamics_event"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"),
+                                nullable=False, index=True)
+    # The ``matches.id`` this fixture was played as. The fold orders by ``seq``
+    # (a monotonic counter: the fixture's round/match number, else completion
+    # order) so out-of-order completions still replay in cricketing order.
+    source_match_id = Column(Integer, nullable=True, index=True)
+    seq = Column(Integer, default=0, nullable=False)
+    # win | loss | tie | no_result | forfeit_win | forfeit_loss
+    result_type = Column(String(20), nullable=False)
+    is_knockout = Column(Boolean, default=False, server_default="false", nullable=False)
+    # A coarse bucket of the result margin for "convincing win / heavy defeat"
+    # morale swings: heavy | comfortable | narrow | tie | na.
+    margin_bucket = Column(String(20), nullable=True)
+    # Opaque JSON of the computed signed inputs + their reasons, e.g.
+    # {"result": +6, "streak": +2, "upset": +3, "collapse": -4,
+    #  "reasons": ["Beat a stronger side", ...]}. The fold sums these.
+    morale_input_json = Column(Text, nullable=True)
+    unity_input_json = Column(Text, nullable=True)
+    momentum_input_json = Column(Text, nullable=True)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("tournament_team_id", "source_match_id",
+                         name="uq_ttde_team_match"),
+        Index("ix_ttde_team_seq", "tournament_team_id", "seq"),
+    )
+
+
+class CaptainMatchPerformance(Base):
+    """One row per side per completed fixture: the player captain's own,
+    role/format-normalized contribution. CPI is a recency-weighted fold over a
+    team's rows; ``TournamentTeam.cpi`` caches the current value."""
+
+    __tablename__ = "captain_match_performance"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"),
+                                nullable=False, index=True)
+    source_match_id = Column(Integer, nullable=True, index=True)
+    seq = Column(Integer, default=0, nullable=False)
+    captain_roster_id = Column(Integer, nullable=True)
+    captain_player_id = Column(Integer, nullable=True)
+    captain_name = Column(String(120), nullable=True)
+    # Batsman | Bowler | All-rounder | Wicket Keeper (canonical, from xi_rules).
+    role = Column(String(20), nullable=True)
+    ball_format = Column(String(10), nullable=True)
+    is_knockout = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Raw batting / bowling lines (for display + audit).
+    runs = Column(Integer, default=0, nullable=False)
+    balls = Column(Integer, default=0, nullable=False)
+    wickets = Column(Integer, default=0, nullable=False)
+    runs_conceded = Column(Integer, default=0, nullable=False)
+    balls_bowled = Column(Integer, default=0, nullable=False)
+    # Normalized 0..100 contribution, role- and format-aware (a bowler is NOT
+    # judged on runs, nor a batsman on wickets). This is the per-match CPI input.
+    contribution_norm = Column(Float, default=50.0, server_default="50", nullable=False)
+    # True when the match had no ball-by-ball captain line (abstract /tsim, AI).
+    evidence_available = Column(Boolean, default=True, server_default="true",
+                                nullable=False)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("tournament_team_id", "source_match_id",
+                         name="uq_cmp_team_match"),
+        Index("ix_cmp_team_seq", "tournament_team_id", "seq"),
+    )
+
+
+class CaptainDecisionReview(Base):
+    """The post-match tactical review of the HUMAN manager who controlled a side
+    (including via an accepted handover). One row per side per fixture. Pure
+    analytics: it never alters the match result."""
+
+    __tablename__ = "captain_decision_review"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    tournament_team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"),
+                                nullable=False, index=True)
+    source_match_id = Column(Integer, nullable=True, index=True)
+    # The user who actually made most of the decisions for this side (the
+    # dominant controller from the handover audit); NULL when AI-controlled.
+    manager_user_id = Column(Integer, nullable=True, index=True)
+    manager_name = Column(String(120), nullable=True)
+    # 0..100 tactical decision score; NULL when evidence was unavailable.
+    score = Column(Integer, nullable=True)
+    best_json = Column(Text, nullable=True)       # list of {title, detail}
+    improve_json = Column(Text, nullable=True)    # list of {title, detail}
+    context_json = Column(Text, nullable=True)    # {pitch, phase facts, ...}
+    summary_text = Column(Text, nullable=True)
+    evidence_available = Column(Boolean, default=True, server_default="true",
+                                nullable=False)
+    unavailable_reason = Column(String(120), nullable=True)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("source_match_id", "tournament_team_id",
+                         name="uq_cdr_match_team"),
+    )
+
+
+class ClubProfile(Base):
+    """Persistent, cross-tournament prestige for a club. Keyed by a soft string
+    ``club_key`` (``challenge:<challenge_team_id>`` / ``letsplay:<user_tg_id>``)
+    so it survives across seasons and never couples to a CASCADE. Reputation and
+    Fans are folds over ``ClubLedger``; neither affects match power."""
+
+    __tablename__ = "club_profile"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    club_key = Column(String(64), unique=True, index=True, nullable=False)
+    kind = Column(String(20), nullable=False)  # challenge | letsplay
+    challenge_team_id = Column(Integer, nullable=True, index=True)
+    user_tg_id = Column(BigInteger, nullable=True, index=True)
+    display_name = Column(String(120), nullable=True)
+    reputation = Column(Integer, default=50, server_default="50", nullable=False)
+    reputation_tier = Column(String(20), nullable=True)
+    fans = Column(BigInteger, default=1000, server_default="1000", nullable=False)
+    fans_peak = Column(BigInteger, default=1000, server_default="1000", nullable=False)
+    # Rolling history for trend display: list of {match_id, rep, fans, ts}.
+    history_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ClubLedger(Base):
+    """Append-only reputation / fan deltas for a club, one row per ELIGIBLE
+    official fixture (a UNIQUE on ``club_key`` + ``source_match_id`` stops a
+    replay or duplicate-processing run from farming fans). ``ClubProfile`` values
+    are a pure fold over these rows in ``(created_at, id)`` order."""
+
+    __tablename__ = "club_ledger"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    club_key = Column(String(64), nullable=False, index=True)
+    source_match_id = Column(Integer, nullable=True, index=True)
+    tournament_id = Column(Integer, nullable=True, index=True)
+    # Signed reputation delta (small) and fan delta for this fixture.
+    rep_delta = Column(Float, default=0.0, server_default="0", nullable=False)
+    fan_delta = Column(BigInteger, default=0, server_default="0", nullable=False)
+    # Why: match_result | streak | upset | playoff | title | reputation | decay.
+    reason_code = Column(String(40), nullable=True)
+    reason_text = Column(String(200), nullable=True)
+    version = Column(Integer, default=1, server_default="1", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("club_key", "source_match_id", name="uq_cl_club_match"),
+    )
+
+
+class TournamentDynamicsConfig(Base):
+    """Single-row global config + master switches for the Team Management System.
+
+    Mirrors ``services.community_config_service``: ``settings_json`` is deep-merged
+    over the baked-in defaults in ``services.tournament_dynamics_config`` so every
+    tunable (caps, weights, growth curves) stays admin-editable, while the boolean
+    columns are the master switches. ``enabled`` is the global master OFF switch —
+    a tournament's own ``dynamics_enabled`` only matters when this is True, so the
+    whole system ships dark until an admin turns it on."""
+
+    __tablename__ = "tournament_dynamics_config"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    enabled = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Independent sub-switches for the progression/analytics layers.
+    reputation_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
+    fans_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
+    decision_review_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
+    # Whether match-power modifiers (captain bonus, captaincy factors, small-team
+    # factors) are applied at all. Off = morale/unity/CPI are tracked and shown
+    # but never touch effective ratings.
+    match_power_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
+    # Whether Lets Play (single-user) tournament teams accrue Club Reputation and
+    # Fans. Default on, per the product decision; morale/unity/CPI/review always
+    # apply to Lets Play regardless of this flag.
+    letsplay_rep_fans_enabled = Column(Boolean, default=True, server_default="true", nullable=False)
+    settings_json = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class TournamentTeam(Base):
@@ -3352,6 +3568,28 @@ class TournamentTeam(Base):
     balls_for = Column(Integer, default=0, nullable=False)
     runs_against = Column(Integer, default=0, nullable=False)
     balls_against = Column(Integer, default=0, nullable=False)
+
+    # ── Tournament Dynamics (Team Management System) ──────────────────────
+    # Derived CACHES, never hand-written: ``services.tournament_dynamics`` folds
+    # the append-only ``tournament_team_dynamics_event`` / ``captain_match_performance``
+    # rows into these the same way ``recompute_standings`` rebuilds ``points``.
+    # All are a pure function of the recorded matches, so a correction/replay
+    # that reverses the fact rows restores them exactly. Only meaningful when the
+    # tournament has the dynamics system switched on (``Tournament.dynamics_enabled``);
+    # the neutral defaults below leave an off tournament reading as "50/50", which
+    # the UI simply never shows.
+    morale = Column(Integer, default=50, server_default="50", nullable=False)
+    unity = Column(Integer, default=50, server_default="50", nullable=False)
+    # Campaign Momentum: a signed −100..+100 trend over the last few fixtures,
+    # distinct from the engine's ball-by-ball Match Momentum. 0 is neutral.
+    campaign_momentum = Column(Integer, default=0, server_default="0", nullable=False)
+    # Captain Performance Index: 0..100, season-long weighted, neutral start 50.
+    cpi = Column(Integer, default=50, server_default="50", nullable=False)
+    # The player captain this team last fielded (ChallengePlayer.id / UserRoster
+    # roster_id) and the master Player.id it resolved to, snapshotted so the
+    # management screen can name the captain without re-reading the live XI.
+    captain_roster_id = Column(Integer, nullable=True)
+    captain_player_id = Column(Integer, nullable=True)
 
     sort_order = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
