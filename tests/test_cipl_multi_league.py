@@ -315,5 +315,196 @@ class ImpactSwapPerUserRulesTests(unittest.TestCase):
         self.assertNotIn("overseas", cipl_swap_error(state, "bat", 10, incoming).lower())
 
 
+class StrictTeamIdentityTests(unittest.TestCase):
+    """Cross-league isolation: a team is its immutable ``ChallengeTeam.id``.
+
+    Rows live in their own ``multi_enabled=False`` leagues (so the Multi picker
+    list the other suites assert on is untouched) and are removed in
+    ``tearDownClass``. Exercises ``services.challenge_identity`` and the
+    ``handlers.challenge`` helpers directly against the seeded sqlite DB.
+    """
+
+    NEW_IDS = {}
+
+    @classmethod
+    def setUpClass(cls):
+        from database import get_session
+        from models import (ChallengeLeague, ChallengeMode, ChallengePlayer,
+                             ChallengeTeam)
+        s = get_session()
+        try:
+            mode = s.query(ChallengeMode).first()
+
+            def league(name, code, **kw):
+                row = ChallengeLeague(mode_id=mode.id, name=name, short_code=code,
+                                      multi_enabled=False, **kw)
+                s.add(row)
+                s.flush()
+                cls.NEW_IDS[code] = row.id
+                return row
+
+            def team(lg, name, short, nplayers):
+                row = ChallengeTeam(league_id=lg.id, name=name, short_name=short)
+                s.add(row)
+                s.flush()
+                cls.NEW_IDS[(lg.short_code, name)] = row.id
+                for i in range(nplayers):
+                    s.add(ChallengePlayer(team_id=row.id,
+                                          name=f"{lg.short_code} {name} P{i}",
+                                          sort_order=i))
+                return row
+
+            la = league("Reg Alpha", "REGA")
+            lb = league("Reg Beta", "REGB")
+            # Same FULL name AND same SHORT name across two leagues, different rosters.
+            team(la, "Titans", "TT", 11)
+            team(lb, "Titans", "TT", 13)
+            # An empty-roster team sharing a name with a populated one elsewhere.
+            team(la, "Empties", "EMP", 0)
+            team(lb, "Empties", "EMP", 12)
+            # Two ACTIVE leagues sharing a short_code — the ambiguous-key case.
+            ld1 = league("Dup One", "DUP")
+            ld2 = league("Dup Two", "DUP")
+            team(ld1, "Clash", "CL", 11)
+            team(ld2, "Clash", "CL", 12)
+            cls.NEW_IDS["REGA"], cls.NEW_IDS["REGB"] = la.id, lb.id
+            cls.NEW_IDS["DUP1"], cls.NEW_IDS["DUP2"] = ld1.id, ld2.id
+            s.commit()
+        finally:
+            s.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        from database import get_session
+        from models import ChallengeLeague
+        s = get_session()
+        try:
+            for code in ("REGA", "REGB", "DUP1", "DUP2"):
+                lg = s.get(ChallengeLeague, cls.NEW_IDS.get(code))
+                if lg is not None:
+                    s.delete(lg)          # cascades to teams + players
+            s.commit()
+        finally:
+            s.close()
+
+    def setUp(self):
+        from database import get_session
+        from services import challenge_identity
+        import handlers.challenge as challenge
+        self.ci = challenge_identity
+        self.challenge = challenge
+        self.s = get_session()
+
+    def tearDown(self):
+        self.s.close()
+
+    # ── same full name / short name in different leagues ────────────────────
+    def test_same_full_name_resolves_to_distinct_ids(self):
+        a = self.ci.resolve_team(self.s, team_name="Titans", league_id=self.NEW_IDS["REGA"])
+        b = self.ci.resolve_team(self.s, team_name="Titans", league_id=self.NEW_IDS["REGB"])
+        self.assertEqual(a.id, self.NEW_IDS[("REGA", "Titans")])
+        self.assertEqual(b.id, self.NEW_IDS[("REGB", "Titans")])
+        self.assertNotEqual(a.id, b.id)
+
+    def test_same_short_name_does_not_cross_leagues(self):
+        # Short name is never an identifier; only the league-scoped id is used.
+        a = self.ci.resolve_team(self.s, team_name="Titans", league_id=self.NEW_IDS["REGA"])
+        self.assertEqual(a.short_name, "TT")
+        # Branding (short code) resolved by the authoritative id.
+        self.assertEqual(self.challenge._team_short_code(
+            "Titans", None, self.s, team_id=self.NEW_IDS[("REGA", "Titans")]), "TT")
+        # ...and via the (normalized) league key, scoped to that league.
+        key = self.challenge.normalize_challenge_league("REGA")
+        self.assertEqual(self.challenge._team_short_code("Titans", key, self.s), "TT")
+        # Both "Titans" share short "TT" yet keep separate rosters.
+        self.assertEqual(len(a.players), 11)
+
+    def test_same_full_and_short_name_isolated_rosters(self):
+        a = self.ci.resolve_team(self.s, team_id=self.NEW_IDS[("REGA", "Titans")])
+        b = self.ci.resolve_team(self.s, team_id=self.NEW_IDS[("REGB", "Titans")])
+        self.assertEqual(sorted(p.name for p in a.players)[0], "REGA Titans P0")
+        self.assertEqual(sorted(p.name for p in b.players)[0], "REGB Titans P0")
+        self.assertEqual(len(a.players), 11)
+        self.assertEqual(len(b.players), 13)
+
+    # ── empty squad must not inherit another league's squad ─────────────────
+    def test_empty_squad_does_not_inherit(self):
+        empty = self.ci.resolve_team(self.s, team_name="Empties",
+                                     league_id=self.NEW_IDS["REGA"])
+        self.assertEqual(empty.id, self.NEW_IDS[("REGA", "Empties")])
+        self.assertEqual(len(empty.players), 0)
+        # The populated same-named team in the other league is untouched.
+        full = self.ci.resolve_team(self.s, team_name="Empties",
+                                    league_id=self.NEW_IDS["REGB"])
+        self.assertEqual(len(full.players), 12)
+
+    # ── invalid / mismatched league never triggers a global lookup ──────────
+    def test_invalid_league_id_no_global_lookup(self):
+        # A league id that does not exist → no team, NOT a global name match.
+        self.assertIsNone(self.ci.resolve_team(
+            self.s, team_name="Titans", league_id=999999))
+        # No league context at all → a name is not a global identity.
+        self.assertIsNone(self.ci.resolve_team(self.s, team_name="Titans"))
+
+    def test_team_id_rejected_against_wrong_league(self):
+        # A valid team id from league A must not resolve under league B.
+        self.assertIsNone(self.ci.resolve_team(
+            self.s, team_id=self.NEW_IDS[("REGA", "Titans")],
+            league_id=self.NEW_IDS["REGB"]))
+        self.assertFalse(self.ci.team_in_league(
+            self.s, self.NEW_IDS[("REGA", "Titans")], self.NEW_IDS["REGB"]))
+        self.assertTrue(self.ci.team_in_league(
+            self.s, self.NEW_IDS[("REGA", "Titans")], self.NEW_IDS["REGA"]))
+
+    # ── duplicate league codes do not override a pinned league id ───────────
+    def test_duplicate_codes_do_not_override_pinned_ids(self):
+        # Two active leagues share short_code "DUP". A pinned league id selects
+        # exactly one; the ambiguous key never overrides it.
+        one = self.ci.resolve_team(self.s, team_name="Clash", league_id=self.NEW_IDS["DUP1"])
+        two = self.ci.resolve_team(self.s, team_name="Clash", league_id=self.NEW_IDS["DUP2"])
+        self.assertEqual(one.league_id, self.NEW_IDS["DUP1"])
+        self.assertEqual(two.league_id, self.NEW_IDS["DUP2"])
+        self.assertNotEqual(one.id, two.id)
+        self.assertEqual(len(one.players), 11)
+        self.assertEqual(len(two.players), 12)
+        # _resolve_draft_league honours the pinned side id over the shared key.
+        draft = {"host_league_id": self.NEW_IDS["DUP2"], "host_league_key": "DUP"}
+        resolved = self.challenge._resolve_draft_league(self.s, draft, "host")
+        self.assertEqual(resolved.id, self.NEW_IDS["DUP2"])
+
+    # ── renaming a team preserves its squad (id is stable) ──────────────────
+    def test_rename_preserves_squad(self):
+        from models import ChallengeTeam
+        tid = self.NEW_IDS[("REGA", "Titans")]
+        team = self.s.get(ChallengeTeam, tid)
+        original = team.name
+        try:
+            team.name = "Renamed Titans"
+            self.s.commit()
+            got = self.ci.resolve_team(self.s, team_id=tid, league_id=self.NEW_IDS["REGA"])
+            self.assertEqual(got.id, tid)
+            self.assertEqual(len(got.players), 11)
+        finally:
+            self.s.get(ChallengeTeam, tid).name = original
+            self.s.commit()
+
+    # ── draft-level: pinned id drives query, name fallback stays scoped ─────
+    def test_query_team_players_prefers_pinned_id(self):
+        draft = {"host_team": "Titans", "host_team_id": self.NEW_IDS[("REGB", "Titans")],
+                 "host_league_id": self.NEW_IDS["REGB"], "host_league_key": "REGB",
+                 "multi": True}
+        players = self.challenge._query_team_players(self.s, draft, "host")
+        self.assertEqual(len(players), 13)
+        self.assertEqual(self.challenge._resolve_team_id(self.s, draft, "host"),
+                         self.NEW_IDS[("REGB", "Titans")])
+
+    def test_query_team_players_no_league_returns_empty_not_global(self):
+        # A legacy draft whose league cannot be resolved must NOT borrow a
+        # same-named team from another league — it loads an empty roster.
+        draft = {"host_team": "Titans"}
+        self.assertEqual(self.challenge._query_team_players(self.s, draft, "host"), [])
+        self.assertIsNone(self.challenge._resolve_team_id(self.s, draft, "host"))
+
+
 if __name__ == "__main__":
     unittest.main()
