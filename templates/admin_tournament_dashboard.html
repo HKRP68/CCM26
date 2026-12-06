@@ -7,7 +7,7 @@
    tournament is not in the Challenge League list. #}
 {% set list_ep = 'admin_lp_tournaments_list' if t.kind == 'letsplay' else 'admin_tournaments_list' %}
 {% set list_label = 'Lets Play Tournaments' if t.kind == 'letsplay' else 'Tournaments' %}
-{% from "_tournament_macros.html" import team_badge, result_form with context %}
+{% from "_tournament_macros.html" import team_badge, result_form, stage_filter with context %}
 
 {% macro lb_list(rows, attr, suffix='') %}
   {% if rows %}{% for r in rows %}
@@ -34,6 +34,7 @@
         <div class="team-details">
           <div class="team-name-row">{{ tt.name }}</div>
           <div class="team-stats-mini">{{ tt.played }}P • {{ tt.won }}W • {{ tt.lost }}L{% if tt.tied %} • {{ tt.tied }}T{% endif %}</div>
+          {% if stage %}<div class="team-stats-mini">{% if tt.pot_no %}Pot {{ tt.pot_no }} · {% endif %}Starting {{ tt.starting_points }} · Earned {{ tt.match_points }} · Adjustment {{ tt.points_adjust }}</div>{% endif %}
         </div>
       </div>
       <div class="stats-section">
@@ -44,6 +45,7 @@
     </div>
     {# The adjustment sits under the row it changes, so the number in the table
        is never unexplained: what was applied, why, and the form to change it. #}
+    {% if not stage or stage == active_stage %}
     <details class="rr-toggle pts-adjust">
       <summary>
         {% if tt.points_adjust %}<strong>{{ '%+d'|format(tt.points_adjust) }} pts</strong>
@@ -65,6 +67,7 @@
         <p style="color:var(--muted);font-size:.76rem;margin:0;">Added on top of the points the results earned, and re-applied every time the table is rebuilt. Set it to <code>0</code> to clear it.</p>
       </form>
     </details>
+    {% endif %}
     {% endfor %}
   </div>
 {% endmacro %}
@@ -163,13 +166,16 @@
   <div class="champion-banner">🏆 Champions: <span class="champ-name">{{ champion.name }}</span></div>
   {% endif %}
 
+  {{ stage_filter(t, stages, stage, 'admin_tournament_dashboard') }}
+
   <!-- Points table + Schedule -->
   <div class="dashboard-content">
     <div class="section-card standings-section" id="points-table">
       <div class="section-header"><div>
         <h2 class="section-title"><i class="fas fa-ranking-star"></i> Points Table</h2>
-        <div class="section-subtitle">Top 4 highlighted · open a row to dock or award points</div></div>
+        <div class="section-subtitle">{% if stage %}{{ stage.name }}{% else %}Top 4 highlighted · open a row to dock or award points{% endif %}</div></div>
       </div>
+      {% if stage and table %}<a class="btn" href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id, stage=stage.position, export='standings') }}">Export standings</a>{% endif %}
       {% if group_tables %}
         {% for g, rows in group_tables %}
           <div class="standings-group-title"><strong>{{ g.name }}</strong> <span style="opacity:.7;">({{ g.rr_mode }} RR)</span></div>

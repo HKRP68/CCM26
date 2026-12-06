@@ -10022,6 +10022,7 @@ let tnId = null;            // tournament being viewed
 let tnData = null;          // /api/webapp/tournament payload
 let tnStatsStage = null;
 let tnFixtureStage = 0;
+let tnTableStage = 0;
 let tnStats = null;         // /api/webapp/tournament/stats payload
 let tnSub = 'overview';
 let tnSeg = 'results';      // matches: results | upcoming
@@ -10318,9 +10319,7 @@ function renderTournament() {
   if (!d) return;
   const t = d.tournament;
   const stages = d.competition_stages || [];
-  const subs = TN_SUBS.filter(([k]) => (k !== 'injuries' || d.injuries_enabled)
-    && (k !== 'table' || !stages.length));
-  if (stages.length) subs.splice(1, 0, ...stages.map(stage => ['stage-' + stage.id, stage.name]));
+  const subs = TN_SUBS.filter(([k]) => k !== 'injuries' || d.injuries_enabled);
   if (!subs.some(([k]) => k === tnSub)) tnSub = 'overview';
   const pct = t.matches_total ? Math.round(t.matches_played * 100 / t.matches_total) : 0;
   const live = t.status === 'active';
@@ -10339,7 +10338,6 @@ function renderTournament() {
     `<button class="chip ${k === tnSub ? 'active' : ''}" onclick="tnSetSub('${k}')">${escapeHtml(label)}</button>`).join('')}</div>`;
   let body = '';
   if (tnSub === 'overview') body = tnRoadToFinal(stages) + tnOverview(d);
-  else if (tnSub.startsWith('stage-')) body = tnStageView(d, stages.find(stage => tnSub === 'stage-' + stage.id));
   else if (tnSub === 'table') body = tnTableView(d);
   else if (tnSub === 'matches') body = tnMatchesView(d);
   else if (tnSub === 'stats') body = tnStatsView();
@@ -10455,6 +10453,16 @@ function tnTableHtml(rows, qualify) {
 }
 
 function tnTableView(d) {
+  const stages = (d.competition_stages || []).filter(stage => !stage.bracket);
+  if (stages.length) {
+    const stage = stages.find(item => item.id === tnTableStage)
+      || stages.find(item => item.state === 'active')
+      || stages.slice().reverse().find(item => item.fixtures)
+      || stages[0];
+    const filter = tnStageFilter(stages, stage.id, 'tnSetTableStage');
+    if (!stage.table.length) return filter + `<div class="empty">No standings for ${escapeHtml(stage.name)} yet.</div>`;
+    return filter + tnStageStandings(stage);
+  }
   const t = d.tournament;
   const q = t.qualify;
   let html = '';
@@ -10475,24 +10483,12 @@ function tnRoadToFinal(stages) {
   if (!stages.length) return '';
   return `<div class="card"><div class="card-title">Road to the Final</div>
     <div class="filters tn-subtabs">${stages.map(stage =>
-      `<button class="chip ${stage.state === 'active' ? 'active' : ''}" onclick="tnSetSub('stage-${stage.id}')">
+      `<button class="chip ${stage.state === 'active' ? 'active' : ''}" onclick="tnOpenStage(${stage.id}, ${stage.bracket})">
         ${escapeHtml(stage.name)} · ${stage.fixtures ? stage.completed + '/' + stage.fixtures : escapeHtml(stage.state)}
       </button>`).join('<span aria-hidden="true">→</span>')}</div></div>`;
 }
 
-function tnStageView(d, stage) {
-  if (!stage) return '';
-  const fixtures = (d.fixtures || []).filter(fx => fx.tournament_stage_id === stage.id);
-  if (!stage.fixtures) return `<div class="empty">${escapeHtml(stage.name)} · ${escapeHtml(stage.state)}</div>`;
-  if (stage.bracket) {
-    const rounds = new Map();
-    for (const fx of (stage.bracket_fixtures || fixtures)) {
-      if (!rounds.has(fx.round_no)) rounds.set(fx.round_no, []);
-      rounds.get(fx.round_no).push(fx);
-    }
-    return Array.from(rounds, ([round, matches]) => `<div class="card">
-      <div class="card-title">Round ${round}</div>${matches.map(tnFixtureCard).join('')}</div>`).join('');
-  }
+function tnStageStandings(stage) {
   const groups = new Map();
   for (const row of stage.table) {
     const key = stage.combined ? 1 : row.group_no;
@@ -10508,6 +10504,30 @@ function tnStageView(d, stage) {
       · ${row.remaining} remaining${row.qual ? ' · ' + (row.qual === 'Q' ? 'Qualified' : 'Eliminated') : ''}
       ${row.opponent_strength == null ? '' : ' · Opponent strength ' + Number(row.opponent_strength).toFixed(2)}</div>`
     ).join('')}</div></div>`).join('');
+}
+
+function tnStageFilter(stages, selected, change, allLabel = '') {
+  if (!stages.length) return '';
+  return `<label class="tn-foot">Stage <select onchange="${change}(this.value)">
+    ${allLabel ? `<option value="0">${escapeHtml(allLabel)}</option>` : ''}
+    ${stages.map(stage => `<option value="${stage.id}" ${stage.id === selected ? 'selected' : ''}>${escapeHtml(stage.name)}</option>`).join('')}
+  </select></label>`;
+}
+
+function tnOpenStage(id, bracket) {
+  if (bracket) {
+    tnFixtureStage = id;
+    tnSeg = 'upcoming';
+    tnSetSub('matches');
+  } else {
+    tnTableStage = id;
+    tnSetSub('table');
+  }
+}
+
+function tnSetTableStage(value) {
+  tnTableStage = Number(value);
+  renderTournament();
 }
 
 function tnSetFixtureStage(value) {
@@ -10526,14 +10546,13 @@ function tnSetStatsStage(value) {
 function tnMatchesView(d) {
   const stages = d.competition_stages || [];
   const stage = stages.find(item => item.id === tnFixtureStage);
-  const fx = (d.fixtures || []).filter(f => !stage || f.tournament_stage_id === stage.id);
+  const fx = stage?.bracket && stage.bracket_fixtures
+    ? stage.bracket_fixtures
+    : (d.fixtures || []).filter(f => !stage || f.tournament_stage_id === stage.id);
   const liveNow = fx.filter(f => f.status === 'live');
   const results = fx.filter(f => f.status === 'completed').slice().reverse();
   const upcoming = fx.filter(f => f.status === 'scheduled');
-  const stageFilter = stages.length ? `<label class="tn-foot">Stage
-    <select onchange="tnSetFixtureStage(this.value)"><option value="0">All stages</option>
-    ${stages.map(item => `<option value="${item.id}" ${stage?.id === item.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}
-    </select></label>` : '';
+  const stageFilter = tnStageFilter(stages, stage?.id, 'tnSetFixtureStage', 'All stages');
   let html = stageFilter + `<div class="tn-seg">
     <button class="${tnSeg === 'results' ? 'active' : ''}" onclick="tnSetSeg('results')">Results (${results.length})</button>
     <button class="${tnSeg === 'upcoming' ? 'active' : ''}" onclick="tnSetSeg('upcoming')">Remaining (${upcoming.length})</button>

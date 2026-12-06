@@ -4,6 +4,36 @@
 {% block content %}
 <div class="tour-page">
   <div class="breadcrumbs"><a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}">{{ t.name }}</a><span>›</span><span>Schedule preview</span></div>
+  {% if stage %}
+  <section class="section-card">
+    <h1 class="section-title">{{ stage.name }} — Schedule preview</h1>
+    {% if preview_error %}<p role="status">{{ preview_error }}</p>{% endif %}
+    {% if stage.position > 1 %}
+    <form method="get" class="inline-form">
+      <input type="hidden" name="stage" value="{{ stage.position }}">
+      <label>Override qualification <input name="manual_teams" value="{{ manual_teams }}" placeholder="Team IDs, in seed order" required></label>
+      <button class="btn" type="submit">Preview manual qualification</button>
+    </form>
+    {% endif %}
+    {% if pending %}
+    <details {% if stage.position > 1 %}open{% endif %}>
+      <summary>{{ "Qualification preview" if stage.position > 1 else "Participating teams" }}</summary>
+      <ol>{% for id in pending[0] %}<li>{{ tt_map[id].name }}{% if pending[1].get(id) %} · {{ '%+g' | format(pending[1][id]) }} starting points{% endif %}</li>{% endfor %}</ol>
+    </details>
+    <form method="post" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="generate_schedule">
+      <input type="hidden" name="return_to" value="preview">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <input type="hidden" name="revision" value="{{ stage.source_revision }}">
+      <input type="hidden" name="manual_teams" value="{{ manual_teams }}">
+      <button class="btn btn-primary" type="submit">Confirm and save {% if report %}{{ report.total_fixtures }} fixtures{% else %}bracket{% endif %}</button>
+    </form>
+    {% endif %}
+    <p><a href="{{ url_for('admin_tournament_detail', tournament_id=t.id, stage=stage.position, _anchor='stage-plan') }}">Edit stage plan</a> · <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id, stage=stage.position) }}">View schedule</a></p>
+  </section>
+  {% include "_tournament_schedule_fairness.html" %}
+  {% else %}
   <section class="section-card">
     <h1 class="section-title">{{ plan.get('format_label', '1.5 Round Robin') }} — schedule preview</h1>
     <p>{{ plan.explanation }}</p>
@@ -50,19 +80,22 @@
       </table>
     </div>
   </section>
+  {% endif %}
+  {% if plan %}
   <section class="section-card">
     <h2 class="section-title">Planned fixtures</h2>
     <label for="previewTeam">View fixtures for a team</label>
     <select id="previewTeam"><option value="">All teams</option>{% for row in plan.teams %}<option value="{{ row.team_id }}">{{ tt_map[row.team_id].name }}</option>{% endfor %}</select>
     {% for rnd in plan.rounds %}
-    <div class="round-head">Round {{ rnd.round_no }} · Phase {{ rnd.phase }}</div>
+    <div class="round-head">Round {{ rnd.round_no }}{% if rnd.phase %} · Phase {{ rnd.phase }}{% endif %}</div>
     <ul>{% for a, b in rnd.pairs %}<li data-fixture-teams="{{ a }},{{ b }}">{{ tt_map[a].name }} vs {{ tt_map[b].name }}</li>{% endfor %}</ul>
     {% if rnd.byes %}<p>Byes: {% for tid in rnd.byes %}{{ tt_map[tid].name }}{{ ', ' if not loop.last else '' }}{% endfor %}</p>{% endif %}
     {% endfor %}
   </section>
+  {% endif %}
 </div>
 <script>
-document.getElementById('previewTeam').addEventListener('change', function () {
+document.getElementById('previewTeam')?.addEventListener('change', function () {
   const team = this.value;
   document.querySelectorAll('[data-fixture-teams]').forEach(function (row) {
     row.hidden = !!team && !row.dataset.fixtureTeams.split(',').includes(team);

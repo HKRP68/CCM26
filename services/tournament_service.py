@@ -2091,14 +2091,15 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
 # Dashboard queries
 # ──────────────────────────────────────────────────────────────────────
 
-def points_table(session, tournament_id, group_id=None):
+def points_table(session, tournament_id, group_id=None, *, stage=None):
     """Teams ordered by points, then net run-rate.
 
     Pass ``group_id`` to restrict to one group's teams (used to render separate
     per-group tables); ``None`` returns every participating team (combined table).
     """
     from services import tournament_studio
-    stage = tournament_studio.current_table_stage(session, int(tournament_id))
+    if stage is None:
+        stage = tournament_studio.current_table_stage(session, int(tournament_id))
     if stage is not None:
         from types import SimpleNamespace
         teams = {team.id: team for team in session.query(TournamentTeam).filter_by(

@@ -1,17 +1,17 @@
 # Tournament Studio
 
-Choose **Tournament Studio** in the Challenge League tournament creation form to start with a selected field and a draft stage. For a new Lets Play tournament, add participants and open **Manage → Tournament Studio** before generating fixtures. The Studio uses those tournament team IDs through every stage, including the final.
+Choose **Tournament Studio** in the Challenge League tournament creation form to start with a selected field and a draft stage. For a new Lets Play tournament, add participants and open **Manage → Stage plan** before generating fixtures. The Studio uses those tournament team IDs through every stage, including the final.
 
 ## Create and publish a tournament
 
-1. Open **Manage tournament → Tournament Studio**. Load **Three-Pot Championship — Super 8 + IPL Playoffs** or add stages to the plan.
+1. Open **Manage → Stage plan**. Load **Three-Pot Championship — Super 8 + IPL Playoffs** or add stages to the plan.
 2. Enter each stage’s name, field size, fixture format and standings rules. Use the stage list to change the order. The configuration editor supports options that are shared across formats.
 3. For a pot-based stage, set the pot sizes, repeat matrix, seed and optional matchup constraints. Use **Assign scheduling pots** to drag teams between pots or choose each team’s pot in its menu. Apply the assignments to the plan before saving.
-4. Save the draft, select the first stage and review the fixture list, opponent matrix and fairness report. Publishing creates the fixtures and initializes the stage’s release controls. Activate or start the tournament from the existing Manage page when players should be able to play.
-5. The final result of a standings stage freezes its table and creates a qualification preview for the next stage. Select that stage to review the projected qualifiers and starting points. **Confirm and publish fixtures** approves the transition. Enter a comma-separated list of team IDs in seed order and preview the override before publishing. The Studio logs the actor, participants, starting points and preview revision. Set `"automatic": true` on a receiving stage to publish it automatically after a valid transition.
-6. Use **Open next rounds**, **Set deadline length** and **Extend current deadline** on the active stage. Existing Telegram release and deadline commands use the same controls. Use the stage’s export links to download published fixtures or standings as CSV and the fairness report as JSON.
+4. Save the draft, select the first stage and choose **Preview schedule** to review the fixture list, opponent matrix and fairness report. Publishing creates the fixtures and initializes the stage’s release controls. Activate or start the tournament from the existing Manage page when players should be able to play.
+5. The final result of a standings stage freezes its table and creates a qualification preview for the next stage. Select that stage to review the projected qualifiers and starting points. **Confirm and save fixtures** approves the transition. Enter a comma-separated list of team IDs in seed order and preview the override before publishing. The Studio logs the actor, participants, starting points and preview revision. Set `"automatic": true` on a receiving stage to publish it automatically after a valid transition.
+6. Use **Open more rounds now**, **Set deadline length** and **Extend current deadline** on the active stage. Existing Telegram release and deadline commands use the same controls. Use the stage filter on **Overview** or **Schedule** and the export links to download published fixtures or standings as CSV and the fairness report as JSON.
 
-Published competition formats and team membership are locked. To withdraw a stage, use the Studio’s **Withdraw unplayed stage** action. It checks every fixture and retires the stage’s pending publication records. To correct a result, use the existing confirmed match-result reset, then enter the replacement result. The Studio invalidates the previous qualification preview and requires a fresh approval. When downstream fixtures have started, the result reset is blocked. Use **Record a disputed result decision** to retain the official result and qualification with an audit note. A final with settled awards also requires prize reconciliation.
+Published competition formats and team membership are locked. To withdraw a stage, use **Withdraw unplayed stage** on **Schedule**. It checks every fixture and retires the stage’s pending publication records. To correct a result, use the existing confirmed match-result reset, then enter the replacement result. The Studio invalidates the previous qualification preview and requires a fresh approval. When downstream fixtures have started, the result reset is blocked. Use **Record a disputed result decision** to retain the official result and qualification with an audit note. A final with settled awards also requires prize reconciliation.
 
 ## Configuration examples
 
@@ -85,7 +85,7 @@ The focused verification run passed 320 tests and 1,142 subtests. The full repos
 - Stage persistence and migration are in `models.py` and `database.py`.
 - Stage plans, standings, snapshots and transitions are in `services/tournament_studio.py`. The PBRR solver and fairness report are in `services/pot_round_robin.py`.
 - Fixture launch, completion and standings changes are in the tournament, knockout, scorecard import and league scheduling services. Release and recap updates are in the existing watch and recap services.
-- The Studio route is in `admin.py` with `templates/admin_tournament_studio.html`. The MiniApp stage payload and navigation are in `services/tournament_webapp.py` and `templates/webapp.html`. Telegram uses the existing tournament views and handlers.
+- The stage workflow uses the existing tournament routes in `admin.py`. The stage plan and fairness report are shared template partials used by Manage, Schedule and Schedule preview. The MiniApp stage payload and navigation are in `services/tournament_webapp.py` and `templates/webapp.html`. Telegram uses the existing tournament views and handlers.
 - The preset simulation, migration and integration tests are in `tests/test_tournament_studio.py`.
 
 ## Database and deployment

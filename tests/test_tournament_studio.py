@@ -278,19 +278,30 @@ def test_studio_admin_preview_and_exports(database, monkeypatch):
             with client.session_transaction() as auth:
                 auth["admin"] = True
                 auth["admin_user"] = "studio-test"
-            url = f"/tournaments/{tid}/studio"
-            assert b"Stage plan" in client.get(url).data
+            url = f"/tournaments/{tid}"
+            manage = client.get(url)
+            assert b"Stage plan" in manage.data
+            assert b"Manage</a>" in manage.data
+            assert f"{url}/studio".encode() not in manage.data
+            assert client.get(url + "/studio").location == url
             import json
-            response = client.post(url, data={"action": "save", "plan": json.dumps(studio.preset())},
+            response = client.post(url, data={"action": "stage_save", "plan": json.dumps(studio.preset())},
                                    follow_redirects=True)
-            assert response.status_code == 200 and b"165 fixtures" in response.data
-            assert b"Opponent matrix" in response.data
-            response = client.post(url, data={"action": "publish", "position": 1, "revision": 0},
-                                   follow_redirects=True)
-            assert response.status_code == 200 and b"165 remaining" in response.data
-            export = client.get(url + "?stage=1&export=fixtures")
+            assert response.status_code == 200 and b"Preview schedule" in response.data
+            preview = client.get(url + "/schedule/preview")
+            assert b"165 fixtures" in preview.data and b"Opponent matrix" in preview.data
+            assert b"Confirm and save 165 fixtures" in preview.data
+            response = client.post(url, data={"action": "generate_schedule", "position": 1, "revision": 0,
+                                              "return_to": "preview"}, follow_redirects=True)
+            assert response.status_code == 200 and b"League Fixtures" in response.data
+            assert b"Round opening controls" in response.data
+            assert b"Add a fixture" not in response.data
+            export = client.get(url + "/schedule?stage=1&export=fixtures")
             assert export.mimetype == "text/csv"
             assert len(export.get_data(as_text=True).splitlines()) == 166
+            overview = client.get(url + "/dashboard?stage=1")
+            assert overview.status_code == 200 and b"Points Table" in overview.data
+            assert b"Starting 0" in overview.data
     finally:
         app.config["WTF_CSRF_ENABLED"] = original
 
@@ -337,7 +348,7 @@ def test_miniapp_stage_navigation_uses_dynamic_names(database):
         finish_stage(session, studio.active_stage(session, tour.id))
         studio.publish(session, tour.id, 2)
         payload = tournament_payload(session, tour)
-    script = """
+    script = r"""
     const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
     const page = fs.readFileSync(process.argv[1], 'utf8');
     const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -348,9 +359,10 @@ def test_miniapp_stage_navigation_uses_dynamic_names(database):
       page.indexOf('// Scorecard for a tournament fixture')), context);
     vm.runInContext("tnData=payload; tnSub='overview'; renderTournament()", context);
     assert.match(content.innerHTML,/Road to the Final/);
-    vm.runInContext("tnSub='stage-'+payload.competition_stages[1].id; renderTournament()", context);
+    vm.runInContext("tnSub='table'; tnTableStage=payload.competition_stages[1].id; renderTournament()", context);
     assert.match(content.innerHTML,/Gold Round/);
     assert.match(content.innerHTML,/Starting 0/);
+    assert.doesNotMatch(content.innerHTML,/tnSetSub\('stage-/);
     vm.runInContext("tnSub='matches'; tnFixtureStage=payload.competition_stages[1].id; renderTournament()", context);
     assert.match(content.innerHTML,/All stages/);
     assert.match(content.innerHTML,/Gold Round/);
@@ -439,7 +451,8 @@ def test_create_studio_tournament_from_admin_team_selection(database, monkeypatc
             "action": "create_tournament", "tour_format": "tournament_studio",
             "name": "New Studio Cup", "league_id": league_id, "team_ids": field_ids,
         })
-        assert response.status_code == 302 and response.location.endswith("/studio")
+        assert response.status_code == 302 and response.location.endswith("#stage-plan")
+        assert "/studio" not in response.location
     with Session(database) as session:
         tour = session.query(Tournament).filter_by(name="New Studio Cup").one()
         stage, = studio.stages(session, tour.id)

@@ -7,14 +7,14 @@
    tournament is not in the Challenge League list. #}
 {% set list_ep = 'admin_lp_tournaments_list' if t.kind == 'letsplay' else 'admin_tournaments_list' %}
 {% set list_label = 'Lets Play Tournaments' if t.kind == 'letsplay' else 'Tournaments' %}
-{% from "_tournament_macros.html" import team_badge, result_form, simulate_form, release_controls with context %}
+{% from "_tournament_macros.html" import team_badge, result_form, simulate_form, release_controls, stage_filter with context %}
 
 {# Per-fixture venue: which side is at home, and the surface the match must be
    played on. The pitch selector only appears when the tournament actually fixes
    the pitch — in "host picks" mode a stamped surface would mean nothing. #}
 {% macro venue_controls(fx) %}
 <div style="display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; width:100%;">
-  {% if fx.team1_id and fx.team2_id %}
+  {% if not stage and fx.team1_id and fx.team2_id %}
   <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" style="display:flex; gap:.3rem; align-items:center;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule">
     <input type="hidden" name="action" value="set_fixture_home">
@@ -83,14 +83,17 @@
           <div class="hero-meta">
             <span class="format-badge-hero">{{ t.format }}</span>
             <span class="meta-divider">•</span>
-            <span class="meta-detail">{{ t.league_format }}{% if t.league_format == 'groups' %} · {{ t.group_points_mode }}{% endif %}</span>
+            <span class="meta-detail">{{ stage.name if stage else t.league_format }}{% if not stage and t.league_format == 'groups' %} · {{ t.group_points_mode }}{% endif %}</span>
             <span class="meta-divider">•</span>
             <span class="meta-detail"><i class="fas fa-flag-checkered"></i> {{ league_played }}/{{ league_total }} played</span>
           </div>
         </div>
       </div>
       <div class="hero-actions">
-        {% if is_ko_only %}
+        {% if stage %}
+        {% if can_preview_stage %}<a class="action-btn accent-btn" href="{{ url_for('admin_tournament_schedule_preview', tournament_id=t.id, stage=stage.position) }}">Preview schedule</a>{% endif %}
+        {% if fixtures %}<a class="action-btn" href="{{ url_for('admin_tournament_schedule', tournament_id=t.id, stage=stage.position, export='fixtures') }}">Export fixtures</a>{% endif %}
+        {% elif is_ko_only %}
         <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}"
               onsubmit="return confirm('Regenerate the knockout bracket? Unplayed bracket matches are replaced.');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule">
@@ -116,7 +119,7 @@
           <button class="action-btn accent-btn" type="submit" style="width:auto;"><i class="fas fa-wand-magic-sparkles"></i> Generate / regenerate</button>
         </form>
         {% endif %}
-        {% if pitch_locked %}
+        {% if pitch_locked and (not stage or stage == active_stage) %}
         <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}"
               onsubmit="return confirm('Re-roll the pitch on every unplayed fixture?');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule">
@@ -134,12 +137,15 @@
     </div>
   </div>
 
+  {{ stage_filter(t, stages, stage, 'admin_tournament_schedule') }}
+
+  {% if not stage or stage == active_stage %}
   <section class="section-card">
     <h2 class="section-title">Round opening controls</h2>
     <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="round-release-grid">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule">
       <input type="hidden" name="action" value="save_fixture_release">
-      {{ release_controls(t) }}
+      {{ release_controls(t, allow_phased=not stage) }}
       <button class="action-btn" type="submit">Save release settings</button>
     </form>
     {% if round_banner %}<p>{{ round_banner }}</p>{% endif %}
@@ -151,20 +157,41 @@
       <button class="action-btn" type="submit">Open more rounds now</button>
     </form>
     {% endif %}
+    {% if stage %}
+    <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="return_to" value="schedule">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <label>Deadline hours <input type="number" name="amount" min="0" value="{{ t.round_hours or 0 }}" required></label>
+      <button class="action-btn" name="action" value="stage_deadline">Set deadline length</button>
+      <button class="action-btn" name="action" value="stage_extend_deadline">Extend current deadline</button>
+    </form>
+    {% if not fixtures | rejectattr('status', 'equalto', 'scheduled') | list %}
+    <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="return_to" value="schedule">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <button class="action-btn danger-btn" name="action" value="stage_withdraw">Withdraw unplayed stage</button>
+    </form>
+    {% endif %}
+    {% endif %}
   </section>
+
+  {% endif %}
 
   {% if not fixtures %}
   <section class="section-card">
     <div class="empty-state"><i class="fas fa-calendar-plus"></i>
-      <p>No fixtures yet. Set the league format and groups on the
-        <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}">Manage</a> page, then generate the schedule.</p></div>
+      {% if stage %}<p>{{ stage.name }} · {{ stage.state | capitalize }}. {% if can_preview_stage %}Preview the schedule to generate fixtures.{% else %}Fixtures become available after qualification.{% endif %}</p>
+      {% else %}<p>No fixtures yet. Set the league format and groups on the
+        <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}">Manage</a> page, then generate the schedule.</p>{% endif %}</div>
   </section>
   {% endif %}
 
   {% if rounds %}
   <section class="section-card">
     <div class="section-header"><div><h2 class="section-title"><i class="fas fa-list-ol"></i> League Fixtures</h2></div></div>
-    <form method="GET"><label for="scheduleTeam">View by team</label>
+    <form method="GET">{% if stage %}<input type="hidden" name="stage" value="{{ stage.position }}">{% endif %}<label for="scheduleTeam">View by team</label>
       <select id="scheduleTeam" name="team" onchange="this.form.submit()">
         <option value="">All teams</option>
         {% for tt in teams %}<option value="{{ tt.id }}" {{ 'selected' if selected_team == tt.id else '' }}>{{ tt.name }}</option>{% endfor %}
@@ -204,14 +231,23 @@
           </div>
           {% if fx.result_text %}<div class="result-banner"><i class="fas fa-trophy"></i> {{ fx.result_text }}</div>{% endif %}
           <div class="fixture-footer">
+            {% if not stage %}
             <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form"
                   onsubmit="return confirm({% if fx.status == 'completed' %}'Delete this completed fixture? Its result is removed and the points table, NRR and player stats are rebuilt without it.'{% else %}'Delete this live fixture? The match being played will no longer count for it.'{% endif %});">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule"><input type="hidden" name="action" value="delete_fixture">
               <input type="hidden" name="fixture_id" value="{{ fx.id }}"><input type="hidden" name="force" value="1">
               <button class="action-btn danger-btn" type="submit"><i class="fas fa-trash"></i> Delete {{ fx.status }} fixture</button>
             </form>
+            {% endif %}
           </div>
         {% else %}
+          {% if stage %}
+          <div class="teams-versus">
+            <div class="team-block">{{ team_badge(t1, 42) }}<div class="team-name-display">{{ t1.name }}</div></div>
+            <div class="vs-divider">VS</div>
+            <div class="team-block">{{ team_badge(t2, 42) }}<div class="team-name-display">{{ t2.name }}</div></div>
+          </div>
+          {% else %}
           <div class="teams-versus" style="align-items:stretch;">
             <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" style="flex:1;">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule"><input type="hidden" name="action" value="swap_team">
@@ -231,17 +267,20 @@
               </select>
             </form>
           </div>
+          {% endif %}
           <div class="fixture-footer">
             {{ venue_controls(fx) }}
             {% if fx.team1_id and fx.team2_id %}
             <details class="rr-toggle"><summary>✍️ Record result</summary>{{ result_form(fx) }}</details>
-            {% if not (open_round and fx.stage in ('league', 'group') and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
+            {% if not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
             {% endif %}
+            {% if not stage %}
             <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form" onsubmit="return confirm('Delete this fixture?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule"><input type="hidden" name="action" value="delete_fixture">
               <input type="hidden" name="fixture_id" value="{{ fx.id }}">
               <button class="action-btn danger-btn" type="submit"><i class="fas fa-trash"></i> Delete fixture</button>
             </form>
+            {% endif %}
           </div>
         {% endif %}
       </div>
@@ -279,22 +318,26 @@
           {{ venue_controls(fx) }}
           {% if fx.team1_id and fx.team2_id %}
           <details class="rr-toggle"><summary>✍️ Record result</summary>{{ result_form(fx) }}</details>
-          {% if not (open_round and fx.stage in ('league', 'group') and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
+          {% if not (open_round and (stage or fx.stage in ('league', 'group')) and fx.round_no and fx.round_no > open_round) %}{{ simulate_form(fx) }}{% endif %}
           {% endif %}
+          {% if not stage %}
           <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form" onsubmit="return confirm('Delete this knockout match?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule"><input type="hidden" name="action" value="delete_fixture">
             <input type="hidden" name="fixture_id" value="{{ fx.id }}">
             <button class="action-btn danger-btn" type="submit"><i class="fas fa-trash"></i> Delete</button>
           </form>
+          {% endif %}
         </div>
         {% else %}
         <div class="fixture-footer">
+          {% if not stage %}
           <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form"
                   onsubmit="return confirm({% if fx.status == 'completed' %}'Delete this completed fixture? Its result is removed and the points table, NRR and player stats are rebuilt without it.'{% else %}'Delete this live fixture? The match being played will no longer count for it.'{% endif %});">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="schedule"><input type="hidden" name="action" value="delete_fixture">
               <input type="hidden" name="fixture_id" value="{{ fx.id }}"><input type="hidden" name="force" value="1">
               <button class="action-btn danger-btn" type="submit"><i class="fas fa-trash"></i> Delete {{ fx.status }} match</button>
             </form>
+            {% endif %}
         </div>
         {% endif %}
       </div>
@@ -303,6 +346,8 @@
   </section>
   {% endif %}
 
+  {% include "_tournament_schedule_fairness.html" %}
+  {% if not stage %}
   <!-- Add a manual fixture -->
   <section class="section-card">
     <div class="section-header"><div><h2 class="section-title"><i class="fas fa-plus"></i> Add a fixture</h2></div></div>
@@ -319,5 +364,6 @@
       <button class="action-btn accent-btn" type="submit" style="width:auto;"><i class="fas fa-plus"></i> Add fixture</button>
     </form>
   </section>
+  {% endif %}
 </div>
 {% endblock %}
