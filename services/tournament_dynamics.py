@@ -425,6 +425,321 @@ def captaincy_multiplier(band, *, pressure=0.0):
 
 
 # ════════════════════════════════════════════════════════════════════════
+# POST-MATCH: append fact rows (idempotent) + reverse (replay/correction)
+# ════════════════════════════════════════════════════════════════════════
+
+def _match_key(tm):
+    """Stable idempotency key for a fixture's fact rows. Real matches key on the
+    positive ``matches.id``; abstract/manual fixtures (no match id) key on the
+    negative of the TournamentMatch id, so the UNIQUE constraints still bite and
+    a later real replay (positive key) is a distinct set the reverser clears."""
+    mid = getattr(tm, "match_id", None)
+    if mid:
+        return int(mid)
+    return -int(tm.id)
+
+
+def _event_seq(tm):
+    """Monotonic-ish ordering key for the morale/unity/momentum fold: by
+    scheduled position when known (round, then match), else the row id."""
+    rn = getattr(tm, "round_no", None) or 0
+    mn = getattr(tm, "match_no", None) or 0
+    if rn or mn:
+        return rn * 10000 + mn
+    return int(tm.id)
+
+
+def _is_knockout_stage(stage):
+    return (stage or "league") not in ("league", "group")
+
+
+def _margin_bucket(tm, result_type):
+    if result_type in ("tie",):
+        return "tie"
+    if result_type in ("no_result", "forfeit_win", "forfeit_loss"):
+        return "na"
+    try:
+        diff = abs(int(tm.inn1_runs or 0) - int(tm.inn2_runs or 0))
+        tot = max(1, int(tm.inn1_runs or 0))
+    except (TypeError, ValueError):
+        return "comfortable"
+    frac = diff / tot
+    if frac >= 0.25:
+        return "heavy"
+    if frac <= 0.06:
+        return "narrow"
+    return "comfortable"
+
+
+def team_strength(session, tt):
+    """A 0.05..0.95 relative strength for a tournament team, frozen into the
+    match facts. Blends the club's standing prestige (reputation) with its
+    in-tournament win ratio, so "upset" swings are meaningful within a season."""
+    if tt is None:
+        return 0.5
+    played = int(getattr(tt, "played", 0) or 0)
+    won = int(getattr(tt, "won", 0) or 0)
+    wr = (won / played) if played > 0 else 0.5
+    rep = 50.0
+    ck = club_key_for_tteam(tt)
+    if ck:
+        from models import ClubProfile
+        cp = session.query(ClubProfile).filter_by(club_key=ck).first()
+        if cp is not None:
+            rep = cp.reputation
+    return _clamp(0.4 * (rep / 100.0) + 0.6 * wr, 0.05, 0.95)
+
+
+def _side_result_type(winner_team_id, result_type, team_id):
+    if result_type == "no_result":
+        return "no_result"
+    if result_type == "tie" or winner_team_id is None:
+        return "tie"
+    return "win" if winner_team_id == team_id else "loss"
+
+
+def record_match_dynamics_abstract(session, tm, *, simulated=False):
+    """Record dynamics for a fixture settled WITHOUT ball-by-ball play (admin
+    manual result or /tsim). No captain performance evidence and no XI
+    continuity are available, so CPI stays neutral and the Captain Decision
+    Review is marked unavailable (written by the review module in a later step).
+    Idempotent; a no-op when the system is off for this tournament."""
+    tid = getattr(tm, "tournament_id", None)
+    if not tid or not is_enabled(session, tid):
+        return
+    from models import TournamentTeam
+    t1 = session.get(TournamentTeam, tm.team1_id) if tm.team1_id else None
+    t2 = session.get(TournamentTeam, tm.team2_id) if tm.team2_id else None
+    if t1 is None or t2 is None:
+        return
+    sides = []
+    for tt, other in ((t1, t2), (t2, t1)):
+        rt = _side_result_type(tm.winner_team_id, tm.result_type, tt.id)
+        sides.append({
+            "tt": tt,
+            "result_type": rt,
+            "own_strength": team_strength(session, tt),
+            "opp_strength": team_strength(session, other),
+            "captain": None,                 # no evidence in an abstract result
+            "xi_overlap": None,              # no XI info
+            "voluntary_changes": 0,
+            "captain_retained": False,
+            "captain_changed": False,
+            "collapse": False,
+            "comeback": False,
+        })
+    _apply_match(session, tm, sides, simulated=simulated)
+
+
+def record_match_dynamics(session, state, tm, *, simulated=False):
+    """Record dynamics for a ball-by-ball CIPL result. Builds richer per-side
+    facts (captain performance from the scorecard, XI continuity) from the match
+    ``state`` + the recorded ``tm``. Wired into tournament_service in a later
+    step. Idempotent; a no-op when the system is off."""
+    tid = getattr(tm, "tournament_id", None)
+    if not tid or not is_enabled(session, tid):
+        return
+    from models import TournamentTeam
+    t1 = session.get(TournamentTeam, tm.team1_id) if tm.team1_id else None
+    t2 = session.get(TournamentTeam, tm.team2_id) if tm.team2_id else None
+    if t1 is None or t2 is None:
+        return
+    facts = _state_side_facts(session, state, tm, t1, t2)
+    _apply_match(session, tm, facts, simulated=simulated)
+
+
+def _apply_match(session, tm, sides, *, simulated):
+    """Shared writer for both record paths: append the fact rows (idempotent via
+    the per-row UNIQUE), then re-fold the affected teams and clubs."""
+    from models import (TournamentTeamDynamicsEvent, CaptainMatchPerformance,
+                        ClubLedger)
+    cfg = get_config(session)
+    tid = tm.tournament_id
+    key = _match_key(tm)
+    seq = _event_seq(tm)
+    knockout = _is_knockout_stage(tm.stage)
+
+    # Idempotency: if we already logged this fixture, do nothing.
+    if (session.query(TournamentTeamDynamicsEvent)
+            .filter_by(tournament_id=tid, source_match_id=key).first()):
+        return
+
+    affected_teams, affected_clubs = [], []
+    for side in sides:
+        tt = side["tt"]
+        rt = side["result_type"]
+        mbucket = _margin_bucket(tm, rt)
+        morale_facts = {
+            "opp_strength": side["opp_strength"],
+            "own_strength": side["own_strength"],
+            "collapse": side.get("collapse", False),
+            "comeback": side.get("comeback", False),
+        }
+        cap = side.get("captain")
+        if cap and cap.get("contribution_norm") is not None:
+            morale_facts["captain_contribution"] = cap["contribution_norm"]
+        unity_facts = {
+            "xi_overlap": side.get("xi_overlap"),
+            "voluntary_changes": side.get("voluntary_changes", 0),
+            "captain_retained": side.get("captain_retained", False),
+            "captain_changed": side.get("captain_changed", False),
+            "sustained": side.get("sustained", False),
+            "poor_run": side.get("poor_run", False),
+        }
+        session.add(TournamentTeamDynamicsEvent(
+            tournament_id=tid, tournament_team_id=tt.id, source_match_id=key,
+            seq=seq, result_type=rt, is_knockout=knockout, margin_bucket=mbucket,
+            morale_input_json=json.dumps(morale_facts),
+            unity_input_json=json.dumps(unity_facts),
+            momentum_input_json=json.dumps({"opp_strength": side["opp_strength"],
+                                            "own_strength": side["own_strength"]}),
+            version=FOLD_VERSION))
+
+        if cap:
+            session.add(CaptainMatchPerformance(
+                tournament_id=tid, tournament_team_id=tt.id, source_match_id=key,
+                seq=seq, captain_roster_id=cap.get("roster_id"),
+                captain_player_id=cap.get("player_id"), captain_name=cap.get("name"),
+                role=cap.get("role"), ball_format=cap.get("ball_format"),
+                is_knockout=knockout,
+                runs=cap.get("runs", 0), balls=cap.get("balls", 0),
+                wickets=cap.get("wickets", 0), runs_conceded=cap.get("runs_conceded", 0),
+                balls_bowled=cap.get("balls_bowled", 0),
+                contribution_norm=cap.get("contribution_norm", 50.0),
+                evidence_available=bool(cap.get("evidence_available", True)),
+                version=FOLD_VERSION))
+
+        # Club reputation/fans ledger — eligible official results only.
+        ck = club_key_for_tteam(tt)
+        if ck and _club_progression_allowed(cfg, tt):
+            get_or_create_club(
+                session, ck,
+                kind="challenge" if tt.challenge_team_id else "letsplay",
+                challenge_team_id=tt.challenge_team_id, user_tg_id=tt.user_tg_id,
+                display_name=tt.name)
+            lfacts = {
+                "result_type": rt,
+                "opp_strength": side["opp_strength"],
+                "own_strength": side["own_strength"],
+                "stage": tm.stage,
+                "simulated": bool(simulated),
+                "fan_eligible": (not simulated) and rt not in ("no_result",),
+            }
+            if tm.stage == "final" and tm.winner_team_id:
+                if tm.winner_team_id == tt.id:
+                    lfacts["title"] = True
+                else:
+                    lfacts["runner_up"] = True
+            session.add(ClubLedger(
+                club_key=ck, source_match_id=key, tournament_id=tid,
+                reason_code="match_result", facts_json=json.dumps(lfacts),
+                version=FOLD_VERSION))
+            affected_clubs.append(ck)
+        affected_teams.append(tt.id)
+
+    session.flush()
+    for ttid in affected_teams:
+        recompute_team_dynamics(session, ttid)
+    for ck in set(affected_clubs):
+        recompute_club(session, ck)
+
+
+def _club_progression_allowed(cfg, tt):
+    if not (cfg.get("reputation_enabled", True) or cfg.get("fans_enabled", True)):
+        return False
+    # Lets Play (single-user) clubs are gated by their own sub-flag.
+    if not tt.challenge_team_id and tt.user_tg_id:
+        return bool(cfg.get("letsplay_rep_fans_enabled", True))
+    return True
+
+
+def _state_side_facts(session, state, tm, t1, t2):
+    """Build per-side facts from a CIPL match ``state`` + recorded ``tm``:
+    captain performance from the scorecard and XI continuity vs the team's
+    previous fixture. Used by the real (ball-by-ball) record path."""
+    sides = []
+    cfg = get_config(session)
+    lines = _scorecard_lines(tm)
+    for tt, other in ((t1, t2), (t2, t1)):
+        rt = _side_result_type(tm.winner_team_id, tm.result_type, tt.id)
+        cap = _captain_perf_from_state(state, lines, tt, tm, cfg)
+        cont = _xi_continuity(session, state, tt, tm)
+        sides.append({
+            "tt": tt,
+            "result_type": rt,
+            "own_strength": team_strength(session, tt),
+            "opp_strength": team_strength(session, other),
+            "captain": cap,
+            "xi_overlap": cont.get("xi_overlap"),
+            "voluntary_changes": cont.get("voluntary_changes", 0),
+            "captain_retained": cont.get("captain_retained", False),
+            "captain_changed": cont.get("captain_changed", False),
+            "collapse": _detect_collapse(tm, tt),
+            "comeback": False,
+        })
+    return sides
+
+
+def _scorecard_lines(tm):
+    try:
+        return json.loads(tm.scorecard_json) if tm.scorecard_json else []
+    except (ValueError, TypeError):
+        return []
+
+
+def _captain_perf_from_state(state, lines, tt, tm, cfg):
+    """Resolve the player captain's own match line, normalized. Returns None when
+    no captain is known (CPI then holds neutral). Filled in fully in a later step
+    once decision/scorecard capture is wired; defensive for now."""
+    return None  # populated by the real post-match wiring step
+
+
+def _xi_continuity(session, state, tt, tm):
+    """XI overlap vs this team's previous fixture (Unity). Defensive stub until
+    the match-init wiring records the fielded XI; abstract-like until then."""
+    return {"xi_overlap": None}
+
+
+def _detect_collapse(tm, tt):
+    return False
+
+
+def reverse_match_dynamics(session, tm):
+    """Delete every fact/review row this fixture produced and re-fold the
+    affected teams and clubs — the exact reverse of a record, used on a replay
+    (``_retract_simulated``) or a correction (``delete_tournament_match``).
+    Pure-fold design makes this restore the precise pre-match state. Keyed on
+    the fixture's CURRENT state, so call it BEFORE the caller clears match_id."""
+    if tm is None or not getattr(tm, "tournament_id", None):
+        return
+    from models import (TournamentTeamDynamicsEvent, CaptainMatchPerformance,
+                        CaptainDecisionReview, ClubLedger)
+    tid = tm.tournament_id
+    key = _match_key(tm)
+    team_ids, clubs = set(), set()
+    for ev in (session.query(TournamentTeamDynamicsEvent)
+               .filter_by(tournament_id=tid, source_match_id=key).all()):
+        team_ids.add(ev.tournament_team_id)
+        session.delete(ev)
+    for r in (session.query(CaptainMatchPerformance)
+              .filter_by(tournament_id=tid, source_match_id=key).all()):
+        team_ids.add(r.tournament_team_id)
+        session.delete(r)
+    for r in (session.query(CaptainDecisionReview)
+              .filter_by(tournament_id=tid, source_match_id=key).all()):
+        session.delete(r)
+    for r in (session.query(ClubLedger)
+              .filter_by(tournament_id=tid, source_match_id=key).all()):
+        clubs.add(r.club_key)
+        session.delete(r)
+    session.flush()
+    for ttid in team_ids:
+        recompute_team_dynamics(session, ttid)
+    for ck in clubs:
+        recompute_club(session, ck)
+
+
+# ════════════════════════════════════════════════════════════════════════
 # FOLDS — pure functions of the recorded fact rows
 # ════════════════════════════════════════════════════════════════════════
 
@@ -591,6 +906,7 @@ def recompute_club(session, club_key):
     rep = float(rcfg["default"])
     fan_points = 0.0
     loss_run = 0
+    win_run = 0
     fans_prev = _fans_from_points(0.0, fcfg)
     peak = fans_prev
     history = []
@@ -598,17 +914,21 @@ def recompute_club(session, club_key):
         f = _loads(r.facts_json)
         rt = f.get("result_type", "no_result")
         # Reputation: fixed, opponent-/stage-adjusted, clamped per match.
-        rd = _rep_delta(rt, f, rcfg)
+        rd = _rep_delta(rt, f, rcfg) if cfg.get("reputation_enabled", True) else 0.0
         rep_before = rep
         rep = _clamp(rep + rd, rcfg["min"], rcfg["max"])
         r.rep_delta = round(rep - rep_before, 4)
-        # Fans: additive points with streak/decay computed in-fold → fans via a
-        # diminishing transform of the cumulative points.
+        # Fans: additive points with streak/decay computed in-fold (so a reversal
+        # re-derives them) → fans via a diminishing transform of cumulative points.
         if rt in ("loss", "forfeit_loss"):
             loss_run += 1
+            win_run = 0
         elif rt in ("win", "forfeit_win"):
+            win_run += 1
             loss_run = 0
-        pts = _fan_points(rt, f, loss_run, fcfg)
+        else:
+            win_run = loss_run = 0
+        pts = _fan_points(rt, f, win_run, loss_run, fcfg) if cfg.get("fans_enabled", True) else 0.0
         fan_points += pts
         fans_now = _fans_from_points(fan_points, fcfg)
         r.fan_delta = int(round(fans_now - fans_prev))
@@ -647,7 +967,7 @@ def _rep_delta(rt, f, rc):
     return base
 
 
-def _fan_points(rt, f, loss_run, fc):
+def _fan_points(rt, f, win_run, loss_run, fc):
     if f.get("simulated") and not fc["simulated_eligible"]:
         return 0.0
     if not f.get("fan_eligible", True):
@@ -655,9 +975,8 @@ def _fan_points(rt, f, loss_run, fc):
     pts = {"win": fc["win"], "loss": fc["loss"], "tie": fc["tie"],
            "no_result": fc["no_result"], "forfeit_win": fc["forfeit_win"],
            "forfeit_loss": fc["forfeit_loss"]}.get(rt, 0.0)
-    streak = int(f.get("win_streak", 0))
-    if rt in ("win", "forfeit_win") and streak >= 2:
-        pts += min(fc["streak_cap"], fc["streak_bonus_pts"] * (streak - 1))
+    if rt in ("win", "forfeit_win") and win_run >= 2:
+        pts += min(fc["streak_cap"], fc["streak_bonus_pts"] * (win_run - 1))
     gap = f.get("opp_strength", 0.5) - f.get("own_strength", 0.5)
     if rt in ("win", "forfeit_win") and gap > 0.08:
         pts += fc["upset_pts"] * min(1.0, gap * 2.0)

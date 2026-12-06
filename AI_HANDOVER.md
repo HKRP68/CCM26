@@ -64,12 +64,33 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
   separate from Chemistry), momentum, CPI (role-fair, neutral start, recency,
   one-game-no-dominate), reputation (slow/tiers/persist/muted-sim), fans
   (diminishing/decline/no-farming).
-- NEXT: Phase 3 — abstract post-match wiring. Add `record_match_dynamics_abstract`
-  + `reverse_match_dynamics` to tournament_dynamics; build the per-side MatchFacts
-  from a TournamentMatch row; wire into `tournament_service.record_manual_result`/
-  `simulate_fixture` (write fact rows + fold), `delete_tournament_match` and
-  `_retract_simulated` (reverse). Tests 12 (idempotency/restart), 13 (reversal),
-  14 (ties/no-results/forfeits/super-overs/admin-sims).
+### Phase 3 — abstract post-match wiring (DONE, committed)
+- `tournament_dynamics.py`: added `record_match_dynamics_abstract` (fact rows from
+  a settled TournamentMatch — no captain evidence, no XI continuity),
+  `record_match_dynamics` (real path; `_state_side_facts` + `_captain_perf_from_state`
+  / `_xi_continuity` are DEFENSIVE STUBS to be filled in Phases 4/5), shared
+  `_apply_match` (idempotent via UNIQUE; writes event/perf/ledger + folds),
+  `reverse_match_dynamics`, and helpers `_match_key` (real match id, else −tm.id
+  sentinel), `_event_seq`, `team_strength` (reputation×win-ratio, frozen into facts).
+- `tournament_service.py` wiring: `record_manual_result(simulated=False)` now sets
+  `is_simulated` from the flag and calls `record_match_dynamics_abstract` (wrapped,
+  never fails the result); `simulate_fixture` passes `simulated=True`;
+  `_retract_simulated` and `delete_tournament_match` call `reverse_match_dynamics`
+  BEFORE match_id is cleared.
+- Tests: `tests/test_dynamics_postmatch.py` — 9 passed. Idempotency (double-record
+  no-op, exactly one event/side), restart-safe re-fold is stable, delete reverses
+  to pre-match state, delete-one-of-many re-folds remaining, tie/no-result
+  policies, manual win grows fans but /tsim does not (muted rep), disabled
+  tournament records nothing / no cross-tournament bleed.
+- Regression: tournament_rounds_and_sim + parallel + knockout + qualification →
+  68 passed (flag paths unchanged when off; abstract recording only fires when a
+  TournamentDynamicsConfig row has enabled=True AND tour.dynamics_enabled).
+- NEXT: Phase 4 — match-init wiring in `handlers/cipl_play.py` (~:2365 tournament
+  branch): resolve each side's (tournament_team_id, challenge_team_id, captain
+  roster id, XI, morale/unity/cpi), call `build_match_snapshot`, `apply_snapshot_to_xi`
+  (stamps is_captain + rating deltas), store `state["dynamics"]`; add
+  `_make_dynamics_hook` to cipl_match `_compose_hooks` (:2584) using
+  `captaincy_multiplier`. Mirror in `handlers/letsplay.py`. Tests 3,6,7,8,16.
 
 ## ODI V2 integration into main
 

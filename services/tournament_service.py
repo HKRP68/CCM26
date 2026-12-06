@@ -1471,6 +1471,13 @@ def _retract_simulated(session, tm):
         knockout_service.retract_bracket(session, tm)
     except Exception:
         logger.exception("retract_bracket failed for replayed fixture %s", tm.id)
+    # Take back the simulated result's dynamics contribution before the real one
+    # is written over it (keyed on the fixture's CURRENT, still-simulated state).
+    try:
+        from services import tournament_dynamics
+        tournament_dynamics.reverse_match_dynamics(session, tm)
+    except Exception:
+        logger.exception("Dynamics reverse failed for replayed fixture %s", tm.id)
     logger.info("Replacing simulated result on fixture %s with a played match",
                 tm.id)
 
@@ -1499,6 +1506,13 @@ def delete_tournament_match(session, tournament_match_id):
         knockout_service.retract_bracket(session, tm)
     except Exception:
         logger.exception("retract_bracket failed for tournament %s", tid)
+    # Reverse this fixture's Tournament Dynamics contribution. Must run BEFORE the
+    # revert below clears match_id, because the fact rows are keyed off it.
+    try:
+        from services import tournament_dynamics
+        tournament_dynamics.reverse_match_dynamics(session, tm)
+    except Exception:
+        logger.exception("Dynamics reverse failed for tournament %s", tid)
     if tm.match_no and tm.match_no > 0:
         # A real scheduled/knockout fixture — revert it to a pending fixture so the
         # pair can replay it, rather than dropping it from the schedule entirely.
@@ -1525,7 +1539,7 @@ def delete_tournament_match(session, tournament_match_id):
 def record_manual_result(session, fixture_id, *,
                           inn1_runs, inn1_wickets, inn1_overs,
                           inn2_runs, inn2_wickets, inn2_overs,
-                          winner_slot=None):
+                          winner_slot=None, simulated=False):
     """Manually record a scheduled fixture's result (no per-ball simulation).
 
     Lets an admin mark a scheduled fixture completed by typing the two innings
@@ -1605,7 +1619,7 @@ def record_manual_result(session, fixture_id, *,
     lock_splits(session, tour)
     tm.status = "completed"
     tm.season_number = tour.season_number if tour else LEGACY_TOURNAMENT_SEASON
-    tm.is_simulated = False  # simulate_fixture marks its own result afterwards
+    tm.is_simulated = bool(simulated)  # simulate_fixture passes True
     tm.winner_team_id = win_id
     tm.result_type = "no_result" if ws == "no_result" else "tie" if win_id is None else "win"
     tm.result_text = result_text[:300]
@@ -1635,6 +1649,19 @@ def record_manual_result(session, fixture_id, *,
     reconcile(session, tm.tournament_id)
     from services.tournament_channels import queue_fixture_result
     queue_fixture_result(session, tm)
+
+    # Tournament Dynamics — morale/unity/momentum/reputation/fans from an
+    # abstract (no ball-by-ball) result. Captain performance evidence is
+    # unavailable here, so CPI stays neutral and the Decision Review is marked
+    # unavailable. Never fails the result (mirrors the injury block).
+    try:
+        from services import tournament_dynamics
+        tournament_dynamics.record_match_dynamics_abstract(
+            session, tm, simulated=bool(simulated))
+    except Exception:
+        logger.exception("Tournament dynamics (manual) failed for tournament %s",
+                         tm.tournament_id)
+
     logger.info("Manually recorded tournament fixture %s (winner_team=%s)", tm.id, win_id)
     from services.tournament_only_service import refresh_restrictions
     refresh_restrictions(session)
@@ -1844,7 +1871,7 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None):
         session, tm.id,
         inn1_runs=r1, inn1_wickets=w1, inn1_overs=_ov(b1),
         inn2_runs=r2, inn2_wickets=w2, inn2_overs=_ov(b2),
-        winner_slot=choice)
+        winner_slot=choice, simulated=True)
     winner = session.get(TournamentTeam, tm.winner_team_id) if tm.winner_team_id else None
     if winner is not None:
         if choice == "2":
