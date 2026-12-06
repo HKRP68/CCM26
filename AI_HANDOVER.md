@@ -188,15 +188,47 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
   marked unavailable, reversal clears the rows, idempotent upsert).
 - Regression: review + all four dynamics suites + lp_tournament + rounds_and_sim +
   cipl_no_rewind + cipl_launch_recovery + super_over → all passed.
-- NEXT: Phase 7 — UI touchpoints. `services/cl_tournament_view.py`: a
-  `render_team_dynamics(...)` (morale/unity/CPI/momentum/reputation/fans each with a
-  one-line reason + the previous match's Decision Review), add a flag-gated
-  `"management"` view to `VIEWS`/`views_for` and dispatch in `render()`.
-  `handlers/cl_tournament.py`: a "Team Management" button + `ct_view_callback` branch.
-  `services/tournament_webapp.py`: per-team `dynamics` + `last_review` in
-  `tournament_payload`. A post-match card line "Captain Review: NN/100" + button in
-  `handlers/cipl_play.py`. Optional admin read-only viewer. Gate every surface on
-  `tournament_dynamics.is_enabled`. No new engine/record behavior — presentation only.
+### Phase 7 — UI touchpoints (DONE, committed) — presentation only
+- `services/cl_tournament_view.py`: `render_team_dynamics(session, tour, viewer_tg_id)`
+  lists every team with a morale/unity meter + word, CPI, momentum, club reputation+tier
+  and fans (from ClubProfile), and the previous match's Captain Decision Review line;
+  helpers `_dyn_meter`/`_morale_word`/`_unity_word`/`_cpi_word`/`_momentum_text`/
+  `_fans_text`. `"management"` added to `VIEWS`; `views_for(tour)` appends it only when
+  `tour.dynamics_enabled`; `render()` dispatches it. The render itself re-checks
+  `tournament_dynamics.is_enabled` (global master + per-tournament) and prints an "off"
+  notice if the master is down, so the tab never lies.
+- `handlers/cl_tournament.py`: `"management": "📊 Management"` label + `management` in the
+  `_keyboard` tab list. No callback branch needed — `ct_view_callback` accepts any view in
+  `ctv.VIEWS`, and `render_studio` returns None for `management`, so it falls through to
+  `render()`.
+- `services/cl_tournament_rich.py`: `render_blocks` returns None for `management` (HTML
+  render only; no block twin to build).
+- `services/tournament_webapp.py`: `tournament_payload` adds top-level `dynamics_enabled`
+  and, per team (when enabled), a `dynamics` object via new `_team_dynamics_payload`
+  (morale/unity/cpi/momentum, reputation/tier/fans, and `last_review`
+  {score, summary, manager_name, evidence_available}).
+- `handlers/cipl_play.py`: `_captain_review_card_line(session, tm)` builds a one-line
+  "📝 Captain Review — <Team> NN/100 · …" teaser (only sides with human evidence; None
+  otherwise), appended to the existing `injury_news` string in `_complete_match` so it
+  rides onto the post-match card with no `_completion_text` signature change. Admin viewer:
+  skipped (optional in the plan; the /ctour Management tab already serves it).
+- Tests: `tests/test_dynamics_ui.py` — 7 passed (management tab gating on/off, view renders
+  team stats when enabled and the "off" notice when the master is down, `render()` dispatch,
+  `_team_dynamics_payload` shape with reputation/fans populated and `last_review` None
+  without a review).
+- Regression: dynamics_ui + webapp_tournament (11) + tournament_presentation (16) +
+  miniapp_ui (2) + cipl_card_rich (28) + tournament_watch (15) + tournament_studio (12)
+  → all passed. Flag-off leaves every surface exactly as before (tab hidden, no payload
+  key, no card line).
+- NEXT: Phase 8 — integration/determinism + docs. (a) A flag-ON end-to-end determinism
+  check: enable on a test tournament, play/replay a seeded engine match with
+  `state["dynamics"]` applied → identical timeline (extends test_dynamics_match_init's
+  determinism to the enabled record path). (b) A flag-OFF byte-identical regression: with
+  the system off, a tournament season's standings/results/cards match the pre-feature
+  behavior (assert no dynamics rows written, no payload/card changes). (c)
+  `docs/tournament-dynamics.md`: document all 12 systems' mechanics + every configurable
+  value in `tournament_dynamics_config.DEFAULTS` (caps/weights/curves/flags) and the
+  enable steps. Commit+push.
 
 ## ODI V2 integration into main
 

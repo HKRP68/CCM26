@@ -708,6 +708,9 @@ def render_blocks(session, tour, view, viewer_tg_id=None):
     the answer.
     """
     from services.tournament_studio import is_enabled
+    # The Team Management view has no block twin — always use its HTML render.
+    if view == "management":
+        return None
     if is_enabled(session, tour.id) and view != "injuries":
         return None
     try:

@@ -41,15 +41,21 @@ _STAGE_LABEL = {
 
 # Views the hub card can switch between, in tab order. "injuries" is only worth
 # a tab when the tournament actually has them on — see ``views_for``.
-VIEWS = ("overview", "table", "fixtures", "teams", "injuries")
+VIEWS = ("overview", "table", "fixtures", "teams", "injuries", "management")
 
 
 def views_for(tour):
     """The views worth showing for this tournament."""
     from services import injury_service
-    if injury_service.enabled_for(tour):
-        return VIEWS
-    return tuple(v for v in VIEWS if v != "injuries")
+    out = [v for v in VIEWS if v != "management"]
+    if not injury_service.enabled_for(tour):
+        out = [v for v in out if v != "injuries"]
+    # The Team Management tab appears only when the tournament has opted into the
+    # advanced dynamics system (the global master switch is checked when the view
+    # itself renders, so the tab never lies about being available).
+    if getattr(tour, "dynamics_enabled", False):
+        out.append("management")
+    return tuple(out)
 
 
 def status_label(tour):
@@ -899,7 +905,98 @@ def render(session, tour, view, viewer_tg_id=None):
         return render_teams(session, tour)
     if view == "injuries":
         return render_injuries(session, tour, viewer_tg_id=viewer_tg_id)
+    if view == "management":
+        return render_team_dynamics(session, tour, viewer_tg_id=viewer_tg_id)
     return render_overview(session, tour)
+
+
+def _dyn_meter(value):
+    """A tiny 5-cell meter for a 0..100 stat."""
+    try:
+        v = max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        v = 50
+    filled = round(v / 20)
+    return "▰" * filled + "▱" * (5 - filled)
+
+
+def _morale_word(v):
+    return "riding high" if v >= 66 else ("low on confidence" if v < 34 else "steady")
+
+
+def _unity_word(v):
+    return "tight-knit" if v >= 66 else ("fractured" if v < 34 else "settled")
+
+
+def _cpi_word(v):
+    return "captain in form" if v >= 60 else ("captain struggling" if v < 40 else "captain at par")
+
+
+def _momentum_text(v):
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        v = 0
+    if v > 4:
+        return f"▲ +{v} (surging)"
+    if v < -4:
+        return f"▼ {v} (sliding)"
+    return f"– {v:+d} (flat)"
+
+
+def _fans_text(v):
+    try:
+        return f"{int(v):,}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def render_team_dynamics(session, tour, viewer_tg_id=None):
+    """The Team Management room: each team's morale, unity, captaincy index,
+    campaign momentum, club reputation + fans, and the previous match's Captain
+    Decision Review. Read-only; mirrors the injuries view's shape."""
+    from services import tournament_dynamics as td
+    head = f"📊 <b>{escape(tour.name)}</b> — Team Management"
+    if not td.is_enabled(session, tour.id):
+        return (f"{head}\n\nThe advanced team-management system is off for this "
+                "tournament right now.")
+    from models import ClubProfile, CaptainDecisionReview
+    tts = teams(session, tour.id)
+    if not tts:
+        return f"{head}\n\nNo teams yet."
+    mine = {tt.id for tt in tts if viewer_tg_id is not None
+            and tournament_service.is_team_member(tt, viewer_tg_id)}
+    out = [head, ""]
+    for tt in sorted(tts, key=lambda t: (t.sort_order or 0, t.name or "")):
+        flag = " 👈 <b>yours</b>" if tt.id in mine else ""
+        out.append(f"<b>{escape(tt.name or 'Team')}</b>{flag}")
+        out.append(f"  🔥 Morale {_dyn_meter(tt.morale)} {int(tt.morale or 0)} · "
+                   f"{_morale_word(int(tt.morale or 50))}")
+        out.append(f"  🤝 Unity {_dyn_meter(tt.unity)} {int(tt.unity or 0)} · "
+                   f"{_unity_word(int(tt.unity or 50))}")
+        out.append(f"  🧠 CPI {int(tt.cpi or 50)} · {_cpi_word(int(tt.cpi or 50))}")
+        out.append(f"  📈 Momentum {_momentum_text(tt.campaign_momentum)}")
+        ck = td.club_key_for_tteam(tt)
+        cp = (session.query(ClubProfile).filter_by(club_key=ck).first()
+              if ck else None)
+        if cp is not None:
+            tier = escape(cp.reputation_tier or "—")
+            out.append(f"  ⭐ Reputation {int(cp.reputation or 50)} ({tier}) · "
+                       f"👥 Fans {_fans_text(cp.fans)}")
+        rev = (session.query(CaptainDecisionReview)
+               .filter_by(tournament_team_id=tt.id)
+               .order_by(CaptainDecisionReview.id.desc()).first())
+        if rev is not None:
+            if rev.evidence_available and rev.score is not None:
+                out.append(f"  📝 Captain review: {rev.score}/100 — "
+                           f"{escape(rev.summary_text or '')}")
+            else:
+                out.append("  📝 Captain review: n/a (no live captaincy this match)")
+        out.append("")
+    out.append("<i>Morale, Unity, CPI and Momentum give a small, capped in-match "
+               "edge; Reputation and Fans are prestige only. Everything here is "
+               "off unless the tournament opts in.</i>")
+    return "\n".join(out)
 
 
 def render_studio(session, tour, view, *, position=None, round_no=None, team_id=None, page=1):

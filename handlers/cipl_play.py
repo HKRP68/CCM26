@@ -5863,6 +5863,29 @@ def match_result_line(result, mentions=None):
     return f"🏆 {winner} beat {loser} by {result['margin']} {result['margin_type']}!"
 
 
+def _captain_review_card_line(session, tm):
+    """A one-line Captain Decision Review teaser for the post-match card, built
+    inside the open session (the rows detach once the card is rendered). Only
+    sides with live human captaincy evidence appear; None when neither side has
+    any, so an all-bot match adds no line. Presentation only."""
+    if tm is None:
+        return None
+    from models import CaptainDecisionReview, TournamentTeam
+    key = getattr(tm, "match_id", None) or -tm.id
+    rows = (session.query(CaptainDecisionReview)
+            .filter_by(source_match_id=key).all())
+    parts = []
+    for r in rows:
+        if not (r.evidence_available and r.score is not None):
+            continue
+        tt = session.get(TournamentTeam, r.tournament_team_id)
+        name = html.escape((tt.name if tt else None) or "Team")
+        parts.append(f"{name} {r.score}/100")
+    if not parts:
+        return None
+    return "📝 <b>Captain Review</b> — " + " · ".join(parts)
+
+
 def _completion_text(state, result, result_line, prize_info=None, injury_news=""):
     body = _innings_scorecard(state, innings_label='2nd Innings')
     costly = _costliest_drop_line(state)
@@ -6055,6 +6078,16 @@ async def _complete_match(context, mid, state):
                     if news:
                         injury_news = (f"{injury_news}\n\n{news}"
                                        if injury_news else news)
+                    # Captain Decision Review teaser (presentation only; built
+                    # here inside the session). A no-op when the system is off or
+                    # neither side had live human captaincy.
+                    try:
+                        review_line = _captain_review_card_line(session, tm)
+                        if review_line:
+                            injury_news = (f"{injury_news}\n\n{review_line}"
+                                           if injury_news else review_line)
+                    except Exception:
+                        logger.debug("captain review card line failed", exc_info=True)
             except Exception:
                 logger.exception("tournament match recording failed for %s", mid)
 
