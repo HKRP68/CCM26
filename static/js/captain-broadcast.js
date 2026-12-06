@@ -147,6 +147,15 @@
     const stage = upper(data.stage || "");
     const final = ["FINAL", "THE FINAL", "CHAMPIONSHIP"].includes(stage);
     const accent = data.isS6 ? (final ? "#D4AF37" : "#A3EF36") : "#C2D3E5";
+    // The result band carries the winning side's own colour so it reads as part of
+    // that team's identity, matching its innings header above. The brand accent is
+    // kept for finals (championship gold) and for matches with no decisive winner.
+    const winnerIndex = data.winner
+      ? [a, b].findIndex(side => upper(side.name) === upper(data.winner))
+      : -1;
+    const band = winnerIndex >= 0 && !final
+      ? palette([a, b][winnerIndex], data.modes[winnerIndex])
+      : {base: accent, ink: "#14102D"};
     const header = [data.match == null ? "" : `MATCH ${data.match}`, stage].filter(Boolean).join("   /   ");
     const tournament = upper(data.tournament || "Match summary");
     const aCode = upper(a.code), bCode = upper(b.code);
@@ -187,11 +196,11 @@
       + portrait(a, data.modes[0], "A", 1090, 205) + portrait(b, data.modes[1], "B", 1297, 204)
       + `<path d="M1296 135V635" stroke="#FFFFFF" stroke-opacity=".32"/>
         <rect x="1090" y="635" width="411" height="14" fill="#242C43"/>
-        <rect x="32" y="638" width="1040" height="63" fill="${accent}"/>
+        <rect x="32" y="638" width="1040" height="63" fill="${band.base}"/>
         <rect x="32" y="638" width="1040" height="2" fill="#FFFFFF" opacity=".6"/>
         <path d="M990 638H1010L972 701H952Z" fill="#14102D" opacity=".14"/>`
-      + fitText(47, 659, upper(data.winner || "Match result"), 1000, 17, "#14102D")
-      + fitText(45, 688, margin, 1005, 31, "#14102D", 900, "start", 'font-style="italic"')
+      + fitText(47, 659, upper(data.winner || "Match result"), 1000, 17, band.ink)
+      + fitText(45, 688, margin, 1005, 31, band.ink, 900, "start", 'font-style="italic"')
       + `<rect x="32" y="713" width="1472" height="87" fill="url(#award)" stroke="#9B7940"/>
         <rect x="32" y="713" width="5" height="87" fill="#EAC15B"/>
         <g transform="translate(53 734)" fill="#EAC15B"><path d="M0 0H39V17Q39 34 19.5 34Q0 34 0 17Z M16 32H23V47H16Z M7 45H32V51H7Z"/>
