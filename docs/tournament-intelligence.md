@@ -1,0 +1,46 @@
+# Tournament Intelligence
+
+## Compatibility inventory
+
+| Area | Existing authority and reuse |
+| --- | --- |
+| Competition and eligibility | `Tournament`, `TournamentTeam`, `TournamentGroup`, and `TournamentMatch` in `models.py`. Challenge League uses `handlers/cipl_play.py` and Lets Play uses `handlers/lp_tournament.py` plus `services/lp_tournament_service.py`. Round release, reservation, replay, and recovery live in `league_schedule_service`. Existing launch handlers arbitrate the fixture at play time. |
+| Results and ranking | `tournament_service` records manual and engine results and maintains the existing standings and scorecards. `standings` orders the tables and calculates NRR. `knockout_service` seeds and advances the bracket. `qualification` supplies the old dashboard markers. |
+| History and evidence | `season_archive`, `league_season_service`, `league_records`, `record_telemetry`, and `Player.parent_player_id`. Historical season links, archived aggregate rows, tournament scorecards, honours and auction lots have different coverage. No separate Auction Intelligence package or verified external CMU source was present in the checkout. |
+| Telegram and web | `bot.py` registers tournament routes and periodically runs tournament watches and publishing. `tournament_webapp`, signed Mini App auth, and `admin.py` already provide tournament views and admin authentication. New Telegram views are bound to the configured tournament announcement chat, with private owner access. |
+| Admin and broadcasting | Existing fixture, result correction, export, roster, reminders, news moderation and scorecard graphics are retained. The channel publication queue has durable per-event deduplication and retry state. |
+| Test baseline | Run the tournament, qualification, archive, schedule, Mini App and auction suites against an isolated SQLite database. The full suite was also started against a separate database before implementation. |
+
+The new services read committed state and use independent opt-in settings. Application data stays keyed by the existing tournament, fixture, team, and player IDs.
+
+## Modules and data coverage
+
+| Module | Available when enabled |
+| --- | --- |
+| Hub | Telegram overview and Mini App intelligence drawer. Shared confirmed progress, unresolved bracket slots, current stage, official standings, fixture visibility, live and recent results, and run and wicket leaders. Progress is open-ended when there is no generated schedule. |
+| Historical statistics and Legacy | Card-level and verified card-family statistics, season breakdowns, recorded team snapshots, paid auction lots linked by season and card ID, and archived honours. Search accepts normalized names, initials, explicit card IDs, and version labels. Combined totals require a matching known format and overs. |
+| Advanced analytics | Recent form from completed scorecards. Partnership, fielding, phase and dot-ball figures require reconciled delivery evidence. Analytical Powerplay King, Death Specialist, and Finisher use the displayed minimum ball sample. ODI phases follow the existing engine boundaries. |
+| Qualification | Uses actual schedule and configured points, including ties, no-results, losses, and existing adjustments. Enumerates up to seven outstanding fixtures and uses sound points bounds above that size. Equal points leave future tiebreakers unresolved. Defending-margin scenarios use the official NRR and ordering with a specified score and legal-ball count in the last relevant fixture. |
+| Tournament Studio | The hub displays published stage names and authoritative stage standings, with separate tables when applicable. Coordination follows the active stage and its fixture release boundary. Qualification and NRR scenario projections are available for legacy league and group formats. |
+| Availability and franchise | Group-scoped expiring availability, rate-limited invites, and one response per invitation. Acceptance hands off to the existing match setup. The owner and co-owner Mini App view includes role depth, form, injury-filtered advisory XI, opposition standings, observed auction value, and private strategy notes. |
+| Progress, media and activity | A background scan consumes confirmed results, produces deduplicated progress snapshots and optional inactivity reminders in configured tournament channels. CMU Insider reports and branded result graphics are available on demand. The admin view shows activity, failed delivery retries, missing scorecards and standings discrepancies, with CSV export and links to the existing correction tools. |
+| Spectator | Free Telegram fan favourite voting on a completed fixture. Votes have no gameplay or official-award effect. |
+
+The local development database contains zero tournaments, archived seasons, or auction seasons. Coverage in any deployment depends on its existing data. The history view uses configured season links and verified League Seasons references. It separates unknown-format archive aggregates, excludes duplicate-linked live records from combined totals, and reports unverified player identities instead of merging by name. Franchise names are shown as recorded per season. Existing historical transitions and awards stay under their original services.
+
+Advanced award depth, captaincy batting orders and historical franchise alias mappings depend on verified evidence beyond the available test data. Full pressure/style matchups, automated historical milestones and multimedia newsletters, custom-bracket prediction, Monte Carlo odds, prediction locks, and fantasy contests are outside this implementation. Existing championship, recaps, awards, reminders, news moderation, and record-publication tools remain available through their existing routes. A result correction is reflected in future on-demand reports. Previously delivered progress bulletins remain dated snapshots.
+
+## Activation and rollback
+
+1. Deploy the branch to staging and run the project's normal database startup so it creates these additive tables: `tournament_intelligence_settings`, `tournament_availability`, `tournament_challenges`, `tournament_strategy_notes`, and `tournament_fan_votes`.
+2. From the existing tournament management page open **Tournament Intelligence**. The settings page is `/tournaments/<id>/intelligence`. Enable modules individually on a staging tournament. Set the tournament's announcement group and, for progress and inactivity delivery, its existing tournament channels. Select archived seasons through the existing season links editor.
+3. In the bound group use `/thub #<id>`. Supporting commands include `/tfixtures`, `/ttable`, `/tlive`, `/tpending`, `/tresults`, `/tstats`, `/tcompare`, `/tqualify`, `/tnrr`, `/tform`, `/tanalytics`, `/tscout`, `/tfinishers`, `/tlegacy`, `/treport`, `/tready`, `/tbusy`, `/tavailable`, `/tchallenge`, and `/tfans`. Use `tour:<id>` to disambiguate a command whose argument uses `#` for a card or fixture. Smart queries require a bot mention, a reply to the bot, or the `tournament:` prefix. Existing league aliases take precedence in a collision.
+4. In the Mini App, owners and co-owners open **All tournaments** and select their tournament's intelligence drawer. The drawer uses signed Telegram auth through `POST /api/webapp/tournament/intelligence`. Team strategy notes are private to the current owners and co-owners. Admin media is served from `/tournaments/<id>/intelligence/results/<fixture_id>.png`.
+5. Roll back by clearing the affected feature flags and saving. Pending progress or reminder posts are cancelled when the existing dispatcher sees a disabled setting. The optional tables can stay in the database on rollback. Test a new fixture through its regular play command before enabling features on a live competition.
+
+## Verification notes
+
+- Verified against isolated SQLite data and Flask's test client using signed Telegram initData. Includes an idempotent additive-table upgrade over a pre-upgrade schema, default-off behavior, fixture release, qualification and NRR, history and telemetry, coordination and the existing Lets Play handoff, private notes, records with recycled IDs, fan votes, and progress deduplication.
+- The original checkout reproduces the command-menu failure for `managebatting` and the League Seasons rule-inventory failure. Timed-out suites were not counted as passes. Production Telegram delivery, PostgreSQL staging, and live CMU records were unavailable in this workspace.
+- The final focused run passed 54 tests. The selected auction lifecycle, bidding, clock, concurrency, corrections and permissions suites passed 42 tests. The broader per-file regression pass completed 640 tests across 44 successful files. JavaScript syntax validation passed. Headless Chromium was blocked by the local sandbox's socket restrictions.
+- On a local synthetic 32-team, 496-fixture SQLite schedule, a cold hub request took about 28 ms across seven SQL statements, and qualification bounds took about 71 ms. Normal hub reads omit stored scorecard blobs. Qualification is bounded deterministically and expensive delivery work runs outside match transactions. Advanced analytics reads fresh scorecard evidence, so a correction takes effect without a cache refresh. Large production-history performance remains unmeasured.

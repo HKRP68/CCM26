@@ -40,6 +40,7 @@
 {% set list_label = 'Lets Play Tournaments' if is_lp else 'Tournaments' %}
 <div class="tour-shell">
   <div class="breadcrumbs">
+    <a class="btn" href="{{ url_for('admin_tournament_intelligence', tournament_id=t.id) }}">Tournament Intelligence</a>
     <a href="{{ url_for(list_ep) }}">{{ list_label }}</a><span>›</span><span>{{ t.name }}</span>
   </div>
   <div class="tournament-hero">

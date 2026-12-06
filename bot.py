@@ -2230,6 +2230,20 @@ def main():
         app.add_handler(CommandHandler("lptuse", lptuse_handler))
         app.add_handler(CommandHandler("lptdelete", lptdelete_handler))
 
+        from handlers import tournament_intelligence as tournament_intel
+        app.add_handler(CommandHandler(
+            ["thub", "tfixtures", "tlive", "tpending", "tresults", "ttable", "tstats",
+             "tcompare", "tqualify", "tnrr", "tform", "tanalytics", "tlegacy", "treport",
+             "tready", "tbusy", "tavailable", "tchallenge", "tfans", "tscout", "tfinishers"], tournament_intel.command))
+        app.add_handler(CallbackQueryHandler(tournament_intel.callback,
+                         pattern=r"^tintel:[1-9]\d{0,9}:[a-z_]+:\d{1,16}$"))
+        app.add_handler(CallbackQueryHandler(tournament_intel.invitation_callback,
+                         pattern=r"^tinvite:[1-9]\d{0,9}:[1-9]\d{0,9}:[a-f0-9]{16}:[yn]$"))
+        app.add_handler(CallbackQueryHandler(tournament_intel.fan_callback,
+                         pattern=r"^tifan:[1-9]\d{0,9}:[1-9]\d{0,9}:[1-9]\d{0,9}$"))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,
+                                       tournament_intel.smart_query), group=19)
+
         # ── Tournament admin: the table, and matches played off the bot ──
         # One set of commands for whichever tournament is running — Challenge
         # League or Lets Play — because both sit on the same engine. Bot-admin
@@ -2830,6 +2844,11 @@ def main():
                                             name="tournament_channel_publications")
         except Exception:
             logger.exception("Failed to schedule tournament channel publications")
+
+        if app.job_queue:
+            from services.tournament_pulse import job as tournament_pulse_job
+            app.job_queue.run_repeating(tournament_pulse_job, interval=120, first=120,
+                                        name="tournament_intelligence_progress")
 
         # Schedule periodic tour expiry (every hour)
         try:

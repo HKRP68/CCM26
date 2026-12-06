@@ -5613,6 +5613,75 @@ def webapp_tournament_match():
         db.close()
 
 
+@app.route("/api/webapp/tournament/intelligence", methods=["POST"])
+@csrf_exempt
+def webapp_tournament_intelligence():
+    from services import tournament_franchise, tournament_intelligence as intel, tournament_queries
+    from handlers.tournament_intelligence import _throttled
+
+    auth, _, error = _webapp_auth()
+    if error:
+        return error
+    db, _, actor = auth
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"ok": False, "message": "Select a tournament."}, 400
+        tid, view, query = data.get("tournament_id"), data.get("view"), data.get("query", "")
+        if (type(tid) is not int or not 0 < tid < 2**31 or not isinstance(view, str)
+                or not isinstance(query, str) or len(query) > 160):
+            return {"ok": False, "message": "Select a valid tournament and view."}, 400
+        tour = db.get(Tournament, tid)
+        mine = intel.owned_team_ids(db, tour, actor) if tour and tour.status in intel.VISIBLE_STATUSES else set()
+        if not mine:
+            return {"ok": False, "message": "This tournament is unavailable."}, 404
+        config = intel.settings(db, tour)
+        if view == "modules":
+            return {"ok": True, "modules": [key for key in intel.FEATURES if intel.enabled(config, key)],
+                    "teams": [{"id": team.id, "name": team.name} for team in tour.teams if team.id in mine]}
+        if _throttled(actor, "miniapp"):
+            return {"ok": False, "message": "Wait a moment before requesting another view."}, 429
+        if view in ("franchise", "note"):
+            key = data.get("team_id")
+            if not intel.enabled(config, "franchise") or type(key) is not int or key not in mine:
+                return {"ok": False, "message": "This franchise report is unavailable."}, 404
+            team = tournament_franchise.owned_team(db, tour, key, actor)
+            if not team:
+                return {"ok": False, "message": "This franchise report is unavailable."}, 404
+            if view == "note":
+                note = data.get("note")
+                if not isinstance(note, str) or len(note) > 2000:
+                    return {"ok": False, "message": "Use up to 2,000 characters for strategy notes."}, 400
+                tournament_franchise.save_note(db, team, note)
+                db.commit()
+                logger.info("Tournament strategy note updated, team_id=%s actor=%s", key, actor)
+                return {"ok": True}, 200, {"Cache-Control": "no-store"}
+            return {"ok": True, "data": tournament_franchise.report(db, tour, team)}, 200, {"Cache-Control": "no-store"}
+        if view not in tournament_queries.VIEW_FEATURE:
+            return {"ok": False, "message": "Unknown tournament view."}, 400
+        args = {}
+        for key in ("top", "fixture_id", "runs", "balls"):
+            if key in data:
+                if type(data[key]) is not int or not 0 < data[key] < 2**31:
+                    return {"ok": False, "message": "Scenario values must be positive integers."}, 400
+                args[key] = data[key]
+        for key in ("season", "outcome"):
+            if key in data:
+                if not isinstance(data[key], str) or len(data[key]) > 20:
+                    return {"ok": False, "message": "Invalid season or fixture outcome."}, 400
+                args[key] = data[key]
+        args["current"] = data.get("current") is True
+        return {"ok": True, "data": tournament_queries.get(db, tour, config, actor, view, query, args)}, 200, {
+            "Cache-Control": "no-store"}
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc)}, 400
+    except Exception:
+        logger.exception("Tournament intelligence Mini App request failed")
+        return {"ok": False, "message": "Tournament intelligence is temporarily unavailable."}, 503
+    finally:
+        db.close()
+
+
 @app.route("/api/webapp/news/feed", methods=["POST"])
 @csrf_exempt
 def webapp_news_feed():
@@ -19153,6 +19222,103 @@ def admin_tournament_detail(tournament_id):
                                               and t.status == "completed"),
                                follows=auction_svc.season_following_league(
                                    db, t.league_id))
+    finally:
+        db.close()
+
+
+@app.route("/tournaments/<int:tournament_id>/intelligence/results/<int:fixture_id>.png")
+@login_required
+def admin_tournament_intelligence_result(tournament_id, fixture_id):
+    from services import tournament_intelligence as intel, tournament_pulse
+    from services.scorecard_delivery import CARD_SUMMARY, render_card
+
+    with get_session() as db:
+        tour = db.get(Tournament, tournament_id)
+        if not tour or not intel.enabled(intel.settings(db, tour), "media"):
+            abort(404)
+        payload = tournament_pulse.result_card_payload(db, tour, fixture_id)
+    if not payload:
+        abort(404)
+    graphic = render_card(CARD_SUMMARY, payload)
+    if not graphic:
+        return "Scorecard graphic unavailable.", 503
+    return graphic, 200, {"Content-Type": "image/png", "Cache-Control": "private, no-store"}
+
+
+@app.route("/tournaments/<int:tournament_id>/intelligence", methods=["GET", "POST"])
+@login_required
+def admin_tournament_intelligence(tournament_id):
+    from models import TournamentIntelligenceSettings
+    from services import tournament_intelligence as intel, tournament_pulse
+    from datetime import datetime
+    from flask import abort
+
+    defaults = {"availability_minutes": 60, "form_window": 5, "min_phase_balls": 12,
+                "pulse_every": 5, "pulse_cooldown": 30, "pulse_thresholds": [25, 50, 75, 90],
+                "pulse_counts": True, "pulse_percentages": True, "inactivity_hours": 72}
+    db = get_session()
+    try:
+        tour = db.get(Tournament, tournament_id)
+        if not tour:
+            abort(404)
+        row = db.get(TournamentIntelligenceSettings, tournament_id)
+        config = {**defaults, **intel.options(row, tour)}
+        if request.method == "POST":
+            try:
+                for key in intel.FEATURES:
+                    config[key] = key in request.form
+                ranges = {"availability_minutes": (5, 720), "form_window": (1, 20),
+                          "min_phase_balls": (1, 240), "pulse_every": (1, 100),
+                          "pulse_cooldown": (10, 1440), "inactivity_hours": (24, 720)}
+                for key, (low, high) in ranges.items():
+                    value = int(request.form.get(key, defaults[key]))
+                    if not low <= value <= high:
+                        raise ValueError(f"{key.replace('_', ' ').capitalize()} must be between {low} and {high}.")
+                    config[key] = value
+                raw = request.form.get("pulse_thresholds", "25,50,75,90")
+                if len(raw) > 100:
+                    raise ValueError("Completion thresholds are comma-separated percentages.")
+                thresholds = sorted({int(value.strip()) for value in raw.split(",") if value.strip()})
+                if any(not 1 <= value <= 100 for value in thresholds):
+                    raise ValueError("Completion thresholds must be between 1 and 100.")
+                config["pulse_thresholds"] = thresholds
+                for category in ("pulse_counts", "pulse_percentages"):
+                    config[category] = category in request.form
+                if config["pulse"] and not intel.enabled(intel.options(row, tour), "pulse"):
+                    config["pulse_started_at"] = datetime.utcnow().isoformat()
+                if row is None:
+                    row = TournamentIntelligenceSettings(tournament_id=tournament_id)
+                    db.add(row)
+                row.tournament_created_at = tour.created_at
+                row.options_json = json.dumps(config, sort_keys=True)
+                flags = ", ".join(key for key in intel.FEATURES if config[key]) or "none"
+                log_admin(db, "tournament_intelligence_settings", "tournament", tour.id, tour.name,
+                          detail=f"Enabled modules: {flags}")
+                db.commit()
+                flash("Tournament intelligence settings saved.", "success")
+            except ValueError as exc:
+                db.rollback()
+                flash(str(exc), "error")
+            return redirect(url_for("admin_tournament_intelligence", tournament_id=tournament_id))
+        activity = tournament_pulse.activity(db, tour) if intel.enabled(config, "admin_activity") else None
+        report = tournament_pulse.report(db, tour) if intel.enabled(config, "media") else None
+        if request.args.get("export") == "activity" and activity is not None:
+            import csv
+            import io
+            from flask import Response
+            data = io.StringIO()
+            writer = csv.writer(data)
+            writer.writerow(("Team ID", "Team", "Completed", "Confirmed", "Last result UTC"))
+            for entry in activity["teams"]:
+                name = entry["name"]
+                if name.lstrip().startswith(("=", "+", "-", "@")):
+                    name = "'" + name
+                writer.writerow((entry["id"], name, entry["completed"], entry["total"], entry["last"]))
+            return Response(data.getvalue(), mimetype="text/csv", headers={
+                "Content-Disposition": f"attachment; filename=tournament-{tournament_id}-activity.csv",
+                "Cache-Control": "no-store"})
+        return render_template("admin_tournament_intelligence.html", tour=tour, config=config,
+                               features=intel.FEATURES, activity=activity, report=report)
     finally:
         db.close()
 
