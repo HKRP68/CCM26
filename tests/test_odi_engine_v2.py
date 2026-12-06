@@ -94,6 +94,25 @@ def test_surface_and_window_change_the_attack_risk():
     assert final["Four"] + final["Six"] > first["Four"] + first["Six"]
 
 
+def test_lower_order_wicket_calibration_is_pinned_and_preserves_rating_order():
+    state = live()
+    prepare(state)
+    ctx = replace(odi_approach.context(state), over=36, balls_bowled=216,
+                  wickets=8, bat_rating=35, bowl_rating=80, batting_position=10)
+    tuned = odi.settings(state)
+    previous = {key: value for key, value in tuned.items() if key != "lower_order_wicket_relief"}
+    restored = json.loads(json.dumps(previous))
+
+    def wicket(context, settings):
+        return odi.baseline(context, settings)[0]["Wicket"]
+
+    assert wicket(ctx, tuned) < wicket(ctx, restored)
+    assert wicket(replace(ctx, bat_rating=60), tuned) < wicket(ctx, tuned)
+    assert wicket(ctx, restored) == wicket(ctx, {**restored, "lower_order_wicket_relief": 0})
+    top_order = replace(ctx, batting_position=4)
+    assert wicket(top_order, tuned) == wicket(top_order, restored)
+
+
 class MatchRecovery(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()

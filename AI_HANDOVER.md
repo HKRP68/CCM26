@@ -6,7 +6,10 @@
 - `services/event_studio_stats.py` now passes the archived hat-trick count to the shared player-stat accumulator. Older bowling lines with insufficient evidence retain an unknown count. This repairs event statistics and the Honour Board path that runs during fixture settlement.
 - The SQLite baseline on `2028ec7` passed 123 cases and failed six across the resolver, parity, registration, competition and statistics suites. Three statistics cases raised a missing-argument error. Three resolver fixtures predated the global participation guard. `tests/test_match_resolver.py` now checks that guard and explicitly seeds the two legacy conflict scenarios. `tests/test_live_event_statistics.py` checks both recorded and unknown hat-trick counts.
 - `DATABASE_URL=sqlite:// ADMIN_SECRET=handover-local-test /workspace/CCM26/.venv/bin/python -m pytest -q --asyncio-mode=auto --tb=short tests/test_match_resolver.py tests/test_live_event_statistics.py` passed all 59 tests after the fixes, including two headless Chromium cases.
-- Next, rerun the Live Event resolver, gameplay, competition and statistics suites against disposable PostgreSQL and Chromium. Calibrate ODI lower-order survival against historical development data and rerun the independent checks. Telegram rendering on a deployed bot still requires staging access.
+- `config/odi_v2.json` and `engine/realism/odi_v2.py` pin lower-order wicket relief for new ODIs. The previous settings still apply to saved matches. `tools/calibrate_odi_approach.py` reports lower-order exposure and dismissals. `docs/odi-v2-validation.md` records the development data, commands and results.
+- The matched 256-fixture runs reduced first-innings lower-order dismissals from 9.23% to 7.00% of balls faced and first-innings all-outs from 190 to 179. The independent 160-fixture neutral run passed every historical tolerance and recorded a 5.47% first-innings lower-order dismissal rate. All three simulations had zero legality or reconciliation errors.
+- The ODI baseline on `2028ec7` passed 172 cases and failed `test_bot_difficulty_reentry_creates_a_real_odi_draft`. The test double could not accept the busy guard's `include_events` keyword. `tests/test_odi_approach.py` now verifies the keyword, and `tests/test_odi_engine_v2.py` verifies that the correction is pinned and preserves rating order.
+- Pending verification for this branch is the full SQLite and PostgreSQL Live Event reruns and the consolidated ODI rerun. Native Telegram rendering and the Tournament Intelligence rollout require a connected staging deployment.
 
 ## Tournament Intelligence integration into main
 
@@ -443,8 +446,7 @@ featured competitions set, SEASON STATS shows every competition (today's behavio
   tests/test_franchise_draft.py tests/test_franchise_draft_autofill.py`
   passed 146 tests and 224 subtests. Both suites ran outside the sandbox
   to allow worker threads to wake the async test runner.
-- Commit the verified fix, push it to `origin/main`, and verify the remote
-  branch contains the commit.
+- Shipped on main in `1f2b7b4`.
 
 ## Telegram trades during a paused Franchise Auction
 
@@ -465,8 +467,7 @@ featured competitions set, SEASON STATS shows every competition (today's behavio
   tests/test_franchise_command_migration.py`. The command ran outside the
   sandbox because Python worker threads could not wake the sandboxed async
   event loop.
-- Delivery is pending. Commit the fix, push it to `origin/main`, and verify
-  that the remote branch contains the commit.
+- Shipped on main in `0f2947e`.
 
 ## Franchise Auction command reference
 

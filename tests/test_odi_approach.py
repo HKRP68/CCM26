@@ -468,7 +468,8 @@ def test_bot_difficulty_reentry_creates_a_real_odi_draft(monkeypatch):
     monkeypatch.setattr(lpbot, "sync_telegram_user", lambda *args: host)
     monkeypatch.setattr(lpbot, "_active_letsplay_in_chat", lambda *args: False)
     monkeypatch.setattr(lpbot, "_active_match_in_chat", lambda *args: None)
-    monkeypatch.setattr(lpbot, "_active_match_for_user", lambda *args: None)
+    active_match = MagicMock(return_value=None)
+    monkeypatch.setattr(lpbot, "_active_match_for_user", active_match)
     monkeypatch.setattr(lpbot, "_cric_lobby_for_user", lambda *args: None)
     monkeypatch.setattr(lpbot, "_get_ordered_roster", lambda *args: [object()] * 11)
     monkeypatch.setattr(lpbot, "validate_xi", lambda pairs: (True, []))
@@ -487,6 +488,7 @@ def test_bot_difficulty_reentry_creates_a_real_odi_draft(monkeypatch):
     update.callback_query = MagicMock(data=data, answer=AsyncMock(), edit_message_text=AsyncMock())
     asyncio.run(botlevel.difficulty_callback(update, ctx))
     draft = pitch.await_args.args[1]
+    active_match.assert_called_once_with(lpbot.get_session.return_value, host.id, include_events=True)
     assert draft["ball_format"] == "ODI" and draft["overs"] == 50
     assert draft["odi_settings"]["reference_sha256"] == odi.new_settings()["reference_sha256"]
     assert ctx.bot_data[letsplay._dkey(draft["invite_id"])] is draft
