@@ -133,11 +133,34 @@ they are short and stable. Renaming one changes what an in-flight button means.
 
 ## Where the bytes live
 
-In `stored_assets`, through `services/asset_store.py`, under the
-`data/team_logos` durable root. The host filesystem is rebuilt on every deploy,
-so the on-disk copy is only a cache that `asset_store.ensure` heals on a read
-miss. Telegram's own `file_id` is kept alongside, so `/purse` and the DMs can
-re-send the image without a render.
+In `stored_assets`, under the `data/team_logos` durable root. The host
+filesystem is rebuilt on every deploy, so the on-disk copy is only a cache that
+`asset_store.ensure` heals on a read miss. Telegram's own `file_id` is kept
+alongside, so `/purse` and the DMs can re-send the image without a render.
+
+### Three copies, so a crest can't be wiped
+
+The bytes are written to `stored_assets` through the handler's *own* session
+(not through `asset_store.put`), for the session-safety reason the bottom of
+this doc spells out. That left a gap: `put` is the only thing that mirrors to
+the Telegram storage channel, so a crest written this way had **no** channel
+copy, and a database prune or migration took it with it — the crest simply
+stopped drawing on the scorecard with nothing to say so.
+
+So the moment an admin **approves** a crest, `handlers/team_logo._approve`
+commits, then calls `asset_store.mirror_key(key)` off the event loop. That gives
+the crest the third copy Telegram keeps forever, recorded as
+`StoredAsset.telegram_file_id`; `asset_store.ensure` restores from it when the
+database bytes are gone. It is best-effort and idempotent — an approve of an
+unchanged crest re-uses the existing `file_id` rather than re-uploading, and a
+storage hiccup never unwinds an approval.
+
+Crests uploaded *before* this landed have no `file_id` yet. The website's
+**Storage** page (`/storage`) has a **🛡 Protect uploaded artwork** button that
+runs `asset_store.mirror_missing_to_telegram(prefix="data/team_logos/")` to
+backfill them (and the same for captain-broadcast photos, or everything at
+once). It is scoped by prefix so it never walks the whole table, and it skips
+anything already mirrored.
 
 Each submission gets its own key (`<user id>-<timestamp>-<random>.png`). It has
 to be unique per *submission*, not per user: while a new crest is in review the
