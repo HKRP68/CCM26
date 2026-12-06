@@ -155,12 +155,19 @@ database bytes are gone. It is best-effort and idempotent — an approve of an
 unchanged crest re-uses the existing `file_id` rather than re-uploading, and a
 storage hiccup never unwinds an approval.
 
-Crests uploaded *before* this landed have no `file_id` yet. The website's
-**Storage** page (`/storage`) has a **🛡 Protect uploaded artwork** button that
-runs `asset_store.mirror_missing_to_telegram(prefix="data/team_logos/")` to
-backfill them (and the same for captain-broadcast photos, or everything at
-once). It is scoped by prefix so it never walks the whole table, and it skips
-anything already mirrored.
+Crests uploaded *before* this landed have no `file_id` yet. There are two ways
+they get one:
+
+* **Automatically** — a `job_queue` sweep (`bot._asset_mirror_backfill`) runs
+  every `ASSET_MIRROR_INTERVAL_SECONDS` (default 6 h, minimum 600 s) and mirrors
+  anything still missing a `file_id`. Idempotent, so once everything is
+  protected a run does nothing; off the event loop, because the upload is a
+  bounded network call; a no-op when `STORAGE_CHAT_ID` is unset.
+* **On demand** — the website's **Storage** page (`/storage`) has a
+  **🛡 Protect uploaded artwork** button that runs
+  `asset_store.mirror_missing_to_telegram(prefix="data/team_logos/")` (and the
+  same for captain-broadcast photos, or everything at once), scoped by prefix so
+  it never walks the whole table.
 
 Each submission gets its own key (`<user id>-<timestamp>-<random>.png`). It has
 to be unique per *submission*, not per user: while a new crest is in review the

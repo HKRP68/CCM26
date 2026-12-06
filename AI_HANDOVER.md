@@ -61,11 +61,20 @@ operator to decide; flagged in the chat reply.
 (and `BOT_TOKEN`) are set — without storage configured the behaviour is
 unchanged (DB + disk only), which is the existing opt-in contract.
 
-**Exact next step (if extending):** the on-approve mirror covers *new* crests;
-existing ones need one click of `/storage` → 🛡 Protect uploaded artwork (or a
-console call to `asset_store.mirror_missing_to_telegram()`). If an automatic
-one-time backfill at boot is wanted, note `sync_on_boot` deliberately avoids
-Telegram uploads — add a separate deferred/admin task, not a boot call.
+**Follow-up (COMPLETE): automatic recurring backfill.** `bot.py` now schedules
+`_asset_mirror_backfill` via `app.job_queue.run_repeating` — every
+`ASSET_MIRROR_INTERVAL_SECONDS` (env, default 21600 = 6h, clamped to ≥600),
+`first=300`. It calls `asset_store.mirror_missing_to_telegram()` (unscoped, all
+roots) through `asyncio.to_thread` so the bounded uploads never block the loop,
+no-ops when `STORAGE_CHAT_ID` is unset, and is idempotent (skips anything with a
+`file_id`, so steady-state runs do nothing). Documented in `.env.example` and
+`docs/team-logo-approval.md`. So: new uploads mirror on approve/save, this sweep
+catches stragglers hands-free, and `/storage` → 🛡 stays as the manual trigger.
+
+**Exact next step (if extending):** nothing required. Operator should set
+`STORAGE_CHAT_ID` (+ `BOT_TOKEN`) for any of this to do anything. If Telegram
+rate limits ever bite on a huge first sweep, pass `limit=` to the job's
+`mirror_missing_to_telegram` call to drain in batches across runs.
 
 ---
 

@@ -2960,6 +2960,44 @@ def main():
         except Exception:
             logger.exception("Failed to schedule stuck-match cleanup")
 
+        # ── Durable-asset backfill: keep crests & captain photos un-wipeable ──
+        # Team logos and Captain Broadcast photos are mirrored to the storage
+        # channel the moment they are approved/saved (that is the copy a DB
+        # prune or migration can't take with it). This sweep catches any that
+        # missed it — an upload from before mirroring existed, or one saved
+        # while STORAGE_CHAT_ID / Telegram was briefly unreachable — so they
+        # can never silently fall off the scorecard. Idempotent: an asset that
+        # already has a telegram_file_id is skipped, so once everything is
+        # protected a run does nothing. Off the event loop, because the upload
+        # is a (bounded) network call. Interval is configurable; default 6h.
+        try:
+            async def _asset_mirror_backfill(ctx):
+                from services import asset_store, tg_storage_service
+                if not tg_storage_service.is_configured():
+                    return
+                try:
+                    sent = await asyncio.to_thread(
+                        asset_store.mirror_missing_to_telegram)
+                    if sent:
+                        logger.info("Asset backfill: mirrored %d upload(s) to "
+                                    "the storage channel", sent)
+                except Exception:
+                    logger.exception("Asset storage-channel backfill job failed")
+            if app.job_queue:
+                try:
+                    _mirror_every = int(os.getenv(
+                        "ASSET_MIRROR_INTERVAL_SECONDS", "21600"))
+                except (TypeError, ValueError):
+                    _mirror_every = 21600
+                _mirror_every = max(600, _mirror_every)  # never hammer Telegram
+                app.job_queue.run_repeating(_asset_mirror_backfill,
+                                             interval=_mirror_every, first=300,
+                                             name="asset_mirror_backfill")
+                logger.info("Asset storage-channel backfill job scheduled "
+                            "(every %ds)", _mirror_every)
+        except Exception:
+            logger.exception("Failed to schedule asset backfill")
+
         # ── Cooldown-ready notifications ──
         # Nudges users when their daily/gspin/claim/free-pack cooldowns are up.
         try:
