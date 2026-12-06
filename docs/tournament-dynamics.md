@@ -14,6 +14,8 @@ not rewrite either — and it is **off by default**.
 
 ## 1. Turning it on
 
+Open the admin website → Tournaments (or Lets Play Tournaments) → select a tournament → Manage → **Advanced Tournament Team Management & Captaincy**. Open Global settings, turn the master switch on, and save. Then select Enabled for This tournament only and save. The controls preserve the existing numeric configuration and reject changes while affected matches are live. Previously completed matches are not backfilled.
+
 Two switches must both be on for anything to happen:
 
 1. **Global master switch** — the single `tournament_dynamics_config` row

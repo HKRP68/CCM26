@@ -18257,8 +18257,27 @@ def admin_tournament_detail(tournament_id):
         from services import tournament_studio
         stage_ui = _tournament_stage_context(db, t)
         studio_enabled = bool(stage_ui["stages"])
+        from services import tournament_dynamics_config as dynamics_config
         if request.method == "POST":
             action = request.form.get("action", "")
+
+            if action in ("save_dynamics_global", "save_dynamics_tournament"):
+                try:
+                    from services.tournament_dynamics_admin import save_switches
+                    save_switches(db, t, action, request.form)
+                    log_admin(db, action, "tournament", t.id, t.name)
+                    db.commit()
+                    dynamics_config.invalidate_cache()
+                    flash("Team management settings saved.", "success")
+                except ValueError as exc:
+                    db.rollback()
+                    flash(str(exc), "error")
+                except Exception:
+                    db.rollback()
+                    logger.exception("tournament dynamics settings mutation failed")
+                    flash("Could not save team management settings.", "error")
+                return redirect(url_for("admin_tournament_detail", tournament_id=t.id,
+                                        _anchor="team-management"))
 
             stage_action = ("publish" if studio_enabled and action == "generate_schedule"
                             else action.removeprefix("stage_") if action.startswith("stage_") else None)
@@ -19265,6 +19284,7 @@ def admin_tournament_detail(tournament_id):
             not t.schedule_generated and not t.knockout_generated and t.status not in {"completed", "cancelled"}
             and not db.query(TournamentMatch.id).filter_by(tournament_id=t.id).first())
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               dynamics_config=dynamics_config.get_config(db),
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
                                team_names={team.id: team.name for team in teams},

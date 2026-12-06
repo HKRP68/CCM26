@@ -144,6 +144,58 @@
 
   <script src="{{ url_for('static', filename='js/admin-captain-broadcast.js') }}" defer></script>
 
+  <section class="tour-card" id="team-management">
+    <h3 style="margin-top:0;">Advanced Tournament Team Management &amp; Captaincy</h3>
+    <p>
+      {% if dynamics_config.enabled and t.dynamics_enabled %}
+      <span class="status-pill active">Enabled</span>
+      {% if not dynamics_config.match_power_enabled %} · Tracking only (match effects off){% endif %}
+      {% elif t.dynamics_enabled %}
+      <span class="status-pill paused">Waiting for global switch</span>
+      {% else %}
+      <span class="status-pill">Disabled for this tournament</span>
+      {% endif %}
+    </p>
+    <p style="color:var(--muted);font-size:.88rem;">Both switches must be on. Enable before the first fixture for a complete season history. Previously completed matches are not backfilled. Disabling does not erase existing history.</p>
+    <form method="POST" class="tour-form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="save_dynamics_tournament">
+      <div>
+        <label for="dynamics-enabled">This tournament only</label>
+        <select id="dynamics-enabled" name="dynamics_enabled">
+          <option value="0" {{ 'selected' if not t.dynamics_enabled else '' }}>Disabled</option>
+          <option value="1" {{ 'selected' if t.dynamics_enabled else '' }}>Enabled</option>
+        </select>
+      </div>
+      <div><button class="btn btn-primary" type="submit">Save tournament setting</button></div>
+    </form>
+    <details style="margin-top:1rem;" {{ 'open' if not dynamics_config.enabled else '' }}>
+      <summary style="cursor:pointer;font-weight:600;">Global settings · affects every opted-in tournament</summary>
+      <p style="color:var(--muted);font-size:.84rem;">The master switch controls all dynamics. Turning match effects off keeps tracking but removes captain role bonuses, morale/unity rating modifiers and situational captaincy effects. Finish live matches before changing settings.</p>
+      <form method="POST" class="tour-form-grid" onsubmit="return confirm('Save global Team Management settings? This affects every opted-in tournament.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="save_dynamics_global">
+        {% for key, label in [
+          ('enabled', 'Global master switch'),
+          ('match_power_enabled', 'Match performance & captaincy effects'),
+          ('reputation_enabled', 'Club reputation'),
+          ('fans_enabled', 'Fan base'),
+          ('decision_review_enabled', 'Captain decision review'),
+          ('letsplay_rep_fans_enabled', 'Lets Play reputation & fans')
+        ] %}
+        <div>
+          <label for="dynamics-{{ key }}">{{ label }}</label>
+          <select id="dynamics-{{ key }}" name="{{ key }}">
+            <option value="0" {{ 'selected' if not dynamics_config[key] else '' }}>Off</option>
+            <option value="1" {{ 'selected' if dynamics_config[key] else '' }}>On</option>
+          </select>
+        </div>
+        {% endfor %}
+        <div><button class="btn btn-primary" type="submit">Save global settings</button></div>
+      </form>
+    </details>
+  </section>
+
   <!-- Settings -->
   <section class="tour-card">
     <h3 style="margin-top:0;">Settings</h3>

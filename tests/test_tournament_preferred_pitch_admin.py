@@ -152,6 +152,55 @@ class PreferredPitchAdminTests(unittest.TestCase):
         self.session.expire_all()
         return response.get_data(as_text=True)
 
+    def test_dynamics_admin_switches_are_independent_and_persist(self):
+        from models import TournamentDynamicsConfig, Tournament
+        from services import tournament_dynamics_config, tournament_dynamics
+        t = self.create()
+        other = Tournament(name="Other dynamics tournament", kind="letsplay")
+        self.session.add(other)
+        self.session.commit()
+        self.assertIn("Advanced Tournament Team Management", self.detail(t))
+        self.assertFalse(t.dynamics_enabled)
+        flags = {"enabled": "1", "match_power_enabled": "1",
+                 "reputation_enabled": "1", "fans_enabled": "1",
+                 "decision_review_enabled": "1", "letsplay_rep_fans_enabled": "1"}
+        row = self.session.query(TournamentDynamicsConfig).order_by(TournamentDynamicsConfig.id).first()
+        old = {key: getattr(row, key) for key in flags} if row else None
+        try:
+            self.detail(t, {"action": "save_dynamics_global", **flags})
+            self.assertFalse(t.dynamics_enabled)
+            self.assertFalse(other.dynamics_enabled)
+            self.detail(t, {"action": "save_dynamics_tournament", "dynamics_enabled": "1"})
+            self.assertTrue(t.dynamics_enabled)
+            self.assertFalse(other.dynamics_enabled)
+            self.assertTrue(tournament_dynamics.is_enabled(self.session, t.id))
+            self.detail(t, {"action": "save_dynamics_global", **flags, "match_power_enabled": "0"})
+            self.assertFalse(tournament_dynamics_config.get_config(self.session)["match_power_enabled"])
+            self.detail(t, {"action": "save_dynamics_global", **flags, "enabled": "invalid"})
+            self.assertTrue(tournament_dynamics_config.get_config(self.session)["enabled"])
+            self.detail(t, {"action": "save_dynamics_global", **flags, "enabled": "0"})
+            self.assertTrue(t.dynamics_enabled)
+            self.assertFalse(tournament_dynamics.is_enabled(self.session, t.id))
+            self.detail(t, {"action": "save_dynamics_tournament", "dynamics_enabled": "0"})
+            self.assertFalse(t.dynamics_enabled)
+            anon = self.admin.app.test_client()
+            response = anon.post(f"/tournaments/{t.id}", data={
+                "action": "save_dynamics_tournament", "dynamics_enabled": "1"})
+            self.assertIn(response.status_code, (302, 400, 403))
+            self.session.expire_all()
+            self.assertFalse(t.dynamics_enabled)
+        finally:
+            self.session.expire_all()
+            row = self.session.query(TournamentDynamicsConfig).order_by(TournamentDynamicsConfig.id).first()
+            if row:
+                if old is None:
+                    self.session.delete(row)
+                else:
+                    for key, value in old.items():
+                        setattr(row, key, value)
+                self.session.commit()
+            tournament_dynamics_config.invalidate_cache()
+
     def test_mid_match_injury_probability_can_be_created_changed_and_disabled(self):
         t = self.create(mid_match_injury_chance="25")
         self.assertEqual(t.mid_match_injury_chance, 25)
