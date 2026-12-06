@@ -33,10 +33,43 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
 - Verified: temp-SQLite `create_all` builds all 6 tables + columns; defaults round-trip
   (morale/unity 50, momentum 0, cpi 50, dynamics_enabled False, reputation 50, fans 1000).
   `pytest test_tournament_rounds_and_sim.py test_webapp_tournament.py` → 60 passed.
-- NEXT: Phase 2 — create `services/tournament_dynamics.py` + `tournament_dynamics_config.py`
-  (feature flag `is_enabled`, club_key resolution, `build_match_snapshot`/
-  `apply_snapshot_to_xi`/`cap_rating_deltas`, folds `recompute_team_dynamics`/
-  `recompute_club`, and all formulas), with pure-unit tests.
+### Phase 2 — tournament_dynamics core service (DONE, committed)
+- `services/tournament_dynamics_config.py`: single-row config mirroring
+  `community_config_service` — `DEFAULTS` holds every tunable (match_power caps +
+  captain bonus + small-team weights + captaincy band; morale/unity/momentum/cpi/
+  captain_perf/reputation/fans curves), merged over `settings_json`; boolean
+  columns are the master/sub switches; `get_config()` cached ~5s; `invalidate_cache()`.
+- `services/tournament_dynamics.py`:
+  - `is_enabled(session, tid)` = global master AND `Tournament.dynamics_enabled`.
+  - `normalize_role`, club identity (`club_key_for[_tteam]`, `get_or_create_club`,
+    `_tier_for`).
+  - `normalize_captain_contribution(role, fmt, ...)` → 0..100, role-/format-fair
+    (bowler on wkts+econ, batsman on runs+SR, all-rounder blend; 50 = par).
+  - MATCH-INIT: `build_match_snapshot` (frozen, replay-safe) → per-side
+    captain role bonus + small-team nudge + captaincy band; `cap_rating_deltas`
+    = the SINGLE combined-cap enforcer (positive delta + band-equiv ≤ cap);
+    `apply_snapshot_to_xi` (stamps is_captain, adds deltas, preserves card_*);
+    `captaincy_multiplier(band, pressure)` for the per-ball hook.
+  - FOLDS (pure, ordered, idempotent): `recompute_team_dynamics` (morale/unity/
+    campaign_momentum/cpi from fact rows, with recovery-to-neutral + diminishing
+    returns + never pinned at 0/100 + streak in-fold); `recompute_club`
+    (reputation tier + fans via a diminishing points transform, streak/decay
+    in-fold so reversal re-derives; refreshes each ledger row's cached deltas).
+  - Momentum normalized by the FULL window so result COUNT matters (1 win mild,
+    4 wins strong), distinct from ball-by-ball Match Momentum.
+- Added `ClubLedger.facts_json` (new table this session, so no migration delta).
+- Tests: `tests/test_tournament_dynamics_core.py` — 33 passed (categories 1,2,5,
+  8,9,10,11): captain bonus by role, combined cap ≤ +2, morale (incl. recovery +
+  never-pinned + upset), unity (continuity, captain churn, forced-change exemption,
+  separate from Chemistry), momentum, CPI (role-fair, neutral start, recency,
+  one-game-no-dominate), reputation (slow/tiers/persist/muted-sim), fans
+  (diminishing/decline/no-farming).
+- NEXT: Phase 3 — abstract post-match wiring. Add `record_match_dynamics_abstract`
+  + `reverse_match_dynamics` to tournament_dynamics; build the per-side MatchFacts
+  from a TournamentMatch row; wire into `tournament_service.record_manual_result`/
+  `simulate_fixture` (write fact rows + fold), `delete_tournament_match` and
+  `_retract_simulated` (reverse). Tests 12 (idempotency/restart), 13 (reversal),
+  14 (ties/no-results/forfeits/super-overs/admin-sims).
 
 ## ODI V2 integration into main
 

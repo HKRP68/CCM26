@@ -3438,6 +3438,11 @@ class ClubLedger(Base):
     # Why: match_result | streak | upset | playoff | title | reputation | decay.
     reason_code = Column(String(40), nullable=True)
     reason_text = Column(String(200), nullable=True)
+    # The raw match facts (result type, opponent/own strength, stage, knockout,
+    # simulated flag, eligibility). ``recompute_club`` recomputes rep_delta and
+    # fan_delta from these across the club's whole ordered ledger, so
+    # streak/decay stay a pure fold and a reversal re-derives everything.
+    facts_json = Column(Text, nullable=True)
     version = Column(Integer, default=1, server_default="1", nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
