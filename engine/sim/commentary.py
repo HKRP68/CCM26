@@ -56,7 +56,7 @@ def line(label, bowler_name, batter_name, result, rng, fs=None, bowler=None, eve
         body = _WICKET.get(result.wicket_type, "OUT")
     elif result.extra_type:
         body = {"Wide": "wide", "No Ball": "NO BALL", "Leg Bye": "leg bye",
-                "Bye": "bye"}[result.extra_type]
+                "Bye": "bye", "Penalty": "penalty"}[result.extra_type]
         if result.extra_runs > 1 and result.extra_type != "No Ball":
             body += f"s, {result.extra_runs} runs"
         if result.runs:

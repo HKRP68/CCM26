@@ -792,15 +792,16 @@ def test_a_tournament_length_is_read_and_clamped():
 
 
 @pytest.mark.parametrize("overs", (21, 35, 50))
-def test_a_long_tournament_plays_under_odi_rules(overs):
+def test_a_long_tournament_plays_under_odi_rules(overs, monkeypatch):
     """The admin panel has always offered List A; the launch used to ignore it."""
     from services.tournament_match_settings import apply_format_to_draft
+    monkeypatch.delenv("CMU_ODI_V2_ENABLED", raising=False)
     draft = {}
     assert apply_format_to_draft(NS(overs=overs), draft) == overs
     assert draft["tournament_overs"] == overs
     assert draft["ball_format"] == "ODI"
     assert draft["ball_format_locked"] is True
-    assert draft["odi_settings"]["version"] == "odi-approach-1"
+    assert draft["odi_settings"]["version"] == "odi-approach-2"
 
 
 @pytest.mark.parametrize("overs", (10, 16, 20))

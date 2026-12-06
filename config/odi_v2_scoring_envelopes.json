@@ -1,0 +1,75 @@
+{
+  "version": "odi-monitoring-2.0",
+  "seeds": [
+    261923,
+    262434
+  ],
+  "reference_sha256": "4cba6396bb74fcf02300d15696d831608324ff066ee8765bf23b1e4519a8c8de",
+  "source": "docs/odi-v2-validation/surfaces.json",
+  "matches_per_pitch": 64,
+  "meaning": [
+    "10th percentile",
+    "25th percentile",
+    "75th percentile",
+    "90th percentile",
+    "extreme-score marker"
+  ],
+  "pitch": {
+    "Bouncy": [
+      157,
+      217,
+      281,
+      309,
+      410
+    ],
+    "Dead": [
+      196,
+      272,
+      371,
+      396,
+      500
+    ],
+    "Dry": [
+      144,
+      204,
+      280,
+      301,
+      395
+    ],
+    "Dusty": [
+      110,
+      142,
+      208,
+      245,
+      365
+    ],
+    "Even": [
+      162,
+      194,
+      292,
+      316,
+      425
+    ],
+    "Flat": [
+      185,
+      265,
+      357,
+      366,
+      475
+    ],
+    "Green": [
+      143,
+      189,
+      259,
+      287,
+      380
+    ],
+    "Hard": [
+      164,
+      243,
+      329,
+      345,
+      440
+    ]
+  }
+}

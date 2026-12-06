@@ -43,6 +43,10 @@ class BallResult:
     outfield_four: bool = False
     legal: bool = True
     tags: tuple = ()
+    crossed_runs: Optional[int] = None
+    non_striker_out: Optional[bool] = None
+    crossed_on_wicket: bool = False
+    uncharged_extras: int = 0
 
     @property
     def is_wicket(self):

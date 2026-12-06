@@ -740,10 +740,12 @@ def _check_signed_api():
         assert db.scalar(select(StudioEvent.id).filter_by(slug="blocked")) is None
 
 
-def test_official_odi_pins_reference_and_finishes_fifty_over_state(sessions, monkeypatch):
+@pytest.mark.parametrize("engine", ("odi-approach-1", "odi-approach-2"))
+def test_official_odi_pins_reference_and_finishes_fifty_over_state(sessions, monkeypatch, engine):
     from engine.realism import odi
     from services import cipl_match
 
+    monkeypatch.setenv("CMU_ODI_V2_ENABLED", "1" if engine == "odi-approach-2" else "0")
     with sessions() as db:
         config = _seed(db)
         config["format"] = "ODI"
@@ -753,12 +755,13 @@ def test_official_odi_pins_reference_and_finishes_fifty_over_state(sessions, mon
         entry = _join(db, event, user)
         fixture = db.scalar(select(StudioGame).filter_by(enrollment_id=entry.id))
         game = play.start_fixture(db, user, fixture.id, None, CLOCK)
-        assert game.state["engine_version"] == "odi-approach-1"
+        assert game.state["engine_version"] == engine
         assert game.state["odi_settings"]["reference_sha256"] == game.state["reference_hash"]
         assert game.state["overs"] == 50 and cipl_match.total_balls(game.state) == 300
         db.commit()
         # Suspending new ordinary ODIs must leave the pinned official session playable.
         monkeypatch.setenv("CMU_ODI_APPROACH_ENABLED", "0")
+        monkeypatch.setenv("CMU_ODI_V2_ENABLED", "0")
         options = cricket.public_choices(game.state, entry.team_key)
         selected = options["bowlers"][0]["id"] if options["bowlers"] else None
         _play_over(db, user, game.id, game.version, "balanced", selected, CLOCK)

@@ -3412,3 +3412,12 @@ body { background-image: none; }
 .official-event p { margin: .25rem 0; font-size: .8rem; }
 .official-event p:empty { display: none; }
 .official-event button { min-height: 44px; margin: .25rem .35rem 0 0; }
+
+#odi-analysis { margin-bottom: 12px; }
+#odi-chart-metric { color: inherit; background: var(--tg-theme-secondary-bg-color, #e8edf5);
+  border: 1px solid currentColor; border-radius: 6px; padding: 6px 9px; font: inherit; }
+#odi-analysis-chart { width: 100%; height: 245px; margin: 8px 0; }
+#odi-analysis summary { padding: 8px 0; cursor: pointer; }
+#odi-analysis table { width: 100%; margin-bottom: 12px; text-align: left; }
+#odi-analysis th, #odi-analysis td { padding: 3px 4px; }
+.ap-odi-context { margin: 6px 0 10px; font-size: .82rem; }

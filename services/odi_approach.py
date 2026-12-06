@@ -5,7 +5,7 @@ import math
 
 from engine import pitch_state
 from engine.pressure_engine import PressureEngine
-from engine.realism import odi
+from engine.realism import odi, odi_v2
 from engine.realism.context import BallContext
 from engine.realism.phases import phase_for_ball
 from engine.realism.styles import bowling_family
@@ -21,6 +21,26 @@ FULL_OVERS = 50
 
 def is_odi(state):
     return (state or {}).get("ball_format") == "ODI"
+
+
+def is_v2(state):
+    return is_odi(state) and odi_v2.active(state.get("odi_settings") or {})
+
+
+_STAGES = ("New ball", "Powerplay scoring", "Consolidation", "Strike rotation",
+           "Partnership building", "Controlled scoring", "Acceleration",
+           "Pre-death setup", "Death overs", "Final acceleration")
+
+
+def scoring_stage(state):
+    """The current one of ten ODI windows, scaled to the live innings length."""
+    from services.cipl_match import balls_bowled
+
+    return _STAGES[odi_v2.window(balls_bowled(state), innings_balls(state))]
+
+
+def repeat_can_be_read(state, batting, plan):
+    return odi_v2.repeat_can_be_read(odi.settings(state), batting, plan)
 
 
 def innings_overs(state):
@@ -107,17 +127,51 @@ def _players(state, bowler):
     return striker, partner, bowler if bowler is not None else state.get("current_bowler") or {}
 
 
-def _dew(state):
-    cond = state.get("conditions") or {}
-    dew = str(cond.get("dew") or "").lower()
+def _dew(conditions):
+    dew = str(conditions.get("dew") or "").lower()
     return {"light": 0.33, "moderate": 0.66, "heavy": 1.0}.get(dew, 0.0)
+
+
+def _conditions_at_delivery(state, v2):
+    conditions = state.get("conditions") or {}
+    if not v2 or state.get("current_ball") or not conditions.get("timeline"):
+        return conditions
+    position = (state["innings"], state["current_over"])
+    due = (event.get("set") or {} for event in conditions["timeline"]
+           if not event.get("done") and (event["inn"], event["over"]) <= position)
+    published = dict(conditions)
+    for change in due:
+        published.update(change)
+    return published
+
+
+def _v2_context(state, striker, bowler, conditions):
+    weather = conditions.get("weather") or "Clear and Sunny"
+    humidity = conditions.get("humidity")
+    if not isinstance(humidity, (int, float)):
+        humidity = {"High": 82, "Medium": 57, "Low": 35}.get(humidity, 80 if weather == "Humid" else 45)
+    wind = {"Calm": 0.0, "Light": 0.20, "Moderate": 0.55, "Strong": 1.0}
+    done = 6 * (state["current_over"] - 1) + state["current_ball"]
+    recent = sum(0 <= done - mark <= 18 for mark in (state.get("wkt_marks") or ())[-3:])
+    order = state.get("batting_order") or ()
+    remaining = order[state.get("next_batsman_idx", 2):]
+    depth = sum(float(p.get("bat_rating") or 50) for p in remaining) / (100 * len(remaining)) if remaining else 0
+    return {"weather": weather, "humidity": odi_v2.bounded((humidity - 40) / 55),
+            "wind": wind.get(conditions.get("wind_strength"), 0.0),
+            "stand": state.get("partnership_balls", 0), "depth": depth,
+            "recent_wickets": recent, "dots": state.get("cmt_consec_dots", 0),
+            "rhythm": min(2, (state.get("bowl_stats") or {}).get(str(bowler.get("roster_id")), {})
+                          .get("last_over_wickets", 0)),
+            "batter_name": striker.get("name"), "bowler_name": bowler.get("name")}
 
 
 def context(state, bowler=None, *, free_hit=None, workload=None):
     """Public match context. Captain choices are accepted separately."""
     from services import cipl_match as cm
 
-    fmt = cm.approach_engine_format(state)
+    cfg = odi.settings(state)
+    v2 = odi_v2.active(cfg)
+    fmt = None if v2 else cm.approach_engine_format(state)
     striker, partner, bowl = _players(state, bowler)
     faced = state.get("bat_stats", {}).get(str(striker.get("roster_id")), {})
     done = cm.balls_bowled(state)
@@ -128,10 +182,11 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
     # Use List A's ODI chase and rebuild response. Bound its effect before
     # passing it to the measured model and leave the outcome entirely random.
     required = max(0, target - state["total_runs"]) * 6 / max(1, total - done) if target else 0
-    pressure = _pressure(innings, done, state["total_runs"], state["total_wickets"],
+    pressure = 0 if v2 else _pressure(innings, done, state["total_runs"], state["total_wickets"],
                          required, pitch, fmt.name, total)
     bond = chemistry.partnership_bond(striker, partner) if striker and partner else 0
     carry = state.get("approach_carry") or {}
+    conditions = _conditions_at_delivery(state, v2)
     return BallContext(
         format_name="ODI", over=done // 6, ball_in_over=done % 6, innings=innings,
         balls_per_over=6, innings_balls=total, runs=state["total_runs"], wickets=state["total_wickets"],
@@ -143,7 +198,9 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
         bowling_type=cm.approach_bowling_type(bowl),
         batter_runs=faced.get("runs", 0), balls_faced=faced.get("balls", 0),
         batting_position=state.get("striker_idx", 0) + 1,
-        pitch=pitch, pitch_wear=pitch_state.carry_wear(innings, done, total), dew=_dew(state),
+        pitch=pitch, dew=_dew(conditions),
+        pitch_wear=(min(1.0, (done + (state.get("odi_first_balls", 0) if innings == 2 else 0)) / 600)
+                    if v2 else pitch_state.carry_wear(innings, done, total)),
         free_hit=bool(state.get("free_hit") if free_hit is None else free_hit),
         extra={"workload": workload or bowler_workload(state, bowl),
                "chemistry": max(0, min(1, float(bond or 0))),
@@ -151,7 +208,8 @@ def context(state, bowler=None, *, free_hit=None, workload=None):
                "bat_repeat": state.get("bat_repeat", 0), "bowl_repeat": state.get("bowl_repeat", 0),
                "last_bat": state.get("last_bat_approach"), "last_bowl": state.get("last_bowl_approach"),
                "carry": 0.015 if carry else 0.0,
-               "fielding": cm._fielding_quality(state.get("bowl_xi") or []) if bowl else 60},
+               "fielding": cm._fielding_quality(state.get("bowl_xi") or []) if bowl else 60,
+               **(_v2_context(state, striker, bowl, conditions) if v2 else {})},
     )
 
 
@@ -183,7 +241,7 @@ def trait_hook(state, ctx, bowler=None, collector=None):
         striker.get("traits"), bowl.get("traits"), cm._trait_ctx(
             state, striker, bowl, state["bat_stats"].get(srid, {}),
             state["bowl_stats"].get(brid, {}), state.get("batter_streaks", {}).get(srid),
-            50, ctx.innings, ctx.required_rate or 0, ctx.balls_remaining, ctx.target, ctx.pitch),
+            innings_overs(state) if odi_v2.active(odi.settings(state)) else 50, ctx.innings, ctx.required_rate or 0, ctx.balls_remaining, ctx.target, ctx.pitch),
         collector=collector,
     )
 
@@ -196,8 +254,8 @@ def delivery_model(state, bowler=None, *, free_hit=None, workload=None, collecto
 
 
 def probabilities(model, bat=None, bowl=None):
-    ctx, cfg, base, _, _, hook = model
-    return odi.approach_distribution(base, ctx, cfg, bat, bowl, hook)
+    ctx, cfg, base, _, meta, hook = model
+    return odi.approach_distribution(base, ctx, cfg, bat, bowl, hook, meta=meta)
 
 
 def bowl_delivery(state, bowler, bat, bowl, rng, *, free_hit, workload, collector):
@@ -209,6 +267,15 @@ def bowl_delivery(state, bowler, bat, bowl, rng, *, free_hit, workload, collecto
 def mean_remaining(balls, hand, ctx, cfg, *, edge=0):
     if balls <= 0 or hand <= 0:
         return 0.0
+    total = max(1, int(ctx.innings_balls))
+    balls = min(balls, total)
+    start = total - balls
+    if odi_v2.active(cfg):
+        return v2_remaining(balls, hand, ctx, cfg, edge=edge)[0]
+    return _phase_remaining(balls, hand, ctx, cfg, edge=edge)
+
+
+def _phase_remaining(balls, hand, ctx, cfg, *, edge=0):
     total = max(1, int(ctx.innings_balls))
     balls = min(balls, total)
     start = total - balls
@@ -232,13 +299,74 @@ def win_chance(needed, balls, hand, ctx, cfg, edge=0):
     if balls <= 0 or hand <= 0:
         return 0.0
     expected = mean_remaining(balls, hand, ctx, cfg, edge=edge)
-    deviation = max(2.0, 1.7 * math.sqrt(balls))
+    deviation = (v2_remaining(balls, hand, ctx, cfg, edge=edge)[1] if odi_v2.active(cfg)
+                 else max(2.0, 1.7 * math.sqrt(balls)))
     return 0.5 * math.erfc((needed - 0.5 - expected) / (math.sqrt(2) * deviation))
 
 
-def forecast(state):
+_WINDOW_RATES = (4.72, 5.57, 4.97, 5.07, 5.22, 5.39, 5.54, 6.03, 6.75, 8.00)
+
+
+def v2_remaining(balls, hand, ctx, cfg, *, edge=0.0):
+    """Expected remaining runs, dispersion and wickets from available resources."""
+    if balls <= 0 or hand <= 0:
+        return 0.0, 0.0, 0.0
+    balls = min(ctx.innings_balls, balls)
+    start = ctx.innings_balls - balls
+    total = ctx.innings_balls
+    par = sum(max(0, math.ceil((i + 1) * total / 10) - max(start, math.ceil(i * total / 10)))
+              * rate / 6 for i, rate in enumerate(_WINDOW_RATES))
+    pitch_runs, pitch_wickets = cfg["pitch"].get(ctx.pitch, cfg["pitch"]["Even"])[:2]
+    depth = ctx.extra.get("depth", 0.55)
+    wicket_expectation = balls * 0.030 * pitch_wickets * (1 - 0.25 * edge)
+    # Integrate survival of the batting resources over the length still to play.
+    load = wicket_expectation / (hand * (1.39 + 0.36 * depth))
+    surviving_fraction = -math.expm1(-load ** 2) / max(1e-10, load ** 2)
+    pace = pitch_runs * (1 + 0.15 * edge - 0.045 * ctx.pitch_wear + 0.025 * ctx.dew)
+    contextual = par * surviving_fraction * pace
+    prior = _phase_remaining(balls, hand, ctx, cfg, edge=edge)
+    w = cfg["projection"]["context_weight"]
+    mean = w * contextual + (1 - w) * prior
+    deviation = max(1.0, math.sqrt(balls) * cfg["projection"]["dispersion"])
+
+    return mean, deviation, min(hand, wicket_expectation * surviving_fraction)
+
+
+def projection(state):
     ctx = context(state)
     cfg = odi.settings(state)
+    hand = max(0, state.get("wicket_limit", 10) - ctx.wickets)
+    edge = math.tanh((ctx.bat_rating - ctx.bowl_rating + 4) / 28) if state.get("current_bowler") else 0
+    mean, deviation, wickets = v2_remaining(ctx.balls_remaining, hand, ctx, cfg, edge=edge)
+    if ctx.target is not None and (ctx.runs >= ctx.target or not hand or not ctx.balls_remaining):
+        mean = deviation = wickets = 0
+    total = ctx.runs + mean
+    return {"total": round(total), "low": max(ctx.runs, round(total - 1.28 * deviation)),
+            "high": round(total + 1.28 * deviation), "remaining_wickets": round(wickets, 1),
+            "win_probability": (win_chance(ctx.target - ctx.runs, ctx.balls_remaining, hand, ctx, cfg, edge)
+                                if ctx.target is not None else None),
+            "first_win_probability": (1 - win_chance(total + 1, ctx.innings_balls, 10, ctx, cfg)
+                                      if ctx.target is None else None),
+            "required_rate": ctx.required_rate,
+            "window": odi_v2.window(ctx.balls_bowled, ctx.innings_balls) + 1,
+            "phase": ctx.phase}
+
+
+def scoring_envelope(state):
+    ctx = context(state)
+    cfg = odi.settings(state)
+    raw = cfg["pitch_envelope"].get(ctx.pitch, cfg["pitch_envelope"]["Even"])
+    length = (ctx.innings_balls / 300) ** 0.86
+    adjustment = 1 - 0.035 * ctx.pitch_wear + 0.024 * ctx.dew
+    return [round(bound * length * adjustment) for bound in raw]
+
+
+def forecast(state):
+    cfg = odi.settings(state)
+    if odi_v2.active(cfg):
+        result = projection(state)
+        return result["total"] if result["win_probability"] is None else result["win_probability"]
+    ctx = context(state)
     hand = max(0, 10 - ctx.wickets)
     if ctx.target is None:
         baseline = mean_remaining(ctx.balls_remaining, hand, ctx, cfg)
@@ -300,7 +428,16 @@ def bowling_scores(state, options):
     for player in options:
         model = delivery_model(state, player)
         ctx, cfg, _, _, _, _ = model
-        runs, wickets = odi.expectations(probabilities(model), ctx, cfg)
+        if odi_v2.active(cfg):
+            # Score every plan against a public mix of plausible batting intentions.
+            plans = []
+            for bowl in cfg["bowling"]:
+                estimates = [odi.expectations(probabilities(model, bat, bowl), ctx, cfg)
+                             for bat in ("rotate", "balanced", "aggressive")]
+                plans.append(tuple(sum(row[i] for row in estimates) / len(estimates) for i in range(2)))
+            runs, wickets = max(plans, key=lambda row: -14 * row[0] + 125 * row[1])
+        else:
+            runs, wickets = odi.expectations(probabilities(model), ctx, cfg)
         index = ids.index(player["roster_id"])
         rating = float(player.get("bowl_rating") or 0)
         reserve = _reserve_score(quotas, index, total_overs - over, preferred, demand, cap)
@@ -308,3 +445,34 @@ def bowling_scores(state, options):
         freshness = 4 * ctx.extra["workload"].penalty
         scores.append(0.45 * rating + matchup + reserve - freshness)
     return scores
+
+
+def advice(state, batting):
+    """Advisory probabilities against a public opponent mix, safe to show to either captain."""
+    if not is_v2(state) or not state.get("current_bowler"):
+        return None
+    model = delivery_model(state)
+    ctx, cfg, *_ = model
+    from services import bot_tactics
+
+    matrix = bot_tactics.payoff_matrix(state, state["current_bowler"])
+    plans = bot_tactics.BAT_KEYS if batting else bot_tactics.BOWL_KEYS
+    opponents = cfg["bowling"] if batting else cfg["batting"]
+    stats = {}
+    for plan in plans:
+        samples = []
+        for opponent in opponents:
+            dist = probabilities(model, plan, opponent) if batting else probabilities(model, opponent, plan)
+            r, w = odi.expectations(dist, ctx, cfg)
+            samples.append((r, w, dist["Four"] + dist["Six"], dist["Single"] + dist["Double"]))
+        r, w, boundary, rotation = (sum(row[i] for row in samples) / len(samples) for i in range(4))
+        stats[plan] = {"runs": round(6 * r, 1),
+                       "wicketRisk": round(100 * (1 - (1 - min(1.0, w)) ** 6)),
+                       "boundary": round(100 * boundary), "rotation": round(100 * rotation)}
+    utilities = [sum(row) / len(row) for row in (matrix if batting else zip(*matrix))]
+    preferred = (max if batting else min)(range(len(plans)), key=utilities.__getitem__)
+    from services import cipl_match as cm
+    return {"options": stats, "recommended": plans[preferred], "pitch": ctx.pitch,
+            "weather": ctx.extra["weather"], "phase": ctx.phase, "stage": scoring_stage(state),
+            "ratings": [round(ctx.bat_rating), round(ctx.bowl_rating)],
+            "oversLeft": cm.overs_left(state, state["current_bowler"])}

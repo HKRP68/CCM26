@@ -278,6 +278,8 @@ class ChallengeLeagueCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_fifty_over_league_challenge_is_an_odi(self):
         """``/cipl 50 @guest`` hands the picker an ODI and its pinned tuning."""
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("CMU_ODI_V2_ENABLED", None)
         message = DummyMessage("/cipl 50 @guest")
         update = SimpleNamespace(
             effective_message=message, message=message,
@@ -297,7 +299,7 @@ class ChallengeLeagueCommandTests(unittest.IsolatedAsyncioTestCase):
         kwargs = picker.await_args.kwargs
         self.assertEqual(kwargs["overs"], 50)
         self.assertEqual(kwargs["ball_format"], "ODI")
-        self.assertEqual(kwargs["odi_settings"]["version"], "odi-approach-1")
+        self.assertEqual(kwargs["odi_settings"]["version"], "odi-approach-2")
 
     async def test_a_thirty_over_league_challenge_is_an_odi_too(self):
         message = DummyMessage("/cipl 30")

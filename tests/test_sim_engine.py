@@ -397,8 +397,10 @@ def test_limited_overs_scorecard_is_consistent():
     assert res["impact"] and res["impact"][0]["impact"] == 10.0
 
 
-def test_odi_quota_and_death_overs():
+def test_odi_quota_and_death_overs(monkeypatch):
+    monkeypatch.delenv("CMU_ODI_V2_ENABLED", raising=False)
     res = _play("ODI", 8)
+    assert res["odi_engine"]["version"] == "odi-approach-2"
     for inn in res["innings"]:
         assert all(w["balls"] <= 60 for w in inn["bowling"])
 

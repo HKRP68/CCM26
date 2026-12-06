@@ -93,16 +93,26 @@ def test_a_full_length_odi_is_unchanged_by_the_overs_override():
 
 # ── the engine through services.sim_long ────────────────────────────────
 
-def test_odi_plays_two_innings_within_the_laws():
+def test_odi_plays_two_innings_within_the_laws(monkeypatch):
+    monkeypatch.delenv("CMU_ODI_V2_ENABLED", raising=False)
     res = sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "Alpha", "Bravo",
                                        "ODI", pitch="Even", stadium=None, seed=11)
     assert res["format"] == "ODI"
+    assert res["odi_engine"]["version"] == "odi-approach-2"
     assert len(res["innings"]) == 2
     for inn in res["innings"]:
         assert inn["legal_balls"] <= 300
         assert all(w["balls"] <= 60 for w in inn["bowling"])   # 10-over quota
     assert res["innings"][1]["target"] is not None
     assert res["potm"] and res["result"]["text"]
+
+
+def test_odi_rollback_uses_the_previous_standalone_engine(monkeypatch):
+    monkeypatch.setenv("CMU_ODI_V2_ENABLED", "0")
+    res = sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "Alpha", "Bravo",
+                                       "ODI", pitch="Even", seed=11, overs=21)
+    assert res["format"] == "ODI"
+    assert "odi_engine" not in res
 
 
 def test_test_match_has_stumps_and_a_valid_result():
