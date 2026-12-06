@@ -183,28 +183,26 @@ def _league_record(session, league_key):
         return None
 
 
-def _challenge_team(session, team_name, league_key=None):
-    """The ChallengeTeam row for a franchise name, or ``None``.
+def _challenge_team(session, team_name, league_key=None, challenge_team_id=None):
+    """The ChallengeTeam row for a franchise, or ``None``, resolved strictly.
 
-    Narrowed to one league when ``league_key`` resolves: franchise names repeat
-    across leagues (every custom IPL clone has a "Super Kings"), and the bare
-    name lookup would hand back whichever was entered last.
+    A ``challenge_team_id`` is authoritative. Otherwise the row is found only
+    *inside* the league ``league_key`` resolves to: franchise names repeat across
+    leagues (every custom IPL clone has a "Super Kings"), so a bare, cross-league
+    name lookup would hand back whichever was entered last and leak that league's
+    crest/colour. When no league can be established and no id is given, this
+    returns ``None`` rather than guessing — the caller falls through to its other
+    identity sources.
     """
     name = _clean(team_name)
-    if not name or session is None:
+    if (not name and not challenge_team_id) or session is None:
         return None
     try:
-        from sqlalchemy import func
-        from models import ChallengeTeam
-        query = session.query(ChallengeTeam).filter(
-            func.lower(func.trim(ChallengeTeam.name)) == name.lower())
-        league = _league_record(session, league_key)
-        if league is not None:
-            narrowed = query.filter(ChallengeTeam.league_id == league.id)
-            found = narrowed.order_by(ChallengeTeam.id.desc()).first()
-            if found is not None:
-                return found
-        return query.order_by(ChallengeTeam.id.desc()).first()
+        from services import challenge_identity
+        league = _league_record(session, league_key) if league_key else None
+        return challenge_identity.resolve_team(
+            session, team_id=challenge_team_id, team_name=name,
+            league_id=(league.id if league is not None else None))
     except Exception:
         logger.warning("challenge team lookup failed for %r", team_name, exc_info=True)
         return None
@@ -389,7 +387,8 @@ def team_logo_png(session, *, user_id=None, team_name=None, challenge_team=None,
             if found:
                 return found
 
-        row = challenge_team or _challenge_team(session, team_name, league_key)
+        row = challenge_team or _challenge_team(
+            session, team_name, league_key, challenge_team_id=challenge_team_id)
         if row is not None and getattr(row, "logo_url", None):
             found = _event_logo_bytes(row.logo_url)
             if found:
@@ -425,7 +424,8 @@ def team_colour(session, *, user_id=None, team_name=None, challenge_team=None,
             if found:
                 return found
 
-        row = challenge_team or _challenge_team(session, team_name, league_key)
+        row = challenge_team or _challenge_team(
+            session, team_name, league_key, challenge_team_id=challenge_team_id)
         if row is not None and getattr(row, "primary_color", None):
             found = normalise_hex(row.primary_color)
             if found:

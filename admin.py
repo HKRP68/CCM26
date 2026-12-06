@@ -16654,11 +16654,24 @@ def _import_challenge_teams(db, league, rows):
     teams_created = players_added = 0
     errors = []
 
+    from services import challenge_identity
     for offset, (team_name, player_text, version) in enumerate(parsed, start=start):
         if not team_name or not player_text:
             errors.append(f"Row {offset}: needs a team name and a player name")
             continue
-        team = teams.get(team_name.lower())
+        # A canonical reference (e.g. "IPL#7/SRH#42" or "#42") targets an exact
+        # existing team by its id. It must already live in THIS league — the
+        # import never creates a team from a reference, and a mismatched league
+        # is reported rather than silently retargeted.
+        if challenge_identity.looks_like_ref(team_name):
+            team = challenge_identity.resolve_ref(db, team_name, expected_league_id=league.id)
+            if team is None:
+                errors.append(f"Row {offset}: {team_name} "
+                              f"(no team with that id in {league.name})")
+                continue
+            teams[(team.name or "").strip().lower()] = team
+        else:
+            team = teams.get(team_name.lower())
         if team is None:
             team_sort += 1
             letters = "".join(ch for ch in team_name if ch.isalnum())
@@ -17832,11 +17845,13 @@ def admin_challenge_team_detail(league_id, team_id):
                                 .filter(Player.is_active == True)
                                 .order_by(Player.rating.desc(), Player.name.asc())
                                 .all())
+        from services import challenge_identity
         return render_template(
             "admin_challenge_data.html",
             page="team",
             league=league,
             team=team,
+            team_ref=challenge_identity.canonical_ref(team, league),
             challenge_players=players,
             broadcast_branding=broadcast.read_branding(team),
             broadcast_presets=broadcast.presets(),

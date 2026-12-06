@@ -1,3 +1,107 @@
+## Cross-league team identity isolation (COMPLETE)
+
+**Goal:** stop teams in different leagues that share a name / short name from
+resolving to the same squad, branding or stats. Identity is now the immutable
+`ChallengeTeam.id`, never a name.
+
+**Root cause:** the challenge/match flow tracked teams by *name* and re-resolved
+`(name, league_id)` on every read, where `league_id` came from re-resolving a
+league *key* (short_code/command/name). When that league resolution returned
+`None`, the code dropped the `league_id` filter and did an **unscoped, global**
+`name == team_name` lookup — handing back a same-named team from another league
+(its roster, logo, colour, short code). Found in `_query_team_players`,
+`_team_short_code` (challenge.py), `_resolve_challenge_team_id`,
+`_resolve_team_identity` (cipl_play.py) and `_challenge_team` (card_identity.py).
+
+**Completed so far:**
+- New `services/challenge_identity.py` — the single strict resolver. `resolve_team`
+  prefers an authoritative `team_id` (validated against the expected league),
+  else an exact league-scoped name lookup; **never** an unscoped cross-league
+  scan. `team_in_league`, `resolve_league`, `resolve_team_id` helpers.
+- `handlers/challenge.py`: `_pin_team_identity` stores `{side}_team_id` +
+  `{side}_league_id` the moment a team is selected (interactive callback, vs-bot
+  path, CL-Tour launch). `_side_team_id` accessor. `_resolve_team_id`,
+  `_query_team_players`, `_team_short_code`, `_league_squad_sizes` now go through
+  the strict resolver / prefer the pinned id, and no longer fall back to an
+  unscoped name lookup. Multi "back" clears the pinned id too.
+- `handlers/cipl_play.py`: `_resolve_challenge_team_id` / `_resolve_team_identity`
+  are strict + accept a `team_id`; toss passes the pinned ids. Match state now
+  carries `challenge_team_by_user` (user_id → ChallengeTeam.id) for *all* league
+  matches, so scorecards/crests/colours/stats resolve by id after serialize +
+  restore. `_cipl_challenge_team_id` falls back to it for casual matches.
+- `services/card_identity.py`: `_challenge_team` is strict (id-first, else
+  league-scoped only); `team_logo_png`/`team_colour` thread `challenge_team_id`.
+- `services/bot_xi_builder.py`: `build_league_team_xi` (/lpmulti) resolves the
+  team strictly via `challenge_identity` instead of an unscoped name lookup when
+  no league id is present. Auction/draft/trade team→ChallengeTeam lookups were
+  already league-scoped (verified, unchanged).
+- `services/challenge_squad.py` was already FK-first + unambiguous-only; unchanged.
+- Admin copy (`admin.py` ~17555) already creates independent team + player ids
+  while sharing `source_player_id` (master card) — verified, unchanged.
+
+**Modified files:** `services/challenge_identity.py` (new), `handlers/challenge.py`,
+`handlers/cipl_play.py`, `services/card_identity.py`.
+
+**Known bugs (pre-existing, not from this work):**
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`
+  fails on a clean checkout of this branch (verified before any edit). Asserts a
+  checkbox block count; unrelated to identity resolution.
+
+**Test results:** baseline (pre-change) on the identity-relevant suite =
+`1 failed, 184 passed` (the failure above). After all changes so far = identical
+`1 failed, 184 passed`, i.e. no regressions. Command:
+```sh
+pip install "pytest-asyncio<1"; pip install -r requirements.txt --ignore-installed blinker
+python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_import.py \
+  tests/test_challenge_squad.py tests/test_cipl_duplicate_picker.py \
+  tests/test_ciplbot_team_pick.py tests/test_challenge_league_commands.py \
+  tests/test_retention_previous_squad.py tests/test_live_event_cipl_parity.py \
+  tests/test_cipl_launch_recovery.py --asyncio-mode=auto -q
+```
+
+**Also done since:**
+- `templates/admin_challenge_data.html`: team-detail page shows league name /
+  league id / team id + a scope note.
+- `tools/audit_challenge_identity.py`: read-only audit (duplicate league keys,
+  cross-league shared names, dangling players, contaminated saved XIs, legacy
+  tournament entries → repairable vs needs-reselection). Repairs nothing.
+- `docs/cross-league-team-identity.md`: full root-cause report, fix design,
+  audit, requirement checklist, test results.
+- Tests extended in both named files; audit smoke test added.
+
+**Final test results:**
+- Identity suite: `1 failed, 184 passed` → unchanged after the fix; the one
+  failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) is pre-existing.
+- New tests: `tests/test_cipl_multi_league.py` 26 pass; `tests/test_challenge_data_import.py` 19 pass.
+- Broader curated run (live-event parity, cipl card/impact/drama/rewind/rating/
+  approach, lpmulti, super-over squad, rcpl, multi-auction, letsplay rich):
+  346 passed.
+- Two PRE-EXISTING failure sets, both confirmed independent of this work:
+  1. `test_picker_blocks_tick_the_rules_the_text_ticks` (fails on clean branch).
+  2. `tests/test_match_handover.py` 3 tests fail only in a *combined* run (the
+     `_module_swap` cross-suite pollution CLAUDE.md documents); the file passes
+     alone (14 passed), and the combined failure reproduces with only
+     pre-existing test files, so it is not caused by these changes.
+
+**No data migration:** `ChallengePlayer.team_id` and `UserTeamLastXI.team_id`
+are already id-based FKs, so stored rows were never contaminated — only the
+transient name→team resolution was. Nothing is reset/deleted/rebuilt.
+
+**Canonical reference added (follow-up request):** a human-readable squad address
+whose ids are the identity — `IPL#7/SRH#42`. `services/challenge_identity.py`
+gains `canonical_ref`, `parse_ref`, `resolve_ref`, `looks_like_ref`. Admin team
+search (`challenge_squad.matches`) and the squad import (`TEAM NAME` column)
+accept it; the import resolves to the exact team in the current league and
+rejects a reference to another league's team. The admin team-detail page shows
+the reference. Rename-proof and collision-proof because only the `#<id>` tokens
+resolve. Tests added to both named files.
+
+**Next step:** none required for this task. If an operator wants to clean flagged
+rows, run `python tools/audit_challenge_identity.py` against production and act
+on its "need reselection" / "contaminated saved XIs" lists manually.
+
+---
+
 ## Telegram bot startup hotfix
 
 - Reproduced the reported silent bot on main at `8b5f4af`. The admin `/health` returned HTTP 200 while Telegram startup crashed before polling. Tournament Intelligence added a handler that referenced `filters` before a later function-local import assigned it.
