@@ -18476,6 +18476,24 @@ def admin_tournament_detail(tournament_id):
                                   "fixture(s) re-stamped.", "info")
                     log_admin(db, "tournament_edit", "tournament", t.id, t.name)
                     flash("✅ Saved tournament settings.", "success")
+                elif action == "save_dynamics":
+                    # Team Management (Tournament Dynamics): the global master
+                    # switch (a single config row) plus this tournament's opt-in.
+                    # Both must be on for anything to change.
+                    from services import tournament_dynamics_config as _tdc
+                    from models import TournamentDynamicsConfig as _TDC
+                    row = (db.query(_TDC).order_by(_TDC.id).first())
+                    if row is None:
+                        row = _TDC()
+                        db.add(row)
+                    row.enabled = _checked("dynamics_master")
+                    t.dynamics_enabled = _checked("dynamics_enabled")
+                    log_admin(db, "tournament_dynamics", "tournament", t.id, t.name)
+                    db.commit()
+                    _tdc.invalidate_cache()
+                    flash("✅ Saved Team Management settings.", "success")
+                    return redirect(url_for("admin_tournament_detail",
+                                            tournament_id=t.id, _anchor="dynamics"))
                 elif action == "save_graphics":
                     from services import captain_broadcast_branding as broadcast
 
@@ -19264,7 +19282,11 @@ def admin_tournament_detail(tournament_id):
         can_set_stage_plan = bool(stage_ui["stages"]) or (
             not t.schedule_generated and not t.knockout_generated and t.status not in {"completed", "cancelled"}
             and not db.query(TournamentMatch.id).filter_by(tournament_id=t.id).first())
+        from models import TournamentDynamicsConfig as _TDCrow
+        _dynrow = db.query(_TDCrow).order_by(_TDCrow.id).first()
+        dynamics_master = bool(_dynrow.enabled) if _dynrow else False
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               dynamics_master=dynamics_master,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
                                team_names={team.id: team.name for team in teams},

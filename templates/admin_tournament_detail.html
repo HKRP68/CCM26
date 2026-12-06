@@ -328,6 +328,34 @@
     </form>
   </section>
 
+  <section class="tour-card" id="dynamics">
+    <h3 style="margin-top:0;">📊 Team Management (Tournament Dynamics)
+      {% if not dynamics_master %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
+    <p style="color:var(--muted); font-size:.9rem; margin-top:0;">
+      Morale, unity, captaincy, club reputation &amp; fans, and the post-match
+      Captain Review. <b>Both</b> switches below must be on for this tournament,
+      and it only affects matches played from when it is turned on.</p>
+    <form method="post">
+      <input type="hidden" name="action" value="save_dynamics">
+      <div><label>Global master switch</label>
+        <label style="text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--text);">
+          <input type="checkbox" name="dynamics_master" {{ 'checked' if dynamics_master else '' }}>
+          Enable the Team Management system across the whole bot (kill-switch)
+        </label>
+      </div>
+      <div style="margin-top:.5rem;"><label>This tournament</label>
+        <label style="text-transform:none; letter-spacing:0; font-size:.9rem; color:var(--text);">
+          <input type="checkbox" name="dynamics_enabled" {{ 'checked' if t.dynamics_enabled else '' }}>
+          Opt <b>{{ t.name }}</b> in
+        </label>
+      </div>
+      {% if t.dynamics_enabled and not dynamics_master %}
+      <p style="color:var(--warn, #c60); font-size:.85rem;">⚠️ This tournament is opted in, but the global master switch is off — nothing changes until you enable it above.</p>
+      {% endif %}
+      <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save Team Management</button>
+    </form>
+  </section>
+
   <section class="tour-card" id="prize-sharing">
     <h3 style="margin-top:0;">Prize sharing</h3>
     <p style="color:var(--muted);font-size:.88rem;">Owner and co-owners share every prize earned by their team, including Orange Cap, MVP and Winning Captain. Equal shares are the default. Percentages lock when the tournament starts; admins can reopen them to correct the distribution. Whole coins and gems are divided so every share adds up to the full prize.</p>

@@ -1,5 +1,25 @@
 # Tournament Dynamics — Advanced Team Management & Captaincy System
 
+### Post-merge follow-up — website activation control (DONE, this session)
+Same activation the `/dynamics` command gives, now on the **admin website**
+(tournament detail page). On `/tournaments/<id>` there is a new **"📊 Team
+Management (Tournament Dynamics)"** card with two checkboxes — the global master
+switch and this tournament's opt-in — plus a warning when the tournament is
+opted in while the master is off. Both gates must be on for the system to act.
+- `admin.py`: new `save_dynamics` POST action in `admin_tournament_detail`
+  (upserts the single `TournamentDynamicsConfig` row's `enabled`, sets
+  `t.dynamics_enabled`, `log_admin` **before** commit so the audit row persists,
+  then `invalidate_cache()` and redirect back to the `#dynamics` anchor). Also
+  passes `dynamics_master` into the render context.
+- `templates/admin_tournament_detail.html`: the card (a self-contained form with
+  `action=save_dynamics`), inserted after the Settings section.
+- Tests: `tests/test_dynamics_admin_web.py` (5 tests — card renders, both gates
+  on and `is_enabled` agrees, unchecked boxes turn each gate back off, opted-in
+  without master warns + stays disabled, admin-log entry written). Mirrors the
+  `test_tournament_preferred_pitch_admin.py` Flask harness (`_module_swap` of
+  `admin`/`models`/etc.). Combined with the preferred-pitch and `/dynamics`
+  suites → **39 passed**, no new failures.
+
 ### Post-merge follow-up — `/dynamics` admin command (DONE, this session)
 PR #555 (the whole feature) merged to `main`. The one piece left out of scope
 was an in-chat way to turn the system on, so this adds the **`/dynamics`** bot-admin
