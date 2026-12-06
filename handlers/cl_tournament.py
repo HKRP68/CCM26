@@ -88,9 +88,12 @@ def _keyboard(tour, active="overview", *, stages=()):
                for v in views]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     if active in {"table", "fixtures"}:
-        tabs = [InlineKeyboardButton(stage.name[:48],
-                                     callback_data=f"{CB_PREFIX}{active}_{tour.id}_{stage.position}")
-                for stage in stages if stage.state in {"active", "completed", "archived"}]
+        # Every stage gets a tab, not just the released ones: a locked future
+        # stage is marked 🔒 so the whole road is reachable from the schedule.
+        tabs = [InlineKeyboardButton(
+                    ("🔒 " if _ctv.studio_stage_locked(stage) else "") + stage.name[:46],
+                    callback_data=f"{CB_PREFIX}{active}_{tour.id}_{stage.position}")
+                for stage in stages]
         rows.extend(tabs[i:i + 2] for i in range(0, len(tabs), 2))
     return InlineKeyboardMarkup(rows)
 
@@ -144,6 +147,9 @@ async def _show(update, view, league_id=None, args=()):
             position, round_no, team_id, page = ([int(item) for item in args] + [0, 0, 0, 0])[:4]
             text = ctv.render_studio(session, tour, view, position=position or None,
                                      round_no=round_no, team_id=team_id, page=page or 1)
+            blocks = ctr.studio_blocks(session, tour, view, position=position or None,
+                                       round_no=round_no, team_id=team_id, page=page or 1,
+                                       viewer_tg_id=viewer)
         if text is None:
             text = ctv.render(session, tour, view, viewer_tg_id=viewer)
             blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=viewer)
@@ -705,6 +711,9 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         position = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
         text = ctv.render_studio(session, tour, view, position=position) if plans else None
         blocks = None
+        if plans and text is not None:
+            blocks = ctr.studio_blocks(session, tour, view, position=position,
+                                       viewer_tg_id=q.from_user.id)
         if text is None:
             text = ctv.render(session, tour, view, viewer_tg_id=q.from_user.id)
             blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=q.from_user.id)

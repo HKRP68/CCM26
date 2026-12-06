@@ -1000,18 +1000,44 @@ def render_team_dynamics(session, tour, viewer_tg_id=None):
     return "\n".join(out)
 
 
-def render_studio(session, tour, view, *, position=None, round_no=None, team_id=None, page=1):
-    """Stage-aware versions of the existing tournament cards."""
-    from services import tournament_studio as studio
+# A stage is "released" once it begins: before that (draft, ready, awaiting
+# qualification, locked) its fixtures and table are not generated yet, but the
+# schedule still shows the stage exists so a player can see the whole road ahead.
+STUDIO_RELEASED_STATES = {"active", "completed", "archived"}
 
+
+def studio_stage_locked(stage):
+    """True for a stage whose fixtures have not been released yet."""
+    return stage is not None and stage.state not in STUDIO_RELEASED_STATES
+
+
+def studio_selection(session, tour, view, position=None):
+    """``(plans, current, stage)`` — the stages, the live one, and the one to show.
+
+    ``stage`` is whichever ``position`` names (locked stages included, so the
+    schedule can show every round), or the natural default for the view: the
+    current table stage for a table, otherwise the active stage (falling back to
+    the last finished one).
+    """
+    from services import tournament_studio as studio
     plans = studio.stages(session, tour.id)
-    if not plans or view not in {"overview", "table", "fixtures", "teams", "journey"}:
-        return None
-    names = {team.id: escape(team.name or "—") for team in teams(session, tour.id)}
+    if not plans:
+        return [], None, None
     current = studio.active_stage(session, tour.id) or next(
         (item for item in reversed(plans) if item.state in {"completed", "archived"}), None)
     default = studio.current_table_stage(session, tour.id) if view == "table" else current
     stage = next((p for p in plans if p.position == position), None) if position else default
+    return plans, current, stage
+
+
+def render_studio(session, tour, view, *, position=None, round_no=None, team_id=None, page=1):
+    """Stage-aware versions of the existing tournament cards."""
+    from services import tournament_studio as studio
+
+    plans, current, stage = studio_selection(session, tour, view, position)
+    if not plans or view not in {"overview", "table", "fixtures", "teams", "journey"}:
+        return None
+    names = {team.id: escape(team.name or "—") for team in teams(session, tour.id)}
     out = [f"🏆 <b>{escape(tour.name)}</b>"]
     if view == "overview":
         if tournament_service.tournament_kind(tour) == tournament_service.KIND_CHALLENGE:
@@ -1056,9 +1082,10 @@ def render_studio(session, tour, view, *, position=None, round_no=None, team_id=
                 opponent = fx.team2_id if fx.team1_id == team_id else fx.team1_id
                 out.append(f"{len(remaining)} remaining · Next vs {names.get(opponent, 'TBD')}")
     elif stage is None:
-        out.append("Choose a published stage.")
+        out.append("Choose a stage from the buttons below.")
     elif view == "table":
-        out.append(f"📊 <b>{escape(stage.name)}</b> · {escape(stage.state)}")
+        lock = " 🔒" if studio_stage_locked(stage) else ""
+        out.append(f"📊 <b>{escape(stage.name)}</b> · {escape(stage.state)}{lock}")
         rows = studio.stage_table(session, stage) if stage.config["format"] in studio.LEAGUE_FORMATS else []
         if rows:
             out.append("<code>#   TEAM            P  W Pts    NRR</code>")
@@ -1071,25 +1098,41 @@ def render_studio(session, tour, view, *, position=None, round_no=None, team_id=
             if bonuses:
                 out.append("Starting points · " + " · ".join(bonuses))
         else:
-            out.append("See Fixtures for the bracket or wait for stage publication.")
+            if studio_stage_locked(stage):
+                out.append("🔒 This stage is locked — standings appear once it begins.")
+            else:
+                out.append("See Fixtures for the bracket or wait for stage publication.")
     elif view == "fixtures":
-        out.append(f"🗓️ <b>{escape(stage.name)}</b>")
+        lock = " 🔒" if studio_stage_locked(stage) else ""
+        out.append(f"🗓️ <b>{escape(stage.name)}</b>{lock}")
         query = studio.match_query(session, stage)
         if round_no:
             query = query.filter_by(round_no=round_no)
         if team_id:
             query = query.filter((TournamentMatch.team1_id == team_id) | (TournamentMatch.team2_id == team_id))
+        # The whole road is shown, not just the open round: a round that has not
+        # been released for play yet is kept and tagged 🔒 rather than hidden.
         fixtures = query.order_by(TournamentMatch.match_no).all()
-        fixtures, _, _ = league_schedule_service.split_open_round(session, tour.id, fixtures)
+        open_rnd = league_schedule_service.open_round(session, tour.id)
+        at_once = league_schedule_service.all_at_once(session, tour.id)
         count = len(fixtures)
         page = max(1, page)
+        any_locked = False
         for fx in fixtures[20 * (page - 1):20 * page]:
             left = names.get(fx.team1_id, escape(fx.slot1_label or "TBD"))
             right = names.get(fx.team2_id, escape(fx.slot2_label or "TBD"))
             result = f" · {escape(fx.result_text)}" if fx.result_text else ""
-            out.append(f"#{fx.match_no} · R{fx.round_no} · {left} vs {right}{result}")
+            fx_locked = not at_once and league_schedule_service.is_round_locked(fx, open_rnd)
+            any_locked = any_locked or fx_locked
+            mark = "🔒 " if fx_locked else ""
+            out.append(f"{mark}#{fx.match_no} · R{fx.round_no} · {left} vs {right}{result}")
         if not count:
-            out.append("No released fixtures match this selection.")
+            if studio_stage_locked(stage):
+                out.append(f"🔒 This stage is locked — its fixtures open when {escape(stage.name)} begins.")
+            else:
+                out.append("No fixtures match this selection.")
         elif count > 20:
             out.append(f"Page {page}/{(count + 19) // 20} · /ctfixtures {stage.position} {round_no or 0} {team_id or 0} [page]")
+        if any_locked:
+            out.append("🔒 marks a round that has not opened for play yet.")
     return "\n".join(out)

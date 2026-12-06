@@ -698,6 +698,125 @@ def injuries_blocks(session, tour, viewer_tg_id=None):
     return blocks
 
 
+@_guarded("studio")
+def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
+                  page=1, viewer_tg_id=None):
+    """Native-table twin of the Studio (multi-stage) table and fixtures cards.
+
+    ``render_studio`` fakes these columns with ``<code>`` padding, which only
+    lines up while every team name is the same width. This renders the same
+    content as a native table the client aligns, so a multi-stage tournament
+    reads as well as a flat one. Returns ``None`` for any other view — the
+    caller keeps the plain HTML ``render_studio`` builds for overview/teams/
+    journey — and ``None`` on any failure, the signal to fall back to that HTML.
+    """
+    if view not in {"table", "fixtures"}:
+        return None
+    from services import tournament_studio as studio
+    from models import TournamentMatch
+
+    plans, _current, stage = V.studio_selection(session, tour, view, position)
+    if not plans:
+        return None
+    names = {tt.id: (tt.name or "—") for tt in V.teams(session, tour.id)}
+    blocks = [R.heading(f"🏆 {tour.name}", size=2)]
+    if stage is None:
+        blocks.append(R.paragraph(R.italic("Choose a stage from the buttons below.")))
+        return blocks
+    locked_stage = V.studio_stage_locked(stage)
+    name_run = [R.bold(stage.name)] + (["  ", "🔒"] if locked_stage else [])
+
+    if view == "table":
+        blocks.append(R.paragraph(["📊 ", *name_run, "  ·  ", R.italic(stage.state)]))
+        rows = (studio.stage_table(session, stage)
+                if stage.config["format"] in studio.LEAGUE_FORMATS else [])
+        if not rows:
+            blocks.append(R.paragraph(R.italic(
+                "🔒 This stage is locked — standings appear once it begins."
+                if locked_stage else
+                "See Fixtures for the bracket or wait for stage publication.")))
+            return blocks
+        header = [R.cell(R.bold("#"), header=True, align="center"),
+                  R.cell(R.bold("TEAM"), header=True)]
+        header += [R.cell(R.bold(label), header=True, align="right")
+                   for label in ("P", "W", "PTS", "NRR")]
+        cells = [header]
+        for row in rows:
+            cells.append([
+                R.cell(str(row["rank"]), align="center"),
+                R.cell(names.get(row["id"], "—")),
+                R.cell(str(row["played"]), align="right"),
+                R.cell(str(row["won"]), align="right"),
+                R.cell(R.bold(f"{row['points']:g}"), align="right"),
+                R.cell(V._nrr_text(row["nrr"]), align="right"),
+            ])
+        blocks.append(R.table(cells, bordered=True, striped=True, compact=True))
+        bonuses = [f"{names.get(row['id'], '—')} {row['starting_points']:+g}"
+                   for row in rows if row["starting_points"]]
+        if bonuses:
+            blocks.append(R.paragraph(R.italic("Starting points · " + " · ".join(bonuses))))
+        return blocks
+
+    # Fixtures: the whole stage, a locked round kept and tagged 🔒 rather than
+    # hidden, so a player can see the road ahead and not just the open round.
+    blocks.append(R.paragraph(["🗓️ ", *name_run]))
+    query = studio.match_query(session, stage)
+    if round_no:
+        query = query.filter_by(round_no=round_no)
+    if team_id:
+        query = query.filter((TournamentMatch.team1_id == team_id)
+                             | (TournamentMatch.team2_id == team_id))
+    fixtures = query.order_by(TournamentMatch.match_no).all()
+    count = len(fixtures)
+    if not count:
+        blocks.append(R.paragraph(R.italic(
+            f"🔒 This stage is locked — its fixtures open when {stage.name} begins."
+            if locked_stage else "No fixtures match this selection.")))
+        return blocks
+    open_rnd = league_schedule_service.open_round(session, tour.id)
+    at_once = league_schedule_service.all_at_once(session, tour.id)
+    mine = {tt.id for tt in V.teams(session, tour.id)
+            if viewer_tg_id is not None
+            and tournament_service.is_team_member(tt, viewer_tg_id)}
+    page = max(1, page)
+    header = [R.cell(R.bold("#"), header=True, align="center"),
+              R.cell(R.bold("R"), header=True, align="center"),
+              R.cell(R.bold("MATCH"), header=True),
+              R.cell(R.bold("STATE"), header=True)]
+    cells = [header]
+    any_locked = False
+    for fx in fixtures[20 * (page - 1):20 * page]:
+        left = names.get(fx.team1_id, fx.slot1_label or "TBD")
+        right = names.get(fx.team2_id, fx.slot2_label or "TBD")
+        versus = f"{left}  vs  {right}"
+        fx_locked = not at_once and league_schedule_service.is_round_locked(fx, open_rnd)
+        any_locked = any_locked or fx_locked
+        if fx.status == "completed":
+            state = ["✅ ", R.italic(fx.result_text or "done")]
+            versus = R.strikethrough(versus)
+        elif fx.status == "live":
+            state = ["🔴 ", R.bold("in progress")]
+        elif fx_locked:
+            state = ["🔒 ", R.italic("locked")]
+        else:
+            state = ["⚪ ", R.italic(fx.result_text or "to play")]
+        if mine and mine & {fx.team1_id, fx.team2_id} and fx.status != "completed":
+            versus = [R.bold("👈 "), versus]
+        tag = ("🔒 " if fx_locked else "") + f"#{fx.match_no}"
+        cells.append([R.cell(R.code(tag), align="center"),
+                      R.cell(str(fx.round_no or "—"), align="center"),
+                      R.cell(versus), R.cell(state)])
+    blocks.append(R.table(cells, bordered=True, striped=True, compact=True,
+                          caption=R.bold(f"{stage.name} · {count} matches")))
+    if count > 20:
+        blocks.append(R.footer(R.italic(
+            f"Page {page}/{(count + 19) // 20} · "
+            f"/ctfixtures {stage.position} {round_no or 0} {team_id or 0} [page]")))
+    if any_locked:
+        blocks.append(R.footer(R.italic("🔒 marks a round that has not opened for play yet.")))
+    return blocks
+
+
 def render_blocks(session, tour, view, viewer_tg_id=None):
     """The block twin of ``cl_tournament_view.render`` — same view names.
 
@@ -705,13 +824,17 @@ def render_blocks(session, tour, view, viewer_tg_id=None):
     to send the HTML rendering: a broken block builder must never cost a player
     the answer.
     """
-    from services.tournament_studio import is_enabled
     # The Team Management view has no block twin — always use its HTML render.
     if view == "management":
         return None
-    if is_enabled(session, tour.id) and view != "injuries":
-        return None
     try:
+        # Studio (multi-stage) tournaments render through ``studio_blocks``; the
+        # single-table twins below assume one flat table, so step aside for them
+        # (injuries is stage-agnostic and keeps its block twin). Guarded here so a
+        # missing/None session falls back to HTML instead of raising.
+        from services.tournament_studio import is_enabled
+        if is_enabled(session, tour.id) and view != "injuries":
+            return None
         if view == "table":
             return table_blocks(session, tour)
         if view == "fixtures":
