@@ -250,7 +250,17 @@ class PersistenceTests(_DBCase):
                 "bowler_rating": 85, "bowler_category": "Bowler"}]
 
         def _boom(session, state, decisions):
-            raise RuntimeError("simulated manager-lookup DB failure")
+            # Trigger a REAL failed flush (UNIQUE violation), the kind that aborts
+            # the transaction on PostgreSQL — not a plain exception, which would
+            # not. If _resolve_manager ran OUTSIDE the per-side savepoint, this
+            # would poison the outer transaction and the commit below would fail;
+            # run inside the savepoint it rolls back only this side.
+            from models import CaptainDecisionReview
+            for _ in range(2):
+                session.add(CaptainDecisionReview(
+                    tournament_id=fx.tournament_id, tournament_team_id=t1.id,
+                    source_match_id=988044))
+            session.flush()
 
         orig = cr._resolve_manager
         cr._resolve_manager = _boom

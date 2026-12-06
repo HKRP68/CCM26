@@ -1240,12 +1240,20 @@ def _fans_from_points(points, fc):
         # zero. Fall back to a sane positive scale instead of crashing the fold.
         scale = 1.0
     exponent = -points / scale
+    taper = fc["taper_ref"]
+    if taper <= 0:
+        # No upward span (taper_ref == 0, or a non-positive override): the curve
+        # is constant at the base regardless of points, so return it directly and
+        # never evaluate the exponential — doing so avoids both a meaningless
+        # computation and the math.exp overflow that would otherwise crash here.
+        return max(fc["min"], fc["base"])
     if exponent >= 709.0:
-        # math.exp would overflow (≈ 30 ordinary losses at points_scale=1); the
-        # curve is already at or below the floor, so return it directly. Leaving
-        # cumulative points intact means later wins still recover the club.
+        # math.exp would overflow (≈ 30 ordinary losses at points_scale=1); for a
+        # positive taper the span tends to -inf, so the curve is already at or
+        # below the floor. Return it directly. Leaving cumulative points intact
+        # means later wins still recover the club.
         return fc["min"]
-    span = fc["taper_ref"] * (1.0 - math.exp(exponent))
+    span = taper * (1.0 - math.exp(exponent))
     return max(fc["min"], fc["base"] + span)
 
 

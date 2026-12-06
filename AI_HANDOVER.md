@@ -71,6 +71,24 @@ follow-ups on their threads.
   poison the transaction). Dynamics+review+core+ui suites → **92 passed**. Baseline
   regression unchanged (3 failed / 84 passed). Do NOT merge.
 
+### PR #555 review follow-up — third micro-batch (DONE, this session)
+CodeRabbit's full review of `b8a13385` posted 2 new "quick win" findings, both
+about code/tests the second batch itself added (CI check-suite completed clean,
+PR still mergeable). Both fixed:
+1. **Fan-curve `taper_ref=0` edge** (`_fans_from_points`): the overflow
+   short-circuit from batch 2 returned `fc["min"]`, but with `taper_ref=0` the
+   span is always 0 so the curve is constant at `base`. Now returns
+   `max(fc["min"], fc["base"])` for any non-positive `taper_ref` *before* touching
+   `math.exp` (so it can neither mis-floor nor overflow). Positive-taper overflow
+   path unchanged.
+2. **Manager-isolation test strengthened** (`test_captain_review`): the stub now
+   triggers a real duplicate-key flush (as its sibling write-failure test does)
+   instead of a plain `RuntimeError`, which does not poison a transaction — so the
+   test genuinely fails if `_resolve_manager` moves back outside the savepoint.
+- Test added: `test_zero_taper_ref_is_constant_base_even_when_exp_would_overflow`.
+  Core+review+realpost+postmatch → 71 passed; integration+match_init+ui → 22 passed.
+  Flag-off regression intact. Do NOT merge.
+
 ### Baseline (taken before any change, on 58af3d1)
 - `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
   "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.

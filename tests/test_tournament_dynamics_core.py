@@ -563,6 +563,16 @@ class FanCurveRobustnessTests(_Base):
         fc = self.cfg["fans"]
         self.assertGreater(self.td._fans_from_points(1000.0, fc), fc["base"])
 
+    def test_zero_taper_ref_is_constant_base_even_when_exp_would_overflow(self):
+        # With no taper the curve is constant at base, independent of points —
+        # the overflow short-circuit must not wrongly collapse it to the floor.
+        fc = dict(self.cfg["fans"], taper_ref=0)
+        base = max(fc["min"], fc["base"])
+        # A huge net-negative total (exp would overflow) still yields the base.
+        self.assertEqual(self.td._fans_from_points(-1_000_000_000.0, fc), base)
+        # And a normal total yields the same constant base.
+        self.assertEqual(self.td._fans_from_points(500.0, fc), base)
+
 
 if __name__ == "__main__":
     unittest.main()
