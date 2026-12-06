@@ -505,6 +505,15 @@ class StrictTeamIdentityTests(unittest.TestCase):
         self.assertEqual(self.challenge._query_team_players(self.s, draft, "host"), [])
         self.assertIsNone(self.challenge._resolve_team_id(self.s, draft, "host"))
 
+    def test_audit_reports_shared_names_and_duplicate_keys(self):
+        from tools.audit_challenge_identity import run_audit
+        report = run_audit(self.s)
+        self.assertIn("dup", report["duplicate_league_keys"])
+        self.assertIn("titans", report["shared_team_names_across_leagues"])
+        self.assertIn("tt", report["shared_short_names_across_leagues"])
+        # The FK keeps every player attached to a real team.
+        self.assertEqual(report["dangling_player_rows"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

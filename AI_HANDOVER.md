@@ -1,4 +1,4 @@
-## Cross-league team identity isolation (in progress)
+## Cross-league team identity isolation (COMPLETE)
 
 **Goal:** stop teams in different leagues that share a name / short name from
 resolving to the same squad, branding or stats. Identity is now the immutable
@@ -55,10 +55,37 @@ python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_impor
   tests/test_cipl_launch_recovery.py --asyncio-mode=auto -q
 ```
 
-**Next step:** add the admin team-detail debugging fields (league name / league id
-/ team id), then extend `tests/test_cipl_multi_league.py` and
-`tests/test_challenge_data_import.py` with the mandated cross-league regression +
-failure-path tests, then write the root-cause report + data-integrity audit.
+**Also done since:**
+- `templates/admin_challenge_data.html`: team-detail page shows league name /
+  league id / team id + a scope note.
+- `tools/audit_challenge_identity.py`: read-only audit (duplicate league keys,
+  cross-league shared names, dangling players, contaminated saved XIs, legacy
+  tournament entries → repairable vs needs-reselection). Repairs nothing.
+- `docs/cross-league-team-identity.md`: full root-cause report, fix design,
+  audit, requirement checklist, test results.
+- Tests extended in both named files; audit smoke test added.
+
+**Final test results:**
+- Identity suite: `1 failed, 184 passed` → unchanged after the fix; the one
+  failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) is pre-existing.
+- New tests: `tests/test_cipl_multi_league.py` 26 pass; `tests/test_challenge_data_import.py` 19 pass.
+- Broader curated run (live-event parity, cipl card/impact/drama/rewind/rating/
+  approach, lpmulti, super-over squad, rcpl, multi-auction, letsplay rich):
+  346 passed.
+- Two PRE-EXISTING failure sets, both confirmed independent of this work:
+  1. `test_picker_blocks_tick_the_rules_the_text_ticks` (fails on clean branch).
+  2. `tests/test_match_handover.py` 3 tests fail only in a *combined* run (the
+     `_module_swap` cross-suite pollution CLAUDE.md documents); the file passes
+     alone (14 passed), and the combined failure reproduces with only
+     pre-existing test files, so it is not caused by these changes.
+
+**No data migration:** `ChallengePlayer.team_id` and `UserTeamLastXI.team_id`
+are already id-based FKs, so stored rows were never contaminated — only the
+transient name→team resolution was. Nothing is reset/deleted/rebuilt.
+
+**Next step:** none required for this task. If an operator wants to clean flagged
+rows, run `python tools/audit_challenge_identity.py` against production and act
+on its "need reselection" / "contaminated saved XIs" lists manually.
 
 ---
 
