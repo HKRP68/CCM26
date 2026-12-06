@@ -2347,3 +2347,47 @@ CCM26_EVENT_TEST_POSTGRES="$event_test_postgres_url" .venv/bin/python -m pytest 
   **teams/overview/journey** views native block twins too (today they still use
   plain HTML from `render_studio`, which is acceptable as they are simple lists,
   not columnar tables).
+
+## 2026-12-06 · Studio schedule follow-up — /clsd full list, rich parity, 🔒🔐🔓
+
+Follow-up to the section above, addressing two requests: the Studio tournament
+cards should read as richly as the flat (non-Studio) ones, and `/clsd` should
+list **every** match (not a per-stage summary), all with a clear lock vocabulary.
+
+- **Three-lock vocabulary** (one meaning everywhere, in `cl_tournament_view`):
+  `LOCK_OPEN="🔓"` a round open for play now · `LOCK_ROUND="🔒"` a later round in
+  a released stage · `LOCK_STAGE="🔐"` a whole stage not released yet, plus
+  `LOCK_LEGEND`. New `studio_fixture_lock(fx, open_rnd, at_once)` returns 🔓/🔒/""
+  for a not-yet-played, round-gated league fixture (helper `_round_gated`).
+- **`render_studio` (HTML):**
+  - `fixtures`: pending fixtures now tagged 🔓/🔒 (completed ✅ struck, live 🔴);
+    locked stage header/message uses 🔐; legend line printed when any lock shows.
+  - `journey` (the `/clsd` answer for Studio): rewritten from a summary into the
+    team's **full** match list grouped by stage, each line from the team's side
+    (🏠/✈️, WON/LOST/TIED, 🔓/🔒), stage header marked 🔐 when still to come, with
+    the per-stage rank/points line kept.
+  - `table`: locked-stage marker switched to 🔐.
+- **`cl_tournament_rich` (native blocks):**
+  - `studio_blocks` fixtures enriched to match the flat twin: 🏠 home marker in
+    the MATCH cell, 🌱 pitch, struck-through completed, a "👈 Your next matches"
+    table for the viewer, 🔓/🔒 in the STATE cell, 🔐 for a locked stage, and a
+    footer legend. Ordered by round then match.
+  - New `_studio_team_schedule_blocks` — `team_schedule_blocks` now delegates to
+    it for Studio tournaments (previously returned `None`), rendering the team's
+    matches as one native table per stage with the lock vocabulary.
+- **`handlers/cl_tournament`:** locked stage tabs now prefixed 🔐 (was 🔒).
+- **Modified files:** `services/cl_tournament_view.py`,
+  `services/cl_tournament_rich.py`, `handlers/cl_tournament.py`,
+  `tests/test_tournament_studio.py`.
+- **Tests:** updated `test_preview_release_and_legacy_opt_in` (checks the
+  fixture line's glyph flips 🔒→🔓 when its round opens, rather than whole-view
+  membership — the legend now naturally names all three glyphs) and
+  `test_studio_rich_blocks_show_locked_schedule` (asserts 🔓+🔒 on the open
+  stage, 🔐 + "still to come" for the unpublished stage, and that `/clsd`
+  `team_schedule_blocks` returns a per-stage native table with locks).
+  `python -m pytest tests/test_tournament_studio.py
+  tests/test_rich_text_surfaces.py tests/test_tournament_team_schedule.py
+  tests/test_league_schedule.py tests/test_tournament_presentation.py
+  tests/test_tournament_rounds_and_sim.py -q --asyncio-mode=auto` → **150 passed**.
+- **Next step:** none required. The Studio overview/teams views still use plain
+  HTML (simple lists); give them block twins too if full parity is wanted.

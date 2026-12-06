@@ -91,7 +91,7 @@ def _keyboard(tour, active="overview", *, stages=()):
         # Every stage gets a tab, not just the released ones: a locked future
         # stage is marked 🔒 so the whole road is reachable from the schedule.
         tabs = [InlineKeyboardButton(
-                    ("🔒 " if _ctv.studio_stage_locked(stage) else "") + stage.name[:46],
+                    (f"{_ctv.LOCK_STAGE} " if _ctv.studio_stage_locked(stage) else "") + stage.name[:46],
                     callback_data=f"{CB_PREFIX}{active}_{tour.id}_{stage.position}")
                 for stage in stages]
         rows.extend(tabs[i:i + 2] for i in range(0, len(tabs), 2))

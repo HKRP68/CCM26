@@ -309,7 +309,7 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
     """
     from services.tournament_studio import is_enabled
     if is_enabled(session, tour.id):
-        return None
+        return _studio_team_schedule_blocks(session, tour, team, viewer_tg_id=viewer_tg_id)
     from models import TournamentMatch
     blocks, _ = _team_heading(session, tour, team, viewer_tg_id, "🗓️", owners=True)
     from services import league_schedule_service
@@ -398,6 +398,85 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
 
     blocks.append(R.footer(R.italic(
         "🏠 home · ✈️ away · 🌱 the pitch this match must be played on.")))
+    return blocks
+
+
+@_guarded("studio team schedule")
+def _studio_team_schedule_blocks(session, tour, team, viewer_tg_id=None):
+    """``/clsd`` for a multi-stage tournament — every match, grouped by stage.
+
+    The flat twin above hides later rounds behind a count; a Studio tournament
+    instead shows the whole road, each match from this team's side, with the
+    three-lock vocabulary (🔓 open · 🔒 a later round · 🔐 a stage still to come).
+    """
+    from services import tournament_studio as studio
+    from models import TournamentMatch
+    blocks, _ = _team_heading(session, tour, team, viewer_tg_id, "🗓️", owners=True)
+    names = {tt.id: (tt.name or "—") for tt in V.teams(session, tour.id)}
+    open_rnd = league_schedule_service.open_round(session, tour.id)
+    at_once = league_schedule_service.all_at_once(session, tour.id)
+    header = [R.cell(R.bold("#"), header=True, align="center"),
+              R.cell(R.bold("OPPONENT"), header=True),
+              R.cell(R.bold("STATE"), header=True)]
+    any_lock = False
+
+    def row(fx):
+        nonlocal any_lock
+        other_id = fx.team2_id if fx.team1_id == team.id else fx.team1_id
+        other = (names.get(other_id)
+                 or (fx.slot2_label if fx.team1_id == team.id else fx.slot1_label) or "TBD")
+        venue = "🏠 vs" if fx.home_team_id == team.id else ("✈️ at" if fx.home_team_id else "vs")
+        if fx.status == "completed":
+            mark = (["✅ ", R.bold("WON")] if fx.winner_team_id == team.id
+                    else ["❌ ", R.bold("LOST")] if fx.winner_team_id else ["🤝 ", R.bold("TIED")])
+            state = [mark, "  ", R.italic(fx.result_text or "done")]
+        elif fx.status == "live":
+            state = ["🔴 ", R.bold("in progress")]
+        else:
+            glyph = V.studio_fixture_lock(fx, open_rnd, at_once)
+            any_lock = any_lock or bool(glyph)
+            pitch = (fx.pitch_type or "").strip()
+            if glyph == V.LOCK_ROUND:
+                state = [glyph + " ", R.italic("later round")]
+            else:
+                state = [(glyph + " ") if glyph else "⚪ ",
+                         ("🌱 " + pitch) if pitch else R.italic("open")]
+        return [R.cell(R.code(_fixture_tag(fx)), align="center"),
+                R.cell(f"{venue}  {other}"), R.cell(state)]
+
+    shown = False
+    for item in studio.stages(session, tour.id):
+        trow = next((r for r in studio.stage_table(session, item)
+                     if r["id"] == team.id), None)
+        fixtures = studio.match_query(session, item).filter(
+            (TournamentMatch.team1_id == team.id) | (TournamentMatch.team2_id == team.id)
+        ).order_by(TournamentMatch.round_no, TournamentMatch.match_no).all()
+        if not trow and not fixtures:
+            continue
+        shown = True
+        locked_stage = V.studio_stage_locked(item)
+        title = [R.bold(item.name)] + ([" ", V.LOCK_STAGE] if locked_stage else [])
+        blocks.append(R.heading(title, size=3))
+        if trow and item.config["format"] in studio.LEAGUE_FORMATS:
+            blocks.append(R.paragraph(
+                ["📊 ", R.bold(f"#{trow['rank']}"),
+                 f"  ·  {trow['points']:g} pts  ·  NRR {V._nrr_text(trow['nrr'])}"]))
+        if not fixtures:
+            blocks.append(R.paragraph(R.italic(
+                f"{V.LOCK_STAGE} Still to come — matches open once this stage begins."
+                if locked_stage else "No matches yet.")))
+            continue
+        blocks.append(R.table([header] + [row(fx) for fx in fixtures],
+                              bordered=True, striped=True, compact=True,
+                              caption=R.bold(f"{len(fixtures)} match"
+                                             f"{'es' if len(fixtures) != 1 else ''}")))
+    if not shown:
+        blocks.append(R.paragraph(R.italic(
+            "This team has no matches in the tournament yet.")))
+    legend = "🏠 home · ✈️ away · 🌱 the pitch this match is on."
+    if any_lock:
+        legend = f"{V.LOCK_LEGEND}\n{legend}"
+    blocks.append(R.footer(R.italic(legend)))
     return blocks
 
 
@@ -724,7 +803,7 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
         blocks.append(R.paragraph(R.italic("Choose a stage from the buttons below.")))
         return blocks
     locked_stage = V.studio_stage_locked(stage)
-    name_run = [R.bold(stage.name)] + (["  ", "🔒"] if locked_stage else [])
+    name_run = [R.bold(stage.name)] + (["  ", V.LOCK_STAGE] if locked_stage else [])
 
     if view == "table":
         blocks.append(R.paragraph(["📊 ", *name_run, "  ·  ", R.italic(stage.state)]))
@@ -732,7 +811,7 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
                 if stage.config["format"] in studio.LEAGUE_FORMATS else [])
         if not rows:
             blocks.append(R.paragraph(R.italic(
-                "🔒 This stage is locked — standings appear once it begins."
+                f"{V.LOCK_STAGE} This stage is still to come — standings appear once it begins."
                 if locked_stage else
                 "See Fixtures for the bracket or wait for stage publication.")))
             return blocks
@@ -757,8 +836,8 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
             blocks.append(R.paragraph(R.italic("Starting points · " + " · ".join(bonuses))))
         return blocks
 
-    # Fixtures: the whole stage, a locked round kept and tagged 🔒 rather than
-    # hidden, so a player can see the road ahead and not just the open round.
+    # Fixtures: the whole stage, every round kept and tagged 🔓 (open) or 🔒 (a
+    # later round) rather than hidden, so the road ahead reads at a glance.
     blocks.append(R.paragraph(["🗓️ ", *name_run]))
     query = studio.match_query(session, stage)
     if round_no:
@@ -766,11 +845,11 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
     if team_id:
         query = query.filter((TournamentMatch.team1_id == team_id)
                              | (TournamentMatch.team2_id == team_id))
-    fixtures = query.order_by(TournamentMatch.match_no).all()
+    fixtures = query.order_by(TournamentMatch.round_no, TournamentMatch.match_no).all()
     count = len(fixtures)
     if not count:
         blocks.append(R.paragraph(R.italic(
-            f"🔒 This stage is locked — its fixtures open when {stage.name} begins."
+            f"{V.LOCK_STAGE} This stage is still to come — its fixtures open when {stage.name} begins."
             if locked_stage else "No fixtures match this selection.")))
         return blocks
     open_rnd = league_schedule_service.open_round(session, tour.id)
@@ -779,41 +858,58 @@ def studio_blocks(session, tour, view, *, position=None, round_no=0, team_id=0,
             if viewer_tg_id is not None
             and tournament_service.is_team_member(tt, viewer_tg_id)}
     page = max(1, page)
-    header = [R.cell(R.bold("#"), header=True, align="center"),
-              R.cell(R.bold("R"), header=True, align="center"),
-              R.cell(R.bold("MATCH"), header=True),
-              R.cell(R.bold("STATE"), header=True)]
-    cells = [header]
-    any_locked = False
-    for fx in fixtures[20 * (page - 1):20 * page]:
-        left = names.get(fx.team1_id, fx.slot1_label or "TBD")
-        right = names.get(fx.team2_id, fx.slot2_label or "TBD")
-        versus = f"{left}  vs  {right}"
-        fx_locked = not at_once and league_schedule_service.is_round_locked(fx, open_rnd)
-        any_locked = any_locked or fx_locked
+    locks = {"any": False}
+
+    def _row(fx):
+        def slot(tid, label):
+            if tid and tid in names:
+                text = names[tid]
+                return f"{text} 🏠" if fx.home_team_id and tid == fx.home_team_id else text
+            return label or "TBD"
+        versus = f"{slot(fx.team1_id, fx.slot1_label)}  vs  {slot(fx.team2_id, fx.slot2_label)}"
+        pitch = (fx.pitch_type or "").strip()
         if fx.status == "completed":
             state = ["✅ ", R.italic(fx.result_text or "done")]
             versus = R.strikethrough(versus)
         elif fx.status == "live":
             state = ["🔴 ", R.bold("in progress")]
-        elif fx_locked:
-            state = ["🔒 ", R.italic("locked")]
         else:
-            state = ["⚪ ", R.italic(fx.result_text or "to play")]
+            glyph = V.studio_fixture_lock(fx, open_rnd, at_once)
+            locks["any"] = locks["any"] or bool(glyph)
+            if glyph == V.LOCK_ROUND:
+                state = [glyph + " ", R.italic("later round")]
+            else:
+                state = [(glyph + " ") if glyph else "⚪ ",
+                         ("🌱 " + pitch) if pitch else R.italic("open")]
         if mine and mine & {fx.team1_id, fx.team2_id} and fx.status != "completed":
             versus = [R.bold("👈 "), versus]
-        tag = ("🔒 " if fx_locked else "") + f"#{fx.match_no}"
-        cells.append([R.cell(R.code(tag), align="center"),
-                      R.cell(str(fx.round_no or "—"), align="center"),
-                      R.cell(versus), R.cell(state)])
+        return [R.cell(R.code(f"#{fx.match_no}"), align="center"),
+                R.cell(str(fx.round_no or "—"), align="center"),
+                R.cell(versus), R.cell(state)]
+
+    header = [R.cell(R.bold("#"), header=True, align="center"),
+              R.cell(R.bold("R"), header=True, align="center"),
+              R.cell(R.bold("MATCH"), header=True),
+              R.cell(R.bold("STATE"), header=True)]
+
+    my_rows = [_row(fx) for fx in fixtures
+               if mine and fx.status != "completed" and mine & {fx.team1_id, fx.team2_id}][:8]
+    if my_rows:
+        blocks.append(R.table([header] + my_rows, bordered=True, compact=True,
+                              caption=R.bold("👈 Your next matches")))
+
+    window = fixtures[20 * (page - 1):20 * page]
+    cells = [header] + [_row(fx) for fx in window]
     blocks.append(R.table(cells, bordered=True, striped=True, compact=True,
                           caption=R.bold(f"{stage.name} · {count} matches")))
     if count > 20:
         blocks.append(R.footer(R.italic(
             f"Page {page}/{(count + 19) // 20} · "
             f"/ctfixtures {stage.position} {round_no or 0} {team_id or 0} [page]")))
-    if any_locked:
-        blocks.append(R.footer(R.italic("🔒 marks a round that has not opened for play yet.")))
+    legend = "🏠 home side · 🌱 the pitch this match is on · struck-through matches are done."
+    if locks["any"]:
+        legend = f"{V.LOCK_LEGEND}\n{legend}"
+    blocks.append(R.footer(R.italic(legend)))
     return blocks
 
 
