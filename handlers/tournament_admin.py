@@ -665,6 +665,182 @@ async def tratingrule_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 # ──────────────────────────────────────────────────────────────────────
+# /dynamics — turn the Tournament Dynamics (Team Management) system on/off
+# ──────────────────────────────────────────────────────────────────────
+#
+# The system is gated by TWO switches: a global master
+# (``tournament_dynamics_config.enabled``) AND a per-tournament opt-in
+# (``Tournament.dynamics_enabled``). Both must be on for anything to change.
+# This command is the in-chat admin control for both, plus the sub-system
+# flags — so an admin never has to touch the database to roll it out.
+
+_DYN_SUBFLAGS = {
+    "power": "match_power_enabled", "matchpower": "match_power_enabled",
+    "match_power": "match_power_enabled",
+    "reputation": "reputation_enabled", "rep": "reputation_enabled",
+    "fans": "fans_enabled",
+    "review": "decision_review_enabled", "decision": "decision_review_enabled",
+    "letsplay": "letsplay_rep_fans_enabled", "lprepfans": "letsplay_rep_fans_enabled",
+}
+
+_DYN_SUB_LABEL = {
+    "match_power_enabled": "Match power (in-match rating / captaincy effect)",
+    "reputation_enabled": "Club reputation",
+    "fans_enabled": "Fans",
+    "decision_review_enabled": "Captain decision review",
+    "letsplay_rep_fans_enabled": "Lets Play rep / fans",
+}
+
+_DYN_USAGE = (
+    "⚙️ <b>/dynamics</b> — Tournament Dynamics (Team Management)\n"
+    "<code>/dynamics</code> — show status\n"
+    "<code>/dynamics on</code> · <code>/dynamics off</code> — global master switch\n"
+    "<code>/dynamics tour on [#id]</code> · <code>/dynamics tour off [#id]</code>"
+    " — this tournament's opt-in\n"
+    "<code>/dynamics sub &lt;name&gt; on|off</code> — a sub-system "
+    "(power, reputation, fans, review, letsplay)\n"
+    "<i>Both the master switch AND a tournament's opt-in must be on for anything "
+    "to change.</i>")
+
+
+def _dyn_onoff(token):
+    t = (token or "").strip().lower()
+    if t in ("on", "enable", "enabled", "true", "1", "yes"):
+        return True
+    if t in ("off", "disable", "disabled", "false", "0", "no"):
+        return False
+    return None
+
+
+def _dyn_get_or_create_row(session):
+    from models import TournamentDynamicsConfig
+    row = (session.query(TournamentDynamicsConfig)
+           .order_by(TournamentDynamicsConfig.id).first())
+    if row is None:
+        row = TournamentDynamicsConfig()
+        session.add(row)
+        session.flush()
+    return row
+
+
+def _dyn_status_text(session):
+    from services import tournament_dynamics_config as tdc
+    cfg = tdc.get_config(session, force=True)
+    master = bool(cfg.get("enabled"))
+    lines = ["⚙️ <b>Tournament Dynamics</b> — status",
+             f"· Master switch: {'🟢 ON' if master else '🔴 OFF'}"]
+    for col, label in _DYN_SUB_LABEL.items():
+        lines.append(f"   · {html.escape(label)}: "
+                     f"{'on' if cfg.get(col) else 'off'}")
+    running = (tournament_service.get_active_tournaments(
+        session, kind=tournament_service.KIND_CHALLENGE)
+        + tournament_service.get_active_tournaments(
+            session, kind=tournament_service.KIND_LETSPLAY))
+    if running:
+        lines.append("· Running tournaments:")
+        for t in running:
+            opt = bool(getattr(t, "dynamics_enabled", False))
+            if master and opt:
+                state = "✅ active"
+            elif opt:
+                state = "🟡 opted-in (master is off)"
+            else:
+                state = "— off"
+            lines.append(f"   <code>#{t.id}</code> {html.escape(t.name)}: {state}")
+    else:
+        lines.append("· No tournaments running right now.")
+    if not master:
+        lines.append("\n<i>Turn the master on with</i> <code>/dynamics on</code>"
+                     "<i>, then opt a tournament in with</i> "
+                     "<code>/dynamics tour on #id</code>.")
+    return "\n".join(lines)
+
+
+async def dynamics_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin control for the Tournament Dynamics system (see ``_DYN_USAGE``)."""
+    if not await _require_admin(update):
+        return
+    from services import tournament_dynamics_config as tdc
+    args = list(context.args or [])
+    session = get_session()
+    try:
+        if not args:
+            await _reply(update, _dyn_status_text(session))
+            return
+        sub = args[0].strip().lower()
+
+        # Global master switch: /dynamics on|off
+        master_state = _dyn_onoff(sub)
+        if master_state is not None:
+            row = _dyn_get_or_create_row(session)
+            row.enabled = master_state
+            session.commit()
+            tdc.invalidate_cache()
+            head = ("🟢 Tournament Dynamics master switch is now <b>ON</b>."
+                    if master_state else
+                    "🔴 Tournament Dynamics master switch is now <b>OFF</b> "
+                    "— global kill-switch, nothing changes in any tournament.")
+            await _reply(update, head + "\n\n" + _dyn_status_text(session))
+            return
+
+        # Per-tournament opt-in: /dynamics tour on|off [#id]
+        if sub in ("tour", "tournament", "t"):
+            rest = args[1:]
+            state = _dyn_onoff(rest[0]) if rest else None
+            if state is None:
+                await _reply(update, "Say on or off: "
+                             "<code>/dynamics tour on [#id]</code>.\n\n" + _DYN_USAGE)
+                return
+            try:
+                tour = _resolve_tournament(session, rest[1:])
+            except ValueError as exc:
+                await _reply(update, html.escape(str(exc)))
+                return
+            tour.dynamics_enabled = state
+            session.commit()
+            cfg = tdc.get_config(session, force=True)
+            note = "" if cfg.get("enabled") else (
+                "\n⚠️ The global master switch is still OFF — run "
+                "<code>/dynamics on</code> for this to take effect.")
+            await _reply(update,
+                         f"{'🟢' if state else '🔴'} <b>{html.escape(tour.name)}</b>"
+                         f" dynamics opt-in is now <b>{'ON' if state else 'OFF'}</b>."
+                         + note)
+            return
+
+        # Sub-system flag: /dynamics sub <name> on|off
+        if sub in ("sub", "subsystem", "flag"):
+            rest = args[1:]
+            key = rest[0].strip().lower() if rest else ""
+            state = _dyn_onoff(rest[1]) if len(rest) > 1 else None
+            if key not in _DYN_SUBFLAGS or state is None:
+                names = ", ".join(sorted(set(_DYN_SUBFLAGS)))
+                await _reply(update, "Usage: <code>/dynamics sub &lt;name&gt; "
+                             f"on|off</code>\nNames: {names}")
+                return
+            col = _DYN_SUBFLAGS[key]
+            row = _dyn_get_or_create_row(session)
+            setattr(row, col, state)
+            session.commit()
+            tdc.invalidate_cache()
+            await _reply(update,
+                         f"{'🟢' if state else '🔴'} "
+                         f"{html.escape(_DYN_SUB_LABEL[col])} is now "
+                         f"<b>{'on' if state else 'off'}</b>.\n\n"
+                         + _dyn_status_text(session))
+            return
+
+        await _reply(update, _DYN_USAGE)
+    except Exception:
+        session.rollback()
+        logger.exception("dynamics command failed")
+        await _reply(update,
+                     "⚠️ Couldn't update Tournament Dynamics — check the logs.")
+    finally:
+        session.close()
+
+
+# ──────────────────────────────────────────────────────────────────────
 # /tseasons — which past seasons "Total Season Stats" adds up
 # ──────────────────────────────────────────────────────────────────────
 
