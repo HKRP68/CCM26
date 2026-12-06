@@ -266,9 +266,20 @@ def _deep_merge(base: dict, override: dict) -> dict:
             # (e.g. ``{"fans": null}``); retain the default section.
             logger.warning("tournament_dynamics settings_json: ignoring non-object "
                            "override for section %r", key)
+        elif _is_number(out.get(key)) and not _is_number(val):
+            # A numeric default must not be overridden by a non-numeric value
+            # (e.g. ``{"fans": {"base": "x"}}``), which would raise downstream in
+            # the arithmetic folds; keep the default.
+            logger.warning("tournament_dynamics settings_json: ignoring non-numeric "
+                           "override for %r", key)
         else:
             out[key] = copy.deepcopy(val)
     return out
+
+
+def _is_number(x) -> bool:
+    """A real numeric leaf — bools are excluded (``True`` is an int in Python)."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
 def _load_row(session):

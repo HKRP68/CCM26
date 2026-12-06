@@ -1234,7 +1234,18 @@ def _fans_from_points(points, fc):
     """Diminishing transform of cumulative fan points → a fan total. Growth rate
     tapers as it approaches ``base + taper_ref``; negative points shrink the base
     (down to ``min``)."""
-    span = fc["taper_ref"] * (1.0 - math.exp(-points / fc["points_scale"]))
+    scale = fc["points_scale"]
+    if scale <= 0:
+        # Defensive: a non-positive points_scale (bad config) would divide by
+        # zero. Fall back to a sane positive scale instead of crashing the fold.
+        scale = 1.0
+    exponent = -points / scale
+    if exponent >= 709.0:
+        # math.exp would overflow (≈ 30 ordinary losses at points_scale=1); the
+        # curve is already at or below the floor, so return it directly. Leaving
+        # cumulative points intact means later wins still recover the club.
+        return fc["min"]
+    span = fc["taper_ref"] * (1.0 - math.exp(exponent))
     return max(fc["min"], fc["base"] + span)
 
 

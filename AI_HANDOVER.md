@@ -45,6 +45,32 @@ flag-off behaviour.
   baseline combined command → **3 failed / 84 passed**, identical to the pre-feature
   baseline (the 3 are the known `test_match_handover` cross-suite pollution). Do NOT merge.
 
+### PR #555 review follow-up — second small batch (DONE, this session)
+After the first 5 fixes merged forward (`8c2b8a2e`), CodeRabbit's re-review of the
+merge commit added more findings (advisory, non-blocking; CI check-suite completed
+clean). Fixed the small, confident ones; the larger items (partial-reversal
+atomicity, Lets Play team-name decision attribution, fan-streak reordering,
+XI-continuity re-derivation, ODI band, chase-margin, etc.) remain tracked
+follow-ups on their threads.
+1. **Captain-review savepoint completed.** The `_resolve_manager` user lookup (and
+   the `build_review` call) now run INSIDE the per-side `session.begin_nested()` in
+   `persist_reviews`, not before it — so a DB error in the lookup (which on
+   PostgreSQL could poison the outer transaction) rolls back only that side's work.
+   Completes the earlier Fix 3.
+2. **Fan-curve robustness** (`_fans_from_points`): guard `points_scale <= 0` (bad
+   config would divide by zero) and short-circuit to the floor when the exponent
+   would overflow `math.exp` (≈30 losses at `points_scale=1`), leaving cumulative
+   points intact so later wins recover the club.
+3. **Numeric-leaf config validation** (`_deep_merge` + `_is_number`): a numeric
+   default is no longer overridden by a non-numeric (or bool) settings_json value;
+   keep the default. Extends the earlier Fix 4.
+4. **Reputation/CPI zero display** (`cl_tournament_view`): use the `or 50` fallback
+   only when the value is `None`, so a genuine `0` reputation/CPI is shown, not 50.
+- Tests added: `test_tournament_dynamics_core` (non-numeric leaf ignored; fan-curve
+  floor/overflow/zero-scale), `test_captain_review` (manager-resolve failure doesn't
+  poison the transaction). Dynamics+review+core+ui suites → **92 passed**. Baseline
+  regression unchanged (3 failed / 84 passed). Do NOT merge.
+
 ### Baseline (taken before any change, on 58af3d1)
 - `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
   "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.

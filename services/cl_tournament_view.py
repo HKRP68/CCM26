@@ -974,14 +974,16 @@ def render_team_dynamics(session, tour, viewer_tg_id=None):
                    f"{_morale_word(int(tt.morale or 50))}")
         out.append(f"  🤝 Unity {_dyn_meter(tt.unity)} {int(tt.unity or 0)} · "
                    f"{_unity_word(int(tt.unity or 50))}")
-        out.append(f"  🧠 CPI {int(tt.cpi or 50)} · {_cpi_word(int(tt.cpi or 50))}")
+        _cpi = int(tt.cpi if tt.cpi is not None else 50)
+        out.append(f"  🧠 CPI {_cpi} · {_cpi_word(_cpi)}")
         out.append(f"  📈 Momentum {_momentum_text(tt.campaign_momentum)}")
         ck = td.club_key_for_tteam(tt)
         cp = (session.query(ClubProfile).filter_by(club_key=ck).first()
               if ck else None)
         if cp is not None:
             tier = escape(cp.reputation_tier or "—")
-            out.append(f"  ⭐ Reputation {int(cp.reputation or 50)} ({tier}) · "
+            _rep = int(cp.reputation if cp.reputation is not None else 50)
+            out.append(f"  ⭐ Reputation {_rep} ({tier}) · "
                        f"👥 Fans {_fans_text(cp.fans)}")
         rev = (session.query(CaptainDecisionReview)
                .filter_by(tournament_team_id=tt.id)

@@ -144,17 +144,19 @@ def persist_reviews(session, state, tm):
             if tt is None:
                 continue
             decisions = [d for d in log if d.get("team_name") == tt.name]
-            if decisions:
-                review = build_review(decisions, tm, cfg)
-                review["manager_user_id"], review["manager_name"] = _resolve_manager(
-                    session, state, decisions)
-            else:
-                review = build_review_unavailable("ai_controlled")
-            # A savepoint per side: a DB error writing this optional analytics
-            # row rolls back only the row, never the surrounding post-match
-            # transaction that commits the match result.
+            # A savepoint per side: any DB error building OR writing this
+            # optional analytics row — including the _resolve_manager user
+            # lookup, which on PostgreSQL could otherwise poison the outer
+            # transaction — rolls back only this side's work, never the
+            # surrounding post-match transaction that commits the match result.
             try:
                 with session.begin_nested():
+                    if decisions:
+                        review = build_review(decisions, tm, cfg)
+                        review["manager_user_id"], review["manager_name"] = \
+                            _resolve_manager(session, state, decisions)
+                    else:
+                        review = build_review_unavailable("ai_controlled")
                     _upsert(session, tm, tt, review)
             except Exception:
                 logger.exception("captain review write failed for team %s in "

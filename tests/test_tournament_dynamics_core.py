@@ -531,6 +531,38 @@ class SettingsJsonValidationTests(_Base):
         # Untouched keys in the same section keep their defaults.
         self.assertEqual(cfg["fans"]["min"], self.tdc.DEFAULTS["fans"]["min"])
 
+    def test_non_numeric_leaf_override_is_ignored(self):
+        # A numeric default must not be replaced by a non-numeric value, which
+        # would raise downstream in the arithmetic folds.
+        self._set_settings(json.dumps({"fans": {"base": "abc"}}))
+        cfg = self.tdc.get_config(self.session)
+        self.assertEqual(cfg["fans"]["base"], self.tdc.DEFAULTS["fans"]["base"])
+        # A bool is not accepted as a numeric leaf either.
+        self._set_settings(json.dumps({"fans": {"base": True}}))
+        cfg = self.tdc.get_config(self.session)
+        self.assertEqual(cfg["fans"]["base"], self.tdc.DEFAULTS["fans"]["base"])
+
+
+class FanCurveRobustnessTests(_Base):
+    """_fans_from_points must never crash: an extreme negative points total
+    would overflow math.exp, and a non-positive points_scale (bad config) would
+    divide by zero. Both must resolve to the configured floor / a safe scale."""
+
+    def test_extreme_negative_points_returns_floor_without_overflow(self):
+        fc = self.cfg["fans"]
+        # ~1e9 net-negative points would overflow math.exp(-points/scale).
+        val = self.td._fans_from_points(-1_000_000_000.0, fc)
+        self.assertEqual(val, fc["min"])
+
+    def test_non_positive_points_scale_does_not_divide_by_zero(self):
+        fc = dict(self.cfg["fans"], points_scale=0)
+        val = self.td._fans_from_points(100.0, fc)          # must not raise
+        self.assertGreaterEqual(val, fc["min"])
+
+    def test_normal_points_still_grow_fans(self):
+        fc = self.cfg["fans"]
+        self.assertGreater(self.td._fans_from_points(1000.0, fc), fc["base"])
+
 
 if __name__ == "__main__":
     unittest.main()

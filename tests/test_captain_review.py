@@ -238,6 +238,31 @@ class PersistenceTests(_DBCase):
         self.assertEqual((self.session.query(CaptainDecisionReview)
                           .filter_by(source_match_id=8803).count()), 0)
 
+    def test_manager_resolve_failure_does_not_poison_the_transaction(self):
+        # The manager lookup runs inside the per-side savepoint, so a DB error
+        # there (which on PostgreSQL would otherwise abort the outer
+        # transaction) must not block the match result from committing.
+        from models import TournamentTeam
+        fx = self.fixtures(1)[0]
+        fx, t1, t2 = self._complete(fx, match_id=8804)
+        log = [{"kind": "bowler", "actor_tg": t1.owner_tg_id, "innings": 1,
+                "over": 18, "phase": "death", "wickets": 3, "team_name": t1.name,
+                "bowler_rating": 85, "bowler_category": "Bowler"}]
+
+        def _boom(session, state, decisions):
+            raise RuntimeError("simulated manager-lookup DB failure")
+
+        orig = cr._resolve_manager
+        cr._resolve_manager = _boom
+        try:
+            cr.persist_reviews(self.session, self._state(t1, log), fx)
+        finally:
+            cr._resolve_manager = orig
+
+        t1.morale = 37
+        self.session.commit()
+        self.assertEqual(self.session.get(TournamentTeam, t1.id).morale, 37)
+
 
 if __name__ == "__main__":
     unittest.main()
