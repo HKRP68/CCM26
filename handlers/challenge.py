@@ -2643,7 +2643,7 @@ def _fixture_block_reason(tournament_id, name1, name2):
     session = get_session()
     try:
         tour = session.get(Tournament, int(tournament_id))
-        if not tour or not tour.schedule_generated:
+        if not tour or not league_schedule_service.requires_fixture(session, tour):
             return None
         opts = league_schedule_service.remaining_opponent_names(session, tournament_id, name1)
         if name2 in opts:

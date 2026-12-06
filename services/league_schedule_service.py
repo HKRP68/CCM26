@@ -385,7 +385,7 @@ def assign_fixture_venues(session, tournament_id, *, overwrite=False):
         # an explicit re-roll of the pitches leaves "neutral venue" alone.
         dangling = (fx.home_team_id is not None
                     and fx.home_team_id not in (fx.team1_id, fx.team2_id))
-        if dangling or (fx.home_team_id is None and not overwrite):
+        if dangling or (fx.tournament_stage_id is None and fx.home_team_id is None and not overwrite):
             new_home = fx.team1_id or fx.team2_id
             if new_home != fx.home_team_id:
                 fx.home_team_id = new_home
@@ -439,15 +439,15 @@ def _assign_round_pitches(session, tour, *, overwrite=False):
     """Rotate surfaces by round, preserving the surface of any started round."""
     from models import TournamentMatch
     rows = (session.query(TournamentMatch).filter_by(tournament_id=tour.id)
-            .filter(TournamentMatch.stage.in_(LEAGUE_STAGES),
+            .filter(_active_round_scope(session, tour.id), _round_fixture_type(),
                     TournamentMatch.round_no > 0)
             .order_by(TournamentMatch.round_no, TournamentMatch.id).all())
     rounds = {}
     for fx in rows:
-        rounds.setdefault(fx.round_no, []).append(fx)
+        rounds.setdefault((fx.tournament_stage_id, fx.round_no), []).append(fx)
     usage = Counter()
     plans = []
-    for rnd, fixtures in rounds.items():
+    for (_, rnd), fixtures in rounds.items():
         started = [fx for fx in fixtures if fx.status != "scheduled"]
         frozen = {fx.pitch_type for fx in started}
         if started and (len(frozen) != 1 or not frozen.issubset(FIXTURE_PITCHES)):
@@ -479,8 +479,11 @@ def set_round_pitch(session, tournament_id, round_no, pitch):
         raise ValueError("Choose the shared round pitch mode first.")
     if pitch not in FIXTURE_PITCHES:
         raise ValueError("Choose a valid pitch for the round.")
-    fixtures = (session.query(TournamentMatch).filter_by(tournament_id=tour.id, round_no=int(round_no))
-                .filter(TournamentMatch.stage.in_(LEAGUE_STAGES))
+    from services.tournament_studio import active_stage
+    active = active_stage(session, tour.id)
+    fixtures = (session.query(TournamentMatch).filter_by(tournament_id=tour.id, round_no=int(round_no),
+                         tournament_stage_id=active.id if active else None)
+                .filter(_round_fixture_type())
                 .order_by(TournamentMatch.id).populate_existing().with_for_update().all())
     if not fixtures or int(round_no) <= 0:
         raise ValueError("Round not found in this tournament.")
@@ -519,6 +522,8 @@ def set_fixture_home(session, fixture_id, team_id):
     fx = session.get(TournamentMatch, int(fixture_id))
     if not fx:
         return None
+    if fx.tournament_stage_id is not None:
+        raise ValueError("Home and away allocations are locked by the published stage plan.")
     if fx.status == "completed":
         raise ValueError("That match has already been played.")
     if not team_id:
@@ -531,6 +536,13 @@ def set_fixture_home(session, fixture_id, team_id):
     fx.home_team_id = tid
     session.flush()
     return fx
+
+
+def requires_fixture(session, tour):
+    """Studio competitions always require a published fixture, even before release."""
+    from services.tournament_studio import is_enabled
+
+    return bool(tour.schedule_generated or tour.knockout_generated or is_enabled(session, tour.id))
 
 
 def fixture_for_pair(session, tournament_id, name1, name2):
@@ -563,7 +575,7 @@ def locked_pitch_for_pair(session, tour, name1, name2):
     if fx is None:
         return None, None
     from services.tournament_match_settings import is_playoff
-    if not pitch_locked(tour) and not is_playoff(fx):
+    if fx.tournament_stage_id is None and not pitch_locked(tour) and not is_playoff(fx):
         return None, None
     pitch = (fx.pitch_type or "").strip() or None
     home = None
@@ -588,6 +600,8 @@ def draw_balanced_groups(session, tournament_id):
     tour = session.get(Tournament, int(tournament_id))
     if not tour or tour.league_format != "cross_group_rr":
         raise ValueError("Select Two-Group 1.5 RR before drawing groups.")
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tournament_id)
     teams = (session.query(TournamentTeam).filter_by(tournament_id=tour.id)
              .order_by(TournamentTeam.sort_order, TournamentTeam.id).all())
     split = seeded_groups([t.id for t in teams])  # validate before any mutation
@@ -627,6 +641,8 @@ def preview_schedule(session, tournament_id):
     tour = session.get(Tournament, int(tournament_id))
     if not tour or tour.league_format not in PREVIEW_FORMATS:
         raise ValueError("Select 1.5 Round Robin or Two-Group 1.5 RR to preview the schedule.")
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tournament_id)
     teams = (session.query(TournamentTeam).filter_by(tournament_id=tour.id)
              .order_by(TournamentTeam.sort_order, TournamentTeam.id).all())
     if tour.league_format == "cross_group_rr":
@@ -672,6 +688,8 @@ def generate_schedule(session, tournament_id, *, preview_fingerprint=None):
     if session.query(TournamentMatch).filter_by(tournament_id=tid, status="live").first():
         raise ValueError("A match is live — finish it before regenerating the schedule.")
 
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tournament_id)
     teams = (session.query(TournamentTeam).filter_by(tournament_id=tid)
              .order_by(TournamentTeam.sort_order, TournamentTeam.id).all())
     fmt = tour.league_format or "single_rr"
@@ -751,6 +769,8 @@ def generate_series(session, tournament_id, matches):
 
     # Validate the team count BEFORE deleting anything, so a bad call can't wipe
     # the existing schedule and then raise (the create handler swallows the error).
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tournament_id)
     teams = (session.query(TournamentTeam).filter_by(tournament_id=tid)
              .order_by(TournamentTeam.sort_order, TournamentTeam.id).all())
     if len(teams) != 2:
@@ -799,6 +819,8 @@ def add_fixture(session, tournament_id, team1_id, team2_id, group_id=None, round
     from models import Tournament, TournamentMatch, TournamentGroup
     tid = int(tournament_id)
     tour = session.get(Tournament, tid)
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tournament_id)
     t1 = _require_team(session, tid, team1_id)
     t2 = _require_team(session, tid, team2_id)
     if not t1 or not t2:
@@ -851,6 +873,8 @@ def delete_fixture(session, fixture_id, *, force=False):
     tm = session.get(TournamentMatch, int(fixture_id))
     if not tm:
         return None
+    if tm.tournament_stage_id is not None:
+        raise ValueError("Studio fixtures are locked to the published stage plan.")
     if tm.status != "scheduled" and not force:
         raise ValueError("This fixture is %s — tick “force” to delete it anyway."
                          % tm.status)
@@ -894,6 +918,8 @@ def swap_fixture_team(session, fixture_id, slot, new_team_id):
           .populate_existing().with_for_update().first())
     if not tm:
         return None
+    if tm.tournament_stage_id is not None:
+        raise ValueError("Studio fixtures are locked to the published stage plan.")
     if tm.status != "scheduled":
         raise ValueError("Only scheduled fixtures can be edited "
                          "(this one is %s)." % tm.status)
@@ -954,12 +980,28 @@ def release_mode(tour):
     return mode if mode in RELEASE_MODES else "rolling"
 
 
+def _active_round_scope(session, tid):
+    from models import TournamentMatch
+    from services.tournament_studio import active_stage
+
+    stage = active_stage(session, int(tid))
+    return TournamentMatch.tournament_stage_id == (stage.id if stage else None)
+
+
+def _round_fixture_type():
+    from sqlalchemy import or_
+    from models import TournamentMatch
+    return or_(TournamentMatch.stage.in_(LEAGUE_STAGES),
+               TournamentMatch.tournament_stage_id.is_not(None))
+
+
 def last_league_round(session, tournament_id):
     from sqlalchemy import func
     from models import TournamentMatch
     return (session.query(func.max(TournamentMatch.round_no))
             .filter(TournamentMatch.tournament_id == int(tournament_id),
-                    TournamentMatch.stage.in_(LEAGUE_STAGES)).scalar()) or 0
+                    _active_round_scope(session, tournament_id),
+                    _round_fixture_type()).scalar()) or 0
 
 
 def configure_release(session, tour, mode, size=3, hours=48, now=None):
@@ -982,7 +1024,7 @@ def configure_release(session, tour, mode, size=3, hours=48, now=None):
     from models import TournamentMatch
     live_round = (session.query(func.max(TournamentMatch.round_no))
                   .filter(TournamentMatch.tournament_id == tour.id,
-                          TournamentMatch.stage.in_(LEAGUE_STAGES),
+                          _round_fixture_type(),
                           TournamentMatch.status == "live").scalar()) or 0
     end = max(end, live_round)
     tour.fixtures_all_at_once = mode == "all"
@@ -1027,6 +1069,8 @@ def configure_phased_release(session, tour, start, end, deadline, size, hours, n
     from services import tournament_watch
     from models import TournamentMatch
 
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tour.id)
     start, end, size, hours = int(start), int(end), int(size), int(hours)
     if not 1 <= start <= end <= 1000:
         raise ValueError("Choose an initial round range between 1 and 1000.")
@@ -1129,7 +1173,8 @@ def current_round(session, tournament_id):
     from models import TournamentMatch
     return (session.query(func.min(TournamentMatch.round_no))
             .filter(TournamentMatch.tournament_id == int(tournament_id),
-                    TournamentMatch.stage.in_(LEAGUE_STAGES),
+                    _active_round_scope(session, tournament_id),
+                    _round_fixture_type(),
                     TournamentMatch.status != "completed",
                     TournamentMatch.round_no > 0)
             .scalar())
@@ -1187,7 +1232,6 @@ def round_progress(session, tournament_id):
     ``played``/``total`` count the open round's fixtures; ``rounds`` is the
     highest league round, so a header can say "Round 2 of 7 · 3/4 played".
     """
-    from sqlalchemy import func
     from models import TournamentMatch
     tid = int(tournament_id)
     rnd = current_round(session, tid)
@@ -1195,11 +1239,10 @@ def round_progress(session, tournament_id):
         return None
     base = (session.query(TournamentMatch)
             .filter(TournamentMatch.tournament_id == tid,
-                    TournamentMatch.stage.in_(LEAGUE_STAGES)))
+                    _active_round_scope(session, tournament_id),
+                    _round_fixture_type()))
     rows = base.filter(TournamentMatch.round_no == rnd).all()
-    rounds = (session.query(func.max(TournamentMatch.round_no))
-              .filter(TournamentMatch.tournament_id == tid,
-                      TournamentMatch.stage.in_(LEAGUE_STAGES)).scalar()) or rnd
+    rounds = last_league_round(session, tid) or rnd
     return {"round": int(rnd), "rounds": int(rounds),
             "played": sum(1 for r in rows if r.status == "completed"),
             "total": len(rows)}
@@ -1210,7 +1253,8 @@ def round_summaries(session, tournament_id):
     from models import TournamentMatch
     end = open_round(session, tournament_id)
     rows = (session.query(TournamentMatch).filter_by(tournament_id=int(tournament_id))
-            .filter(TournamentMatch.stage.in_(LEAGUE_STAGES))
+            .filter(_active_round_scope(session, tournament_id),
+                    _round_fixture_type())
             .order_by(TournamentMatch.round_no, TournamentMatch.id).all())
     rounds = {}
     for fx in rows:
@@ -1231,9 +1275,9 @@ def round_summaries(session, tournament_id):
 
 def is_round_locked(fx, open_round):
     """True when ``fx`` belongs to a league round that hasn't opened yet."""
-    if fx is None or open_round is None:
+    if fx is None or open_round is None or (fx.tournament_stage_id and fx.status == "completed"):
         return False
-    if (fx.stage or "") not in LEAGUE_STAGES:
+    if fx.tournament_stage_id is None and (fx.stage or "") not in LEAGUE_STAGES:
         return False
     rno = int(fx.round_no or 0)
     return rno > 0 and rno > int(open_round)
@@ -1241,6 +1285,11 @@ def is_round_locked(fx, open_round):
 
 def fixture_in_open_round(session, fx):
     """True when ``fx`` may be played (or simulated) right now."""
+    if fx.tournament_stage_id is not None:
+        from services.tournament_studio import active_stage
+        stage = active_stage(session, fx.tournament_id)
+        if stage is None or stage.id != fx.tournament_stage_id:
+            return False
     return not is_round_locked(fx, open_round(session, fx.tournament_id))
 
 
@@ -1251,7 +1300,9 @@ def _open_round_filter(session, tid):
     rnd = open_round(session, tid)
     if rnd is None:
         return None
-    return or_(TournamentMatch.stage.notin_(LEAGUE_STAGES),
+    from sqlalchemy import and_
+    return or_(and_(TournamentMatch.tournament_stage_id.is_(None),
+                    TournamentMatch.stage.notin_(LEAGUE_STAGES)),
                TournamentMatch.round_no <= rnd)
 
 
@@ -1397,6 +1448,11 @@ def _replay_allowed(session, fx, tour=None):
     from models import Tournament, TournamentMatch
     if fx is None or fx.status != "completed" or not fx.is_simulated:
         return False
+    if fx.tournament_stage_id is not None:
+        from services.tournament_studio import active_stage
+        active = active_stage(session, fx.tournament_id)
+        if active is None or active.id != fx.tournament_stage_id:
+            return False
     if (fx.stage or "") in LEAGUE_STAGES:
         tour = tour or session.get(Tournament, fx.tournament_id)
         return not (tour and tour.knockout_generated)
@@ -1488,6 +1544,9 @@ def reserve_fixture(session, tournament_id, team1_id, team2_id):
     from models import Tournament, TournamentMatch
     tid = int(tournament_id)
     a, b = int(team1_id), int(team2_id)
+    from services import tournament_studio
+    if tournament_studio.is_enabled(session, tid):
+        tournament_studio._lock(session, tid)
     q = (session.query(TournamentMatch)
          .filter_by(tournament_id=tid, status="scheduled")
          .filter(or_(

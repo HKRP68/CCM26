@@ -71,7 +71,7 @@ _LABELS = {
 }
 
 
-def _keyboard(tour, active="overview"):
+def _keyboard(tour, active="overview", *, stages=()):
     """The hub's tab row, marking whichever view is showing.
 
     The Injuries tab only appears when the tournament has an injury system —
@@ -85,8 +85,13 @@ def _keyboard(tour, active="overview"):
     buttons = [InlineKeyboardButton(("● " if v == active else "") + _LABELS[v],
                                     callback_data=f"{CB_PREFIX}{v}_{tour.id}")
                for v in views]
-    return InlineKeyboardMarkup([buttons[i:i + 2]
-                                 for i in range(0, len(buttons), 2)])
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    if active in {"table", "fixtures"}:
+        tabs = [InlineKeyboardButton(stage.name[:48],
+                                     callback_data=f"{CB_PREFIX}{active}_{tour.id}_{stage.position}")
+                for stage in stages if stage.state in {"active", "completed", "archived"}]
+        rows.extend(tabs[i:i + 2] for i in range(0, len(tabs), 2))
+    return InlineKeyboardMarkup(rows)
 
 
 async def _reply(update, text, reply_markup=None, blocks=None):
@@ -102,7 +107,7 @@ async def _reply(update, text, reply_markup=None, blocks=None):
     await R.reply_rich(msg, blocks, text, reply_markup=reply_markup)
 
 
-async def _show(update, view, league_id=None):
+async def _show(update, view, league_id=None, args=()):
     """Render one view of a running tournament, with the tab row attached.
 
     ``league_id`` picks that league's tournament (its own derived commands).
@@ -126,9 +131,22 @@ async def _show(update, view, league_id=None):
                 return
             tour = running[0]
         viewer = update.effective_user.id if update.effective_user else None
-        text = ctv.render(session, tour, view, viewer_tg_id=viewer)
-        blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=viewer)
-        await _reply(update, text, reply_markup=_keyboard(tour, view),
+        from services.tournament_studio import stages
+        plans = stages(session, tour.id)
+        text, blocks = None, None
+        if plans and view in {"table", "fixtures"}:
+            limit = 1 if view == "table" else 4
+            if len(args) > limit or any(not item.isdigit() for item in args):
+                syntax = "/cttable [stage]" if view == "table" else "/ctfixtures [stage] [round] [team ID] [page]"
+                await _reply(update, f"Use {syntax}.")
+                return
+            position, round_no, team_id, page = ([int(item) for item in args] + [0, 0, 0, 0])[:4]
+            text = ctv.render_studio(session, tour, view, position=position or None,
+                                     round_no=round_no, team_id=team_id, page=page or 1)
+        if text is None:
+            text = ctv.render(session, tour, view, viewer_tg_id=viewer)
+            blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=viewer)
+        await _reply(update, text, reply_markup=_keyboard(tour, view, stages=plans),
                      blocks=blocks)
     except Exception:
         logger.exception("Challenge League Tournament view %r failed", view)
@@ -162,12 +180,12 @@ async def show_tournament_view(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def cttable_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/cttable — the points table."""
-    await _show(update, "table")
+    await _show(update, "table", args=getattr(context, "args", None) or ())
 
 
 async def ctfixtures_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/ctfixtures — the schedule, with your own next matches pulled out."""
-    await _show(update, "fixtures")
+    await _show(update, "fixtures", args=getattr(context, "args", None) or ())
 
 
 async def ctteams_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -681,13 +699,18 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not tour:
             await q.answer("No tournament is running.", show_alert=True)
             return
-        text = ctv.render(session, tour, view, viewer_tg_id=q.from_user.id)
-        blocks = ctr.render_blocks(session, tour, view,
-                                   viewer_tg_id=q.from_user.id)
+        from services.tournament_studio import stages
+        plans = stages(session, tour.id)
+        position = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
+        text = ctv.render_studio(session, tour, view, position=position) if plans else None
+        blocks = None
+        if text is None:
+            text = ctv.render(session, tour, view, viewer_tg_id=q.from_user.id)
+            blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=q.from_user.id)
         await q.answer()
         # Tapping the view you are already on is a no-op edit, which Telegram
         # rejects — ``edit_rich`` reads that as "already drawn", not an error.
-        await R.edit_rich(q, blocks, text, reply_markup=_keyboard(tour, view))
+        await R.edit_rich(q, blocks, text, reply_markup=_keyboard(tour, view, stages=plans))
     except Exception:
         logger.exception("/ctour view callback failed")
     finally:

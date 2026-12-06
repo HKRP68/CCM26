@@ -238,6 +238,9 @@ def render_blocks(session, tour, view, viewer_tg_id=None):
     ``None`` on any failure, which tells the caller to send the HTML: a broken
     builder must never cost a player the answer.
     """
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tour.id):
+        return None
     try:
         if view == "table":
             return table_blocks(session, tour)

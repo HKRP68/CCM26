@@ -949,6 +949,15 @@ def record_import(session, plan):
     from services import tournament_service
 
     fixture = plan["fixture"]
+    if fixture.tournament_stage_id is not None:
+        from services import league_schedule_service as scheduler, tournament_studio as studio
+        studio._lock(session, fixture.tournament_id)
+        session.refresh(fixture)
+        stage = studio.active_stage(session, fixture.tournament_id)
+        if stage is None or stage.id != fixture.tournament_stage_id:
+            raise ValueError("The scorecard must belong to the active stage.")
+        if fixture.status != "scheduled" and not scheduler._replay_allowed(session, fixture):
+            raise ValueError("The fixture changed after the import preview. Review the current result.")
     first, second = plan["innings"]
     if plan["swap_sides"]:
         fixture.team1_id, fixture.team2_id = first["team"].id, second["team"].id
@@ -962,6 +971,8 @@ def record_import(session, plan):
     fixture.replay_claimed_at = None
     fixture.match_id = None            # not a bot-played match
     fixture.winner_team_id = plan["winner_team_id"]
+    if fixture.tournament_stage_id is not None:
+        fixture.result_type = "win" if fixture.winner_team_id else "tie"
     fixture.result_text = plan["result_text"]
     fixture.inn1_runs, fixture.inn1_wickets = first["runs"], first["wickets"]
     fixture.inn1_balls = first["balls"]
@@ -985,6 +996,11 @@ def record_import(session, plan):
 
     if fixture.stage == "final" and fixture.winner_team_id:
         tournament_service._champion_news(session, tour, fixture)
+
+    if fixture.tournament_stage_id is not None:
+        if fixture.stage == "final" and fixture.winner_team_id:
+            tournament_service._finalize_awards(session, session.get(Tournament, fixture.tournament_id))
+        tournament_service.maybe_auto_knockout(session, fixture.tournament_id)
 
     logger.info("Imported written scorecard onto fixture %s (winner_team=%s, "
                 "%s player lines)", fixture.id, plan["winner_team_id"],

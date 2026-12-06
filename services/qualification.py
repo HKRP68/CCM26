@@ -69,6 +69,9 @@ def tracker(session, tour, group_id=None):
     bracket already exists (the question is settled by then).
     """
     from models import TournamentMatch, TournamentTeam
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tour.id):
+        return {}
     spots = spots_for(tour)
     if not spots or not tour.schedule_generated or tour.knockout_generated:
         return {}

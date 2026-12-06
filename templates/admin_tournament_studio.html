@@ -1,0 +1,363 @@
+{% extends "base.html" %}
+{% block title %}{{ t.name }} — Tournament Studio{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">
+<style>
+.studio { display:grid; gap:1rem; }
+.studio section { padding:1rem; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+.studio nav, .studio .actions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; }
+.studio .scroll { overflow:auto; max-height:34rem; }
+.studio table { width:100%; border-collapse:collapse; }
+.studio td, .studio th { padding:.45rem; text-align:left; border-bottom:1px solid var(--border); }
+.studio th { position:sticky; top:0; background:var(--card); }
+.studio textarea { width:100%; font-family:monospace; }
+.studio details { margin:.6rem 0; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="studio">
+  <nav aria-label="Tournament navigation">
+    <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}">Manage tournament</a>
+    <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Open rounds and fixture settings</a>
+  </nav>
+  <h1>Tournament Studio · {{ t.name }}</h1>
+  {% if editable %}
+  <section>
+    <h2>Stage plan</h2>
+    <p>Select the tournament’s teams on the Manage page. The stage plan runs in the order shown below.</p>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="actions">
+        <button type="button" class="btn" id="studio-preset">Use {{ preset_name }}</button>
+        <button type="button" class="btn" id="studio-add">Add stage</button>
+        <button class="btn btn-primary" name="action" value="save">Validate and save draft</button>
+      </div>
+      <ol id="studio-stage-order"></ol>
+      <label for="studio-plan">Stage configuration</label>
+      <textarea id="studio-plan" name="plan" rows="16" spellcheck="false">{{ plan | tojson(indent=2) }}</textarea>
+      <details>
+        <summary>Configuration reference</summary>
+        <p>Formats include <code>single</code>, <code>double</code>, <code>partial</code>, <code>two_group_partial</code>,
+        <code>pbrr</code>, <code>manual</code>, <code>ipl</code>, <code>elimination</code> and <code>custom</code>.</p>
+        <p>Use <code>groups</code> for standings and <code>group_schedule</code> for opponent coverage.
+        Use <code>pots</code> with team IDs or <code>pot_sizes</code> with a seeding method for PBRR.
+        Each row of <code>repeat_quotas</code> lists the per-team repeat quotas against the pots in order.</p>
+        <p>Set <code>qualification.overall</code>, <code>per_group</code>, <code>best_remaining</code>
+        and <code>wildcards</code> on the source stage. Set <code>carry</code>,
+        <code>automatic</code>, <code>release_mode</code>, <code>batch_size</code>, <code>batch_hours</code>
+        and <code>deadline_hours</code> on the receiving stage.</p>
+      </details>
+      <details id="studio-pot-editor" hidden>
+        <summary>Assign scheduling pots</summary>
+        <p>Choose the first stage’s pot for each team. Drag teams between pots or use each team’s menu.</p>
+        <div class="actions">
+          <button type="button" class="btn" id="studio-use-pots">Use these pot assignments</button>
+        </div>
+        <div id="studio-pots" class="actions"></div>
+      </details>
+      <details><summary>Team IDs</summary><ul>{% for id, name in team_names.items() %}<li>{{ id }} · {{ name }}</li>{% endfor %}</ul></details>
+    </form>
+  </section>
+  {% endif %}
+  {% if stages %}
+  <nav aria-label="Stages">
+    {% for item in stages %}
+    <a class="btn" {% if stage.id == item.id %}aria-current="page"{% endif %}
+       href="{{ url_for('admin_tournament_studio', tournament_id=t.id, stage=item.position) }}">
+      {{ item.name }} · {{ item.state }}{% if progress[item.id][1] %} · {{ progress[item.id][0] }}/{{ progress[item.id][1] }}{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if stage %}
+  <section>
+    <h2>{{ stage.name }}</h2>
+    <p>{{ stage.state | capitalize }}{% if progress[stage.id][1] %} · {{ progress[stage.id][1] - progress[stage.id][0] }} remaining{% endif %}</p>
+    {% if stage.config.get('tiebreak_order') %}<p>Ranking order · {{ stage.config.tiebreak_order | join(' → ') }}</p>{% endif %}
+    {% if preview_error %}<p role="status">{{ preview_error }}</p>{% endif %}
+    {% if pending %}
+    <details open><summary>{{ "Qualification preview" if stage.position > 1 else "Participating teams" }}</summary>
+      <ol>{% for id in pending[0] %}<li>{{ team_names[id] }}{% if pending[1].get(id) %} · {{ '%+g' | format(pending[1][id]) }} starting points{% endif %}</li>{% endfor %}</ol>
+    </details>
+    {% endif %}
+    {% if stage.position > 1 and stage.state in ['ready', 'awaiting qualification'] %}
+    <form method="get" class="actions">
+      <input type="hidden" name="stage" value="{{ stage.position }}">
+      <label>Override qualification <input name="manual_teams" value="{{ manual_teams }}" placeholder="Team IDs, in seed order" required></label>
+      <button class="btn">Preview manual qualification</button>
+    </form>
+    {% endif %}
+    {% if pending %}
+    <form method="post" class="actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <input type="hidden" name="revision" value="{{ stage.source_revision }}">
+      {% if manual_teams %}
+      <input type="hidden" name="manual_teams" value="{{ manual_teams }}">
+      <span>Manual qualification preview</span>
+      {% endif %}
+      <button class="btn btn-primary" name="action" value="publish">Confirm and publish fixtures</button>
+    </form>
+    {% endif %}
+    {% if stage.position > 1 and stage.state in ['locked', 'ready', 'awaiting qualification'] and not editable %}
+    <details>
+      <summary>Edit unpublished stage</summary>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="position" value="{{ stage.position }}">
+        <input type="hidden" name="revision" value="{{ stage.source_revision }}">
+        <label for="stage-config">Stage configuration</label>
+        <textarea id="stage-config" name="stage_config" rows="12">{{ stage.config | tojson(indent=2) }}</textarea>
+        <button class="btn" name="action" value="edit_upcoming">Validate and update stage</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if stage.position > 1 and stage.state in ['locked', 'ready', 'awaiting qualification'] %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <label>Starting points configuration <input name="carry" value="{{ stage.config.get('carry', {'mode': 'reset'}) | tojson | forceescape }}"></label>
+      <button class="btn" name="action" value="carry">Update starting points</button>
+    </form>
+    {% endif %}
+    {% if stage.state == 'active' %}
+    <form method="post" class="actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <label>Rounds to open or deadline hours <input type="number" name="amount" min="0" required></label>
+      <button class="btn" name="action" value="open_rounds">Open next rounds</button>
+      <button class="btn" name="action" value="deadline">Set deadline length (0 clears)</button>
+      <button class="btn" name="action" value="extend_deadline">Extend current deadline</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <input type="hidden" name="stage_id" value="{{ stage.id }}">
+      <label>Team <select name="team_id">{% for row in table %}<option value="{{ row.id }}">{{ row.name }}</option>{% endfor %}</select></label>
+      <label>Points adjustment <input type="number" name="adjustment" required></label>
+      <label>Reason <input name="reason" required></label>
+      <button class="btn" name="action" value="adjustment">Save adjustment</button>
+      {% if not progress[stage.id][0] %}<button class="btn" name="action" value="withdraw" formnovalidate>Withdraw unplayed stage</button>{% endif %}
+    </form>
+    {% endif %}
+    {% if progress[stage.id][0] %}
+    <details>
+      <summary>Record a disputed result decision</summary>
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="position" value="{{ stage.position }}">
+        <label>Fixture <select name="fixture_id">{% for fixture in fixtures if fixture.status == 'completed' %}
+          <option value="{{ fixture.id }}">Match {{ fixture.match_no }} · {{ team_names[fixture.team1_id] }} vs {{ team_names[fixture.team2_id] }}</option>
+        {% endfor %}</select></label>
+        <label>Reason <input name="note" required></label>
+        <button class="btn" name="action" value="resolve_result">Retain recorded result and qualification</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if t.status == 'completed' and stage.state == 'completed' %}
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="position" value="{{ stage.position }}">
+      <button class="btn" name="action" value="archive">Archive stage</button>
+    </form>
+    {% endif %}
+    {% if table %}
+    <h3>Standings</h3>
+    <a href="{{ url_for('admin_tournament_studio', tournament_id=t.id, stage=stage.position, export='standings') }}">Export standings</a>
+    <div class="scroll"><table>
+      <thead><tr><th>Rank</th><th>Team</th><th>Group</th><th>Pot</th><th>Played</th><th>Starting</th><th>Earned</th><th>Adjustment</th><th>Total</th><th>NRR</th></tr></thead>
+      <tbody>{% for row in table %}
+        <tr><td>{{ row.rank }}</td><td>{{ row.name }}</td><td>{{ row.group_no }}</td><td>{{ row.pot_no or '—' }}</td>
+        <td>{{ row.played }}</td><td>{{ row.starting_points }}</td><td>{{ row.match_points }}</td>
+        <td>{{ row.adjustment }}</td><td>{{ row.points }}</td><td>{{ '%+.3f' | format(row.nrr) }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+  </section>
+  {% if report %}
+  <section>
+    <h2>Schedule fairness</h2>
+    <a href="{{ url_for('admin_tournament_studio', tournament_id=t.id, stage=stage.position, export='fairness') }}">Export fairness report</a>
+    <p>{{ report.total_fixtures }} fixtures · Minimum rematch spacing {{ report.minimum_rematch_spacing or '—' }} rounds
+       {% if report.seeding_basis %} · Seeded by {{ report.seeding_basis }}{% endif %}</p>
+    {% if report.violations %}<ul>{% for message in report.violations %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
+    <label>Fairness team <select id="studio-fair-team"><option value="">All teams</option>
+      {% for id in report.teams %}<option value="{{ id }}">{{ team_names[id] }}</option>{% endfor %}</select></label>
+    {% if report.pot_by_team %}
+    <label>Scheduling pot <select id="studio-fair-pot"><option value="">All pots</option>
+      {% for pot in report.pot_by_team.values() | unique | sort %}<option value="{{ pot }}">Pot {{ pot }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <div class="scroll"><table>
+      <thead><tr><th>Team</th><th>Matches</th><th>Home</th><th>Away</th><th>Byes</th><th>Unique</th><th>Repeats</th><th>By pot (matches / distinct / repeats)</th><th>Home run</th><th>Away run</th><th>Opponent strength</th></tr></thead>
+      <tbody>{% for id, row in report.teams.items() %}
+        <tr data-fair-team="{{ id }}" data-fair-pot="{{ report.pot_by_team.get(id, '') }}"><td>{{ team_names[id] }}</td><td>{{ row.matches }}</td><td>{{ row.home }}</td>
+        <td>{{ row.away }}</td><td>{{ row.byes }}</td><td>{{ row.unique_opponents }}</td><td>{{ row.repeat_opponents }}</td>
+        <td>{% for count in row.matches_by_pot %}<span>Pot {{ loop.index }} {{ count }}/{{ row.unique_by_pot[loop.index0] }}/{{ row.repeats_by_pot[loop.index0] }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td><td>{{ row.longest_home_run }}</td><td>{{ row.longest_away_run }}</td>
+        <td>{{ '%.2f' | format(row.average_opponent_strength) if row.average_opponent_strength is not none else '—' }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    <details><summary>Opponent matrix</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>Team</th>{% for id in report.teams %}<th>{{ team_names[id] }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for id, opponents in report.opponent_matrix.items() %}<tr data-fair-team="{{ id }}" data-fair-pot="{{ report.pot_by_team.get(id, '') }}"><th>{{ team_names[id] }}</th>
+          {% for count in opponents.values() %}<td>{{ count }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </section>
+  {% endif %}
+  {% if fixtures or (pending and pending[2]) %}
+  <section>
+    <h2>Fixtures</h2>
+    {% if fixtures %}<a href="{{ url_for('admin_tournament_studio', tournament_id=t.id, stage=stage.position, export='fixtures') }}">Export fixtures</a>{% endif %}
+    <label>Team filter <select id="studio-team-filter"><option value="">All teams</option>
+       {% for id, name in team_names.items() %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select></label>
+    <label>Round filter <input id="studio-round-filter" type="number" min="1" placeholder="All rounds"></label>
+    <div class="scroll"><table id="studio-fixtures">
+      <thead><tr><th>Round</th><th>Fixture</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for f in fixtures %}
+        <tr data-round="{{ f.round_no }}" data-teams="{{ f.team1_id }},{{ f.team2_id }}"><td>{{ f.round_no }}</td>
+          <td>{{ team_names.get(f.team1_id, f.slot1_label) }} vs {{ team_names.get(f.team2_id, f.slot2_label) }}</td><td>{{ f.status }}</td></tr>
+      {% endfor %}
+      {% if not fixtures and pending and pending[2] %}
+        {% for pairs in pending[2][0] %}{% set round = loop.index %}
+          {% for home, away in pairs %}<tr data-round="{{ round }}" data-teams="{{ home }},{{ away }}"><td>{{ round }}</td>
+            <td>{{ team_names[home] }} vs {{ team_names[away] }}</td><td>Preview</td></tr>{% endfor %}
+        {% endfor %}
+      {% endif %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+  {% if history %}
+  <section><h2>Transition history</h2>
+    {% for event in history %}
+    <details><summary>{{ event.created_at }} · {{ event.action | capitalize }}</summary><pre>{{ event.details | tojson(indent=2) }}</pre></details>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+<script>
+(() => {
+  const fixtures = document.querySelectorAll('#studio-fixtures tbody tr');
+  const team = document.getElementById('studio-team-filter');
+  const round = document.getElementById('studio-round-filter');
+  function filterFixtures() {
+    fixtures.forEach(row => {
+      row.hidden = (team.value && !row.dataset.teams.split(',').includes(team.value))
+        || (round.value && row.dataset.round !== round.value);
+    });
+  }
+  team?.addEventListener('change', filterFixtures);
+  round?.addEventListener('input', filterFixtures);
+  const fairTeam = document.getElementById('studio-fair-team');
+  const fairPot = document.getElementById('studio-fair-pot');
+  function filterFairness() {
+    document.querySelectorAll('[data-fair-team]').forEach(row => {
+      row.hidden = (fairTeam.value && row.dataset.fairTeam !== fairTeam.value)
+        || (fairPot?.value && row.dataset.fairPot !== fairPot.value);
+    });
+  }
+  fairTeam?.addEventListener('change', filterFairness);
+  fairPot?.addEventListener('change', filterFairness);
+  const editor = document.getElementById('studio-plan');
+  if (!editor) return;
+  const order = document.getElementById('studio-stage-order');
+  function setPlan(plan) {
+    editor.value = JSON.stringify(plan, null, 2);
+    renderOrder();
+  }
+  const potEditor = document.getElementById('studio-pot-editor');
+  const pots = document.getElementById('studio-pots');
+  const teams = {{ team_names | tojson }};
+  let potAssignments = {};
+  function renderPots(spec) {
+    const sizes = spec?.pots?.map(pot => pot.length) || spec?.pot_sizes || [];
+    potEditor.hidden = spec?.format !== 'pbrr' || !sizes.length;
+    if (potEditor.hidden) return;
+    if (spec.pots) {
+      potAssignments = {};
+      spec.pots.forEach((pot, index) => pot.forEach(team => { potAssignments[team] = index; }));
+    } else {
+      potAssignments = {};
+      let offset = 0;
+      sizes.forEach((size, index) => {
+        Object.keys(teams).slice(offset, offset + size).forEach(team => { potAssignments[team] = index; });
+        offset += size;
+      });
+    }
+    function draw() {
+      pots.replaceChildren();
+      sizes.forEach((size, index) => {
+        const card = document.createElement('section');
+        const members = Object.keys(teams).filter(team => potAssignments[team] === index);
+        const title = document.createElement('h3');
+        title.textContent = 'Pot ' + (index + 1) + ' · ' + members.length + '/' + size;
+        card.append(title);
+        card.addEventListener('dragover', event => event.preventDefault());
+        card.addEventListener('drop', event => {
+          event.preventDefault();
+          const team = event.dataTransfer.getData('text/plain');
+          if (Object.hasOwn(teams, team)) { potAssignments[team] = index; draw(); }
+        });
+        members.forEach(team => {
+          const label = document.createElement('label');
+          label.draggable = true;
+          label.textContent = teams[team] + ' ';
+          label.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', team));
+          const select = document.createElement('select');
+          select.setAttribute('aria-label', 'Scheduling pot for ' + teams[team]);
+          sizes.forEach((_, i) => select.add(new Option('Pot ' + (i + 1), i, false, i === index)));
+          select.addEventListener('change', () => { potAssignments[team] = Number(select.value); draw(); });
+          label.append(select);
+          card.append(label, document.createElement('br'));
+        });
+        pots.append(card);
+      });
+    }
+    document.getElementById('studio-use-pots').onclick = () => {
+      const plan = JSON.parse(editor.value);
+      plan[0].pots = sizes.map((_, index) =>
+        Object.keys(teams).filter(team => potAssignments[team] === index).map(Number));
+      plan[0].seeding = 'manual';
+      plan[0].seeding_basis = 'Manual pot assignments';
+      setPlan(plan);
+    };
+    draw();
+  }
+  function renderOrder() {
+    order.replaceChildren();
+    let plan;
+    try { plan = JSON.parse(editor.value); } catch { return; }
+    if (!Array.isArray(plan)) return;
+    renderPots(plan[0]);
+    plan.forEach((stage, index) => {
+      const row = document.createElement('li');
+      row.textContent = (stage?.name || 'Untitled stage') + ' ';
+      const actions = [
+        ['Move up', () => { if (index) [plan[index - 1], plan[index]] = [plan[index], plan[index - 1]]; }],
+        ['Move down', () => { if (index + 1 < plan.length) [plan[index], plan[index + 1]] = [plan[index + 1], plan[index]]; }],
+        ['Remove', () => plan.splice(index, 1)],
+      ];
+      actions.forEach(([label, run]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn';
+        button.textContent = label;
+        button.addEventListener('click', () => { run(); setPlan(plan); });
+        row.append(button);
+      });
+      order.append(row);
+    });
+  }
+  editor.addEventListener('input', renderOrder);
+  document.getElementById('studio-preset').addEventListener('click', () => setPlan({{ preset | tojson }}));
+  document.getElementById('studio-add').addEventListener('click', () => {
+    try { setPlan([...JSON.parse(editor.value), {name: 'New stage', teams: {{ team_names | length }}, format: 'single'}]); }
+    catch { editor.focus(); }
+  });
+  renderOrder();
+})();
+</script>
+{% endblock %}

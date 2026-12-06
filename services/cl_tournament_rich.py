@@ -307,6 +307,9 @@ def team_schedule_blocks(session, tour, team, viewer_tg_id=None, limit=40):
     Nothing is dropped. ``limit`` caps how many fixtures the open table holds,
     and a longer list continues in a second, collapsed one.
     """
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tour.id):
+        return None
     from models import TournamentMatch
     blocks, _ = _team_heading(session, tour, team, viewer_tg_id, "🗓️", owners=True)
     from services import league_schedule_service
@@ -704,6 +707,9 @@ def render_blocks(session, tour, view, viewer_tg_id=None):
     to send the HTML rendering: a broken block builder must never cost a player
     the answer.
     """
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tour.id) and view != "injuries":
+        return None
     try:
         if view == "table":
             return table_blocks(session, tour)

@@ -1,0 +1,447 @@
+"""Integration tests for the opt-in tournament stages on isolated SQLite databases."""
+
+from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
+from threading import Barrier
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from services import pot_round_robin as pbrr
+from services import tournament_studio as studio
+
+
+def setup_tour(session, count=15, *, plan=None):
+    from models import Tournament, TournamentTeam, User
+
+    tour = Tournament(name="Studio test cup", kind="letsplay", format="League",
+                      status="active", is_active=True, overs=20)
+    session.add(tour)
+    session.flush()
+    for i in range(count):
+        session.add(User(telegram_id=101 + i))
+        session.add(TournamentTeam(tournament_id=tour.id, user_tg_id=101 + i,
+                                   name=f"Team {i + 1}"))
+    session.flush()
+    if plan is not None:
+        studio.save_plan(session, tour.id, plan)
+    return tour
+
+
+@pytest.fixture
+def database(tmp_path):
+    from models import Base
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'studio.sqlite'}")
+    Base.metadata.create_all(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def result(session, fixture, winner="1"):
+    from services.tournament_service import record_manual_result
+
+    return record_manual_result(session, fixture.id, inn1_runs=160, inn1_wickets=4, inn1_overs=20,
+                                inn2_runs=130, inn2_wickets=8, inn2_overs=20, winner_slot=winner)
+
+
+def finish_stage(session, stage):
+    for fixture in studio.match_query(session, stage).order_by("match_no").all():
+        result(session, fixture)
+
+
+def test_preset_end_to_end_and_independent_stats(database):
+    from models import Tournament, TournamentHonour, TournamentMatch, TournamentPrizePayout, TournamentTeam
+    from services import tournament_awards, tournament_service as ts, tournament_webapp as webapp
+    from services.scorecard_import import record_import
+
+    with Session(database, autoflush=False) as session:
+        plan = studio.preset()
+        plan[1]["automatic"] = True
+        plan[2]["automatic"] = True
+        tour = setup_tour(session, plan=plan)
+        tournament_awards.set_prize(tour, "champion", 100, 0)
+        tid = tour.id
+        assert studio.publish(session, tid, 1) == 165
+        session.commit()
+    with Session(database, autoflush=False) as session:
+        tour = session.get(Tournament, tid)
+        first, middle, bracket = studio.stages(session, tid)
+        ids = studio._team_ids(session, tid)
+        assert len(ids) == 15
+        members = studio._members(session, first)
+        assert {pot: sum(m.pot_no == pot for m in members) for pot in (1, 2, 3)} == {1: 5, 2: 5, 3: 5}
+        assert {m.group_no for m in members} == {1}
+        report = studio.published_fairness(session, first)
+        assert report["total_fixtures"] == 165
+        assert all((row["matches"], row["home"], row["away"]) == (22, 11, 11)
+                   for row in report["teams"].values())
+        assert studio.publish(session, tid, 1) == 0
+        with pytest.raises(ValueError, match="previous stage"):
+            studio.preview(session, middle)
+        fixtures = studio.match_query(session, first).order_by("match_no").all()
+        player = session.query(TournamentTeam).filter_by(id=fixtures[0].team1_id).one()
+        user_id = session.query(TournamentTeam).filter_by(id=player.id).one().user_tg_id
+        from models import User
+        player_id = session.query(User).filter_by(telegram_id=user_id).one().id
+        for stage in (first, middle):
+            fixtures = studio.match_query(session, stage).order_by("match_no").all()
+            assert len(fixtures) == (165 if stage.position == 1 else 28)
+            if stage.position == 2:
+                table = studio.stage_table(session, stage)
+                assert len(table) == 8
+                assert sorted(row["starting_points"] for row in table) == [0, 0, 1, 1, 2, 2, 3, 4]
+                assert all(row["played"] == row["nrr"] == row["match_points"] == 0 for row in table)
+            sample = fixtures[0]
+            teams = [session.get(TournamentTeam, pk) for pk in (sample.team1_id, sample.team2_id)]
+            record_import(session, dict(
+                fixture=sample, swap_sides=False, winner_team_id=sample.team1_id, result_text="Won",
+                innings=[dict(team=team, runs=runs, wickets=5, balls=120)
+                         for team, runs in zip(teams, (160, 130))],
+                lines=[dict(user_id=player_id, name="Test batter", team_name=player.name,
+                            batted=True, bat_runs=55, bat_balls=38)]
+            ))
+            for fixture in fixtures[1:]:
+                result(session, fixture)
+            assert ts.tournament_champion(session, tid) is None
+            assert session.query(TournamentPrizePayout).count() == 0
+            assert session.query(TournamentHonour).count() == 0
+        q1, elim, q2, final = studio.match_query(session, bracket).order_by("match_no").all()
+        assert len(studio._members(session, bracket)) == 4
+        # Reverse completion order exercises the named bracket slots.
+        result(session, elim)
+        result(session, q1)
+        assert (q2.team1_id, q2.team2_id) == (q1.team2_id, elim.winner_team_id)
+        result(session, q2)
+        assert (final.team1_id, final.team2_id) == (q1.winner_team_id, q2.winner_team_id)
+        assert session.query(TournamentPrizePayout).count() == 0
+        result(session, final)
+        assert ts.tournament_champion(session, tid).id == final.winner_team_id
+        assert session.query(TournamentHonour).filter_by(tournament_id=tid, award="champion").count() == 1
+        payouts = session.query(TournamentPrizePayout).filter_by(tournament_id=tid).all()
+        assert len(payouts) == 1 and payouts[0].status == "paid"
+        tournament_awards.finalize(session, tour)
+        assert session.get(User, payouts[0].user_id).total_coins == 100
+        assert session.query(TournamentPrizePayout).filter_by(tournament_id=tid).count() == 1
+        assert [s.state for s in studio.stages(session, tid)] == ["completed"] * 3
+        assert session.query(TournamentMatch).filter_by(tournament_id=tid, status="completed").count() == 197
+        assert [n for n, in session.query(TournamentMatch.match_no).order_by(TournamentMatch.match_no)] == list(range(1, 198))
+        assert studio._team_ids(session, tid) == ids
+        ts.recompute_player_stats(session, tid)
+        session.flush()
+        overall = ts.stat_leaders(session, tid)["most_runs"][0]
+        assert (overall.bat_runs, overall.matches) == (110, 2)
+        assert ts.stat_leaders(session, tid, stage_id=middle.id)["most_runs"][0].bat_runs == 55
+        assert len(first.final_table) == 15 and all(row["played"] == 22 for row in first.final_table)
+        assert len(middle.final_table) == 8 and all(row["played"] == 7 for row in middle.final_table)
+        payload = webapp.tournament_payload(session, tour)
+        assert [stage["fixtures"] for stage in payload["competition_stages"]] == [165, 28, 4]
+        assert len(payload["fixtures"]) == 197
+
+
+def test_reciprocal_pots_and_custom_feasibility():
+    pots = [[1, 2], [3, 4, 5, 6]]
+    quotas = [[1, 2], [1, 2]]
+    rounds = pbrr.build_schedule(pots, quotas, target=8, seed=190)
+    assert rounds == pbrr.build_schedule(pots, quotas, target=8, seed=190)
+    report = pbrr.fairness_report(range(1, 7), rounds, pots=pots)
+    matrix = report["opponent_matrix"]
+    assert report["total_fixtures"] == 24
+    for a, b in combinations(matrix, 2):
+        assert matrix[a][b] == matrix[b][a] in {1, 2}
+    assert all(row["home"] == row["away"] == 4 for row in report["teams"].values())
+    assert report["teams"][1]["matches_by_pot"] == [2, 6]
+    assert report["teams"][3]["matches_by_pot"] == [3, 5]
+    with pytest.raises(ValueError, match="reciprocal"):
+        pbrr.build_schedule(pots, [[1, 1], [1, 2]])
+    with pytest.raises(ValueError, match="internal repeat slots"):
+        pbrr.build_schedule([[1, 2, 3]], [[1]])
+    with pytest.raises(ValueError, match="match target"):
+        pbrr.build_schedule(pots, quotas, target=9)
+    with pytest.raises(ValueError, match="rounds between rematches"):
+        pbrr.build_schedule(pots, quotas, min_spacing=100)
+
+
+def test_concurrent_last_results_and_publication_retry(database):
+    from models import TournamentMatch
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="League", teams=4, format="single", qualification={"overall": 2}),
+            dict(name="Final", teams=2, format="elimination", automatic=True),
+        ])
+        tid = tour.id
+        studio.publish(session, tid, 1)
+        league = studio.active_stage(session, tid)
+        fixtures = studio.match_query(session, league).order_by("match_no").all()
+        for fixture in fixtures[:-2]:
+            result(session, fixture)
+        last_ids = [f.id for f in fixtures[-2:]]
+        session.commit()
+
+    barrier = Barrier(2)
+    def finish(pk):
+        with Session(database, autoflush=False) as session:
+            fixture = session.get(TournamentMatch, pk)
+            barrier.wait(timeout=10)
+            result(session, fixture)
+            session.commit()
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(finish, last_ids))
+
+    with Session(database, autoflush=False) as session:
+        stages = studio.stages(session, tid)
+        assert [s.state for s in stages] == ["completed", "active"]
+        assert studio.match_query(session, stages[1]).count() == 1
+        assert studio.publish(session, tid, 2) == 0
+        assert studio.advance(session, tid) == 0
+
+
+def test_correction_invalidates_qualification_and_protects_played_stages(database):
+    from services.tournament_service import delete_tournament_match
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="League", teams=4, format="single", qualification={"overall": 3}),
+            dict(name="Championship", teams=3, format="single", automatic=True),
+        ])
+        studio.publish(session, tour.id, 1)
+        league, championship = studio.stages(session, tour.id)
+        finish_stage(session, league)
+        original = studio.match_query(session, league).order_by("match_no").first()
+        stale_revision = championship.source_revision
+        delete_tournament_match(session, original.id)
+        assert championship.state == "locked"
+        assert studio.match_query(session, championship).count() == 0
+        result(session, original, "2")
+        assert championship.state == "ready"
+        with pytest.raises(ValueError, match="preview changed"):
+            studio.publish(session, tour.id, 2, expected_revision=stale_revision)
+        studio.publish(session, tour.id, 2, expected_revision=championship.source_revision)
+        second_fixture = studio.match_query(session, championship).order_by("match_no").first()
+        result(session, second_fixture)
+        with pytest.raises(ValueError, match="has started"):
+            delete_tournament_match(session, original.id)
+        assert studio.match_query(session, championship).count() == 3
+        assert original.status == "completed"
+
+
+def test_preview_release_and_legacy_opt_in(database):
+    from services import cl_tournament_view as telegram, league_schedule_service as scheduler
+    from services.tournament_service import points_table
+
+    with Session(database, autoflush=False) as session:
+        legacy = setup_tour(session, 4)
+        legacy.league_format = "single_rr"
+        assert scheduler.generate_schedule(session, legacy.id) == 6
+        with pytest.raises(ValueError, match="no existing fixtures"):
+            studio.save_plan(session, legacy.id, [dict(name="League", teams=4, format="single")])
+        assert not studio.is_enabled(session, legacy.id)
+        assert len(points_table(session, legacy.id)) == 4
+
+        from models import Tournament, TournamentTeam
+        staged = Tournament(name="Another cup", status="active", kind="letsplay")
+        session.add(staged)
+        session.flush()
+        for i in range(4):
+            session.add(TournamentTeam(tournament_id=staged.id, user_tg_id=i + 101, name=f"Team {i}"))
+        session.flush()
+        studio.save_plan(session, staged.id, [dict(name="Custom League", teams=4, format="single",
+                                                  release_mode="manual", deadline_hours=48)])
+        studio.publish(session, staged.id, 1)
+        stage = studio.active_stage(session, staged.id)
+        locked = studio.match_query(session, stage).filter_by(round_no=2).first()
+        assert not scheduler.fixture_in_open_round(session, locked)
+        assert scheduler.reserve_fixture(session, staged.id, locked.team1_id, locked.team2_id) is None
+        assert "Custom League" in telegram.render_studio(session, staged, "overview")
+        assert "Custom League" in telegram.render_studio(session, staged, "table")
+        assert "No released fixtures" in telegram.render_studio(session, staged, "fixtures", round_no=2)
+        assert scheduler.open_next_rounds(session, staged, 1)
+        assert scheduler.fixture_in_open_round(session, locked)
+
+
+def test_studio_admin_preview_and_exports(database, monkeypatch):
+    from admin import app
+    import admin
+
+    original = app.config["WTF_CSRF_ENABLED"]
+    app.config["WTF_CSRF_ENABLED"] = False
+    monkeypatch.setattr(admin, "get_session", lambda: Session(database, autoflush=False))
+    try:
+        with Session(database, autoflush=False) as session:
+            tour = setup_tour(session)
+            tid = tour.id
+            session.commit()
+        with app.test_client() as client:
+            with client.session_transaction() as auth:
+                auth["admin"] = True
+                auth["admin_user"] = "studio-test"
+            url = f"/tournaments/{tid}/studio"
+            assert b"Stage plan" in client.get(url).data
+            import json
+            response = client.post(url, data={"action": "save", "plan": json.dumps(studio.preset())},
+                                   follow_redirects=True)
+            assert response.status_code == 200 and b"165 fixtures" in response.data
+            assert b"Opponent matrix" in response.data
+            response = client.post(url, data={"action": "publish", "position": 1, "revision": 0},
+                                   follow_redirects=True)
+            assert response.status_code == 200 and b"165 remaining" in response.data
+            export = client.get(url + "?stage=1&export=fixtures")
+            assert export.mimetype == "text/csv"
+            assert len(export.get_data(as_text=True).splitlines()) == 166
+    finally:
+        app.config["WTF_CSRF_ENABLED"] = original
+
+
+def test_seeded_quota_only_coverage_and_protected_opponent():
+    rounds = pbrr.build_schedule([[1, 2, 3, 4], [5, 6, 7, 8]], [[1, 1], [1, 1]],
+                                 target=2, base_coverage="quota_only", max_meetings=1,
+                                 protected=[(1, 5)], seed=2)
+    report = pbrr.fairness_report(range(1, 9), rounds)
+    assert report["total_fixtures"] == 8
+    assert report["opponent_matrix"][1][5] == 1
+    assert all(row["home"] == row["away"] == 1 for row in report["teams"].values())
+
+
+def test_rank_normalization_and_head_to_head():
+    from types import SimpleNamespace
+    match = SimpleNamespace(team1_id=1, team2_id=2, winner_team_id=2, result_type="win",
+                            inn1_runs=160, inn1_balls=120, inn2_runs=161, inn2_balls=120)
+    rows = studio.standings.tally([(1, "One", 0), (2, "Two", 0)], [match])
+    for row in rows.values():
+        row.points = 2
+        row.sort_order = row.id
+        row.points_percentage = 0.5
+    assert [row.id for row in studio._rank_by_rules(list(rows.values()),
+            ["points_percentage", "head_to_head", "priority"], [match], (2, 1, 0, 1))] == [2, 1]
+
+
+def test_miniapp_stage_navigation_uses_dynamic_names(database):
+    import json
+    from pathlib import Path
+    import shutil
+    import subprocess
+    from services.tournament_webapp import tournament_payload
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("MiniApp render test requires Node.js")
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="Opening Field", teams=4, format="single"),
+            dict(name="Gold Round", teams=3, format="single"),
+        ])
+        studio.publish(session, tour.id, 1)
+        finish_stage(session, studio.active_stage(session, tour.id))
+        studio.publish(session, tour.id, 2)
+        payload = tournament_payload(session, tour)
+    script = """
+    const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+    const page = fs.readFileSync(process.argv[1], 'utf8');
+    const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const content = {innerHTML:''};
+    const context = vm.createContext({document:{getElementById:() => content,addEventListener:() => {}},
+      window:{addEventListener:() => {}}, sessionStorage:{getItem:() => null}, escapeHtml:String, payload});
+    vm.runInContext(page.slice(page.indexOf('const TN_SUBS ='),
+      page.indexOf('// Scorecard for a tournament fixture')), context);
+    vm.runInContext("tnData=payload; tnSub='overview'; renderTournament()", context);
+    assert.match(content.innerHTML,/Road to the Final/);
+    vm.runInContext("tnSub='stage-'+payload.competition_stages[1].id; renderTournament()", context);
+    assert.match(content.innerHTML,/Gold Round/);
+    assert.match(content.innerHTML,/Starting 0/);
+    vm.runInContext("tnSub='matches'; tnFixtureStage=payload.competition_stages[1].id; renderTournament()", context);
+    assert.match(content.innerHTML,/All stages/);
+    assert.match(content.innerHTML,/Gold Round/);
+    """
+    template = Path(__file__).resolve().parents[1] / "templates/webapp.html"
+    run = subprocess.run([node, "-e", script, str(template)], input=json.dumps(payload),
+                         text=True, capture_output=True, timeout=15)
+    assert run.returncode == 0, run.stderr
+
+
+def test_additive_migration_keeps_legacy_fixture(monkeypatch, database):
+    import database as db
+    from sqlalchemy import inspect, text
+
+    monkeypatch.setattr(db, "engine", database)
+    from models import Tournament, TournamentMatch
+    with Session(database) as session:
+        session.add(Tournament(id=9, name="Legacy", status="completed"))
+        session.flush()
+        session.add(TournamentMatch(id=99, tournament_id=9, status="completed", stage="league",
+                                    match_no=7, round_no=3, inn1_runs=184))
+        session.commit()
+    with database.begin() as conn:
+        old_schema = conn.execute(text("SELECT sql FROM sqlite_master WHERE name='tournament_matches'")).scalar()
+        old_schema = "\n".join(line for line in old_schema.splitlines()
+                               if "tournament_stage_id" not in line)
+        conn.execute(text(old_schema.replace("CREATE TABLE tournament_matches", "CREATE TABLE old_matches")))
+        conn.execute(text("INSERT INTO old_matches (id, tournament_id, status, stage, match_no, round_no, inn1_runs) "
+                          "SELECT id, tournament_id, status, stage, match_no, round_no, inn1_runs FROM tournament_matches"))
+        conn.execute(text("DROP TABLE tournament_matches"))
+        conn.execute(text("ALTER TABLE old_matches RENAME TO tournament_matches"))
+    db._migrate_add_columns()
+    db._migrate_add_columns()
+    with database.connect() as conn:
+        row = conn.execute(text("SELECT status, match_no, round_no, inn1_runs, tournament_stage_id "
+                                "FROM tournament_matches WHERE id=99")).one()
+        assert tuple(row) == ("completed", 7, 3, 184, None)
+    indices = {index["name"] for index in inspect(database).get_indexes("tournament_matches")}
+    assert {"ix_tournament_matches_tournament_stage_id", "uq_tournament_studio_match_no"} <= indices
+
+
+def test_stage_publication_outbox_is_deduplicated(database, monkeypatch):
+    from models import Tournament, TournamentChannelPost
+    from services import tournament_channels as channels
+
+    monkeypatch.setattr(channels, "fallback_card", lambda caption: b"card")
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[dict(name="Round", teams=4, format="single")])
+        tid = tour.id
+        channels.set_channels(tour, "@studio_test")
+        assert studio.publish(session, tid, 1) == 6
+        session.commit()
+    with Session(database, autoflush=False) as session:
+        assert studio.publish(session, tid, 1) == 0
+        posts = session.query(TournamentChannelPost).filter_by(tournament_id=tid).all()
+        assert {post.event_key.rsplit(":", 1)[-1] for post in posts} == {"format", "fixtures"}
+        assert {post.chat_id for post in posts} == {"@studio_test"}
+        studio.rollback(session, tid, 1)
+        assert all(post.status == "cancelled" for post in posts)
+        assert session.get(Tournament, tid).schedule_generated is False
+
+
+def test_create_studio_tournament_from_admin_team_selection(database, monkeypatch):
+    from admin import app
+    import admin
+    from models import ChallengeLeague, ChallengeMode, ChallengeTeam, Tournament, TournamentMatch
+
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
+    monkeypatch.setattr(admin, "get_session", lambda: Session(database, autoflush=False))
+    with Session(database) as session:
+        mode = ChallengeMode(name="Studio Mode")
+        session.add(mode)
+        session.flush()
+        league = ChallengeLeague(mode_id=mode.id, name="Studio League", short_code="STU")
+        session.add(league)
+        session.flush()
+        field = [ChallengeTeam(league_id=league.id, name=f"Franchise {index}") for index in range(4)]
+        session.add_all(field)
+        session.flush()
+        league_id, field_ids = league.id, [team.id for team in field]
+        session.commit()
+    with app.test_client() as client:
+        with client.session_transaction() as auth:
+            auth["admin"] = True
+        response = client.post("/tournaments", data={
+            "action": "create_tournament", "tour_format": "tournament_studio",
+            "name": "New Studio Cup", "league_id": league_id, "team_ids": field_ids,
+        })
+        assert response.status_code == 302 and response.location.endswith("/studio")
+    with Session(database) as session:
+        tour = session.query(Tournament).filter_by(name="New Studio Cup").one()
+        stage, = studio.stages(session, tour.id)
+        assert stage.state == "draft" and stage.config["teams"] == 4
+        assert session.query(TournamentMatch).filter_by(tournament_id=tour.id).count() == 0

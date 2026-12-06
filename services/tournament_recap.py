@@ -9,7 +9,7 @@ and who plays whom next.
 import logging
 from html import escape
 
-from models import Tournament, TournamentMatch, TournamentTeam
+from models import Tournament, TournamentTeam
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +28,12 @@ def _score(runs, wkts, balls):
 
 
 def round_fixtures(session, tid, round_no):
+    from models import TournamentMatch
+    from services.league_schedule_service import _active_round_scope
+
     return (session.query(TournamentMatch)
             .filter(TournamentMatch.tournament_id == int(tid),
+                    _active_round_scope(session, tid),
                     TournamentMatch.stage.in_(("league", "group")),
                     TournamentMatch.round_no == int(round_no))
             .order_by(TournamentMatch.match_no, TournamentMatch.id).all())
@@ -38,6 +42,14 @@ def round_fixtures(session, tid, round_no):
 def movers(session, tour, round_no):
     """``{team_id: (old_position, new_position)}`` for the teams that moved."""
     from services import standings, tournament_service
+    from services import tournament_studio as studio
+    stage = studio.active_stage(session, tour.id)
+    if stage:
+        before = {row["id"]: row["rank"] for row in studio.stage_table(
+            session, stage, through_round=round_no - 1)}
+        after = studio.stage_table(session, stage, through_round=round_no)
+        return {row["id"]: (before[row["id"]], row["rank"]) for row in after
+                if before[row["id"]] != row["rank"]}
     teams = (session.query(TournamentTeam).filter_by(tournament_id=tour.id).all())
     meta = [(t.id, t.name, t.points_adjust) for t in teams]
     before_matches = tournament_service.completed_league_matches(

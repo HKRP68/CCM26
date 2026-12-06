@@ -144,7 +144,7 @@ def open_round_pending(session, tour):
     rows = mrs.pending_fixtures(session, tour.id)
     batch = lss.release_mode(tour) in lss.BATCH_RELEASE_MODES
     return rnd, [f for f in rows
-                 if (f.stage or "") in lss.LEAGUE_STAGES and
+                 if (f.tournament_stage_id is not None or (f.stage or "") in lss.LEAGUE_STAGES) and
                  (0 < int(f.round_no or 0) <= rnd if batch else int(f.round_no or 0) == rnd)]
 
 
@@ -172,15 +172,21 @@ def set_round_hours(session, tour, hours, now=None):
     return tour
 
 
-def extend_deadline(session, tour, hours, now=None, *, expected_round=None):
+def extend_deadline(session, tour, hours, now=None, *, expected_round=None, expected_stage=None):
     """Push the open round's deadline back by ``hours``. Caller commits."""
     from services import league_schedule_service as lss
     now = now or datetime.utcnow()
+    if expected_stage is not None:
+        from services.tournament_studio import _lock, active_stage
+        tour = _lock(session, tour.id)
+        active = active_stage(session, tour.id)
+        if active is None or active.id != expected_stage:
+            raise ValueError("This stage has ended. Use /tdeadline for the active stage.")
     rnd = lss.deadline_round(session, tour)
     if rnd is None:
         raise ValueError("No league round is open right now.")
     phased = lss.release_mode(tour) == "phased"
-    if expected_round is not None and (rnd != expected_round or not phased):
+    if expected_round is not None and (rnd != expected_round or (expected_stage is None and not phased)):
         raise ValueError("This batch has finished. Use /tdeadline for the current batch.")
     if phased:
         update_round_clock(session, tour, now, rnd=rnd)
@@ -298,7 +304,8 @@ def _expired_post(session, tour, rnd, pending):
             buttons.append([(f"✅ {a[:14]}", f"tsim_{fx.id}_1"),
                             (f"✅ {b[:14]}", f"tsim_{fx.id}_2"),
                             (f"🎲 {tag}", f"tsim_{fx.id}_random")])
-    suffix = f"_{rnd}" if mode == "phased" else ""
+    stage_id = pending[0].tournament_stage_id if pending else None
+    suffix = f"_{rnd}_s{stage_id}" if stage_id else f"_{rnd}" if mode == "phased" else ""
     buttons.append([("⏳ +24h", f"{CB_EXTEND}{tour.id}_24{suffix}"),
                     ("⏳ +48h", f"{CB_EXTEND}{tour.id}_48{suffix}")])
     lines += ["", "Nothing is simulated automatically. A tournament admin can "
@@ -357,6 +364,7 @@ def _completed_round(session, tour, rnd):
         return max(0, int(rnd) - 1)
     top = (session.query(func.max(TournamentMatch.round_no))
            .filter(TournamentMatch.tournament_id == tour.id,
+                   lss._active_round_scope(session, tour.id),
                    TournamentMatch.stage.in_(lss.LEAGUE_STAGES)).scalar())
     return int(top or 0)
 
@@ -365,6 +373,10 @@ def _recap_posts(session, tour, now, first_look):
     """A recap for each league round finished since the last one posted."""
     from services import league_schedule_service as lss
     from services.tournament_recap import render_round_recap
+    from services import tournament_studio as studio
+    active = studio.active_stage(session, tour.id)
+    if active and active.config["format"] in studio.BRACKET_FORMATS:
+        return []
     if first_look:
         return []
     done = _completed_round(session, tour, lss.current_round(session, tour.id))
@@ -432,6 +444,13 @@ def tick(session, tour, now=None):
             session.flush()
             return posts
         return []
+    from models import TournamentMatch
+    from services import tournament_studio as studio
+    active = studio.active_stage(session, tour.id)
+    if active and not studio.match_query(session, active).filter(
+        TournamentMatch.status != "completed"
+    ).first():
+        studio.advance(session, tour.id)
     released = lss.release_scheduled_rounds(session, tour, now=now)
     rnd = lss.deadline_round(session, tour)
     current = lss.current_round(session, tour.id)

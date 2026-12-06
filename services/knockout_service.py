@@ -242,7 +242,7 @@ def _build_ipl_playoffs(session, tid, seeds):
 # Custom bracket from JSON
 # ──────────────────────────────────────────────────────────────────────
 
-def _build_custom(session, tid, config_json):
+def _build_custom(session, tid, config_json, *, seed_ids=None):
     """Build a bracket from a JSON spec. Schema::
 
         {
@@ -265,11 +265,26 @@ def _build_custom(session, tid, config_json):
     if not specs:
         raise ValueError("Custom knockout config has no 'matches'.")
 
-    combined = tournament_service.points_table(session, tid)
-    groups = {g.name: g for g in
-              session.query(TournamentGroup).filter_by(tournament_id=tid).all()}
-    group_tables = {name: tournament_service.points_table(session, tid, group_id=g.id)
-                    for name, g in groups.items()}
+    if seed_ids is None:
+        combined = tournament_service.points_table(session, tid)
+        groups = session.query(TournamentGroup).filter_by(tournament_id=tid).all()
+        group_tables = {g.name: tournament_service.points_table(session, tid, group_id=g.id)
+                        for g in groups}
+    else:
+        from types import SimpleNamespace
+        combined = [SimpleNamespace(id=team) for team in seed_ids]
+        group_tables = {}
+        finals = [spec for spec in specs if spec.get("stage") == "final"]
+        if len(finals) != 1 or specs[-1] is not finals[0]:
+            raise ValueError("The bracket must end with exactly one final.")
+        prior = set()
+        for n, spec in enumerate(specs, 1):
+            for slot in ("slot1", "slot2"):
+                ref = spec.get(slot, {})
+                for feed in ("winner_of", "loser_of"):
+                    if feed in ref and ref[feed] not in prior:
+                        raise ValueError("Bracket feeds must reference an earlier fixture.")
+            prior.add(spec.get("key") or "m%d" % n)
 
     # ── Validate the whole spec up front so a bad config never creates fixtures ──
     keys = set()
@@ -363,6 +378,8 @@ def generate_knockout(session, tournament_id):
     tour = session.get(Tournament, tid)
     if not tour:
         return 0
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tid)
     ktype = (tour.knockout_type or "").strip()
     if not ktype:
         raise ValueError("Pick a knockout type first.")
@@ -453,6 +470,22 @@ def advance_bracket(session, completed_match):
         nxt = session.get(TournamentMatch, target_match_id)
         if not nxt or nxt.status == "completed":
             return
+        if nxt.tournament_stage_id is not None:
+            if nxt.status != "scheduled" or team_id in (nxt.team1_id, nxt.team2_id):
+                return
+            source_label = {
+                "qualifier1": "Qualifier 1", "eliminator": "Eliminator",
+                "qualifier2": "Qualifier 2",
+            }.get(m.stage)
+            if source_label:
+                outcome = "Winner" if team_id == winner_id else "Loser"
+                label = f"{outcome} {source_label}"
+                if nxt.slot1_label == label:
+                    nxt.team1_id = team_id
+                    return
+                if nxt.slot2_label == label:
+                    nxt.team2_id = team_id
+                    return
         if nxt.team1_id is None:
             nxt.team1_id = team_id
         elif nxt.team2_id is None and nxt.team1_id != team_id:
@@ -461,6 +494,9 @@ def advance_bracket(session, completed_match):
     _place(m.feeds_winner_to_id, winner_id)
     _place(m.feeds_loser_to_id, loser_id)
     session.flush()
+    if m.tournament_stage_id is not None and (m.feeds_winner_to_id or m.feeds_loser_to_id):
+        from services.tournament_studio import queue_finalists
+        queue_finalists(session, m)
 
 
 def retract_bracket(session, match):

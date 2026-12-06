@@ -57,7 +57,8 @@ def day_night(fixture, league_index=None):
 def fixture_period(session, fixture):
     from models import TournamentMatch
     fixtures = (session.query(TournamentMatch).filter_by(tournament_id=fixture.tournament_id)
-                .filter(TournamentMatch.stage.in_(('league', 'group')))
+                .filter(TournamentMatch.stage.in_(('league', 'group')),
+                        TournamentMatch.tournament_stage_id == fixture.tournament_stage_id)
                 .order_by(TournamentMatch.match_no, TournamentMatch.round_no, TournamentMatch.id).all())
     index = next((i for i, fx in enumerate(fixtures) if fx.id == fixture.id), 0)
     return day_night(fixture, index)
@@ -146,7 +147,7 @@ def apply_to_draft(session, fixture, draft):
     from models import Tournament
     from services.league_schedule_service import pitch_locked
     tour = session.get(Tournament, fixture.tournament_id)
-    if fixture.pitch_type and (pitch_locked(tour) or is_playoff(fixture)):
+    if fixture.pitch_type and (fixture.tournament_stage_id is not None or pitch_locked(tour) or is_playoff(fixture)):
         draft['pitch_type'] = fixture.pitch_type
     apply_format_to_draft(tour, draft)
     pitch = draft.get('pitch_type') or 'Hard'

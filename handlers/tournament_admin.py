@@ -224,7 +224,7 @@ async def tpoints_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             team = _find_team(session, tour, team_query)
             delta, set_to = _parse_adjustment(points_token)
-            tournament_service.adjust_points(
+            team = tournament_service.adjust_points(
                 session, team.id, delta, set_to=set_to, note=note)
             session.commit()
         except ValueError as exc:
@@ -264,7 +264,7 @@ async def tpointsclear_handler(update: Update, context: ContextTypes.DEFAULT_TYP
             if not query:
                 raise ValueError("Which team? /tpointsclear <TEAM>")
             team = _find_team(session, tour, query)
-            tournament_service.clear_points_adjust(session, team.id)
+            team = tournament_service.clear_points_adjust(session, team.id)
             session.commit()
         except ValueError as exc:
             session.rollback()
@@ -1300,7 +1300,8 @@ async def tdeadline_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await query.answer(NOT_ADMIN, show_alert=True)
         return
     tid, _, rest = (query.data or "")[len(tw.CB_EXTEND):].partition("_")
-    hours, _, batch_end = rest.partition("_")
+    hours, _, suffix = rest.partition("_")
+    batch_end, _, stage = suffix.partition("_s")
     session = get_session()
     try:
         tour = session.get(Tournament, int(tid))
@@ -1308,8 +1309,10 @@ async def tdeadline_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await query.answer("That tournament is gone.", show_alert=True)
             return
         try:
-            tw.extend_deadline(session, tour, int(hours or 24),
-                               expected_round=int(batch_end) if batch_end else None)
+            options = {"expected_round": int(batch_end) if batch_end else None}
+            if stage:
+                options["expected_stage"] = int(stage)
+            tw.extend_deadline(session, tour, int(hours or 24), **options)
             session.commit()
         except ValueError as exc:
             session.rollback()

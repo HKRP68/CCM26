@@ -3367,6 +3367,59 @@ class TournamentTeam(Base):
     )
 
 
+class TournamentStage(Base):
+    """An opt-in competition stage. Legacy fixture labels describe bracket slots."""
+
+    __tablename__ = "tournament_stages"
+    __table_args__ = (
+        UniqueConstraint("tournament_id", "position"),
+        Index("uq_tournament_active_stage", "tournament_id", unique=True,
+              postgresql_where=text("state = 'active'"), sqlite_where=text("state = 'active'")),
+    )
+
+    id = Column(Integer, primary_key=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    position = Column(Integer, nullable=False)
+    name = Column(String(120), nullable=False)
+    state = Column(String(24), nullable=False, default="draft")
+    config = Column(JSON, nullable=False)
+    final_table = Column(JSON)
+    source_revision = Column(Integer, nullable=False, default=0)
+
+
+class TournamentStageMembership(Base):
+    """A stable TournamentTeam's assignment and starting points in one stage."""
+
+    __tablename__ = "tournament_stage_memberships"
+
+    __table_args__ = (UniqueConstraint("stage_id", "seed"),)
+
+    stage_id = Column(Integer, ForeignKey("tournament_stages.id", ondelete="CASCADE"),
+                      primary_key=True)
+    team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="RESTRICT"),
+                     primary_key=True)
+    seed = Column(Integer, nullable=False)
+    group_no = Column(Integer, nullable=False, default=1)
+    pot_no = Column(Integer)
+    starting_points = Column(Float, nullable=False, default=0)
+    adjustment = Column(Integer, nullable=False, default=0)
+    adjustment_note = Column(String(200))
+
+
+class TournamentStageTransition(Base):
+    """Append-only stage publication, qualification and correction history."""
+
+    __tablename__ = "tournament_stage_transitions"
+
+    id = Column(Integer, primary_key=True)
+    stage_id = Column(Integer, ForeignKey("tournament_stages.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    action = Column(String(24), nullable=False)
+    details = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class TournamentMatch(Base):
     """A recorded match played within a tournament."""
     __tablename__ = "tournament_matches"
@@ -3374,6 +3427,9 @@ class TournamentMatch(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
                            nullable=False, index=True)
+    tournament_stage_id = Column(
+        Integer, ForeignKey("tournament_stages.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     match_id = Column(Integer, ForeignKey("matches.id", ondelete="SET NULL"),
                       nullable=True, index=True)
     # Also covers manual/imported fixtures that have no Match row.
@@ -3455,6 +3511,9 @@ class TournamentMatch(Base):
     tournament = relationship("Tournament", back_populates="matches")
 
     __table_args__ = (
+        Index("uq_tournament_studio_match_no", "tournament_id", "match_no", unique=True,
+              postgresql_where=text("tournament_stage_id IS NOT NULL"),
+              sqlite_where=text("tournament_stage_id IS NOT NULL")),
         Index("ix_tournament_match_teams", "tournament_id", "team1_id", "team2_id"),
     )
 

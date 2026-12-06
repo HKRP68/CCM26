@@ -210,7 +210,7 @@ def _match_potm(scored, side_of):
     return best_key if best_points > 0 else None
 
 
-def mvp_rows(session, tournament_id):
+def mvp_rows(session, tournament_id, *, stage_id=None):
     """Every player's MVP season, unsorted.
 
     Each row is a ``SimpleNamespace`` carrying the total and the parts it was
@@ -220,7 +220,7 @@ def mvp_rows(session, tournament_id):
     agg = {}
     name_cache = {}
 
-    for match, lines in ts.match_scorecards(session, tournament_id):
+    for match, lines in ts.match_scorecards(session, tournament_id, stage_id=stage_id):
         side_of = _side_resolver(session, match, name_cache)
         scored = []
         for line in lines:
@@ -282,7 +282,7 @@ def _sort_key(row, field):
     return (getattr(row, field), row.awards, row.wins, -row.matches)
 
 
-def mvp_table(session, tournament_id, limit=10, board="overall"):
+def mvp_table(session, tournament_id, limit=10, board="overall", *, stage_id=None):
     """The Top-``limit`` MVP rows for one board.
 
     ``board`` is ``overall`` (everything), ``batting`` (batting points only) or
@@ -291,7 +291,7 @@ def mvp_table(session, tournament_id, limit=10, board="overall"):
     else that player did.
     """
     field = {"batting": "bat_points", "bowling": "bowl_points"}.get(board, "points")
-    rows = [r for r in mvp_rows(session, tournament_id) if getattr(r, field) > 0]
+    rows = [r for r in mvp_rows(session, tournament_id, stage_id=stage_id) if getattr(r, field) > 0]
     rows.sort(key=lambda r: _sort_key(r, field), reverse=True)
     return rows[:int(limit)] if limit else rows
 

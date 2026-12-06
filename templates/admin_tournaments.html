@@ -120,6 +120,7 @@
         <label>Tournament format</label>
         <div class="format-grid" id="formatGrid">
           {% set fmts = [
+            ('tournament_studio','Tournament Studio','sitemap','studio',2),
             ('round_robin','Round Robin','trophy','rr',2),
             ('double_round_robin','Double Round Robin','sync-alt','drr',2),
             ('one_half_round_robin','1.5 Round Robin','sync-alt','halfrr',2),
@@ -304,7 +305,8 @@
           else if (!ok) { mc.textContent = isSeries ? 'Exactly 2 teams' : isCross ? 'Even number of teams, at least 4' : ('Needs ' + min + '+ teams'); }
           else {
             const c = matchCount(ct, n);
-            mc.textContent = (c === null) ? (ct === 'halfrr' ? 'Check target' : 'After groups set') :
+            mc.textContent = ct === 'studio' ? 'Build stages after choosing teams' :
+              (c === null) ? (ct === 'halfrr' ? 'Check target' : 'After groups set') :
               isCross ? (c + ' league matches · ' + (3 * n / 2 - 1) + ' per team · Recommended for even teams') :
               (c + ' match' + (c === 1 ? '' : 'es'));
           }

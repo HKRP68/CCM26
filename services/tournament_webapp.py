@@ -286,6 +286,68 @@ def tournament_payload(session, tour, tg_id=None):
                 "matches_remaining": inj.matches_remaining,
             })
 
+    from services import tournament_studio as studio
+    stage_list = studio.stages(session, tid)
+    stage_payload = []
+    stage_names = {stage.id: stage.name for stage in stage_list}
+    for stage in stage_list:
+        stage_fixtures = [fx for fx in all_fixtures if fx.tournament_stage_id == stage.id]
+        rows = [] if stage.config["format"] in studio.BRACKET_FORMATS else [dict(row) for row in studio.stage_table(session, stage)]
+        by_team = {}
+        for fixture in stage_fixtures:
+            for team in (fixture.team1_id, fixture.team2_id):
+                if team is not None:
+                    by_team.setdefault(team, []).append(fixture)
+        info = next((item for item in stage_list if item.position == stage.position + 1), None)
+        qualifiers = ({member.team_id for member in studio._members(session, info)}
+                      if info and info.state in {"active", "completed", "archived"} else None)
+        report = studio.published_fairness(session, stage) if rows and stage_fixtures else None
+        for row in rows:
+            team = teams[row["id"]]
+            games = by_team.get(team.id, [])
+            completed = [f for f in games if f.status == "completed"]
+            completed.sort(key=lambda f: (f.completed_at is not None, f.completed_at, f.id))
+            row.update(pos=row["rank"], team_id=team.id, logo_url=team.logo_url, is_mine=team.id in mine,
+                       points_adjust=row["adjustment"], remaining=len(games) - len(completed),
+                       form=["W" if f.winner_team_id == team.id else "L" if f.winner_team_id else
+                             "NR" if f.result_type == "no_result" else "T" for f in completed[-5:]],
+                       qual=("Q" if team.id in qualifiers else "E") if qualifiers is not None else None,
+                       opponent_strength=(report["teams"][team.id]["average_opponent_strength"]
+                                          if report else None))
+        bracket = stage.config["format"] in studio.BRACKET_FORMATS
+        bracket_rows = []
+        if bracket:
+            visible_ids = {f.id for f in fixtures}
+            for fixture in stage_fixtures:
+                row = _fixture(fixture, teams, next_id)
+                row.update(locked=fixture.id not in visible_ids,
+                           winner_to=fixture.feeds_winner_to_id, loser_to=fixture.feeds_loser_to_id)
+                bracket_rows.append(row)
+        stage_payload.append(dict(id=stage.id, position=stage.position, name=stage.name, state=stage.state,
+                                  format=stage.config["format"], table=rows, fixtures=len(stage_fixtures),
+                                  combined=stage.config.get("standings_mode") == "combined",
+                                  completed=sum(f.status == "completed" for f in stage_fixtures),
+                                  bracket=bracket, bracket_fixtures=bracket_rows))
+    fixture_rows = [_fixture(f, teams, next_id) for f in fixtures]
+    if stage_list:
+        for row, fixture in zip(fixture_rows, fixtures):
+            row.update(tournament_stage_id=fixture.tournament_stage_id,
+                       tournament_stage_name=stage_names.get(fixture.tournament_stage_id),
+                       winner_to=fixture.feeds_winner_to_id, loser_to=fixture.feeds_loser_to_id)
+    current_rows = next((stage["table"] for stage in reversed(stage_payload) if stage["table"]), [])
+    current_by_team = {row["id"]: row for row in current_rows}
+    initial_by_team = {row["id"]: row for row in stage_payload[0]["table"]} if stage_payload else {}
+    field = []
+    for team in sorted(teams.values(), key=lambda row: (row.name.casefold(), row.id)):
+        row = dict(_team_brief(team), played=team.played, won=team.won, points=team.points,
+                   mine=team.id in mine, has_roster=bool(team.challenge_team_id and tour.status != "completed"),
+                   stadium=team.home_stadium)
+        if stage_payload:
+            standing = current_by_team.get(team.id) or initial_by_team.get(team.id, {})
+            row.update(played=standing.get("played", 0), won=standing.get("won", 0),
+                       points=standing.get("points", 0), rank=standing.get("rank"),
+                       pot=initial_by_team.get(team.id, {}).get("pot_no"), qualification=standing.get("qual"))
+        field.append(row)
     # The MiniApp also uses the aggregate table for its overview and footnotes.
     combined_rows = (tournament_service.points_table(session, tid)
                      if tournament_service.uses_separate_group_tables(tour)
@@ -322,17 +384,15 @@ def tournament_payload(session, tour, tg_id=None):
             "round_banner": league_schedule_service.round_banner(progress, locked, tour),
             "champion": _team_brief(champ),
         },
-        "teams": [dict(_team_brief(team), played=team.played, won=team.won,
-                       points=team.points, mine=team.id in mine,
-                       has_roster=bool(team.challenge_team_id and tour.status != "completed"), stadium=team.home_stadium)
-                  for team in sorted(teams.values(), key=lambda row: (row.name.casefold(), row.id))],
+        "teams": field,
         "table": table_rows,
         "group_tables": group_tables,
         "points_footnote": [
             f"{r['name']}: {r['points_adjust']:+d} pts"
             + (f" — {r['points_adjust_note']}" if r["points_adjust_note"] else "")
             for r in table_rows if r["points_adjust"]],
-        "fixtures": [_fixture(f, teams, next_id) for f in fixtures],
+        "fixtures": fixture_rows,
+        **({"competition_stages": stage_payload} if stage_list else {}),
         "next_fixture_id": next_id,
         "injuries_enabled": injuries_on,
         "injuries": injuries,
@@ -350,9 +410,9 @@ def _row(name, team, value, *cells, matches=None):
             "cells": [{"label": k, "value": v} for k, v in cells if v is not None]}
 
 
-def stats_payload(session, tour, limit=15):
+def stats_payload(session, tour, limit=15, *, stage_id=None):
     """Every stat board (and the MVP race), computed in one pass."""
-    lead = tournament_service.stat_leaders(session, tour.id, limit=limit)
+    lead = tournament_service.stat_leaders(session, tour.id, limit=limit, stage_id=stage_id)
     b = {}
     b["runs"] = [_row(r.name, r.team_name, r.bat_runs or 0,
                       ("Balls", str(r.bat_balls or 0)), ("SR", f"{_sr(r):.2f}"),

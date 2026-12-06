@@ -881,6 +881,15 @@ def _migrate_add_columns():
     _try_add("tournaments", "knockout_config_json", "TEXT")
     _try_add("tournaments", "knockout_generated", "BOOLEAN DEFAULT FALSE")
     _try_add("tournament_teams", "group_id", "INTEGER")
+    _try_add("tournament_stage_memberships", "adjustment_note", "VARCHAR(200)")
+    _try_add("tournament_matches", "tournament_stage_id",
+             "INTEGER REFERENCES tournament_stages(id) ON DELETE RESTRICT")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tournament_matches_tournament_stage_id "
+                          "ON tournament_matches (tournament_stage_id)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_tournament_studio_match_no "
+                          "ON tournament_matches (tournament_id, match_no) "
+                          "WHERE tournament_stage_id IS NOT NULL"))
     _try_add("tournament_matches", "status", "VARCHAR(20) DEFAULT 'completed'")
     _try_add("tournament_matches", "season_number", "INTEGER")
     _try_add("tournament_matches", "group_id", "INTEGER")

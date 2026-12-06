@@ -87,6 +87,9 @@ def teams(session, tournament_id):
 
 def render_table(session, tour):
     """The points table as an HTML message body."""
+    studio = render_studio(session, tour, "table")
+    if studio is not None:
+        return studio
     tables = tournament_service.standings_tables(session, tour)
     if tables == [(None, [])]:
         return (f"🏆 <b>{escape(tour.name)}</b>\n"
@@ -163,6 +166,9 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
     split across sends by ``rich_message.html_parts``, which never cuts inside a
     blockquote.
     """
+    studio = render_studio(session, tour, "fixtures")
+    if studio is not None:
+        return studio
     limit = FIXTURE_OPEN if limit is None else int(limit)
     fixtures = (session.query(TournamentMatch)
                 .filter_by(tournament_id=tour.id)
@@ -434,6 +440,9 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
     already posted, each one marked won or lost *from this team's side* rather
     than by which name sits on the left.
     """
+    journey = render_studio(session, tour, "journey", team_id=team.id)
+    if journey is not None:
+        return journey
     name = escape(team.name or "—")
     fixtures = (session.query(TournamentMatch)
                 .filter_by(tournament_id=tour.id)
@@ -750,6 +759,9 @@ def render_team_stats(session, tour, team, viewer_tg_id=None):
 
 def render_teams(session, tour):
     """The field of teams, with owners, as an HTML message body."""
+    studio = render_studio(session, tour, "teams")
+    if studio is not None:
+        return studio
     rows = teams(session, tour.id)
     out = [f"👥 <b>{escape(tour.name)}</b> — Teams "
            f"({len(rows)}/{tour.max_teams or '∞'})"]
@@ -784,6 +796,9 @@ def render_teams(session, tour):
 
 def render_overview(session, tour):
     """The tournament's front page as an HTML message body."""
+    studio = render_studio(session, tour, "overview")
+    if studio is not None:
+        return studio
     rows = teams(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
     tables = tournament_service.standings_tables(session, tour)
@@ -885,3 +900,95 @@ def render(session, tour, view, viewer_tg_id=None):
     if view == "injuries":
         return render_injuries(session, tour, viewer_tg_id=viewer_tg_id)
     return render_overview(session, tour)
+
+
+def render_studio(session, tour, view, *, position=None, round_no=None, team_id=None, page=1):
+    """Stage-aware versions of the existing tournament cards."""
+    from services import tournament_studio as studio
+
+    plans = studio.stages(session, tour.id)
+    if not plans or view not in {"overview", "table", "fixtures", "teams", "journey"}:
+        return None
+    names = {team.id: escape(team.name or "—") for team in teams(session, tour.id)}
+    current = studio.active_stage(session, tour.id) or next(
+        (item for item in reversed(plans) if item.state in {"completed", "archived"}), None)
+    default = studio.current_table_stage(session, tour.id) if view == "table" else current
+    stage = next((p for p in plans if p.position == position), None) if position else default
+    out = [f"🏆 <b>{escape(tour.name)}</b>"]
+    if view == "overview":
+        for item in plans:
+            query = studio.match_query(session, item)
+            played, total = query.filter_by(status="completed").count(), query.count()
+            progress = f"{played}/{total} played" if total else item.state.capitalize()
+            out.append(f"{item.position}. <b>{escape(item.name)}</b> · {progress}")
+        champion = tournament_service.tournament_champion(session, tour.id)
+        if champion:
+            out.append(f"🥇 <b>Champion</b> {names[champion.id]}")
+    elif view == "teams":
+        first = {m.team_id: m.pot_no for m in studio._members(session, plans[0])}
+        latest = {m.team_id for m in studio._members(session, current)} if current else set()
+        for team in teams(session, tour.id):
+            pot = f" · Pot {first[team.id]}" if first.get(team.id) else ""
+            status = ""
+            if current and current.position > 1:
+                status = f" · Qualified for {escape(current.name)}" if team.id in latest else " · Eliminated"
+            owner = owners_html(session, team)
+            out.append(f"<b>{names[team.id]}</b>{pot}{status}" + (f" · {owner}" if owner else ""))
+    elif view == "journey":
+        out.append(f"<b>{names.get(team_id, 'Team')}</b>")
+        for item in plans:
+            row = next((row for row in studio.stage_table(session, item) if row["id"] == team_id), None)
+            query = studio.match_query(session, item).filter(
+                (TournamentMatch.team1_id == team_id) | (TournamentMatch.team2_id == team_id))
+            fixtures = query.order_by(TournamentMatch.match_no).all()
+            if not row and not fixtures:
+                continue
+            out.append(f"\n<b>{escape(item.name)}</b>")
+            if row and item.config["format"] in studio.LEAGUE_FORMATS:
+                out.append(f"Rank {row['rank']} · {row['points']:g} points · {_nrr_text(row['nrr'])} NRR")
+            done = [fx for fx in fixtures if fx.status == "completed"]
+            remaining = [fx for fx in fixtures if fx.status != "completed"]
+            if done:
+                out.append(f"{sum(fx.winner_team_id == team_id for fx in done)} wins from {len(done)} matches")
+            if remaining:
+                fx = remaining[0]
+                opponent = fx.team2_id if fx.team1_id == team_id else fx.team1_id
+                out.append(f"{len(remaining)} remaining · Next vs {names.get(opponent, 'TBD')}")
+    elif stage is None:
+        out.append("Choose a published stage.")
+    elif view == "table":
+        out.append(f"📊 <b>{escape(stage.name)}</b> · {escape(stage.state)}")
+        rows = studio.stage_table(session, stage) if stage.config["format"] in studio.LEAGUE_FORMATS else []
+        if rows:
+            out.append("<code>#   TEAM            P  W Pts    NRR</code>")
+            for row in rows:
+                from types import SimpleNamespace
+                team = escape(tournament_service.table_name_cell(SimpleNamespace(**row)))
+                out.append(f"<code>{row['rank']:2}  {team} {row['played']:2} {row['won']:2} "
+                           f"{row['points']:3g} {_nrr_text(row['nrr']):>6}</code>")
+            bonuses = [f"{names[row['id']]} {row['starting_points']:+g}" for row in rows if row["starting_points"]]
+            if bonuses:
+                out.append("Starting points · " + " · ".join(bonuses))
+        else:
+            out.append("See Fixtures for the bracket or wait for stage publication.")
+    elif view == "fixtures":
+        out.append(f"🗓️ <b>{escape(stage.name)}</b>")
+        query = studio.match_query(session, stage)
+        if round_no:
+            query = query.filter_by(round_no=round_no)
+        if team_id:
+            query = query.filter((TournamentMatch.team1_id == team_id) | (TournamentMatch.team2_id == team_id))
+        fixtures = query.order_by(TournamentMatch.match_no).all()
+        fixtures, _, _ = league_schedule_service.split_open_round(session, tour.id, fixtures)
+        count = len(fixtures)
+        page = max(1, page)
+        for fx in fixtures[20 * (page - 1):20 * page]:
+            left = names.get(fx.team1_id, escape(fx.slot1_label or "TBD"))
+            right = names.get(fx.team2_id, escape(fx.slot2_label or "TBD"))
+            result = f" · {escape(fx.result_text)}" if fx.result_text else ""
+            out.append(f"#{fx.match_no} · R{fx.round_no} · {left} vs {right}{result}")
+        if not count:
+            out.append("No released fixtures match this selection.")
+        elif count > 20:
+            out.append(f"Page {page}/{(count + 19) // 20} · /ctfixtures {stage.position} {round_no or 0} {team_id or 0} [page]")
+    return "\n".join(out)

@@ -269,6 +269,10 @@ def set_status(session, tournament_id, status):
     tour = session.get(Tournament, int(tournament_id))
     if not tour:
         return None
+    if status == "completed":
+        from services.tournament_studio import stages
+        if any(stage.state not in {"completed", "archived"} for stage in stages(session, tour.id)):
+            raise ValueError("Complete every Tournament Studio stage first.")
     if status == "active":
         if tour.status in ("draft", "scheduled") and tour.fixture_release_mode == "phased":
             from services.league_schedule_service import validate_phased_schedule
@@ -301,6 +305,8 @@ def reset_tournament(session, tournament_id):
     deleted outright.
     """
     tid = int(tournament_id)
+    from services.tournament_studio import guard_legacy_schedule
+    guard_legacy_schedule(session, tid)
     # Knockout fixtures are reseeded from final standings, so drop them entirely
     # and let the admin regenerate the bracket after replaying the league stage.
     (session.query(TournamentMatch)
@@ -1262,6 +1268,9 @@ def recompute_standings(session, tournament_id):
     tid = int(tournament_id)
     session.query(Tournament).filter_by(id=tid).with_for_update().first()
     tour = session.get(Tournament, tid)
+    from services import tournament_studio
+    if tournament_studio.is_enabled(session, tid):
+        return  # Stage standings are derived independently from stage fixtures.
     teams = {tt.id: tt for tt in
              session.query(TournamentTeam).filter_by(tournament_id=tid).all()}
     for tt in teams.values():
@@ -1365,6 +1374,21 @@ def adjust_points(session, tournament_team_id, delta=None, *, set_to=None,
     if (delta is None) == (set_to is None):
         raise ValueError("Give either a change (+2 / -2) or a value to set.")
 
+    from services import tournament_studio as studio
+    if studio.is_enabled(session, tt.tournament_id):
+        from models import TournamentStageMembership
+
+        studio._lock(session, tt.tournament_id)
+        stage = studio.active_stage(session, tt.tournament_id)
+        member = session.get(TournamentStageMembership, (stage.id, tt.id)) if stage else None
+        if not member or stage.config["format"] not in studio.LEAGUE_FORMATS:
+            raise ValueError("Points adjustments require an active standings stage participant.")
+        value = int(set_to) if set_to is not None else member.adjustment + int(delta)
+        studio.set_adjustment(session, tt.tournament_id, stage.id, tt.id, value,
+                              reason=note or member.adjustment_note or
+                              ("Adjustment cleared" if not value else "Manual points adjustment"))
+        return next(row for row in points_table(session, tt.tournament_id) if row.id == tt.id)
+
     current = int(tt.points_adjust or 0)
     try:
         new_value = int(set_to) if set_to is not None else current + int(delta)
@@ -1426,6 +1450,10 @@ def points_adjust_footnote(rows):
 
 def adjusted_teams(session, tournament_id):
     """Every team in the tournament currently carrying an adjustment."""
+    from services import tournament_studio as studio
+    if studio.is_enabled(session, tournament_id):
+        return sorted((row for row in points_table(session, tournament_id) if row.points_adjust),
+                      key=lambda row: row.name)
     return (session.query(TournamentTeam)
             .filter(TournamentTeam.tournament_id == int(tournament_id),
                     TournamentTeam.points_adjust != 0)
@@ -1456,6 +1484,9 @@ def delete_tournament_match(session, tournament_match_id):
     if not tm:
         return None
     tid = tm.tournament_id
+    if tm.tournament_stage_id is not None:
+        from services.tournament_studio import prepare_result_reset
+        prepare_result_reset(session, tm)
     # A removed final takes its champion story with it — otherwise that story's
     # dedupe key would block the one for the corrected result.
     if tm.stage == "final" and tm.status == "completed":
@@ -1509,6 +1540,13 @@ def record_manual_result(session, fixture_id, *,
     tm = session.get(TournamentMatch, int(fixture_id))
     if not tm:
         raise ValueError("Fixture not found.")
+    if tm.tournament_stage_id is not None:
+        from services.tournament_studio import _lock, active_stage
+        _lock(session, tm.tournament_id)
+        session.refresh(tm)
+        active = active_stage(session, tm.tournament_id)
+        if active is None or active.id != tm.tournament_stage_id:
+            raise ValueError("This fixture does not belong to the active stage.")
     if tm.status == "completed":
         raise ValueError("This fixture is already completed — remove its result "
                          "first to re-enter it.")
@@ -1622,6 +1660,11 @@ def maybe_auto_knockout(session, tournament_id):
         tour = session.get(Tournament, int(tournament_id))
         if tour is None:
             return 0
+        from services import tournament_studio
+        if tournament_studio.is_enabled(session, tour.id):
+            with session.begin_nested():
+                tournament_studio.advance(session, tour.id)
+            return 0
         ktype = (tour.knockout_type or "").strip()
         if not ktype or ktype == "pure_knockout":
             return 0
@@ -1656,6 +1699,17 @@ def schedule_news(session, tm):
         tour = session.get(Tournament, int(tm.tournament_id))
         fixtures_cmd = ("/lptfixtures" if tournament_kind(tour) == KIND_LETSPLAY
                         else "/ctfixtures")
+        if tm.tournament_stage_id is not None:
+            from models import TournamentStage
+            from services import tournament_studio as studio
+            stage = session.get(TournamentStage, tm.tournament_stage_id)
+            active = studio.active_stage(session, tm.tournament_id)
+            if active and active.id != stage.id:
+                from html import escape
+                return f"🏁 <b>{escape(active.name)} is open.</b> See {fixtures_cmd}."
+            if stage.state == "completed":
+                from html import escape
+                return f"🏁 <b>{escape(stage.name)} is complete.</b>"
         if getattr(tm, "_playoffs_created", 0):
             return ("🏆 <b>League stage complete — the Playoffs are set!</b>\n"
                     f"See {fixtures_cmd} for the bracket.")
@@ -1919,7 +1973,11 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     # to inserting a fresh league row — that would double-count standings and
     # leave the bracket unadvanced. Only truly unscheduled tournaments insert.
     tm = None
-    fixture_required = bool(tour.schedule_generated or tour.knockout_generated)
+    from services import tournament_studio
+    studio = tournament_studio.is_enabled(session, tid)
+    if studio:
+        tournament_studio._lock(session, tid)
+    fixture_required = bool(studio or tour.schedule_generated or tour.knockout_generated)
     if fixture_required and t_inn1 and t_inn2:
         # The fixture this match actually reserved at launch wins over a search
         # by team pair. In a double round-robin a pair has two fixtures, and the
@@ -1929,8 +1987,13 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
         # wrong pitch).
         tm = _reserved_fixture(session, tid, state.get("reserved_fixture_id"),
                                t_inn1.id, t_inn2.id)
-        if tm is None:
+        if tm is None and (not studio or not state.get("reserved_fixture_id")):
             tm = _find_open_fixture(session, tid, t_inn1.id, t_inn2.id)
+        if studio and tm is not None:
+            active = tournament_studio.active_stage(session, tid)
+            if (active is None or active.id != tm.tournament_stage_id
+                    or (tm.match_id is not None and tm.match_id != match_id)):
+                tm = None
     if fixture_required and tm is None:
         logger.warning(
             "No open tournament fixture for tournament %s (%s vs %s); not recording.",
@@ -2034,6 +2097,21 @@ def points_table(session, tournament_id, group_id=None):
     Pass ``group_id`` to restrict to one group's teams (used to render separate
     per-group tables); ``None`` returns every participating team (combined table).
     """
+    from services import tournament_studio
+    stage = tournament_studio.current_table_stage(session, int(tournament_id))
+    if stage is not None:
+        from types import SimpleNamespace
+        teams = {team.id: team for team in session.query(TournamentTeam).filter_by(
+            tournament_id=int(tournament_id))}
+        rows = []
+        for standing in tournament_studio.stage_table(session, stage):
+            team = teams[standing["id"]]
+            if group_id is not None and standing["group_no"] != int(group_id):
+                continue
+            row = {column.name: getattr(team, column.name) for column in TournamentTeam.__table__.columns}
+            row.update(standing, points_adjust=standing["adjustment"])
+            rows.append(SimpleNamespace(**row))
+        return rows
     q = session.query(TournamentTeam).filter_by(tournament_id=int(tournament_id))
     if group_id is not None:
         q = q.filter(TournamentTeam.group_id == int(group_id))
@@ -2115,6 +2193,8 @@ def _finalize_awards(session, tour):
 def _champion_news(session, tour, final):
     """Write the "<team> win <tournament>" CMU News story. Never raises."""
     try:
+        if final.tournament_stage_id is not None and tournament_champion(session, final.tournament_id) is None:
+            return
         from services.news_service import auto_story
         champ = session.get(TournamentTeam, final.winner_team_id)
         if champ is None:
@@ -2145,6 +2225,11 @@ def tournament_champion(session, tournament_id):
            .first())
     if not fin:
         return None
+    if fin.tournament_stage_id is not None and session.query(TournamentMatch.id).filter(
+        TournamentMatch.tournament_stage_id == fin.tournament_stage_id,
+        TournamentMatch.status != "completed"
+    ).first():
+        return None
     return session.get(TournamentTeam, fin.winner_team_id)
 
 
@@ -2153,7 +2238,7 @@ def _stat_rows(session, tournament_id):
         tournament_id=int(tournament_id)).all()
 
 
-def match_scorecards(session, tournament_id):
+def match_scorecards(session, tournament_id, *, stage_id=None):
     """Yield ``(TournamentMatch, [line, ...])`` for every match with a scorecard.
 
     The match row comes with the lines because some boards need the *context* a
@@ -2163,9 +2248,12 @@ def match_scorecards(session, tournament_id):
     take a whole leaderboard down with it.
     """
     tid = int(tournament_id)
-    matches = (session.query(TournamentMatch)
+    query = (session.query(TournamentMatch)
                .filter_by(tournament_id=tid)
-               .order_by(TournamentMatch.id).all())
+               .order_by(TournamentMatch.id))
+    if stage_id is not None:
+        query = query.filter_by(tournament_stage_id=stage_id, status="completed")
+    matches = query.all()
     for m in matches:
         if not m.scorecard_json:
             continue
@@ -2182,7 +2270,7 @@ def match_scorecards(session, tournament_id):
         yield m, [line for line in lines if isinstance(line, dict)]
 
 
-def _innings_lines(session, tournament_id):
+def _innings_lines(session, tournament_id, *, stage_id=None):
     """Yield every per-match player scorecard line for the tournament.
 
     Unlike the aggregated ``TournamentPlayerStats`` rows (one per player), these
@@ -2191,14 +2279,14 @@ def _innings_lines(session, tournament_id):
     per-innings Highest Score and Best Bowling Figures boards, which should rank
     individual performances rather than collapse each player to a single best.
     """
-    for _match, lines in match_scorecards(session, tournament_id):
+    for _match, lines in match_scorecards(session, tournament_id, stage_id=stage_id):
         yield from lines
 
 
-def _innings_highest_scores(session, tournament_id, limit):
+def _innings_highest_scores(session, tournament_id, limit, *, stage_id=None):
     """Top individual batting innings, one entry per knock (not per player)."""
     entries = []
-    for line in _innings_lines(session, tournament_id):
+    for line in _innings_lines(session, tournament_id, stage_id=stage_id):
         if not line.get("batted"):
             continue
         runs = int(line.get("bat_runs", 0) or 0)
@@ -2214,10 +2302,10 @@ def _innings_highest_scores(session, tournament_id, limit):
     return entries[:limit]
 
 
-def _innings_best_figures(session, tournament_id, limit):
+def _innings_best_figures(session, tournament_id, limit, *, stage_id=None):
     """Top individual bowling spells, one entry per spell (not per player)."""
     entries = []
-    for line in _innings_lines(session, tournament_id):
+    for line in _innings_lines(session, tournament_id, stage_id=stage_id):
         if not line.get("bowled"):
             continue
         entries.append(SimpleNamespace(
@@ -2343,10 +2431,18 @@ def batting_average(row):
     return (row.bat_runs or 0) / outs
 
 
-def stat_leaders(session, tournament_id, limit=10):
+def stat_leaders(session, tournament_id, limit=10, *, stage_id=None):
     """Return a dict of leaderboard lists for the dashboard."""
     from services import tournament_mvp  # imported here: it imports this module
-    rows = _stat_rows(session, tournament_id)
+    if stage_id is None:
+        rows = _stat_rows(session, tournament_id)
+    else:
+        matches = session.query(TournamentMatch).filter_by(
+            tournament_id=int(tournament_id), tournament_stage_id=stage_id, status="completed"
+        ).order_by(TournamentMatch.id).all()
+        scorecards = list(_scorecard_player_lines(matches))
+        aggregates = _aggregate_player_stats(scorecards, _summary_awards(session, scorecards))
+        rows = [SimpleNamespace(**row) for row in aggregates.values()]
     tour = session.get(Tournament, int(tournament_id))
     min_sr = (tour.min_balls_for_sr if tour else 20) or 0
     min_econ = (tour.min_balls_for_econ if tour else 12) or 0
@@ -2366,7 +2462,7 @@ def stat_leaders(session, tournament_id, limit=10):
     # Fifties (50–99) and hundreds (100+) are counted per innings, so a batsman's
     # three separate fifties across matches all tally into one leaderboard row.
     milestones = [SimpleNamespace(**e) for e in
-                  _milestone_rows(_innings_lines(session, tournament_id)).values()]
+                  _milestone_rows(_innings_lines(session, tournament_id, stage_id=stage_id)).values()]
     most_fifties = sorted((r for r in milestones if r.fifties),
                           key=lambda r: (r.fifties, r.hundreds), reverse=True)[:limit]
     most_hundreds = sorted((r for r in milestones if r.hundreds),
@@ -2381,8 +2477,8 @@ def stat_leaders(session, tournament_id, limit=10):
         "most_hundreds": most_hundreds,
         # Per-innings boards: rank individual knocks/spells so a batsman's 120,
         # 118 and 110 all appear, not just his single best.
-        "highest_score": _innings_highest_scores(session, tournament_id, limit),
-        "best_figure": _innings_best_figures(session, tournament_id, limit),
+        "highest_score": _innings_highest_scores(session, tournament_id, limit, stage_id=stage_id),
+        "best_figure": _innings_best_figures(session, tournament_id, limit, stage_id=stage_id),
         "best_strike_rate": [(r, round(sr(r), 2)) for r in top(
             sr, filt=lambda r: (r.bat_balls or 0) >= min_sr)],
         "best_economy": [(r, round(econ(r), 2)) for r in top(
@@ -2393,5 +2489,5 @@ def stat_leaders(session, tournament_id, limit=10):
         # The one board that ranks a whole tournament rather than one column:
         # batting, bowling, results and Player of the Match awards in a single
         # impact-point total. See ``services.tournament_mvp``.
-        "mvp": tournament_mvp.mvp_table(session, tournament_id, limit=limit),
+        "mvp": tournament_mvp.mvp_table(session, tournament_id, limit=limit, stage_id=stage_id),
     }

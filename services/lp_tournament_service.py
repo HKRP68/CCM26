@@ -263,6 +263,9 @@ def add_participant(session, tournament_id, user_tg_id, name=None):
     identity, and the display name is resolved from their account when they have
     one. Returns ``(team, schedule_cleared)``; caller commits.
     """
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tournament_id):
+        raise LPTError("Manage the published field and schedule through Tournament Studio.")
     tour = get_tournament(session, tournament_id)
     if not tour:
         raise LPTError("That Lets Play tournament no longer exists.")
@@ -310,6 +313,9 @@ def add_participant(session, tournament_id, user_tg_id, name=None):
 
 def remove_participant(session, tournament_id, user_tg_id):
     """Remove a participant by Telegram id. Returns ``(name, schedule_cleared)``."""
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tournament_id):
+        raise LPTError("Manage the published field and schedule through Tournament Studio.")
     tour = get_tournament(session, tournament_id)
     if not tour:
         raise LPTError("That Lets Play tournament no longer exists.")
@@ -390,6 +396,9 @@ def sync_participant_names(session, tournament_id):
 
 def generate_schedule(session, tournament_id):
     """Generate the round-robin fixture list. Returns the fixture count."""
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tournament_id):
+        raise LPTError("Manage the published field and schedule through Tournament Studio.")
     tour = get_tournament(session, tournament_id)
     if not tour:
         raise LPTError("That Lets Play tournament no longer exists.")
@@ -411,6 +420,9 @@ def generate_schedule(session, tournament_id):
 
 def generate_knockout(session, tournament_id, knockout=None):
     """Seed the playoff bracket from the current table. Returns fixture count."""
+    from services.tournament_studio import is_enabled
+    if is_enabled(session, tournament_id):
+        raise LPTError("Manage the published field and schedule through Tournament Studio.")
     tour = get_tournament(session, tournament_id)
     if not tour:
         raise LPTError("That Lets Play tournament no longer exists.")
@@ -481,8 +493,8 @@ def check_pair(session, tour, host_tg_id, guest_tg_id):
 
     # Fixture gating. Without a generated schedule the tournament is free-play:
     # any two participants may meet any number of times.
-    if tour.schedule_generated or tour.knockout_generated:
-        from services import league_schedule_service
+    from services import league_schedule_service
+    if league_schedule_service.requires_fixture(session, tour):
         fixture = league_schedule_service.find_open_fixture(
             session, tour.id, host_team.id, guest_team.id)
         if fixture is None:
@@ -504,9 +516,9 @@ def reserve_pair_fixture(session, tour, host_team_id, guest_team_id):
     reserve). Raises ``LPTError`` when a fixture is required but somebody else
     just took it. Caller commits.
     """
-    if not (tour.schedule_generated or tour.knockout_generated):
-        return None
     from services import league_schedule_service
+    if not league_schedule_service.requires_fixture(session, tour):
+        return None
     fixture = league_schedule_service.reserve_fixture(
         session, tour.id, host_team_id, guest_team_id)
     if fixture is None:
@@ -541,6 +553,10 @@ def _nrr_text(value):
 
 def render_table(session, tour):
     """The points table as an HTML message body."""
+    from services.cl_tournament_view import render_studio
+    studio = render_studio(session, tour, "table")
+    if studio is not None:
+        return studio
     rows = tournament_service.points_table(session, tour.id)
     if not rows:
         return (f"🏆 <b>{escape(tour.name)}</b>\n"
@@ -599,6 +615,10 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
     Every fixture is rendered; ``limit`` (default :data:`FIXTURE_OPEN`) only
     decides how many of them open without a tap.
     """
+    from services.cl_tournament_view import render_studio
+    studio = render_studio(session, tour, "fixtures")
+    if studio is not None:
+        return studio
     limit = FIXTURE_OPEN if limit is None else int(limit)
     fixtures = (session.query(TournamentMatch)
                 .filter_by(tournament_id=tour.id)
@@ -672,6 +692,10 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
 
 def render_teams(session, tour):
     """The participating-squad list as an HTML message body."""
+    from services.cl_tournament_view import render_studio
+    studio = render_studio(session, tour, "teams")
+    if studio is not None:
+        return studio
     rows = participants(session, tour.id)
     out = [f"👥 <b>{escape(tour.name)}</b> — Teams "
            f"({len(rows)}/{tour.max_teams or '∞'})"]
@@ -689,6 +713,10 @@ def render_teams(session, tour):
 
 def render_overview(session, tour):
     """The tournament's front page as an HTML message body."""
+    from services.cl_tournament_view import render_studio
+    studio = render_studio(session, tour, "overview")
+    if studio is not None:
+        return studio
     rows = participants(session, tour.id)
     played, total = tournament_service.league_progress(session, tour.id)
     table = tournament_service.points_table(session, tour.id)

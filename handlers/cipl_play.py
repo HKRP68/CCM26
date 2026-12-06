@@ -2020,7 +2020,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             # play the same fixture. find_open_fixture later fills the 'live' row.
             from services import league_schedule_service as _lss
             draft["mid_match_injury_chance"] = medical.chance_for(_tour)
-            if _tour and (_tour.schedule_generated or _tour.knockout_generated):
+            if _tour and _lss.requires_fixture(session, _tour):
                 _fx = _lss.reserve_fixture_by_names(session, tid, host_team, target_team)
                 if not _fx:
                     await _fail(

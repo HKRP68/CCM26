@@ -139,6 +139,11 @@ def winners(session, tour):
              .order_by(TournamentMatch.id.desc()).first())
     if final is None:
         return out
+    if final.tournament_stage_id is not None and session.query(TournamentMatch.id).filter(
+        TournamentMatch.tournament_stage_id == final.tournament_stage_id,
+        TournamentMatch.status != "completed"
+    ).first():
+        return out
     champ = session.get(TournamentTeam, final.winner_team_id)
     loser_id = final.team2_id if final.winner_team_id == final.team1_id else final.team1_id
     runner = session.get(TournamentTeam, loser_id) if loser_id else None
