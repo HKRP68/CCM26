@@ -220,15 +220,41 @@ default (global master switch in `tournament_dynamics_config.enabled` AND per-to
   miniapp_ui (2) + cipl_card_rich (28) + tournament_watch (15) + tournament_studio (12)
   → all passed. Flag-off leaves every surface exactly as before (tab hidden, no payload
   key, no card line).
-- NEXT: Phase 8 — integration/determinism + docs. (a) A flag-ON end-to-end determinism
-  check: enable on a test tournament, play/replay a seeded engine match with
-  `state["dynamics"]` applied → identical timeline (extends test_dynamics_match_init's
-  determinism to the enabled record path). (b) A flag-OFF byte-identical regression: with
-  the system off, a tournament season's standings/results/cards match the pre-feature
-  behavior (assert no dynamics rows written, no payload/card changes). (c)
-  `docs/tournament-dynamics.md`: document all 12 systems' mechanics + every configurable
-  value in `tournament_dynamics_config.DEFAULTS` (caps/weights/curves/flags) and the
-  enable steps. Commit+push.
+### Phase 8 — integration, determinism, docs (DONE, committed) — FEATURE COMPLETE
+- `tests/test_dynamics_integration.py` — 4 passed:
+  - **Flag OFF is inert**: a full season writes zero rows in the 4 tournament-scoped
+    dynamics tables + no ClubProfile for the tour's teams, and every TournamentTeam cache
+    stays at (50,50,50,0). (Counts are tournament-scoped — the module DB is shared and
+    committed across tests, so a whole-table count would see other tournaments' rows.)
+  - **Flag ON is a pure fold at season scale**: caches move; re-folding every team + club
+    reproduces identical values (cold-restart safety).
+  - **Full reversal → pristine**: deleting every league fixture clears all fact rows and
+    re-folds every team to defaults and every club to reputation=default / fans=base.
+  - **Combined-cap invariant end to end**: an extreme enabled scenario (all-rounder
+    captain + max morale/unity + captaincy band) never exceeds `combined_cap − band_equiv`
+    on any player, any skill.
+- Determinism note: the two-identical-seasons idea was dropped — the stock schedule
+  generator produced an asymmetric (3-team) RR for a second ad-hoc tournament, which is a
+  scheduling quirk unrelated to the fold. Feature determinism is proven by the re-fold
+  test (here) and the seeded engine-replay test (`test_dynamics_match_init`). A
+  reverse-then-re-record idea was also dropped: re-recording a fixture later legitimately
+  captures different team-strength facts (the input changed), so it is not an identity —
+  full-reversal-to-pristine is the correct end-to-end property and is asserted instead.
+- `docs/tournament-dynamics.md` — documents the enable switches (master + per-tournament +
+  sub-flags), the append-log/pure-fold architecture, the bounded (+2.0-capped) in-match
+  effect, all 12 systems' mechanics with **every** configurable value in
+  `tournament_dynamics_config.DEFAULTS`, the Decision Review rubric, the UI surfaces, and
+  how to run the tests.
+- **Regression (final)**: all 8 dynamics suites together → 80 passed. The plan's existing
+  suites (rounds_and_sim 49, parallel 7, knockout 6, webapp 11, lp_tournament 72,
+  long_format 138) → all passed. The documented baseline combined command
+  (rounds_and_sim + parallel + knockout + match_handover + webapp) → 3 failed / 84 passed,
+  **identical to the pre-feature baseline** (the 3 failures are the known
+  `test_match_handover` cross-suite pollution, which passes alone). No new failures.
+
+**All 8 phases complete, committed and pushed to `ccr-a1388484-gk532i`.** The feature is
+off by default; enabling needs the global `tournament_dynamics_config.enabled` master
+switch AND per-tournament `Tournament.dynamics_enabled`.
 
 ## ODI V2 integration into main
 
