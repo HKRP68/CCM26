@@ -1,3 +1,67 @@
+## Cross-league team identity isolation (in progress)
+
+**Goal:** stop teams in different leagues that share a name / short name from
+resolving to the same squad, branding or stats. Identity is now the immutable
+`ChallengeTeam.id`, never a name.
+
+**Root cause:** the challenge/match flow tracked teams by *name* and re-resolved
+`(name, league_id)` on every read, where `league_id` came from re-resolving a
+league *key* (short_code/command/name). When that league resolution returned
+`None`, the code dropped the `league_id` filter and did an **unscoped, global**
+`name == team_name` lookup — handing back a same-named team from another league
+(its roster, logo, colour, short code). Found in `_query_team_players`,
+`_team_short_code` (challenge.py), `_resolve_challenge_team_id`,
+`_resolve_team_identity` (cipl_play.py) and `_challenge_team` (card_identity.py).
+
+**Completed so far:**
+- New `services/challenge_identity.py` — the single strict resolver. `resolve_team`
+  prefers an authoritative `team_id` (validated against the expected league),
+  else an exact league-scoped name lookup; **never** an unscoped cross-league
+  scan. `team_in_league`, `resolve_league`, `resolve_team_id` helpers.
+- `handlers/challenge.py`: `_pin_team_identity` stores `{side}_team_id` +
+  `{side}_league_id` the moment a team is selected (interactive callback, vs-bot
+  path, CL-Tour launch). `_side_team_id` accessor. `_resolve_team_id`,
+  `_query_team_players`, `_team_short_code`, `_league_squad_sizes` now go through
+  the strict resolver / prefer the pinned id, and no longer fall back to an
+  unscoped name lookup. Multi "back" clears the pinned id too.
+- `handlers/cipl_play.py`: `_resolve_challenge_team_id` / `_resolve_team_identity`
+  are strict + accept a `team_id`; toss passes the pinned ids. Match state now
+  carries `challenge_team_by_user` (user_id → ChallengeTeam.id) for *all* league
+  matches, so scorecards/crests/colours/stats resolve by id after serialize +
+  restore. `_cipl_challenge_team_id` falls back to it for casual matches.
+- `services/card_identity.py`: `_challenge_team` is strict (id-first, else
+  league-scoped only); `team_logo_png`/`team_colour` thread `challenge_team_id`.
+- `services/challenge_squad.py` was already FK-first + unambiguous-only; unchanged.
+- Admin copy (`admin.py` ~17555) already creates independent team + player ids
+  while sharing `source_player_id` (master card) — verified, unchanged.
+
+**Modified files:** `services/challenge_identity.py` (new), `handlers/challenge.py`,
+`handlers/cipl_play.py`, `services/card_identity.py`.
+
+**Known bugs (pre-existing, not from this work):**
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`
+  fails on a clean checkout of this branch (verified before any edit). Asserts a
+  checkbox block count; unrelated to identity resolution.
+
+**Test results:** baseline (pre-change) on the identity-relevant suite =
+`1 failed, 184 passed` (the failure above). After all changes so far = identical
+`1 failed, 184 passed`, i.e. no regressions. Command:
+```sh
+pip install "pytest-asyncio<1"; pip install -r requirements.txt --ignore-installed blinker
+python -m pytest tests/test_cipl_multi_league.py tests/test_challenge_data_import.py \
+  tests/test_challenge_squad.py tests/test_cipl_duplicate_picker.py \
+  tests/test_ciplbot_team_pick.py tests/test_challenge_league_commands.py \
+  tests/test_retention_previous_squad.py tests/test_live_event_cipl_parity.py \
+  tests/test_cipl_launch_recovery.py --asyncio-mode=auto -q
+```
+
+**Next step:** add the admin team-detail debugging fields (league name / league id
+/ team id), then extend `tests/test_cipl_multi_league.py` and
+`tests/test_challenge_data_import.py` with the mandated cross-league regression +
+failure-path tests, then write the root-cause report + data-integrity audit.
+
+---
+
 ## Telegram bot startup hotfix
 
 - Reproduced the reported silent bot on main at `8b5f4af`. The admin `/health` returned HTTP 200 while Telegram startup crashed before polling. Tournament Intelligence added a handler that referenced `filters` before a later function-local import assigned it.
