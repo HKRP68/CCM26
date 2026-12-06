@@ -337,11 +337,15 @@ def tournament_payload(session, tour, tg_id=None):
     current_rows = next((stage["table"] for stage in reversed(stage_payload) if stage["table"]), [])
     current_by_team = {row["id"]: row for row in current_rows}
     initial_by_team = {row["id"]: row for row in stage_payload[0]["table"]} if stage_payload else {}
+    from services import tournament_dynamics as _td
+    dynamics_on = _td.is_enabled(session, tid)
     field = []
     for team in sorted(teams.values(), key=lambda row: (row.name.casefold(), row.id)):
         row = dict(_team_brief(team), played=team.played, won=team.won, points=team.points,
                    mine=team.id in mine, has_roster=bool(team.challenge_team_id and tour.status != "completed"),
                    stadium=team.home_stadium)
+        if dynamics_on:
+            row["dynamics"] = _team_dynamics_payload(session, team)
         if stage_payload:
             standing = current_by_team.get(team.id) or initial_by_team.get(team.id, {})
             row.update(played=standing.get("played", 0), won=standing.get("won", 0),
@@ -399,8 +403,45 @@ def tournament_payload(session, tour, tg_id=None):
         "next_fixture_id": next_id,
         "injuries_enabled": injuries_on,
         "injuries": injuries,
+        "dynamics_enabled": dynamics_on,
         "my_team_ids": sorted(mine),
     }
+
+
+def _team_dynamics_payload(session, team):
+    """Per-team Tournament Dynamics for the Mini App: the cached stats, the club
+    reputation/fans, and the previous match's Captain Decision Review. Read-only;
+    presentation only."""
+    from services import tournament_dynamics as td
+    from models import ClubProfile, CaptainDecisionReview
+    out = {
+        "morale": int(getattr(team, "morale", 50) or 50),
+        "unity": int(getattr(team, "unity", 50) or 50),
+        # Use 50 only when cpi is None — a genuine 0 must survive (matches the
+        # Telegram management renderer in cl_tournament_view).
+        "cpi": int(_cpi if (_cpi := getattr(team, "cpi", 50)) is not None else 50),
+        "momentum": int(getattr(team, "campaign_momentum", 0) or 0),
+        "reputation": None, "reputation_tier": None, "fans": None,
+        "last_review": None,
+    }
+    ck = td.club_key_for_tteam(team)
+    cp = session.query(ClubProfile).filter_by(club_key=ck).first() if ck else None
+    if cp is not None:
+        # 50 only when reputation is None; a stored 0 (the floor) must survive.
+        out["reputation"] = int(cp.reputation if cp.reputation is not None else 50)
+        out["reputation_tier"] = cp.reputation_tier
+        out["fans"] = int(cp.fans or 0)
+    rev = (session.query(CaptainDecisionReview)
+           .filter_by(tournament_team_id=team.id)
+           .order_by(CaptainDecisionReview.id.desc()).first())
+    if rev is not None:
+        out["last_review"] = {
+            "score": rev.score,
+            "summary": rev.summary_text,
+            "manager_name": rev.manager_name,
+            "evidence_available": bool(rev.evidence_available),
+        }
+    return out
 
 
 # ──────────────────────────────────────────────────────────────────────

@@ -2476,6 +2476,35 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                     [(first_id, bat_xi), (second_id, bowl_xi)])
             except Exception:
                 logger.exception("Could not capture broadcast captains for match %s", match.id)
+
+            # Tournament Dynamics — freeze the bounded match-power snapshot (fixed
+            # captain role bonus + morale/unity small-team factors + the
+            # situational captaincy band) and apply it to the two XIs in place,
+            # stamping is_captain and nudging effective ratings while leaving the
+            # printed card_* ratings untouched. Stored in state["dynamics"] so a
+            # mid-match persist/admin edit can never rewrite the earlier
+            # calculation and a seeded replay reuses identical modifiers. A no-op
+            # unless the system is enabled for this tournament.
+            try:
+                from services import tournament_dynamics
+                snap = await asyncio.to_thread(
+                    tournament_dynamics.prepare_match_snapshot,
+                    state["tournament_id"],
+                    [{"challenge_team_id": first_id, "xi": bat_xi},
+                     {"challenge_team_id": second_id, "xi": bowl_xi}],
+                    ball_format=ball_format,
+                    reserved_fixture_id=state.get("reserved_fixture_id"))
+                if snap:
+                    # Apply the rating deltas / captaincy band only when match
+                    # power is on, but always freeze the snapshot into state so
+                    # captain-performance + CPI are recorded even when the
+                    # match-power sub-switch is off.
+                    if snap.get("enabled"):
+                        tournament_dynamics.apply_snapshot_to_xi(bat_xi, snap["sides"][0])
+                        tournament_dynamics.apply_snapshot_to_xi(bowl_xi, snap["sides"][1])
+                    state["dynamics"] = snap
+            except Exception:
+                logger.exception("Tournament dynamics snapshot failed for match %s", match.id)
         state["_planned_super_overs"] = draft.get("_planned_super_overs", 0)
         state["_planned_winner_user_id"] = draft.get("_planned_winner_user_id")
         # Carry CL Tour identity so the series score updates when the match ends.
@@ -3625,6 +3654,17 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
 
         if kind != PICK_NEW_BATSMAN:
             apply_cipl_pick(state, kind, selected)
+            # Captain Decision Review — log this human choice, attributed to the
+            # controller who actually made it (actor_tg is the validated
+            # controlling captain, handover included). Bot picks never reach
+            # submit_pick, so they are excluded by construction. Never disturbs
+            # the live match.
+            if kind in (PICK_BOWLER, PICK_BOWL_APPROACH, PICK_BAT_APPROACH):
+                try:
+                    from services import captain_review
+                    captain_review.capture_decision(state, kind, selected, actor_tg)
+                except Exception:
+                    logger.debug("decision capture failed", exc_info=True)
         if kind == PICK_BOWLER:
             try:
                 await _ss(context, mid, state)
@@ -5866,6 +5906,29 @@ def match_result_line(result, mentions=None):
     return f"🏆 {winner} beat {loser} by {result['margin']} {result['margin_type']}!"
 
 
+def _captain_review_card_line(session, tm):
+    """A one-line Captain Decision Review teaser for the post-match card, built
+    inside the open session (the rows detach once the card is rendered). Only
+    sides with live human captaincy evidence appear; None when neither side has
+    any, so an all-bot match adds no line. Presentation only."""
+    if tm is None:
+        return None
+    from models import CaptainDecisionReview, TournamentTeam
+    key = getattr(tm, "match_id", None) or -tm.id
+    rows = (session.query(CaptainDecisionReview)
+            .filter_by(source_match_id=key).all())
+    parts = []
+    for r in rows:
+        if not (r.evidence_available and r.score is not None):
+            continue
+        tt = session.get(TournamentTeam, r.tournament_team_id)
+        name = html.escape((tt.name if tt else None) or "Team")
+        parts.append(f"{name} {r.score}/100")
+    if not parts:
+        return None
+    return "📝 <b>Captain Review</b> — " + " · ".join(parts)
+
+
 def _completion_text(state, result, result_line, prize_info=None, injury_news=""):
     body = _innings_scorecard(state, innings_label='2nd Innings')
     costly = _costliest_drop_line(state)
@@ -6058,6 +6121,16 @@ async def _complete_match(context, mid, state):
                     if news:
                         injury_news = (f"{injury_news}\n\n{news}"
                                        if injury_news else news)
+                    # Captain Decision Review teaser (presentation only; built
+                    # here inside the session). A no-op when the system is off or
+                    # neither side had live human captaincy.
+                    try:
+                        review_line = _captain_review_card_line(session, tm)
+                        if review_line:
+                            injury_news = (f"{injury_news}\n\n{review_line}"
+                                           if injury_news else review_line)
+                    except Exception:
+                        logger.debug("captain review card line failed", exc_info=True)
             except Exception:
                 logger.exception("tournament match recording failed for %s", mid)
 

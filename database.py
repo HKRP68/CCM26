@@ -226,6 +226,8 @@ def init_db():
         ChallengeMode, ChallengeLeague, ChallengeTeam, ChallengePlayer, UserTeamLastXI,
         CLTour, CLTourMatch,
         Tournament, TournamentTeam, TournamentMatch, TournamentPlayerStats,
+        TournamentTeamDynamicsEvent, CaptainMatchPerformance, CaptainDecisionReview,
+        ClubProfile, ClubLedger, TournamentDynamicsConfig,
         FantasyLeague, FantasyMatch, FantasyPlayerScore,
         FantasyEntry, FantasyPick, FantasyLeaguePlayer, FantasyCountryRule,
         FantasyRoleRule, EventMedia,
@@ -1002,6 +1004,20 @@ def _migrate_add_columns():
     # and would wipe any hand-edit, while this is re-applied on every rebuild.
     _try_add("tournament_teams", "points_adjust", "INTEGER DEFAULT 0")
     _try_add("tournament_teams", "points_adjust_note", "VARCHAR(200)")
+
+    # Tournament Dynamics (Team Management System). The new fact tables
+    # (tournament_team_dynamics_event, captain_match_performance,
+    # captain_decision_review, club_profile, club_ledger) are created by
+    # create_all above; these add the per-tournament switch and the derived
+    # caches on existing tables. Every column is defaulted so an untouched
+    # tournament reads exactly as it did before (dynamics_enabled FALSE).
+    _try_add("tournaments", "dynamics_enabled", "BOOLEAN DEFAULT FALSE NOT NULL")
+    _try_add("tournament_teams", "morale", "INTEGER DEFAULT 50 NOT NULL")
+    _try_add("tournament_teams", "unity", "INTEGER DEFAULT 50 NOT NULL")
+    _try_add("tournament_teams", "campaign_momentum", "INTEGER DEFAULT 0 NOT NULL")
+    _try_add("tournament_teams", "cpi", "INTEGER DEFAULT 50 NOT NULL")
+    _try_add("tournament_teams", "captain_roster_id", "INTEGER")
+    _try_add("tournament_teams", "captain_player_id", "INTEGER")
 
     # Overseas-player rules: league home country + min/max overseas in the XI,
     # and the per-challenge-player overseas flag.

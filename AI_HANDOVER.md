@@ -1,3 +1,398 @@
+# Tournament Dynamics — Advanced Team Management & Captaincy System
+
+Building the 12-system Team Management feature (morale, unity, captain role bonus,
+captain performance, CPI, captaincy factors, small-team factors, club reputation,
+fans, campaign momentum, captain decision review). Plan:
+`/root/.claude/plans/ccm26-advanced-tournament-linked-hippo.md`. Branch
+`ccr-a1388484-gk532i`. Core principle: every system is an append-only fact log keyed
+by `source_match_id` + a pure ordered fold into caches (like `recompute_standings`),
+so idempotency / replay / reversal / restart are correct by construction. Off by
+default (global master switch in `tournament_dynamics_config.enabled` AND per-tournament
+`Tournament.dynamics_enabled`).
+
+### PR #555 review follow-up — quick-win correctness fixes (DONE, this session)
+After the 8 phases merged-forward (merge commit `f88ffe95`), two review bots
+(chatgpt-codex = P2/optional, CodeRabbit = Major) left ~16 non-blocking findings.
+CI is green and the PR is mergeable. The user chose to fix only the 5 confirmed
+quick-win correctness bugs now and defer the medium / heavy-lift items (tracked
+on their PR threads). All 5 verified against head before fixing; none change
+flag-off behaviour.
+1. **Captain evidence preserved when `match_power_enabled=False`.** `build_match_snapshot`
+   now resolves `captain_role` unconditionally; both match-init handlers
+   (`handlers/cipl_play.py`, `handlers/letsplay.py`) store `state["dynamics"]` whenever a
+   snapshot is returned and apply rating deltas to the XI only when `enabled`. So
+   CaptainMatchPerformance/CPI are recorded even with match power off; no rating/per-ball
+   effect leaks in (`_make_dynamics_hook` already no-ops on a disabled snapshot).
+2. **`CaptainMatchPerformance.captain_name` widened `String(120)`→`String(150)`** to match
+   `ChallengePlayer.name` (prevents a long captain name overflowing on Postgres). No
+   migration: the table is new in this PR, so `create_all` builds it at 150 on first deploy.
+3. **Savepoint around the optional review writes.** `captain_review.persist_reviews` /
+   `persist_reviews_unavailable` wrap each per-side `_upsert` in `session.begin_nested()`,
+   so a DB error writing the review rolls back only the review and can't poison the
+   post-match transaction that commits the match result.
+4. **`settings_json` validated before `_deep_merge`.** `get_config` rejects a non-object
+   root (e.g. `[1]`); `_deep_merge` refuses to let a scalar/null override wipe a required
+   dict section (e.g. `{"fans": null}`). Valid partial overrides still apply.
+5. **Reversal clears the cached captain when no performance survives.**
+   `recompute_team_dynamics` now sets `captain_roster_id`/`captain_player_id` to `None`
+   when the fold finds no CaptainMatchPerformance rows, so deleting the only
+   captain-bearing fixture can't leave a stale captain for the next launch's fallback.
+- Tests added (extend existing suites): `test_dynamics_realpost.py`
+  (match-power-off evidence + reversal-clears-captain), `test_captain_review.py`
+  (review-write-failure doesn't poison the transaction),
+  `test_tournament_dynamics_core.py` (settings_json validation × 3).
+- Results: dynamics + review + core suites → **87 passed** (80 + 7 new). Documented
+  baseline combined command → **3 failed / 84 passed**, identical to the pre-feature
+  baseline (the 3 are the known `test_match_handover` cross-suite pollution). Do NOT merge.
+
+### PR #555 review follow-up — second small batch (DONE, this session)
+After the first 5 fixes merged forward (`8c2b8a2e`), CodeRabbit's re-review of the
+merge commit added more findings (advisory, non-blocking; CI check-suite completed
+clean). Fixed the small, confident ones; the larger items (partial-reversal
+atomicity, Lets Play team-name decision attribution, fan-streak reordering,
+XI-continuity re-derivation, ODI band, chase-margin, etc.) remain tracked
+follow-ups on their threads.
+1. **Captain-review savepoint completed.** The `_resolve_manager` user lookup (and
+   the `build_review` call) now run INSIDE the per-side `session.begin_nested()` in
+   `persist_reviews`, not before it — so a DB error in the lookup (which on
+   PostgreSQL could poison the outer transaction) rolls back only that side's work.
+   Completes the earlier Fix 3.
+2. **Fan-curve robustness** (`_fans_from_points`): guard `points_scale <= 0` (bad
+   config would divide by zero) and short-circuit to the floor when the exponent
+   would overflow `math.exp` (≈30 losses at `points_scale=1`), leaving cumulative
+   points intact so later wins recover the club.
+3. **Numeric-leaf config validation** (`_deep_merge` + `_is_number`): a numeric
+   default is no longer overridden by a non-numeric (or bool) settings_json value;
+   keep the default. Extends the earlier Fix 4.
+4. **Reputation/CPI zero display** (`cl_tournament_view`): use the `or 50` fallback
+   only when the value is `None`, so a genuine `0` reputation/CPI is shown, not 50.
+- Tests added: `test_tournament_dynamics_core` (non-numeric leaf ignored; fan-curve
+  floor/overflow/zero-scale), `test_captain_review` (manager-resolve failure doesn't
+  poison the transaction). Dynamics+review+core+ui suites → **92 passed**. Baseline
+  regression unchanged (3 failed / 84 passed). Do NOT merge.
+
+### PR #555 review follow-up — third micro-batch (DONE, this session)
+CodeRabbit's full review of `b8a13385` posted 2 new "quick win" findings, both
+about code/tests the second batch itself added (CI check-suite completed clean,
+PR still mergeable). Both fixed:
+1. **Fan-curve `taper_ref=0` edge** (`_fans_from_points`): the overflow
+   short-circuit from batch 2 returned `fc["min"]`, but with `taper_ref=0` the
+   span is always 0 so the curve is constant at `base`. Now returns
+   `max(fc["min"], fc["base"])` for any non-positive `taper_ref` *before* touching
+   `math.exp` (so it can neither mis-floor nor overflow). Positive-taper overflow
+   path unchanged.
+2. **Manager-isolation test strengthened** (`test_captain_review`): the stub now
+   triggers a real duplicate-key flush (as its sibling write-failure test does)
+   instead of a plain `RuntimeError`, which does not poison a transaction — so the
+   test genuinely fails if `_resolve_manager` moves back outside the savepoint.
+- Test added: `test_zero_taper_ref_is_constant_base_even_when_exp_would_overflow`.
+  Core+review+realpost+postmatch → 71 passed; integration+match_init+ui → 22 passed.
+  Flag-off regression intact. Do NOT merge.
+
+### PR #555 review follow-up — fourth micro-batch (DONE, this session)
+CodeRabbit's reply thread on `8c10c3bb` surfaced a further divisor-guard gap
+(it was rate-limited out of a full re-review, so no new inline findings landed).
+Verified and fixed; this is the same bad-config family as the prior points_scale
+/ taper_ref guards:
+- **Reference-point divide-by-zero** (`normalize_captain_contribution`): the
+  `captain_perf` reference points `bat_runs_ref`, `bat_sr_ref`, `bowl_wkt_ref`
+  (and `bowl_econ_ref`) are divisors; a `settings_json` override of `0` passes
+  `_deep_merge`'s numeric check but raised `ZeroDivisionError`. A new local
+  `_ref(key)` helper returns the configured value only when it is numeric and
+  **positive**, else falls back to the format default (`DEFAULTS["captain_perf"]`).
+- Tests added (`ReferenceDivisorRobustnessTests`): a zeroed divisor set and a
+  negative divisor both fall back to defaults (no raise; score == default-config
+  score). Core+realpost+postmatch+review → 73 passed; match_init+integration+ui
+  → 22 passed. Flag-off regression intact. Do NOT merge.
+- **Follow-on (same commit series):** CodeRabbit noted the `points_scale<=0`
+  guard fell back to `1.0`, which avoids the crash but massively inflates fan
+  gains vs. the default `800.0`. Now falls back to `DEFAULTS["fans"]["points_scale"]`
+  (and guards non-numeric). `test_non_positive_points_scale_falls_back_to_default_scale`
+  asserts a 0 / negative scale yields the same result as the default scale.
+
+### PR #555 review follow-up — captain-review transaction hardening (DONE, this session)
+CodeRabbit flagged two remaining transaction-boundary gaps in the review
+persistence (both PostgreSQL-specific poisoning risks):
+1. **Pre-write queries unguarded.** `_review_enabled()` (Tournament + config
+   SELECTs) and the per-team `session.get(TournamentTeam, …)` ran *before* the
+   per-side savepoints, so a failed query there could poison the outer
+   post-match transaction. Both `persist_reviews` and `persist_reviews_unavailable`
+   now wrap their whole body in an **outer** `session.begin_nested()` (with the
+   per-side savepoints nested inside), so any pre-write DB error rolls back to
+   that savepoint and the match-result commit still succeeds.
+2. **`_resolve_manager` swallowed DB errors.** Its internal `try/except` hid a
+   poisoned transaction behind the later `_upsert` flush. Removed — a lookup
+   error now propagates to the per-side savepoint, which rolls back cleanly.
+- Tests added (`test_captain_review`): `test_pre_write_db_failure_is_contained_by_outer_savepoint`
+  (a real duplicate-key flush in the pre-loop region → outer commit still
+  succeeds, no rows left behind) and `test_resolve_manager_propagates_db_errors`
+  (a `.query()` that raises propagates, not swallowed). captain_review + the four
+  dynamics suites → green (76 passed across core/match_init/ui/captain_review).
+  Flag-off regression intact. Do NOT merge.
+
+### PR #555 review follow-up — Mini App zero-value parity (DONE, this session)
+Codex's review of `88c1a38` flagged (P2) that the webapp payload builder still
+had the `or 50` zero-bug I'd fixed in the Telegram renderer — so the two surfaces
+disagreed on a genuine `0`. Fixed `services/tournament_webapp.py::_team_dynamics_payload`:
+`cpi` and `reputation` now use an explicit `is not None` check (50 only when
+None), matching `cl_tournament_view`. Added
+`test_payload_preserves_zero_cpi_and_reputation`. UI + webapp suites → 19 passed.
+- Codex's other P2 (rebuild XI-continuity `unity_input_json` of *subsequent*
+  fixtures when an earlier result is retracted) is the already-tracked
+  deferred reversal/correction item — a larger admin-flow change, left deferred.
+
+Note (CI/reviewers): chatgpt-codex review is failing on the account's Codex
+usage limit (infra/billing, not a code defect); CodeRabbit hit its free OSS
+review rate limit (resets ~hourly). Third-party `check_suite.completed` is clean
+on each head. PR mergeable; `main` was merged forward (merge commit `4b53ab38`,
+AI_HANDOVER.md keep-both; code auto-merged).
+
+### Baseline (taken before any change, on 58af3d1)
+- `pip install -r requirements.txt --ignore-installed blinker`; `pip install pytest
+  "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.
+- `pytest tests/test_tournament_rounds_and_sim.py tests/test_parallel_tournaments.py
+  tests/test_knockout.py tests/test_match_handover.py tests/test_webapp_tournament.py`
+  → 3 FAILED, 84 passed. The 3 failures are all `test_match_handover.py` and are the
+  KNOWN cross-suite pollution (CLAUDE.md): `test_match_handover.py` passes 14/14 alone.
+  So baseline = green modulo that documented pollution.
+
+### Phase 1 — Schema + feature flags (DONE, committed)
+- `models.py`: added to `TournamentTeam` the derived caches `morale`(50), `unity`(50),
+  `campaign_momentum`(0), `cpi`(50), `captain_roster_id`, `captain_player_id`; added
+  `Tournament.dynamics_enabled`(bool, default false). Added 5 fact tables
+  (`TournamentTeamDynamicsEvent`, `CaptainMatchPerformance`, `CaptainDecisionReview`,
+  `ClubProfile`, `ClubLedger`) each with a UNIQUE on (team/club, source_match_id) for
+  idempotency, plus the single-row `TournamentDynamicsConfig` (master + sub switches +
+  settings_json).
+- `database.py`: registered the new models in `init_db`'s import list; added
+  `_migrate_add_columns` entries for the `tournaments`/`tournament_teams` columns (new
+  tables come from `create_all`). All columns defaulted so existing rows are unchanged.
+- Verified: temp-SQLite `create_all` builds all 6 tables + columns; defaults round-trip
+  (morale/unity 50, momentum 0, cpi 50, dynamics_enabled False, reputation 50, fans 1000).
+  `pytest test_tournament_rounds_and_sim.py test_webapp_tournament.py` → 60 passed.
+### Phase 2 — tournament_dynamics core service (DONE, committed)
+- `services/tournament_dynamics_config.py`: single-row config mirroring
+  `community_config_service` — `DEFAULTS` holds every tunable (match_power caps +
+  captain bonus + small-team weights + captaincy band; morale/unity/momentum/cpi/
+  captain_perf/reputation/fans curves), merged over `settings_json`; boolean
+  columns are the master/sub switches; `get_config()` cached ~5s; `invalidate_cache()`.
+- `services/tournament_dynamics.py`:
+  - `is_enabled(session, tid)` = global master AND `Tournament.dynamics_enabled`.
+  - `normalize_role`, club identity (`club_key_for[_tteam]`, `get_or_create_club`,
+    `_tier_for`).
+  - `normalize_captain_contribution(role, fmt, ...)` → 0..100, role-/format-fair
+    (bowler on wkts+econ, batsman on runs+SR, all-rounder blend; 50 = par).
+  - MATCH-INIT: `build_match_snapshot` (frozen, replay-safe) → per-side
+    captain role bonus + small-team nudge + captaincy band; `cap_rating_deltas`
+    = the SINGLE combined-cap enforcer (positive delta + band-equiv ≤ cap);
+    `apply_snapshot_to_xi` (stamps is_captain, adds deltas, preserves card_*);
+    `captaincy_multiplier(band, pressure)` for the per-ball hook.
+  - FOLDS (pure, ordered, idempotent): `recompute_team_dynamics` (morale/unity/
+    campaign_momentum/cpi from fact rows, with recovery-to-neutral + diminishing
+    returns + never pinned at 0/100 + streak in-fold); `recompute_club`
+    (reputation tier + fans via a diminishing points transform, streak/decay
+    in-fold so reversal re-derives; refreshes each ledger row's cached deltas).
+  - Momentum normalized by the FULL window so result COUNT matters (1 win mild,
+    4 wins strong), distinct from ball-by-ball Match Momentum.
+- Added `ClubLedger.facts_json` (new table this session, so no migration delta).
+- Tests: `tests/test_tournament_dynamics_core.py` — 33 passed (categories 1,2,5,
+  8,9,10,11): captain bonus by role, combined cap ≤ +2, morale (incl. recovery +
+  never-pinned + upset), unity (continuity, captain churn, forced-change exemption,
+  separate from Chemistry), momentum, CPI (role-fair, neutral start, recency,
+  one-game-no-dominate), reputation (slow/tiers/persist/muted-sim), fans
+  (diminishing/decline/no-farming).
+### Phase 3 — abstract post-match wiring (DONE, committed)
+- `tournament_dynamics.py`: added `record_match_dynamics_abstract` (fact rows from
+  a settled TournamentMatch — no captain evidence, no XI continuity),
+  `record_match_dynamics` (real path; `_state_side_facts` + `_captain_perf_from_state`
+  / `_xi_continuity` are DEFENSIVE STUBS to be filled in Phases 4/5), shared
+  `_apply_match` (idempotent via UNIQUE; writes event/perf/ledger + folds),
+  `reverse_match_dynamics`, and helpers `_match_key` (real match id, else −tm.id
+  sentinel), `_event_seq`, `team_strength` (reputation×win-ratio, frozen into facts).
+- `tournament_service.py` wiring: `record_manual_result(simulated=False)` now sets
+  `is_simulated` from the flag and calls `record_match_dynamics_abstract` (wrapped,
+  never fails the result); `simulate_fixture` passes `simulated=True`;
+  `_retract_simulated` and `delete_tournament_match` call `reverse_match_dynamics`
+  BEFORE match_id is cleared.
+- Tests: `tests/test_dynamics_postmatch.py` — 9 passed. Idempotency (double-record
+  no-op, exactly one event/side), restart-safe re-fold is stable, delete reverses
+  to pre-match state, delete-one-of-many re-folds remaining, tie/no-result
+  policies, manual win grows fans but /tsim does not (muted rep), disabled
+  tournament records nothing / no cross-tournament bleed.
+- Regression: tournament_rounds_and_sim + parallel + knockout + qualification →
+  68 passed (flag paths unchanged when off; abstract recording only fires when a
+  TournamentDynamicsConfig row has enabled=True AND tour.dynamics_enabled).
+### Phase 4 — match-init wiring (DONE, committed)
+- `services/tournament_dynamics.py`: `prepare_match_snapshot(tournament_id, sides,
+  ball_format, reserved_fixture_id, is_knockout)` — the handler bridge: owns its own
+  session, resolves each side's TournamentTeam (by `challenge_team_id` OR `user_tg_id`),
+  reads live morale/unity/cpi, resolves the captain (challenge → `_branding_captain`,
+  which mirrors `captain_broadcast_card.match_captain`; then a fallback to the stored
+  `TournamentTeam.captain_roster_id`, the ONLY captain a Lets Play side has), detects a
+  knockout stage from the reserved fixture, and returns the frozen `build_match_snapshot`.
+  Never raises out (returns None). `apply_snapshot_to_xi` already `setdefault`s `card_*`,
+  so it is safe on Lets Play dicts that lack them.
+- `services/cipl_match.py`: `_make_dynamics_hook(state)` (added earlier) reads the frozen
+  band from `state["dynamics"]`, picks the BATTING side by innings (side[0] inn 1,
+  side[1] inn 2), and returns a bounded `_mult_hook` (Four/Six/Double up, Dot down,
+  Single half-weighted) via `captaincy_multiplier`; None when disabled. Composed into the
+  per-ball `_compose_hooks(...)` list.
+- `handlers/cipl_play.py` (~:2438, after `playing_captains`) and `handlers/letsplay.py`
+  (~:2570, inside the `lpt and not _fixed_guest` branch): build the snapshot in a worker
+  thread, `apply_snapshot_to_xi` both XIs in place, set `state["dynamics"]`. Applied
+  AFTER `playing_captains` so the existing broadcast-captain behaviour is unchanged; the
+  stamp then makes later `match_captain` reads `recorded=True`. Challenge resolves sides
+  by `challenge_team_id`; Lets Play by `user_tg_id` (a Lets Play team is a user, no
+  ChallengeTeam). Both wrapped try/except — a snapshot failure never blocks the match.
+- Tests: `tests/test_dynamics_match_init.py` — 11 passed. Apply (deltas added, card_*
+  preserved, is_captain stamped, JSON string keys, disabled no-op); axis partition
+  (small-team nudge depends only on morale/unity, captaincy band only on cpi/knockout —
+  proves no double-apply); the per-ball hook (None when off, innings→batting-side band,
+  bounded within ±width, negative band suppresses scoring); and seeded-replay
+  determinism through a REAL `build_cipl_state`+`simulate_over` loop (same rng_seed +
+  same global seed + same snapshot → identical innings). NOTE: the T20 bot bowler pick
+  and (realism-off) ball outcomes draw from the GLOBAL `random`, not SimRng, so a true
+  replay must pin `random.seed` too — the test does.
+- Regression (flag off): dynamics core+postmatch+match_init (53) + knockout (6) +
+  parallel (7) + rounds_and_sim (49) + lp_tournament (72) + sim_match (13) +
+  long_format (138) + tournament_only_service (7) → all passed.
+### Phase 5 — real (ball-by-ball) post-match dynamics (DONE, committed)
+- `services/tournament_dynamics.py`: filled the Phase-3 stubs.
+  - `_captain_perf_from_state`: the captain identity comes from the FROZEN match-init
+    snapshot (`state["dynamics"]` side whose `tournament_team_id` matches), i.e. exactly
+    who the handover audit + broadcast card recorded — never re-derived. Its scorecard
+    line (by `roster_id`) feeds `normalize_captain_contribution` → a CaptainMatchPerformance
+    row with `evidence_available=True`. None when no snapshot captain (CPI holds neutral).
+  - `_xi_continuity`: `xi_overlap` = fraction of the PREVIOUS fixture's XI retained
+    (roster sets read from each match's scorecard, mapped to the team via team1/team2 +
+    host/target user), `voluntary_changes` = players dropped, captain_retained/_changed vs
+    the previous CaptainMatchPerformance row. None for a team's first match. All from
+    recorded data → a replay/correction re-derives it exactly.
+  - `_detect_collapse`: all-out (10 down) under 4.5 rpo, from the recorded innings.
+  - helpers `_captain_from_snapshot`, `_line_for_roster`, `_user_for_tt_in_match`,
+    `_roster_set`, `_previous_match_for_team`.
+- `reverse_match_dynamics` now clears BOTH the abstract key (−tm.id) AND the real match_id
+  for the fixture (via `source_match_id.in_({...})`). This closes a double-count hole: a
+  /tsim fixture is logged under −id, but by replay time it may already be bound to its
+  match_id, so the old single-key reverse would miss the abstract rows and the real record
+  (under match_id) would double-count. Harmless when only one key has rows.
+- `services/tournament_service.py`: `record_tournament_match` calls
+  `tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)` in the
+  hooks region (after injuries, before knockout advancement), wrapped try/except like the
+  injury block — a dynamics failure never costs the match its result. Abstract (manual/sim)
+  path unchanged; the two paths use disjoint keys and the replace flow reverses first
+  (`_retract_simulated` → reverse, now both-key).
+- Tests: `tests/test_dynamics_realpost.py` — 5 passed. Scorecard → captain perf + CPI up
+  for the winner with a big knock; a bowler captain who never batted still scores well
+  (role-fair, test category 4); no snapshot captain → no perf row, CPI stays 50; XI
+  overlap 1.0 recorded in unity_input across two matches with the same XI; both-key
+  reversal clears abstract rows even after a real match_id is bound.
+- Regression: dynamics core+postmatch+match_init+realpost (58) + tournament_injuries (50)
+  + table_admin (14) + super_over (48) + league_records (50) → all passed (flag off is a
+  no-op on the record path).
+### Phase 6 — Captain Decision Review (DONE, committed)
+- `services/captain_review.py` (new): deterministic, rule-based, no LLM.
+  - `capture_decision(state, kind, selected, actor_tg)` appends a compact situational
+    fact (kind, phase, innings/over, wickets, chase rrr, bowler rating/category or the
+    approach, and the team name) to `state["decision_log"]`. Called from the SINGLE human
+    pick choke point `handlers/cipl_play.submit_pick` right after `apply_cipl_pick`, for
+    PICK_BOWLER / PICK_BOWL_APPROACH / PICK_BAT_APPROACH. `actor_tg` is the validated
+    controlling captain, so attribution follows an accepted handover automatically; bot
+    picks never reach submit_pick, so they are excluded by construction.
+  - `build_review(decisions, tm, cfg)` → 0..100 from four interpretable rules
+    (frontline bowling at the death / in the powerplay, chase intent vs required rate,
+    wicket preservation), each 0..100, weighted mean; plus best[]/improve[] and a
+    templated summary. Pure — no DB, no RNG, no result mutation → replay-stable.
+    `build_review_unavailable(reason)` for no-evidence results.
+  - `persist_reviews(session, state, tm)` scores each side, resolves the DOMINANT
+    controller (the telegram id that made the most of a side's calls) to a User for
+    `manager_user_id`/`manager_name`, and UPSERTS one CaptainDecisionReview row per side
+    (idempotent on the UNIQUE). A side with no human decisions → `ai_controlled`
+    unavailable. Keyed on the same `match_id`/`-tm.id` sentinel, so
+    `reverse_match_dynamics` (already deletes CaptainDecisionReview by key) clears it.
+  - `persist_reviews_unavailable(session, tm, reason)` for the abstract path.
+- Config: new `decision_review` block in `tournament_dynamics_config.DEFAULTS`
+  (frontline_rating, per-rule weights, high_rrr, wickets_in_hand_max, score bands); gated
+  by the existing `decision_review_enabled` sub-flag.
+- Wiring (`services/tournament_service.py`): `record_tournament_match` calls
+  `persist_reviews` right after `record_match_dynamics`; `record_manual_result` calls
+  `persist_reviews_unavailable(..., "no_ball_by_ball")`. Both wrapped; neither can alter
+  the result.
+- Tests: `tests/test_captain_review.py` — 11 passed. Scorer rules (frontline death
+  bowling high; part-timers flagged; chase-intent reward/penalty; wicket preservation;
+  neutral-only = par-50-with-evidence; unavailable has no score), determinism, and the
+  DB path (dominant-controller attribution with a handover stand-in, AI-controlled side
+  marked unavailable, reversal clears the rows, idempotent upsert).
+- Regression: review + all four dynamics suites + lp_tournament + rounds_and_sim +
+  cipl_no_rewind + cipl_launch_recovery + super_over → all passed.
+### Phase 7 — UI touchpoints (DONE, committed) — presentation only
+- `services/cl_tournament_view.py`: `render_team_dynamics(session, tour, viewer_tg_id)`
+  lists every team with a morale/unity meter + word, CPI, momentum, club reputation+tier
+  and fans (from ClubProfile), and the previous match's Captain Decision Review line;
+  helpers `_dyn_meter`/`_morale_word`/`_unity_word`/`_cpi_word`/`_momentum_text`/
+  `_fans_text`. `"management"` added to `VIEWS`; `views_for(tour)` appends it only when
+  `tour.dynamics_enabled`; `render()` dispatches it. The render itself re-checks
+  `tournament_dynamics.is_enabled` (global master + per-tournament) and prints an "off"
+  notice if the master is down, so the tab never lies.
+- `handlers/cl_tournament.py`: `"management": "📊 Management"` label + `management` in the
+  `_keyboard` tab list. No callback branch needed — `ct_view_callback` accepts any view in
+  `ctv.VIEWS`, and `render_studio` returns None for `management`, so it falls through to
+  `render()`.
+- `services/cl_tournament_rich.py`: `render_blocks` returns None for `management` (HTML
+  render only; no block twin to build).
+- `services/tournament_webapp.py`: `tournament_payload` adds top-level `dynamics_enabled`
+  and, per team (when enabled), a `dynamics` object via new `_team_dynamics_payload`
+  (morale/unity/cpi/momentum, reputation/tier/fans, and `last_review`
+  {score, summary, manager_name, evidence_available}).
+- `handlers/cipl_play.py`: `_captain_review_card_line(session, tm)` builds a one-line
+  "📝 Captain Review — <Team> NN/100 · …" teaser (only sides with human evidence; None
+  otherwise), appended to the existing `injury_news` string in `_complete_match` so it
+  rides onto the post-match card with no `_completion_text` signature change. Admin viewer:
+  skipped (optional in the plan; the /ctour Management tab already serves it).
+- Tests: `tests/test_dynamics_ui.py` — 7 passed (management tab gating on/off, view renders
+  team stats when enabled and the "off" notice when the master is down, `render()` dispatch,
+  `_team_dynamics_payload` shape with reputation/fans populated and `last_review` None
+  without a review).
+- Regression: dynamics_ui + webapp_tournament (11) + tournament_presentation (16) +
+  miniapp_ui (2) + cipl_card_rich (28) + tournament_watch (15) + tournament_studio (12)
+  → all passed. Flag-off leaves every surface exactly as before (tab hidden, no payload
+  key, no card line).
+### Phase 8 — integration, determinism, docs (DONE, committed) — FEATURE COMPLETE
+- `tests/test_dynamics_integration.py` — 4 passed:
+  - **Flag OFF is inert**: a full season writes zero rows in the 4 tournament-scoped
+    dynamics tables + no ClubProfile for the tour's teams, and every TournamentTeam cache
+    stays at (50,50,50,0). (Counts are tournament-scoped — the module DB is shared and
+    committed across tests, so a whole-table count would see other tournaments' rows.)
+  - **Flag ON is a pure fold at season scale**: caches move; re-folding every team + club
+    reproduces identical values (cold-restart safety).
+  - **Full reversal → pristine**: deleting every league fixture clears all fact rows and
+    re-folds every team to defaults and every club to reputation=default / fans=base.
+  - **Combined-cap invariant end to end**: an extreme enabled scenario (all-rounder
+    captain + max morale/unity + captaincy band) never exceeds `combined_cap − band_equiv`
+    on any player, any skill.
+- Determinism note: the two-identical-seasons idea was dropped — the stock schedule
+  generator produced an asymmetric (3-team) RR for a second ad-hoc tournament, which is a
+  scheduling quirk unrelated to the fold. Feature determinism is proven by the re-fold
+  test (here) and the seeded engine-replay test (`test_dynamics_match_init`). A
+  reverse-then-re-record idea was also dropped: re-recording a fixture later legitimately
+  captures different team-strength facts (the input changed), so it is not an identity —
+  full-reversal-to-pristine is the correct end-to-end property and is asserted instead.
+- `docs/tournament-dynamics.md` — documents the enable switches (master + per-tournament +
+  sub-flags), the append-log/pure-fold architecture, the bounded (+2.0-capped) in-match
+  effect, all 12 systems' mechanics with **every** configurable value in
+  `tournament_dynamics_config.DEFAULTS`, the Decision Review rubric, the UI surfaces, and
+  how to run the tests.
+- **Regression (final)**: all 8 dynamics suites together → 80 passed. The plan's existing
+  suites (rounds_and_sim 49, parallel 7, knockout 6, webapp 11, lp_tournament 72,
+  long_format 138) → all passed. The documented baseline combined command
+  (rounds_and_sim + parallel + knockout + match_handover + webapp) → 3 failed / 84 passed,
+  **identical to the pre-feature baseline** (the 3 failures are the known
+  `test_match_handover` cross-suite pollution, which passes alone). No new failures.
+
+**All 8 phases complete, committed and pushed to `ccr-a1388484-gk532i`.** The feature is
+off by default; enabling needs the global `tournament_dynamics_config.enabled` master
+switch AND per-tournament `Tournament.dynamics_enabled`.
+
 ## Team logos & captain photos get a storage-channel copy — can no longer be wiped (COMPLETE)
 
 **Goal:** stop an approved team crest and a Captain Broadcast photo ever

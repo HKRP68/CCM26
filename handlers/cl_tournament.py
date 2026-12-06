@@ -68,6 +68,7 @@ CB_PREFIX = "ctv_"
 _LABELS = {
     "table": "📊 Table", "fixtures": "🗓️ Fixtures", "teams": "👥 Teams",
     "injuries": "🚑 Injuries", "overview": "🏠 Overview",
+    "management": "📊 Management",
 }
 
 
@@ -78,7 +79,7 @@ def _keyboard(tour, active="overview", *, stages=()):
     a tab that always answers "there isn't one" is just noise.
     """
     from services import cl_tournament_view as _ctv
-    views = [v for v in ("table", "fixtures", "teams", "injuries", "overview")
+    views = [v for v in ("table", "fixtures", "teams", "injuries", "management", "overview")
              if v in _ctv.views_for(tour)]
     # The tournament id rides in the button so tabs keep showing *this*
     # tournament when several are running.
