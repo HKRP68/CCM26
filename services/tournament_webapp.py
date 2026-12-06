@@ -755,10 +755,30 @@ def directory(session, user_id, telegram_id):
                         if tour.status == "completed" else None,
         }
 
-    return {"ok": True, "current": [card(active)] if active else [],
-            "upcoming": [card(t) for t in upcoming],
-            "archive": [card(t) for t in completed],
-            "career": tournament_career(session, user_id, telegram_id)}
+    out = {"ok": True, "current": [card(active)] if active else [],
+           "upcoming": [card(t) for t in upcoming],
+           "archive": [card(t) for t in completed],
+           "career": tournament_career(session, user_id, telegram_id)}
+    try:
+        # Keep the existing directory usable during staggered migrations and
+        # only add a private entry when this player can open a flagged module.
+        from models import TournamentIntelligenceSettings
+        from services import tournament_intelligence as intel
+        with session.begin_nested():
+            rows = (session.query(Tournament, TournamentIntelligenceSettings)
+                    .join(TournamentIntelligenceSettings)
+                    .filter(Tournament.status.in_(intel.VISIBLE_STATUSES))
+                    .order_by(Tournament.id.desc()))
+            items = [{"id": tour.id, "name": tour.name} for tour, config in rows
+                     if any(intel.enabled(intel.options(config, tour), key)
+                            for key in ("hub", "franchise", "history", "analytics", "qualification", "legacy", "media"))
+                     and intel.owned_team_ids(session, tour, telegram_id)]
+        if items:
+            out["intelligence"] = items
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Tournament intelligence directory unavailable")
+    return out
 
 
 

@@ -1273,7 +1273,7 @@ class GameConfig(Base):
     # but the default and server_default are True so an existing single-row
     # config keeps the framework available after migration.
     auction_intel_enabled = Column(Boolean, default=True, nullable=False,
-                                   server_default=text("1"))
+                                   server_default=text("true"))
     # GSpin gem range (for blue outcome)
     gspin_gem_min = Column(Integer, default=3)
     gspin_gem_max = Column(Integer, default=150)
@@ -3242,6 +3242,57 @@ class Tournament(Base):
     __table_args__ = (
         Index("ix_tournament_status_active", "status", "is_active"),
     )
+
+
+class TournamentIntelligenceSettings(Base):
+    """Opt-in settings, kept outside the match and tournament lifecycle."""
+    __tablename__ = "tournament_intelligence_settings"
+
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    tournament_created_at = Column(DateTime, nullable=True)
+    options_json = Column(Text, nullable=False, default="{}")
+
+
+class TournamentAvailability(Base):
+    __tablename__ = "tournament_availability"
+
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    telegram_id = Column(BigInteger, primary_key=True)
+    tournament_created_at = Column(DateTime, nullable=True)
+    chat_id = Column(BigInteger, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    last_invited_at = Column(DateTime, nullable=True)
+
+
+class TournamentChallenge(Base):
+    __tablename__ = "tournament_challenges"
+
+    fixture_id = Column(Integer, ForeignKey("tournament_matches.id", ondelete="CASCADE"), primary_key=True)
+    fixture_created_at = Column(DateTime, nullable=True)
+    requester_id = Column(BigInteger, nullable=False)
+    recipient_id = Column(BigInteger, nullable=False)
+    chat_id = Column(BigInteger, nullable=False)
+    token = Column(String(16), nullable=False)
+    status = Column(String(12), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+
+
+class TournamentFanVote(Base):
+    __tablename__ = "tournament_fan_votes"
+
+    fixture_id = Column(Integer, ForeignKey("tournament_matches.id", ondelete="CASCADE"), primary_key=True)
+    telegram_id = Column(BigInteger, primary_key=True)
+    fixture_created_at = Column(DateTime, nullable=True)
+    team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), nullable=False)
+
+
+class TournamentStrategyNote(Base):
+    __tablename__ = "tournament_strategy_notes"
+
+    team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
+    team_created_at = Column(DateTime, nullable=True)
+    text = Column(Text, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
 
 
 class TournamentGroup(Base):

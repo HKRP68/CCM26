@@ -272,6 +272,9 @@ async def dispatch(context, *, ids=None):
                 if row.kind == 'ceremony' and row.event_key.startswith('award:'):
                     honour = session.get(TournamentHonour, int(row.event_key.split(':', 1)[1]))
                     obsolete = honour is None or honour.award not in CEREMONY_AWARDS
+                if tour and row.kind in ('intel_progress', 'intel_reminder'):
+                    from services.tournament_pulse import current_publication
+                    obsolete = not current_publication(session, tour, row)
                 if not tour or row.chat_id not in channels(tour) or obsolete:
                     row.status = 'cancelled'; row.photo = b''; row.extra_photo = None; row.media_ref = None
                     continue

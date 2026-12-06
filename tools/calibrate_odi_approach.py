@@ -76,7 +76,7 @@ def match(job):
     phases = defaultdict(Counter)
     tactics = Counter()
     chase_bands = set()
-    innings, over_times = [], []
+    innings, lower_order, over_times = [], [], []
     errors = []
     start = perf_counter()
     for number in (1, 2):
@@ -138,6 +138,10 @@ def match(job):
             errors.append("illegal innings")
         batting = [p["runs"] for p in state["bat_stats"].values()]
         batting_stats = list(state["bat_stats"].values())
+        tail_stats = [state["bat_stats"][str(player["roster_id"])]
+                      for player in state["batting_order"][7:]]
+        lower_order.append({"balls": sum(p["balls"] for p in tail_stats),
+                            "dismissals": sum(bool(p["out"]) for p in tail_stats)})
         bowling_stats = list(state["bowl_stats"].values())
         positions = [ball for ball in state.get("wkt_marks", [])]
         innings.append({"runs": state["total_runs"], "balls": balls, "wickets": state["total_wickets"],
@@ -173,7 +177,7 @@ def match(job):
         "margin": (max(0, 10 - innings[1]["wickets"]) if won else
                    max(0, state["target"] - 1 - innings[1]["runs"])),
         "winner": winner if not tied else None,
-        "inn": innings, "phases": dict(phases), "tactics": tactics,
+        "inn": innings, "lower_order": lower_order, "phases": dict(phases), "tactics": tactics,
         "chases": {b: "won" if won else "tie" if tied else "lost" for b in chase_bands | {"all"}},
         "strong_win": (not tied and winner == 1), "tie": tied, "errors": errors,
         "state_bytes": len(json.dumps(state, separators=(",", ":"))),
@@ -207,6 +211,9 @@ def summarize(matches):
     innings = {}
     for idx in range(2):
         rows = [s["inn"][idx] for s in matches]
+        tail = [sample["lower_order"][idx] for sample in matches]
+        tail_balls = sum(row["balls"] for row in tail)
+        tail_dismissals = sum(row["dismissals"] for row in tail)
         scores = [r["runs"] for r in rows]
         batting_runs = sum(row["batter_runs"] for row in rows)
         bowler_runs = sum(row["bowler_runs"] for row in rows)
@@ -217,6 +224,8 @@ def summarize(matches):
             **{f"{n}_plus": sum(r >= n for r in scores) for n in (300, 350, 400, 450, 500)},
             **{f"below_{n}": sum(r < n for r in scores) for n in (100, 150)},
             "all_out": sum(r["wickets"] >= 10 for r in rows),
+            "lower_order": {"balls": tail_balls, "dismissals": tail_dismissals,
+                            "dismissals_per_ball": tail_dismissals / tail_balls if tail_balls else None},
             "collapses": sum(r["collapse"] for r in rows),
             "mean_best_partnership": mean(r["best_stand"] for r in rows),
             "batting_average": batting_runs / max(1, sum(r["batter_dismissals"] for r in rows)),
