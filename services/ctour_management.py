@@ -32,6 +32,7 @@ def load(session, tour, viewer=None, page=1, metric="morale", team_id=None):
     for team in V.teams(session, tour.id):
         row = _team_dynamics_payload(session, team)
         row.update(id=team.id, name=team.name or "Team",
+                   challenge_team_id=team.challenge_team_id,
                    mine=viewer is not None and tournament_service.is_team_member(team, viewer),
                    form=" ".join(reversed(V.team_form(session, tour.id, team.id))))
         rows.append(row)
@@ -44,13 +45,17 @@ def load(session, tour, viewer=None, page=1, metric="morale", team_id=None):
                 rows=rows[(page-1)*PAGE_SIZE:page*PAGE_SIZE],
                 selected=next((r for r in rows if r["id"] == team_id), None))
     # Detailed captain history is fetched only for teams shown on this page.
-    from models import CaptainMatchPerformance
+    from models import CaptainMatchPerformance, ChallengeTeam
+    from services.captain_broadcast_branding import designated_captain
     visible = data["rows"] + ([data["selected"]] if data["selected"] else [])
     for row in visible:
         perf = (session.query(CaptainMatchPerformance)
                 .filter_by(tournament_team_id=row["id"], evidence_available=True)
                 .order_by(CaptainMatchPerformance.seq.desc(), CaptainMatchPerformance.id.desc())
                 .limit(5).all())
+        franchise = session.get(ChallengeTeam, row["challenge_team_id"]) if row["challenge_team_id"] else None
+        captain = designated_captain(session, franchise)
+        row["designated_captain"] = captain.name if captain else None
         row["captain"] = perf[0].captain_name if perf else None
         row["captain_scores"] = " · ".join(str(round(p.contribution_norm)) for p in reversed(perf))
         row["modifier"] = TD._small_team_nudge(row["morale"], row["unity"], C.get_config(session)["match_power"])
@@ -71,7 +76,8 @@ def _lines(row, power):
         ("⭐ Reputation", f'{_text(row["reputation"])} · {row["reputation_tier"] or "—"}'),
         ("👥 Fans", V._fans_text(row["fans"])),
         ("🏏 Recent form", row["form"] or "No results yet"),
-        ("👑 Last recorded captain", row["captain"] or "No captain evidence yet"),
+        ("👑 Designated captain (Challenge Data)", row["designated_captain"] or "Not designated"),
+        ("🏏 Last recorded captain", row["captain"] or "No match performance recorded yet"),
         ("📊 Captain contribution (last 5)", row["captain_scores"] or "—"),
         ("⚡ Morale + unity rating nudge", f'{row["modifier"]:+.2f}' if power else "Off"),
         ("📝 Captain review", (f'{review["score"]}/100 · {review["summary"] or ""}'

@@ -92,6 +92,35 @@ class RichManagementTests(_UICase):
         self.assertIn("Last recorded captain", M.html(self.tour, expanded))
         self.assertIsNone(M.load(self.session, self.tour, team_id=-1)["selected"])
 
+    def test_challenge_data_designation_visible_before_first_match(self):
+        import json
+        from models import ChallengeTeam, ChallengePlayer
+        from services import ctour_management as M, tournament_dynamics as TD
+        from services.captain_broadcast_branding import player_revision, designated_captain
+        team = next(iter(self.teams.values()))
+        franchise = self.session.get(ChallengeTeam, team.challenge_team_id)
+        player = ChallengePlayer(team_id=franchise.id, name="Designated Test Captain")
+        self.session.add(player)
+        self.session.flush()
+        franchise.broadcast_branding_json = json.dumps({
+            "captain_id": player.id, "captain_revision": player_revision(player)})
+        self.session.flush()
+        data = M.load(self.session, self.tour, team_id=team.id)
+        self.assertEqual(data["selected"]["designated_captain"], player.name)
+        self.assertIsNone(data["selected"]["captain"])
+        self.assertIn(player.name, M.html(self.tour, data))
+        self.assertEqual(TD._branding_captain(self.session, franchise.id,
+                                              [{"roster_id": player.id}]), player.id)
+        self.assertIsNone(TD._branding_captain(self.session, franchise.id, []))
+        other = next(tt for tt in self.teams.values() if tt.id != team.id)
+        wrong = self.session.get(ChallengeTeam, other.challenge_team_id)
+        wrong.broadcast_branding_json = franchise.broadcast_branding_json
+        self.assertIsNone(designated_captain(self.session, wrong))
+        franchise.broadcast_branding_json = "{}"
+        self.assertIsNone(TD._branding_captain(self.session, franchise.id,
+                                              [{"roster_id": player.id}]))
+        self.assertIsNone(M.load(self.session, self.tour, team_id=team.id)["selected"]["designated_captain"])
+
     def test_sort_clamp_and_disabled(self):
         from services import ctour_management as M
         for i, team in enumerate(self.teams.values()):

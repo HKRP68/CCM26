@@ -347,14 +347,12 @@ def prepare_match_snapshot(tournament_id, sides, *, ball_format="T20",
         for s in sides:
             tt = _resolve_tteam(session, tournament_id, s)
             cap_id = s.get("captain_roster_id")
-            if cap_id is None and s.get("challenge_team_id"):
+            if s.get("challenge_team_id"):
+                # Challenge Data is the sole franchise captain designation.
+                # Never resurrect the previous match's captain if the current
+                # designation was cleared, changed or left out of the XI.
                 cap_id = _branding_captain(session, s["challenge_team_id"], s.get("xi") or [])
-            # Fall back to the captain the team has stored on its TournamentTeam
-            # row — the only captain source a Lets Play side has (no franchise
-            # branding), and a backstop for a challenge side whose branding
-            # names no one. None simply means no role bonus this match; morale,
-            # unity and the captaincy band still apply.
-            if cap_id is None and tt is not None and tt.captain_roster_id is not None:
+            elif cap_id is None and tt is not None and tt.captain_roster_id is not None:
                 cap_id = int(tt.captain_roster_id)
             resolved.append({
                 "tournament_team_id": tt.id if tt else None,
@@ -389,16 +387,13 @@ def _resolve_tteam(session, tournament_id, side):
 
 
 def _branding_captain(session, challenge_team_id, xi):
-    """The franchise's declared captain's roster id, if that player is in the XI
-    (the same rule captain_broadcast_card.match_captain uses). None otherwise."""
+    """The Challenge Data captain's roster ID, only when in the starting XI."""
     try:
         from models import ChallengeTeam
-        from services.captain_broadcast_card import match_captain
+        from services.captain_broadcast_branding import designated_captain
         team = session.get(ChallengeTeam, int(challenge_team_id))
-        if team is None:
-            return None
-        cap = match_captain(team, xi)
-        return cap.get("player_id") if cap else None
+        player = designated_captain(session, team)
+        return player.id if player and any(p.get("roster_id") == player.id for p in xi) else None
     except Exception:
         return None
 
