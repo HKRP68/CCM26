@@ -265,10 +265,9 @@ def calculate_super_over_outcome(
         extra_choice  = random.choices(extra_types, weights=extra_weights)[0]
 
         # A4: Variable runs per extra type
-        if extra_choice == "Wide":
-            result["runs"] = 1
-        elif extra_choice == "No Ball":
-            result["runs"] = 1
+        if extra_choice in ("Wide", "No Ball"):
+            from engine.delivery_extras import additional_runs
+            result["runs"] = additional_runs(extra_choice, random)
         elif extra_choice == "Leg Bye":
             result["runs"] = random.choices([1, 2], weights=[0.80, 0.20])[0]
         elif extra_choice == "Byes":

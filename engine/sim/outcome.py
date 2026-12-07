@@ -202,8 +202,9 @@ def resolve(base, mults, rng, cfg, *, bowler=None, fs=None, shot_quality=1.0,
         if et in ("Wide", "No Ball"):
             extra = 1
             bat_runs = 0
-            if et == "Wide" and rng.chance(0.04):
-                extra = 5
+            if et == "Wide":
+                from engine.delivery_extras import additional_runs
+                extra += additional_runs("Wide", rng)
             if et == "No Ball":
                 bat_runs = RUNS.get(rng.weighted(
                     {k: weights[k] for k in RUNS}), 0)

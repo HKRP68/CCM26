@@ -957,14 +957,16 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     # Order: extras → wicket → runs (dot first since most common)
     cumul += probs["wide"]
     if r < cumul:
-        return _ret({"type": "wide"})
+        from engine.delivery_extras import additional_runs
+        return _ret({"type": "wide", "runs": additional_runs("Wide", random)})
 
     cumul += probs["noball"]
     if r < cumul:
         if super_over:
             from services.super_over_engine import no_ball_play
             return _ret(no_ball_play(probs, fielding_quality=fielding_quality, pressure=pressure))
-        return _ret({"type": "noball", "runs": random.choice([0, 1, 1, 2, 4, 6])})
+        from engine.delivery_extras import additional_runs
+        return _ret({"type": "noball", "runs": additional_runs("No Ball", random)})
 
     cumul += probs["legbye"]
     if r < cumul:

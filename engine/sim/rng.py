@@ -14,7 +14,7 @@ import random
 # Engine-version marker persisted alongside a match's seed, so a saved result
 # can be replayed against the same engine that produced it. Bump this whenever
 # a change alters the random draw order or outcome distribution.
-ENGINE_VERSION = "realism-v1"
+ENGINE_VERSION = "realism-v2-variable-extras"
 
 
 def _seed_int(*parts):
