@@ -287,6 +287,13 @@ class _ChatHarness(_DB):
         self._pause_saved = {n: getattr(pause, n) for n in
                              ("cleanup_state", "write_state_guarded", "_chat_busy")}
         self.store = {"state": self.state, "next": A_PICK_BAT_APPROACH}
+        # Timeout parking checks the authoritative live DB row as well.
+        from models import MatchState
+        from services.match_state_store import serialize_state
+        self.session.add(MatchState(match_id=self.mid,
+                                    state_json=serialize_state(self.state),
+                                    next_action=A_PICK_BAT_APPROACH, version=1))
+        self.session.commit()
 
         async def _gs(ctx, mid):
             return self.store["state"]
@@ -452,6 +459,49 @@ class PauseContinueFlowTests(_ChatHarness):
         self.ctx.args = [str(self.mid)]
         asyncio.run(self.pause.continue_handler(upd, self.ctx))
         self.assertIn("group", self._replies(upd)[-1])
+
+    def test_old_timer_cannot_warn_or_pause_a_later_turn(self):
+        from models import Match
+        from services import saved_match_service as svc
+        self.state["cipl_turn_id"] = "new-turn"
+        self.ctx.job.data = {"mid": self.mid, "expected": A_PICK_BAT_APPROACH,
+                             "turn_id": "old-turn"}
+        asyncio.run(cp._on_remind(self.ctx))
+        asyncio.run(cp._on_timeout(self.ctx))
+        self.ctx.bot.send_message.assert_not_awaited()
+        self.assertEqual(self._fresh(Match, self.mid).status, "active")
+        self.assertIsNone(svc.get_saved(self.mid))
+
+    def test_timeout_parking_refuses_a_newer_database_turn(self):
+        from models import Match, MatchState, TournamentMatch
+        from services import saved_match_service as svc
+        from services.match_state_store import VER_KEY, serialize_state
+        self.state.update(cipl_turn_id="old-turn")
+        self.state[VER_KEY] = 1
+        live = self.session.query(MatchState).filter_by(match_id=self.mid).one()
+        live.state_json = serialize_state({**self.state, "cipl_turn_id": "new-turn"})
+        live.version = 2
+        self.session.commit()
+        self.assertFalse(asyncio.run(self.pause.autosave_idle_match(
+            self.ctx, self.mid, self.state, A_PICK_BAT_APPROACH)))
+        self.assertEqual(self.state.get("idle_saves"), 0)
+        self.assertEqual(self._fresh(Match, self.mid).status, "active")
+        self.assertEqual(self._fresh(TournamentMatch, self.fx.id).match_id, self.mid)
+        self.assertIsNone(svc.get_saved(self.mid))
+
+    def test_current_generated_turn_can_still_be_saved(self):
+        from models import Match, MatchState
+        from services import saved_match_service as svc
+        from services.match_state_store import VER_KEY, serialize_state
+        self.state.update(cipl_turn_id="current-turn")
+        self.state[VER_KEY] = 1
+        live = self.session.query(MatchState).filter_by(match_id=self.mid).one()
+        live.state_json = serialize_state(self.state)
+        self.session.commit()
+        self.assertTrue(asyncio.run(self.pause.autosave_idle_match(
+            self.ctx, self.mid, self.state, A_PICK_BAT_APPROACH)))
+        self.assertEqual(self._fresh(Match, self.mid).status, "paused")
+        self.assertEqual(svc.get_saved(self.mid)["reason"], svc.REASON_AUTO)
 
     def test_a_tournament_timeout_saves_once_then_forfeits(self):
         from services import saved_match_service as svc

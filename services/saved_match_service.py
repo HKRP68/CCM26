@@ -50,7 +50,7 @@ ST_VOID = "void"              # can never be resumed (fixture played, tour overâ
 # message ids from a chat the match may not even be resumed in, and a delivery
 # flag that has to be earned again by the resumed prompt.
 TRANSIENT_KEYS = ("action_msg_id", "action_remind_msg_id", "over_msg_ids",
-                  "pinned_msg_id", "prompt_delivered", "odi_idle_warning")
+                  "pinned_msg_id", "prompt_delivered", "odi_idle_warning", "cipl_turn_id")
 
 # Match.status values a revived match must not be sitting in.
 _LIVE_STATUSES = ("pending", "accepted", "toss", "selecting", "playing",
@@ -316,8 +316,28 @@ def void(mid):
     return _set_status(mid, (ST_SAVED, ST_RESUMING), ST_VOID)
 
 
+def idle_turn_matches(session, mid, state, expected):
+    """Validate a timeout against the locked, current live DB turn."""
+    from models import MatchState
+    from services.match_state_store import VER_KEY
+
+    turn_id = state.get("cipl_turn_id")
+    if not turn_id and "cipl_turn_id" in state:
+        return False
+    live = (session.query(MatchState).filter_by(match_id=int(mid))
+            .with_for_update().first())
+    if live is None or live.next_action != expected:
+        return False
+    saved = json.loads(live.state_json)
+    if turn_id:
+        return (saved.get("cipl_turn_id") == turn_id
+                and saved.get("prompt_delivered") is True
+                and live.version == state.get(VER_KEY))
+    return not saved.get("cipl_turn_id")
+
+
 def park_match_row(mid, status="paused", end_reason=None, by_user_id=None,
-                   control_action_id=None, *, snapshot=None):
+                   control_action_id=None, *, snapshot=None, idle_expected=None):
     """Take the live ``Match`` row out of play. Returns its previous status.
 
     When given a snapshot, save it in the same transaction and return the save.
@@ -340,6 +360,9 @@ def park_match_row(mid, status="paused", end_reason=None, by_user_id=None,
         saved = None
         if snapshot is not None:
             state, next_action, reason = snapshot
+            if idle_expected is not None and not idle_turn_matches(
+                    session, mid, state, idle_expected):
+                return None
             saved = save_snapshot(mid, state, next_action, reason, by_user_id,
                                   prev_status=prev, session=session)
             _stop_live_state(session.query(MatchState).filter_by(match_id=mid).first())

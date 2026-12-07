@@ -105,7 +105,8 @@ def _continue_kb(mid, with_list=True):
 # ════════════════════════════════════════════════════════════════════
 
 async def park_match(context, mid, state, reason, *, by_user_id=None,
-                     match_status="paused", end_reason=None, control_action_id=None):
+                     match_status="paused", end_reason=None, control_action_id=None,
+                     idle_expected=None):
     """Save match ``mid`` and take it out of play. Call with the lock held.
 
     The snapshot and parked Match row are persisted before tidying the chat
@@ -120,7 +121,8 @@ async def park_match(context, mid, state, reason, *, by_user_id=None,
     try:
         row = await asyncio.to_thread(
             svc.park_match_row, mid, match_status, end_reason, by_user_id,
-            control_action_id, snapshot=(state, next_action, reason))
+            control_action_id, snapshot=(state, next_action, reason),
+            idle_expected=idle_expected)
         if row is None:
             return None
     except Exception:
@@ -178,7 +180,8 @@ async def autosave_idle_match(context, mid, state, expected):
     (idle_uid, idle_tg, idle_name, _w_uid, win_tg, win_name) = cp._idle_actor(
         state, expected)
     if cp.cipl_match.odi_approach.is_odi(state):
-        row = await park_match(context, mid, state, svc.REASON_AUTO)
+        row = await park_match(context, mid, state, svc.REASON_AUTO,
+                               idle_expected=expected)
         if row is None:
             return False
         try:
@@ -197,7 +200,8 @@ async def autosave_idle_match(context, mid, state, expected):
     state["idle_saved_tg"] = idle_tg
     from services.match_outcome import END_AUTO
     row = await park_match(context, mid, state, svc.REASON_AUTO,
-                           match_status="paused", end_reason=END_AUTO)
+                           match_status="paused", end_reason=END_AUTO,
+                           idle_expected=expected)
     if row is None:
         state["idle_saves"] -= 1
         return False
