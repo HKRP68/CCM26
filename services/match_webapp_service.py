@@ -15,6 +15,7 @@ import logging
 from functools import wraps
 
 from models import Match, User
+from engine.delivery_extras import extra_marker
 from services import match_webapp_access as mwa
 from services import impact_player
 from services.match_outcome import (
@@ -234,7 +235,6 @@ def _bowl_match_fig(state, p):
 def _push_commentary(state, entry):
     """Append a standalone styled event card to the scrolling commentary feed,
     capping the log the same way _append_commentary_log does."""
-    from engine.delivery_extras import extra_marker
     log = state.get("commentary_log")
     if not isinstance(log, list):
         log = []
@@ -2020,7 +2020,6 @@ def _apply_outcome(state, oc, shot, delivery, striker, bowler):
         state["total_runs"] += scored; state["extras_total"] += scored; state["wides"] += scored
         bws["runs"] += scored; bws["this_over_runs"] = bws.get("this_over_runs", 0) + scored
         state["partnership_runs"] += scored
-        from engine.delivery_extras import extra_marker
         add_to_timeline(state, extra_marker("Wide", scored)); legal = False
         rtxt = f"WIDE +{scored}"
         if runs % 2:
@@ -2036,7 +2035,6 @@ def _apply_outcome(state, oc, shot, delivery, striker, bowler):
         elif runs == 6: bs["sixes"] += 1
         if runs % 2:
             state["striker_idx"], state["non_striker_idx"] = state["non_striker_idx"], state["striker_idx"]
-        from engine.delivery_extras import extra_marker
         add_to_timeline(state, extra_marker("No Ball", 1 + runs)); legal = False
         rtxt = f"NO BALL +{runs + 1}"
     elif t == "legbye":

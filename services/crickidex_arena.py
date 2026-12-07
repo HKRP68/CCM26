@@ -696,7 +696,7 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
     }
     from engine.delivery_extras import extra_kind
     timeline_chips = [
-        {"label": s, "kind": "extra"} if extra_kind(s) else
+        {"label": s, "kind": "extra"} if extra_kind(s) and str(s).startswith("[") else
         {"label": _TL_MAP.get(s, (s, "run"))[0], "kind": _TL_MAP.get(s, (s, "run"))[1]}
         for s in (state.get("timeline") or [])[-10:]
     ]

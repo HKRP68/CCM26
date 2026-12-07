@@ -32,7 +32,9 @@ def extra_marker(kind, total):
 
 def extra_kind(mark):
     """Recognize new markers and historical WD/NB tokens, even with +W."""
-    mark = str(mark).removesuffix("+W")
+    mark = str(mark)
+    if mark.endswith("+W"):
+        mark = mark[:-2]
     if mark == "WD" or (mark.startswith("[") and mark.endswith("↔️]")):
         return "WD"
     if mark == "NB" or (mark.startswith("[") and mark.endswith(" 🅽🅱 ]")):
