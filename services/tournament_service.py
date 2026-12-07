@@ -2013,6 +2013,11 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
                                t_inn1.id, t_inn2.id)
         if tm is None and (not studio or not state.get("reserved_fixture_id")):
             tm = _find_open_fixture(session, tid, t_inn1.id, t_inn2.id)
+        # A stale completion must never take a fixture currently owned by
+        # another match (including a different leg in a double round robin).
+        if tm is not None and tm.match_id is not None and tm.match_id != match_id:
+            if not (tm.status == "completed" and tm.is_simulated):
+                tm = None
         if studio and tm is not None:
             active = tournament_studio.active_stage(session, tid)
             if (active is None or active.id != tm.tournament_stage_id
