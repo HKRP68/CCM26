@@ -616,6 +616,8 @@ class _Match:
             self._collapse_check(inn, over_idx)
         # Odd runs actually run swap ends — including off the bat from a no-ball.
         ran = res.runs + (res.extra_runs if res.extra_type in ("Leg Bye", "Bye") else 0)
+        if res.extra_type == "Wide":
+            ran = max(0, res.extra_runs - 1)
         if self.odi_settings:
             if res.is_wicket:
                 inn.odi_wickets.append(inn.legal_balls)
@@ -627,7 +629,7 @@ class _Match:
                 ran = res.crossed_runs
             if ran % 2:
                 inn.striker, inn.non_striker = inn.non_striker, inn.striker
-        elif not res.is_wicket and (res.legal or res.extra_type == "No Ball") and ran % 2 == 1:
+        elif not res.is_wicket and (res.legal or res.extra_type in ("Wide", "No Ball")) and ran % 2 == 1:
             inn.striker, inn.non_striker = inn.non_striker, inn.striker
         return total
 

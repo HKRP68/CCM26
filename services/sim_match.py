@@ -738,24 +738,19 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                 over_had_extra = True
 
                 if extra_type == "Wide":
-                    # A wide is worth its penalty PLUS any byes run off it, and
-                    # all of that is "wides" on the scorecard. Recording only
-                    # the penalty (the old `+= 1`) left the extras line short of
-                    # the runs the total already contained, so total != batter
-                    # runs + extras. Legacy keeps the old under-count.
-                    extras["wides"] += (1 + runs) if _rlive else 1
+                    # All runs from a wide are wide extras, including completed runs.
+                    extras["wides"] += 1 + runs
+                    if runs % 2:
+                        striker_i, non_striker_i = non_striker_i, striker_i
                     timeline.append("WD")
                     over_timeline.append("WD")
-                    _emit("wide", striker_name, last_bowler_name, 0, legal_balls)
+                    _emit("wide", striker_name, last_bowler_name, 1 + runs, legal_balls)
                 else:  # No Ball
                     extras["noballs"] += 1
                     # A faced no-ball is a ball faced by the batter (it counts
                     # towards their balls, just never towards the over's legal
-                    # deliveries), which is how /cipl and /wpm already score it.
-                    # Without this a batter's strike rate is inflated by every
-                    # no-ball they score off. Realism only, to keep legacy SRs.
-                    if _rlive:
-                        bs["balls"] += 1
+                    # deliveries), consistent with /cipl and /wpm.
+                    bs["balls"] += 1
                     if runs:
                         bs["runs"] += runs
                         if runs == 4:

@@ -171,16 +171,10 @@ WICKETS_PRIOR = {
 # a measured "extras runs per legal ball" into a per-delivery Extras
 # probability, because wides and no-balls do not consume a legal ball.
 EXTRAS_SPLIT = {"Wide": 0.40, "No Ball": 0.25, "Leg Bye": 0.20, "Byes": 0.15}
-# Runs each extra type actually costs IN THIS ENGINE, which is not the same as
-# what it costs in cricket. engine/ball_outcome.calculate_outcome sets
-# result["runs"] = 1 for a Wide and for a No Ball, and every caller then adds
-# the one-run penalty on top ("total_runs += 1 + runs" in both
-# services/cipl_match.py and services/sim_match.py), so a wide concedes TWO.
-# That is a long-standing CCM26 convention and changing it would move every
-# legacy scorecard, so the reference is fitted to the engine as it is. Getting
-# this wrong is not subtle: assuming one run per wide doubled the extras rate
-# and put ~6 runs an innings on every total.
-EXTRAS_RUNS = {"Wide": 2.0, "No Ball": 2.0, "Leg Bye": 1.2, "Byes": 1.15}
+# Expected total runs per illegal delivery from engine.delivery_extras:
+# one penalty plus weighted additional runs (all wides, or off the bat).
+# Rebuild the reference and run calibration before releasing changed weights.
+EXTRAS_RUNS = {"Wide": 1.225, "No Ball": 1.93, "Leg Bye": 1.2, "Byes": 1.15}
 _ILLEGAL_SHARE = EXTRAS_SPLIT["Wide"] + EXTRAS_SPLIT["No Ball"]
 _BOWLER_CHARGED_RUNS = (EXTRAS_SPLIT["Wide"] * EXTRAS_RUNS["Wide"]
                         + EXTRAS_SPLIT["No Ball"] * EXTRAS_RUNS["No Ball"])

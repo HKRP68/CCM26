@@ -2014,17 +2014,27 @@ def _apply_outcome(state, oc, shot, delivery, striker, bowler):
     t = oc["type"]
 
     if t == "wide":
-        state["total_runs"] += 1; state["extras_total"] += 1; state["wides"] += 1
-        bws["runs"] += 1; bws["this_over_runs"] = bws.get("this_over_runs", 0) + 1
-        add_to_timeline(state, SYM["WD"]); legal = False
-        rtxt = "WIDE +1"
+        runs = oc.get("runs", 0)
+        scored = 1 + runs
+        state["total_runs"] += scored; state["extras_total"] += scored; state["wides"] += scored
+        bws["runs"] += scored; bws["this_over_runs"] = bws.get("this_over_runs", 0) + scored
+        state["partnership_runs"] += scored
+        add_to_timeline(state, SYM["WD"] + (str(scored) if runs else "")); legal = False
+        rtxt = f"WIDE +{scored}"
+        if runs % 2:
+            state["striker_idx"], state["non_striker_idx"] = state["non_striker_idx"], state["striker_idx"]
     elif t == "noball":
-        runs = oc.get("runs", 1)
+        runs = oc.get("runs", 0)
         state["total_runs"] += runs + 1; state["extras_total"] += 1; state["noballs"] += 1
         bws["runs"] += runs + 1; bs["balls"] += 1
         bws["this_over_runs"] = bws.get("this_over_runs", 0) + runs + 1
-        if runs > 0: bs["runs"] += runs
-        add_to_timeline(state, SYM["NB"]); legal = False
+        state["partnership_runs"] += runs + 1
+        bs["runs"] += runs
+        if runs == 4: bs["fours"] += 1
+        elif runs == 6: bs["sixes"] += 1
+        if runs % 2:
+            state["striker_idx"], state["non_striker_idx"] = state["non_striker_idx"], state["striker_idx"]
+        add_to_timeline(state, SYM["NB"] + (str(runs) if runs else "")); legal = False
         rtxt = f"NO BALL +{runs + 1}"
     elif t == "legbye":
         runs = oc.get("runs", 1)

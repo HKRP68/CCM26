@@ -4901,15 +4901,25 @@ async def _process_shot_core(context, mid, si, *, q=None):
 
             # Apply outcome
             if oc["type"] == "wide":
-                s["total_runs"] += 1; s["extras_total"] += 1; s["wides"] += 1; bws["runs"] += 1
-                bws["this_over_runs"] = bws.get("this_over_runs", 0) + 1
-                add_to_timeline(s, SYM["WD"]); legal = False
-                rtxt = "↔️ <b>WIDE!</b> +1"
+                runs = oc.get("runs", 0)
+                scored = 1 + runs
+                s["total_runs"] += scored; s["extras_total"] += scored; s["wides"] += scored; bws["runs"] += scored
+                bws["this_over_runs"] = bws.get("this_over_runs", 0) + scored
+                s["partnership_runs"] += scored
+                add_to_timeline(s, SYM["WD"] + (str(scored) if runs else "")); legal = False
+                rtxt = f"↔️ <b>WIDE!</b> +{scored}"
+                if runs % 2:
+                    s["striker_idx"], s["non_striker_idx"] = s["non_striker_idx"], s["striker_idx"]
             elif oc["type"] == "noball":
-                runs = oc.get("runs", 1); s["total_runs"] += runs + 1; s["extras_total"] += 1; s["noballs"] += 1
+                runs = oc.get("runs", 0); s["total_runs"] += runs + 1; s["extras_total"] += 1; s["noballs"] += 1
                 bws["runs"] += runs + 1; bs["balls"] += 1
                 bws["this_over_runs"] = bws.get("this_over_runs", 0) + runs + 1
-                if runs > 0: bs["runs"] += runs
+                s["partnership_runs"] += runs + 1
+                bs["runs"] += runs
+                if runs == 4: bs["fours"] += 1
+                elif runs == 6: bs["sixes"] += 1
+                if runs % 2:
+                    s["striker_idx"], s["non_striker_idx"] = s["non_striker_idx"], s["striker_idx"]
                 add_to_timeline(s, SYM["NB"] + (SYM.get(runs, str(runs)) if runs > 0 else "")); legal = False
                 rtxt = f"🄽🄱 <b>NO BALL!</b> +{runs + 1}"
             elif oc["type"] == "legbye":

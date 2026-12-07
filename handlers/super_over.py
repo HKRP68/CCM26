@@ -1546,7 +1546,8 @@ async def _resolve_ball(context, mid, shot):
                 rotate = runs % 2 == 1
             sym = "Nb" + (str(runs) if runs else "")
         else:
-            sym = "Wd" + (str(runs) if runs else "")
+            rotate = runs % 2 == 1
+            sym = "Wd" + (str(1 + runs) if runs else "")
     elif otype == "extra" and not out:
         # Leg Bye / Byes — legal delivery, runs are extras (not to the batter,
         # not against the bowler).
