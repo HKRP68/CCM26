@@ -4,6 +4,7 @@ Covers engine/approach_modifiers.py and services/cipl_match.py — both pure
 Python (no Telegram / SQLAlchemy needed), so they run under plain unittest.
 """
 
+from engine.delivery_extras import extra_kind
 import json
 import os
 import random
@@ -649,7 +650,7 @@ class CiplMatchTests(unittest.TestCase):
         s["bowling_approach"] = "balanced"
         s["batting_approach"] = "balanced"
         summary = cm.simulate_over(s)
-        legal = [t for t in summary["over_timeline"] if t not in ("WD", "NB")]
+        legal = [t for t in summary["over_timeline"] if not extra_kind(t)]
         # Either six legal balls, or fewer if all out / innings ended.
         self.assertTrue(len(legal) == 6 or s["total_wickets"] >= s["wicket_limit"])
 

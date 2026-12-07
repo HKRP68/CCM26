@@ -51,3 +51,19 @@ def test_no_ball_accounting(runs):
     assert bat["sixes"] == int(runs == 6)
     assert state["bowl_stats"]["200"]["runs"] == 1 + runs
     assert state["bowl_stats"]["200"]["balls"] == 0
+
+
+@pytest.mark.parametrize("kind,total,label", [
+    ("Wide", 1, "[1↔️]"), ("Wide", 2, "[2↔️]"), ("Wide", 5, "[5↔️]"),
+    ("No Ball", 1, "[1 🅽🅱 ]"), ("No Ball", 2, "[2 🅽🅱 ]"),
+    ("No Ball", 7, "[7 🅽🅱 ]"),
+])
+def test_extra_marker(kind, total, label):
+    from engine.delivery_extras import extra_marker, extra_kind
+    assert extra_marker(kind, total) == label
+    assert extra_kind(label) == ("WD" if kind == "Wide" else "NB")
+    assert extra_kind(label + "+W") == extra_kind(label)
+    assert extra_kind("4") is None
+    state, _, _ = _state()
+    _apply(state, {"type": "wide" if kind == "Wide" else "noball", "runs": total - 1})
+    assert state["timeline"][-1] == label

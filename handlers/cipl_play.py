@@ -3045,10 +3045,13 @@ async def _maybe_rain(context, mid, state):
 # who walks in (bot matches). The over waits, then carries on.
 # ════════════════════════════════════════════════════════════════════
 
+from engine.delivery_extras import extra_kind
+
+
 def _over_strip(timeline, bpu=6):
     """``1 · 4 · W · _ · _`` — the over so far, with the balls still to come."""
     marks = [str(t) for t in (timeline or [])]
-    legal = sum(1 for t in marks if t not in ("WD", "NB", "WD+W", "NB+W"))
+    legal = sum(1 for t in marks if not extra_kind(t))
     marks += ["_"] * max(0, bpu - legal)
     return " · ".join(marks)
 
@@ -3059,7 +3062,7 @@ def new_batsman_prompt(state, button, summary=None):
     progress = state.get("over_in_progress") or {}
     timeline = (summary or {}).get("over_timeline") or progress.get("over_timeline")
     bpu = cipl_match.balls_per_unit(state)
-    legal = sum(1 for t in (timeline or []) if t not in ("WD", "NB", "WD+W", "NB+W"))
+    legal = sum(1 for t in (timeline or []) if not extra_kind(t))
     left = max(0, bpu - legal)
 
     rows, row = [], []

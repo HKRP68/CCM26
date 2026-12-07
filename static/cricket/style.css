@@ -1885,6 +1885,10 @@ body {
 }
 
 .ball-outcome-badge.outcome-extra {
+  width: auto;
+  min-width: 26px;
+  padding: 0 4px;
+  white-space: nowrap;
   background: rgba(var(--accent-rgb), 0.14);
   color: var(--primary-accent);
   border: 1px solid rgba(var(--accent-rgb), 0.35);
@@ -3122,7 +3126,7 @@ table.so-card-table th { color: #ff8a8a; font-weight: 600; opacity: 0.85; }
 .ov-chip.ov-four { background: rgba(var(--info-rgb), 0.22); border-color: var(--blue-accent); }
 .ov-chip.ov-six { background: rgba(var(--success-rgb), 0.24); border-color: var(--success-accent); }
 .ov-chip.ov-wkt { background: var(--danger-accent); border-color: var(--danger-accent); color: #fff; }
-.ov-chip.ov-extra { font-size: 11px; background: rgba(var(--gold-rgb), 0.18); }
+.ov-chip.ov-extra { font-size: 11px; background: rgba(var(--gold-rgb), 0.18); width: auto; padding: 0 5px; white-space: nowrap; }
 .ov-chip.ov-empty {
   background: transparent;
   border-style: dashed;

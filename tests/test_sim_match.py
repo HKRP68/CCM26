@@ -143,7 +143,7 @@ def test_chase_stops_immediately_when_wide_reaches_target(monkeypatch):
 
     assert inn["runs"] == 1
     assert inn["balls"] == 0
-    assert inn["timeline"] == ["WD"]
+    assert inn["timeline"] == ["[1↔️]"]
 
 
 def test_chase_stops_immediately_when_no_ball_reaches_target(monkeypatch):
@@ -158,7 +158,7 @@ def test_chase_stops_immediately_when_no_ball_reaches_target(monkeypatch):
 
     assert inn["runs"] == 1
     assert inn["balls"] == 0
-    assert inn["timeline"] == ["NB"]
+    assert inn["timeline"] == ["[1 🅽🅱 ]"]
 
 
 def test_short_sim_free_hit_is_used_up_by_leg_byes(monkeypatch):
@@ -174,7 +174,7 @@ def test_short_sim_free_hit_is_used_up_by_leg_byes(monkeypatch):
     inn = simulate_innings(home, away, 1, "Flat", 1, "Home", "Away")
 
     assert seen == [False, True, True, False, False, False, False, False]
-    assert inn["timeline"][:3] == ["NB", "WD", "LB"]
+    assert inn["timeline"][:3] == ["[1 🅽🅱 ]", "[1↔️]", "LB"]
 
 
 def test_player_of_match_counts_each_bowler_wicket_impact_once_per_innings():

@@ -211,7 +211,8 @@ def _play_innings_phased(state, S, cm, overs):
         state["bowling_approach"] = _pick(pc.REAL_BOWL_MIX)
         runs_before = state["total_runs"]
         summary = cm.simulate_over(state) or {}
-        marks = summary.get("over_timeline") or []
+        from engine.delivery_extras import extra_kind
+        marks = [extra_kind(m) or m for m in (summary.get("over_timeline") or [])]
         for mark in marks:
             S["balls"][mark] += 1
         legal = sum(1 for m in marks if m not in ("WD", "NB"))

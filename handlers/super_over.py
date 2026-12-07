@@ -941,6 +941,9 @@ _BALL_EMOJI = {"0": "⚪", "1": "1️⃣", "2": "2️⃣", "3": "3️⃣",
 
 def _ball_symbol(sym):
     """Pretty per-ball marker for the Recent strip."""
+    from engine.delivery_extras import extra_kind
+    if extra_kind(sym):
+        return sym
     return _BALL_EMOJI.get(sym, f"<code>{sym}</code>")
 
 
@@ -1544,10 +1547,12 @@ async def _resolve_ball(context, mid, shot):
             if runs:
                 _credit_batter(runs)  # runs off a no-ball are the batter's
                 rotate = runs % 2 == 1
-            sym = "Nb" + (str(runs) if runs else "")
+            from engine.delivery_extras import extra_marker
+            sym = extra_marker("No Ball", conceded)
         else:
             rotate = runs % 2 == 1
-            sym = "Wd" + (str(1 + runs) if runs else "")
+            from engine.delivery_extras import extra_marker
+            sym = extra_marker("Wide", conceded)
     elif otype == "extra" and not out:
         # Leg Bye / Byes — legal delivery, runs are extras (not to the batter,
         # not against the bowler).

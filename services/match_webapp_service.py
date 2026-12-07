@@ -15,6 +15,7 @@ import logging
 from functools import wraps
 
 from models import Match, User
+from engine.delivery_extras import extra_marker
 from services import match_webapp_access as mwa
 from services import impact_player
 from services.match_outcome import (
@@ -2019,7 +2020,7 @@ def _apply_outcome(state, oc, shot, delivery, striker, bowler):
         state["total_runs"] += scored; state["extras_total"] += scored; state["wides"] += scored
         bws["runs"] += scored; bws["this_over_runs"] = bws.get("this_over_runs", 0) + scored
         state["partnership_runs"] += scored
-        add_to_timeline(state, SYM["WD"] + (str(scored) if runs else "")); legal = False
+        add_to_timeline(state, extra_marker("Wide", scored)); legal = False
         rtxt = f"WIDE +{scored}"
         if runs % 2:
             state["striker_idx"], state["non_striker_idx"] = state["non_striker_idx"], state["striker_idx"]
@@ -2034,7 +2035,7 @@ def _apply_outcome(state, oc, shot, delivery, striker, bowler):
         elif runs == 6: bs["sixes"] += 1
         if runs % 2:
             state["striker_idx"], state["non_striker_idx"] = state["non_striker_idx"], state["striker_idx"]
-        add_to_timeline(state, SYM["NB"] + (str(runs) if runs else "")); legal = False
+        add_to_timeline(state, extra_marker("No Ball", 1 + runs)); legal = False
         rtxt = f"NO BALL +{runs + 1}"
     elif t == "legbye":
         runs = oc.get("runs", 1)
@@ -2226,6 +2227,9 @@ def _append_commentary_log(state, res, striker, bowler, text):
         "runs": runs,
         "isWicket": is_wkt,
         "eventKey": event_key,
+        **({"extraSymbol": extra_marker(
+            "Wide" if result_type == "wide" else "No Ball", 1 + runs)}
+           if result_type in ("wide", "noball") else {}),
         "text": text or res.get("rtxt") or "",
         "batsmanName": (striker.get("name") if striker else ""),
         "bowlerName": (bowler.get("name") if bowler else ""),

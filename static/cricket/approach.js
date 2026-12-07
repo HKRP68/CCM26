@@ -64,13 +64,18 @@ function approachTurnSig() {
   ].join('|');
 }
 
+function isIllegalChip(mark) {
+  const m = String(mark).replace(/\+W$/, '');
+  return ['WD', 'NB'].includes(m) || (m.startsWith('[') && (m.endsWith('↔️]') || m.endsWith(' 🅽🅱 ]')));
+}
+
 function ballChipKind(mark) {
   const m = String(mark);
   if (m === 'W') return 'wkt';
   if (m === '4') return 'four';
   if (m === '6') return 'six';
   if (m === '0') return 'dot';
-  if (['WD', 'NB', 'LB'].includes(m)) return 'extra';
+  if (isIllegalChip(m) || m === 'LB') return 'extra';
   return 'run';
 }
 
@@ -91,7 +96,7 @@ function ballsPerUnitApproach() {
 // ── strip of ball chips: "1 4 W _ _ _" ───────────────────────────────
 function overStripHtml(timeline, revealed) {
   const marks = (timeline || []).slice(0, revealed ?? (timeline || []).length);
-  const legal = marks.filter(m => !['WD', 'NB', 'WD+W', 'NB+W'].includes(String(m))).length;
+  const legal = marks.filter(m => !isIllegalChip(m)).length;
   const chips = marks.map(m =>
     `<span class="ov-chip ov-${ballChipKind(m)}">${escHtml(ballChipLabel(m))}</span>`);
   for (let i = legal; i < ballsPerUnitApproach(); i++) {

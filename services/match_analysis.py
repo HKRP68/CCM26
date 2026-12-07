@@ -443,8 +443,9 @@ def _ball_pills(timeline):
     """
     if not timeline:
         return ""
+    from engine.delivery_extras import extra_kind
     return "".join(
-        f'<i class="ball {_BALL_CLASSES.get(mark, "b-run")}">'
+        f'<i class="ball {_BALL_CLASSES.get(extra_kind(mark) or mark, "b-run")}">'
         f'{_e(_BALL_TEXT.get(mark, mark))}</i>'
         for mark in timeline)
 

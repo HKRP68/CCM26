@@ -10,6 +10,7 @@ Covers:
     Mini App and what the Arena is told about the over.
 """
 
+from engine.delivery_extras import extra_kind
 import asyncio
 import json
 import random
@@ -86,7 +87,7 @@ def _ready_to_bowl(s):
 
 
 def _legal(timeline):
-    return [t for t in timeline if t not in ("WD", "NB")]
+    return [t for t in timeline if not extra_kind(t)]
 
 
 # ════════════════════════════════════════════════════════════════════

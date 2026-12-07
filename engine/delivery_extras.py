@@ -19,3 +19,24 @@ def additional_runs(extra_type, rng):
     if extra_type == "No Ball":
         return rng.choices(NO_BALL_RUNS, weights=NO_BALL_WEIGHTS, k=1)[0]
     raise ValueError(f"Not an illegal delivery: {extra_type}")
+
+
+def extra_marker(kind, total):
+    """Display the total credited to the team, including the penalty."""
+    if kind in ("Wide", "WD"):
+        return f"[{total}↔️]"
+    if kind in ("No Ball", "NB"):
+        return f"[{total} 🅽🅱 ]"
+    raise ValueError(f"Not an illegal delivery: {kind}")
+
+
+def extra_kind(mark):
+    """Recognize new markers and historical WD/NB tokens, even with +W."""
+    mark = str(mark)
+    if mark.endswith("+W"):
+        mark = mark[:-2]
+    if mark == "WD" or (mark.startswith("[") and mark.endswith("↔️]")):
+        return "WD"
+    if mark == "NB" or (mark.startswith("[") and mark.endswith(" 🅽🅱 ]")):
+        return "NB"
+    return None

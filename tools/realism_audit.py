@@ -72,7 +72,8 @@ def _play_innings(state, S):
         state["batting_approach"] = random.choices(BAT_APPROACHES, BAT_WEIGHTS)[0]
         state["bowling_approach"] = random.choices(BOWL_APPROACHES, BOWL_WEIGHTS)[0]
         summary = cm.simulate_over(state) or {}
-        marks = summary.get("over_timeline") or []
+        from engine.delivery_extras import extra_kind
+        marks = [extra_kind(m) or m for m in (summary.get("over_timeline") or [])]
         for mark in marks:
             S["balls"][mark] += 1
         # Count legal balls, not calls of simulate_over. A chase that finishes
