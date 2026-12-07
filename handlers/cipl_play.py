@@ -1036,7 +1036,9 @@ def _arm_timer(context, mid, expected_action):
         return
     token = object()
     context.bot_data[f"cipl_timer_{mid}"] = token
-    data = {"mid": mid, "expected": expected_action, "timer_token": token}
+    state = context.bot_data.get(_mem_key(mid)) or {}
+    data = {"mid": mid, "expected": expected_action, "timer_token": token,
+            "turn_id": state.get("cipl_turn_id")}
     if CIPL_REMIND and CIPL_REMIND < CIPL_TIMEOUT:
         context.job_queue.run_once(
             _on_remind, CIPL_REMIND, name=f"cipl_remind_{mid}", data=data)
@@ -1131,6 +1133,8 @@ async def _mark_prompt_delivered(context, mid, state, delivered, action):
     the timeout, which re-prompts rather than forfeiting an unseen turn) can
     still rescue.
     """
+    from uuid import uuid4
+    state["cipl_turn_id"] = uuid4().hex
     state["prompt_delivered"] = bool(delivered)
     await _ss(context, mid, state, next_action=action)
     _arm_timer(context, mid, action)
@@ -1214,6 +1218,11 @@ async def _send_odi_idle_warning(context, mid, state, expected, turn, seconds):
     await _ss(context, mid, state)
 
 
+def _timer_matches_turn(state, data):
+    """The same action name recurs every over; bind the clock to its prompt."""
+    return state.get("cipl_turn_id") == data.get("turn_id")
+
+
 async def _on_remind(context):
     d = context.job.data
     mid = d["mid"]
@@ -1224,7 +1233,9 @@ async def _on_remind(context):
         if await _get_next_action(context, mid) != expected:
             return  # already acted — no nag
         state = await _gs(context, mid)
-        if not state:
+        if not state or not _timer_matches_turn(state, d):
+            return
+        if _super_over_active(context, mid) or _innings_quota_used(state):
             return
         if not state.get("prompt_delivered", True):
             return  # no picker in the chat to be late for — see _on_timeout
@@ -1288,7 +1299,12 @@ async def _on_timeout(context):
         if await _get_next_action(context, mid) != expected:
             return  # the user already acted
         state = await _gs(context, mid)
-        if not state:
+        if not state or not _timer_matches_turn(state, d):
+            return
+        if _super_over_active(context, mid) or _innings_quota_used(state):
+            return
+        if _is_dirty(context, mid):
+            _arm_timer(context, mid, expected)
             return
         turn = _odi_idle_turn(state, expected)
         if "odi_turn" in d and d["odi_turn"] != turn:
@@ -1345,7 +1361,8 @@ async def _on_timeout(context):
             elif _saves_on_timeout(state):
                 from handlers.cipl_pause import autosave_idle_match
                 if not await autosave_idle_match(context, mid, state, expected):
-                    await _forfeit_live_match(context, mid, state, expected)
+                    # A refused/stale save is not proof of inactivity.
+                    _schedule_cipl_recovery(context, mid, force=True)
             else:
                 await _forfeit_live_match(context, mid, state, expected)
         except Exception:
@@ -1459,6 +1476,11 @@ async def _forfeit_live_match(context, mid, state, expected):
     try:
         match = session.get(Match, mid, with_for_update=True)
         if not match or match.status not in ("active", "playing", "in_progress"):
+            return
+        from services.saved_match_service import idle_turn_matches
+        if not idle_turn_matches(session, mid, state, expected):
+            logger.info("cipl: ignored stale forfeit for match %s", mid)
+            _schedule_cipl_recovery(context, mid, force=True)
             return
         saved = save_forfeit_snapshot(session, match, state, expected)
         match.status = "completed"
@@ -3648,12 +3670,23 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
         except ValueError as exc:
             return False, str(exc)
 
+        _cancel_timer(context, mid)
+        if state.get("cipl_turn_id"):
+            # Publish consumption before acknowledging or starting slow work.
+            state["cipl_turn_id"] = None
+            state["prompt_delivered"] = False
+            try:
+                await _ss(context, mid, state)
+            except StaleMatchState:
+                return False, "This turn changed. Open the latest match controls."
+            if _is_dirty(context, mid):
+                _schedule_cipl_recovery(context, mid, force=True)
+                return False, "Connection interrupted. Your turn will be refreshed."
         if on_accept is not None:
             try:
                 await on_accept()
             except Exception:
                 logger.debug("cipl pick acknowledgement failed", exc_info=True)
-        _cancel_timer(context, mid)
 
         if kind != PICK_NEW_BATSMAN:
             apply_cipl_pick(state, kind, selected)
@@ -6032,6 +6065,14 @@ async def _complete_match(context, mid, state):
         injury_news = ""
         session = get_session()
         try:
+            if state.get("tournament_id"):
+                from models import TournamentMatch
+                current = session.get(Match, mid, with_for_update=True)
+                if current is None:
+                    raise RuntimeError(f"Tournament match {mid} is missing")
+                if session.query(TournamentMatch).filter_by(
+                        match_id=mid, status="completed").first() is not None:
+                    return None, ""
             try:
                 from services.player_stats_service import persist_player_game_stats
                 persist_player_game_stats(session, state)
@@ -6101,15 +6142,9 @@ async def _complete_match(context, mid, state):
                 if state.get("tournament_id"):
                     from services import tournament_service
                     tm = tournament_service.record_tournament_match(session, state)
-                    if tm is None and state.get("reserved_fixture_id"):
-                        # Nothing was recorded, so nothing flipped the fixture to
-                        # 'completed' — hand it back rather than leaving it 'live'
-                        # and showing as in progress for the rest of the season.
-                        from services import league_schedule_service as _lss
-                        _lss.release_fixture(session, state["reserved_fixture_id"])
-                        logger.warning(
-                            "Match %s recorded no tournament result; released "
-                            "fixture %s", mid, state["reserved_fixture_id"])
+                    if tm is None:
+                        # Keep the final score and reservation; retry accounting.
+                        raise RuntimeError(f"No tournament result recorded for match {mid}")
                     # Injuries (when the tournament has them on) ride back on the
                     # recorded row. Render here, inside the session — the rows are
                     # detached by the time the chat card is built.
@@ -6136,6 +6171,7 @@ async def _complete_match(context, mid, state):
                         logger.debug("captain review card line failed", exc_info=True)
             except Exception:
                 logger.exception("tournament match recording failed for %s", mid)
+                raise
 
             # Record the CL Tour series result. A tie reaching here means no Super
             # Over ran (it would have returned earlier), so record None — which
@@ -6220,6 +6256,8 @@ async def _complete_match(context, mid, state):
             session.rollback()
             prize, injury_news = None, ""
             logger.exception("cipl match finalization failed for match %s", mid)
+            if state.get("tournament_id"):
+                raise
         finally:
             session.close()
         return prize, injury_news
@@ -6270,8 +6308,10 @@ async def _complete_match(context, mid, state):
     finally:
         # Even an unexpected presentation failure must join accounting and
         # consume the renderer before this handler releases its live state.
-        prize_info, injury_news = await finalize_task
-        await asyncio.gather(render_task, return_exceptions=True)
+        try:
+            prize_info, injury_news = await finalize_task
+        finally:
+            await asyncio.gather(render_task, return_exceptions=True)
 
     # Add rewards/news after finalization to the result already visible in chat. A failed
     # initial send gets another chance here without preventing finalization.
