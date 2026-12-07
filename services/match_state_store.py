@@ -631,6 +631,10 @@ def write_state_guarded(mid, state_json, rev, next_action=None,
                 return {"status": SAVE_OK, "version": 1, "inserted": True}
 
             version = ms.version or 0
+            if not force and ms.next_action == A_COMPLETED:
+                # A concurrent pause/forfeit has closed this live row.
+                _cache_evict(mid)
+                return {"status": SAVE_GONE}
             if not force and _rev_of_json(ms.state_json) >= rev:
                 row = _row_dict(ms)
                 _cache_store_row(mid, ms)
