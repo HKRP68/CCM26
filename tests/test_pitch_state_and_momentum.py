@@ -7,6 +7,7 @@ short format, and that the two accumulators cannot be gamed into rewarding the
 side they are supposed to punish.
 """
 
+from engine.delivery_extras import extra_kind
 import unittest
 
 from engine import approach_modifiers
@@ -281,7 +282,7 @@ class LiveWiringTests(unittest.TestCase):
             for over in self.state.get(key) or []:
                 marks = over.get("timeline")
                 self.assertTrue(marks, f"{key} over {over.get('over')} has no marks")
-                legal = sum(1 for m in marks if m not in ("WD", "NB"))
+                legal = sum(1 for m in marks if not extra_kind(m))
                 # A completed over is exactly bpu legal balls; the last over of
                 # an innings can be short when the side is bowled out or the
                 # chase finishes mid-over.

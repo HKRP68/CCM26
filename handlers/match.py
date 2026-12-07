@@ -4906,7 +4906,8 @@ async def _process_shot_core(context, mid, si, *, q=None):
                 s["total_runs"] += scored; s["extras_total"] += scored; s["wides"] += scored; bws["runs"] += scored
                 bws["this_over_runs"] = bws.get("this_over_runs", 0) + scored
                 s["partnership_runs"] += scored
-                add_to_timeline(s, SYM["WD"] + (str(scored) if runs else "")); legal = False
+                from engine.delivery_extras import extra_marker
+                add_to_timeline(s, extra_marker("Wide", scored)); legal = False
                 rtxt = f"↔️ <b>WIDE!</b> +{scored}"
                 if runs % 2:
                     s["striker_idx"], s["non_striker_idx"] = s["non_striker_idx"], s["striker_idx"]
@@ -4920,7 +4921,8 @@ async def _process_shot_core(context, mid, si, *, q=None):
                 elif runs == 6: bs["sixes"] += 1
                 if runs % 2:
                     s["striker_idx"], s["non_striker_idx"] = s["non_striker_idx"], s["striker_idx"]
-                add_to_timeline(s, SYM["NB"] + (SYM.get(runs, str(runs)) if runs > 0 else "")); legal = False
+                from engine.delivery_extras import extra_marker
+                add_to_timeline(s, extra_marker("No Ball", 1 + runs)); legal = False
                 rtxt = f"🄽🄱 <b>NO BALL!</b> +{runs + 1}"
             elif oc["type"] == "legbye":
                 runs = oc.get("runs", 1); s["total_runs"] += runs; s["extras_total"] += runs; s["legbyes"] += runs

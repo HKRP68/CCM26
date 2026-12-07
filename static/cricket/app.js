@@ -2452,6 +2452,8 @@ function renderCommentaryFeed() {
       let outcomeText, outcomeClass;
       if (comm.isWicket) {
         outcomeText = 'W'; outcomeClass = 'outcome-wicket';
+      } else if (comm.extraSymbol) {
+        outcomeText = escapeArenaText(comm.extraSymbol); outcomeClass = 'outcome-extra';
       } else if (evKey === 'wide') {
         outcomeText = 'Wd'; outcomeClass = 'outcome-extra';
       } else if (evKey === 'no_ball') {
@@ -2896,7 +2898,8 @@ function soBallRow(d) {
   // The stored commentary IS the real match output; never fabricate one.
   const text = escapeHtml(d.commentary || (`${d.runs || 0} run(s)`));
   let badge = '';
-  if (d.wicket) badge = '<span class="so-badge so-badge-w">W</span>';
+  if (d.extra && String(d.symbol || '').startsWith('[')) badge = `<span class="so-badge so-badge-ex">${escapeHtml(d.symbol)}</span>`;
+  else if (d.wicket) badge = '<span class="so-badge so-badge-w">W</span>';
   else if (Number(d.runs) === 6) badge = '<span class="so-badge so-badge-six">6</span>';
   else if (Number(d.runs) === 4) badge = '<span class="so-badge so-badge-four">4</span>';
   else if (d.extra) badge = `<span class="so-badge so-badge-ex">${escapeHtml(String(d.extra))}</span>`;

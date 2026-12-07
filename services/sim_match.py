@@ -22,6 +22,7 @@ import random
 from datetime import datetime
 
 from engine.ball_outcome import calculate_outcome
+from engine.delivery_extras import extra_marker
 from engine.realism import integration as realism_integration
 from engine.batter_confidence import maiden_pressure_hook
 from engine.pressure_engine import PressureEngine
@@ -742,8 +743,9 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                     extras["wides"] += 1 + runs
                     if runs % 2:
                         striker_i, non_striker_i = non_striker_i, striker_i
-                    timeline.append("WD")
-                    over_timeline.append("WD")
+                    mark = extra_marker("Wide", 1 + runs)
+                    timeline.append(mark)
+                    over_timeline.append(mark)
                     _emit("wide", striker_name, last_bowler_name, 1 + runs, legal_balls)
                 else:  # No Ball
                     extras["noballs"] += 1
@@ -757,8 +759,9 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                             bs["fours"] += 1
                         elif runs == 6:
                             bs["sixes"] += 1
-                    timeline.append("NB")
-                    over_timeline.append("NB")
+                    mark = extra_marker("No Ball", 1 + runs)
+                    timeline.append(mark)
+                    over_timeline.append(mark)
                     _emit("no_ball", striker_name, last_bowler_name, runs, legal_balls)
                     free_hit = True
                     if runs % 2 == 1:

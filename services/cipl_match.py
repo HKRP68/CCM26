@@ -18,6 +18,7 @@ import os
 from engine import match_random as random
 
 from engine.ball_outcome import calculate_outcome
+from engine.delivery_extras import extra_marker, extra_kind
 from engine.realism import integration as realism_integration
 from engine.sim.rng import SimRng, ENGINE_VERSION
 
@@ -1479,7 +1480,7 @@ def _trailing_dots(over_timeline):
     for mark in reversed(over_timeline or []):
         if mark == "0":
             run += 1
-        elif mark in ("WD", "NB"):
+        elif extra_kind(mark):
             continue
         else:
             break
@@ -1617,7 +1618,7 @@ def _longest_dot_run(over_timeline):
         if mark == "0":
             run += 1
             best = max(best, run)
-        elif mark in ("WD", "NB"):
+        elif extra_kind(mark):
             continue          # not a ball faced — neither breaks nor extends
         else:
             run = 0
@@ -2764,7 +2765,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             if _pressed:
                 drama["pressure"]["wides" if extra_type == "Wide" else "noballs"] += 1
             if extra_type == "Wide":
-                over_timeline.append("WD")
+                over_timeline.append(extra_marker("Wide", scored))
                 over_events.append({"sym": "WD", "text": f"Wide +{scored} ({striker_name})"})
                 _wd_text = (match_drama.line("pressure", "wide", bowler=bowler["name"])
                             if _pressed else None)
@@ -2782,7 +2783,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                         bs["fours"] += 1
                     elif runs == 6:
                         bs["sixes"] += 1
-                over_timeline.append("NB")
+                over_timeline.append(extra_marker("No Ball", scored))
                 over_events.append({"sym": "NB", "text": "No ball · +1 penalty"
                                     + (f" + {runs} off the bat" if runs else "")})
                 _nb_text = ((match_drama.line("pressure", "noball",
@@ -2797,6 +2798,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             if not joint_wicket and crossed_runs % 2 == 1:
                 _swap_strike(state)
             if not joint_wicket:
+                state["timeline"].append(over_timeline[-1])
+                state["timeline"] = state["timeline"][-18:]
                 from services.batting_milestones import capture
                 capture(bs, bs_runs_before)
                 record_telemetry.capture(state, record_before, oc)
