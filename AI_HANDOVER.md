@@ -1,3 +1,13 @@
+## 2026-12-08 — Live Qualification Race (feature/live-qualification-race)
+
+- Added shared read-only race snapshot/proofs in services/qualification_race.py, and private scorecard scenarios/conditional NRR targets in services/qualification_race_scenarios.py. Official ranking, points, gameplay and Drama Engine remain unchanged.
+- Added /ctqual and owner-bound same-message callbacks in handlers/qualification_race.py and registration/button in bot.py and handlers/cl_tournament.py.
+- Added authenticated read endpoint in admin.py, tournament tab in templates/webapp.html and static/js/qualification-race.js, plus scoped CSS. Existing five-second polling reads live scorecards and refreshes the official race; scenario revisions reject stale submissions.
+- Added tests/test_qualification_race.py and docs/qualification-race.md, including the actual 15-team preset and a synthetic cutoff/NRR demo.
+- Remaining limitations: complex group/wildcard and non-points-first ranking proofs remain uncertain; ordinary equal-quota scorecards only, no shortened/DLS calculator; no per-delivery push; no verified live deployment.
+- Baseline and regression execution blocked: git clone could not resolve github.com in the shell environment. GitHub connector was used to commit files directly to the feature branch. Tests authored, not executed. No CI pass claimed.
+- Next: clone the branch in a network-enabled checkout, install requirements and pytest/pytest-asyncio<1, run python -m pytest --asyncio-mode=auto tests/test_qualification_race.py and node --check static/js/qualification-race.js; compare existing suite against main and exercise Telegram and Mini App on a staging bot. Resolve failures before merge.
+
 # Follow-up: all four IPL 2020 finish indicators (2026-12-08)
 
 Added offline tools/cipl_death_decision.py and tests/test_cipl_death_decision.py. Conservative decision gate requires all four paired finish indicators improve with positive approximate lower bounds, scoring no farther from 28.4%, independent holdout and identical settings. Closest passing coefficient to .40; no candidate switching on holdout. No gameplay or drama changes. Git checkout retry failed (DNS, exit 128); tests and simulations not run. Next: execute selection, holdout, descriptive fresh60 and inspect strata before any production change.
