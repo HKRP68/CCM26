@@ -6,7 +6,7 @@ CATCH_TYPES = {"caught", "c", "caught behind", "caught and bowled", "caught & bo
 FIELDS = ("catches", "drops", "lives", "bowling_drops")
 
 
-def project(lines, *, name=None, context=None):
+def project(lines, *, name=None, search=None, context=None):
     """Project all XI members, including those who neither batted nor bowled.
 
     A legacy delivery without a drop flag does not establish zero drops.
@@ -22,13 +22,13 @@ def project(lines, *, name=None, context=None):
         try:
             if record_telemetry.analyse(detail, lines=lines).get("invalid_reason"):
                 events = []
-        except (KeyError, TypeError, ValueError):
+        except (AttributeError, KeyError, TypeError, ValueError):
             events = []  # malformed legacy evidence cannot establish counts
     result = []
     for line in lines:
         player = line.get("name")
         team = splits.key(line.get("team_name"))
-        if not player or not team or (name and splits.key(player) != name):
+        if not player or not team or (name and splits.key(player) != name) or (search and search not in splits.key(player)):
             continue
         def matches(event, role, team_field, rid_field):
             if splits.key(event.get(team_field)) != team:
@@ -134,8 +134,8 @@ def report(session, tour, search, query, filters, opponent):
     unavailable_seasons = 0
     names = {}
     for kind, source, _ in sources:
-        matches = (splits.live_matches(session, source.id, phases=False, fielding=True)
-                   if kind == "t" else splits.saved_matches(session, source, phases=False, fielding=True))
+        matches = (splits.live_matches(session, source.id, phases=False, fielding=True, fielding_search=splits.key(search))
+                   if kind == "t" else splits.saved_matches(session, source, phases=False, fielding=True, fielding_search=splits.key(search)))
         if matches is None or not any("fielding_players" in match for match in matches):
             unavailable_seasons += 1
         for match in matches or []:
