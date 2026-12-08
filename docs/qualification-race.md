@@ -26,3 +26,67 @@ Run from the repository root:
     node --check static/js/qualification-race.js
 
 Regression tests include the existing 15-team Studio preset, official standings parity, result correction and carry-over, fixture coupling, ambiguous names, callback ownership, live extras and conditional NRR calculations. They were authored but could not be executed in the implementation environment because GitHub cloning was unavailable. No deployment or production verification has been performed.
+
+
+## Forecast-first qualification race
+
+The default Telegram overview now shows official points, an estimated chance,
+a forecast status and the latest reconstructed result's change in percentage
+points. It keeps the exact mathematical solver and verified paths in a
+collapsed section rather than leading with a broad 1–15 range.
+
+| Command | View |
+| --- | --- |
+| /ctqual | All teams, projected cutoff, chance and trend |
+| /ctqual TRC | Team forecast, target wins, rival swings and remaining fixtures |
+| /ctqual TRC 2wins | Exactly two additional wins |
+| /ctqual TRC vs RAJ | Each remaining direct meeting, conditional on its outcome |
+| /ctqual live | Live scoreboard and conditional result impacts for the five most affected teams per fixture |
+| /ctqual cutoff | Median and middle 80% of last qualifying points |
+| /ctqual trends | Reconstructed before/after most recently completed fixture |
+| /ctqual strength | Optional stage win/loss model |
+| /ctqual TRC strength | Strength model for one team; append strength to other forms |
+
+The requester-owned inline keyboard has Live, Cutoff, Trends and a model switch.
+Native details are static expandable text, not callbacks. Older Telegram
+servers receive a compact HTML twin. The authenticated Mini App uses the same
+forecast read model, and retains exact scorecard What If and NRR target tools.
+
+### Assumptions and limitations
+
+- 30,000 seeded joint fixture simulations, respecting official starting points,
+  fixture schedule, configured points awards and current-stage cutoffs.
+  Future stage standings are not fabricated. A stage's existing carry-over
+  points are already part of its official starting table.
+- Neutral: equal chance for either winner in a decisive result. Strength:
+  stage wins/losses with a five-win/five-loss prior, converted into opposing
+  odds; this is not calibrated to ratings or actual match strength.
+  Tie/no-result frequencies are estimated from current stage counts with 20
+  prior decisive results. Rare outcome cases are withheld below 100 samples.
+- Equal-point cutoff ties remain unresolved: the forecast shows equal-share
+  estimates and the pessimistic/optimistic allocation interval. It does not
+  pretend to predict NRR or use current NRR as a future scorecard. No validated
+  scoring-margin calibration was available. Exact official tiebreakers still
+  apply to completed/published standings and entered scorecards.
+- Exact win-count tails are sampled conditional on that number of own wins
+  using suffix probabilities and up to 5,000 supplemental samples. Both sides
+  of each changed fixture receive the matching award. The suggested target is
+  the first win count whose sampled pessimistic qualification rate is at
+  least 80%; it is not a guarantee. A separate verified must-win statement
+  appears only when all non-win branches are mathematically eliminated.
+- Forecast statuses are estimates, not mathematical conclusions. Only
+  Qualified and Eliminated come from the official table, published seeds or
+  the existing proof solver. A rounded forecast of zero or 100% is not proof.
+- Trends reconstruct the most recent completed fixture using its recorded
+  completion timestamp and current points adjustments. They do not reconstruct
+  historic adjustments, corrections or previous forecasts from a persisted
+  history. Missing/ambiguous completion timestamps suppress the trend.
+- Live impact is conditional on final fixture outcome; live runs, wickets and
+  legal balls refresh independently. This is not a ball-by-ball chase win
+  predictor. Predictions are read-only and never enter gameplay or standings.
+- The interactive forecast is capped at 32 teams / 400 remaining fixtures.
+  Unsupported ranking/cutoff rules and unavailable NumPy fall back to the
+  existing mathematical view. Bounded process-local caches avoid repeating
+  the same simulation for each polling request; no persistence or new DB
+  writes. New official results and corrections invalidate the summary cache.
+
