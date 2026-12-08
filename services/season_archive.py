@@ -401,6 +401,9 @@ def stat_rows_for(session, tour, row):
         stats = CareerStats(row.name)
         for r in rows:
             stats.add(r)
+        # Historical team labels come from the season's own stat rows, not today's roster.
+        teams = sorted({r.team_name.strip() for r in rows if r.team_name and r.team_name.strip()}, key=str.casefold)
+        stats.team_name = ' / '.join(teams) or None
         stats.seasons = 1
         seasons.append((date, label, stats))
 

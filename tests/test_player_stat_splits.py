@@ -216,3 +216,93 @@ def test_long_rich_season_report_keeps_all_rows_and_buttons():
     assert [call.kwargs["reply_markup"] for call in message.reply_text.await_args_list] == (
         [None] * (len(pages) - 1) + [back]
     )
+
+
+def test_statstour_role_views_and_two_rows():
+    from handlers import tournament as handler
+    from services.tournament_service import CareerStats
+
+    row = CareerStats("Bumrah")
+    row.matches = 5
+    row.bowl_wickets = 9
+    row.bowl_balls = 120
+    row.bat_runs = 12
+    assert handler._role_view("Bowler") == "bowl"
+    assert handler._role_view("Batsman") == "bat"
+    assert handler._role_view("Wicket Keeper") == "bat"
+    assert handler._role_view("All-rounder") == "both"
+    assert handler._role_view("Role not recorded") == "both"
+    assert handler._parse_player_view(["Bat", "Loss", "Green"]) == ("bat", ["Loss", "Green"])
+    assert handler._parse_player_view(["BOWLING"]) == ("bowl", [])
+    with pytest.raises(ValueError):
+        handler._parse_player_view(["Bat", "Bowl"])
+    for mode, count in (("bat", 1), ("bowl", 1), ("both", 2)):
+        blocks, html = handler._compact_stats(row, mode)
+        tables = [block for block in blocks if block["type"] == "table"]
+        assert len(tables) == count
+        assert all(len(table["cells"]) == 2 for table in tables)
+        assert ("Batting" in html) == (mode != "bowl")
+        assert ("Bowling" in html) == (mode != "bat")
+
+
+def test_statstour_role_lookup_and_archived_team_history(competition, monkeypatch):
+    from handlers import tournament as handler
+    from models import ChallengePlayer, Player, StatsSeasonPlayer, Tournament, TournamentPlayerStats
+    from services import season_archive
+
+    sessions, (tour_id, _, _) = competition
+    monkeypatch.setattr(handler, "get_session", sessions)
+    with sessions.begin() as session:
+        player = Player(name="Virat Kohli", rating=90, category="Bowler",
+                        country="India", bat_hand="Right", bowl_hand="Right",
+                        bowl_style="Fast")
+        session.add(player)
+        session.flush()
+        tour = session.get(Tournament, tour_id)
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+        row.player_id = player.id
+        # The fixture has no corresponding ChallengePlayer.
+        assert session.get(ChallengePlayer, row.roster_id) is None
+        assert handler._player_role(session, row) == "Bowler"
+        saved = season_archive.archive_tournament(session, tour)
+        saved.name = "Season 1"
+        past = session.query(StatsSeasonPlayer).filter_by(season_id=saved.id).one()
+        past.team_name = "Old Franchise"
+        # This is deliberately an archived copy for the history rendering test.
+        saved.source_tournament_id = None
+        season_archive.set_linked_refs(session, tour, [season_archive.saved_ref(saved.id)])
+        player_id = player.id
+
+    for suffix, bat, bowl in (("", False, True), (" | Bat", True, False),
+                              (" | Both", True, True)):
+        update = _update()
+        asyncio.run(handler.statstour_handler(
+            update, SimpleNamespace(args=(f"#{tour_id} Virat{suffix}").split())))
+        body = "\n".join(call.args[0] for call in update.message.reply_text.await_args_list)
+        assert ("🏏 Batting" in body) == bat
+        assert ("🎯 Bowling" in body) == bowl
+        assert "Season 1 · Old Franchise" in body
+        assert "T20 Cup · Mumbai Indians" in body
+        assert "Total Season Stats" in body
+
+    with sessions.begin() as session:
+        session.get(Player, player_id).category = "All-rounder"
+    update = _update()
+    asyncio.run(handler.statstour_handler(
+        update, SimpleNamespace(args=[f"#{tour_id}", "Virat"])))
+    body = "\n".join(call.args[0] for call in update.message.reply_text.await_args_list)
+    assert "🏏 Batting" in body and "🎯 Bowling" in body
+
+
+def test_statstour_override_composes_with_filters(competition, monkeypatch):
+    from handlers import tournament
+
+    sessions, (tour_id, _, _) = competition
+    monkeypatch.setattr(tournament, "get_session", sessions)
+    update = _update()
+    asyncio.run(tournament.statstour_handler(
+        update, SimpleNamespace(args=f"#{tour_id} Virat | Bowl | Loss | Green | PP".split())))
+    body = update.message.reply_text.await_args.args[0]
+    assert "1 wkt · 3 runs off 1 ball" in body
+    assert "4 runs off 1 ball" not in body
+    assert "Losses · Green · Powerplay" in body
