@@ -193,6 +193,23 @@ def snapshot(session, tour):
         if len(q1) == 2:
             published["Qualifier 1"] = q1
         supported = False
+    # Reconstruct the state just before the latest recorded result, not a
+    # historical probability log. Do not invent ordering for imported results.
+    records = tuple(sorted((r["id"],r["won"],r["lost"],r["tied"],r["no_result"]) for r in table))
+    completed = [f for f in matches if f.status == "completed"]
+    previous = None
+    if supported and completed and all(f.completed_at is not None for f in completed):
+        ordered = sorted(completed, key=lambda f:f.completed_at, reverse=True)
+        last = ordered[0]
+        if (len(ordered)==1 or last.completed_at != ordered[1].completed_at) and {
+                last.team1_id,last.team2_id} <= ids:
+            delta = standings.tally([(r["id"],r["name"],0) for r in table],[last],*points)
+            previous = dict(match_no=last.match_no,
+                base=tuple((tid,v-delta[tid].points) for tid,v in base),
+                fixtures=tuple(sorted((*fixtures,(last.id,last.team1_id,last.team2_id)))),
+                records=tuple((tid,w-delta[tid].won,l-delta[tid].lost,
+                               t-delta[tid].tied,n-delta[tid].no_result)
+                              for tid,w,l,t,n in records))
     revision = sha256(json.dumps([
         tour.id, stage.id if stage else None, stage.source_revision if stage else None,
         stage.config if stage else getattr(tour, "tiebreak", None), points,
@@ -208,6 +225,7 @@ def snapshot(session, tour):
                 stage=stage.name if stage else "League", cutoffs=cutoffs, table=table,
                 quota=int(tour.overs or 0) * 6,
                 base=base, fixtures=fixtures, points=points, published=published,
+                forecast_records=records, forecast_previous=previous,
                 fixture_rows=[dict(id=f.id, team1=f.team1_id, team2=f.team2_id,
                                    match_no=f.match_no, status=f.status) for f in pending],
                 updated=datetime.now(timezone.utc).isoformat(),
@@ -274,10 +292,10 @@ def detail(data, team_id):
     return answer
 
 
-def payload(session, tour, team_id=None):
+def payload(session, tour, team_id=None, forecast_model="neutral"):
     """Shared JSON-safe read model."""
     data = snapshot(session, tour)
-    result = public_payload(data, team_id)
+    result = public_payload(data, team_id, forecast_model)
     if data["available"]:
         result["live"] = live_scores(session, tour, data)
     return result
@@ -336,12 +354,19 @@ def _paths(base, fixtures, points, selected, cutoff, scope=()):
                         for i, result in path] for path in paths])
 
 
-def public_payload(data, team_id=None):
+def public_payload(data, team_id=None, forecast_model="neutral"):
     if not data["available"]:
         return data
-    result = {k: v for k, v in data.items() if k not in ("base", "fixtures", "published")}
+    result = {k: v for k, v in data.items() if k not in ("base", "fixtures", "published", "forecast_records", "forecast_previous")}
     if team_id is not None:
         result["detail"] = detail(data, team_id)
+    from services.qualification_forecast import forecast
+    try:
+        result["forecast"] = forecast(data, team_id, forecast_model)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Qualification forecast failed; preserving mathematical view")
+        result["forecast"] = dict(available=False, reason="Forecast temporarily unavailable.")
     return result
 
 

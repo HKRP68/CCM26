@@ -1,3 +1,13 @@
+## 2026-12-08 — Forecast-first qualification race
+
+- Added services/qualification_forecast.py: seeded 30k joint-outcome simulations, neutral and smoothed win/loss strength models, point-tie envelopes, exact-win conditional sampling, projected cutoff, rival swings and reconstructed latest-result trends. Capped NumPy and JSON caches. No changes to gameplay, results, Drama Engine, or official ranking logic.
+- services/qualification_race.py adds forecast inputs from official stage rows and the latest reliably timestamped completed match. Shared public_payload includes the separate optional forecast. Unsupported formats fall back to mathematical race.
+- services/qualification_forecast_rich.py and handlers/qualification_race.py add compact chance-first native Rich Text, external requester-owned buttons, and /ctqual team, team Nwins, team vs opponent, live, cutoff, trends, optional strength.
+- Authenticated Mini App endpoint and JS render the same forecast with model selection; existing What If scorecards and NRR target calculations remain unchanged.
+- Limitations: no calibrated future NRR margin model, use explicit tiebreak envelope. Latest-result trend is reconstructed rather than historically persisted. Live conditional outcomes are not live match-win forecasts.
+- Added tests/test_qualification_forecast.py covering joint points, 165 fixtures / 22 per team, conditional rare wins, model switch, final proof override, and command parser.
+- Verification: git ls-remote failed in this environment (Could not resolve host: github.com). NumPy 2.3.5 available locally but repo tests could not run here. On checkout run python -m pytest --asyncio-mode=auto tests/test_qualification_forecast.py tests/test_qualification_race.py tests/test_qualification_race_rich.py; node --check static/js/qualification-race.js; verify deployment dependency and Telegram Rich Text send/edit.
+
 ## 2026-12-08 — Qualification Race native Rich Text follow-up
 
 - Added services/qualification_race_rich.py with explicit compact native tables, selected-team headline, bold cutoff status, static expandable standings/paths/own and rival results/fixtures, and live projection.

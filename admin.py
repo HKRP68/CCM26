@@ -5600,7 +5600,10 @@ def webapp_qualification_race():
                 result = projection.target(team_id, data.get("fixture_id"), data.get("cutoff"),
                     data.get("runs"), data.get("target_mode"), specs, data.get("overshoot", 0))
             return {"ok": True, **result}, 200, {"Cache-Control": "no-store"}
-        payload = race.public_payload(snap, team_id)
+        forecast_model = data.get("forecast_model", "neutral")
+        if forecast_model not in ("neutral", "strength"):
+            raise ValueError("Choose neutral or strength forecast.")
+        payload = race.public_payload(snap, team_id, forecast_model)
         payload["live"] = race.live_scores(db, tour, snap, user.id)
         return {"ok": True, **payload}, 200, {"Cache-Control": "no-store"}
     except ValueError as exc:
