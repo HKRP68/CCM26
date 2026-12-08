@@ -73,7 +73,7 @@ def capture(state, final=None):
         data[k]=dict(state.get(k) or {})
     order=state.get("batting_order") or []
     data["partnership_names"]=[str(order[i].get("name","Player")) for i in
-        (state.get("striker_idx"),state.get("non_striker_idx")) if isinstance(i,int) and 0<=i<len(order)]
+        (state.get("striker_idx"),state.get("non_striker_idx")) if isinstance(i,int) and 0<=i<len(order) and isinstance(order[i],dict)]
     data.update(innings_cards=innings,final=final,live_balls=_legal_balls(state.get("bowl_stats")),
                 first_balls=_legal_balls(state.get("inn1_bowl_stats")),
                 player_lines=deepcopy(_collect_player_lines(state)))
@@ -291,7 +291,8 @@ def tournament_data(data):
             result["rivals"]=result["rivals"][:8]
         except Exception:
             logger.debug("Live centre forecast unavailable",exc_info=True)
-        if data.get("innings")==2 and not data.get("decider"):
+        if (data.get("innings")==2 and not data.get("decider") and
+                len(snap["fixtures"])<=400 and len(snap["table"])<=32):
             try:
                 projection=Projection(session,tour,snap)
                 result["targets"]=_candidate_targets(projection,fixture,data,mapping["bat_team_id"],
@@ -337,7 +338,8 @@ def render(data, tour=None):
     cards=data["innings_cards"]
     now=cards[-1]
     result=data.get("final") or tour.get("result_text")
-    title="🏁 MATCH IMPACT" if result else "🔴 LIVE MATCH CENTRE"
+    title=("⏸ MATCH PAUSED" if data.get("final") and str(data["final"]).startswith("Match paused") else
+           "🏁 MATCH IMPACT" if result else "🔴 LIVE MATCH CENTRE")
     blocks=[R.heading(title,2),R.paragraph([R.bold(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
              f" · M{tour['match_no']}" if tour.get("match_no") else f" · #{data['match_id']}"])]
     if data.get("stadium") or data.get("pitch_type"):
@@ -471,7 +473,8 @@ def render(data, tour=None):
         partnership.append(R.paragraph(R.bold(" & ".join(data["partnership_names"]))))
     partnership.append(R.paragraph(f"{data.get('partnership_runs') or 0} runs from {data.get('partnership_balls') or 0} recorded partnership balls"))
     section("🤝 Partnership Tracker",partnership)
-    blocks.append(R.footer("Official score snapshot · auto-edited after recorded overs. Projections are conditional."))
+    blocks.append(R.footer("Final score snapshot · see official standings." if result else
+                           "Recorded score snapshot · auto-edited after overs. Projections are conditional."))
     # Old clients: same compact score and useful summary, not a second message.
     text=[f"<b>{escape(title)}</b>",escape(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
           *[f"{escape(str(i['bat_team']))} {i['runs']}/{i['wickets']} ({escape(str(i['overs']))})" for i in cards],
@@ -490,9 +493,9 @@ def render(data, tour=None):
 import asyncio
 from telegram import InlineKeyboardMarkup
 
-_PENDING = "live_centre_pending:"
-_TASK = "live_centre_task:"
-_ACTIVE = "live_centre_active:"
+_PENDING = "live_centre_pending_"
+_TASK = "live_centre_task_"
+_ACTIVE = "live_centre_active_"
 
 
 def markup(state, *, final=False):
@@ -509,12 +512,13 @@ def initial(state):
 
 def _live_status(data):
     from database import get_session
-    from models import Match
+    from models import Match, MatchState
     session=get_session()
     try:
         row=session.get(Match,int(data["match_id"]))
         return bool(row and row.chat_id==data["chat_id"] and
-                    row.status in ("active","playing","in_progress"))
+                    row.status in ("active","playing","in_progress") and
+                    session.query(MatchState).filter_by(match_id=row.id).first() is not None)
     finally:
         session.close()
 
@@ -539,7 +543,7 @@ def _prepare(data, before=None):
 
 async def _edit(context,data,keyboard,*,terminal=False):
     try:
-        before=context.bot_data.get("live_centre_before:"+str(data["match_id"]))
+        before=context.bot_data.get("live_centre_before_"+str(data["match_id"]))
         blocks,text,official=await asyncio.to_thread(_prepare,data,before)
         if not terminal and not await asyncio.to_thread(_live_status,data):
             return False
@@ -548,7 +552,7 @@ async def _edit(context,data,keyboard,*,terminal=False):
                                     blocks,reply_markup=keyboard,fallback_text=text)
         if ok:
             if not terminal and official[1]:
-                context.bot_data["live_centre_before:"+str(data["match_id"])]=official
+                context.bot_data["live_centre_before_"+str(data["match_id"])]=official
             return True
         with R.legacy_delivery():
             try:
@@ -559,7 +563,7 @@ async def _edit(context,data,keyboard,*,terminal=False):
                 if "not modified" not in str(exc).lower():
                     raise
         if not terminal and official[1]:
-            context.bot_data["live_centre_before:"+str(data["match_id"])]=official
+            context.bot_data["live_centre_before_"+str(data["match_id"])]=official
         return True
     except Exception:
         logger.debug("Live centre edit failed for match %s",data.get("match_id"),exc_info=True)
@@ -598,6 +602,7 @@ def schedule(context,state):
                         # entry; a later resume will register a fresh pin.
                         if not await asyncio.to_thread(_live_status,item[0]):
                             context.bot_data.pop(active,None)
+                            context.bot_data.pop("live_centre_before_"+str(mid),None)
                     if pending in context.bot_data:
                         await asyncio.sleep(1)
             except asyncio.CancelledError:
@@ -636,7 +641,7 @@ async def finish(context,state,result):
     except Exception:
         logger.debug("Live centre final edit failed",exc_info=True)
     finally:
-        context.bot_data.pop("live_centre_before:"+str(state["match_id"]),None)
+        context.bot_data.pop("live_centre_before_"+str(state["match_id"]),None)
 
 
 def refresh_rivals(context,tournament_id,finished_mid):
