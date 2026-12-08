@@ -80,6 +80,18 @@ def capture(state, before, outcome, *, dismissed=None):
                fielder=fielder if wicket else None,keeper=keeper,
                direct_hit=outcome.get('direct_hit') if wicket and 'run out' in how else None,
                assists=outcome.get('assists') or [] if wicket and 'run out' in how else [])
+    # Explicit False means observed, unlike a missing legacy field.
+    row["dropped_catch"] = bool(outcome.get("dropped_catch"))
+    if row["dropped_catch"]:
+        row["drop_fielder"] = outcome.get("drop_fielder")
+        row["drop_fielder_rid"] = outcome.get("drop_fielder_rid")
+        row["drop_fielder_id"] = outcome.get("drop_fielder_id")
+        row["dropped_on"] = before.get("bat_runs")
+    if wicket and fielder:
+        candidates = [p for p in state.get("bowl_xi") or [] if p.get("name") == fielder]
+        if len(candidates) == 1:
+            row["fielder_rid"] = candidates[0].get("roster_id")
+            row["fielder_id"] = candidates[0].get("player_id")
     if wicket and dismissed_rid != before['rid']:
         row['dismissed_batter'] = dismissed.get('name')
     stream.append(row)
