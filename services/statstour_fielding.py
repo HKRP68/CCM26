@@ -6,6 +6,41 @@ CATCH_TYPES = {"caught", "c", "caught behind", "caught and bowled", "caught & bo
 FIELDS = ("catches", "drops", "lives", "bowling_drops")
 
 
+def _drop_costs(events, lines, starts):
+    """Single-drop costs from a reconciled batter innings, not team runs.
+
+    Includes runs on the drop delivery (final score minus pre-drop score).
+    Repeated lives are separate events; never add overlapping costs.
+    """
+    batting = defaultdict(list)
+    for event in events:
+        if not isinstance(event, dict) or not event.get("batter") or event.get("rid") is None:
+            continue
+        identity = (str(event.get("innings")), splits.key(event.get("team")),
+                    splits.key(event.get("batter")), str(event["rid"]))
+        batting[identity].append(event)
+    costs = {}
+    for (innings, team, batter, rid), balls in batting.items():
+        if not starts.get(innings, {}).get("complete"):
+            continue
+        candidates = [line for line in lines if splits.key(line.get("team_name")) == team
+                      and splits.key(line.get("name")) == batter and str(line.get("roster_id")) == rid]
+        if len(candidates) != 1:
+            continue
+        final = sum(int(ball.get("bat_runs") or 0) for ball in balls)
+        faced = sum(int(ball.get("faced") or 0) for ball in balls)
+        if final != int(candidates[0].get("bat_runs") or 0) or faced != int(candidates[0].get("bat_balls") or 0):
+            continue
+        before = 0
+        for ball in balls:
+            if ball.get("dropped_catch") and ball.get("drop_fielder") and (
+                    ball.get("dropped_on") is None or ball.get("dropped_on") == before):
+                costs[id(ball)] = dict(batter=ball["batter"], on=before, final=final,
+                                       runs_after=final-before, innings=innings)
+            before += int(ball.get("bat_runs") or 0)
+    return costs
+
+
 def project(lines, *, name=None, search=None, context=None):
     """Project all XI members, including those who neither batted nor bowled.
 
@@ -24,6 +59,7 @@ def project(lines, *, name=None, search=None, context=None):
                 events = []
         except (AttributeError, KeyError, TypeError, ValueError):
             events = []  # malformed legacy evidence cannot establish counts
+    costs = _drop_costs(events, lines, starts)
     result = []
     for line in lines:
         player = line.get("name")
@@ -55,7 +91,7 @@ def project(lines, *, name=None, search=None, context=None):
             bucket = groups.setdefault(phase, dict.fromkeys(FIELDS, 0) | {
                 "field_observed": False, "bat_observed": False, "bowl_observed": False,
                 "catch_complete": True, "drop_complete": True, "life_complete": True,
-                "bowling_complete": True})
+                "bowling_complete": True, "costly_drops": []})
             complete = bool(starts.get(str(event.get("innings")), {}).get("complete"))
             if fielding:
                 bucket["field_observed"] = True
@@ -75,6 +111,8 @@ def project(lines, *, name=None, search=None, context=None):
                         bucket["drop_complete"] = False
                     elif matches(event, "drop_fielder", "opponent", "drop_fielder_rid"):
                         bucket["drops"] += 1
+                        if id(event) in costs:
+                            bucket["costly_drops"].append(costs[id(event)])
                 if matches(event, "bowler", "opponent", "bid"):
                     bucket["bowl_observed"] = True
                     if not complete or "dropped_catch" not in event:
@@ -182,3 +220,87 @@ def report(session, tour, search, query, filters, opponent):
     if not result:
         result.append(("Matching records", summarize([], filters[2])))
     return display, result, unavailable_seasons
+
+
+BOARDS = {
+    "hands": ("Golden Hands", "Catches", "catches"),
+    "butter": ("Butter Fingers", "Drops", "drops"),
+    "lucky": ("Luckiest Batter", "Lives", "lives"),
+    "unlucky": ("Unluckiest Bowler", "Drops off bowling", "bowling_drops"),
+    "safe": ("Safe Hands", "Catch %", None),
+    "costly": ("Costliest Drop", "Runs after drop", None),
+}
+ALIASES = {splits.key(label): key for key, (label, _, _) in BOARDS.items()}
+ALIASES.update({"catches": "hands", "drops": "butter", "lives": "lucky",
+                "bowling drops": "unlucky", "catch rate": "safe", "costliest": "costly"})
+MIN_CHANCES = 10
+BOARD_LIMIT = 30
+
+
+def rank_boards(records, phases=()):
+    """Build every board over one selection of match evidence."""
+    grouped = defaultdict(list)
+    for player in records:
+        name = splits.key(player.get("name"))
+        if not name:
+            continue
+        identity = ("id", str(player["player_id"])) if player.get("player_id") is not None else ("name", name)
+        grouped[identity].append(player)
+    boards = {key: [] for key in BOARDS}
+    for players in grouped.values():
+        summary = summarize(players, phases)
+        name = players[0]["name"]
+        teams = " / ".join(sorted({p["team"] for p in players if p.get("team")}, key=str.casefold)) or "—"
+        for key, (_, _, field) in BOARDS.items():
+            if field and summary["coverage"][field] and summary["totals"][field] > 0:
+                boards[key].append(dict(name=name, team=teams, value=summary["totals"][field],
+                                        coverage=summary["coverage"][field]))
+        if summary["chances"] >= MIN_CHANCES and summary["rate"] is not None:
+            boards["safe"].append(dict(name=name, team=teams, value=summary["rate"],
+                                       coverage=summary["rate_matches"], chances=summary["chances"]))
+        for player in players:
+            for phase, bucket in player.get("groups", {}).items():
+                if phases and phase not in phases:
+                    continue
+                for cost in bucket.get("costly_drops", []):
+                    if cost["runs_after"] > 0:
+                        boards["costly"].append(dict(name=name, team=player.get("team") or "—",
+                            value=cost["runs_after"], batter=cost["batter"], on=cost["on"],
+                            final=cost["final"], season=player.get("season") or "",
+                            when=player.get("when") or ""))
+    for key, rows in boards.items():
+        rows.sort(key=lambda r: (-r["value"], -r.get("chances", 0), -r.get("coverage", 0),
+                                 r["name"].casefold(), r["team"], r.get("batter", ""), r.get("when", "")))
+        boards[key] = rows[:BOARD_LIMIT]
+    return boards
+
+
+def leaderboards(session, tour, query, filters, opponent, *, career=False):
+    """Current season by default, linked history only when requested."""
+    from services import statstour_advanced as advanced, franchise_rivalry
+    sources = advanced._select_sources(advanced._sources(session, tour), query)
+    if not career and not query.seasons:
+        sources = [entry for entry in sources if entry[0] == "t" and entry[1].id == tour.id]
+    snapshots = franchise_rivalry._sources(session, tour) if (query.team or opponent) else []
+    own = franchise_rivalry._resolve(snapshots, query.team)[0] if query.team else ""
+    against = franchise_rivalry._resolve(snapshots, opponent)[0] if opponent else ""
+    records = []
+    total_matches = evidence_matches = drop_matches = missing_seasons = 0
+    for kind, source, _ in sources:
+        matches = (splits.live_matches(session, source.id, phases=False, fielding=True, fielding_only=True)
+                   if kind == "t" else splits.saved_matches(session, source, phases=False, fielding=True, fielding_only=True))
+        if matches is None or not any("fielding_players" in match for match in matches):
+            missing_seasons += 1
+        for match in matches or []:
+            players = match.get("fielding_players") or []
+            total_matches += 1
+            if any(player.get("groups") for player in players):
+                evidence_matches += 1
+            if any(any(bucket.get("drop_complete") and bucket.get("field_observed")
+                       for bucket in player.get("groups", {}).values()) for player in players):
+                drop_matches += 1
+            for player in players:
+                if advanced._select_player(player, match, query, filters, own, against) is True:
+                    records.append({**player, "season": source.name, "when": match.get("when")})
+    return rank_boards(records, filters[2]), dict(matches=total_matches, evidence=evidence_matches,
+        drops=drop_matches, missing_seasons=missing_seasons, seasons=[source.name for _, source, _ in sources])
