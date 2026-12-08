@@ -255,6 +255,16 @@ const CompetitionUniverse = (() => {
       data.players.map(row => [row.name, row.team, row.format, row.overs, row.bowl_runs, row.bowl_wickets, row.economy,
         row.bowling_average, row.bowling_strike_rate, row.dot_rate, row.maidens, row.three_fors, row.five_fors,
         row.best?.join('/') ])));
+    const intelligenceRows = data.players.filter(row => row.performance_intelligence);
+    if (intelligenceRows.length) {
+      root.append(el('p', 'Performance vs selected same-format peers, per 100 balls (positive is better). Sample-smoothed, not card ratings. Missing evidence is shown as unavailable. Filters change the comparison group.', 'ev-meta'));
+      root.append(table('Player performance intelligence', ['Player', 'Team', 'Format', 'Batting runs added', 'Batting balls', 'Bowling runs saved', 'Bowling balls', 'Wickets added', 'Wicket sample balls'],
+        intelligenceRows.map(row => {
+          const p = row.performance_intelligence;
+          return [row.name, row.team, row.format, p.batting.value, p.batting.balls,
+            p.bowling_economy.value, p.bowling_economy.balls, p.bowling_wickets.value, p.bowling_wickets.balls];
+        })));
+    }
     if (data.phases.some(row => row.rpo != null && row.balls > 0)) root.append(phaseComparison(data.phases));
     root.append(table('Phases', ['Team', 'Format', 'Phase', 'Legal balls', 'Runs per over', 'Dots %', 'Wickets per 100 balls'],
       data.phases.map(row => [row.team, row.format, humanize(row.phase), row.balls, row.rpo, row.dot_rate, row.wickets_per_100])));

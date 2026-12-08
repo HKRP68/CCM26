@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from models import TournamentTeam
 from services import competition_sources as sources
+from services import competition_player_intelligence as intelligence
 
 
 APPROACHES = {"defensive", "rotate", "balanced", "aggressive", "ultra", "mixed", "variation"}
@@ -250,6 +251,7 @@ def _accumulate_player(players, fmt, side, team, line):
                               {"name": line.get("name"), "format": fmt, "team": team, "edition": line.get("edition"),
                                "innings": 0, "dismissals": 0, "fifties": 0, "centuries": 0,
                                "three_fors": 0, "five_fors": 0, "high": None, "best": None, "recent": []})
+    intelligence.add_observation(value, line)
     for key in ("bat_runs", "bat_balls", "bat_fours", "bat_sixes", "bowl_runs", "bowl_balls", "bowl_wickets",
                 "bowl_dots", "maidens"):
         number = line.get(key)
@@ -275,7 +277,10 @@ def _accumulate_player(players, fmt, side, team, line):
 
 
 def _players(players):
-    for row in players.values():
+    rows = list(players.values())
+    for row, profile in zip(rows, intelligence.profiles(rows)):
+        row["performance_intelligence"] = profile
+        row.pop("_intelligence_pairs", None)
         unknown = row.pop("has_unknown_dismissal", False)
         if unknown:
             row["dismissals"] = None
