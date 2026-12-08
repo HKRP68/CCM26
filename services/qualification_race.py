@@ -1,0 +1,217 @@
+"""Read-only, stage-scoped qualification race. Never modifies tournament data.
+
+Unknown future scorecards are adversarial ties, not zero-NRR predictions.
+Points-only proofs are valid only when points is the first ranking criterion.
+"""
+from collections import Counter
+from datetime import datetime, timezone
+from itertools import product
+from types import SimpleNamespace
+from functools import lru_cache
+
+from services import standings
+
+OUTCOMES = ("team1", "team2", "tie", "no_result")
+EXACT_LIMIT = 7
+
+
+def awards(points):
+    w, t, l, n = points
+    return ((w, l), (l, w), (t, t), (n, n))
+
+
+@lru_cache(maxsize=64)
+def _solve(base, fixtures, points, selected, cutoff, fixed=()):
+    """Return conservative best/worst rank and guaranteed win count.
+
+    Each fixture is one joint outcome; equal points are unresolved. Cache
+    immutable input values, including corrections and points adjustments.
+    """
+    totals = dict(base)
+    choices = dict(fixed)
+    deltas = awards(points)
+    options = [(fid, a, b, (choices[fid],) if fid in choices else range(4))
+               for fid, a, b in fixtures]
+    if len(options) <= EXACT_LIMIT:
+        best, worst = len(totals), 1
+        by_wins = {}
+        for combination in product(*(o[3] for o in options)):
+            p = totals.copy()
+            wins = 0
+            for (_, a, b, _), result in zip(options, combination):
+                da, db = deltas[result]
+                p[a] += da
+                p[b] += db
+                wins += (result == 0 and a == selected) or (result == 1 and b == selected)
+            lo = 1 + sum(v > p[selected] for k, v in p.items() if k != selected)
+            hi = 1 + sum(v >= p[selected] for k, v in p.items() if k != selected)
+            best, worst = min(best, lo), max(worst, hi)
+            by_wins[wins] = max(by_wins.get(wins, 0), hi)
+        guaranteed = next((w for w in sorted(by_wins)
+                           if all(r <= cutoff for n, r in by_wins.items() if n >= w)), None)
+        return best, worst, guaranteed, "enumerated points"
+    low, high = totals.copy(), totals.copy()
+    own = 0
+    for _, a, b, results in options:
+        for i, t in enumerate((a, b)):
+            low[t] += min(deltas[r][i] for r in results)
+            high[t] += max(deltas[r][i] for r in results)
+        own += selected in (a, b)
+    best = 1 + sum(v > high[selected] for k, v in low.items() if k != selected)
+    worst = 1 + sum(v >= low[selected] for k, v in high.items() if k != selected)
+    guaranteed = None
+    if not fixed and points[0] >= max(points):
+        # Even with all rivals taking their independent maximum, and the
+        # remaining own matches paying the minimum, this many wins suffice.
+        minimum = min(points)
+        for w in range(own + 1):
+            p = totals[selected] + w * points[0] + (own - w) * minimum
+            if 1 + sum(v >= p for k, v in high.items() if k != selected) <= cutoff:
+                guaranteed = w
+                break
+    return best, worst, guaranteed, "safe point bounds"
+
+
+def _status(best, worst, wins, cutoff):
+    if worst <= cutoff:
+        return "Qualified"
+    if best > cutoff:
+        return "Eliminated"
+    if wins is not None:
+        return "Controls own fate"
+    return "Still open"
+
+
+def _cutoffs(session, tour, stage):
+    from services import qualification, tournament_studio as studio
+    if stage is None:
+        spots = qualification.spots_for(tour)
+        result = [("Playoffs", spots)] if spots else []
+        if tour.knockout_type == "ipl_playoffs":
+            result.append(("Qualifier 1", 2))
+        return result
+    successor = next((s for s in studio.stages(session, tour.id)
+                      if s.position == stage.position + 1), None)
+    if successor is None:
+        return []
+    q = stage.config.get("qualification", {})
+    if any(key in q for key in ("per_group", "best_runners_up", "wildcards", "best_remaining")):
+        return []
+    spots = q.get("overall", successor.config["teams"])
+    if type(spots) is not int or spots != successor.config["teams"] or spots <= 0:
+        return []
+    result = [(successor.name, spots)]
+    if successor.config["format"] == "ipl":
+        result.append(("Qualifier 1", 2))
+    return result
+
+
+def snapshot(session, tour):
+    """Read official rows, all confirmed league fixtures (including locked rounds)."""
+    from models import TournamentMatch
+    from services import tournament_service as ts, tournament_studio as studio
+    stage = studio.current_table_stage(session, tour.id)
+    if stage is None and studio.is_enabled(session, tour.id):
+        return {"available": False, "reason": "No published standings stage."}
+    rows = ts.points_table(session, tour.id, stage=stage)
+    cutoffs = _cutoffs(session, tour, stage)
+    if stage is not None:
+        query = studio.match_query(session, stage)
+        points = studio._points(stage)
+        rules = stage.config.get("tiebreak_order") or []
+        kind = stage.config.get("tiebreak", "nrr_wins_h2h")
+        supported = (not rules or rules[0] == "points") and (bool(rules) or kind != "percentage")
+    else:
+        query = session.query(TournamentMatch).filter_by(tournament_id=tour.id)
+        points = tuple(int(v or 0) for v in (tour.points_win, tour.points_tie,
+                                            tour.points_loss, tour.points_no_result))
+        supported = bool(tour.schedule_generated) and tour.knockout_type not in (
+            "groups_top2_sf", "groups_top4_qf", "custom", "pure_knockout")
+        supported = supported and not ts.uses_separate_group_tables(tour)
+    matches = query.filter(TournamentMatch.stage.in_(("league", "group"))).order_by(
+        TournamentMatch.match_no, TournamentMatch.id).all()
+    ids = {r.id for r in rows}
+    pending = [f for f in matches if f.status != "completed"]
+    valid = all(f.team1_id in ids and f.team2_id in ids and f.team1_id != f.team2_id
+                and f.status in ("scheduled", "live") for f in pending)
+    supported = supported and valid and bool(matches) and bool(cutoffs)
+    remaining = Counter(t for f in pending for t in (f.team1_id, f.team2_id))
+    base = tuple(sorted((r.id, r.points or 0) for r in rows))
+    fixtures = tuple((f.id, f.team1_id, f.team2_id) for f in pending)
+    table = [dict(id=r.id, name=r.name, short_name=r.short_name or r.name,
+                  rank=i, played=r.played or 0, won=r.won or 0, lost=r.lost or 0,
+                  tied=r.tied or 0, no_result=r.no_result or 0, points=r.points or 0,
+                  nrr=standings.nrr(r), remaining=remaining[r.id],
+                  max_points=(r.points or 0) + remaining[r.id] * max(points) if valid else None)
+             for i, r in enumerate(rows, 1)]
+    # Published seeds, rather than a prediction, settle the receiving stage.
+    published = {}
+    if stage is not None:
+        successor = next((s for s in studio.stages(session, tour.id)
+                          if s.position == stage.position + 1), None)
+        if successor and successor.state in ("active", "completed", "archived"):
+            members = studio._members(session, successor)
+            if members:
+                published[successor.name] = {m.team_id for m in members}
+                if successor.config["format"] == "ipl":
+                    published["Qualifier 1"] = {m.team_id for m in members if m.seed <= 2}
+    elif tour.knockout_generated:
+        # Legacy bracket seed overrides must not be inferred from a table.
+        supported = False
+    return dict(available=True, supported=supported, tournament_id=tour.id,
+                name=tour.name, stage_id=stage.id if stage else None,
+                stage=stage.name if stage else "League", cutoffs=cutoffs, table=table,
+                base=base, fixtures=fixtures, points=points, published=published,
+                fixture_rows=[dict(id=f.id, team1=f.team1_id, team2=f.team2_id,
+                                   match_no=f.match_no, status=f.status) for f in pending],
+                updated=datetime.now(timezone.utc).isoformat(),
+                reason=None if supported else "Unpublished schedule, unresolved pairings or unsupported ranking/cutoff; no mathematical claim.")
+
+
+def detail(data, team_id):
+    """One selected team; rivals' results are evaluated as joint fixture branches."""
+    team = next((r for r in data["table"] if r["id"] == team_id), None)
+    if team is None:
+        raise ValueError("Team not in this stage.")
+    answer = dict(team=team, cutoffs=[], fixtures=[], rivals=[])
+    names = {r["id"]: r["short_name"] for r in data["table"]}
+    fixtures = data["fixtures"]
+    own = [f for f in data["fixture_rows"] if team_id in (f["team1"], f["team2"])]
+    answer["fixtures"] = own
+    for label, cutoff in data["cutoffs"]:
+        row = dict(label=label, cutoff=cutoff, status="Still open", wins=None)
+        if label in data["published"]:
+            row.update(status="Qualified" if team_id in data["published"][label] else "Eliminated",
+                       method="published seeds")
+        elif data["supported"] and not fixtures:
+            # Final table rank is already resolved by the complete official ranking.
+            row.update(status="Qualified" if team["rank"] <= cutoff else "Eliminated",
+                       method="official final table rank")
+        elif data["supported"]:
+            best, worst, wins, method = _solve(data["base"], fixtures, data["points"], team_id, cutoff)
+            row.update(status=_status(best, worst, wins, cutoff), best=best, worst=worst,
+                       wins=wins, method=method)
+            if len(fixtures) <= EXACT_LIMIT:
+                for fid, a, b in fixtures:
+                    cases = []
+                    for index, outcome in enumerate(OUTCOMES):
+                        lo, hi, _, _ = _solve(data["base"], fixtures, data["points"], team_id, cutoff,
+                                               ((fid, index),))
+                        cases.append(dict(outcome=outcome, best=lo, worst=hi,
+                                          status=_status(lo, hi, None, cutoff)))
+                    if team_id in (a, b) or len({(c["best"], c["worst"]) for c in cases}) > 1:
+                        answer["rivals"].append(dict(fixture_id=fid, cutoff=label,
+                                                     fixture=f"{names[a]} v {names[b]}", cases=cases))
+        answer["cutoffs"].append(row)
+    return answer
+
+
+def payload(session, tour, team_id=None):
+    """JSON-safe shared read model; only the selected team incurs scenario work."""
+    data = snapshot(session, tour)
+    if not data["available"]:
+        return data
+    result = {k: v for k, v in data.items() if k not in ("base", "fixtures", "published")}
+    if team_id is not None:
+        result["detail"] = detail(data, team_id)
+    return result
