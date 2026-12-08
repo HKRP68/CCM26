@@ -30,12 +30,12 @@ from sqlalchemy import func
 import html
 
 from database import get_session
-from models import StatsSeason, Tournament, TournamentPlayerStats
+from models import ChallengePlayer, Player, StatsSeason, Tournament, TournamentPlayerStats
 from handlers import player_stat_splits as split_cards
 from services import player_stat_splits as splits
 from services import rich_message as R
 from services import tournament_service
-from utils.message_chunks import expandable_quotes
+from utils.message_chunks import DEFAULT_CHUNK_LIMIT, expandable_quotes
 
 logger = logging.getLogger(__name__)
 
@@ -427,13 +427,117 @@ def _leaderboard_tree(tour, category, rows):
     return blocks
 
 
-def _player_stats_blocks(tour, rows, careers=None):
-    """One card per matched player — the block twin of :func:`statstour_handler`.
+_VIEW_ALIASES = {
+    "bat": "bat", "batting": "bat", "bowl": "bowl", "bowling": "bowl",
+    "both": "both", "all": "both",
+}
+_VIEW_HELP = "Views: Bat, Bowl, Both (default: player role)."
 
-    Each player gets two tap-to-expand sections: **This Tournament Stats** and
-    **Total Stats** across every season of the competition. Batting and bowling
-    are separate tables inside each, because they are read separately.
-    """
+
+def _parse_player_view(parts):
+    """Separate an optional view from the existing result/pitch/phase filters."""
+    view = None
+    remaining = []
+    for part in parts:
+        selected = _VIEW_ALIASES.get(splits.key(part))
+        if selected:
+            if view is not None and view != selected:
+                raise ValueError("Choose one view: Bat, Bowl or Both.")
+            view = selected
+        else:
+            remaining.append(part)
+    return view, remaining
+
+
+def _player_role(session, row):
+    from services.xi_rules import challenge_player_category
+    from types import SimpleNamespace
+    role = None
+    roster_id = getattr(row, "roster_id", None)
+    if roster_id is not None:
+        roster = session.get(ChallengePlayer, roster_id)
+        if roster is not None:
+            role = challenge_player_category(roster)
+    if role not in ("Batsman", "Wicket Keeper", "Bowler", "All-rounder"):
+        player_id = getattr(row, "player_id", None)
+        player = session.get(Player, player_id) if player_id is not None else None
+        if player is not None:
+            import json
+            role = challenge_player_category(SimpleNamespace(
+                details_json=json.dumps({"category": player.category})))
+    return role if role in ("Batsman", "Wicket Keeper", "Bowler", "All-rounder") else "Role not recorded"
+
+
+def _role_view(role):
+    return {"Batsman": "bat", "Wicket Keeper": "bat", "Bowler": "bowl"}.get(role, "both")
+
+
+def _compact_pairs(r, view):
+    batting, bowling = _stat_pairs(r)
+    for mode, title, pairs in (("bat", "🏏 Batting", batting), ("bowl", "🎯 Bowling", bowling)):
+        if view not in (mode, "both"):
+            continue
+        # Two rows of labelled figures rather than a wide header/value table.
+        midpoint = (len(pairs) + 1) // 2
+        yield title, (pairs[:midpoint], pairs[midpoint:])
+
+
+def _compact_stats(r, view):
+    matches = f"🎮 Matches: {r.matches or 0} · 🏆 POTM: {_count(r, 'potm')}"
+    blocks = [R.paragraph(matches)]
+    lines = [matches]
+    for title, groups in _compact_pairs(r, view):
+        cells = [[R.cell([R.bold(label), " ", value]) for label, value in group]
+                 for group in groups]
+        if len(cells[1]) < len(cells[0]):
+            cells[1].append(R.cell("—"))
+        blocks.append(R.table(cells, bordered=True, compact=True, caption=R.bold(title)))
+        lines.append(f"<b>{title}</b>")
+        lines.extend(" · ".join(f"{html.escape(label)} <b>{html.escape(value)}</b>"
+                                for label, value in group) for group in groups)
+    note = _stat_note(r)
+    if note:
+        blocks.append(R.paragraph(R.italic(note)))
+        lines.append(f"<i>{html.escape(note)}</i>")
+    return blocks, "\n".join(lines)
+
+
+def _compact_pages(tour, row, career, role, view):
+    """Full season figures, with safe HTML fallback and no history truncation."""
+    name = row.name or "Player"
+    team = row.team_name or "Team not recorded"
+    scope = f"{tour.name} · {role} · {team}"
+    header = f"🏆 <b>{html.escape(name)}</b>\n{html.escape(scope)}"
+    title = [R.heading(f"🏆 {name}", size=2), R.paragraph(scope)]
+    cards = []
+    for label, stats in (("📊 This Season Stats", row),
+                         (f"📚 Total Season Stats ({_seasons_label(career)})", career)):
+        if stats is None:
+            continue
+        blocks, body = _compact_stats(stats, view)
+        cards.append(([R.details(R.bold(label), blocks, is_open=stats is row)],
+                      f"<b>{label}</b>\n" + (body if stats is row else
+                                             f"<blockquote expandable>{body}</blockquote>")))
+    breakdown = getattr(career, "breakdown", None) or []
+    if breakdown:
+        for index, (label, stats) in enumerate(breakdown):
+            season_team = stats.team_name or "Team not recorded"
+            heading = f"{label} · {season_team}"
+            blocks, body = _compact_stats(stats, view)
+            native = [R.details(R.bold(heading), blocks)]
+            text = f"<b>{html.escape(heading)}</b>\n<blockquote expandable>{body}</blockquote>"
+            if index == 0:
+                native.insert(0, R.heading("🗂 Season by season", size=3))
+                text = "<b>🗂 Season by season</b>\n" + text
+            cards.append((native, text))
+    hint = "Views: | Bat · | Bowl · | Both"
+    cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
+    return [(title + blocks, f"{header}\n\n{body}")
+            for blocks, body in split_cards._batches(cards, DEFAULT_CHUNK_LIMIT - len(header) - 2)]
+
+
+def _player_stats_blocks(tour, rows, careers=None):
+    """Legacy helper kept for existing callers."""
     try:
         return _player_stats_tree(tour, rows, careers)
     except Exception:
@@ -656,14 +760,15 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     search, *parts = (part.strip() for part in " ".join(args).split("|"))
     if not search:
         await update.message.reply_text(
-            f"Usage: {command} <player name> [| filters]\n"
+            f"Usage: {command} <player name> [| Bat/Bowl/Both] [| filters]\n"
             f"Example: {command} Virat Kohli | Loss | Green | Powerplay\n"
-            + splits.FILTER_HELP)
+            + _VIEW_HELP + "\n" + splits.FILTER_HELP)
         return
     try:
+        view, parts = _parse_player_view(parts)
         filters = splits.parse_filters(parts)
     except ValueError as exc:
-        await update.message.reply_text(f"{exc}\n{splits.FILTER_HELP}")
+        await update.message.reply_text(f"{exc}\n{_VIEW_HELP}\n{splits.FILTER_HELP}")
         return
     session = get_session()
     try:
@@ -684,7 +789,7 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             tour_id = tour.id
             session.close()
             pages, error = await asyncio.to_thread(
-                _filtered_tournament, tour_id, search, filters, command)
+                _filtered_tournament, tour_id, search, filters, command, view)
             if error:
                 await update.message.reply_text(error)
             else:
@@ -692,7 +797,7 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             return
         rows = (session.query(TournamentPlayerStats)
                 .filter(TournamentPlayerStats.tournament_id == tour.id,
-                        func.lower(TournamentPlayerStats.name).like(f"%{search.lower()}%"))
+                        func.lower(TournamentPlayerStats.name).contains(search.lower(), autoescape=True))
                 .all())
         if not rows:
             await update.message.reply_text(
@@ -701,7 +806,8 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         # Prefer an exact name match; a player may appear for more than one team.
         exact = [r for r in rows if (r.name or "").strip().lower() == search.lower()]
         rows = exact or rows
-        rows = sorted(rows, key=lambda r: (r.bat_runs or 0), reverse=True)[:3]
+        rows = sorted(rows, key=lambda r: (r.matches or 0, r.bat_runs or 0, r.bowl_wickets or 0), reverse=True)[:3]
+        roles = [_player_role(session, row) for row in rows]
         rows = tournament_service.detailed_player_stats(session, tour.id, rows)
         careers = []
         for r in rows:
@@ -712,28 +818,9 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
                 logger.exception("/statstour career aggregate failed")
                 careers.append(None)
 
-        blocks = [f"🏆 <b>{html.escape(tour.name)}</b> — Player Tournament Stats",
-                  "<i>Tap a section to expand.</i>"]
-        for r, career in zip(rows, careers):
-            name = html.escape(r.name or "Player")
-            team = f" · {html.escape(r.team_name)}" if r.team_name else ""
-            blocks.append(f"\n👤 <b>{name}</b>{team}")
-            blocks.append(f"<b>📊 This Season Stats — {name}</b>")
-            blocks.append(f"<blockquote expandable>{_stats_html(r)}</blockquote>")
-            if career is not None:
-                blocks.append(f"<b>📚 Total Season Stats — {name} "
-                              f"({_seasons_label(career)})</b>")
-                blocks.append(f"<blockquote expandable>{_stats_html(career)}"
-                              f"</blockquote>")
-                breakdown = getattr(career, "breakdown", None) or []
-                if len(breakdown) > 1:
-                    blocks.append("<b>🗂 Season by season</b>")
-                    blocks.append("<blockquote expandable>" + "\n".join(
-                        html.escape(_season_line(label, s))
-                        for label, s in breakdown) + "</blockquote>")
-        await R.reply_rich(update.message,
-                           _player_stats_blocks(tour, rows, careers),
-                           "\n\n".join(blocks))
+        for row, career, role in zip(rows, careers, roles):
+            pages = _compact_pages(tour, row, career, role, view or _role_view(role))
+            await split_cards.reply_pages(update.message, pages)
     except Exception:
         logger.exception("/statstour failed")
         await update.message.reply_text("⚠️ Could not load player tournament stats.")
@@ -741,7 +828,7 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         session.close()
 
 
-def _filtered_tournament(tour_id, search, filters, command):
+def _filtered_tournament(tour_id, search, filters, command, view=None):
     from services import season_archive as archive
 
     with get_session() as session:
@@ -763,6 +850,12 @@ def _filtered_tournament(tour_id, search, filters, command):
                 options = ", ".join(sorted(choices.values())[:8])
                 return [], f"🔎 Which player? {options}\nUse {command} <full name> | filters."
             name = next(iter(choices))
+        if view is None:
+            matched = (session.query(TournamentPlayerStats)
+                       .filter(TournamentPlayerStats.tournament_id == tour.id,
+                               func.lower(TournamentPlayerStats.name) == names[name].lower()).all())
+            modes = {_role_view(_player_role(session, row)) for row in matched}
+            view = modes.pop() if len(modes) == 1 else 'both'
         phases = bool(filters[2])
         current = splits.live_matches(session, tour.id, phases=phases, name=name)
         this_season = splits.Report()
@@ -787,4 +880,4 @@ def _filtered_tournament(tour_id, search, filters, command):
             season_rows = [(label, total.add_season(matches, name, filters))
                            for _, label, matches in sorted(linked, key=lambda item: (item[0], item[1]))]
             reports.append(("Total season stats", total, season_rows))
-        return split_cards.pages(tour.name, names[name], filters, reports), None
+        return split_cards.pages(tour.name, names[name], filters, reports, view=view), None
