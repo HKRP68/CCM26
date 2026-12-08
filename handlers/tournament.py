@@ -23,6 +23,8 @@ and must agree; see ``docs/rich-text-messages.md``.
 
 import asyncio
 import logging
+import time
+from secrets import token_hex
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
@@ -508,38 +510,261 @@ def _compact_stats(r, view):
     return blocks, "\n".join(lines)
 
 
-def _compact_pages(tour, row, career, role, view):
-    """Full season figures, with safe HTML fallback and no history truncation."""
+def _career_detail(label, blocks, body):
+    """Native details and a readable HTML counterpart, never nested blockquotes."""
+    return ([R.details(R.bold(label), blocks)],
+            f"<b>{html.escape(label)}</b>\n<blockquote expandable>{body}</blockquote>")
+
+
+def _split_figures(stats, view):
+    def ratio(a, b, scale=1):
+        return f"{a * scale / b:.2f}" if b else "—"
+    groups = []
+    if view != "bowl":
+        groups.append(("Batting", [[("Runs", stats.runs), ("Balls", stats.faced)],
+                                  [("Avg", ratio(stats.runs, stats.outs)), ("SR", ratio(stats.runs, stats.faced, 100))]]))
+    if view != "bat":
+        groups.append(("Bowling", [[("Wkts", stats.wickets), ("Avg", ratio(stats.conceded, stats.wickets)), ("Econ", ratio(stats.conceded, stats.legal, 6))],
+                                   [("Overs", f"{stats.legal // 6}.{stats.legal % 6}"), ("Runs", stats.conceded), ("SR", ratio(stats.legal, stats.wickets))]]))
+    blocks = [R.paragraph(f"{stats.matches} recorded matches")]
+    lines = [f"{stats.matches} recorded matches"]
+    for title, figures in groups:
+        blocks.append(R.table([[R.cell([R.bold(label), " ", str(value)]) for label, value in line]
+                               for line in figures], bordered=True, compact=True, caption=R.bold(title)))
+        lines.append(f"<b>{title}</b>")
+        lines.extend(" · ".join(f"{label} <b>{value}</b>" for label, value in line) for line in figures)
+    return blocks, "\n".join(lines)
+
+
+def _career_extras(career, view, evidence):
+    breakdown = list(reversed(getattr(career, "breakdown", None) or []))
+    if breakdown:
+        journey = [f"{label} · {stats.team_name or 'Team not recorded'} · {stats.matches or 0} M"
+                   for label, stats in breakdown]
+        yield _career_detail("Franchise Journey · click to expand",
+                             [R.paragraph(line) for line in journey],
+                             "\n".join(html.escape(line) for line in journey))
+    if evidence is not None:
+        opponents, recent, missing, missing_seasons = evidence
+        if opponents:
+            for name, stats in opponents:
+                blocks, body = _split_figures(stats, view)
+                yield _career_detail(f"vs {name} · {stats.matches} M", blocks, body)
+        else:
+            yield _career_detail("Against Teams · click to expand",
+                                 [R.paragraph("No verified opponent records available.")],
+                                 "No verified opponent records available.")
+        if missing or missing_seasons:
+            note = f"Opponent coverage: {missing} player records and {missing_seasons} seasons lack usable evidence."
+            yield ([R.paragraph(R.italic(note))], f"<i>{note}</i>")
+        if recent:
+            lines = []
+            for _, season, opponent, stats in recent:
+                figures = []
+                if view != "bowl":
+                    figures.append(f"{stats.runs} ({stats.faced} balls)")
+                if view != "bat":
+                    figures.append(f"{stats.wickets}/{stats.conceded}")
+                lines.append(f"{season} · vs {opponent} · " + " | ".join(figures))
+            yield _career_detail("Recent Performance · last 5 recorded matches",
+                                 [R.paragraph(line) for line in lines],
+                                 "\n".join(html.escape(line) for line in lines))
+        else:
+            yield _career_detail("Recent Performance",
+                                 [R.paragraph("No dated opponent scorecards available.")],
+                                 "No dated opponent scorecards available.")
+    if career is not None:
+        records, milestones = [], []
+        if view != "bowl":
+            records.append("Highest score: " + dict(_stat_pairs(career)[0])["HS"])
+            if breakdown:
+                label, best = max(breakdown, key=lambda item: item[1].bat_runs or 0)
+                records.append(f"Most runs in a season: {best.bat_runs or 0} · {label}")
+            runs = career.bat_runs or 0
+            next_mark = (runs // 500 + 1) * 500
+            milestones.append(f"Career runs: {runs:,}/{next_mark:,} · next 500-run milestone")
+        if view != "bat":
+            records.append("Best bowling: " + dict(_stat_pairs(career)[1])["BBF"])
+            if breakdown:
+                label, best = max(breakdown, key=lambda item: item[1].bowl_wickets or 0)
+                records.append(f"Most wickets in a season: {best.bowl_wickets or 0} · {label}")
+            wickets = career.bowl_wickets or 0
+            next_mark = (wickets // 50 + 1) * 50
+            milestones.append(f"Career wickets: {wickets:,}/{next_mark:,} · next 50-wicket milestone")
+        for label, lines in (("Career Records", records), ("Career Milestones", milestones)):
+            yield _career_detail(label + " · click to expand", [R.paragraph(line) for line in lines],
+                                 "\n".join(html.escape(line) for line in lines))
+
+
+def _compact_pages(tour, row, career, role, view, evidence=None):
+    """Open totals, expandable history, with pagination for long careers."""
     name = row.name or "Player"
     team = row.team_name or "Team not recorded"
     scope = f"{tour.name} · {role} · {team}"
-    header = f"🏆 <b>{html.escape(name)}</b>\n{html.escape(scope)}"
-    title = [R.heading(f"🏆 {name}", size=2), R.paragraph(scope)]
+    header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
+    title = [R.heading(name, size=2), R.paragraph(scope)]
     cards = []
-    for label, stats in (("📊 This Season Stats", row),
-                         (f"📚 Total Season Stats ({_seasons_label(career)})", career)):
+    for label, stats in (("This Season Stats", row),
+                         (f"Total Season Stats ({_seasons_label(career)})", career)):
         if stats is None:
             continue
         blocks, body = _compact_stats(stats, view)
-        cards.append(([R.details(R.bold(label), blocks, is_open=stats is row)],
-                      f"<b>{label}</b>\n" + (body if stats is row else
-                                             f"<blockquote expandable>{body}</blockquote>")))
-    breakdown = getattr(career, "breakdown", None) or []
+        cards.append(([R.details(R.bold(label), blocks, is_open=True)],
+                      f"<b>{label}</b>\n{body}"))
+    breakdown = list(reversed(getattr(career, "breakdown", None) or []))
     if breakdown:
-        for index, (label, stats) in enumerate(breakdown):
+        cards.append(([R.heading("Season by season · click to expand", size=3)],
+                      "<b>Season by season · click to expand</b>"))
+        for label, stats in breakdown:
             season_team = stats.team_name or "Team not recorded"
             heading = f"{label} · {season_team}"
             blocks, body = _compact_stats(stats, view)
-            native = [R.details(R.bold(heading), blocks)]
-            text = f"<b>{html.escape(heading)}</b>\n<blockquote expandable>{body}</blockquote>"
-            if index == 0:
-                native.insert(0, R.heading("🗂 Season by season", size=3))
-                text = "<b>🗂 Season by season</b>\n" + text
-            cards.append((native, text))
-    hint = "Views: | Bat · | Bowl · | Both"
+            cards.append(_career_detail(heading, blocks, body))
+    if evidence and evidence[0]:
+        cards.append(([R.heading("Against Teams · click to expand", size=3)],
+                      "<b>Against Teams · click to expand</b>"))
+    cards.extend(_career_extras(career, view, evidence))
+    hint = "CMU · Tournament Statistics"
     cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
     return [(title + blocks, f"{header}\n\n{body}")
-            for blocks, body in split_cards._batches(cards, DEFAULT_CHUNK_LIMIT - len(header) - 2)]
+            for blocks, body in split_cards._batches(cards, min(3200, DEFAULT_CHUNK_LIMIT - len(header) - 2))]
+
+
+_STATS_TTL = 600
+_STATS_MAX = 128
+
+
+def _stats_keyboard(token, state):
+    mode, page = state["mode"], state["page"]
+    buttons = [[InlineKeyboardButton(("✓ " if mode == key else "") + label,
+                                     callback_data=f"stour_{token}_{key}")
+                for key, label in (("bat", "Batting"), ("bowl", "Bowling"), ("both", "Both"))]]
+    count = len(state["views"][mode])
+    if count > 1:
+        nav = []
+        if page:
+            nav.append(InlineKeyboardButton("‹ Previous", callback_data=f"stour_{token}_prev"))
+        if page + 1 < count:
+            nav.append(InlineKeyboardButton("Next ›", callback_data=f"stour_{token}_next"))
+        if nav:
+            buttons.append(nav)
+    buttons.append([InlineKeyboardButton("✕ Close", callback_data=f"stour_{token}_close")])
+    return InlineKeyboardMarkup(buttons)
+
+
+def _stats_page(state):
+    pages = state["views"][state["mode"]]
+    blocks, body = pages[state["page"]]
+    if len(pages) > 1:
+        label = f"Page {state['page'] + 1}/{len(pages)}"
+        return [*blocks, R.footer(label)], body + f"\n<i>{label}</i>"
+    return blocks, body
+
+
+def _schedule_stats_expiry(context, token, state):
+    queue = getattr(context, "job_queue", None)
+    if queue is not None:
+        old = state.get("job")
+        if old is not None:
+            old.schedule_removal()
+        state["job"] = queue.run_once(_expire_stats, _STATS_TTL, data=token)
+
+
+async def _expire_stats(context):
+    cache = context.bot_data.get("statstour_cards", {})
+    token = context.job.data
+    state = cache.get(token)
+    if state is None:
+        return
+    async with state["lock"]:
+        if cache.get(token) is not state or time.monotonic() < state["expires"]:
+            return
+        cache.pop(token, None)
+        if state.get("message_id") is not None:
+            try:
+                await context.bot.edit_message_reply_markup(state["chat_id"], state["message_id"], reply_markup=None)
+            except Exception:
+                logger.debug("statstour expiry markup removal failed", exc_info=True)
+
+
+async def _send_stats_card(update, context, views, mode):
+    # Plain test doubles and unsupported contexts retain all fallback pages.
+    if not isinstance(getattr(context, "bot_data", None), dict):
+        await split_cards.reply_pages(update.message, views[mode])
+        return
+    cache = context.bot_data.setdefault("statstour_cards", {})
+    for key, value in list(cache.items()):
+        if value["expires"] <= time.monotonic():
+            cache.pop(key, None)
+    if len(cache) >= _STATS_MAX:
+        await split_cards.reply_pages(update.message, views[mode])
+        return
+    token = token_hex(8)
+    state = dict(owner=update.effective_user.id, chat_id=update.message.chat_id,
+                 message_id=None, views=views, mode=mode, page=0, lock=asyncio.Lock(),
+                 expires=time.monotonic() + _STATS_TTL)
+    cache[token] = state
+    blocks, body = _stats_page(state)
+    try:
+        sent = await R.reply_rich(update.message, blocks, body,
+                                  reply_markup=_stats_keyboard(token, state))
+        state["message_id"] = getattr(sent, "message_id", None)
+        if state["message_id"] is None:
+            cache.pop(token, None)
+        else:
+            _schedule_stats_expiry(context, token, state)
+    except Exception:
+        cache.pop(token, None)
+        raise
+
+
+async def statstour_callback(update, context):
+    q = update.callback_query
+    try:
+        _, token, action = q.data.split("_", 2)
+    except (AttributeError, ValueError):
+        await q.answer("Invalid statistics selection.", show_alert=True)
+        return
+    cache = context.bot_data.get("statstour_cards", {})
+    state = cache.get(token)
+    if state is None:
+        await q.answer("This card has expired. Run /statstour again.", show_alert=True)
+        return
+    if (q.from_user.id != state["owner"] or q.message is None
+            or q.message.chat_id != state["chat_id"]
+            or q.message.message_id != state["message_id"]):
+        await q.answer("Only the user who requested these statistics can use these buttons.", show_alert=True)
+        return
+    async with state["lock"]:
+        if cache.get(token) is not state or state["expires"] <= time.monotonic():
+            await q.answer("This card has expired. Run /statstour again.", show_alert=True)
+            return
+        if action == "close":
+            try:
+                await q.edit_message_reply_markup(reply_markup=None)
+                cache.pop(token, None)
+                if state.get("job") is not None:
+                    state["job"].schedule_removal()
+                await q.answer()
+            except Exception:
+                await q.answer("Could not close the buttons. Try again.", show_alert=True)
+            return
+        old_mode, old_page = state["mode"], state["page"]
+        if action in state["views"]:
+            state["mode"], state["page"] = action, 0
+        elif action in ("prev", "next"):
+            state["page"] = max(0, min(len(state["views"][state["mode"]]) - 1,
+                                       state["page"] + (1 if action == "next" else -1)))
+        else:
+            await q.answer("Invalid selection.", show_alert=True)
+            return
+        await q.answer()
+        blocks, body = _stats_page(state)
+        if await R.edit_rich(q, blocks, body, reply_markup=_stats_keyboard(token, state)):
+            state["expires"] = time.monotonic() + _STATS_TTL
+            _schedule_stats_expiry(context, token, state)
+        else:
+            state["mode"], state["page"] = old_mode, old_page
 
 
 def _player_stats_blocks(tour, rows, careers=None):
@@ -794,12 +1019,13 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         if parts:
             tour_id = tour.id
             session.close()
-            pages, error = await asyncio.to_thread(
-                _filtered_tournament, tour_id, search, filters, command, view)
+            result, error = await asyncio.to_thread(
+                _filtered_tournament, tour_id, search, filters, command, view, True)
             if error:
                 await update.message.reply_text(error)
             else:
-                await split_cards.reply_pages(update.message, pages)
+                views, selected = result
+                await _send_stats_card(update, context, views, selected)
             return
         rows = (session.query(TournamentPlayerStats)
                 .filter(TournamentPlayerStats.tournament_id == tour.id,
@@ -825,8 +1051,14 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
                 careers.append(None)
 
         for row, career, role in zip(rows, careers, roles):
-            pages = _compact_pages(tour, row, career, role, view or _role_view(role))
-            await split_cards.reply_pages(update.message, pages)
+            try:
+                evidence = splits.career_match_evidence(session, tour, row)
+            except Exception:
+                logger.exception("statstour opponent evidence failed")
+                evidence = None
+            views = {mode: _compact_pages(tour, row, career, role, mode, evidence)
+                     for mode in ("bat", "bowl", "both")}
+            await _send_stats_card(update, context, views, view or _role_view(role))
     except Exception:
         logger.exception("/statstour failed")
         await update.message.reply_text("⚠️ Could not load player tournament stats.")
@@ -834,7 +1066,7 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         session.close()
 
 
-def _filtered_tournament(tour_id, search, filters, command, view=None):
+def _filtered_tournament(tour_id, search, filters, command, view=None, all_views=False):
     from services import season_archive as archive
 
     with get_session() as session:
@@ -901,4 +1133,8 @@ def _filtered_tournament(tour_id, search, filters, command, view=None):
             season_rows = [(label, total.add_season(matches, name, filters))
                            for _, label, matches in sorted(linked, key=lambda item: (item[0], item[1]))]
             reports.append(("Total season stats", total, season_rows))
+        if all_views:
+            views = {mode: split_cards.pages(tour.name, names[name], filters, reports, view=mode)
+                     for mode in ("bat", "bowl", "both")}
+            return (views, view), None
         return split_cards.pages(tour.name, names[name], filters, reports, view=view), None
