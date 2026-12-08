@@ -407,3 +407,91 @@ def test_statstour_compact_default_groups_history():
     import re
     assert all("<blockquote expandable>" not in part
                for part in re.findall(r"<blockquote expandable>(.*?)</blockquote>", body, re.S))
+
+
+def test_advanced_statstour_selectors_and_coverage(competition, monkeypatch):
+    from datetime import datetime, timedelta
+    from handlers import tournament as handler
+    from models import LeagueSeason, Tournament, TournamentMatch, TournamentPlayerStats
+    from services import player_stat_splits as splits, statstour_advanced as advanced, season_archive
+
+    sessions, (tour_id, a_id, b_id) = competition
+    monkeypatch.setattr(handler, "get_session", sessions)
+    with sessions.begin() as session:
+        tour = session.get(Tournament, tour_id)
+        tour.name = "Season 1"
+        fixtures = session.query(TournamentMatch).filter_by(
+            tournament_id=tour_id, status="completed").order_by(TournamentMatch.id).all()
+        for i, fixture in enumerate(fixtures):
+            fixture.completed_at = datetime(2026, 1, 1) + timedelta(days=i)
+            if i in (0, 1):
+                fixture.home_team_id = a_id if i == 0 else b_id
+                lines = json.loads(fixture.scorecard_json)
+                lines[0]["batting_first"] = i == 0
+                lines[0]["was_captain"] = i == 0
+                if i == 0:
+                    fixture.stage = "final"
+                    deliveries = lines[0]["record_detail"]["deliveries"]
+                    deliveries[0]["bowler_style"] = "Fast"
+                    deliveries[1]["bowler_style"] = "Leg Spinner"
+                fixture.scorecard_json = json.dumps(lines)
+        session.flush()
+        saved = season_archive.archive_tournament(session, tour)
+        # A distinct historical season for comparison, not a second copy of the
+        # live tournament identity.
+        saved.source_tournament_id = None
+        saved.name = "Season 2"
+        season = session.query(LeagueSeason).filter_by(tournament_id=tour_id).one()
+        session.add(LeagueSeason(series_id=season.series_id, season_no=2,
+                                 name="Season 2", stats_season_id=saved.id))
+        season_archive.set_linked_refs(session, tour, [season_archive.saved_ref(saved.id)])
+        session.flush()
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+
+        def run(*tokens):
+            query, old = advanced.parse(tokens)
+            return advanced.report(session, tour, row, query, splits.parse_filters(old))
+
+        season_one = run("S1")
+        assert season_one[0].figures.bat_runs == 280
+        comparison = run("S1 vs S2")
+        assert [x.label for x in comparison] == ["Season 1", "Season 2"]
+        assert [x.figures.bat_runs for x in comparison] == [280, 280]
+        assert run("S1", "Home")[0].figures.bat_runs == 10
+        assert run("S1", "Away")[0].figures.bat_runs == 20
+        assert run("S1", "Defend")[0].figures.bat_runs == 10
+        assert run("S1", "Chase")[0].figures.bat_runs == 20
+        assert run("S1", "Playoffs")[0].figures.bat_runs == 10
+        assert run("S1", "Captain")[0].figures.bat_runs == 10
+        assert run("S1", "For MI")[0].figures.bat_runs == 280
+        assert run("S1", "Vs Pace")[0].figures.runs == 4
+        assert run("S1", "Vs Spin")[0].figures.runs == 6
+        assert run("S1", "Vs Pace", "PP")[0].figures.runs == 4
+        assert run("S1", "Vs Spin")[0].missing > 0
+        form = run("S1", "Form")[0]
+        assert form.figures.matches == 5
+        assert form.figures.bat_runs == 250
+        assert len(form.recent) == 5
+        with pytest.raises(ValueError):
+            run("S99")
+
+    update = _update()
+    asyncio.run(handler.statstour_handler(
+        update, SimpleNamespace(args=f"#{tour_id} Virat | S1 | Vs Pace | PP".split())))
+    body = "\n".join(call.args[0] for call in update.message.reply_text.await_args_list)
+    assert "Vs Pace" in body
+    assert "Runs <b>4</b>" in body
+    assert "Unavailable evidence" in body
+    assert "Bowling" not in body
+
+
+def test_advanced_statstour_conflicting_filters():
+    from services import statstour_advanced as advanced
+    with pytest.raises(ValueError):
+        advanced.parse(["Home", "Away"])
+    with pytest.raises(ValueError):
+        advanced.parse(["Vs Pace", "Vs Spin"])
+    query, old = advanced.parse(["S5 vs S6", "Captain", "For ATK", "Bat", "Win"])
+    assert query.seasons == (5, 6)
+    assert query.captain and query.team == "ATK"
+    assert old == ["Bat", "Win"]
