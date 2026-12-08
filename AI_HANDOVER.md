@@ -1,3 +1,9 @@
+# Follow-up: all four IPL 2020 finish indicators (2026-12-08)
+
+Added offline tools/cipl_death_decision.py and tests/test_cipl_death_decision.py. Conservative decision gate requires all four paired finish indicators improve with positive approximate lower bounds, scoring no farther from 28.4%, independent holdout and identical settings. Closest passing coefficient to .40; no candidate switching on holdout. No gameplay or drama changes. Git checkout retry failed (DNS, exit 128); tests and simulations not run. Next: execute selection, holdout, descriptive fresh60 and inspect strata before any production change.
+
+---
+
 # CIPL death-over IPL 2020 calibration — research only (2026-12-08)
 
 - Audited main b2f4883: #574 merged, #575 not merged. Existing 40% rotation is after calibrated chase hooks and is shared by other modes. No production or drama code changed.

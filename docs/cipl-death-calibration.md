@@ -78,3 +78,23 @@ against the full repo. No candidate can be selected on this evidence:
 keep current 40%/80:20 production tuning. Do not merge as a verified
 gameplay improvement. Next step is to run the above commands in a checkout
 and retain raw JSON for review.
+
+## Follow-up: improve all four finish indicators
+
+The four finish counts are simultaneous improvement objectives, not forced
+outcomes. The decision gate requires positive paired changes in all four,
+positive approximate 95% paired lower bounds for each, and a scoreless legal
+rate no farther from the supplied 28.4% benchmark. It proposes the closest
+coefficient to stock among passing candidates, then checks the same candidate
+on independent holdout seeds. No candidate switching on holdout. These are
+conservative screening rules, not a guarantee of matching IPL 2020; also
+review per-pitch/innings scoring and boundary results before production edits.
+
+```bash
+python -m tools.cipl_death_decision selection.json
+python -m tools.cipl_death_decision selection.json --holdout holdout.json
+```
+
+The 60-match comparison is descriptive, not an outcome quota. No production
+tuning is applied by the gate. Local checkout retry again failed with DNS;
+full benchmarks and gate tests remain unexecuted in this session.
