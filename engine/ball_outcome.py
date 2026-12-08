@@ -10,7 +10,7 @@ from engine.ground_config import (
 )
 from engine.game_state_engine import apply_game_state_to_probs
 from engine.format_config import FormatConfig
-from engine import pitch_registry
+from engine import pitch_registry, death_rotation
 from engine.realism import integration as realism_integration
 from engine.realism import diagnostics as realism_diagnostics
 
@@ -1803,6 +1803,16 @@ def calculate_outcome(
         if _other > 0.0 and _w > _wcap:
             raw_weights["Wicket"] = _wcap
             total_weight = sum(raw_weights.values())
+
+    # Final, mass-preserving death rotation. Use actual innings length so
+    # shortened T20s and other formats are untouched. This is separate from
+    # the existing death phase and its boundary/wicket boosts.
+    _rotation_balls = (match_context or {}).get(
+        "innings_balls", getattr(format_config, "overs", 0) * 6)
+    if death_rotation.active(over_number, getattr(format_config, "name", "T20"),
+                             _rotation_balls):
+        raw_weights = death_rotation.redistribute(raw_weights)
+        total_weight = sum(raw_weights.values())
 
     # 4e) Shadow mode: record how far the realism model would have moved this
     # delivery, then let the legacy weights decide it anyway. Recorded here —
