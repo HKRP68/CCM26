@@ -1669,6 +1669,10 @@ async def _resolve_ball(context, mid, shot):
                                      or inn["legal"] >= SO_LEGAL_BALLS):
         innings_ended_reason = "innings complete"
 
+    # Update the existing regulation-match pin from public decider facts.
+    from services import live_match_centre as centre
+    centre.schedule(context, so.get("main_state"))
+
     # Show the ball result.
     so["inn"]["pending"] = {"delivery": None, "length": None}
     await _show_ball(context, mid, note)
@@ -1933,6 +1937,8 @@ async def _end_innings(context, mid, chase_won=False):
         so["bat_uid"], so["bowl_uid"] = so["bowl_uid"], so["bat_uid"]
         so["innings_no"] = 2
         _reset_selection(so)
+        from services import live_match_centre as centre
+        centre.schedule(context, so.get("main_state"))
         await _send_selection(context, mid)
         return
 
