@@ -5558,6 +5558,58 @@ def webapp_tournament():
         db.close()
 
 
+@app.route("/api/webapp/tournament/qualification-race", methods=["POST"])
+@csrf_exempt
+def webapp_qualification_race():
+    """Authenticated read-only race, score projections and NRR targets."""
+    auth, _, error = _webapp_auth()
+    if error:
+        return error
+    db, user, _ = auth
+    try:
+        from services import tournament_webapp as tw, qualification_race as race
+        from services.qualification_race_scenarios import Projection
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            raise ValueError("Select a tournament.")
+        tid, team_id = data.get("tournament_id"), data.get("team_id")
+        if type(tid) is not int or tid <= 0 or (team_id is not None and
+                (type(team_id) is not int or team_id <= 0)):
+            raise ValueError("Select a valid tournament and team.")
+        tour = tw.resolve_visible(db, tid, data.get("archive") is True)
+        if not tour:
+            return {"ok": False, "message": "Tournament unavailable."}, 404
+        snap = race.snapshot(db, tour)
+        if not snap["available"]:
+            return {"ok": True, **snap}
+        if "stage_id" in data and data["stage_id"] != snap["stage_id"]:
+            return {"ok": False, "message": "Stage changed. Refresh the official race."}, 409
+        mode = data.get("mode", "official")
+        if mode not in ("official", "what_if", "target"):
+            raise ValueError("Unknown race mode.")
+        if mode != "official":
+            projection = Projection(db, tour, snap)
+            specs = data.get("scenarios", [])
+            if mode == "what_if":
+                result = projection.project(specs)
+            else:
+                if not isinstance(specs, list):
+                    raise ValueError("Invalid fixture scenarios.")
+                result = projection.target(team_id, data.get("fixture_id"), data.get("cutoff"),
+                    data.get("runs"), data.get("target_mode"), specs, data.get("overshoot", 0))
+            return {"ok": True, **result}, 200, {"Cache-Control": "no-store"}
+        payload = race.public_payload(snap, team_id)
+        payload["live"] = race.live_scores(db, tour, snap, user.id)
+        return {"ok": True, **payload}, 200, {"Cache-Control": "no-store"}
+    except ValueError as exc:
+        return {"ok": False, "message": str(exc)}, 400
+    except Exception:
+        logger.exception("webapp_qualification_race failed")
+        return {"ok": False, "message": "Qualification Race is temporarily unavailable."}, 500
+    finally:
+        db.close()
+
+
 @app.route("/api/webapp/tournament/stats", methods=["POST"])
 @csrf_exempt
 def webapp_tournament_stats():
