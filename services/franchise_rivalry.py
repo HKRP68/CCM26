@@ -13,7 +13,8 @@ def tournament_snapshot(session, tournament_id):
     Team names, rather than captains or per-season row ids, identify franchises.
     A manifest with no matches is still known evidence; NULL means unavailable.
     """
-    from models import Match, TournamentMatch, TournamentTeam
+    from models import Match, Tournament, TournamentMatch, TournamentTeam
+    tournament = session.get(Tournament, tournament_id)
     teams = {t.id: t for t in session.query(TournamentTeam)
              .filter_by(tournament_id=tournament_id)}
     matches = []
@@ -45,7 +46,7 @@ def tournament_snapshot(session, tournament_id):
             when=when.isoformat() if when else '', stage=row.stage,
             match_no=row.match_no))
     return dict(teams=[dict(name=t.name, short_name=t.short_name) for t in teams.values()],
-                matches=matches)
+                matches=matches, season_number=getattr(tournament, "season_number", None))
 
 
 def _sources(session, tour):
