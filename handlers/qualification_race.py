@@ -1,12 +1,13 @@
 """Telegram view for the shared read-only qualification service."""
 import asyncio
 import logging
+import re
 from html import escape
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_session
 from services import qualification_race as race, cl_tournament_view as ctv
-from services import rich_message as R, qualification_race_rich as rich
+from services import rich_message as R, qualification_race_rich as rich, qualification_forecast_rich as forecast_rich
 
 logger = logging.getLogger(__name__)
 PREFIX = "ctq:"
@@ -16,19 +17,19 @@ def button(owner, tid):
     return InlineKeyboardButton("🏁 Qualification Race", callback_data=f"{PREFIX}{owner}:{tid}:0:0")
 
 
-def _load(tid, team_id=0):
+def _load(tid, team_id=0, model="neutral"):
     from models import Tournament
     with get_session() as session:
         tour = session.get(Tournament, tid)
         if not tour or not tour.is_active:
             return None
-        return race.payload(session, tour, team_id or None)
+        return race.payload(session, tour, team_id or None, model)
 
 
-def _keyboard(data, owner, team_id=0, page=0, candidates=None):
+def _keyboard(data, owner, team_id=0, page=0, candidates=None, model="neutral", view="overview"):
     tid = data["tournament_id"]
-    def btn(label, selected, p=page):
-        return InlineKeyboardButton(label, callback_data=f"{PREFIX}{owner}:{tid}:{selected}:{p}")
+    def btn(label, selected, p=page, target_view="overview", target_model=model):
+        return InlineKeyboardButton(label, callback_data=_callback_data(owner,tid,selected,p,target_model,target_view))
     teams = candidates if candidates is not None else data["table"]
     page = max(0, min(page, (len(teams) - 1) // 12))
     team_buttons = [btn(("● " if r["id"] == team_id else "") + r["short_name"][:35], r["id"])
@@ -36,12 +37,16 @@ def _keyboard(data, owner, team_id=0, page=0, candidates=None):
     rows = [team_buttons[i:i+3] for i in range(0, len(team_buttons), 3)]
     nav = []
     if page:
-        nav.append(btn("◀", team_id, page-1))
+        nav.append(btn("◀", team_id, page-1, view))
     if (page+1)*12 < len(teams):
-        nav.append(btn("▶", team_id, page+1))
+        nav.append(btn("▶", team_id, page+1, view))
     if nav:
         rows.append(nav)
-    rows.append([btn("⬅ Back", 0, 0), btn("↻ Refresh", team_id), btn("Close", -1)])
+    rows.append([btn("🔴 Live",0,0,"live"),btn("🎯 Cutoff",0,0,"cutoff"),
+                 btn("📈 Trends",0,0,"trends")])
+    other="strength" if model=="neutral" else "neutral"
+    rows.append([btn(f"Model: {model.title()} ↔",team_id,page,view,other)])
+    rows.append([btn("⬅ Back", 0, 0), btn("↻ Refresh", team_id,page,view), btn("Close", -1)])
     return InlineKeyboardMarkup(rows)
 
 
@@ -144,103 +149,150 @@ def _render(data, picker=False):
     return "\n".join(compact)
 
 
+def _callback_data(owner,tid,selected,page,model="neutral",view="overview"):
+    stem=f"{PREFIX}{owner}:{tid}:{selected}:{page}"
+    if model=="neutral" and view=="overview":
+        return stem
+    return stem+":"+("s" if model=="strength" else "n")+"."+view
+
+
+def _parse_query(query):
+    query=query.strip().casefold()
+    model="neutral"
+    if query=="strength" or query.endswith(" strength"):
+        model="strength"
+        query=query[:-8].strip()
+    if query in ("live","cutoff","trends"):
+        return "",model,query,None
+    wins=re.fullmatch(r"(.+?)\s+(\d{1,2})\s*wins?",query)
+    if wins:
+        return wins[1],model,"w"+wins[2],None
+    pair=re.fullmatch(r"(.+?)\s+vs\.?\s+(.+)",query)
+    if pair:
+        return pair[1],model,"overview",pair[2]
+    return query,model,"overview",None
+
+
+def _matches(data, query):
+    exact=[r for r in data["table"] if query in (r["name"].casefold(),r["short_name"].casefold())]
+    return exact or [r for r in data["table"] if query in r["name"].casefold()]
+
+
+async def _async_load(tid, selected=0, model="neutral"):
+    # Preserve the old two-argument loader contract for the neutral view.
+    if model=="neutral":
+        return await asyncio.to_thread(_load,tid,selected)
+    return await asyncio.to_thread(_load,tid,selected,model)
+
+
+def _presentation(data,picker=False,view="overview"):
+    try:
+        if data.get("forecast",{}).get("available"):
+            return forecast_rich.blocks(data,picker,view),forecast_rich.html(data,picker,view)
+    except Exception:
+        logger.exception("Forecast presentation failed; preserving existing race")
+    return rich.blocks(data,picker),_render(data,picker)
+
+
+async def _reply(message,data,owner,selected=0,model="neutral",view="overview"):
+    blocks,html=_presentation(data,False,view)
+    await R.reply_rich(message,blocks,html,reply_markup=_keyboard(
+        data,owner,selected,model=model,view=view))
+
+
 async def ctqual_handler(update, context):
-    owner = update.effective_user.id
-    query = " ".join(context.args or []).strip().casefold()
+    owner=update.effective_user.id
+    query,model,view,opponent=_parse_query(" ".join(context.args or []))
+    message=update.effective_message
     with get_session() as session:
-        tours = ctv.active_tournaments(session)
-        ids = [(t.id, t.name) for t in tours]
+        ids=[(t.id,t.name) for t in ctv.active_tournaments(session)]
     if not ids:
-        await update.effective_message.reply_text("No active Challenge League tournament.")
+        await message.reply_text("No active Challenge League tournament.")
         return
-    if len(ids) > 1 and query:
-        candidates = []
-        for tid, tour_name in ids:
-            candidate_data = await asyncio.to_thread(_load, tid)
-            if not candidate_data or not candidate_data.get("available"):
-                continue
-            for row in candidate_data["table"]:
-                exact = query in (row["name"].casefold(), row["short_name"].casefold())
-                if exact or query in row["name"].casefold():
-                    candidates.append((exact, tid, tour_name, row))
-        exact = [x for x in candidates if x[0]]
-        candidates = exact or candidates
-        if not candidates:
-            await update.effective_message.reply_text("No matching team in the active tournaments.")
-            return
-        if len(candidates) == 1:
-            _, tid, _, row = candidates[0]
-            data = await asyncio.to_thread(_load, tid, row["id"])
-            await R.reply_rich(update.effective_message, rich.blocks(data), _render(data),
-                               reply_markup=_keyboard(data, owner, row["id"]))
-            return
-        if len(candidates) > 30:
-            await update.effective_message.reply_text("Several teams match. Enter a more specific name or code.")
-            return
-        keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(
-            f"{row['short_name']} · {tour_name}"[:50],
-            callback_data=f"{PREFIX}{owner}:{tid}:{row['id']}:0")]
-            for _, tid, tour_name, row in candidates])
-        await R.reply_rich(update.effective_message,
-                           rich.picker_blocks("Choose team", "Select the matching tournament team below."),
-                           "Choose the matching tournament team.", reply_markup=keyboard)
+    if not query and len(ids)>1:
+        keyboard=InlineKeyboardMarkup([[InlineKeyboardButton(name[:50],
+            callback_data=_callback_data(owner,tid,0,0,model,view))] for tid,name in ids])
+        await R.reply_rich(message,rich.picker_blocks("Choose tournament","Select an active tournament."),
+                           "Choose an active tournament.",reply_markup=keyboard)
         return
-    if len(ids) > 1:
-        keyboard = InlineKeyboardMarkup([[button(owner, tid)] if not name else [
-            InlineKeyboardButton(name[:50], callback_data=f"{PREFIX}{owner}:{tid}:0:0")]
-            for tid, name in ids])
-        await R.reply_rich(update.effective_message,
-                           rich.picker_blocks("Choose tournament", "Select an active tournament below."),
-                           "Choose an active tournament.", reply_markup=keyboard)
-        return
-    tid = ids[0][0]
-    data = await asyncio.to_thread(_load, tid)
-    if not data or not data.get("available"):
-        await update.effective_message.reply_text((data or {}).get("reason", "Tournament unavailable."))
-        return
-    candidates = None
-    selected = 0
-    if query:
-        exact = [r for r in data["table"] if query in (r["name"].casefold(), r["short_name"].casefold())]
-        candidates = exact or [r for r in data["table"] if query in r["name"].casefold()]
-        if len(candidates) == 1:
-            selected = candidates[0]["id"]
-            data = await asyncio.to_thread(_load, tid, selected)
-            candidates = None
-        elif not candidates:
-            await update.effective_message.reply_text("No matching team in the current stage.")
+    if not query:
+        data=await _async_load(ids[0][0],0,model)
+        if not data or not data.get("available"):
+            await message.reply_text((data or {}).get("reason","Tournament unavailable."))
             return
-    await R.reply_rich(update.effective_message, rich.blocks(data, candidates is not None),
-                       _render(data, candidates is not None),
-                       reply_markup=_keyboard(data, owner, selected, candidates=candidates))
+        await _reply(message,data,owner,model=model,view=view)
+        return
+    candidates=[]
+    for tid,tour_name in ids:
+        data=await _async_load(tid,0,model)
+        if not data or not data.get("available"):
+            continue
+        for row in _matches(data,query):
+            exact=query in (row["name"].casefold(),row["short_name"].casefold())
+            if opponent:
+                for other in _matches(data,opponent):
+                    if other["id"]!=row["id"]:
+                        candidates.append((exact,tid,row,"v"+str(other["id"]),tour_name,
+                                           f"{row['short_name']} v {other['short_name']}"))
+            else:
+                candidates.append((exact,tid,row,view,tour_name,row["short_name"]))
+    candidates=[c for c in candidates if c[0]] or candidates
+    if not candidates:
+        await message.reply_text("No matching team or opponent in the active tournament stages.")
+        return
+    if len(candidates)==1:
+        _,tid,row,target_view,_,_=candidates[0]
+        data=await _async_load(tid,row["id"],model)
+        if not data or not data.get("available"):
+            await message.reply_text("Tournament stage changed. Retry /ctqual.")
+            return
+        await _reply(message,data,owner,row["id"],model,target_view)
+        return
+    if len(candidates)>30:
+        await message.reply_text("Several teams match. Enter a more specific team name or code.")
+        return
+    keyboard=InlineKeyboardMarkup([[InlineKeyboardButton(f"{label} · {tour}"[:50],
+        callback_data=_callback_data(owner,tid,row["id"],0,model,target_view))]
+        for _,tid,row,target_view,tour,label in candidates])
+    await R.reply_rich(message,rich.picker_blocks("Choose team","Select the matching tournament team."),
+                       "Choose the matching tournament team.",reply_markup=keyboard)
 
 
 async def ctqual_callback(update, context):
-    q = update.callback_query
+    q=update.callback_query
     try:
-        _, owner, tid, selected, page = q.data.split(":")
-        owner, tid, selected, page = map(int, (owner, tid, selected, page))
-    except (ValueError, AttributeError):
-        await q.answer("Invalid qualification button.", show_alert=True)
+        parts=q.data.split(":")
+        if len(parts) not in (5,6):
+            raise ValueError
+        owner,tid,selected,page=map(int,parts[1:5])
+        model,view="neutral","overview"
+        if len(parts)==6:
+            code,view=parts[5].split(".",1)
+            if code not in ("n","s") or not re.fullmatch(r"overview|live|cutoff|trends|w\d{1,2}|v\d+",view):
+                raise ValueError
+            model="strength" if code=="s" else "neutral"
+    except (ValueError,AttributeError):
+        await q.answer("Invalid qualification button.",show_alert=True)
         return
-    if q.from_user.id != owner:
-        await q.answer("Only the requester can use these buttons.", show_alert=True)
+    if q.from_user.id!=owner:
+        await q.answer("Only the requester can use these buttons.",show_alert=True)
         return
-    if selected == -1:
+    if selected==-1:
         await q.answer()
-        await R.edit_rich(q, rich.closed_blocks(), "Qualification Race closed.", reply_markup=None)
+        await R.edit_rich(q,rich.closed_blocks(),"Qualification Race closed.",reply_markup=None)
         return
     await q.answer()
     try:
-        data = await asyncio.to_thread(_load, tid, selected)
+        data=await _async_load(tid,selected,model)
         if not data or not data.get("available"):
-            await R.edit_rich(q, None, escape((data or {}).get("reason", "Tournament unavailable.")))
+            await R.edit_rich(q,None,escape((data or {}).get("reason","Tournament unavailable.")))
             return
-        await R.edit_rich(q, rich.blocks(data), _render(data), reply_markup=_keyboard(data, owner, selected, page))
+        blocks,html=_presentation(data,False,view)
+        await R.edit_rich(q,blocks,html,reply_markup=_keyboard(data,owner,selected,page,model=model,view=view))
     except ValueError:
-        # Stage changed while a button was open.
-        data = await asyncio.to_thread(_load, tid)
+        data=await _async_load(tid,0,model)
         if data and data.get("available"):
-            await R.edit_rich(q, rich.blocks(data), _render(data), reply_markup=_keyboard(data, owner))
+            blocks,html=_presentation(data)
+            await R.edit_rich(q,blocks,html,reply_markup=_keyboard(data,owner,model=model))
     except Exception:
         logger.exception("Qualification race callback failed")
