@@ -74,6 +74,30 @@ def _solve(base, fixtures, points, selected, cutoff, fixed=(), scope=()):
     return best, worst, guaranteed, "safe point bounds"
 
 
+def _conditional_bounds(base, fixtures, points, selected):
+    """Fast large-schedule bounds, adjusting both sides of one fixture."""
+    low, high = dict(base), dict(base)
+    delta = awards(points)
+    mins = tuple(min(row[i] for row in delta) for i in range(2))
+    maxs = tuple(max(row[i] for row in delta) for i in range(2))
+    for _, a, b in fixtures:
+        for i, t in enumerate((a,b)):
+            low[t] += mins[i]
+            high[t] += maxs[i]
+    out = {}
+    for fid, a, b in fixtures:
+        result = []
+        for award in delta:
+            lo, hi = low.copy(), high.copy()
+            for i, t in enumerate((a,b)):
+                lo[t] += award[i] - mins[i]
+                hi[t] += award[i] - maxs[i]
+            result.append((1 + sum(v > hi[selected] for t,v in lo.items() if t != selected),
+                           1 + sum(v >= lo[selected] for t,v in hi.items() if t != selected)))
+        out[fid] = result
+    return out
+
+
 def _status(best, worst, wins, cutoff):
     if worst <= cutoff:
         return "Qualified"
@@ -158,7 +182,16 @@ def snapshot(session, tour):
                 if successor.config["format"] == "ipl":
                     published["Qualifier 1"] = {m.team_id for m in members if m.seed <= 2}
     elif tour.knockout_generated:
-        # Legacy bracket seed overrides must not be inferred from a table.
+        # Use the actual published bracket, not a guessed seed order.
+        bracket = session.query(TournamentMatch).filter_by(tournament_id=tour.id).filter(
+            TournamentMatch.stage.notin_(("league", "group"))).all()
+        entrants = {tid for f in bracket for tid in (f.team1_id, f.team2_id) if tid in ids}
+        if cutoffs and entrants:
+            published[cutoffs[0][0]] = entrants
+        q1 = {tid for f in bracket if f.stage == "qualifier1"
+              for tid in (f.team1_id, f.team2_id) if tid in ids}
+        if len(q1) == 2:
+            published["Qualifier 1"] = q1
         supported = False
     revision = sha256(json.dumps([
         tour.id, stage.id if stage else None, stage.source_revision if stage else None,
@@ -214,14 +247,18 @@ def detail(data, team_id):
                     row["status"] = "Needs other results"
             # On long schedules individual conditional bounds are safe, not exact.
             # Skip settled cutoffs, except for the team's own fixtures.
+            large = _conditional_bounds(data["base"], fixtures, data["points"], team_id) if len(fixtures) > EXACT_LIMIT else None
             if row["status"] not in ("Qualified", "Eliminated") or own:
                 for fid, a, b in fixtures:
                     if row["status"] in ("Qualified", "Eliminated") and team_id not in (a, b):
                         continue
                     cases = []
                     for index, outcome in enumerate(OUTCOMES):
-                        lo, hi, _, _ = _solve(data["base"], fixtures, data["points"], team_id, cutoff,
-                                               ((fid, index),), scope)
+                        if large is None:
+                            lo, hi, _, _ = _solve(data["base"], fixtures, data["points"], team_id, cutoff,
+                                                   ((fid, index),), scope)
+                        else:
+                            lo, hi = large[fid][index]
                         cases.append(dict(outcome=outcome, best=lo, worst=hi,
                                           status=_status(lo, hi, None, cutoff)))
                     if team_id in (a, b) or len({(c["best"], c["worst"]) for c in cases}) > 1:
@@ -322,7 +359,12 @@ def live_scores(session, tour, data, user_id=None):
         overs = str(inning.get("overs", ""))
         remaining = None
         quota = card.get("total_overs") or tour.overs
-        if quota and card.get("ball_format") != "100B":
+        if card.get("ball_format") in ("The100", "100B", "Hundred"):
+            try:
+                remaining = max(0, 100 - int(overs))
+            except (TypeError, ValueError):
+                pass
+        elif quota:
             try:
                 parts = overs.split(".")
                 balls = int(parts[0]) * 6 + (int(parts[1]) if len(parts) == 2 else 0)
