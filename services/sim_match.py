@@ -712,6 +712,7 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                 batting_position=batting_position,
                 format_config=engine_fmt,
                 weight_hook=_ball_hook,
+                final_weights_holder=_drama_holder if drama is not None else None,
                 # The scoreboard, for the Realism Engine's wickets-lost and
                 # chase-situation baselines. Ignored when realism is off.
                 match_context={

@@ -1208,6 +1208,8 @@ def calculate_outcome(
     rng=None,
     official_play=False,
     realism_profile=None,
+    protect_drama_distribution=False,
+    final_weights_holder=None,
 ) -> dict:
     """
     Determines the outcome of a single delivery.
@@ -1810,9 +1812,13 @@ def calculate_outcome(
     _rotation_balls = (match_context or {}).get(
         "innings_balls", getattr(format_config, "overs", 0) * 6)
     if death_rotation.active(over_number, getattr(format_config, "name", "T20"),
-                             _rotation_balls):
+                             _rotation_balls, protected=protect_drama_distribution):
         raw_weights = death_rotation.redistribute(raw_weights)
         total_weight = sum(raw_weights.values())
+        # The Balanced Drama momentum residual must use the distribution
+        # actually sampled, not the pre-rotation weights captured by its hook.
+        if final_weights_holder is not None:
+            final_weights_holder["pre"] = dict(raw_weights)
 
     # 4e) Shadow mode: record how far the realism model would have moved this
     # delivery, then let the legacy weights decide it anyway. Recorded here —

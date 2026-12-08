@@ -11,6 +11,11 @@ class DeathRotationTests(unittest.TestCase):
                            ("ListA", 300), ("Test", 120), ("T10", 60)):
             self.assertFalse(active(15, fmt, balls))
 
+    def test_protected_drama_is_exempt(self):
+        for over in range(15, 20):
+            self.assertTrue(active(over, "T20", 120))
+            self.assertFalse(active(over, "T20", 120, protected=True))
+
     def test_mass_and_boundaries_preserved(self):
         for scale in (0.01, 1, 100):
             before = {k: v * scale for k, v in dict(Dot=24, Single=30,

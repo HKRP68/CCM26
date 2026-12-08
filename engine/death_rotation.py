@@ -4,9 +4,10 @@ DOT_SHARE = 0.40
 SINGLE_SHARE = 0.80
 
 
-def active(over_index, format_name, innings_balls):
-    """Use zero-based overs; do not redefine any existing phase boundaries."""
-    return format_name == "T20" and innings_balls == 120 and 15 <= over_index <= 19
+def active(over_index, format_name, innings_balls, *, protected=False):
+    """Use zero-based overs; do not override a calibrated drama delivery."""
+    return (not protected and format_name == "T20"
+            and innings_balls == 120 and 15 <= over_index <= 19)
 
 
 def redistribute(weights, *, dot="Dot", single="Single", double="Double"):

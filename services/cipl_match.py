@@ -2681,6 +2681,11 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 batting_approach=bat_app, bowling_approach=bowl_app,
                 approach_context=delivery_ctx,
                 weight_hook=weight_hook,
+                # Do not alter the calibrated win/tie solve or the explicit
+                # dramatic finale after their hooks have shaped the delivery.
+                protect_drama_distribution=bool(chase_hook is not None
+                    or clutch_hook is not None
+                    or (scenario_eng is not None and scenario_phase in ("convergence", "finale"))),
                 # The scoreboard, for the Realism Engine's wickets-lost and
                 # chase-situation baselines. Ignored when realism is off.
                 match_context={

@@ -501,3 +501,13 @@ def test_winning_delivery_has_no_extra_suspense_pause(monkeypatch):
     assert cm.is_innings_over(s)
     # Pace the delivery itself, then return immediately once the winner is known.
     assert sleep.await_count == 1
+
+
+def test_death_rotation_respects_live_chase_controller(monkeypatch):
+    monkeypatch.setattr(cm, "CHASE_MODEL_CONTROL", True)
+    s = ready(needed=12)
+    calls = []
+    scripted(monkeypatch, [0] * 6, calls)
+    cm.simulate_over(s)
+    assert calls
+    assert all(call["protect_drama_distribution"] for call in calls)
