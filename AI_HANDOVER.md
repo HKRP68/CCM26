@@ -1,3 +1,10 @@
+## 2026-12-08 — Qualification Race native Rich Text follow-up
+
+- Added services/qualification_race_rich.py with explicit compact native tables, selected-team headline, bold cutoff status, static expandable standings/paths/own and rival results/fixtures, and live projection.
+- handlers/qualification_race.py now passes explicit blocks on command replies, team pickers and same-message callbacks, preserving the external owner-scoped keyboard. Long HTML fallbacks are shortened to avoid multi-message callback delivery.
+- Added tests/test_qualification_race_rich.py for native table structure, external keyboard, visible takeaway, AND/OR, live score and edit/close behavior. No ranking or gameplay logic changed.
+- Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/feature/live-qualification-race failed (Could not resolve host: github.com). Tests not executed here. Next: run python -m pytest --asyncio-mode=auto tests/test_qualification_race.py tests/test_qualification_race_rich.py on a checkout and verify native Telegram send/edit and HTML fallback on staging.
+
 ## 2026-12-08 — Live Qualification Race (feature/live-qualification-race)
 
 - Added shared read-only race snapshot/proofs in services/qualification_race.py, and private scorecard scenarios/conditional NRR targets in services/qualification_race_scenarios.py. Official ranking, points, gameplay and Drama Engine remain unchanged.
