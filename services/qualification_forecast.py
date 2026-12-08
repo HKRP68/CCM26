@@ -7,6 +7,8 @@ tie-share estimate; no invented NRR scores or official rank probabilities.
 import hashlib
 import logging
 from functools import lru_cache
+from collections import OrderedDict
+from copy import deepcopy
 from threading import RLock
 
 logger = logging.getLogger(__name__)
@@ -14,6 +16,9 @@ SAMPLES = 30000
 MIN_CONDITIONAL = 100
 MODELS = ("neutral", "strength")
 _LOCK = RLock()
+_SUMMARY_CACHE = OrderedDict()
+_SUMMARY_LOCK = RLock()
+_SUMMARY_LIMIT = 12
 
 
 def _seed(scope, fid):
@@ -180,6 +185,32 @@ def _run(args):
 
 
 def forecast(data, team_id=None, model="neutral"):
+    """Bound the JSON summary cache; no database writes or match hooks.
+
+    Include the current live fixture IDs (not their ball-by-ball score) because
+    conditional outcome forecasts are independent of live score state. Official
+    snapshot revision changes on results, corrections and schedule changes.
+    """
+    if not data.get("supported") or not data.get("forecast_records"):
+        return _build_forecast(data,team_id,model)
+    prior=data.get("forecast_previous")
+    key=(data["tournament_id"],data["stage_id"],data["revision"],model,team_id,
+         tuple(f["id"] for f in data["fixture_rows"] if f["status"]=="live"),
+         None if not prior else (prior["match_no"],tuple(prior["base"]),tuple(prior["records"])),
+         tuple((label,tuple(sorted(ids))) for label,ids in sorted(data["published"].items())))
+    with _SUMMARY_LOCK:
+        if key in _SUMMARY_CACHE:
+            _SUMMARY_CACHE.move_to_end(key)
+            return deepcopy(_SUMMARY_CACHE[key])
+        result=_build_forecast(data,team_id,model)
+        if result.get("available"):
+            _SUMMARY_CACHE[key]=deepcopy(result)
+            while len(_SUMMARY_CACHE)>_SUMMARY_LIMIT:
+                _SUMMARY_CACHE.popitem(last=False)
+        return result
+
+
+def _build_forecast(data, team_id=None, model="neutral"):
     if model not in MODELS:
         raise ValueError("Choose neutral or strength forecast.")
     if not data.get("supported") or not data.get("forecast_records"):
