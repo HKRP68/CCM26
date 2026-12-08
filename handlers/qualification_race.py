@@ -6,7 +6,7 @@ from html import escape
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from database import get_session
 from services import qualification_race as race, cl_tournament_view as ctv
-from services import rich_message as R
+from services import rich_message as R, qualification_race_rich as rich
 
 logger = logging.getLogger(__name__)
 PREFIX = "ctq:"
@@ -115,7 +115,33 @@ def _render(data, picker=False):
                      f"{live.get('runs')}/{live.get('wickets')} · {escape(live['overs'])}"
                      + (f" · {remaining} legal balls left" if remaining is not None else ""))
     lines.append(f"<i>Official snapshot · {escape(data['updated'][:19])} UTC</i>")
-    return "\n".join(lines)
+    html = "\n".join(lines)
+    if len(R.html_parts(html)) == 1:
+        return html
+    # The generic rich helper can split long HTML edits into new messages.
+    # This surface must never do so. Retain the compact table and takeaway,
+    # and direct readers to the Mini App for omitted detail.
+    compact = [f"<b>🏁 QUALIFICATION RACE</b>",
+               f"{escape(data['name'][:120])} · {escape(data['stage'][:120])}"]
+    if d:
+        team = d["team"]
+        compact.append(f"<b>{escape(team['name'][:120])}</b> · {team['remaining']} left")
+        for c in d["cutoffs"][:4]:
+            compact.append(f"Top {c['cutoff']} · <b>{escape(c['status'])}</b>")
+            if c.get("best") is not None:
+                compact.append(f"Final rank bounds: {c['best']}–{c['worst']}")
+            if c.get("wins") is not None and c["wins"] > 0:
+                compact.append(f"{c['wins']} more wins guarantee this cutoff.")
+    compact.append("<pre> # TEAM       P PTS MAX    NRR")
+    for row in data["table"][:20]:
+        code = escape(row["short_name"][:9].ljust(9))
+        maximum = "?" if row["max_points"] is None else f"{row['max_points']:g}"
+        compact.append(f"{row['rank']:2} {code} {row['played']:2} {row['points']:3g} "
+                       f"{maximum:>3} {row['nrr']:+6.3f}")
+    compact.extend(["</pre>", "PTS = official · MAX = highest attainable.",
+                    "Unknown NRR ties stay unresolved. Full paths and scorecards in the Mini App.",
+                    f"<i>Official snapshot · {escape(data['updated'][:19])} UTC</i>"])
+    return "\n".join(compact)
 
 
 async def ctqual_handler(update, context):
@@ -145,7 +171,7 @@ async def ctqual_handler(update, context):
         if len(candidates) == 1:
             _, tid, _, row = candidates[0]
             data = await asyncio.to_thread(_load, tid, row["id"])
-            await R.reply_rich(update.effective_message, None, _render(data),
+            await R.reply_rich(update.effective_message, rich.blocks(data), _render(data),
                                reply_markup=_keyboard(data, owner, row["id"]))
             return
         if len(candidates) > 30:
@@ -155,13 +181,17 @@ async def ctqual_handler(update, context):
             f"{row['short_name']} · {tour_name}"[:50],
             callback_data=f"{PREFIX}{owner}:{tid}:{row['id']}:0")]
             for _, tid, tour_name, row in candidates])
-        await update.effective_message.reply_text("Choose the matching tournament team.",reply_markup=keyboard)
+        await R.reply_rich(update.effective_message,
+                           rich.picker_blocks("Choose team", "Select the matching tournament team below."),
+                           "Choose the matching tournament team.", reply_markup=keyboard)
         return
     if len(ids) > 1:
         keyboard = InlineKeyboardMarkup([[button(owner, tid)] if not name else [
             InlineKeyboardButton(name[:50], callback_data=f"{PREFIX}{owner}:{tid}:0:0")]
             for tid, name in ids])
-        await update.effective_message.reply_text("Choose an active tournament.", reply_markup=keyboard)
+        await R.reply_rich(update.effective_message,
+                           rich.picker_blocks("Choose tournament", "Select an active tournament below."),
+                           "Choose an active tournament.", reply_markup=keyboard)
         return
     tid = ids[0][0]
     data = await asyncio.to_thread(_load, tid)
@@ -180,7 +210,8 @@ async def ctqual_handler(update, context):
         elif not candidates:
             await update.effective_message.reply_text("No matching team in the current stage.")
             return
-    await R.reply_rich(update.effective_message, None, _render(data, candidates is not None),
+    await R.reply_rich(update.effective_message, rich.blocks(data, candidates is not None),
+                       _render(data, candidates is not None),
                        reply_markup=_keyboard(data, owner, selected, candidates=candidates))
 
 
@@ -197,7 +228,7 @@ async def ctqual_callback(update, context):
         return
     if selected == -1:
         await q.answer()
-        await R.edit_rich(q, None, "Qualification Race closed.", reply_markup=None)
+        await R.edit_rich(q, rich.closed_blocks(), "Qualification Race closed.", reply_markup=None)
         return
     await q.answer()
     try:
@@ -205,11 +236,11 @@ async def ctqual_callback(update, context):
         if not data or not data.get("available"):
             await R.edit_rich(q, None, escape((data or {}).get("reason", "Tournament unavailable.")))
             return
-        await R.edit_rich(q, None, _render(data), reply_markup=_keyboard(data, owner, selected, page))
+        await R.edit_rich(q, rich.blocks(data), _render(data), reply_markup=_keyboard(data, owner, selected, page))
     except ValueError:
         # Stage changed while a button was open.
         data = await asyncio.to_thread(_load, tid)
         if data and data.get("available"):
-            await R.edit_rich(q, None, _render(data), reply_markup=_keyboard(data, owner))
+            await R.edit_rich(q, rich.blocks(data), _render(data), reply_markup=_keyboard(data, owner))
     except Exception:
         logger.exception("Qualification race callback failed")
