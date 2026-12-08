@@ -10,7 +10,7 @@ from services import player_stat_splits as splits
 HELP = ("Advanced: | S5 · | S5 vs S6 · | Form · | Home / Away · "
         "| Chase / Defend · | Playoffs · | Captain · | Vs Pace / Vs Spin · | For TEAM")
 _KNOCKOUT = {"quarterfinal", "semifinal", "qualifier1", "qualifier2", "eliminator",
-             "final", "round of 16", "knockout", "playoff", "playoffs"}
+             "final", "round of 16", "round of 32", "knockout", "playoff", "playoffs"}
 
 
 @dataclass
@@ -238,6 +238,16 @@ def report(session, tour, row, query, filters, opponent=None):
     from services import franchise_rivalry
     sources = _select_sources(_sources(session, tour), query)
     snapshots = franchise_rivalry._sources(session, tour) if (query.team or opponent) else []
+    if query.team:
+        # Older archives can retain franchise names in player totals without a
+        # complete fixture manifest. Those names still support "For TEAM".
+        from models import StatsSeasonPlayer, TournamentPlayerStats
+        for kind, source, _ in sources:
+            model = TournamentPlayerStats if kind == "t" else StatsSeasonPlayer
+            column = model.tournament_id if kind == "t" else model.season_id
+            teams = {name for name, in session.query(model.team_name).filter(column == source.id).distinct() if name}
+            if teams:
+                snapshots.append({"snapshot": {"teams": [{"name": name} for name in sorted(teams)]}})
     own = franchise_rivalry._resolve(snapshots, query.team)[0] if query.team else ""
     all_opponents = opponent and splits.key(opponent) in ("teams", "all", "all teams")
     against = franchise_rivalry._resolve(snapshots, opponent)[0] if opponent and not all_opponents else ""
