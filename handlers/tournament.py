@@ -606,11 +606,13 @@ def _career_extras(career, view, evidence):
                                  "\n".join(html.escape(line) for line in lines))
 
 
-def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=False):
+def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=False, scope_note=None):
     """Open totals, expandable history, with pagination for long careers."""
     name = row.name or "Player"
     team = row.team_name or "Team not recorded"
     scope = f"{tour.name} · {role} · {team}"
+    if scope_note:
+        scope += f"\n{scope_note}"
     header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
     title = [R.heading(name, size=2), R.paragraph(scope)]
     cards = []
@@ -1096,8 +1098,9 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             except Exception:
                 logger.exception("statstour opponent evidence failed")
                 evidence = ([], [], 0, 0)
+            scope_note = ("Vs " + opponent + (" · " + " | ".join(parts) if parts else "")) if opponent else None
             views = {mode: _compact_pages(tour, row, career, role, mode, evidence,
-                                          opponent_only=opponent is not None)
+                                          opponent_only=opponent is not None, scope_note=scope_note)
                      for mode in ("bat", "bowl", "both")}
             await _send_stats_card(update, context, views, view or _role_view(role))
     except Exception:
