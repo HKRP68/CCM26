@@ -5584,6 +5584,8 @@ def webapp_qualification_race():
             return {"ok": True, **snap}
         if "stage_id" in data and data["stage_id"] != snap["stage_id"]:
             return {"ok": False, "message": "Stage changed. Refresh the official race."}, 409
+        if "revision" in data and data["revision"] != snap["revision"]:
+            return {"ok": False, "message": "Official results changed. Refresh and retry."}, 409
         mode = data.get("mode", "official")
         if mode not in ("official", "what_if", "target"):
             raise ValueError("Unknown race mode.")
