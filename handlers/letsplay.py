@@ -2757,9 +2757,19 @@ async def _announce(context, state, pitch_type):
         from services.match_rich import match_start_blocks
         from services.match_controls import attach
         start_state = dict(state, pitch_type=pitch_type)
-        blocks, text = attach(state, text, match_start_blocks(start_state, text), kb)
-        sent = await R.send_rich_message(
-            context.bot, state["chat_id"], blocks, text)
+        from services import live_match_centre as centre
+        if centre.eligible(state):
+            try:
+                blocks, centre_text, keyboard = centre.initial(start_state)
+                sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
+                                                  centre_text, reply_markup=keyboard)
+            except Exception:
+                blocks, text = attach(state, text, match_start_blocks(start_state, text), kb)
+                sent = await R.send_rich_message(context.bot, state["chat_id"], blocks, text)
+        else:
+            blocks, text = attach(state, text, match_start_blocks(start_state, text), kb)
+            sent = await R.send_rich_message(
+                context.bot, state["chat_id"], blocks, text)
     except Exception:
         logger.exception("letsplay announcement failed")
         return
@@ -2771,3 +2781,4 @@ async def _announce(context, state, pitch_type):
             state["chat_id"], sent.message_id, disable_notification=True)
     except Exception:
         logger.info("letsplay announcement pin skipped (no rights)")
+    centre.schedule(context, state)

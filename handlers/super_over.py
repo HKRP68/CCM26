@@ -1669,6 +1669,10 @@ async def _resolve_ball(context, mid, shot):
                                      or inn["legal"] >= SO_LEGAL_BALLS):
         innings_ended_reason = "innings complete"
 
+    # Update the existing regulation-match pin from public decider facts.
+    from services import live_match_centre as centre
+    centre.schedule(context, so.get("main_state"))
+
     # Show the ball result.
     so["inn"]["pending"] = {"delivery": None, "length": None}
     await _show_ball(context, mid, note)
@@ -1933,6 +1937,8 @@ async def _end_innings(context, mid, chase_won=False):
         so["bat_uid"], so["bowl_uid"] = so["bowl_uid"], so["bat_uid"]
         so["innings_no"] = 2
         _reset_selection(so)
+        from services import live_match_centre as centre
+        centre.schedule(context, so.get("main_state"))
         await _send_selection(context, mid)
         return
 
@@ -2361,6 +2367,19 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                 list(markup.inline_keyboard) if markup else None)
     except Exception:
         logger.exception("Super Over match analysis failed (%s)", mid)
+
+    # The original tournament pin belongs to the regulation match, not a
+    # second announcement for the decider. Freeze it with the recorded result.
+    from services import live_match_centre as centre
+    main_state = so.get("main_state") or {}
+    if centre.eligible(main_state):
+        await centre.finish(context, main_state, f"{win['name']} {margin_text} · Super Over")
+        centre.refresh_rivals(context, main_state["tournament_id"], mid)
+        if main_state.get("pinned_msg_id"):
+            try:
+                await context.bot.unpin_chat_message(so["chat_id"], main_state["pinned_msg_id"])
+            except Exception:
+                pass
 
     # Clean up the live match state and the Super Over working state.
     try:

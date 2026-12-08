@@ -136,6 +136,9 @@ async def park_match(context, mid, state, reason, *, by_user_id=None,
     except Exception:
         logger.debug("tidying the chat for paused match %s failed", mid,
                      exc_info=True)
+    from services import live_match_centre as centre
+    if centre.eligible(state):
+        await centre.finish(context, state, "Match paused · saved for resume")
     pinned = state.get("pinned_msg_id")
     if pinned and state.get("chat_id") is not None:
         try:
@@ -644,16 +647,21 @@ async def do_resume(context, mid, chat_id, by_tg=None):
         where = ("📱 Picks are made in the Mini App — plans stay private."
                  if cp._app_mode(state) else "💬 Picks are made with the chat buttons.")
         try:
-            kb = cp._miniapp_row(state)
-            sent = await context.bot.send_message(
-                chat_id,
-                f"▶️ <b>Match resumed</b> (#{mid})\n"
-                f"{cp._competition_line(state) or ''}\n"
-                f"🏏 <b>{html.escape(str(state.get('bat_team_name')))}</b> "
-                f"{cp.cipl_match.format_score(state)} ({cp._progress(state)})\n"
-                f"{where}\n<i>Need a break? /pause saves it again.</i>",
-                parse_mode="HTML",
-                reply_markup=InlineKeyboardMarkup(kb) if kb else None)
+            from services import live_match_centre as centre, rich_message as R
+            if centre.eligible(state):
+                blocks, text, markup = centre.initial(state)
+                sent = await R.send_rich_message(context.bot, chat_id, blocks, text, reply_markup=markup)
+            else:
+                kb = cp._miniapp_row(state)
+                sent = await context.bot.send_message(
+                    chat_id,
+                    f"▶️ <b>Match resumed</b> (#{mid})\n"
+                    f"{cp._competition_line(state) or ''}\n"
+                    f"🏏 <b>{html.escape(str(state.get('bat_team_name')))}</b> "
+                    f"{cp.cipl_match.format_score(state)} ({cp._progress(state)})\n"
+                    f"{where}\n<i>Need a break? /pause saves it again.</i>",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(kb) if kb else None)
             state["pinned_msg_id"] = sent.message_id
             try:
                 await context.bot.pin_chat_message(
@@ -661,6 +669,7 @@ async def do_resume(context, mid, chat_id, by_tg=None):
             except Exception:
                 pass
             await cp._ss(context, mid, state)
+            centre.schedule(context, state)
         except Exception:
             logger.exception("resume card failed for match %s", mid)
         try:

@@ -1775,6 +1775,8 @@ def main():
         from handlers.qualification_race import ctqual_handler, ctqual_callback
         app.add_handler(CommandHandler("ctqual", ctqual_handler))
         app.add_handler(CallbackQueryHandler(ctqual_callback, pattern=r"^ctq:"))
+        from handlers.live_match_centre import livematch_handler
+        app.add_handler(CommandHandler("livematch", livematch_handler))
         app.add_handler(CommandHandler(["ctfixtures", "ctfix"], ctfixtures_handler))
         app.add_handler(CommandHandler("ctteams", ctteams_handler))
         from handlers.challenge_squad import clsquad_handler, clsquad_callback
