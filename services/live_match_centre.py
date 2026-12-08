@@ -5,11 +5,16 @@ future balls or gameplay decisions are exposed. Points and NRR projections use
 the same read-only Projection as the qualification Mini App.
 """
 from html import escape
+from collections import OrderedDict
+from threading import RLock
 import logging
 
 from services import rich_message as R
 
 logger = logging.getLogger(__name__)
+_RANK_CACHE = OrderedDict()
+_RANK_LOCK = RLock()
+_RANK_LIMIT = 12
 
 
 def eligible(state):
@@ -66,6 +71,9 @@ def capture(state, final=None):
     data={k:state.get(k) for k in keys}
     for k in ("tournament_tteam_by_user","tournament_team_by_user"):
         data[k]=dict(state.get(k) or {})
+    order=state.get("batting_order") or []
+    data["partnership_names"]=[str(order[i].get("name","Player")) for i in
+        (state.get("striker_idx"),state.get("non_striker_idx")) if isinstance(i,int) and 0<=i<len(order)]
     data.update(innings_cards=innings,final=final,live_balls=_legal_balls(state.get("bowl_stats")),
                 first_balls=_legal_balls(state.get("inn1_bowl_stats")),
                 player_lines=deepcopy(_collect_player_lines(state)))
@@ -98,6 +106,36 @@ def _ranges(values):
     return tuple(tuple(r) for r in runs)
 
 
+def _rank_candidates(projection,fixture,chaser,defender,r1,b1,w1):
+    """Reuse the fixed first-innings equations until official standings change."""
+    quota=projection.quota
+    scope=projection.data
+    key=(scope["tournament_id"],scope["stage_id"],scope["revision"],fixture.id,
+         chaser,defender,r1,b1,w1,quota)
+    with _RANK_LOCK:
+        if key in _RANK_CACHE:
+            _RANK_CACHE.move_to_end(key)
+            return _RANK_CACHE[key]
+    result={}
+    for team in (chaser,defender):
+        outcome="team1" if team==fixture.team1_id else "team2"
+        rows=[]
+        for value in (range(1,quota+1) if team==chaser else range(r1)):
+            spec=dict(fixture_id=fixture.id,outcome=outcome,scorecard=dict(
+                batting_first=defender,runs1=r1,balls1=b1,wickets1=w1,
+                runs2=r1+1 if team==chaser else value,
+                balls2=value if team==chaser else quota,wickets2=0))
+            ranks={r["id"]:r["rank"] for r in projection.project([spec])["table"]}
+            rows.append((value,ranks))
+        result[team]=rows
+    with _RANK_LOCK:
+        _RANK_CACHE[key]=result
+        _RANK_CACHE.move_to_end(key)
+        while len(_RANK_CACHE)>_RANK_LIMIT:
+            _RANK_CACHE.popitem(last=False)
+    return result
+
+
 def _candidate_targets(projection, fixture, data, chaser, defender, rows):
     """Conditional positions and overtakes, not mathematical clinches.
 
@@ -120,6 +158,7 @@ def _candidate_targets(projection, fixture, data, chaser, defender, rows):
         int(data.get("total_wickets") or 0)>=10):
         return None
     outcomes={}
+    candidate_ranks=_rank_candidates(projection,fixture,chaser,defender,r1,b1,w1)
     for team in (chaser,defender):
         points,lo,hi=_points_preview(rows,fixture,team,projection.points)
         # Only ranks above/equal current rank and actual stage cutoff positions.
@@ -131,16 +170,10 @@ def _candidate_targets(projection, fixture, data, chaser, defender, rows):
         # Evaluate all possible candidate values under the stated assumptions.
         by_rank={rank:[] for rank in rank_goals}
         by_rival={r["id"]:[] for r in rivals}
-        outcome="team1" if team==fixture.team1_id else "team2"
-        candidates=range(max(1,balls),quota+1) if team==chaser else range(runs,r1)
-        for value in candidates:
-            spec=dict(fixture_id=fixture.id,outcome=outcome,scorecard=dict(
-                batting_first=defender,runs1=r1,balls1=b1,wickets1=w1,
-                runs2=r1+1 if team==chaser else value,
-                balls2=value if team==chaser else quota,
-                wickets2=min(9,int(data.get("total_wickets") or 0))))
-            projected=projection.project([spec])["table"]
-            ranks={r["id"]:r["rank"] for r in projected}
+        minimum=max(1,balls) if team==chaser else runs
+        for value,ranks in candidate_ranks[team]:
+            if value<minimum:
+                continue
             for rank in rank_goals:
                 if ranks[team]<=rank:
                     by_rank[rank].append(value)
@@ -202,6 +235,7 @@ def tournament_data(data):
         if not snap.get("available"):
             return result
         result["stage"]=snap["stage"]
+        result["stage_id"]=snap["stage_id"]
         result["rows"]=snap["table"]
         result["cutoffs"]=snap["cutoffs"]
         ids=set(mapping.values())
@@ -306,6 +340,8 @@ def render(data, tour=None):
     title="🏁 MATCH IMPACT" if result else "🔴 LIVE MATCH CENTRE"
     blocks=[R.heading(title,2),R.paragraph([R.bold(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
              f" · M{tour['match_no']}" if tour.get("match_no") else f" · #{data['match_id']}"])]
+    if data.get("stadium") or data.get("pitch_type"):
+        blocks.append(R.paragraph(f"{data.get('stadium') or 'Venue unspecified'} · {data.get('pitch_type') or 'Pitch unspecified'}"))
     if result:
         blocks.append(R.paragraph(R.bold(str(result))))
     if len(cards)==1:
@@ -385,17 +421,14 @@ def render(data, tour=None):
     if qual:
         qual.append(R.footer("30,000 neutral joint-fixture simulations; equal-point ties unresolved. Conditional estimates, not live win probability."))
     section("🏁 Qualification Impact",qual)
-    for heading,fields,stats in (
-        ("🏏 Batting & Bowling Analysis",None,None),
-    ):
-        sub=[]
-        for i in cards:
-            sub.append(R.heading(i["bat_team"],4))
-            sub.append(_table(("BATTER","R(B)","SR"),
-                [(p["name"]+("" if p["out"] else "*"),f"{p['runs']}({p['balls']})",p["sr"]) for p in i["batting"]],right=(1,2)))
-            sub.append(_table(("BOWLER","O","R","W"),
-                [(p["name"],p["overs"],p["runs"],p["wickets"]) for p in i["bowling"]],right=(1,2,3)))
-        section(heading,sub)
+    sub=[]
+    for i in cards:
+        sub.append(R.heading(i["bat_team"],4))
+        sub.append(_table(("BATTER","R(B)","SR"),
+            [(p["name"]+("" if p["out"] else "*"),f"{p['runs']}({p['balls']})",p["sr"]) for p in i["batting"]],right=(1,2)))
+        sub.append(_table(("BOWLER","O","R","W"),
+            [(p["name"],p["overs"],p["runs"],p["wickets"]) for p in i["bowling"]],right=(1,2,3)))
+    section("🏏 Batting & Bowling Analysis",sub)
     rival=[]
     for l in tour.get("live_rivals",[]):
         rival.append(R.paragraph(f"● {l['batting']} {l['runs']}/{l['wickets']} ({l['overs']})"))
@@ -433,7 +466,11 @@ def render(data, tour=None):
                   R.paragraph(f"{left} legal balls · {max(0,10-now['wickets'])} nominal wickets in hand"),
                   R.footer("Scoreboard context only; no gameplay modifier or calibrated pressure score.")]
     section("🔥 Match Pressure",pressure)
-    section("🤝 Partnership Tracker",[R.paragraph(f"{data.get('partnership_runs') or 0} runs from {data.get('partnership_balls') or 0} recorded partnership balls")])
+    partnership=[]
+    if data.get("partnership_names"):
+        partnership.append(R.paragraph(R.bold(" & ".join(data["partnership_names"]))))
+    partnership.append(R.paragraph(f"{data.get('partnership_runs') or 0} runs from {data.get('partnership_balls') or 0} recorded partnership balls"))
+    section("🤝 Partnership Tracker",partnership)
     blocks.append(R.footer("Official score snapshot · auto-edited after recorded overs. Projections are conditional."))
     # Old clients: same compact score and useful summary, not a second message.
     text=[f"<b>{escape(title)}</b>",escape(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
@@ -467,10 +504,6 @@ def markup(state, *, final=False):
 def initial(state):
     data=capture(state)
     blocks,text=render(data)
-    if state.get("stadium") or state.get("pitch_type"):
-        venue=f"{state.get('stadium') or 'Venue unspecified'} · {state.get('pitch_type') or 'Pitch unspecified'}"
-        blocks.insert(2,R.paragraph(venue))
-        text+="\n"+escape(venue)
     return blocks,text,markup(state)
 
 
@@ -492,7 +525,7 @@ def _prepare(data, before=None):
     except Exception:
         logger.exception("Live centre tournament data unavailable")
         tournament={}
-    if data.get("final") and tournament.get("official_final") and before and before[0]==tournament.get("stage"):
+    if data.get("final") and tournament.get("official_final") and before and before[0]==tournament.get("stage_id"):
         previous={r["id"]:r for r in before[1]}
         tournament["impact"]=[(r["short_name"],f"{previous[r['id']]['rank']} → {r['rank']}",
              f"{previous[r['id']]['points']:g} → {r['points']:g}",
@@ -501,7 +534,7 @@ def _prepare(data, before=None):
     blocks,text=render(data,tournament)
     if tournament.get("impact"):
         blocks.append(R.footer("Changes since the last rendered live snapshot; concurrent results may also contribute."))
-    return blocks,text,(tournament.get("stage"),tournament.get("rows",[]))
+    return blocks,text,(tournament.get("stage_id"),tournament.get("rows",[]))
 
 
 async def _edit(context,data,keyboard,*,terminal=False):
