@@ -547,9 +547,16 @@ def _career_extras(career, view, evidence):
     if evidence is not None:
         opponents, recent, missing, missing_seasons = evidence
         if opponents:
+            yield ([R.heading("Against Teams · click to expand", size=3)],
+                   "<b>Against Teams · click to expand</b>")
             for name, stats in opponents:
                 blocks, body = _split_figures(stats, view)
-                yield _career_detail(f"vs {name} · {stats.matches} M", blocks, body)
+                summary = [f"{stats.matches} M"]
+                if view != "bowl":
+                    summary.append(f"{stats.runs} R")
+                if view != "bat":
+                    summary.append(f"{stats.wickets} W")
+                yield _career_detail(f"vs {name} · " + " / ".join(summary), blocks, body)
         else:
             yield _career_detail("Against Teams · click to expand",
                                  [R.paragraph("No verified opponent records available.")],
@@ -617,12 +624,14 @@ def _compact_pages(tour, row, career, role, view, evidence=None):
                       "<b>Season by season · click to expand</b>"))
         for label, stats in breakdown:
             season_team = stats.team_name or "Team not recorded"
-            heading = f"{label} · {season_team}"
+            summary = [f"{stats.matches or 0} M"]
+            if view != "bowl":
+                summary.append(f"{stats.bat_runs or 0} R")
+            if view != "bat":
+                summary.append(f"{stats.bowl_wickets or 0} W")
+            heading = f"{label} · {season_team} · " + " / ".join(summary)
             blocks, body = _compact_stats(stats, view)
             cards.append(_career_detail(heading, blocks, body))
-    if evidence and evidence[0]:
-        cards.append(([R.heading("Against Teams · click to expand", size=3)],
-                      "<b>Against Teams · click to expand</b>"))
     cards.extend(_career_extras(career, view, evidence))
     hint = "CMU · Tournament Statistics"
     cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
@@ -667,7 +676,7 @@ def _schedule_stats_expiry(context, token, state):
         old = state.get("job")
         if old is not None:
             old.schedule_removal()
-        state["job"] = queue.run_once(_expire_stats, _STATS_TTL, data=token)
+        state["job"] = queue.run_once(_expire_stats, _STATS_TTL + 0.1, data=token)
 
 
 async def _expire_stats(context):
@@ -694,7 +703,7 @@ async def _send_stats_card(update, context, views, mode):
         return
     cache = context.bot_data.setdefault("statstour_cards", {})
     for key, value in list(cache.items()):
-        if value["expires"] <= time.monotonic():
+        if value["expires"] <= time.monotonic() and value.get("job") is None:
             cache.pop(key, None)
     if len(cache) >= _STATS_MAX:
         await split_cards.reply_pages(update.message, views[mode])
@@ -738,6 +747,12 @@ async def statstour_callback(update, context):
     async with state["lock"]:
         if cache.get(token) is not state or state["expires"] <= time.monotonic():
             await q.answer("This card has expired. Run /statstour again.", show_alert=True)
+            if cache.get(token) is state:
+                cache.pop(token, None)
+                try:
+                    await q.edit_message_reply_markup(reply_markup=None)
+                except Exception:
+                    logger.debug("statstour expired keyboard removal failed", exc_info=True)
             return
         if action == "close":
             try:
