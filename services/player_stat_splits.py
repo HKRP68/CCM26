@@ -289,7 +289,7 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
     return players
 
 
-def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=None):
+def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=None, fielding=False):
     from models import CaptainMatchPerformance, Match, TournamentMatch, TournamentTeam
 
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name)
@@ -344,20 +344,33 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
                            home=match.home_team_id if match.home_team_id in ids else None,
                            first=first, stage=match.stage,
                            captains=captain_map.get(match.match_id or -match.id, {}), matchup_lookup=matchup_lookup)
-        if players:
+        field_rows = None
+        if fielding:
+            from services import statstour_fielding
+            context = {key(names[side]): dict(
+                opponent=names.get(next((tid for tid in ids if tid != side), None)),
+                result=_player_result(result, side, winner),
+                venue_side=("home" if side == match.home_team_id else "away") if match.home_team_id in ids else None,
+                innings_role=("defend" if side == first else "chase") if first is not None else None,
+                stage=match.stage) for side in ids if side in names}
+            field_rows = statstour_fielding.project(lines, name=name, context=context)
+        if players or field_rows or fielding:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type
-            matches.append(dict(pitch=key(pitch), players=players,
-                                when=(match.completed_at.isoformat() if match.completed_at else None)))
+            item = dict(pitch=key(pitch), players=players,
+                        when=(match.completed_at.isoformat() if match.completed_at else None))
+            if fielding:
+                item["fielding_players"] = field_rows
+            matches.append(item)
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False, matchup_lookup=None):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False, matchup_lookup=None, fielding=False):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
     required = ({"opponent", "full"} if require_opponents else set()) | (
         {"venue_side", "innings_role", "stage", "captain", "matchups"} if require_context else set())
-    if matches is not None and all(required.issubset(player)
+    if matches is not None and (not fielding or all("fielding_players" in match for match in matches)) and all(required.issubset(player)
                 for match in matches for player in match.get("players", [])):
         if matchup_lookup is None or all(player.get("matchups") is not None
                 for match in matches for player in match.get("players", [])
@@ -403,10 +416,22 @@ def saved_matches(session, saved, *, phases, name=None, require_opponents=False,
                            team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)},
                            home=home if home in sides else None, first=first, stage=official.get("stage") or match.get("stage"),
                            matchup_lookup=matchup_lookup)
-        if players:
+        field_rows = None
+        if fielding:
+            from services import statstour_fielding
+            names = {key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)}
+            context = {side: dict(opponent=next((label for other, label in names.items() if other != side), None),
+                result=_player_result(result, side, winner),
+                venue_side=("home" if side == home else "away") if home in sides else None,
+                innings_role=("defend" if side == first else "chase") if first is not None else None,
+                stage=official.get("stage") or match.get("stage")) for side in sides}
+            field_rows = statstour_fielding.project(lines, name=name, context=context)
+        if players or field_rows or (fielding and lines):
             pitch = lines[0].get("played_pitch") or pitches.get(match.get("match_id"))
-            matches.append(dict(pitch=key(pitch), players=players,
-                                when=official.get("when")))
+            item = dict(pitch=key(pitch), players=players, when=official.get("when"))
+            if fielding:
+                item["fielding_players"] = field_rows
+            matches.append(item)
     return matches or legacy_matches
 
 
