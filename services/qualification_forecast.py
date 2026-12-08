@@ -34,7 +34,19 @@ def _status(chance, proof):
     return "Long shot"
 
 
-@lru_cache(maxsize=4)
+def _probabilities(records, model):
+    stats = {t:(won,lost,tied,nr) for t,won,lost,tied,nr in records}
+    total = sum(sum(r) for r in stats.values()) / 2
+    tie = sum(r[2] for r in stats.values()) / 2 / (total+20)
+    nr = sum(r[3] for r in stats.values()) / 2 / (total+20)
+    odds = {t:(r[0]+5)/(r[1]+5) for t,r in stats.items()}
+    def probabilities(a,b):
+        share = 0.5 if model == "neutral" else odds[a]/(odds[a]+odds[b])
+        return (1-tie-nr)*share,(1-tie-nr)*(1-share),tie,nr
+    return probabilities
+
+
+@lru_cache(maxsize=3)
 def _simulate(scope, base, fixtures, points, records, cutoffs, model, samples):
     import numpy as np
     ids = tuple(t for t, _ in base)
@@ -43,17 +55,10 @@ def _simulate(scope, base, fixtures, points, records, cutoffs, model, samples):
     p = np.tile(np.array([v for _,v in base], dtype=np.float64), (samples,1))
     w = np.zeros((samples,n), dtype=np.int16)
     outcomes = np.empty((len(fixtures),samples), dtype=np.uint8)
-    stats = {t:(won,lost,tied,nr) for t,won,lost,tied,nr in records}
-    total = sum(sum(r) for r in stats.values()) / 2
-    # Stage empirical tie/NR frequencies; weak prior of 20 decisive fixtures.
-    tie = sum(r[2] for r in stats.values()) / 2 / (total+20)
-    nr = sum(r[3] for r in stats.values()) / 2 / (total+20)
-    odds = {t:(r[0]+5)/(r[1]+5) for t,r in stats.items()}
+    probabilities = _probabilities(records,model)
     for j,(fid,a,b) in enumerate(fixtures):
         x,y = pos[a],pos[b]
-        share = 0.5 if model == "neutral" else odds[a]/(odds[a]+odds[b])
-        pa = (1-tie-nr)*share
-        pb = (1-tie-nr)*(1-share)
+        pa,pb,tie,nr = probabilities(a,b)
         u = np.random.default_rng(_seed(scope,fid)).random(samples)
         o = np.where(u<pa,0,np.where(u<pa+pb,1,np.where(u<pa+pb+tie,2,3)))
         outcomes[j] = o
@@ -95,6 +100,74 @@ def _summary(result, col, mask=None):
     return dict(samples=count, lower=_pct(values[0]),chance=_pct(values[1]),upper=_pct(values[2]))
 
 
+def _conditional_wins(data, model, ids, p, outcomes, team_id, own, count):
+    """Sample exactly k own wins, including rare tails.
+
+    Keep other fixtures from the joint simulation; redraw only own fixtures.
+    A suffix DP samples the independent match probabilities conditioned on k
+    wins, even with different opponent strength. This is not a forced arbitrary
+    choice of opponents, and each changed fixture awards both teams.
+    """
+    import numpy as np
+    pos={t:i for i,t in enumerate(ids)}
+    n=min(len(p),5000)
+    q=p[:n].copy()
+    probabilities=_probabilities(data["forecast_records"],model)
+    win,draw,loss,nr=data["points"]
+    awards_a=np.array([win,loss,draw,nr])
+    awards_b=np.array([loss,win,draw,nr])
+    entries=[]
+    for j in own:
+        fid,a,b=data["fixtures"][j]
+        x,y=pos[a],pos[b]
+        old=outcomes[j,:n]
+        q[:,x]-=awards_a[old]
+        q[:,y]-=awards_b[old]
+        probs=np.array(probabilities(a,b))
+        side=0 if a==team_id else 1
+        entries.append((x,y,side,probs))
+    length=len(entries)
+    dp=np.zeros((length+1,length+1))
+    dp[length,0]=1.
+    for i in range(length-1,-1,-1):
+        _,_,side,probs=entries[i]
+        pw=probs[side]
+        dp[i]=(1-pw)*dp[i+1]
+        dp[i,1:]+=pw*dp[i+1,:-1]
+    if dp[0,count]<=0:
+        return None
+    remaining=np.full(n,count,dtype=np.int64)
+    rng=np.random.default_rng(_seed((data["tournament_id"],data["stage_id"],model,team_id,count),"conditional"))
+    for i,(x,y,side,probs) in enumerate(entries):
+        pw=probs[side]
+        denom=dp[i,remaining]
+        numerator=pw*dp[i+1,np.maximum(remaining-1,0)]
+        chance=np.divide(numerator,denom,out=np.zeros(n),where=denom>0)
+        chance=np.where(remaining==0,0.,np.where(remaining==length-i,1.,chance))
+        won=rng.random(n)<chance
+        remaining-=won
+        non=probs.copy()
+        non[side]=0.
+        non/=non.sum()
+        result=np.where(won,side,rng.choice(4,size=n,p=non))
+        q[:,x]+=awards_a[result]
+        q[:,y]+=awards_b[result]
+    assert not remaining.any()
+    return q
+
+
+def _conditional_summary(q,col,cutoff):
+    import numpy as np
+    score=q[:,col]
+    higher=(q>score[:,None]).sum(axis=1)
+    equal=(q==score[:,None]).sum(axis=1)
+    share=np.clip((cutoff-higher)/equal,0.,1.)
+    return dict(samples=len(q),lower=_pct((share==1).mean()),
+                chance=_pct(share.mean()),upper=_pct((share>0).mean()),
+                points_min=float(score.min()),points_max=float(score.max()),
+                sampling="conditional")
+
+
 def _inputs(data, model):
     return ((data["tournament_id"],data["stage_id"]), tuple(data["base"]),
             tuple(data["fixtures"]),tuple(data["points"]),tuple(data["forecast_records"]),
@@ -125,7 +198,7 @@ def forecast(data, team_id=None, model="neutral"):
     primary_label,primary = data["cutoffs"][0]
     prior = data.get("forecast_previous")
     previous = None
-    if prior and data["fixtures"] and not data["published"]:
+    if prior and not data["published"] and all(min(row[1:])>=0 for row in prior["records"]):
         prev_args = list(args)
         prev_args[1:3] = [tuple(prior["base"]),tuple(prior["fixtures"])]
         prev_args[4] = tuple(prior["records"])
@@ -134,7 +207,7 @@ def forecast(data, team_id=None, model="neutral"):
     output = dict(available=True,model=model,samples=SAMPLES,primary=primary_label,
                   assumption="Neutral decisive results 50/50" if model=="neutral" else
                   "Stage win/loss strength with a 5-win/5-loss prior; not calibrated",
-                  tie_assumption="Tie/no-result rates from stage results with 20 decisive prior fixtures.",
+                  tie_assumption="Tie/no-result rates from stage results with 20 decisive prior fixtures. Rare win counts use up to 5,000 additional conditional samples.",
                   nrr_note="Equal-point cutoff ties are unresolved: chance splits available places equally; lower–upper shows all possible tiebreak allocations. Not an NRR forecast.",
                   cutoffs=[],teams=[],trend_fixture=prior["match_no"] if previous is not None else None)
     for label,cutoff in data["cutoffs"]:
@@ -188,25 +261,39 @@ def forecast(data, team_id=None, model="neutral"):
     own=[j for j,(_,a,b) in enumerate(data["fixtures"]) if team_id in (a,b)]
     own_set=set(own)
     detail=[]
+    supplemental={}
     for label,cutoff in data["cutoffs"]:
         result=results[cutoff]
         entry=next(x for x in output["teams"] if x["id"]==team_id)["cutoffs"]
         proof=next(x["proof"] for x in entry if x["label"]==label)
         def summarise(mask):
             value=_summary(result,col,mask)
+            value["proof"]=proof
             if proof in ("Qualified","Eliminated") and value["chance"] is not None:
                 v=100. if proof=="Qualified" else 0.
                 value.update(chance=v,lower=v,upper=v)
             return value
         scenarios=[]
         for count in range(len(own)+1):
-            row=summarise(w[:,col]==count)
-            if row["samples"] == 0:
-                min_pts=max_pts=None
-            else:
-                selected=p[w[:,col]==count,col]
-                min_pts,max_pts=float(selected.min()),float(selected.max())
-            scenarios.append(dict(wins=count,points_min=min_pts,points_max=max_pts,**row))
+            mask=w[:,col]==count
+            row=summarise(mask)
+            if row["samples"] < MIN_CONDITIONAL:
+                if count not in supplemental:
+                    supplemental[count]=_conditional_wins(data,model,ids,p,outcomes,team_id,own,count)
+                q=supplemental[count]
+                if q is not None:
+                    row=_conditional_summary(q,col,cutoff)
+                    row["proof"]=proof
+            if "points_min" not in row:
+                if mask.any():
+                    selected=p[mask,col]
+                    row.update(points_min=float(selected.min()),points_max=float(selected.max()),sampling="joint")
+                else:
+                    row.update(points_min=None,points_max=None,sampling="unavailable")
+            if proof in ("Qualified","Eliminated") and row["chance"] is not None:
+                v=100. if proof=="Qualified" else 0.
+                row.update(chance=v,lower=v,upper=v)
+            scenarios.append(dict(wins=count,**row))
         target=next((x for x in scenarios if x["lower"] is not None and x["lower"]>=80),None)
         impacts=[]
         for j,(fid,a,b) in enumerate(data["fixtures"]):
