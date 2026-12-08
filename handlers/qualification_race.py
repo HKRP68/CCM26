@@ -51,14 +51,14 @@ def _render(data, picker=False):
              " · ".join(f"Top {n} → {escape(label)}" for label, n in data["cutoffs"]) or
              "Configured qualification path unavailable.", "",
              "<pre> # TEAM       P  W  L T N PTS MAX    NRR"]
-    for row in data["table"][:30]:
+    for row in data["table"][:20]:
         code = escape(row["short_name"][:9].ljust(9))
         maximum = "?" if row["max_points"] is None else f"{row['max_points']:g}"
         lines.append(f"{row['rank']:2} {code} {row['played']:2} {row['won']:2} {row['lost']:2} "
                      f"{row['tied']:1} {row['no_result']:1} {row['points']:3g} {maximum:>3} {row['nrr']:+6.3f}")
     lines.append("</pre>")
-    if len(data["table"]) > 30:
-        lines.append("First 30 ranked teams shown; all teams are selectable below.")
+    if len(data["table"]) > 20:
+        lines.append("First 20 ranked teams shown; all teams are selectable below.")
     lines.append("PTS = official points · MAX = highest attainable points")
     if data.get("reason"):
         lines.append(escape(data["reason"]))
@@ -79,15 +79,41 @@ def _render(data, picker=False):
                 for f in d["fixtures"][:12]))
         if len(d["fixtures"]) > 12:
             lines.append(f"… {len(d['fixtures'])-12} more")
-        for r in d["rivals"][:5]:
+        fixture_map = {f["id"]: f for f in data["fixture_rows"]}
+        def result_name(fid, outcome):
+            f = fixture_map[fid]
+            if outcome in ("team1", "team2"):
+                return names.get(f[outcome], "TBD") + " win"
+            return "Tie" if outcome == "tie" else "No result"
+        for c in d["cutoffs"]:
+            paths = [p for p in c.get("paths", []) if p]
+            if paths:
+                lines.append(f"<b>Top {c['cutoff']} · verified paths</b>")
+                for i, path in enumerate(paths[:2]):
+                    line = " AND ".join(result_name(x["fixture_id"], x["outcome"]) +
+                                        f" (M{fixture_map[x['fixture_id']]['match_no']})" for x in path)
+                    if len(line) <= 220:
+                        lines.append(("OR " if i else "") + escape(line))
+                    else:
+                        lines.append("Longer verified path available in the Mini App.")
+        own_ids = {f["id"] for f in d["fixtures"]}
+        for r in ([x for x in d["rivals"] if x["fixture_id"] in own_ids][:2] +
+                  [x for x in d["rivals"] if x["fixture_id"] not in own_ids][:3]):
             lines.append(f"<b>{escape(r['fixture'])}</b> · {escape(r['cutoff'])}")
-            lines.append(" · ".join(f"{escape(c['outcome'])}: {c['best']}–{c['worst']}" for c in r["cases"]))
+            lines.append(" · ".join(f"{escape(result_name(r['fixture_id'], c['outcome']))}: {c['best']}–{c['worst']}" for c in r["cases"]))
+            if len(r["helpful"]) < len(r["cases"]):
+                lines.append("Better bounds: " + escape(" OR ".join(result_name(r["fixture_id"], o) for o in r["helpful"])))
         lines.append("Equal points may need the configured tiebreakers, including unrounded NRR. "
                      "Unknown scorecards are not treated as confirmed results.")
     elif picker:
         lines.append("Select the matching team below.")
     else:
         lines.append("Tap any team below to expand its qualification paths.")
+    for live in data.get("live", [])[:2]:
+        remaining = live.get("legal_balls_remaining")
+        lines.append(f"● LIVE · {escape(str(live.get('batting') or ''))} "
+                     f"{live.get('runs')}/{live.get('wickets')} · {escape(live['overs'])}"
+                     + (f" · {remaining} legal balls left" if remaining is not None else ""))
     lines.append(f"<i>Official snapshot · {escape(data['updated'][:19])} UTC</i>")
     return "\n".join(lines)
 
@@ -100,6 +126,36 @@ async def ctqual_handler(update, context):
         ids = [(t.id, t.name) for t in tours]
     if not ids:
         await update.effective_message.reply_text("No active Challenge League tournament.")
+        return
+    if len(ids) > 1 and query:
+        candidates = []
+        for tid, tour_name in ids:
+            candidate_data = await asyncio.to_thread(_load, tid)
+            if not candidate_data or not candidate_data.get("available"):
+                continue
+            for row in candidate_data["table"]:
+                exact = query in (row["name"].casefold(), row["short_name"].casefold())
+                if exact or query in row["name"].casefold():
+                    candidates.append((exact, tid, tour_name, row))
+        exact = [x for x in candidates if x[0]]
+        candidates = exact or candidates
+        if not candidates:
+            await update.effective_message.reply_text("No matching team in the active tournaments.")
+            return
+        if len(candidates) == 1:
+            _, tid, _, row = candidates[0]
+            data = await asyncio.to_thread(_load, tid, row["id"])
+            await R.reply_rich(update.effective_message, None, _render(data),
+                               reply_markup=_keyboard(data, owner, row["id"]))
+            return
+        if len(candidates) > 30:
+            await update.effective_message.reply_text("Several teams match. Enter a more specific name or code.")
+            return
+        keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(
+            f"{row['short_name']} · {tour_name}"[:50],
+            callback_data=f"{PREFIX}{owner}:{tid}:{row['id']}:0")]
+            for _, tid, tour_name, row in candidates])
+        await update.effective_message.reply_text("Choose the matching tournament team.",reply_markup=keyboard)
         return
     if len(ids) > 1:
         keyboard = InlineKeyboardMarkup([[button(owner, tid)] if not name else [
