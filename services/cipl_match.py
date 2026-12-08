@@ -2969,6 +2969,13 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 _dropper = _pick_fielder(state, bowler) or "the fielder"
                 _drop = _record_drop(state, drama, striker, _dropper, bowler,
                                      bs_runs_before, bowl_p)
+                # Preserve the already-selected fielder; no extra RNG call.
+                oc["drop_fielder"] = _dropper if _dropper != "the fielder" else None
+                fielders = [p for p in impact_player.active_players(state.get("bowl_xi") or [])
+                            if p.get("name") == oc["drop_fielder"]]
+                if len(fielders) == 1:
+                    oc["drop_fielder_rid"] = fielders[0].get("roster_id")
+                    oc["drop_fielder_id"] = fielders[0].get("player_id")
                 _drop_text = (f"DROPPED! {_dropper} puts down {striker_name} "
                               f"on {bs_runs_before} — they scamper {runs}."
                               if runs else
