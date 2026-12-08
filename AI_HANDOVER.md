@@ -1,3 +1,25 @@
+# T20 death strike rotation — stronger follow-up (2026-12-08)
+
+- Raised the relative dot-weight transfer from 25% to 40%; same 80:20
+  singles/doubles split and same scope (full T20, overs 16–20).
+- Research context: CricketTaken reports 28.4% scoreless legal deliveries
+  (including scoreless wickets) in 1,243 IPL matches, 2008–2026, from Cricsheet:
+  https://crickettaken.in/indian-premier-league/records/most-dot-balls
+  A separate IPL model study reports 19.2% non-wicket dot labels in 2025
+  and 21.8% in 2026: https://arjunnamburi.github.io/ml_death_overs_ipl/
+  These are published benchmarks, not a local recalculation. 40% is an
+  initial gameplay tuning decision, not a fitted coefficient.
+- Added tools/audit_cricsheet_death.py for an exact reproducible latest-1000
+  match count from the official IPL JSON ZIP. Raw ZIP download failed in the
+  sandbox (DNS failure), so the real-data audit was not executed.
+- Updated four focused unit tests: isolated helper/test copies run with
+  `python -m unittest discover -s tests -v` in /tmp/rotation40: all 4 passed.
+  Full repository baseline, integration and calibration remain pending.
+  Next: run the audit against the Cricsheet ZIP, then compare actual simulated
+  death-phase results before merging PR #574. No production deployment.
+
+---
+
 # T20 death strike rotation — development branch (2026-12-08)
 
 - Implemented 25% relative dot-weight transfer (80% singles, 20% doubles)

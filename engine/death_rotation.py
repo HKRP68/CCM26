@@ -1,6 +1,6 @@
 """Conservative strike rotation for full-length T20 overs 16–20."""
 
-DOT_SHARE = 0.25
+DOT_SHARE = 0.40
 SINGLE_SHARE = 0.80
 
 
