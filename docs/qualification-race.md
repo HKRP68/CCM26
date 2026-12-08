@@ -1,6 +1,6 @@
 # CMU Qualification Race
 
-Open /ctqual or /ctqual <team name/code> in Telegram, or tap Qualification Race under /cttable. In the Mini App, use Tournament > Qualification Race and expand a team. Telegram buttons belong to the requester; refresh edits the same message. The full What If calculator is in the Mini App.
+Open /ctqual or /ctqual <team name/code> in Telegram, or tap Qualification Race under /cttable. In the Mini App, use Tournament > Qualification Race and expand a team. Telegram buttons belong to the requester; refresh edits the same message. The overview uses a compact native Rich Text table. The selected team's cutoff status and NRR note remain visible above expandable standings, verified AND/OR paths, own results, rival results and remaining fixtures. Team and navigation buttons stay in the external inline keyboard. Older Telegram servers receive a single compact HTML fallback. The full What If calculator is in the Mini App.
 
 ## Demonstration (synthetic data, not official Season 6 results)
 
