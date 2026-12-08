@@ -23,7 +23,7 @@
       refresh(root._qualificationState);
       return;
     }
-    const s = { root, tid, archive, selected: null, data: null, seq: 0, last: 0,
+    const s = { root, tid, archive, model:'neutral', selected: null, data: null, seq: 0, last: 0,
       scenarios: [], scenarioResult: null, targetResult: null, scenarioSeq: 0, busy: false };
     root._qualificationState = s;
     root.dataset.tournament = String(tid);
@@ -43,7 +43,7 @@
     const selected = s.selected;
     s.busy = true;
     try {
-      const body = {tournament_id:s.tid, archive:s.archive, team_id:selected};
+      const body = {tournament_id:s.tid, archive:s.archive, team_id:selected, forecast_model:s.model};
       const {ok, data} = await api(endpoint, body);
       if (!isCurrent(s) || seq !== s.seq) return;
       if (!ok) {
@@ -70,7 +70,7 @@
           'Official results replaced one or more hypothetical fixtures. Those entries were removed.' :
           'Official table changed. Recalculate your What If scenario.') : '';
       }
-      if (changed || (selected !== null && previous?.detail?.team?.id !== selected)) renderOfficial(s);
+      if (changed || previous?.forecast?.model !== data.forecast?.model || previous?.forecast?.available !== data.forecast?.available || (previous?.detail?.team?.id ?? null) !== selected) renderOfficial(s);
       else {
         const status = find(s.root, 'freshness');
         if (status) status.textContent = 'Updated ' + new Date(data.updated).toLocaleTimeString();
@@ -86,6 +86,46 @@
         if (status) status.textContent = 'Refresh failed · showing last official snapshot';
       }
     } finally { if (seq === s.seq) s.busy = false; }
+  }
+
+  const chanceText = c => {
+    if (c?.chance == null) return '—';
+    if (!['Qualified','Eliminated'].includes(c.proof)) {
+      if (c.chance >= 99.95) return '>99.9%';
+      if (c.chance <= .05) return '<0.1%';
+    }
+    return Number(c.chance).toFixed(1) + '%';
+  };
+  const rangeText = c => c?.lower == null ? 'Low sample (' + (c?.samples ?? 0) + ')' :
+    Number(c.lower).toFixed(1) + '–' + Number(c.upper).toFixed(1) + '%';
+  const trendText = c => c?.trend == null ? '—' : (c.trend >= 0 ? '+' : '') + c.trend.toFixed(1) + 'pp';
+  const forecastRow = (s,id) => s.data.forecast?.teams?.find(r => r.id === id)?.cutoffs?.[0];
+  function forecastDetail(s,d) {
+    const f=s.data.forecast;
+    if (!f?.available || !f.detail || !d) return '';
+    const team=f.teams.find(x=>x.id===d.team.id);
+    if (!team) return '';
+    return f.detail.map((c,i)=>{
+      const entry=team.cutoffs[i];
+      const impacts=c.impacts.filter(x=>x.support && !x.own).slice(0,8);
+      const own=c.impacts.filter(x=>x.own);
+      const impactHtml=x=>{
+        const match=fixture(s,x.fixture_id);
+        return '<div class="race-fixture"><strong>'+h(label(s,match))+'</strong>' +
+          (x.support ? '<div>Helpful: '+h(outcome(s,match,x.support))+' · '+h(x.swing)+'pp swing</div>' : '') +
+          '<div>'+x.cases.map(v=>h(outcome(s,match,v.outcome))+': '+h(chanceText(v))+' ('+h(rangeText(v))+')').join(' · ')+'</div></div>';
+      };
+      return '<div class="race-cutoff"><strong>'+h(c.label)+' · '+h(chanceText(entry))+' · '+h(entry.status)+'</strong>'+
+        '<div>Tiebreak range '+h(rangeText(entry))+' · Change '+h(trendText(entry))+'</div>'+
+        (['Qualified','Eliminated'].includes(entry.proof)?'<div>Mathematically '+h(entry.proof.toLowerCase())+'</div>':
+        c.target?'<div>Target '+h(c.target.wins)+' more wins: 80%+ sampled finishes clear cutoff even on adverse ties.</div>':
+        '<div>No sampled win count reaches the 80% conservative target.</div>')+
+        '<details open><summary>What if we win?</summary><div class="race-scroll"><table class="tn-table"><thead><tr><th>Wins</th><th>Sampled pts</th><th>Chance</th><th>Tiebreak range</th></tr></thead><tbody>'+
+        c.wins.map(w=>'<tr><td>'+h(w.wins)+'</td><td>'+h(w.points_min==null?'—':w.points_min===w.points_max?w.points_min:w.points_min+'–'+w.points_max)+'</td><td>'+h(chanceText(w))+'</td><td>'+h(rangeText(w))+'</td></tr>').join('')+
+        '</tbody></table></div></details>'+
+        (impacts.length?'<details><summary>Who to support</summary>'+impacts.map(impactHtml).join('')+'</details>':'')+
+        (own.length?'<details><summary>Remaining fixture impacts</summary>'+own.map(impactHtml).join('')+'</details>':'')+'</div>';
+    }).join('');
   }
 
   function detailHtml(s, d) {
@@ -114,6 +154,7 @@
           r.helpful.map(o => h(outcome(s, f, o))).join(' OR ') + '.</div>' : '') + '</div>';
     };
     return '<div class="race-detail"><strong>' + h(d.team.name) + '</strong> · ' + d.team.remaining + ' remaining' +
+      forecastDetail(s,d) + '<details><summary>Mathematical possibilities (not a forecast)</summary>' +
       (statuses || '<div>No confirmed overall cutoff available for this stage.</div>') +
       '<div class="tn-foot">NRR: unknown future scorecards can change ties. Use the conditional NRR target below.' +
       ' A better rank bound is not a forecast.</div>' +
@@ -124,11 +165,12 @@
         '<div class="tn-foot">No rival outcome with a changed point-rank bound was identified.</div>') +
       '<details><summary>Remaining fixtures (' + d.fixtures.length + ')</summary>' +
       d.fixtures.map(f => '<div>' + h(label(s, f)) + ' · match ' + f.match_no + '</div>').join('') +
-      '</details></div>';
+      '</details></details></div>';
   }
 
   function renderOfficial(s) {
     const d = s.data;
+    const f=d.forecast;
     const rows = d.table.map(r => {
       const open = s.selected === r.id;
       const cut = d.cutoffs.some(c => c[1] === r.rank);
@@ -137,15 +179,20 @@
         '" aria-expanded="' + open + '">' + h(r.short_name) + (open ? ' ▴' : ' ▾') +
         '</button></td><td>' + r.played + '</td><td>' + r.won + '</td><td>' + r.lost +
         '</td><td>' + r.tied + '</td><td>' + r.no_result + '</td><td class="pts">' + r.points +
-        '</td><td>' + (r.max_points ?? '—') + '</td><td>' + nrr(r.nrr) + '</td></tr>' +
-        (open ? '<tr><td colspan="10" class="race-detail-cell">' + detailHtml(s, d.detail) + '</td></tr>' : '');
+        '</td><td>' + (r.max_points ?? '—') + '</td><td>' + nrr(r.nrr) + '</td><td>' + h(chanceText(forecastRow(s,r.id))) + '</td><td>' + h(trendText(forecastRow(s,r.id))) + '</td></tr>' +
+        (open ? '<tr><td colspan="12" class="race-detail-cell">' + detailHtml(s, d.detail) + '</td></tr>' : '');
     }).join('');
     find(s.root, 'official').innerHTML = '<div class="card race-card"><div class="card-title">Official · ' +
       h(d.stage) + '</div><div class="tn-foot">' +
       d.cutoffs.map(([name, count]) => 'Top ' + count + ' → ' + h(name)).join(' · ') +
-      '</div><div class="race-scroll"><table class="tn-table race-table"><thead><tr>' +
+      '</div><label>Forecast model <select data-race="forecast-model"><option value="neutral"'+(s.model==='neutral'?' selected':'')+'>Neutral 50/50</option><option value="strength"'+(s.model==='strength'?' selected':'')+'>Stage strength</option></select></label>'+
+      (f?.available ? '<div class="tn-foot">'+h(f.samples)+' simulated finishes · '+h(f.assumption)+' · '+h(f.tie_assumption)+'</div>'+
+      f.cutoffs.map(c=>'<div class="tn-foot">Projected '+h(c.label)+' cutoff: '+h(c.median)+' pts (middle 80% '+h(c.low)+'–'+h(c.high)+')</div>').join('')+
+      '<div class="tn-foot">'+h(f.nrr_note)+' '+(f.trend_fixture==null?'No reliable prior result.':'Trend: reconstructed before/after M'+h(f.trend_fixture)+'.')+'</div>':
+      '<div class="tn-foot">'+h(f?.reason||'Forecast unavailable.')+'</div>')+
+      '<div class="race-scroll"><table class="tn-table race-table"><thead><tr>' +
       '<th>#</th><th>Team</th><th>P</th><th>W</th><th>L</th><th>T</th><th>NR</th>' +
-      '<th>Pts</th><th>Max</th><th>NRR</th></tr></thead><tbody>' + rows +
+      '<th>Pts</th><th>Max</th><th>NRR</th><th>Chance</th><th>Δ</th></tr></thead><tbody>' + rows +
       '</tbody></table></div><div class="tn-foot">Pts = official · Max = highest possible points. Tap any team.</div>' +
       (d.reason ? '<div class="tn-foot">' + h(d.reason) + '</div>' : '') +
       '<div class="tn-foot" data-race="freshness">Updated ' + h(new Date(d.updated).toLocaleTimeString()) + '</div></div>';
@@ -157,10 +204,14 @@
       rows.map(l => {
         const f = fixture(s, l.fixture_id);
         const impacts = (s.data.detail?.rivals || []).filter(r => r.fixture_id === l.fixture_id);
+        const projected=s.data.forecast?.live?.find(x=>x.fixture_id===l.fixture_id)?.impacts||[];
+        const selectedForecast=s.data.forecast?.detail?.[0]?.impacts?.find(x=>x.fixture_id===l.fixture_id);
         return '<div class="race-fixture"><strong>' + h(label(s, f)) + '</strong><div>' +
           h(l.batting) + ' ' + h(l.runs) + '/' + h(l.wickets) + ' · ' + h(l.overs) + ' overs' +
           (l.legal_balls_remaining == null ? '' : ' · ' + l.legal_balls_remaining + ' legal balls left') +
           (l.target ? ' · Target ' + h(l.target) : '') + '</div>' +
+          (selectedForecast ? '<div>Forecast: '+selectedForecast.cases.map(c=>h(outcome(s,f,c.outcome))+': '+h(chanceText(c))).join(' · ')+'</div>' : '')+
+          projected.map(r=>'<div>'+h(short(s,r.id))+': '+h(outcome(s,f,'team1'))+' '+h(chanceText(r.team1))+' / '+h(outcome(s,f,'team2'))+' '+h(chanceText(r.team2))+'</div>').join('')+
           impacts.map(r => '<div class="tn-foot">' + h(r.cutoff) + ': ' + r.cases.map(c =>
             h('If ' + outcome(s, f, c.outcome) + ' → ' + c.status + ', rank ' + c.best + '–' + c.worst)).join(' · ') +
             '</div>').join('') + '</div>';
@@ -326,7 +377,8 @@
 
   function onChange(s, event) {
     const key = event.target.dataset.race;
-    if (key === 'fixture') updateFixtureControls(s);
+    if (key === 'forecast-model') { s.model=event.target.value; refresh(s,true); }
+    else if (key === 'fixture') updateFixtureControls(s);
     else if (key === 'method' || key === 'outcome') toggleScoreFields(s);
     else if (key === 'target-mode') find(s.root,'overshoot-field').hidden = event.target.value !== 'chase';
   }
