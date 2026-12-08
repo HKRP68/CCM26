@@ -70,7 +70,11 @@
           'Official results replaced one or more hypothetical fixtures. Those entries were removed.' :
           'Official table changed. Recalculate your What If scenario.') : '';
       }
-      renderOfficial(s);
+      if (changed || (selected !== null && previous?.detail?.team?.id !== selected)) renderOfficial(s);
+      else {
+        const status = find(s.root, 'freshness');
+        if (status) status.textContent = 'Updated ' + new Date(data.updated).toLocaleTimeString();
+      }
       renderLive(s);
       if (changed || !find(s.root, 'whatif').innerHTML) renderWhatIf(s);
       else renderTargetForm(s, false);
