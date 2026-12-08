@@ -118,6 +118,8 @@ def _player_result(result, side, winner):
 
 def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
+    from services import tournament_service as ts
+    full = ts._aggregate_player_stats([(None, lines)])
     players = []
     for line in lines:
         player_name = line.get("name")
@@ -132,6 +134,7 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
         players.append(dict(
             name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
             opponent=opponent, result=_player_result(result, side, winner), totals=official,
+            full=full.get(ts.player_identity(line)),
             phases=_phase_stats(line, detail, official) if phases else None,
         ))
     return players
@@ -176,12 +179,15 @@ def live_matches(session, tournament_id, *, phases, name=None):
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
-    if matches is not None:
+    if matches is not None and (not require_opponents or
+            all("opponent" in player and "full" in player
+                for match in matches for player in match.get("players", []))):
         return matches
+    legacy_matches = matches
 
     # League Seasons also archived full scorecards before player splits existed.
     evidence = (session.query(LeagueRecordConfig.archive_json)
@@ -191,7 +197,7 @@ def saved_matches(session, saved, *, phases, name=None):
                 .order_by(LeagueSeason.id).first())
     old_matches = _json(evidence[0], list) if evidence else None
     if old_matches is None:
-        return None
+        return legacy_matches
     match_ids = {m["match_id"] for m in old_matches if m.get("match_id")}
     pitches = dict(session.query(Match.id, Match.pitch_type).filter(Match.id.in_(match_ids)))
     results = (_json(saved.franchise_results_json, dict) or {}).get("matches", [])
@@ -306,6 +312,8 @@ def career_match_evidence(session, tour, row):
     """
     from models import StatsSeason, Tournament
     from services import season_archive as archive
+    from services.tournament_service import CareerStats
+    from types import SimpleNamespace
 
     opponents = {}
     recent = []
@@ -318,7 +326,7 @@ def career_match_evidence(session, tour, row):
         if source is None:
             continue
         matches = (live_matches(session, ident, phases=False, name=key(row.name))
-                   if kind == "t" else saved_matches(session, source, phases=False, name=key(row.name)))
+                   if kind == "t" else saved_matches(session, source, phases=False, name=key(row.name), require_opponents=True))
         if matches is None:
             missing_seasons += 1
             continue
@@ -336,10 +344,20 @@ def career_match_evidence(session, tour, row):
                 if not opponent:
                     missing += 1
                     continue
-                grouped[opponent].append(player["totals"])
-            for opponent, figures in grouped.items():
+                grouped[opponent].append(player)
+            for opponent, players in grouped.items():
+                figures = [player["totals"] for player in players]
                 entry = opponents.setdefault(key(opponent), (opponent, Split()))
-                entry[1].add_match(figures)
+                summary = entry[1]
+                summary.add_match(figures)
+                if not hasattr(summary, "full_stats"):
+                    summary.full_stats = CareerStats(row.name)
+                    summary.full_matches = 0
+                if all(isinstance(player.get("full"), dict) for player in players):
+                    for player in players:
+                        summary.full_stats.add(SimpleNamespace(**player["full"]))
+                    summary.full_matches += 1
+                    summary.full_stats.matches = summary.full_matches
                 if match.get("when"):
                     stat = Split()
                     stat.add_match(figures)
