@@ -690,6 +690,7 @@ def _stats_keyboard(token, state):
                                      callback_data=f"stour_{token}_{key}")
                 for key, label in (("bat", "Batting"), ("bowl", "Bowling"), ("both", "Both"))
                 if key in state["views"]]]
+    buttons = [row for row in buttons if row]
     count = len(state["views"][mode])
     if count > 1:
         nav = []
@@ -1050,8 +1051,10 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await update.message.reply_text(
             f"Usage: {command} <player name> [| Bat/Bowl/Both] [| filters]\n"
             f"Example: {command} Virat Kohli | Loss | Green | Powerplay\n"
-            + _VIEW_HELP + "\n" + splits.FILTER_HELP + "\n" + advanced.HELP)
+            + _VIEW_HELP + "\n" + splits.FILTER_HELP + "\n" + advanced.HELP + "\nFielding: | Fielding / Drops / Lives")
         return
+    fielding = [part for part in parts if splits.key(part) in ("fielding", "drops", "catch drops", "dropped catches", "lives")]
+    parts = [part for part in parts if part not in fielding]
     try:
         extra, parts = advanced.parse(parts)
     except ValueError as exc:
@@ -1071,6 +1074,8 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     try:
         view, parts = _parse_player_view(parts)
         filters = splits.parse_filters(parts)
+        if fielding and (view or extra.family or extra.captain):
+            raise ValueError("Fielding is a separate view. Remove Bat/Bowl/Both, Vs Pace/Spin or Captain.")
         if extra.family and view not in (None, "bat"):
             raise ValueError("Vs Pace / Vs Spin measures batting against bowling types. Use | Bat.")
     except ValueError as exc:
@@ -1090,6 +1095,15 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         else:
             tour = await _pick_tournament(update, session, league_id)
         if not tour:
+            return
+        if fielding:
+            tour_id = tour.id
+            session.close()
+            result, error = await asyncio.to_thread(_fielding_tournament, tour_id, search, extra, filters, opponent)
+            if error:
+                await update.message.reply_text(error)
+            else:
+                await _send_stats_card(update, context, {"fielding": result}, "fielding")
             return
         if extra.active:
             tour_id = tour.id
@@ -1162,6 +1176,57 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await update.message.reply_text("⚠️ Could not load player tournament stats.")
     finally:
         session.close()
+
+
+def _fielding_tournament(tour_id, search, extra, filters, opponent):
+    from services import statstour_fielding as fielding
+    with get_session() as session:
+        tour = session.get(Tournament, tour_id)
+        if not tour:
+            return None, NO_ACTIVE
+        try:
+            name, reports, missing_seasons = fielding.report(session, tour, search, extra, filters, opponent)
+        except ValueError as exc:
+            return None, str(exc)
+        scope = f"{tour.name} · Fielding & catching"
+        tags = ([" vs ".join(f"S{n}" for n in extra.seasons)] if extra.seasons else [])
+        tags += [value for value in (extra.team and "For " + extra.team, opponent and "Vs " + opponent,
+                 extra.venue, extra.innings, "Playoffs" if extra.playoffs else "",
+                 "Form" if extra.form else "") if value]
+        tags += [", ".join(group) for group in filters if group]
+        if tags:
+            scope += " · " + " | ".join(tags)
+        header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
+        title = [R.paragraph(R.bold(name)), R.paragraph(scope)]
+        cards = []
+        for label, stats in reports:
+            totals, coverage = stats["totals"], stats["coverage"]
+            def value(field):
+                return str(totals[field]) if coverage[field] else "—"
+            rate = f"{stats['rate']:.1f}%" if stats["rate"] is not None else "—"
+            chances = str(stats["chances"]) if stats["rate_matches"] else "—"
+            groups = [[("Caught", value("catches")), ("Dropped", value("drops")), ("Catch %", rate)],
+                      [("Chances", chances), ("Lives", value("lives")), ("Off bowling", value("bowling_drops"))]]
+            blocks = [R.table([[R.cell([R.bold(k), " ", v]) for k, v in group] for group in groups],
+                              bordered=True, compact=True)]
+            body = "\n".join(" · ".join(f"{html.escape(k)} <b>{html.escape(v)}</b>" for k, v in group)
+                             for group in groups)
+            note = (f"Coverage: {coverage['catches']} catch / {coverage['drops']} drop / "
+                    f"{coverage['lives']} batting / {coverage['bowling_drops']} bowling records. "
+                    f"Catch % uses {stats['rate_matches']} fully observed fielding records only.")
+            blocks.append(R.paragraph(R.italic(note)))
+            body += f"\n<i>{html.escape(note)}</i>"
+            if not cards:
+                cards.append((blocks, body))
+            else:
+                cards.append(_career_detail(label, blocks, body))
+        if missing_seasons:
+            note = f"{missing_seasons} seasons lack full fielding evidence."
+            cards.append(([R.paragraph(R.italic(note))], f"<i>{note}</i>"))
+        hint = "Lives = times dropped while batting. Off bowling = chances dropped off this player's bowling. — = unavailable."
+        cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
+        return [(title + blocks, f"{header}\n\n{body}")
+                for blocks, body in split_cards._batches(cards, min(3200, DEFAULT_CHUNK_LIMIT - len(header) - 2))], None
 
 
 def _advanced_pages(name, scope, selections, view):
