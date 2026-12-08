@@ -1559,6 +1559,14 @@ async def _forfeit_live_match(context, mid, state, expected):
         except Exception:
             logger.exception("cipl forfeit announce failed for match %s", mid)
 
+    from services import live_match_centre as centre
+    if centre.eligible(state):
+        await centre.finish(context, state, f"{win_name} wins by forfeit · tournament result not recorded")
+        if state.get("pinned_msg_id"):
+            try:
+                await context.bot.unpin_chat_message(chat_id, state["pinned_msg_id"])
+            except Exception:
+                pass
     await _ss(context, mid, state, next_action=A_COMPLETED, force=True)
     cleanup_state(context, mid)
     release_match_lock(mid)
@@ -2605,10 +2613,22 @@ async def _cleanup_setup_and_announce(context, state, draft):
             pass  # message too old / not deletable — leave it
 
     try:
-        blocks, text = match_start_card(state)
-        blocks, text = _with_match_controls(state, text, blocks)
-        sent = await R.send_rich_message(
-            context.bot, chat_id, blocks, text)
+        from services import live_match_centre as centre
+        if centre.eligible(state):
+            try:
+                blocks, text, keyboard = centre.initial(state)
+                sent = await R.send_rich_message(
+                    context.bot, chat_id, blocks, text, reply_markup=keyboard)
+            except Exception:
+                logger.debug("Live centre initial rendering failed; using start card", exc_info=True)
+                blocks, text = match_start_card(state)
+                blocks, text = _with_match_controls(state, text, blocks)
+                sent = await R.send_rich_message(context.bot, chat_id, blocks, text)
+        else:
+            blocks, text = match_start_card(state)
+            blocks, text = _with_match_controls(state, text, blocks)
+            sent = await R.send_rich_message(
+                context.bot, chat_id, blocks, text)
     except Exception:
         logger.exception("cipl match-start announcement failed")
         return
@@ -2621,6 +2641,7 @@ async def _cleanup_setup_and_announce(context, state, draft):
     except Exception:
         # No pin rights (bot not an admin) — the announcement still stands.
         logger.info("cipl announcement pin skipped (no rights) for chat %s", chat_id)
+    centre.schedule(context, state)
 
 
 def _competition_line(state):
@@ -4717,6 +4738,8 @@ async def _run_over(context, mid, state):
         # rest of the over waits for that pick (or its timeout).
         state["over_milestones_before"] = before_milestones
         await _ss(context, mid, state, next_action=A_PICK_CIPL_NEW_BATSMAN)
+        from services import live_match_centre as centre
+        centre.schedule(context, state)
         await _prompt_new_batsman(context, mid, state, summary)
         return
 
@@ -4748,6 +4771,12 @@ async def _run_over(context, mid, state):
         else:
             next_action = A_PICK_CIPL_BOWLER
         await _ss(context, mid, state, next_action=next_action)
+
+    # One cosmetic pin update, after the recorded over. Never wait for the
+    # forecast or edit before showing the next captain's controls.
+    from services import live_match_centre as centre
+    if not innings_over:
+        centre.schedule(context, state)
 
     # The final match summary contains the finished score. Do not put another
     # cosmetic over post and Telegram deletion in front of the result.
@@ -5902,6 +5931,8 @@ async def _innings_break(context, mid, state):
         state["dls_target"] = revised
         dls_lines = rain.break_lines(state, revised)
     await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
+    from services import live_match_centre as centre
+    centre.schedule(context, state)
     blocks, text = innings_break_card(state, summary_text)
     if dls_lines:
         text = f"{text}\n\n" + "\n".join(dls_lines)
@@ -6015,6 +6046,8 @@ async def _complete_match(context, mid, state):
             await _delete_prev_over(context, state)
             from handlers.super_over import start_super_over
             if await start_super_over(context, mid, state):
+                from services import live_match_centre as centre
+                centre.schedule(context, state)
                 return
         except Exception:
             logger.exception("Super Over kickoff failed for match %s — "
@@ -6417,7 +6450,14 @@ async def _complete_match(context, mid, state):
     # Cosmetic Telegram cleanup follows every result/recap artifact.
     await _delete_prev_over(context, state)
 
-    # Unpin the match-start announcement now that the match is over.
+    # Freeze the same pinned centre as a final report after official accounting.
+    # Preserve the existing unpin-at-finish policy.
+    from services import live_match_centre as centre
+    if centre.eligible(state):
+        final_label = ("Match tied" if result["tie"] else
+                       f"{result['winner']} won by {result['margin']} {result['margin_type']}")
+        await centre.finish(context, state, final_label)
+        centre.refresh_rivals(context, state["tournament_id"], mid)
     pinned = state.get("pinned_msg_id")
     if pinned:
         try:
