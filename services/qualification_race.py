@@ -173,6 +173,7 @@ def snapshot(session, tour):
                 revision=revision,
                 name=tour.name, stage_id=stage.id if stage else None,
                 stage=stage.name if stage else "League", cutoffs=cutoffs, table=table,
+                quota=int(tour.overs or 0) * 6,
                 base=base, fixtures=fixtures, points=points, published=published,
                 fixture_rows=[dict(id=f.id, team1=f.team1_id, team2=f.team2_id,
                                    match_no=f.match_no, status=f.status) for f in pending],
