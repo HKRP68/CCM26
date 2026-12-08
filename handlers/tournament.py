@@ -434,7 +434,7 @@ _VIEW_ALIASES = {
     "bat": "bat", "batting": "bat", "bowl": "bowl", "bowling": "bowl",
     "both": "both", "all": "both",
 }
-_VIEW_HELP = "Views: Bat, Bowl, Both (default: player role)."
+_VIEW_HELP = "Views: Bat, Bowl, Both (default: player role). Opponents: | Vs Teams or | Vs TEAM."
 
 
 def _parse_player_view(parts):
@@ -550,7 +550,10 @@ def _career_extras(career, view, evidence):
             yield ([R.heading("Against Teams · click to expand", size=3)],
                    "<b>Against Teams · click to expand</b>")
             for name, stats in opponents:
-                blocks, body = _split_figures(stats, view)
+                if getattr(stats, "full_matches", 0) == stats.matches:
+                    blocks, body = _compact_stats(stats.full_stats, view)
+                else:
+                    blocks, body = _split_figures(stats, view)
                 summary = [f"{stats.matches} M"]
                 if view != "bowl":
                     summary.append(f"{stats.runs} R")
@@ -603,7 +606,7 @@ def _career_extras(career, view, evidence):
                                  "\n".join(html.escape(line) for line in lines))
 
 
-def _compact_pages(tour, row, career, role, view, evidence=None):
+def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=False):
     """Open totals, expandable history, with pagination for long careers."""
     name = row.name or "Player"
     team = row.team_name or "Team not recorded"
@@ -611,14 +614,15 @@ def _compact_pages(tour, row, career, role, view, evidence=None):
     header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
     title = [R.heading(name, size=2), R.paragraph(scope)]
     cards = []
-    for label, stats in (("This Season Stats", row),
-                         (f"Total Season Stats ({_seasons_label(career)})", career)):
+    totals = () if opponent_only else (("This Season Stats", row),
+                         (f"Total Season Stats ({_seasons_label(career)})", career))
+    for label, stats in totals:
         if stats is None:
             continue
         blocks, body = _compact_stats(stats, view)
         cards.append(([R.details(R.bold(label), blocks, is_open=True)],
                       f"<b>{label}</b>\n{body}"))
-    breakdown = list(reversed(getattr(career, "breakdown", None) or []))
+    breakdown = [] if opponent_only else list(reversed(getattr(career, "breakdown", None) or []))
     if breakdown:
         cards.append(([R.heading("Season by season · click to expand", size=3)],
                       "<b>Season by season · click to expand</b>"))
@@ -632,7 +636,7 @@ def _compact_pages(tour, row, career, role, view, evidence=None):
             heading = f"{label} · {season_team} · " + " / ".join(summary)
             blocks, body = _compact_stats(stats, view)
             cards.append(_career_detail(heading, blocks, body))
-    cards.extend(_career_extras(career, view, evidence))
+    cards.extend(_career_extras(None if opponent_only else career, view, evidence))
     hint = "CMU · Tournament Statistics"
     cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
     return [(title + blocks, f"{header}\n\n{body}")
@@ -1010,6 +1014,17 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             f"Example: {command} Virat Kohli | Loss | Green | Powerplay\n"
             + _VIEW_HELP + "\n" + splits.FILTER_HELP)
         return
+    opponent = None
+    ordinary = []
+    for part in parts:
+        if splits.key(part).startswith("vs "):
+            if opponent is not None:
+                await update.message.reply_text("Choose one opponent or use | Vs Teams.")
+                return
+            opponent = part.strip()[3:].strip()
+        else:
+            ordinary.append(part)
+    parts = ordinary
     try:
         view, parts = _parse_player_view(parts)
         filters = splits.parse_filters(parts)
@@ -1031,7 +1046,7 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             tour = await _pick_tournament(update, session, league_id)
         if not tour:
             return
-        if parts:
+        if parts and opponent is None:
             tour_id = tour.id
             session.close()
             result, error = await asyncio.to_thread(
@@ -1067,11 +1082,22 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
 
         for row, career, role in zip(rows, careers, roles):
             try:
-                evidence = splits.career_match_evidence(session, tour, row)
+                evidence = splits.career_match_evidence(session, tour, row, filters=filters if opponent else None)
+                if opponent and splits.key(opponent) not in ("teams", "all", "all teams"):
+                    from services import franchise_rivalry
+                    key, _ = franchise_rivalry._resolve(franchise_rivalry._sources(session, tour), opponent)
+                    opponents, recent, missing, missing_seasons = evidence
+                    evidence = ([item for item in opponents if splits.key(item[0]) == key],
+                                [item for item in recent if splits.key(item[2]) == key],
+                                missing, missing_seasons)
+            except ValueError as exc:
+                await update.message.reply_text(str(exc))
+                return
             except Exception:
                 logger.exception("statstour opponent evidence failed")
-                evidence = None
-            views = {mode: _compact_pages(tour, row, career, role, mode, evidence)
+                evidence = ([], [], 0, 0)
+            views = {mode: _compact_pages(tour, row, career, role, mode, evidence,
+                                          opponent_only=opponent is not None)
                      for mode in ("bat", "bowl", "both")}
             await _send_stats_card(update, context, views, view or _role_view(role))
     except Exception:
