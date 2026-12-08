@@ -289,7 +289,7 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
     return players
 
 
-def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=None, fielding=False, fielding_search=None):
+def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=None, fielding=False, fielding_search=None, fielding_only=False):
     from models import CaptainMatchPerformance, Match, TournamentMatch, TournamentTeam
 
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name)
@@ -339,7 +339,7 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
             first_sides.discard(None)
             if len(first_sides) == 1:
                 first = next(iter(first_sides))
-        players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name,
+        players = [] if fielding_only else _players(lines, result, winner, sides, user_sides, phases=phases, name=name,
                            team_names={tid: names[tid] for tid in ids if tid in names},
                            home=match.home_team_id if match.home_team_id in ids else None,
                            first=first, stage=match.stage,
@@ -364,7 +364,7 @@ def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=No
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False, matchup_lookup=None, fielding=False, fielding_search=None):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False, matchup_lookup=None, fielding=False, fielding_search=None, fielding_only=False):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
@@ -411,7 +411,7 @@ def saved_matches(session, saved, *, phases, name=None, require_opponents=False,
         first_sides &= set(sides)
         first = next(iter(first_sides)) if len(first_sides) == 1 else None
         home = key(official.get("home_team"))
-        players = _players(lines, result, winner if winner in sides else None,
+        players = [] if fielding_only else _players(lines, result, winner if winner in sides else None,
                            sides, {}, phases=phases, name=name,
                            team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)},
                            home=home if home in sides else None, first=first, stage=official.get("stage") or match.get("stage"),
