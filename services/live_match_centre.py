@@ -4,7 +4,6 @@ Only recorded scorecard fields are rendered. No private plans, model internals,
 future balls or gameplay decisions are exposed. Points and NRR projections use
 the same read-only Projection as the qualification Mini App.
 """
-from functools import lru_cache
 from html import escape
 import logging
 
@@ -97,12 +96,6 @@ def _ranges(values):
         else:
             runs.append([v,v])
     return tuple(tuple(r) for r in runs)
-
-
-@lru_cache(maxsize=24)
-def _candidate_cache_key(*args):
-    # No ORM objects are cached here; kept only as an explicit version marker.
-    return args
 
 
 def _candidate_targets(projection, fixture, data, chaser, defender, rows):
@@ -224,6 +217,8 @@ def tournament_data(data):
             return result
         result["point_preview"]={t:_points_preview(snap["table"],fixture,t,snap["points"]) for t in ids}
         try:
+            if len(snap["fixtures"])>400 or len(snap["table"])>32:
+                raise ValueError("Forecast exceeds interactive limits")
             # One shared neutral sample, not the expensive per-team rare-win
             # analysis. Conditional final outcomes, not current win predictions.
             args=forecast._inputs(snap,"neutral")
@@ -322,7 +317,8 @@ def render(data, tour=None):
         equation=f"Need {need} runs from {left} legal balls · CRR {rate:.2f}"
         if left:
             equation+=f" · RRR {need*6/left:.2f}"
-    blocks.append(R.paragraph(R.bold(equation)))
+    if not result:
+        blocks.append(R.paragraph(R.bold(equation)))
     def section(title,sub):
         blocks.append(R.details(R.bold(title),sub or [R.paragraph("Not available from recorded match evidence.")]))
     rows=tour.get("rows") or []
@@ -347,6 +343,16 @@ def render(data, tour=None):
             [(f"Top {r['rank']}",_target_text(r,ctx)) for r in ctx["rank"]]+
             [(f"Overtake {names[r['id']]}",_target_text(r,ctx)) for r in ctx["rivals"]]))
         sub.append(R.footer(f"Chase assumes winning score {ctx['target']}; defend assumes opponent uses full quota. Other fixtures excluded. Early all-outs and winning overshoot may change the equation."))
+    # Show the most immediate equal-point overtaking target without expanding
+    # the whole section. Both teams see the same symmetric public information.
+    headlines=[]
+    for team,ctx in targets.items():
+        valid=[x for x in ctx["rivals"] if x["maximum"] is not None]
+        if valid:
+            row=valid[-1]
+            headlines.append(f"{names[team]} → {names[row['id']]}: {_target_text(row,ctx)}")
+    if headlines:
+        blocks.append(R.paragraph([R.bold("🎯 Position target: "), " · ".join(headlines)]))
     section("🎯 NRR Equation",sub or [R.paragraph("Exact conditional equation available in the chase for supported equal-quota formats.")])
     qual=[]
     for team,entries in tour.get("forecast",{}).items():
@@ -415,3 +421,174 @@ def render(data, tour=None):
             text.append(escape(names[team]+": "+" · ".join(top)))
     text.append("Use the existing View Match button for the full scorecard.")
     return blocks,"\n".join(text)
+
+
+# Presentation delivery is isolated from turn timers and state persistence.
+# A single latest-wins worker per match edits the exact existing pin. The
+# caller never awaits forecast work during a normal over.
+import asyncio
+from telegram import InlineKeyboardMarkup
+
+_PENDING = "live_centre_pending:"
+_TASK = "live_centre_task:"
+_ACTIVE = "live_centre_active:"
+
+
+def markup(state, *, final=False):
+    from handlers import cipl_play as cp
+    rows=cp._miniapp_row(state) if final else cp._view_and_impact_rows(state)
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def initial(state):
+    data=capture(state)
+    blocks,text=render(data)
+    if state.get("stadium") or state.get("pitch_type"):
+        venue=f"{state.get('stadium') or 'Venue unspecified'} · {state.get('pitch_type') or 'Pitch unspecified'}"
+        blocks.insert(2,R.paragraph(venue))
+        text+="\n"+escape(venue)
+    return blocks,text,markup(state)
+
+
+def _live_status(data):
+    from database import get_session
+    from models import Match
+    session=get_session()
+    try:
+        row=session.get(Match,int(data["match_id"]))
+        return bool(row and row.chat_id==data["chat_id"] and
+                    row.status in ("active","playing","in_progress"))
+    finally:
+        session.close()
+
+
+def _prepare(data):
+    try:
+        tournament=tournament_data(data)
+    except Exception:
+        logger.exception("Live centre tournament data unavailable")
+        tournament={}
+    return render(data,tournament)
+
+
+async def _edit(context,data,keyboard,*,terminal=False):
+    try:
+        blocks,text=await asyncio.to_thread(_prepare,data)
+        if not terminal and not await asyncio.to_thread(_live_status,data):
+            return False
+        # edit_rich_message has no send fallback; keep exactly the one pin.
+        ok=await R.edit_rich_message(context.bot,data["chat_id"],data["pinned_msg_id"],
+                                    blocks,reply_markup=keyboard,fallback_text=text)
+        if ok:
+            return True
+        with R.legacy_delivery():
+            try:
+                await context.bot.edit_message_text(chat_id=data["chat_id"],
+                    message_id=data["pinned_msg_id"],text=text,parse_mode="HTML",
+                    disable_web_page_preview=True,reply_markup=keyboard)
+            except Exception as exc:
+                if "not modified" not in str(exc).lower():
+                    raise
+        return True
+    except Exception:
+        logger.debug("Live centre edit failed for match %s",data.get("match_id"),exc_info=True)
+        return False
+
+
+def schedule(context,state):
+    """Call after a recorded over / innings transition, not during simulation."""
+    if not eligible(state) or not state.get("pinned_msg_id"):
+        return
+    try:
+        data=capture(state)
+        keyboard=markup(state)
+        mid=int(data["match_id"])
+        pending,task,active=(_PENDING+str(mid),_TASK+str(mid),_ACTIVE+str(mid))
+        # Keep a detached public snapshot for a rival-result refresh. No task
+        # has access to a mutable live game state or its private plans.
+        context.bot_data[active]=(data,keyboard)
+        context.bot_data[pending]=(data,keyboard)
+        existing=context.bot_data.get(task)
+        if existing and not existing.done():
+            return
+        async def worker():
+            try:
+                while pending in context.bot_data:
+                    item=context.bot_data.pop(pending)
+                    if not await _edit(context,*item):
+                        # If the row is no longer live, remove the registry
+                        # entry; a later resume will register a fresh pin.
+                        if not await asyncio.to_thread(_live_status,item[0]):
+                            context.bot_data.pop(active,None)
+                    if pending in context.bot_data:
+                        await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("Live centre worker failed",exc_info=True)
+            finally:
+                if context.bot_data.get(task) is asyncio.current_task():
+                    context.bot_data.pop(task,None)
+        context.bot_data[task]=asyncio.create_task(worker(),name=task)
+    except Exception:
+        logger.debug("Live centre scheduling failed",exc_info=True)
+
+
+async def stop(context,mid):
+    """Drain old edits before a final update, pause, or replacement pin."""
+    key=str(mid)
+    context.bot_data.pop(_PENDING+key,None)
+    context.bot_data.pop(_ACTIVE+key,None)
+    task=context.bot_data.get(_TASK+key)
+    if task and task is not asyncio.current_task():
+        try:
+            await asyncio.wait_for(asyncio.shield(task),timeout=4)
+        except (asyncio.TimeoutError,asyncio.CancelledError):
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
+
+async def finish(context,state,result):
+    if not eligible(state) or not state.get("pinned_msg_id"):
+        return
+    try:
+        await stop(context,state["match_id"])
+        data=capture(state,final=result)
+        await asyncio.wait_for(_edit(context,data,markup(state,final=True),terminal=True),timeout=8)
+    except Exception:
+        logger.debug("Live centre final edit failed",exc_info=True)
+
+
+def refresh_rivals(context,tournament_id,finished_mid):
+    """Refresh other pinned centres after a committed tournament result.
+
+    Only recorded snapshots and identical tournament IDs can be reused.
+    Cross-process updates appear on the next over/command refresh.
+    """
+    for key,item in list(context.bot_data.items()):
+        if not isinstance(key,str) or not key.startswith(_ACTIVE):
+            continue
+        data,keyboard=item
+        if data["tournament_id"]!=tournament_id or data["match_id"]==finished_mid:
+            continue
+        mid=str(data["match_id"])
+        pending,task=_PENDING+mid,_TASK+mid
+        context.bot_data[pending]=item
+        existing=context.bot_data.get(task)
+        if existing and not existing.done():
+            continue
+        async def worker(pending=pending,task=task,key=key):
+            try:
+                while pending in context.bot_data:
+                    entry=context.bot_data.pop(pending)
+                    if not await _edit(context,*entry):
+                        if not await asyncio.to_thread(_live_status,entry[0]):
+                            context.bot_data.pop(key,None)
+                    if pending in context.bot_data:
+                        await asyncio.sleep(1)
+            except Exception:
+                logger.debug("Rival refresh failed",exc_info=True)
+            finally:
+                if context.bot_data.get(task) is asyncio.current_task():
+                    context.bot_data.pop(task,None)
+        context.bot_data[task]=asyncio.create_task(worker(),name=task)
