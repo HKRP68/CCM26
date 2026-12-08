@@ -35,7 +35,7 @@ def test_paths_require_both_results_and_never_resolve_ties_by_guessing():
     base = ((1, 4), (2, 5), (3, 10), (4, 0))
     fixtures = ((11, 1, 4), (12, 2, 3))
     proof = race._paths(base, fixtures, POINTS, 1, 2)
-    assert proof["needs_help"] is False  # a B tie leaves NRR unresolved
+    assert proof["needs_help"]  # a rival win eliminates A regardless of A's result
     assert any({(x["fixture_id"], x["outcome"]) for x in path} ==
                {(11, "team1"), (12, "team2")} for path in proof["paths"])
     assert not proof["controls"]
@@ -174,6 +174,8 @@ def test_duplicate_team_names_do_not_leak_into_other_tournament(database):
     with Session(database, autoflush=False) as session:
         a = make_tour(session,"One",4)
         b = make_tour(session,"Two",4,offset=100)
+        b.is_active = False
+        session.flush()
         plan = [dict(name="League",teams=4,format="single",qualification={"overall":2}),
                 dict(name="Final",teams=2,format="elimination")]
         for t in (a,b):
@@ -197,3 +199,29 @@ async def test_telegram_button_owner_only(monkeypatch):
     q.answer.assert_awaited_once_with("Only the requester can use these buttons.",show_alert=True)
     load.assert_not_called()
     q.edit_message_text.assert_not_called()
+
+
+def test_conditional_nrr_defend_and_chase_example():
+    p = Projection.__new__(Projection)
+    p.data = {"cutoffs":[("Playoffs",2)]}
+    p.stage = None
+    p.points = POINTS
+    p.quota = 120
+    p.kind = "nrr_wins_h2h"
+    p.rules = None
+    def row(id, name, pts, rf):
+        return SimpleNamespace(id=id,name=name,sort_order=id,played=4,won=pts//2,
+            lost=0,tied=0,no_result=0,points=pts,runs_for=rf,balls_for=480,
+            runs_against=600,balls_against=480)
+    p.rows = [row(1,"Leader",10,650),row(2,"Trichy",6,600),
+              row(3,"Rajasthan",6,610),row(4,"Gujarat",4,580)]
+    p.fixtures = {11:SimpleNamespace(team1_id=2,team2_id=4),
+                  12:SimpleNamespace(team1_id=3,team2_id=1)}
+    p.completed = [SimpleNamespace(team1_id=3,team2_id=2,winner_team_id=3,result_type="win")]
+    rival = dict(fixture_id=12,outcome="team1",scorecard=dict(batting_first=3,
+                 runs1=160,balls1=120,wickets1=4,runs2=140,balls2=120,wickets2=6))
+    result = p.target(2,11,2,180,"defend",[rival])
+    assert result["available"] and result["max_value"] == 149
+    result = p.target(2,11,2,180,"chase",[rival])
+    assert result["available"] and result["max_value"] == 98
+    assert p.target(2,11,2,180,"defend",[dict(fixture_id=12,outcome="team1")])["available"] is False
