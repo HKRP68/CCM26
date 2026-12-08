@@ -376,3 +376,34 @@ def test_statstour_opponents_use_recorded_matches_and_filters(competition, monke
     assert "vs Rajasthan Royals" in body
     assert "Wkts <b>1</b>" in body
     assert "This Season Stats" not in body
+
+
+def test_statstour_compact_default_groups_history():
+    from handlers import tournament as handler
+    from services.tournament_service import CareerStats
+    from services.player_stat_splits import Split
+
+    row = CareerStats("Bumrah")
+    row.team_name = "Bihar"
+    row.matches = 4
+    row.bowl_wickets = 8
+    career = CareerStats("Bumrah")
+    career.add(row)
+    career.seasons = 2
+    career.breakdown = [("Season 5", row), ("Season 6", row)]
+    opponents = [("ATK", Split(matches=2, wickets=4))]
+    pages = handler._compact_pages(SimpleNamespace(name="CMU"), row, career,
+                                   "Bowler", "bowl", (opponents, [], 0, 0))
+    blocks, _ = pages[0]
+    details = [block for block in blocks if block["type"] == "details"]
+    assert sum(bool(block.get("is_open")) for block in details) == 1
+    assert len(details) <= 5
+    body = "\n".join(text for _, text in pages)
+    assert "Season by season" in body
+    assert "Season 5 · Bihar" in body
+    assert "Against Teams" in body and "vs ATK" in body
+    assert "Career Records" in body and "Career Milestones" in body
+    # HTML fallback cannot contain nested expandable blockquotes.
+    import re
+    assert all("<blockquote expandable>" not in part
+               for part in re.findall(r"<blockquote expandable>(.*?)</blockquote>", body, re.S))
