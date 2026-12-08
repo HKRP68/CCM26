@@ -13,7 +13,8 @@ def tournament_snapshot(session, tournament_id):
     Team names, rather than captains or per-season row ids, identify franchises.
     A manifest with no matches is still known evidence; NULL means unavailable.
     """
-    from models import Match, TournamentMatch, TournamentTeam
+    from models import Match, Tournament, TournamentMatch, TournamentTeam
+    tournament = session.get(Tournament, tournament_id)
     teams = {t.id: t for t in session.query(TournamentTeam)
              .filter_by(tournament_id=tournament_id)}
     matches = []
@@ -38,13 +39,14 @@ def tournament_snapshot(session, tournament_id):
                       or bool(re.search(r'super[\s_-]*over', row.result_text or '', re.I)))
         matches.append(dict(
             fixture_id=row.id, team1=a.name, team2=b.name, winner=winner,
+            home_team=teams[row.home_team_id].name if row.home_team_id in (a.id, b.id) else None,
             result=result, super_over=super_over, simulated=bool(row.is_simulated),
             score1=dict(runs=row.inn1_runs, wickets=row.inn1_wickets),
             score2=dict(runs=row.inn2_runs, wickets=row.inn2_wickets),
             when=when.isoformat() if when else '', stage=row.stage,
             match_no=row.match_no))
     return dict(teams=[dict(name=t.name, short_name=t.short_name) for t in teams.values()],
-                matches=matches)
+                matches=matches, season_number=getattr(tournament, "season_number", None))
 
 
 def _sources(session, tour):

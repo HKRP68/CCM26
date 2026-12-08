@@ -35,7 +35,7 @@ from database import get_session
 from models import (ChallengePlayer, Player, StatsSeason, StatsSeasonPlayer,
                     Tournament, TournamentPlayerStats)
 from handlers import player_stat_splits as split_cards
-from services import player_stat_splits as splits
+from services import player_stat_splits as splits, statstour_advanced as advanced
 from services import rich_message as R
 from services import tournament_service
 from utils.message_chunks import DEFAULT_CHUNK_LIMIT, expandable_quotes
@@ -688,7 +688,8 @@ def _stats_keyboard(token, state):
     mode, page = state["mode"], state["page"]
     buttons = [[InlineKeyboardButton(("✓ " if mode == key else "") + label,
                                      callback_data=f"stour_{token}_{key}")
-                for key, label in (("bat", "Batting"), ("bowl", "Bowling"), ("both", "Both"))]]
+                for key, label in (("bat", "Batting"), ("bowl", "Bowling"), ("both", "Both"))
+                if key in state["views"]]]
     count = len(state["views"][mode])
     if count > 1:
         nav = []
@@ -1049,7 +1050,12 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await update.message.reply_text(
             f"Usage: {command} <player name> [| Bat/Bowl/Both] [| filters]\n"
             f"Example: {command} Virat Kohli | Loss | Green | Powerplay\n"
-            + _VIEW_HELP + "\n" + splits.FILTER_HELP)
+            + _VIEW_HELP + "\n" + splits.FILTER_HELP + "\n" + advanced.HELP)
+        return
+    try:
+        extra, parts = advanced.parse(parts)
+    except ValueError as exc:
+        await update.message.reply_text(f"{exc}\n{advanced.HELP}")
         return
     opponent = None
     ordinary = []
@@ -1065,8 +1071,10 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     try:
         view, parts = _parse_player_view(parts)
         filters = splits.parse_filters(parts)
+        if extra.family and view not in (None, "bat"):
+            raise ValueError("Vs Pace / Vs Spin measures batting against bowling types. Use | Bat.")
     except ValueError as exc:
-        await update.message.reply_text(f"{exc}\n{_VIEW_HELP}\n{splits.FILTER_HELP}")
+        await update.message.reply_text(f"{exc}\n{_VIEW_HELP}\n{splits.FILTER_HELP}\n{advanced.HELP}")
         return
     session = get_session()
     try:
@@ -1082,6 +1090,17 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         else:
             tour = await _pick_tournament(update, session, league_id)
         if not tour:
+            return
+        if extra.active:
+            tour_id = tour.id
+            session.close()
+            result, error = await asyncio.to_thread(_advanced_tournament, tour_id, search,
+                                                     extra, filters, opponent, view)
+            if error:
+                await update.message.reply_text(error)
+            else:
+                views, selected = result
+                await _send_stats_card(update, context, views, selected)
             return
         if parts and opponent is None:
             tour_id = tour.id
@@ -1143,6 +1162,103 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await update.message.reply_text("⚠️ Could not load player tournament stats.")
     finally:
         session.close()
+
+
+def _advanced_pages(name, scope, selections, view):
+    title = [R.paragraph(R.bold(name)), R.paragraph(scope)]
+    header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
+    cards = []
+    for index, selection in enumerate(selections):
+        stats = selection.figures
+        heading = selection.label
+        if selection.teams:
+            heading += " · " + " / ".join(selection.teams)
+        if not stats.matches:
+            body = "No matching recorded appearances."
+            blocks = [R.paragraph(body)]
+        elif selection.full:
+            blocks, body = _compact_stats(stats, view)
+        else:
+            blocks, body = _split_figures(stats, view)
+        if selection.missing or selection.missing_seasons:
+            note = f"Unavailable evidence: {selection.missing} match records · {selection.missing_seasons} seasons."
+            blocks.append(R.paragraph(R.italic(note)))
+            body += f"\n<i>{html.escape(note)}</i>"
+        if selection.recent:
+            lines = []
+            for when, season, opponent, one in selection.recent:
+                figures = []
+                if view != "bowl":
+                    figures.append(f"{one.runs} ({one.faced} balls)")
+                if view != "bat":
+                    figures.append(f"{one.wickets}/{one.conceded}")
+                lines.append(f"{when[:10]} · {season} · vs {opponent} · " + " / ".join(figures))
+            blocks.extend(R.paragraph(line) for line in lines)
+            body += "\n" + "\n".join(html.escape(line) for line in lines)
+        if index < 2:
+            cards.append(([R.details(R.bold(heading), blocks, is_open=True)],
+                          f"<b>{html.escape(heading)}</b>\n{body}"))
+        else:
+            cards.append(_career_detail(heading, blocks, body))
+    if not cards:
+        cards.append(([R.paragraph("No matching records.")], "No matching records."))
+    return [(title + blocks, f"{header}\n\n{body}")
+            for blocks, body in split_cards._batches(cards, min(3200, DEFAULT_CHUNK_LIMIT - len(header) - 2))]
+
+
+def _advanced_tournament(tour_id, search, extra, filters, opponent, view):
+    with get_session() as session:
+        tour = session.get(Tournament, tour_id)
+        if not tour:
+            return None, NO_ACTIVE
+        try:
+            sources = advanced._select_sources(advanced._sources(session, tour), extra)
+            candidates = []
+            for kind, source, _ in sources:
+                model = TournamentPlayerStats if kind == "t" else StatsSeasonPlayer
+                column = model.tournament_id if kind == "t" else model.season_id
+                candidates.extend(session.query(model).filter(column == source.id,
+                    func.lower(model.name).contains(search.lower(), autoescape=True)).all())
+            # Prefer exact names, and never silently merge distinct master IDs.
+            exact = [row for row in candidates if splits.key(row.name) == splits.key(search)]
+            candidates = exact or candidates
+            names = {splits.key(row.name): row.name for row in candidates}
+            if not names:
+                return None, f"No recorded player matching “{search}” in the selected seasons."
+            if len(names) != 1:
+                return None, "Which player? " + ", ".join(sorted(names.values())[:8])
+            ids = {row.player_id for row in candidates if row.player_id is not None}
+            if len(ids) > 1:
+                return None, "Multiple player identities match this name. Select a more specific tournament or season."
+            row = next((r for r in candidates if r.player_id is not None), candidates[0])
+            role = _player_role(session, row)
+            selected = "bat" if extra.family else view or _role_view(role)
+            selections = advanced.report(session, tour, row, extra, filters, opponent)
+            labels = []
+            if extra.seasons:
+                labels.append(" vs ".join(f"S{n}" for n in extra.seasons))
+            if extra.team:
+                labels.append(f"For {extra.team}")
+            if opponent:
+                labels.append(f"Vs {opponent}")
+            if extra.family:
+                labels.append(f"Vs {extra.family.title()}")
+            if extra.form:
+                labels.append("Form")
+            if extra.venue:
+                labels.append(extra.venue.title())
+            if extra.innings:
+                labels.append(extra.innings.title())
+            if extra.playoffs:
+                labels.append("Playoffs")
+            if extra.captain:
+                labels.append("As captain")
+            labels += [", ".join(values).title() for values in filters if values]
+            scope = f"{tour.name} · " + " | ".join(labels)
+            modes = ("bat",) if extra.family else ("bat", "bowl", "both")
+            return ({mode: _advanced_pages(row.name, scope, selections, mode) for mode in modes}, selected), None
+        except ValueError as exc:
+            return None, str(exc)
 
 
 def _filtered_tournament(tour_id, search, filters, command, view=None, all_views=False):

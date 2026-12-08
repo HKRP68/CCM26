@@ -892,6 +892,7 @@ def _collect_player_lines(state, *, event=False):
                 "user_id": uid, "player_id": pid, "roster_id": rid,
                 "name": p.get("name", "Player"),
                 "team_name": name_by_user.get(uid),
+                "bowling_style": p.get("bowl_style"),
                 "bat_runs": 0, "bat_balls": 0, "bat_fours": 0, "bat_sixes": 0,
                 "bat_out": False, "batted": False,
                 "bowl_wickets": 0, "bowl_runs": 0, "bowl_balls": 0, "bowl_dots": 0,
@@ -930,6 +931,17 @@ def _collect_player_lines(state, *, event=False):
         return lines
     if lines and state.get("pitch_type"):
         lines[0]["played_pitch"] = state["pitch_type"]
+    first_team = state.get("inn1_bat_team_id")
+    if first_team is not None:
+        for line in lines:
+            line["batting_first"] = str(line["user_id"]) == str(first_team)
+    # Only the frozen match-init captain is evidence, never today's roster.
+    snapshots = {side.get("captain_roster_id") for side in
+                 (state.get("dynamics") or {}).get("sides", [])
+                 if side.get("captain_roster_id") is not None}
+    for line in lines:
+        if line.get("roster_id") in snapshots:
+            line["was_captain"] = True
     from services.record_telemetry import detail
     telemetry = detail(state)
     if lines:
