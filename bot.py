@@ -1772,6 +1772,9 @@ def main():
         # league sets as its ``fixtures_command``.
         app.add_handler(CommandHandler(["ctour", "ctournament"], ctour_handler))
         app.add_handler(CommandHandler(["cttable", "ctpoints"], cttable_handler))
+        from handlers.qualification_race import ctqual_handler, ctqual_callback
+        app.add_handler(CommandHandler("ctqual", ctqual_handler))
+        app.add_handler(CallbackQueryHandler(ctqual_callback, pattern=r"^ctq:"))
         app.add_handler(CommandHandler(["ctfixtures", "ctfix"], ctfixtures_handler))
         app.add_handler(CommandHandler("ctteams", ctteams_handler))
         from handlers.challenge_squad import clsquad_handler, clsquad_callback
