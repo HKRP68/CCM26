@@ -184,7 +184,7 @@ def _figures(player, query, filters):
     phases = filters[2]
     if query.family:
         values = player.get("matchups")
-        if values is None:
+        if values is None or (phases and any(label.endswith(":all") for label in values)):
             return None
         chosen = [value for label, value in values.items()
                   if label.split(":")[0] == query.family and
@@ -208,6 +208,7 @@ class Selection:
     missing: int = 0
     missing_seasons: int = 0
     recent: tuple = ()
+    reconstructed: int = 0
 
 
 def _rollup(label, records, row, query, *, missing=0, missing_seasons=0):
@@ -222,7 +223,10 @@ def _rollup(label, records, row, query, *, missing=0, missing_seasons=0):
     full_ok = not query.family
     teams = set()
     recent = []
+    reconstructed = 0
     for when, season, players, figures, allow_full in records:
+        if query.family and any(player.get("matchup_reconstructed") for player in players):
+            reconstructed += 1
         stats.add_match(figures)
         full_ok = full_ok and allow_full and all(isinstance(p.get("full"), dict) for p in players)
         if full_ok:
@@ -237,13 +241,14 @@ def _rollup(label, records, row, query, *, missing=0, missing_seasons=0):
     if full_ok:
         full.matches = stats.matches
     return Selection(label, full if full_ok else stats, full_ok,
-                     tuple(sorted(teams, key=str.casefold)), missing, missing_seasons, tuple(recent))
+                     tuple(sorted(teams, key=str.casefold)), missing, missing_seasons, tuple(recent), reconstructed)
 
 
 def report(session, tour, row, query, filters, opponent=None):
     """Return selected season(s) or one combined report with explicit coverage."""
     from services import franchise_rivalry
     sources = _select_sources(_sources(session, tour), query)
+    matchup_lookup = splits._catalogue_styles(session) if query.family else None
     snapshots = franchise_rivalry._sources(session, tour) if (query.team or opponent) else []
     if query.team:
         # Older archives can retain franchise names in player totals without a
@@ -270,9 +275,9 @@ def report(session, tour, row, query, filters, opponent=None):
             stats, teams = _aggregate_rows(session, kind, source, row, own)
             output.append(Selection(label, stats, True, tuple(teams)))
             continue
-        matches = (splits.live_matches(session, source.id, phases=bool(filters[2]), name=splits.key(row.name))
+        matches = (splits.live_matches(session, source.id, phases=bool(filters[2]), name=splits.key(row.name), matchup_lookup=matchup_lookup)
                    if kind == "t" else splits.saved_matches(session, source, phases=bool(filters[2]),
-                       name=splits.key(row.name), require_opponents=True, require_context=True))
+                       name=splits.key(row.name), require_opponents=True, require_context=True, matchup_lookup=matchup_lookup))
         records = []
         missing = unavailable = 0
         if matches is None:
