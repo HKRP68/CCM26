@@ -547,8 +547,7 @@ def _career_extras(career, view, evidence):
     if evidence is not None:
         opponents, recent, missing, missing_seasons = evidence
         if opponents:
-            yield ([R.heading("Against Teams · click to expand", size=3)],
-                   "<b>Against Teams · click to expand</b>")
+            opponent_cards = []
             for name, stats in opponents:
                 if getattr(stats, "full_matches", 0) == stats.matches:
                     blocks, body = _compact_stats(stats.full_stats, view)
@@ -559,7 +558,8 @@ def _career_extras(career, view, evidence):
                     summary.append(f"{stats.runs} R")
                 if view != "bat":
                     summary.append(f"{stats.wickets} W")
-                yield _career_detail(f"vs {name} · " + " / ".join(summary), blocks, body)
+                opponent_cards.append(_career_detail(f"vs {name} · " + " / ".join(summary), blocks, body))
+            yield from _group_details(f"Against Teams · {len(opponents)} opponents", opponent_cards)
         else:
             yield _career_detail("Against Teams · click to expand",
                                  [R.paragraph("No verified opponent records available.")],
@@ -606,15 +606,35 @@ def _career_extras(career, view, evidence):
                                  "\n".join(html.escape(line) for line in lines))
 
 
+def _group_details(label, cards):
+    """One collapsed native section per group; HTML fallback never nests quotes.
+
+    Chunk long histories before wrapping so every entry stays accessible.
+    """
+    for index, (blocks, body) in enumerate(split_cards._batches(cards, 1800), start=1):
+        heading = label if index == 1 else f"{label} · part {index}"
+        body = body.replace("<blockquote expandable>", "").replace("</blockquote>", "")
+        yield _career_detail(heading, blocks, body)
+
+
+def _headline_stats(stats, view):
+    values = [f"{stats.matches or 0} M"]
+    if view != "bowl":
+        values.append(f"{stats.bat_runs or 0:,} R")
+    if view != "bat":
+        values.append(f"{stats.bowl_wickets or 0:,} W")
+    return " · ".join(values)
+
+
 def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=False, scope_note=None):
-    """Open totals, expandable history, with pagination for long careers."""
+    """Short default message, with full statistics inside grouped disclosures."""
     name = row.name or "Player"
     team = row.team_name or "Team not recorded"
     scope = f"{tour.name} · {role} · {team}"
     if scope_note:
         scope += f"\n{scope_note}"
     header = f"<b>{html.escape(name)}</b>\n{html.escape(scope)}"
-    title = [R.heading(name, size=2), R.paragraph(scope)]
+    title = [R.paragraph(R.bold(name)), R.paragraph(scope)]
     cards = []
     totals = () if opponent_only else (("This Season Stats", row),
                          (f"Total Season Stats ({_seasons_label(career)})", career))
@@ -622,12 +642,15 @@ def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=F
         if stats is None:
             continue
         blocks, body = _compact_stats(stats, view)
-        cards.append(([R.details(R.bold(label), blocks, is_open=True)],
-                      f"<b>{label}</b>\n{body}"))
+        heading = f"{label} · {_headline_stats(stats, view)}"
+        if stats is row:
+            cards.append(([R.details(R.bold(heading), blocks, is_open=True)],
+                          f"<b>{html.escape(heading)}</b>\n{body}"))
+        else:
+            cards.append(_career_detail(heading, blocks, body))
     breakdown = [] if opponent_only else list(reversed(getattr(career, "breakdown", None) or []))
     if breakdown:
-        cards.append(([R.heading("Season by season · click to expand", size=3)],
-                      "<b>Season by season · click to expand</b>"))
+        season_cards = []
         for label, stats in breakdown:
             season_team = stats.team_name or "Team not recorded"
             summary = [f"{stats.matches or 0} M"]
@@ -637,10 +660,22 @@ def _compact_pages(tour, row, career, role, view, evidence=None, opponent_only=F
                 summary.append(f"{stats.bowl_wickets or 0} W")
             heading = f"{label} · {season_team} · " + " / ".join(summary)
             blocks, body = _compact_stats(stats, view)
-            cards.append(_career_detail(heading, blocks, body))
-    cards.extend(_career_extras(None if opponent_only else career, view, evidence))
-    hint = "CMU · Tournament Statistics"
-    cards.append(([R.footer(hint)], f"<i>{hint}</i>"))
+            season_cards.append(_career_detail(heading, blocks, body))
+        cards.extend(_group_details(f"Season by season · {len(breakdown)} seasons", season_cards))
+    extras = list(_career_extras(None if opponent_only else career, view, evidence))
+    if opponent_only:
+        cards.extend(extras)
+    else:
+        more = []
+        for blocks, body in extras:
+            # Keep opponent records as a single discoverable section; fold
+            # franchise journey, form, records and milestones into More.
+            if body.startswith("<b>Against Teams"):
+                cards.append((blocks, body))
+            else:
+                more.append((blocks, body))
+        if more:
+            cards.extend(_group_details("More records · teams, form, milestones", more))
     return [(title + blocks, f"{header}\n\n{body}")
             for blocks, body in split_cards._batches(cards, min(3200, DEFAULT_CHUNK_LIMIT - len(header) - 2))]
 
