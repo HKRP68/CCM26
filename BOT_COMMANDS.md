@@ -223,6 +223,7 @@ All trait inventory commands answer in **DM**; `/traitlist` works anywhere.
 | `/cricinfo` | `/statsweb` `/recordsweb` | Open the cricket website: live scores, fixtures, news, team/player profiles, tables, records, Stats explorer and ground/pitch analysis |
 | `/seasons [competition] [\| player]` | — | 🏟 **League Seasons**: every season of a competition — champions, runners-up, Orange & Purple Caps, the running season's stage — with a card per season (its top batters and bowlers), **all-time** boards (runs, wickets, sixes, highest score, best figures, average, titles), and `/seasons <player>` for one player season by season |
 | `/tournamentstats` | — | Tournament stat leaderboards (top 25, ranks 11+ behind a tap) |
+| `/fieldingstats` | — | Six fielding leaderboards: Golden Hands, Butter Fingers, Luckiest Batter, Unluckiest Bowler, Safe Hands and Costliest Drop. Current season default; `\| Career` or `\| S6` selects history. Owner-only navigation and Close. |
 | `/cmuleaderboard` | `/leaderboard` `/lb` `/top` | The global leaderboard |
 | `/h2h` | `/headtohead` | Head-to-head record vs another player |
 | `/rank` | `/myrank` `/elo` | Your ranked rating, division and ladder position 📈 |
@@ -1557,3 +1558,7 @@ The Events Hub in the MiniApp uses the same official tournament data for sortabl
 ### Advanced `/statstour` selectors
 
 `/statstour Bumrah | S5 vs S6 | Bowl` compares recorded linked seasons. `/statstour Kohli | S5 | For ATK | Home | Win` combines franchise, season, venue and result. `/statstour Hardik | Captain | Both` uses recorded match captaincy, not today's captain. `Chase` and `Defend` select the side's actual innings order (batting second/first). `Form` takes the last five dated matching fixtures. `Vs Pace` and `Vs Spin` show batting runs, balls, average and strike rate from verified deliveries; a missing historical bowling style is unavailable, not guessed. All advanced selectors support the existing result, pitch and phase filters when evidence exists.
+
+### Fielding leaderboards
+
+`/fieldingstats` opens Golden Hands; `/fieldingstats Butter Fingers | S6` selects dropped catches in Season 6. `/fieldingstats Safe Hands | Career` requires at least 10 fully observed catching chances. `/fieldingstats Costliest Drop | Death` ranks individual lives by final batter score minus score before the drop (including runs on the drop delivery). All boards show recorded evidence only and label historical coverage gaps. Switch categories via the external owner-only keyboard; Close keeps the selected statistics visible.
