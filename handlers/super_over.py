@@ -2362,6 +2362,19 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     except Exception:
         logger.exception("Super Over match analysis failed (%s)", mid)
 
+    # The original tournament pin belongs to the regulation match, not a
+    # second announcement for the decider. Freeze it with the recorded result.
+    from services import live_match_centre as centre
+    main_state = so.get("main_state") or {}
+    if centre.eligible(main_state):
+        await centre.finish(context, main_state, f"{win['name']} {margin_text} · Super Over")
+        centre.refresh_rivals(context, main_state["tournament_id"], mid)
+        if main_state.get("pinned_msg_id"):
+            try:
+                await context.bot.unpin_chat_message(so["chat_id"], main_state["pinned_msg_id"])
+            except Exception:
+                pass
+
     # Clean up the live match state and the Super Over working state.
     try:
         from services.match_state_store import cleanup_state
