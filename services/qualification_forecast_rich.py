@@ -59,10 +59,39 @@ def _win_table(rows):
           f"{r['points_min']:g}" if r["points_min"]==r["points_max"] else
           f"{r['points_min']:g}–{r['points_max']:g}",chance(r),interval(r)] for r in rows],right=(0,1,2,3))
 
+def _key_wins(d):
+    rows=d["wins"]
+    if len(rows)<=7:
+        return rows
+    target=d["target"]
+    k=target["wins"] if target else len(rows)-1
+    choices={0,len(rows)-1,max(0,k-2),max(0,k-1),k,min(len(rows)-1,k+1),min(len(rows)-1,k+2)}
+    return [r for r in rows if r["wins"] in choices]
+
+
+def _proofs(data):
+    detail=data["detail"]
+    sub=[R.paragraph(data["forecast"]["nrr_note"]),
+         R.paragraph("Exact NRR targets require actual or entered scorecards; use What If in the Mini App.")]
+    for c in detail["cutoffs"]:
+        sub.append(R.paragraph([R.bold(f"{c['label']} · {c['status']}"),
+                                f" · rank bounds {c['best']}–{c['worst']}" if c.get("best") is not None else ""]))
+        if c.get("wins") is not None:
+            sub.append(R.paragraph(f"Guaranteed with {c['wins']} additional wins."))
+        for index,path in enumerate(p for p in c.get("paths",[]) if p):
+            if index>=2: break
+            runs=[R.bold("OR")," "] if index else []
+            for j,x in enumerate(path):
+                if j: runs.extend([" ",R.bold("AND")," "])
+                runs.append(_outcome(data,x["fixture_id"],x["outcome"])+" ("+_match(data,x["fixture_id"])+")")
+            sub.append(R.paragraph(runs))
+    return sub
+
+
 def blocks(data,picker=False,view="overview"):
     f=data.get("forecast") or {}
     if not f.get("available"):
-        return old.blocks(data,picker)
+        return old.blocks({**data,"reason":f.get("reason") or data.get("reason")},picker)
     teams,stats=_lookup(data)
     out=header(data)
     detail=data.get("detail")
@@ -110,6 +139,17 @@ def blocks(data,picker=False,view="overview"):
                 out.append(R.paragraph([R.bold(f"Target: {target['wins']} more wins")," · at least 80% of sampled finishes clear the cutoff even on adverse points ties."]))
             else:
                 out.append(R.paragraph("No sampled win count reaches the 80% conservative target."))
+            proof=next((x for x in detail["cutoffs"] if x["label"]==d["label"]),{})
+            if proof.get("wins") is not None and proof["wins"]>0:
+                out.append(R.paragraph(R.bold(f"Guaranteed: {proof['wins']} more wins.")))
+            must_win=[x for x in detail["rivals"] if x["cutoff"]==d["label"] and
+                any(fx["id"]==x["fixture_id"] for fx in detail["fixtures"]) and
+                all(c["best"]>d["cutoff"] for c in x["cases"] if
+                    c["outcome"]!=("team1" if _fixture(data,x["fixture_id"])["team1"]==t else "team2"))]
+            if must_win:
+                out.append(R.paragraph([R.bold("🔴 Must-win territory: "),
+                    ", ".join(_match(data,x["fixture_id"]) for x in must_win[:3]),
+                    " · any non-win eliminates on mathematical points bounds."]))
             if view.startswith("w") and view[1:].isdigit():
                 selected=int(view[1:])
                 out.append(_win_table([r for r in d["wins"] if r["wins"]==selected]) if selected<=team["remaining"] else R.paragraph("Win count exceeds remaining matches."))
@@ -121,8 +161,8 @@ def blocks(data,picker=False,view="overview"):
                     out.extend(_impact(data,item))
                 if not matches: out.append(R.paragraph("No remaining fixture against that opponent."))
             else:
-                out.append(R.details(R.bold("🎯 What if we win?"),[_win_table(d["wins"]),
-                    R.footer("PTS* = sampled final points range for exactly this many wins.")],is_open=True))
+                out.append(R.details(R.bold("🎯 What if we win?"),[_win_table(_key_wins(d)),
+                    R.footer("PTS* = sampled final points range for exactly this many wins. All counts in Mini App or /ctqual TEAM 2wins.")],is_open=True))
                 rivals=[x for x in d["impacts"] if not x["own"] and x["support"]]
                 if rivals:
                     sub=[]
@@ -134,8 +174,11 @@ def blocks(data,picker=False,view="overview"):
                     sub=[]
                     for x in own[:5]: sub.extend(_impact(data,x))
                     out.append(R.details(R.bold("🏏 Key remaining fixtures"),sub))
-        out.append(R.details(R.bold("📐 NRR & mathematical possibilities"),
-            [R.paragraph(f["nrr_note"]),*old._expanded(data)]))
+        if detail["fixtures"] and view=="overview":
+            out.append(R.details(R.bold(f"📅 Remaining matches ({len(detail['fixtures'])})"),
+                [R.paragraph(_match(data,x["id"])+(" · LIVE" if x["status"]=="live" else ""))
+                 for x in detail["fixtures"][:32]]))
+        out.append(R.details(R.bold("📐 NRR & mathematical possibilities"),_proofs(data)))
     else:
         out.append(old._table(("#","TEAM","PTS","CHANCE","Δ pp"),
             [[str(r["rank"]),f"{ICONS[stats[r['id']]['status']]} {old._short(r)}",
@@ -147,6 +190,7 @@ def blocks(data,picker=False,view="overview"):
         out.append(R.paragraph("Select a matching team below." if picker else "Tap a team for target wins and rival impacts."))
     out.append(R.footer("Estimated only · ✅/❌ are mathematical proofs. Equal-point ties split remaining places."))
     out.append(R.footer(f["assumption"]))
+    out.append(R.footer(f["tie_assumption"]))
     out.append(R.footer(f"Official snapshot · {data['updated'][:19]} UTC"))
     return out
 
