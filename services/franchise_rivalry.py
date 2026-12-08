@@ -38,6 +38,7 @@ def tournament_snapshot(session, tournament_id):
                       or bool(re.search(r'super[\s_-]*over', row.result_text or '', re.I)))
         matches.append(dict(
             fixture_id=row.id, team1=a.name, team2=b.name, winner=winner,
+            home_team=teams[row.home_team_id].name if row.home_team_id in (a.id, b.id) else None,
             result=result, super_over=super_over, simulated=bool(row.is_simulated),
             score1=dict(runs=row.inn1_runs, wickets=row.inn1_wickets),
             score2=dict(runs=row.inn2_runs, wickets=row.inn2_wickets),
