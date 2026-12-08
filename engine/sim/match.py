@@ -11,7 +11,7 @@ toss, innings, overs, sessions, rain, new balls, follow-on, declarations.
 from dataclasses import dataclass, replace
 from typing import List, Optional
 
-from engine import pitch_registry
+from engine import pitch_registry, death_rotation
 from engine.batter_confidence import maiden_pressure_hook
 from engine.realism import odi, odi_v2
 from engine.sim import (ball_aging, commentary, drama, factors, outcome,
@@ -436,7 +436,9 @@ class _Match:
                                 if self.fmt != "Test" else None)
                     res = outcome.resolve(cfg["outcome"]["base"][self._base_key()], mults, brng, cfg,
                                           bowler=bowler, fs=fs, shot_quality=shot_q, drop_chance=drop,
-                                          free_hit=inn.free_hit, weight_hook=rotation)
+                                          free_hit=inn.free_hit, weight_hook=rotation,
+                                          rotate_death_dots=death_rotation.active(
+                                              over_idx, self.fmt, (inn.max_overs or 0) * 6))
                 if ev_text:
                     self.drama_events.append({"innings": inn.number, "over": over_idx + 1,
                                               "kind": event.kind, "text": ev_text})

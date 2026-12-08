@@ -938,6 +938,11 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     # Final normalize
     _normalize(probs)
 
+    # Shift dot mass only, after all probability floors and tactical layers.
+    from engine import death_rotation
+    if not super_over and death_rotation.active(over - 1, "T20", total_overs * 6):
+        probs = death_rotation.redistribute(probs, dot="dot", single="1", double="2")
+
     # Roll the dice
     r = random.random() * 100.0
     cumul = 0.0

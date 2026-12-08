@@ -25,6 +25,7 @@ conditions, neutral conditions) and applies only the ratio.
 from dataclasses import dataclass
 from typing import Optional
 
+from engine import death_rotation
 from engine.sim import stadium as stadium_mod
 from engine.sim.situation import SituationMods
 
@@ -183,7 +184,8 @@ def _wicket_type(bowler, fs, rng, cfg):
 
 
 def resolve(base, mults, rng, cfg, *, bowler=None, fs=None, shot_quality=1.0,
-            drop_chance=0.0, bounds=None, free_hit=False, weight_hook=None):
+            drop_chance=0.0, bounds=None, free_hit=False, weight_hook=None,
+            rotate_death_dots=False):
     """Draw one delivery from ``base`` scaled by ``mults``."""
     lo, hi = bounds or (cfg["meta"]["standalone_bounds"]["min"],
                         cfg["meta"]["standalone_bounds"]["max"])
@@ -195,7 +197,24 @@ def resolve(base, mults, rng, cfg, *, bowler=None, fs=None, shot_quality=1.0,
     weights = apply_mults(base, mults)
     if weight_hook is not None:
         weights = weight_hook(weights)
-    bucket = rng.weighted(weights)
+    sampling_weights = weights
+    if rotate_death_dots:
+        # Keep converted dots separate from ordinary gap shots: the latter
+        # can become outfield fours. Preserve the original no-ball weights.
+        shifted = death_rotation.redistribute(
+            weights, single="RotationSingle", double="RotationDouble")
+        sampling_weights = {}
+        for key in weights:
+            sampling_weights[key] = shifted[key]
+            if key == "Dot":
+                for rotation_key in ("RotationSingle", "RotationDouble"):
+                    if rotation_key in shifted:
+                        sampling_weights[rotation_key] = shifted[rotation_key]
+    bucket = rng.weighted(sampling_weights)
+    if bucket == "RotationSingle":
+        return BallResult("Single", runs=1)
+    if bucket == "RotationDouble":
+        return BallResult("Double", runs=2)
 
     if bucket == "Extras":
         et = rng.weighted(cfg["outcome"]["extrasSplit"])

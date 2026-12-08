@@ -1,3 +1,50 @@
+# T20 death strike rotation — stronger follow-up (2026-12-08)
+
+- Raised the relative dot-weight transfer from 25% to 40%; same 80:20
+  singles/doubles split and same scope (full T20, overs 16–20).
+- Research context: CricketTaken reports 28.4% scoreless legal deliveries
+  (including scoreless wickets) in 1,243 IPL matches, 2008–2026, from Cricsheet:
+  https://crickettaken.in/indian-premier-league/records/most-dot-balls
+  A separate IPL model study reports 19.2% non-wicket dot labels in 2025
+  and 21.8% in 2026: https://arjunnamburi.github.io/ml_death_overs_ipl/
+  These are published benchmarks, not a local recalculation. 40% is an
+  initial gameplay tuning decision, not a fitted coefficient.
+- Added tools/audit_cricsheet_death.py for an exact reproducible latest-1000
+  match count from the official IPL JSON ZIP. Raw ZIP download failed in the
+  sandbox (DNS failure), so the real-data audit was not executed.
+- Updated four focused unit tests: isolated helper/test copies run with
+  `python -m unittest discover -s tests -v` in /tmp/rotation40: all 4 passed.
+  Full repository baseline, integration and calibration remain pending.
+  Next: run the audit against the Cricsheet ZIP, then compare actual simulated
+  death-phase results before merging PR #574. No production deployment.
+
+---
+
+# T20 death strike rotation — development branch (2026-12-08)
+
+- Implemented 25% relative dot-weight transfer (80% singles, 20% doubles)
+  only in overs 16–20 of full 120-ball T20 innings. Existing phase
+  definitions, boundary weights, wicket and extras weights remain unchanged.
+- `engine/death_rotation.py`: shared guard and pure conserved-mass transfer.
+- `engine/ball_outcome.py`: applies after wicket cap and all approach/trait
+  hooks for CIPL, tournament and shared sim deliveries (legacy and realism).
+- `services/probability_engine.py`: applies after normalization for interactive
+  ball-by-ball matches; excludes Super Overs.
+- `engine/sim/outcome.py`, `engine/sim/match.py`: standalone engine uses
+  separate converted-dot buckets so outfield-four promotion and no-ball
+  batting outcomes stay unchanged. `engine/sim/rng.py`: version marker bumped.
+- `tests/test_death_rotation.py`: four focused tests for scope, weight
+  conservation, unchanged boundary probability and both key schemes.
+- Tests: isolated copy of the exact new helper and tests run via
+  `python -m unittest discover -s tests -v` in /tmp/ccm26_rotation:
+  four passed. Full repository baseline and integration tests not run:
+  sandbox DNS could not resolve github.com for git checkout. No claims
+  about pre-existing failures. Next step: run the repo test suite and T20
+  calibration on this development branch before merging; verify both
+  legacy and realism live match modes. No production deployment performed.
+
+---
+
 # Tournament Dynamics — Advanced Team Management & Captaincy System
 
 ### Post-merge follow-up — website activation control (DONE, this session)
