@@ -1,5 +1,6 @@
 """Advanced /statstour selectors. Read-only, competition-scoped, evidence first."""
 import re
+import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 from collections import defaultdict
@@ -94,6 +95,12 @@ def _sources(session, tour):
             number = int(named.group(1))
         else:
             number = getattr(source, "season_number", None)
+            if kind == "s":
+                try:
+                    snapshot = json.loads(source.franchise_results_json or "{}")
+                    number = snapshot.get("season_number") if isinstance(snapshot, dict) else None
+                except (TypeError, ValueError):
+                    number = None
         sources.append((kind, source, number))
     return sources
 
