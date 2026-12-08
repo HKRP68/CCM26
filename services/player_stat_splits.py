@@ -304,7 +304,7 @@ def group_labels(filters):
                                 zip((RESULTS, PITCH_NAMES, PHASES), group) if value)
 
 
-def career_match_evidence(session, tour, row):
+def career_match_evidence(session, tour, row, *, filters=None):
     """Opponent/recent figures from recorded matches only; never infer opponents.
 
     Old archives without team/identity metadata are reported as missing coverage.
@@ -315,6 +315,8 @@ def career_match_evidence(session, tour, row):
     from services.tournament_service import CareerStats
     from types import SimpleNamespace
 
+    filtered = filters is not None and any(filters)
+    phases = bool(filtered and filters[2])
     opponents = {}
     recent = []
     missing = 0
@@ -325,8 +327,8 @@ def career_match_evidence(session, tour, row):
         source = session.get(Tournament if kind == "t" else StatsSeason, ident)
         if source is None:
             continue
-        matches = (live_matches(session, ident, phases=False, name=key(row.name))
-                   if kind == "t" else saved_matches(session, source, phases=False, name=key(row.name), require_opponents=True))
+        matches = (live_matches(session, ident, phases=phases, name=key(row.name))
+                   if kind == "t" else saved_matches(session, source, phases=phases, name=key(row.name), require_opponents=True))
         if matches is None:
             missing_seasons += 1
             continue
@@ -346,14 +348,23 @@ def career_match_evidence(session, tour, row):
                     continue
                 grouped[opponent].append(player)
             for opponent, players in grouped.items():
-                figures = [player["totals"] for player in players]
+                if filtered:
+                    report = Report()
+                    report.add_season([{**match, "players": players}], key(row.name), filters)
+                    missing += report.unavailable_matches
+                    if not report.total.matches:
+                        continue
+                    sub = report.total
+                    figures = [(sub.runs, sub.faced, sub.outs, sub.wickets, sub.conceded, sub.legal)]
+                else:
+                    figures = [player["totals"] for player in players]
                 entry = opponents.setdefault(key(opponent), (opponent, Split()))
                 summary = entry[1]
                 summary.add_match(figures)
                 if not hasattr(summary, "full_stats"):
                     summary.full_stats = CareerStats(row.name)
                     summary.full_matches = 0
-                if all(isinstance(player.get("full"), dict) for player in players):
+                if not filtered and all(isinstance(player.get("full"), dict) for player in players):
                     for player in players:
                         summary.full_stats.add(SimpleNamespace(**player["full"]))
                     summary.full_matches += 1
