@@ -115,7 +115,33 @@ def _render(data, picker=False):
                      f"{live.get('runs')}/{live.get('wickets')} · {escape(live['overs'])}"
                      + (f" · {remaining} legal balls left" if remaining is not None else ""))
     lines.append(f"<i>Official snapshot · {escape(data['updated'][:19])} UTC</i>")
-    return "\n".join(lines)
+    html = "\n".join(lines)
+    if len(R.html_parts(html)) == 1:
+        return html
+    # The generic rich helper can split long HTML edits into new messages.
+    # This surface must never do so. Retain the compact table and takeaway,
+    # and direct readers to the Mini App for omitted detail.
+    compact = [f"<b>🏁 QUALIFICATION RACE</b>",
+               f"{escape(data['name'][:120])} · {escape(data['stage'][:120])}"]
+    if d:
+        team = d["team"]
+        compact.append(f"<b>{escape(team['name'][:120])}</b> · {team['remaining']} left")
+        for c in d["cutoffs"][:4]:
+            compact.append(f"Top {c['cutoff']} · <b>{escape(c['status'])}</b>")
+            if c.get("best") is not None:
+                compact.append(f"Final rank bounds: {c['best']}–{c['worst']}")
+            if c.get("wins") is not None and c["wins"] > 0:
+                compact.append(f"{c['wins']} more wins guarantee this cutoff.")
+    compact.append("<pre> # TEAM       P PTS MAX    NRR")
+    for row in data["table"][:20]:
+        code = escape(row["short_name"][:9].ljust(9))
+        maximum = "?" if row["max_points"] is None else f"{row['max_points']:g}"
+        compact.append(f"{row['rank']:2} {code} {row['played']:2} {row['points']:3g} "
+                       f"{maximum:>3} {row['nrr']:+6.3f}")
+    compact.extend(["</pre>", "PTS = official · MAX = highest attainable.",
+                    "Unknown NRR ties stay unresolved. Full paths and scorecards in the Mini App.",
+                    f"<i>Official snapshot · {escape(data['updated'][:19])} UTC</i>"])
+    return "\n".join(compact)
 
 
 async def ctqual_handler(update, context):
