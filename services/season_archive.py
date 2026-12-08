@@ -289,7 +289,7 @@ def archive_tournament(session, tour):
                          player_duels_json=json.dumps(archived_duels(session, tour.id)),
                          franchise_results_json=json.dumps(tournament_snapshot(session, tour.id)),
                          player_match_stats_json=json.dumps(
-                             live_matches(session, tour.id, phases=True), separators=(",", ":")))
+                             live_matches(session, tour.id, phases=True, fielding=True), separators=(",", ":")))
     session.add(season)
     session.flush()
     rows = (session.query(TournamentPlayerStats)

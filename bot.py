@@ -86,7 +86,7 @@ from handlers.buy import (
 from handlers.team import (teamname_handler, teamcolour_handler, purse_handler,
                            stats_handler, statscl_handler)
 from handlers.tournament import (
-    statstour_handler, statstour_callback, tournamentstats_handler, tournamentstats_callback,
+    statstour_handler, statstour_callback, tournamentstats_handler, tournamentstats_callback, fieldingstats_handler,
 )
 from handlers.tournament_duels import tvs_handler, svs_handler, th2h_handler
 from handlers.franchise_rivalry import frivalry_handler
@@ -555,6 +555,7 @@ BOT_MENU_COMMANDS = (
     ("statscl", "View any Challenge League player's stats"),
     ("statstour", "View a player's active-tournament stats"),
     ("tournamentstats", "Tournament stat leaderboards"),
+    ("fieldingstats", "Catching and dropped-catch leaderboards"),
     ("cmuleaderboard", "View the leaderboard"),
     ("myprofile", "View your profile"),
     ("membership", "View your membership, perks and the plans 💳"),
@@ -1742,6 +1743,7 @@ def main():
         app.add_handler(CommandHandler("th2h", th2h_handler))
         app.add_handler(CommandHandler(["frivalry", "frh2h"], frivalry_handler))
         app.add_handler(CommandHandler("tournamentstats", tournamentstats_handler))
+        app.add_handler(CommandHandler("fieldingstats", fieldingstats_handler))
         app.add_handler(CallbackQueryHandler(tournamentstats_callback, pattern=r"^tstat_"))
         # 🏟 League Seasons: every season of a competition, its champions and
         # its players' stats (services/league_season_service.py).
