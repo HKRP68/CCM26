@@ -1,0 +1,16 @@
+/* Scoped to the Qualification Race, never changes the official table. */
+#tn-race-root .race-card { margin-bottom: .8rem; }
+#tn-race-root .race-scroll { overflow-x: auto; }
+#tn-race-root .race-table th, #tn-race-root .race-table td { padding: .38rem .26rem; font-size: .73rem; white-space: nowrap; }
+#tn-race-root .race-team { border: 0; background: transparent; color: inherit; padding: .25rem 0; text-align: left; font-weight: 700; min-height: 36px; cursor: pointer; }
+#tn-race-root .race-table .race-detail-cell { white-space: normal; text-align: left; padding: .65rem .35rem; }
+#tn-race-root .race-detail { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+#tn-race-root .race-cutoff, #tn-race-root .race-fixture { margin: .55rem 0; padding: .55rem 0; border-top: 1px solid var(--border, #80808040); text-align: left; }
+#tn-race-root details { margin: .4rem 0; }
+#tn-race-root summary { cursor: pointer; font-weight: 600; padding: .3rem 0; }
+#tn-race-root label { display: block; margin: .45rem 0; font-size: .82rem; }
+#tn-race-root select, #tn-race-root input:not([type=checkbox]) { display: block; width: 100%; box-sizing: border-box; margin-top: .25rem; padding: .5rem; border: 1px solid var(--border, #80808050); border-radius: 6px; background: var(--card, transparent); color: inherit; }
+#tn-race-root .race-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+#tn-race-root fieldset { min-width: 0; padding: .4rem; border: 1px solid var(--border, #80808050); border-radius: 6px; }
+#tn-race-root .race-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
+#tn-race-root [hidden] { display: none !important; }
