@@ -210,6 +210,37 @@ def _matchups(line, detail, official, lines, *, lookup=None, reconstructed=None)
     return {f"{family}:{phase}": values for (family, phase), values in groups.items()}
 
 
+def _duel_matchups(line, official, lines, lookup, reconstructed):
+    """Legacy per-bowler encounters can recover full-innings splits only.
+
+    The duel counters exclude run-outs and may differ on old extras handling;
+    accept them only when runs, balls and dismissals reconcile exactly.
+    """
+    if lookup is None:
+        return None
+    encounters = next((other.get("player_duels") for other in lines
+                       if isinstance(other.get("player_duels"), list)), [])
+    groups = defaultdict(lambda: [0] * len(_FIELDS))
+    for encounter in encounters:
+        batter = encounter.get("batter") or {}
+        bowler = encounter.get("bowler") or {}
+        if key(batter.get("team")) != key(line.get("team_name")) or key(batter.get("name")) != key(line.get("name")):
+            continue
+        if batter.get("roster_id") is not None and line.get("roster_id") is not None and str(batter["roster_id"]) != str(line["roster_id"]):
+            continue
+        family, inferred = _matchup_family(dict(bowler=bowler.get("name"), bowler_id=bowler.get("player_id"),
+            bid=bowler.get("roster_id"), opponent=bowler.get("team"), bowler_style=bowler.get("bowl_style")), lines, lookup)
+        if not family:
+            return None
+        values = groups[family]
+        for index, field in enumerate(("runs", "balls", "dismissals")):
+            values[index] += int(encounter.get(field) or 0)
+    if not groups or [sum(value[i] for value in groups.values()) for i in range(3)] != official[:3]:
+        return None
+    reconstructed.add("duels")
+    return {f"{family}:all": values for family, values in groups.items()}
+
+
 def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None,
              home=None, first=None, stage=None, captains=None, matchup_lookup=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
@@ -243,6 +274,8 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
         provenance = set()
         matchups = _matchups(line, detail, official, lines, lookup=matchup_lookup,
                              reconstructed=provenance)
+        if matchups is None and matchup_lookup is not None:
+            matchups = _duel_matchups(line, official, lines, matchup_lookup, provenance)
         players.append(dict(
             name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
             venue_side=("home" if side == home else "away") if home is not None and side is not None else None,
