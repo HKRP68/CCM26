@@ -1,3 +1,11 @@
+## 2026-12-08 — Complete pinned Live Match Centre
+
+- Added services/live_match_centre.py: public scorecard facts, nine native expandable sections, shared official ranking/Nrr projection and forecast data, scoped fixture IDs, cached target equations, coalesced edits to the exact existing pin.
+- Tournament CIPL/Challenge League and Lets Play start, recorded over, innings-break, pause/resume, Super Over and final lifecycle hooks. Original match action permissions and regular gameplay/timers are untouched. No separate compact pin or second live centre.
+- Optional opponent-only /livematch command opens or refreshes the same message. Existing cleanup/unpin at end preserved.
+- NRR targets conditional on exact minimum chase winning score or full-quota defense; no arbitrary future score assumptions. Qualification estimates remain conditional outcomes, not live win odds. Final movement uses latest available same-stage live snapshot and may include other results.
+- Tests: tests/test_live_match_centre.py added. git ls-remote failed with Could not resolve host: github.com; full tests not run. Verify on staging: start and pin, both captain buttons, overs/wides, innings break, simultaneous fixtures, pause/resume and Super Over final, no duplicate pin; run existing message-update, saved-match, qualification and Super Over regressions.
+
 ## 2026-12-08 — Forecast-first qualification race
 
 - Added services/qualification_forecast.py: seeded 30k joint-outcome simulations, neutral and smoothed win/loss strength models, point-tie envelopes, exact-win conditional sampling, projected cutoff, rival swings and reconstructed latest-result trends. Capped NumPy and JSON caches. No changes to gameplay, results, Drama Engine, or official ranking logic.
