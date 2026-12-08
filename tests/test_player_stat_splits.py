@@ -306,3 +306,104 @@ def test_statstour_override_composes_with_filters(competition, monkeypatch):
     assert "1 wkt · 3 runs off 1 ball" in body
     assert "4 runs off 1 ball" not in body
     assert "Losses · Green · Powerplay" in body
+
+
+def test_statstour_owner_only_controls_and_close(monkeypatch):
+    from handlers import tournament as handler
+
+    sent = SimpleNamespace(message_id=7)
+    message = SimpleNamespace(chat_id=42)
+    update = SimpleNamespace(message=message, effective_user=SimpleNamespace(id=100))
+    context = SimpleNamespace(bot_data={}, job_queue=None)
+    monkeypatch.setattr(handler.R, "reply_rich", AsyncMock(return_value=sent))
+    monkeypatch.setattr(handler.R, "edit_rich", AsyncMock(return_value=True))
+    views = {mode: [([], mode), ([], mode + " 2")] for mode in ("bat", "bowl", "both")}
+    asyncio.run(handler._send_stats_card(update, context, views, "bowl"))
+    token, state = next(iter(context.bot_data["statstour_cards"].items()))
+    query = SimpleNamespace(data=f"stour_{token}_bat", from_user=SimpleNamespace(id=200),
+                            message=SimpleNamespace(chat_id=42, message_id=7),
+                            answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+    callback = SimpleNamespace(callback_query=query)
+    asyncio.run(handler.statstour_callback(callback, context))
+    assert state["mode"] == "bowl"
+    assert query.answer.await_args.kwargs["show_alert"]
+    handler.R.edit_rich.assert_not_awaited()
+
+    query.from_user.id = 100
+    asyncio.run(handler.statstour_callback(callback, context))
+    assert state["mode"] == "bat"
+    assert handler.R.edit_rich.await_args.args[2] == "bat\n<i>Page 1/2</i>"
+    query.data = f"stour_{token}_next"
+    asyncio.run(handler.statstour_callback(callback, context))
+    assert state["page"] == 1
+    query.data = f"stour_{token}_close"
+    asyncio.run(handler.statstour_callback(callback, context))
+    query.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+    assert token not in context.bot_data["statstour_cards"]
+    assert handler.R.edit_rich.await_count == 2
+
+
+def test_statstour_opponents_use_recorded_matches_and_filters(competition, monkeypatch):
+    from handlers import tournament as handler
+    from models import Tournament, TournamentPlayerStats
+    from services import player_stat_splits as splits, season_archive
+
+    sessions, (tour_id, _, _) = competition
+    monkeypatch.setattr(handler, "get_session", sessions)
+    with sessions.begin() as session:
+        tour = session.get(Tournament, tour_id)
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+        opponents, recent, missing, unavailable = splits.career_match_evidence(session, tour, row)
+        assert [name for name, _ in opponents] == ["Rajasthan Royals"]
+        assert opponents[0][1].matches == 7
+        assert opponents[0][1].runs == 280
+        assert opponents[0][1].full_matches == 7
+        assert not missing and not unavailable
+        filters = splits.parse_filters(["Loss", "Green", "PP"])
+        opponents, _, _, _ = splits.career_match_evidence(session, tour, row, filters=filters)
+        assert opponents[0][1].runs == 4
+        assert opponents[0][1].wickets == 1
+        saved = season_archive.archive_tournament(session, tour)
+        matches = splits.saved_matches(session, saved, phases=True, require_opponents=True)
+        assert matches[0]["players"][0]["opponent"] == "Rajasthan Royals"
+        # Do not keep a second copy of this still-live season in the competition.
+        session.delete(saved)
+
+    update = _update()
+    asyncio.run(handler.statstour_handler(
+        update, SimpleNamespace(args=f"#{tour_id} Virat | Vs Rajasthan | Bowl | Loss | Green | PP".split())))
+    body = "\n".join(call.args[0] for call in update.message.reply_text.await_args_list)
+    assert "vs Rajasthan Royals" in body
+    assert "Wkts <b>1</b>" in body
+    assert "This Season Stats" not in body
+
+
+def test_statstour_compact_default_groups_history():
+    from handlers import tournament as handler
+    from services.tournament_service import CareerStats
+    from services.player_stat_splits import Split
+
+    row = CareerStats("Bumrah")
+    row.team_name = "Bihar"
+    row.matches = 4
+    row.bowl_wickets = 8
+    career = CareerStats("Bumrah")
+    career.add(row)
+    career.seasons = 2
+    career.breakdown = [("Season 5", row), ("Season 6", row)]
+    opponents = [("ATK", Split(matches=2, wickets=4))]
+    pages = handler._compact_pages(SimpleNamespace(name="CMU"), row, career,
+                                   "Bowler", "bowl", (opponents, [], 0, 0))
+    blocks, _ = pages[0]
+    details = [block for block in blocks if block["type"] == "details"]
+    assert sum(bool(block.get("is_open")) for block in details) == 1
+    assert len(details) <= 5
+    body = "\n".join(text for _, text in pages)
+    assert "Season by season" in body
+    assert "Season 5 · Bihar" in body
+    assert "Against Teams" in body and "vs ATK" in body
+    assert "Career Records" in body and "Career Milestones" in body
+    # HTML fallback cannot contain nested expandable blockquotes.
+    import re
+    assert all("<blockquote expandable>" not in part
+               for part in re.findall(r"<blockquote expandable>(.*?)</blockquote>", body, re.S))

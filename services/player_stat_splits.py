@@ -116,8 +116,10 @@ def _player_result(result, side, winner):
     return None
 
 
-def _players(lines, result, winner, sides, user_sides, *, phases, name=None):
+def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
+    from services import tournament_service as ts
+    full = ts._aggregate_player_stats([(None, lines)])
     players = []
     for line in lines:
         player_name = line.get("name")
@@ -127,8 +129,12 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None):
         if not (any(official) or line.get("batted") or line.get("bowled")):
             continue
         side = sides.get(key(line.get("team_name"))) or user_sides.get(str(line.get("user_id")))
+        opponents = [label for ident, label in (team_names or {}).items() if ident != side]
+        opponent = opponents[0] if side in (team_names or {}) and len(opponents) == 1 else None
         players.append(dict(
-            name=player_name, result=_player_result(result, side, winner), totals=official,
+            name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
+            opponent=opponent, result=_player_result(result, side, winner), totals=official,
+            full=full.get(ts.player_identity(line)),
             phases=_phase_stats(line, detail, official) if phases else None,
         ))
     return players
@@ -164,19 +170,24 @@ def live_matches(session, tournament_id, *, phases, name=None):
             else:
                 result = "tie"
         winner = match.winner_team_id if match.winner_team_id in ids else None
-        players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name)
+        players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name,
+                           team_names={tid: names[tid] for tid in ids if tid in names})
         if players:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type
-            matches.append(dict(pitch=key(pitch), players=players))
+            matches.append(dict(pitch=key(pitch), players=players,
+                                when=(match.completed_at.isoformat() if match.completed_at else None)))
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
-    if matches is not None:
+    if matches is not None and (not require_opponents or
+            all("opponent" in player and "full" in player
+                for match in matches for player in match.get("players", []))):
         return matches
+    legacy_matches = matches
 
     # League Seasons also archived full scorecards before player splits existed.
     evidence = (session.query(LeagueRecordConfig.archive_json)
@@ -186,7 +197,7 @@ def saved_matches(session, saved, *, phases, name=None):
                 .order_by(LeagueSeason.id).first())
     old_matches = _json(evidence[0], list) if evidence else None
     if old_matches is None:
-        return None
+        return legacy_matches
     match_ids = {m["match_id"] for m in old_matches if m.get("match_id")}
     pitches = dict(session.query(Match.id, Match.pitch_type).filter(Match.id.in_(match_ids)))
     results = (_json(saved.franchise_results_json, dict) or {}).get("matches", [])
@@ -207,10 +218,12 @@ def saved_matches(session, saved, *, phases, name=None):
                 result = "no result"
         lines = [line for line in match.get("lines") or [] if isinstance(line, dict)]
         players = _players(lines, result, winner if winner in sides else None,
-                           sides, {}, phases=phases, name=name)
+                           sides, {}, phases=phases, name=name,
+                           team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)})
         if players:
             pitch = lines[0].get("played_pitch") or pitches.get(match.get("match_id"))
-            matches.append(dict(pitch=key(pitch), players=players))
+            matches.append(dict(pitch=key(pitch), players=players,
+                                when=official.get("when")))
     return matches
 
 
@@ -289,3 +302,76 @@ def group_labels(filters):
     for group in product(*(values or (None,) for values in filters)):
         yield group, " · ".join(labels[value] for labels, value in
                                 zip((RESULTS, PITCH_NAMES, PHASES), group) if value)
+
+
+def career_match_evidence(session, tour, row, *, filters=None):
+    """Opponent/recent figures from recorded matches only; never infer opponents.
+
+    Old archives without team/identity metadata are reported as missing coverage.
+    Names are scoped to the linked competition, and no aliases are guessed.
+    """
+    from models import StatsSeason, Tournament
+    from services import season_archive as archive
+    from services.tournament_service import CareerStats
+    from types import SimpleNamespace
+
+    filtered = filters is not None and any(filters)
+    phases = bool(filtered and filters[2])
+    opponents = {}
+    recent = []
+    missing = 0
+    missing_seasons = 0
+    refs = dict.fromkeys([archive.tour_ref(tour.id), *archive.effective_refs(session, tour)])
+    for ref in refs:
+        kind, ident = archive._parse_ref(ref)
+        source = session.get(Tournament if kind == "t" else StatsSeason, ident)
+        if source is None:
+            continue
+        matches = (live_matches(session, ident, phases=phases, name=key(row.name))
+                   if kind == "t" else saved_matches(session, source, phases=phases, name=key(row.name), require_opponents=True))
+        if matches is None:
+            missing_seasons += 1
+            continue
+        for match in matches:
+            grouped = defaultdict(list)
+            for player in match.get("players", []):
+                if key(player.get("name")) != key(row.name):
+                    continue
+                pid = getattr(row, "player_id", None)
+                if pid is not None and player.get("player_id") != pid:
+                    if player.get("player_id") is None:
+                        missing += 1
+                    continue
+                opponent = player.get("opponent")
+                if not opponent:
+                    missing += 1
+                    continue
+                grouped[opponent].append(player)
+            for opponent, players in grouped.items():
+                if filtered:
+                    report = Report()
+                    report.add_season([{**match, "players": players}], key(row.name), filters)
+                    missing += report.unavailable_matches
+                    if not report.total.matches:
+                        continue
+                    sub = report.total
+                    figures = [(sub.runs, sub.faced, sub.outs, sub.wickets, sub.conceded, sub.legal)]
+                else:
+                    figures = [player["totals"] for player in players]
+                entry = opponents.setdefault(key(opponent), (opponent, Split()))
+                summary = entry[1]
+                summary.add_match(figures)
+                if not hasattr(summary, "full_stats"):
+                    summary.full_stats = CareerStats(row.name)
+                    summary.full_matches = 0
+                if not filtered and all(isinstance(player.get("full"), dict) for player in players):
+                    for player in players:
+                        summary.full_stats.add(SimpleNamespace(**player["full"]))
+                    summary.full_matches += 1
+                    summary.full_stats.matches = summary.full_matches
+                if match.get("when"):
+                    stat = Split()
+                    stat.add_match(figures)
+                    recent.append((match["when"], source.name, opponent, stat))
+    recent.sort(key=lambda item: item[0], reverse=True)
+    return sorted(opponents.values(), key=lambda item: (-item[1].matches, item[0].casefold())), recent[:5], missing, missing_seasons
