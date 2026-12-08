@@ -270,6 +270,15 @@ def report(session, tour, row, query, filters, opponent=None):
         missing = unavailable = 0
         if matches is None:
             unavailable = 1
+        else:
+            # Even a nonempty archive can cover only part of the player's
+            # recorded appearances. Compare known scorecards with season totals.
+            stored, _ = _aggregate_rows(session, kind, source, row, own)
+            known = sum(1 for match in matches if any(
+                _player_matches(player, row) is True and
+                (not own or splits.key(player.get("team")) == own)
+                for player in match.get("players", [])))
+            missing += max(0, (stored.matches or 0) - known)
         for match in matches or []:
             accepted = []
             figures = []
@@ -322,6 +331,14 @@ def report(session, tour, row, query, filters, opponent=None):
             teams.update(selection.teams)
         return [Selection("Linked-season totals", total, True, tuple(sorted(teams, key=str.casefold))), *output]
     if all_opponents:
+        if query.form:
+            # "Form" means five matches overall, not five for every opponent.
+            recent_records = sorted(combined, key=lambda record: record[0] or "", reverse=True)[:5]
+            allowed = {id(player) for record in recent_records for player in record[2]}
+            opponent_groups = {key: [record for record in records
+                                    if any(id(player) in allowed for player in record[2])]
+                               for key, records in opponent_groups.items()}
+            opponent_groups = {key: records for key, records in opponent_groups.items() if records}
         return [_rollup("Recorded opponent coverage", combined, row, query, missing=missing_total,
                         missing_seasons=unavailable_total)] + [
             _rollup(f"{season + ' · ' if season else ''}vs {name}", records, row, query)
