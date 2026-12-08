@@ -158,6 +158,8 @@ class Projection:
         if team_id not in (f.team1_id, f.team2_id):
             raise ValueError("The selected team does not play this fixture.")
         other = f.team2_id if team_id == f.team1_id else f.team1_id
+        if any(not isinstance(s, dict) for s in specs):
+            raise ValueError("Invalid fixture scenario.")
         if any(s.get("fixture_id") == fixture_id for s in specs):
             raise ValueError("Remove this fixture from the existing scenarios first.")
         base = self.project(list(specs))
