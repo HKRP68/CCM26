@@ -35,6 +35,7 @@ def snapshot(state, striker, bowler):
                 bowl_runs=int(bowl.get('runs') or 0),bowl_wickets=int(bowl.get('wickets') or 0),
                 batter=striker.get('name'),batter_id=striker.get('player_id'),rid=rid,
                 bowler=bowler.get('name'),bowler_id=bowler.get('player_id'),bid=bid,
+                bowler_style=bowler.get('bowl_style'),
                 pair=[dict(name=p.get('name'),rid=p.get('roster_id')) for p in pair])
 
 
@@ -68,6 +69,7 @@ def capture(state, before, outcome, *, dismissed=None):
     starts.setdefault(str(before['innings']),dict(complete=before['runs']==0 and before['wickets']==0 and before['legal']==0,
                                                   legal=before['legal'],runs=before['runs']))
     row = {k:before[k] for k in ('innings','phase','team','opponent','batter','batter_id','rid','bowler','bowler_id','bid','pair')}
+    row['bowler_style'] = before.get('bowler_style')
     row.update(seq=len(stream)+1,legal=not illegal,
                team_runs=int(state.get('total_runs') or 0)-before['runs'],
                bat_runs=int(bat.get('runs') or 0)-before['bat_runs'],
