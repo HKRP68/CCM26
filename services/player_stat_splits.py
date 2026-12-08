@@ -116,7 +116,7 @@ def _player_result(result, side, winner):
     return None
 
 
-def _players(lines, result, winner, sides, user_sides, *, phases, name=None):
+def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
     players = []
     for line in lines:
@@ -127,8 +127,11 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None):
         if not (any(official) or line.get("batted") or line.get("bowled")):
             continue
         side = sides.get(key(line.get("team_name"))) or user_sides.get(str(line.get("user_id")))
+        opponents = [label for ident, label in (team_names or {}).items() if ident != side]
+        opponent = opponents[0] if side in (team_names or {}) and len(opponents) == 1 else None
         players.append(dict(
-            name=player_name, result=_player_result(result, side, winner), totals=official,
+            name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
+            opponent=opponent, result=_player_result(result, side, winner), totals=official,
             phases=_phase_stats(line, detail, official) if phases else None,
         ))
     return players
@@ -164,10 +167,12 @@ def live_matches(session, tournament_id, *, phases, name=None):
             else:
                 result = "tie"
         winner = match.winner_team_id if match.winner_team_id in ids else None
-        players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name)
+        players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name,
+                           team_names={tid: names[tid] for tid in ids if tid in names})
         if players:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type
-            matches.append(dict(pitch=key(pitch), players=players))
+            matches.append(dict(pitch=key(pitch), players=players,
+                                when=(match.completed_at.isoformat() if match.completed_at else None)))
     return matches
 
 
@@ -207,10 +212,12 @@ def saved_matches(session, saved, *, phases, name=None):
                 result = "no result"
         lines = [line for line in match.get("lines") or [] if isinstance(line, dict)]
         players = _players(lines, result, winner if winner in sides else None,
-                           sides, {}, phases=phases, name=name)
+                           sides, {}, phases=phases, name=name,
+                           team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)})
         if players:
             pitch = lines[0].get("played_pitch") or pitches.get(match.get("match_id"))
-            matches.append(dict(pitch=key(pitch), players=players))
+            matches.append(dict(pitch=key(pitch), players=players,
+                                when=official.get("when")))
     return matches
 
 
@@ -289,3 +296,53 @@ def group_labels(filters):
     for group in product(*(values or (None,) for values in filters)):
         yield group, " · ".join(labels[value] for labels, value in
                                 zip((RESULTS, PITCH_NAMES, PHASES), group) if value)
+
+
+def career_match_evidence(session, tour, row):
+    """Opponent/recent figures from recorded matches only; never infer opponents.
+
+    Old archives without team/identity metadata are reported as missing coverage.
+    Names are scoped to the linked competition, and no aliases are guessed.
+    """
+    from models import StatsSeason, Tournament
+    from services import season_archive as archive
+
+    opponents = {}
+    recent = []
+    missing = 0
+    missing_seasons = 0
+    refs = dict.fromkeys([archive.tour_ref(tour.id), *archive.effective_refs(session, tour)])
+    for ref in refs:
+        kind, ident = archive._parse_ref(ref)
+        source = session.get(Tournament if kind == "t" else StatsSeason, ident)
+        if source is None:
+            continue
+        matches = (live_matches(session, ident, phases=False, name=key(row.name))
+                   if kind == "t" else saved_matches(session, source, phases=False, name=key(row.name)))
+        if matches is None:
+            missing_seasons += 1
+            continue
+        for match in matches:
+            grouped = defaultdict(list)
+            for player in match.get("players", []):
+                if key(player.get("name")) != key(row.name):
+                    continue
+                pid = getattr(row, "player_id", None)
+                if pid is not None and player.get("player_id") != pid:
+                    if player.get("player_id") is None:
+                        missing += 1
+                    continue
+                opponent = player.get("opponent")
+                if not opponent:
+                    missing += 1
+                    continue
+                grouped[opponent].append(player["totals"])
+            for opponent, figures in grouped.items():
+                entry = opponents.setdefault(key(opponent), (opponent, Split()))
+                entry[1].add_match(figures)
+                if match.get("when"):
+                    stat = Split()
+                    stat.add_match(figures)
+                    recent.append((match["when"], source.name, opponent, stat))
+    recent.sort(key=lambda item: item[0], reverse=True)
+    return sorted(opponents.values(), key=lambda item: (-item[1].matches, item[0].casefold())), recent[:5], missing, missing_seasons
