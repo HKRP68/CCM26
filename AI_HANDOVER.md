@@ -1,3 +1,28 @@
+# Protect existing drama from death rotation (2026-12-08)
+
+PR #574 was merged. Follow-up review found the 40% dot transfer occurs after
+the calibrated chase hook and could undo its win/tie solve. The /sim Balanced
+Drama momentum holder also captured pre-transfer weights rather than the
+actual sampling weights.
+
+- engine/death_rotation.py: explicit protected-delivery gate.
+- engine/ball_outcome.py: honor protected distributions, and when rotation
+  does occur give /sim momentum the actual final weights.
+- services/cipl_match.py: protect calibrated chase, explicit clutch and
+  scenario convergence/finale deliveries. Normal death deliveries still get
+  the 40% transfer; this deliberately exempts the live chase controller
+  window (normally the last 30 balls of non-official CIPL/letsplay chases).
+- services/sim_match.py: pass the existing drama holder into the sampler.
+- tests/test_death_rotation.py and tests/test_final_over_drama.py: add guard
+  regression and live controller wiring test.
+- No changes to drama presets, activation probabilities, tension, momentum
+  formulas, chase targets, boundary multipliers or scripted outcomes.
+- Full match tests not executed in this connector-only session; no baseline
+  claim. Next: run focused death rotation, final-over and drama integration
+  suites and compare seeded chase calibration before merging.
+
+---
+
 # T20 death strike rotation — stronger follow-up (2026-12-08)
 
 - Raised the relative dot-weight transfer from 25% to 40%; same 80:20
