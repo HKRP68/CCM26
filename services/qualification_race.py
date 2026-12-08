@@ -4,6 +4,8 @@ Unknown future scorecards are adversarial ties, not zero-NRR predictions.
 Points-only proofs are valid only when points is the first ranking criterion.
 """
 from collections import Counter
+from hashlib import sha256
+import json
 from datetime import datetime, timezone
 from itertools import product
 from types import SimpleNamespace
@@ -20,8 +22,8 @@ def awards(points):
     return ((w, l), (l, w), (t, t), (n, n))
 
 
-@lru_cache(maxsize=64)
-def _solve(base, fixtures, points, selected, cutoff, fixed=()):
+@lru_cache(maxsize=512)
+def _solve(base, fixtures, points, selected, cutoff, fixed=(), scope=()):
     """Return conservative best/worst rank and guaranteed win count.
 
     Each fixture is one joint outcome; equal points are unresolved. Cache
@@ -158,7 +160,17 @@ def snapshot(session, tour):
     elif tour.knockout_generated:
         # Legacy bracket seed overrides must not be inferred from a table.
         supported = False
+    revision = sha256(json.dumps([
+        tour.id, stage.id if stage else None, stage.source_revision if stage else None,
+        stage.config if stage else getattr(tour, "tiebreak", None), points,
+        [(r.id, r.points, r.won, r.runs_for, r.balls_for, r.runs_against, r.balls_against)
+         for r in rows],
+        [(f.id, f.team1_id, f.team2_id, "open" if f.status != "completed" else "completed",
+          f.winner_team_id, f.result_type, f.inn1_runs, f.inn1_balls, f.inn2_runs, f.inn2_balls)
+         for f in matches]
+    ], sort_keys=True, default=str).encode()).hexdigest()
     return dict(available=True, supported=supported, tournament_id=tour.id,
+                revision=revision,
                 name=tour.name, stage_id=stage.id if stage else None,
                 stage=stage.name if stage else "League", cutoffs=cutoffs, table=table,
                 base=base, fixtures=fixtures, points=points, published=published,
@@ -178,6 +190,7 @@ def detail(data, team_id):
     fixtures = data["fixtures"]
     own = [f for f in data["fixture_rows"] if team_id in (f["team1"], f["team2"])]
     answer["fixtures"] = own
+    scope = (data["tournament_id"], data["stage_id"], data["revision"])
     for label, cutoff in data["cutoffs"]:
         row = dict(label=label, cutoff=cutoff, status="Still open", wins=None)
         if label in data["published"]:
@@ -188,30 +201,138 @@ def detail(data, team_id):
             row.update(status="Qualified" if team["rank"] <= cutoff else "Eliminated",
                        method="official final table rank")
         elif data["supported"]:
-            best, worst, wins, method = _solve(data["base"], fixtures, data["points"], team_id, cutoff)
+            best, worst, wins, method = _solve(data["base"], fixtures, data["points"], team_id, cutoff, scope=scope)
             row.update(status=_status(best, worst, wins, cutoff), best=best, worst=worst,
                        wins=wins, method=method)
             if len(fixtures) <= EXACT_LIMIT:
+                proof = _paths(data["base"], fixtures, data["points"], team_id, cutoff, scope)
+                row["paths"] = proof["paths"]
+                if row["status"] == "Still open" and proof["controls"]:
+                    row["status"] = "Controls own fate"
+                elif row["status"] == "Still open" and proof["needs_help"]:
+                    row["status"] = "Needs other results"
+            # On long schedules individual conditional bounds are safe, not exact.
+            # Skip settled cutoffs, except for the team's own fixtures.
+            if row["status"] not in ("Qualified", "Eliminated") or own:
                 for fid, a, b in fixtures:
+                    if row["status"] in ("Qualified", "Eliminated") and team_id not in (a, b):
+                        continue
                     cases = []
                     for index, outcome in enumerate(OUTCOMES):
                         lo, hi, _, _ = _solve(data["base"], fixtures, data["points"], team_id, cutoff,
-                                               ((fid, index),))
+                                               ((fid, index),), scope)
                         cases.append(dict(outcome=outcome, best=lo, worst=hi,
                                           status=_status(lo, hi, None, cutoff)))
                     if team_id in (a, b) or len({(c["best"], c["worst"]) for c in cases}) > 1:
+                        score = min((c["worst"], c["best"]) for c in cases)
+                        helpful = [c["outcome"] for c in cases if (c["worst"], c["best"]) == score]
                         answer["rivals"].append(dict(fixture_id=fid, cutoff=label,
-                                                     fixture=f"{names[a]} v {names[b]}", cases=cases))
+                            fixture=f"{names[a]} v {names[b]}", cases=cases, helpful=helpful,
+                            reason="These outcomes give the strongest conservative rank bounds; they are not a forecast."))
         answer["cutoffs"].append(row)
+    answer["rivals"].sort(key=lambda r: (r["fixture_id"] not in {f["id"] for f in own},
+        -max(c["worst"] for c in r["cases"])+min(c["worst"] for c in r["cases"]),
+        r["fixture_id"]))
     return answer
 
 
 def payload(session, tour, team_id=None):
-    """JSON-safe shared read model; only the selected team incurs scenario work."""
+    """Shared JSON-safe read model."""
     data = snapshot(session, tour)
+    result = public_payload(data, team_id)
+    if data["available"]:
+        result["live"] = live_scores(session, tour, data)
+    return result
+
+
+@lru_cache(maxsize=128)
+def _paths(base, fixtures, points, selected, cutoff, scope=()):
+    """Verified sufficient conjunctions and genuine other-results dependence.
+
+    A points tie is never taken as a win or loss. Paths are illustrative,
+    not exhaustive: each displayed conjunction is independently verified.
+    """
+    totals = dict(base)
+    deltas = awards(points)
+    own = [i for i, (_, a, b) in enumerate(fixtures) if selected in (a, b)]
+    patterns = {}
+    bad, good = [], []
+    for combination in product(range(4), repeat=len(fixtures)):
+        p = totals.copy()
+        for (_, a, b), result in zip(fixtures, combination):
+            da, db = deltas[result]
+            p[a] += da
+            p[b] += db
+        lo = 1 + sum(v > p[selected] for k, v in p.items() if k != selected)
+        hi = 1 + sum(v >= p[selected] for k, v in p.items() if k != selected)
+        key = tuple(combination[i] for i in own)
+        old = patterns.get(key, (0, False))
+        patterns[key] = (max(old[0], hi), old[1] or lo > cutoff)
+        if hi <= cutoff:
+            good.append(combination)
+        else:
+            bad.append(combination)
+    controls = any(hi <= cutoff for hi, _ in patterns.values())
+    needs_help = bool(good) and all(fail for _, fail in patterns.values())
+    # Prefer the fewest constraints, using own results first in the explanation.
+    paths = []
+    for key, (hi, _) in patterns.items():
+        if hi <= cutoff:
+            paths.append(tuple(zip(own, key)))
+            if len(paths) == 3:
+                break
+    if not paths:
+        for combination in good:
+            if any(all(combination[i] == outcome for i, outcome in path) for path in paths):
+                continue
+            path = list(enumerate(combination))
+            for i, _ in list(path):
+                relaxed = [(j, outcome) for j, outcome in path if j != i]
+                if not any(all(other[j] == outcome for j, outcome in relaxed) for other in bad):
+                    path = relaxed
+            paths.append(tuple(path))
+            if len(paths) >= 3:
+                break
+    return dict(controls=controls, needs_help=needs_help,
+                paths=[[dict(fixture_id=fixtures[i][0], outcome=OUTCOMES[result])
+                        for i, result in path] for path in paths])
+
+
+def public_payload(data, team_id=None):
     if not data["available"]:
         return data
     result = {k: v for k, v in data.items() if k not in ("base", "fixtures", "published")}
     if team_id is not None:
         result["detail"] = detail(data, team_id)
+    return result
+
+
+def live_scores(session, tour, data, user_id=None):
+    """Read existing live scorecard state. Never run scenarios in delivery hooks."""
+    from services import tournament_webapp as webapp
+    result = []
+    for fixture in data["fixture_rows"]:
+        if fixture["status"] != "live":
+            continue
+        card = webapp.fixture_scorecard(session, tour, fixture["id"], user_id)
+        if not card.get("ok") or not card.get("innings") or card.get("completed"):
+            continue
+        inning = card["innings"][-1]
+        overs = str(inning.get("overs", ""))
+        remaining = None
+        quota = card.get("total_overs") or tour.overs
+        if quota and card.get("ball_format") != "100B":
+            try:
+                parts = overs.split(".")
+                balls = int(parts[0]) * 6 + (int(parts[1]) if len(parts) == 2 else 0)
+                if len(parts) <= 2 and (len(parts) == 1 or 0 <= int(parts[1]) < 6):
+                    remaining = max(0, int(quota) * 6 - balls)
+            except (TypeError, ValueError):
+                pass
+        result.append(dict(fixture_id=fixture["id"], team1=fixture["team1"],
+                           team2=fixture["team2"], match_no=fixture["match_no"],
+                           batting=inning.get("bat_team"), runs=inning.get("runs"),
+                           wickets=inning.get("wickets"), overs=overs,
+                           legal_balls_remaining=remaining, target=card.get("target"),
+                           innings=card.get("current_innings")))
     return result
