@@ -1174,7 +1174,8 @@ def _advanced_pages(name, scope, selections, view):
         if selection.teams:
             heading += " · " + " / ".join(selection.teams)
         if not stats.matches:
-            body = "No matching recorded appearances."
+            body = ("Insufficient historical evidence to calculate this split."
+                    if selection.missing or selection.missing_seasons else "No matching recorded appearances.")
             blocks = [R.paragraph(body)]
         elif selection.full:
             blocks, body = _compact_stats(stats, view)
@@ -1182,6 +1183,10 @@ def _advanced_pages(name, scope, selections, view):
             blocks, body = _split_figures(stats, view)
         if selection.missing or selection.missing_seasons:
             note = f"Unavailable evidence: {selection.missing} match records · {selection.missing_seasons} seasons."
+            blocks.append(R.paragraph(R.italic(note)))
+            body += f"\n<i>{html.escape(note)}</i>"
+        if selection.reconstructed:
+            note = f"Historically reconstructed: {selection.reconstructed} matches (catalogue styles or reconciled encounters; original style may have changed)."
             blocks.append(R.paragraph(R.italic(note)))
             body += f"\n<i>{html.escape(note)}</i>"
         if selection.recent:

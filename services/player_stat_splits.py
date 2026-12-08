@@ -126,12 +126,62 @@ def _bowling_family(style):
     return None
 
 
-def _matchups(line, detail, official, lines):
+def _catalogue_styles(session):
+    """Read only the small catalogue projection, not full player objects.
+
+    Historical styles are reconstructed, never represented as match snapshots.
+    Names are accepted only when all matching catalogue variants agree.
+    """
+    from models import Player
+
+    by_id, by_name = {}, defaultdict(set)
+    for ident, name, style in session.query(Player.id, Player.name, Player.bowl_style):
+        family = _bowling_family(style)
+        by_id[str(ident)] = (key(name), family)
+        if name:
+            by_name[key(name)].add(family)
+
+    def lookup(ident, name):
+        normalized = key(name)
+        if ident is not None:
+            entry = by_id.get(str(ident))
+            if entry is not None and entry[0] == normalized:
+                return entry[1]
+            return None  # do not substitute another player for a recorded ID
+        families = by_name.get(normalized, set())
+        if len(families) == 1:
+            return next(iter(families))
+        return None
+
+    return lookup
+
+
+def _matchup_family(ball, lines, lookup):
+    """Snapshot first, then recorded bowler identity + catalogue if requested."""
+    style = ball.get("bowler_style")
+    if style:
+        return _bowling_family(style), False
+    team, rid = key(ball.get("opponent")), ball.get("bid")
+    matches = [other for other in lines if key(other.get("team_name")) == team
+               and rid is not None and str(other.get("roster_id")) == str(rid)
+               and key(other.get("name")) == key(ball.get("bowler"))]
+    if len(matches) == 1:
+        style = matches[0].get("bowling_style")
+        if style:
+            return _bowling_family(style), False
+    if lookup is None:
+        return None, False
+    ident = ball.get("bowler_id")
+    if ident is None and len(matches) == 1:
+        ident = matches[0].get("player_id")
+    family = lookup(ident, ball.get("bowler"))
+    return family, bool(family)
+
+
+def _matchups(line, detail, official, lines, *, lookup=None, reconstructed=None):
     """Batting-only figures vs recorded bowling families, verified against totals."""
     if not isinstance(detail, dict) or detail.get("version") != 1:
         return None
-    styles = {(key(other.get("team_name")), str(other.get("roster_id"))): other.get("bowling_style")
-              for other in lines if other.get("roster_id") is not None}
     starts = detail.get("innings_starts") or {}
     groups = defaultdict(lambda: [0] * len(_FIELDS))
     for ball in detail.get("deliveries") or ():
@@ -142,9 +192,11 @@ def _matchups(line, detail, official, lines):
             continue
         if not starts.get(str(ball.get("innings")), {}).get("complete"):
             return None
-        family = _bowling_family(ball.get("bowler_style") or styles.get((key(ball.get("opponent")), str(ball.get("bid")))))
+        family, inferred = _matchup_family(ball, lines, lookup)
         if not family:
             return None
+        if inferred and reconstructed is not None:
+            reconstructed.add("catalogue")
         phase = ball.get("phase")
         if phase not in PHASES:
             return None
@@ -158,8 +210,39 @@ def _matchups(line, detail, official, lines):
     return {f"{family}:{phase}": values for (family, phase), values in groups.items()}
 
 
+def _duel_matchups(line, official, lines, lookup, reconstructed):
+    """Legacy per-bowler encounters can recover full-innings splits only.
+
+    The duel counters exclude run-outs and may differ on old extras handling;
+    accept them only when runs, balls and dismissals reconcile exactly.
+    """
+    if lookup is None:
+        return None
+    encounters = next((other.get("player_duels") for other in lines
+                       if isinstance(other.get("player_duels"), list)), [])
+    groups = defaultdict(lambda: [0] * len(_FIELDS))
+    for encounter in encounters:
+        batter = encounter.get("batter") or {}
+        bowler = encounter.get("bowler") or {}
+        if key(batter.get("team")) != key(line.get("team_name")) or key(batter.get("name")) != key(line.get("name")):
+            continue
+        if batter.get("roster_id") is not None and line.get("roster_id") is not None and str(batter["roster_id"]) != str(line["roster_id"]):
+            continue
+        family, inferred = _matchup_family(dict(bowler=bowler.get("name"), bowler_id=bowler.get("player_id"),
+            bid=bowler.get("roster_id"), opponent=bowler.get("team"), bowler_style=bowler.get("bowl_style")), lines, lookup)
+        if not family:
+            return None
+        values = groups[family]
+        for index, field in enumerate(("runs", "balls", "dismissals")):
+            values[index] += int(encounter.get(field) or 0)
+    if not groups or [sum(value[i] for value in groups.values()) for i in range(3)] != official[:3]:
+        return None
+    reconstructed.add("duels")
+    return {f"{family}:all": values for family, values in groups.items()}
+
+
 def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None,
-             home=None, first=None, stage=None, captains=None):
+             home=None, first=None, stage=None, captains=None, matchup_lookup=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
     from services import tournament_service as ts
     full = ts._aggregate_player_stats([(None, lines)])
@@ -188,11 +271,17 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
                     captain = str(pid) == str(line["player_id"])
                 else:
                     captain = None
+        provenance = set()
+        matchups = _matchups(line, detail, official, lines, lookup=matchup_lookup,
+                             reconstructed=provenance)
+        if matchups is None and matchup_lookup is not None:
+            matchups = _duel_matchups(line, official, lines, matchup_lookup, provenance)
         players.append(dict(
             name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
             venue_side=("home" if side == home else "away") if home is not None and side is not None else None,
             innings_role=("defend" if batting_first else "chase") if batting_first is not None else None,
-            stage=stage, captain=captain, matchups=_matchups(line, detail, official, lines),
+            stage=stage, captain=captain, matchups=matchups,
+            matchup_reconstructed=bool(matchups is not None and provenance),
             opponent=opponent, result=_player_result(result, side, winner), totals=official,
             full=full.get(ts.player_identity(line)),
             phases=_phase_stats(line, detail, official) if phases else None,
@@ -200,7 +289,7 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
     return players
 
 
-def live_matches(session, tournament_id, *, phases, name=None):
+def live_matches(session, tournament_id, *, phases, name=None, matchup_lookup=None):
     from models import CaptainMatchPerformance, Match, TournamentMatch, TournamentTeam
 
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name)
@@ -254,7 +343,7 @@ def live_matches(session, tournament_id, *, phases, name=None):
                            team_names={tid: names[tid] for tid in ids if tid in names},
                            home=match.home_team_id if match.home_team_id in ids else None,
                            first=first, stage=match.stage,
-                           captains=captain_map.get(match.match_id or -match.id, {}))
+                           captains=captain_map.get(match.match_id or -match.id, {}), matchup_lookup=matchup_lookup)
         if players:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type
             matches.append(dict(pitch=key(pitch), players=players,
@@ -262,7 +351,7 @@ def live_matches(session, tournament_id, *, phases, name=None):
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False, matchup_lookup=None):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
@@ -270,7 +359,10 @@ def saved_matches(session, saved, *, phases, name=None, require_opponents=False,
         {"venue_side", "innings_role", "stage", "captain", "matchups"} if require_context else set())
     if matches is not None and all(required.issubset(player)
                 for match in matches for player in match.get("players", [])):
-        return matches
+        if matchup_lookup is None or all(player.get("matchups") is not None
+                for match in matches for player in match.get("players", [])
+                if not name or key(player.get("name")) == name):
+            return matches
     legacy_matches = matches
 
     # League Seasons also archived full scorecards before player splits existed.
@@ -309,12 +401,13 @@ def saved_matches(session, saved, *, phases, name=None, require_opponents=False,
         players = _players(lines, result, winner if winner in sides else None,
                            sides, {}, phases=phases, name=name,
                            team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)},
-                           home=home if home in sides else None, first=first, stage=official.get("stage") or match.get("stage"))
+                           home=home if home in sides else None, first=first, stage=official.get("stage") or match.get("stage"),
+                           matchup_lookup=matchup_lookup)
         if players:
             pitch = lines[0].get("played_pitch") or pitches.get(match.get("match_id"))
             matches.append(dict(pitch=key(pitch), players=players,
                                 when=official.get("when")))
-    return matches
+    return matches or legacy_matches
 
 
 @dataclass

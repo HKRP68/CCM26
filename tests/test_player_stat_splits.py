@@ -495,3 +495,57 @@ def test_advanced_statstour_conflicting_filters():
     assert query.seasons == (5, 6)
     assert query.captain and query.team == "ATK"
     assert old == ["Bat", "Win"]
+
+
+def test_pace_spin_historical_catalogue_recovery(competition):
+    from models import Player, Tournament, TournamentMatch, TournamentPlayerStats
+    from services import player_stat_splits as splits, statstour_advanced as advanced
+
+    sessions, (tour_id, _, _) = competition
+    with sessions.begin() as session:
+        fast = Player(name="Recorded Fast", rating=80, category="Bowler", country="India",
+                      bat_hand="Right", bowl_hand="Right", bowl_style="Fast")
+        spin = Player(name="Recorded Spin", rating=80, category="Bowler", country="India",
+                      bat_hand="Right", bowl_hand="Right", bowl_style="Leg Spinner")
+        session.add_all([fast, spin])
+        session.flush()
+        tour = session.get(Tournament, tour_id)
+        fixture = session.query(TournamentMatch).filter_by(tournament_id=tour_id).order_by(TournamentMatch.id).first()
+        lines = json.loads(fixture.scorecard_json)
+        deliveries = lines[0]["record_detail"]["deliveries"]
+        deliveries[0].update(bowler=fast.name, bowler_id=fast.id, bid="20")
+        deliveries[1].update(bowler=spin.name, bowler_id=spin.id, bid="21")
+        fixture.scorecard_json = json.dumps(lines)
+        session.flush()
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+        pace = advanced.report(session, tour, row, advanced.Query(family="pace"), ((), (), ()))[0]
+        spin_stats = advanced.report(session, tour, row, advanced.Query(family="spin"), ((), (), ()))[0]
+        assert pace.figures.runs == 4 and pace.figures.faced == 1
+        assert spin_stats.figures.runs == 6 and spin_stats.figures.outs == 1
+        assert pace.reconstructed == 1
+        assert pace.missing > 0
+        # A recorded ID must never fall back to a different matching name.
+        lookup = splits._catalogue_styles(session)
+        assert lookup(fast.id, spin.name) is None
+        assert lookup(None, fast.name) == "pace"
+        # Snapshot overrides the current catalogue family.
+        assert splits._matchup_family(dict(bowler_style="Off Spinner", bowler_id=fast.id,
+                                          bowler=fast.name), [], lookup) == ("spin", False)
+
+
+def test_pace_spin_duel_fallback_requires_exact_totals():
+    from services import player_stat_splits as splits, statstour_advanced as advanced
+    line = dict(name="Kohli", team_name="A", roster_id=1)
+    encounter = dict(batter=dict(name="Kohli", team="A", roster_id=1),
+                     bowler=dict(name="Bowler", team="B", roster_id=2),
+                     runs=6, balls=2, dismissals=1)
+    lines = [{**line, "player_duels": [encounter]}]
+    provenance = set()
+    lookup = lambda ident, name: "pace" if name == "Bowler" else None
+    figures = splits._duel_matchups(line, [6, 2, 1, 0, 0, 0], lines, lookup, provenance)
+    assert figures == {"pace:all": [6, 2, 1, 0, 0, 0]}
+    assert "duels" in provenance
+    assert splits._duel_matchups(line, [7, 2, 1, 0, 0, 0], lines, lookup, set()) is None
+    query = advanced.Query(family="pace")
+    assert advanced._figures({"matchups": figures}, query, ((), (), ())) == [6, 2, 1, 0, 0, 0]
+    assert advanced._figures({"matchups": figures}, query, ((), (), ("powerplay",))) is None
