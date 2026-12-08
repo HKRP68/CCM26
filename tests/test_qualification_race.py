@@ -225,3 +225,30 @@ def test_conditional_nrr_defend_and_chase_example():
     result = p.target(2,11,2,180,"chase",[rival])
     assert result["available"] and result["max_value"] == 98
     assert p.target(2,11,2,180,"defend",[dict(fixture_id=12,outcome="team1")])["available"] is False
+
+
+def test_live_extras_correction_and_official_cutoff(monkeypatch):
+    from services import tournament_webapp
+    data = {"fixture_rows": [{"status":"live", "id":12, "team1":3,
+                             "team2":1, "match_no":12}]}
+    card = {"ok":True, "innings":[{"bat_team":"Rajasthan", "runs":140,
+            "wickets":3, "overs":"18.0"}], "total_overs":20,
+            "current_innings":2, "target":141, "ball_format":"T20"}
+    monkeypatch.setattr(tournament_webapp, "fixture_scorecard", lambda *a: card)
+    tour = SimpleNamespace(overs=20)
+    assert race.live_scores(None,tour,data)[0]["legal_balls_remaining"] == 12
+    card["innings"][0]["runs"] = 141
+    live = race.live_scores(None,tour,data)[0]
+    assert (live["runs"],live["legal_balls_remaining"]) == (141,12)
+    card["innings"][0]["runs"] = 140
+    assert race.live_scores(None,tour,data)[0]["runs"] == 140
+    data["fixture_rows"][0]["status"] = "completed"
+    assert race.live_scores(None,tour,data) == []
+    base = ((1,10),(2,6),(3,6),(4,4))
+    fixtures = ((11,2,4),(12,3,1))
+    # Own win and rival loss guarantees top two, rival win leaves NRR open.
+    assert race._solve(base,fixtures,POINTS,2,2,((11,0),(12,1)))[:2] == (2,2)
+    assert race._solve(base,fixtures,POINTS,2,2,((11,0),(12,0)))[:2] == (2,3)
+    # Once the rival wins officially, it cannot be branched again.
+    assert race._solve(((1,10),(2,6),(3,8),(4,4)),((11,2,4),),
+                       POINTS,2,2,((11,0),))[:2] == (2,3)
