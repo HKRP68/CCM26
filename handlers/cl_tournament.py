@@ -72,7 +72,7 @@ _LABELS = {
 }
 
 
-def _keyboard(tour, active="overview", *, stages=()):
+def _keyboard(tour, active="overview", *, stages=(), owner=None):
     """The hub's tab row, marking whichever view is showing.
 
     The Injuries tab only appears when the tournament has an injury system —
@@ -95,6 +95,9 @@ def _keyboard(tour, active="overview", *, stages=()):
                     callback_data=f"{CB_PREFIX}{active}_{tour.id}_{stage.position}")
                 for stage in stages]
         rows.extend(tabs[i:i + 2] for i in range(0, len(tabs), 2))
+    if active == "table" and owner is not None:
+        from handlers.qualification_race import button
+        rows.append([button(owner, tour.id)])
     return InlineKeyboardMarkup(rows)
 
 
@@ -160,7 +163,7 @@ async def _show(update, view, league_id=None, args=()):
         if text is None:
             text = ctv.render(session, tour, view, viewer_tg_id=viewer)
             blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=viewer)
-        await _reply(update, text, reply_markup=_keyboard(tour, view, stages=plans),
+        await _reply(update, text, reply_markup=_keyboard(tour, view, stages=plans, owner=viewer),
                      blocks=blocks)
     except Exception:
         logger.exception("Challenge League Tournament view %r failed", view)
@@ -738,7 +741,7 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer()
         # Tapping the view you are already on is a no-op edit, which Telegram
         # rejects — ``edit_rich`` reads that as "already drawn", not an error.
-        await R.edit_rich(q, blocks, text, reply_markup=_keyboard(tour, view, stages=plans))
+        await R.edit_rich(q, blocks, text, reply_markup=_keyboard(tour, view, stages=plans, owner=q.from_user.id))
     except Exception:
         logger.exception("/ctour view callback failed")
     finally:
