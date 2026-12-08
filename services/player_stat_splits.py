@@ -116,7 +116,50 @@ def _player_result(result, side, winner):
     return None
 
 
-def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None):
+def _bowling_family(style):
+    # Unknown or unrecorded styles are NOT assumed to be medium pace.
+    value = key(style)
+    if any(token in value for token in ("spin", "orthodox", "chinaman", "wrist", "off break", "leg break")) or value in ("off", "leg"):
+        return "spin"
+    if any(token in value for token in ("pace", "fast", "medium", "seam", "swing")):
+        return "pace"
+    return None
+
+
+def _matchups(line, detail, official, lines):
+    """Batting-only figures vs recorded bowling families, verified against totals."""
+    if not isinstance(detail, dict) or detail.get("version") != 1:
+        return None
+    styles = {(key(other.get("team_name")), str(other.get("roster_id"))): other.get("bowling_style")
+              for other in lines if other.get("roster_id") is not None}
+    starts = detail.get("innings_starts") or {}
+    groups = defaultdict(lambda: [0] * len(_FIELDS))
+    for ball in detail.get("deliveries") or ():
+        batting = _same_player(ball, "batter", line, "team")
+        dismissed = bool(ball.get("wicket")) and key(ball.get("team")) == key(line.get("team_name")) and (
+            key(ball.get("dismissed_batter")) == key(line.get("name")) if ball.get("dismissed_batter") else batting)
+        if not (batting or dismissed):
+            continue
+        if not starts.get(str(ball.get("innings")), {}).get("complete"):
+            return None
+        family = _bowling_family(ball.get("bowler_style") or styles.get((key(ball.get("opponent")), str(ball.get("bid")))))
+        if not family:
+            return None
+        phase = ball.get("phase")
+        if phase not in PHASES:
+            return None
+        figures = groups[(family, phase)]
+        if batting:
+            figures[0] += int(ball.get("bat_runs") or 0)
+            figures[1] += int(ball.get("faced") or 0)
+        figures[2] += int(dismissed)
+    if not groups or [sum(value[i] for value in groups.values()) for i in range(3)] != official[:3]:
+        return None
+    return {f"{family}:{phase}": values for (family, phase), values in groups.items()}
+
+
+def _players(lines, result, winner, sides, user_sides, *, phases, name=None, team_names=None,
+             home=None, first=None, stage=None, captains=None):
     detail = next((line["record_detail"] for line in lines if line.get("record_detail")), None)
     from services import tournament_service as ts
     full = ts._aggregate_player_stats([(None, lines)])
@@ -131,8 +174,25 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
         side = sides.get(key(line.get("team_name"))) or user_sides.get(str(line.get("user_id")))
         opponents = [label for ident, label in (team_names or {}).items() if ident != side]
         opponent = opponents[0] if side in (team_names or {}) and len(opponents) == 1 else None
+        batting_first = line.get("batting_first")
+        if not isinstance(batting_first, bool):
+            batting_first = side == first if first is not None and side is not None else None
+        captain = line.get("was_captain")
+        if captain is not True:
+            evidence = (captains or {}).get(side)
+            if evidence:
+                rid, pid = evidence
+                if rid is not None and line.get("roster_id") is not None:
+                    captain = str(rid) == str(line["roster_id"])
+                elif pid is not None and line.get("player_id") is not None:
+                    captain = str(pid) == str(line["player_id"])
+                else:
+                    captain = None
         players.append(dict(
             name=player_name, player_id=line.get("player_id"), team=line.get("team_name"),
+            venue_side=("home" if side == home else "away") if home is not None and side is not None else None,
+            innings_role=("defend" if batting_first else "chase") if batting_first is not None else None,
+            stage=stage, captain=captain, matchups=_matchups(line, detail, official, lines),
             opponent=opponent, result=_player_result(result, side, winner), totals=official,
             full=full.get(ts.player_identity(line)),
             phases=_phase_stats(line, detail, official) if phases else None,
@@ -141,18 +201,22 @@ def _players(lines, result, winner, sides, user_sides, *, phases, name=None, tea
 
 
 def live_matches(session, tournament_id, *, phases, name=None):
-    from models import Match, TournamentMatch, TournamentTeam
+    from models import CaptainMatchPerformance, Match, TournamentMatch, TournamentTeam
 
     names = dict(session.query(TournamentTeam.id, TournamentTeam.name)
                  .filter_by(tournament_id=tournament_id))
-    fixtures = (session.query(TournamentMatch, Match.pitch_type)
+    captain_map = defaultdict(dict)
+    for cap in session.query(CaptainMatchPerformance).filter_by(tournament_id=tournament_id):
+        if cap.evidence_available:
+            captain_map[cap.source_match_id][cap.tournament_team_id] = (cap.captain_roster_id, cap.captain_player_id)
+    fixtures = (session.query(TournamentMatch, Match.pitch_type, Match.batting_first_id)
                 .outerjoin(Match, Match.id == TournamentMatch.match_id)
                 .filter(TournamentMatch.tournament_id == tournament_id,
                         TournamentMatch.status == "completed",
                         TournamentMatch.scorecard_json.isnot(None))
                 .order_by(TournamentMatch.id))
     matches = []
-    for match, played_pitch in fixtures:
+    for match, played_pitch, batting_first_id in fixtures:
         lines = [line for line in _json(match.scorecard_json, list) or []
                  if isinstance(line, dict)]
         if not lines:
@@ -170,8 +234,27 @@ def live_matches(session, tournament_id, *, phases, name=None):
             else:
                 result = "tie"
         winner = match.winner_team_id if match.winner_team_id in ids else None
+        first = None
+        if batting_first_id is not None:
+            # Match.batting_first_id is a user id; resolve using the actual
+            # scorecard user/team mapping, not fixture order or current roster.
+            first_sides = {sides.get(key(line.get("team_name"))) for line in lines
+                           if str(line.get("user_id")) == str(batting_first_id)}
+            first_sides.discard(None)
+            if len(first_sides) == 1:
+                first = next(iter(first_sides))
+        if first is None:
+            detail = next((line.get("record_detail") for line in lines if isinstance(line.get("record_detail"), dict)), {})
+            first_sides = {sides.get(key(ball.get("team"))) for ball in detail.get("deliveries", [])
+                           if ball.get("innings") == 1}
+            first_sides.discard(None)
+            if len(first_sides) == 1:
+                first = next(iter(first_sides))
         players = _players(lines, result, winner, sides, user_sides, phases=phases, name=name,
-                           team_names={tid: names[tid] for tid in ids if tid in names})
+                           team_names={tid: names[tid] for tid in ids if tid in names},
+                           home=match.home_team_id if match.home_team_id in ids else None,
+                           first=first, stage=match.stage,
+                           captains=captain_map.get(match.match_id or -match.id, {}))
         if players:
             pitch = lines[0].get("played_pitch") or played_pitch or match.pitch_type
             matches.append(dict(pitch=key(pitch), players=players,
@@ -179,13 +262,14 @@ def live_matches(session, tournament_id, *, phases, name=None):
     return matches
 
 
-def saved_matches(session, saved, *, phases, name=None, require_opponents=False):
+def saved_matches(session, saved, *, phases, name=None, require_opponents=False, require_context=False):
     from models import LeagueRecordConfig, LeagueSeason, Match
 
     matches = _json(saved.player_match_stats_json, list)
-    if matches is not None and (not require_opponents or
-            all("opponent" in player and "full" in player
-                for match in matches for player in match.get("players", []))):
+    required = ({"opponent", "full"} if require_opponents else set()) | (
+        {"venue_side", "innings_role", "stage", "captain", "matchups"} if require_context else set())
+    if matches is not None and all(required.issubset(player)
+                for match in matches for player in match.get("players", [])):
         return matches
     legacy_matches = matches
 
@@ -217,9 +301,15 @@ def saved_matches(session, saved, *, phases, name=None, require_opponents=False)
             elif key(match.get("result")) in ("no result", "abandoned"):
                 result = "no result"
         lines = [line for line in match.get("lines") or [] if isinstance(line, dict)]
+        detail = next((line.get("record_detail") for line in lines if isinstance(line.get("record_detail"), dict)), {})
+        first_sides = {key(ball.get("team")) for ball in detail.get("deliveries", []) if ball.get("innings") == 1}
+        first_sides &= set(sides)
+        first = next(iter(first_sides)) if len(first_sides) == 1 else None
+        home = key(official.get("home_team"))
         players = _players(lines, result, winner if winner in sides else None,
                            sides, {}, phases=phases, name=name,
-                           team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)})
+                           team_names={key(match[side]): match[side] for side in ("team1", "team2") if match.get(side)},
+                           home=home if home in sides else None, first=first, stage=official.get("stage") or match.get("stage"))
         if players:
             pitch = lines[0].get("played_pitch") or pitches.get(match.get("match_id"))
             matches.append(dict(pitch=key(pitch), players=players,
