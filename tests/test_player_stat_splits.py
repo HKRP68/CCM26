@@ -366,6 +366,8 @@ def test_statstour_opponents_use_recorded_matches_and_filters(competition, monke
         saved = season_archive.archive_tournament(session, tour)
         matches = splits.saved_matches(session, saved, phases=True, require_opponents=True)
         assert matches[0]["players"][0]["opponent"] == "Rajasthan Royals"
+        # Do not keep a second copy of this still-live season in the competition.
+        session.delete(saved)
 
     update = _update()
     asyncio.run(handler.statstour_handler(
