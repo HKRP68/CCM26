@@ -59,7 +59,7 @@ def capture(state, final=None):
     # Only public scoreboard fields, NOT the record-detail / hidden plan data.
     innings=deepcopy(card["innings"])
     keys=("match_id","chat_id","tournament_id","tournament_name","reserved_fixture_id",
-          "bat_team_id","bowl_team_id","bat_user_tg","bowl_user_tg","innings",
+          "bat_team_id","bowl_team_id","bat_team_name","bowl_team_name","bat_user_tg","bowl_user_tg","innings",
           "overs","ball_format","target","dls_target","stadium","pitch_type",
           "partnership_runs","partnership_balls","total_runs","total_wickets",
           "inn1_runs","inn1_wickets","pinned_msg_id")
@@ -126,7 +126,7 @@ def _candidate_targets(projection, fixture, data, chaser, defender, rows):
         current=next(r["rank"] for r in rows if r["id"]==team)
         rivals=[r for r in rows if r["id"]!=team and r["rank"]<current and points[r["id"]]==points[team]]
         cutoffs=[n for _,n in projection.data["cutoffs"]]
-        rank_goals=sorted(set([r["rank"] for r in rivals]+cutoffs+[lo,hi]))
+        rank_goals=sorted(set(list(range(lo,min(current,hi)+1))+cutoffs+[lo,hi]))
         rank_goals=[r for r in rank_goals if 1<=r<=len(rows)]
         # Evaluate all possible candidate values under the stated assumptions.
         by_rank={rank:[] for rank in rank_goals}
@@ -215,6 +215,8 @@ def tournament_data(data):
         if not snap["supported"] or fixture.id not in {f[0] for f in snap["fixtures"]}:
             result["scope_note"]="No supported points/NRR projection for this fixture."
             return result
+        if data.get("final"):
+            return result
         result["point_preview"]={t:_points_preview(snap["table"],fixture,t,snap["points"]) for t in ids}
         try:
             if len(snap["fixtures"])>400 or len(snap["table"])>32:
@@ -255,7 +257,7 @@ def tournament_data(data):
             result["rivals"]=result["rivals"][:8]
         except Exception:
             logger.debug("Live centre forecast unavailable",exc_info=True)
-        if data.get("innings")==2:
+        if data.get("innings")==2 and not data.get("decider"):
             try:
                 projection=Projection(session,tour,snap)
                 result["targets"]=_candidate_targets(projection,fixture,data,mapping["bat_team_id"],
@@ -306,7 +308,18 @@ def render(data, tour=None):
              f" · M{tour['match_no']}" if tour.get("match_no") else f" · #{data['match_id']}"])]
     if result:
         blocks.append(R.paragraph(R.bold(str(result))))
+    if len(cards)==1:
+        blocks.append(R.paragraph(f"{data.get('bat_team_name') or cards[0]['bat_team']} v {data.get('bowl_team_name') or cards[0]['bowl_team']}"))
     blocks.append(_table(("TEAM","SCORE","OVERS"),[(i["bat_team"],f"{i['runs']}/{i['wickets']}",i["overs"]) for i in cards],right=(1,2)))
+    if data.get("decider"):
+        d=data["decider"]
+        blocks.append(R.heading(f"⚡ Super Over {d['round']} · innings {d['innings']}",3))
+        if d["team"]:
+            blocks.append(R.paragraph(R.bold(f"{d['team']} {d['runs']}/{d['wickets']} ({d['legal']} legal balls)")))
+        else:
+            blocks.append(R.paragraph("Selecting players for the decider."))
+        if d["target"] is not None:
+            blocks.append(R.paragraph(f"Target {d['target']}"))
     balls=data["live_balls"]
     quota=int(data.get("overs") or 0)*6 if data.get("ball_format")!="The100" else 100
     left=max(0,quota-balls)
@@ -317,7 +330,7 @@ def render(data, tour=None):
         equation=f"Need {need} runs from {left} legal balls · CRR {rate:.2f}"
         if left:
             equation+=f" · RRR {need*6/left:.2f}"
-    if not result:
+    if not result and not data.get("decider"):
         blocks.append(R.paragraph(R.bold(equation)))
     def section(title,sub):
         blocks.append(R.details(R.bold(title),sub or [R.paragraph("Not available from recorded match evidence.")]))
@@ -328,12 +341,20 @@ def render(data, tour=None):
     race=[]
     if standings_rows:
         race.append(_table(("#","TEAM","PTS","NRR"),standings_rows,right=(0,2,3)))
-    for team,(_,best,worst) in tour.get("point_preview",{}).items():
+    for team,(pts,best,worst) in tour.get("point_preview",{}).items():
         race.append(R.paragraph([R.bold(names[team]),f" · win gives {best}–{worst} on points before tiebreaks."]))
+        current_rank=next(r["rank"] for r in rows if r["id"]==team)
+        overtakes=[(r["short_name"],"Win the match" if pts[team]>pts[r["id"]] else
+                    "NRR / tiebreak required" if pts[team]==pts[r["id"]] else "Not on points this match")
+                    for r in rows if r["rank"]<current_rank]
+        if overtakes:
+            race.append(_table(("RIVAL","IF WE WIN"),overtakes))
     if tour.get("scope_note"):
         race.append(R.paragraph(tour["scope_note"]))
     if tour.get("official_final"):
         race.append(R.footer("Current official positions after the recorded result."))
+    if tour.get("impact"):
+        race.append(_table(("TEAM","POS","PTS","NRR"),tour["impact"]))
     section("📊 Live Position Race",race)
     targets=tour.get("targets") or {}
     sub=[]
@@ -350,7 +371,10 @@ def render(data, tour=None):
         valid=[x for x in ctx["rivals"] if x["maximum"] is not None]
         if valid:
             row=valid[-1]
-            headlines.append(f"{names[team]} → {names[row['id']]}: {_target_text(row,ctx)}")
+            line=f"{names[team]} → {names[row['id']]}: {_target_text(row,ctx)}"
+            if row["mode"]=="chase" and row["maximum"] is not None:
+                line+=f" ({max(0,ctx['target']-ctx['runs'])} runs from {max(0,row['maximum']-ctx['balls'])} legal balls)"
+            headlines.append(line)
     if headlines:
         blocks.append(R.paragraph([R.bold("🎯 Position target: "), " · ".join(headlines)]))
     section("🎯 NRR Equation",sub or [R.paragraph("Exact conditional equation available in the chase for supported equal-quota formats.")])
@@ -403,7 +427,7 @@ def render(data, tour=None):
     section("🟠 Orange & Purple Cap Race",caps)
     # An explicit, observable pressure indicator, not hidden Drama Engine data.
     pressure=[]
-    if not result and data.get("innings")==2 and left and data.get("target") is not None:
+    if not result and not data.get("decider") and data.get("innings")==2 and left and data.get("target") is not None:
         need=max(0,int(data["target"])-now["runs"])
         pressure=[R.paragraph(f"Required rate {need*6/left:.2f} · current rate {rate:.2f}"),
                   R.paragraph(f"{left} legal balls · {max(0,10-now['wickets'])} nominal wickets in hand"),
@@ -414,7 +438,7 @@ def render(data, tour=None):
     # Old clients: same compact score and useful summary, not a second message.
     text=[f"<b>{escape(title)}</b>",escape(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
           *[f"{escape(str(i['bat_team']))} {i['runs']}/{i['wickets']} ({escape(str(i['overs']))})" for i in cards],
-          escape(str(result)) if result else escape(equation)]
+          escape(str(result)) if result else ("Super Over in progress" if data.get("decider") else escape(equation))]
     for team,ctx in targets.items():
         top=[f"{names[r['id']]}: {_target_text(r,ctx)}" for r in ctx["rivals"][:3]]
         if top:
@@ -462,24 +486,36 @@ def _live_status(data):
         session.close()
 
 
-def _prepare(data):
+def _prepare(data, before=None):
     try:
         tournament=tournament_data(data)
     except Exception:
         logger.exception("Live centre tournament data unavailable")
         tournament={}
-    return render(data,tournament)
+    if data.get("final") and tournament.get("official_final") and before and before[0]==tournament.get("stage"):
+        previous={r["id"]:r for r in before[1]}
+        tournament["impact"]=[(r["short_name"],f"{previous[r['id']]['rank']} → {r['rank']}",
+             f"{previous[r['id']]['points']:g} → {r['points']:g}",
+             f"{previous[r['id']]['nrr']:+.3f} → {r['nrr']:+.3f}")
+             for r in tournament.get("rows",[]) if r["id"] in previous and r["id"] in tournament.get("sides",{}).values()]
+    blocks,text=render(data,tournament)
+    if tournament.get("impact"):
+        blocks.append(R.footer("Changes since the last rendered live snapshot; concurrent results may also contribute."))
+    return blocks,text,(tournament.get("stage"),tournament.get("rows",[]))
 
 
 async def _edit(context,data,keyboard,*,terminal=False):
     try:
-        blocks,text=await asyncio.to_thread(_prepare,data)
+        before=context.bot_data.get("live_centre_before:"+str(data["match_id"]))
+        blocks,text,official=await asyncio.to_thread(_prepare,data,before)
         if not terminal and not await asyncio.to_thread(_live_status,data):
             return False
         # edit_rich_message has no send fallback; keep exactly the one pin.
         ok=await R.edit_rich_message(context.bot,data["chat_id"],data["pinned_msg_id"],
                                     blocks,reply_markup=keyboard,fallback_text=text)
         if ok:
+            if not terminal and official[1]:
+                context.bot_data["live_centre_before:"+str(data["match_id"])]=official
             return True
         with R.legacy_delivery():
             try:
@@ -489,6 +525,8 @@ async def _edit(context,data,keyboard,*,terminal=False):
             except Exception as exc:
                 if "not modified" not in str(exc).lower():
                     raise
+        if not terminal and official[1]:
+            context.bot_data["live_centre_before:"+str(data["match_id"])]=official
         return True
     except Exception:
         logger.debug("Live centre edit failed for match %s",data.get("match_id"),exc_info=True)
@@ -501,8 +539,15 @@ def schedule(context,state):
         return
     try:
         data=capture(state)
-        keyboard=markup(state)
         mid=int(data["match_id"])
+        so=context.bot_data.get(f"so_{mid}")
+        if isinstance(so,dict):
+            inn=so.get("inn") or {}
+            side=(so.get("teams") or {}).get(so.get("bat_uid")) or {}
+            data["decider"]=dict(round=so.get("so_number",1),innings=so.get("innings_no",1),
+                team=side.get("name") if inn else None,runs=inn.get("runs"),wickets=inn.get("wickets"),
+                legal=inn.get("legal"),target=so.get("target") if so.get("innings_no")==2 else None)
+        keyboard=markup(state,final=bool(data.get("decider")))
         pending,task,active=(_PENDING+str(mid),_TASK+str(mid),_ACTIVE+str(mid))
         # Keep a detached public snapshot for a rival-result refresh. No task
         # has access to a mutable live game state or its private plans.
@@ -557,6 +602,8 @@ async def finish(context,state,result):
         await asyncio.wait_for(_edit(context,data,markup(state,final=True),terminal=True),timeout=8)
     except Exception:
         logger.debug("Live centre final edit failed",exc_info=True)
+    finally:
+        context.bot_data.pop("live_centre_before:"+str(state["match_id"]),None)
 
 
 def refresh_rivals(context,tournament_id,finished_mid):
