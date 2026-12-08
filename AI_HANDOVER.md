@@ -1,3 +1,12 @@
+# CIPL death-over IPL 2020 calibration — research only (2026-12-08)
+
+- Audited main b2f4883: #574 merged, #575 not merged. Existing 40% rotation is after calibrated chase hooks and is shared by other modes. No production or drama code changed.
+- Added tools/cipl_death_benchmark.py, tests/test_cipl_death_benchmark.py, and docs/cipl-death-calibration.md. Paired stock/25/30/35% runs with a scoped offline CIPL trial wrapper; per-delivery telemetry and fixed-state sampler assertions; source/config hashes protect drama.
+- Baseline/selection/holdout/fresh60 not run: git ls-remote could not resolve github.com (exit 128). GitHub API file reads/writes work; no executable checkout. Tests unexecuted. No candidate verified, keep existing 40%. No merge or deploy.
+- Next: run exact documented commands, evaluate selection on 1,000 matches/arm, then holdout on disjoint 1,000 seeds, then 60 fresh matches. Only if measured improvement holds, create CIPL-specific production patch and rerun sampling/scope/identity tests. Do not change chase-controller settings.
+
+---
+
 # T20 death strike rotation — stronger follow-up (2026-12-08)
 
 - Raised the relative dot-weight transfer from 25% to 40%; same 80:20
