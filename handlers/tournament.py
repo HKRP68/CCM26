@@ -30,7 +30,8 @@ from sqlalchemy import func
 import html
 
 from database import get_session
-from models import ChallengePlayer, Player, StatsSeason, Tournament, TournamentPlayerStats
+from models import (ChallengePlayer, Player, StatsSeason, StatsSeasonPlayer,
+                    Tournament, TournamentPlayerStats)
 from handlers import player_stat_splits as split_cards
 from services import player_stat_splits as splits
 from services import rich_message as R
@@ -474,6 +475,11 @@ def _role_view(role):
 
 def _compact_pairs(r, view):
     batting, bowling = _stat_pairs(r)
+    # Headline figures first, milestones and best figures on the second row.
+    batting = [(label, dict(batting)[label]) for label in
+               ("Inns", "Runs", "Avg", "SR", "HS", "50s", "100s", "4s/6s", "Ducks")]
+    bowling = [(label, dict(bowling)[label]) for label in
+               ("Inns", "Wkts", "Avg", "Econ", "SR", "Overs", "BBF", "3-Fers", "5-Fers", "Hattricks")]
     for mode, title, pairs in (("bat", "🏏 Batting", batting), ("bowl", "🎯 Bowling", bowling)):
         if view not in (mode, "both"):
             continue
@@ -490,7 +496,7 @@ def _compact_stats(r, view):
         cells = [[R.cell([R.bold(label), " ", value]) for label, value in group]
                  for group in groups]
         if len(cells[1]) < len(cells[0]):
-            cells[1].append(R.cell("—"))
+            cells[1].append(R.cell())
         blocks.append(R.table(cells, bordered=True, compact=True, caption=R.bold(title)))
         lines.append(f"<b>{title}</b>")
         lines.extend(" · ".join(f"{html.escape(label)} <b>{html.escape(value)}</b>"
@@ -861,21 +867,36 @@ def _filtered_tournament(tour_id, search, filters, command, view=None):
         this_season = splits.Report()
         this_season.add_season(current, name, filters)
         reports = [("This season", this_season, [])]
+        def season_label(label, model, scope):
+            # Filters are name-based as before; label all recorded season teams,
+            # not just the teams represented by a particular filter.
+            names_in_season = session.query(model.team_name).filter(
+                scope, func.lower(model.name) == names[name].lower()).distinct()
+            teams = sorted({team.strip() for team, in names_in_season
+                            if team and team.strip()}, key=str.casefold)
+            return f"{label} · {' / '.join(teams) or 'Team not recorded'}"
+
         linked = []
         for ref in archive.effective_refs(session, tour):
             kind, number = archive._parse_ref(ref)
             if kind == "t" and number != tour.id:
                 past = session.get(Tournament, number)
                 if past:
-                    linked.append((archive._tour_date(past), past.name,
+                    linked.append((archive._tour_date(past),
+                                   season_label(past.name, TournamentPlayerStats,
+                                                TournamentPlayerStats.tournament_id == past.id),
                                    splits.live_matches(session, past.id, phases=phases, name=name)))
             elif kind == "s":
                 saved = session.get(StatsSeason, number)
                 if saved:
-                    linked.append((archive._saved_date(saved), saved.name,
+                    linked.append((archive._saved_date(saved),
+                                   season_label(saved.name, StatsSeasonPlayer,
+                                                StatsSeasonPlayer.season_id == saved.id),
                                    splits.saved_matches(session, saved, phases=phases, name=name)))
         if linked:
-            linked.append((archive._tour_date(tour), tour.name, current))
+            linked.append((archive._tour_date(tour),
+                           season_label(tour.name, TournamentPlayerStats,
+                                        TournamentPlayerStats.tournament_id == tour.id), current))
             total = splits.Report()
             season_rows = [(label, total.add_season(matches, name, filters))
                            for _, label, matches in sorted(linked, key=lambda item: (item[0], item[1]))]
