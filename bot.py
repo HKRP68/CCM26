@@ -86,7 +86,7 @@ from handlers.buy import (
 from handlers.team import (teamname_handler, teamcolour_handler, purse_handler,
                            stats_handler, statscl_handler)
 from handlers.tournament import (
-    statstour_handler, tournamentstats_handler, tournamentstats_callback,
+    statstour_handler, statstour_callback, tournamentstats_handler, tournamentstats_callback,
 )
 from handlers.tournament_duels import tvs_handler, svs_handler, th2h_handler
 from handlers.franchise_rivalry import frivalry_handler
@@ -1736,6 +1736,7 @@ def main():
         app.add_handler(CommandHandler(
             "statscl", dm_only("statscl", statscl_handler)))
         app.add_handler(CommandHandler("statstour", statstour_handler))
+        app.add_handler(CallbackQueryHandler(statstour_callback, pattern=r"^stour_"))
         app.add_handler(CommandHandler("tvs", tvs_handler))
         app.add_handler(CommandHandler("svs", svs_handler))
         app.add_handler(CommandHandler("th2h", th2h_handler))
