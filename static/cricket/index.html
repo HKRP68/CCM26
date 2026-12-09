@@ -298,6 +298,13 @@
           <p id="live-batting-hint"></p>
         </div>
 
+        <details id="context-commentary-panel" class="scorecard-wrapper hidden">
+          <summary class="scorecard-section-title">Match story · contextual commentary</summary>
+          <p id="context-commentary-headline"></p>
+          <div id="context-commentary-ai" class="hidden"></div>
+          <div id="context-commentary-lines" role="list" aria-label="Recent recorded commentary"></div>
+        </details>
+
         <!-- COMMENTARY FEED -->
         <div class="arena-commentary-heading"><h2>Commentary</h2><button type="button" id="arena-new-events" class="btn btn-secondary hidden">New events</button></div>
         <div class="commentary-feed-container" id="arena-commentary-feed">
@@ -743,7 +750,7 @@
     <ol id="live-batting-order"></ol>
     <button type="button" id="save-live-order-btn" class="btn btn-primary btn-block btn-green" disabled>Save batting order</button>
   </dialog>
-  <script src="app.js?v=odi-v2-1"></script>
+  <script src="app.js?v=context-commentary-v2-2"></script>
   <script src="live-batting.js?v=official-events-1"></script>
   <script src="approach.js?v=odi-v2-2"></script>
   <script src="odi-analytics.js?v=3"></script>

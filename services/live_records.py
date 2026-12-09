@@ -80,7 +80,7 @@ def _commentary(state):
     return result[-12:]
 
 
-def live_snapshot(session, series, season=None):
+def live_snapshot(session, series, season=None, *, include_context=False):
     from models import LeagueSeason, Match, MatchState
     from services.cipl_match import balls_bowled, balls_per_unit
     selected = session.query(LeagueSeason).filter_by(series_id=series.id)
@@ -106,6 +106,22 @@ def live_snapshot(session, series, season=None):
         if _number(state.get('innings')) == 2:
             first = dict(team=str(state.get('inn1_bat_team') or 'First innings'),
                          runs=_number(state.get('inn1_runs')), wickets=_number(state.get('inn1_wickets')))
+        context_feed = None
+        if include_context:
+            try:
+                from engine import context_commentary
+                if context_commentary.enabled() and not state.get("event_super_over"):
+                    from services.record_telemetry import detail
+                    from dataclasses import asdict
+                    lines = context_commentary.build_feed(detail(state), innings=_number(state.get("innings")) or 1,
+                        runs=_number(state.get("total_runs")), wickets=_number(state.get("total_wickets")),
+                        legal_balls=balls, target=_number(state.get("target")) or None,
+                        quota=_number(state.get("overs")) * bpu, limit=30)
+                    if lines:
+                        context_feed = [asdict(line) for line in lines]
+            except Exception:
+                # The public live scoreboard remains available if telemetry is incomplete.
+                pass
         matches.append(dict(id=match.id, innings=_number(state.get('innings')) or 1,
             batting_team=str(state.get('bat_team_name') or 'Batting side'),
             bowling_team=str(state.get('bowl_team_name') or 'Bowling side'),
@@ -114,6 +130,7 @@ def live_snapshot(session, series, season=None):
             target=_number(state.get('target')) or None, first_innings=first,
             batting=_figures(state, 'bat'), bowling=_figures(state, 'bowl'),
             commentary=_commentary(state),
+            **({'context_commentary': context_feed} if context_feed else {}),
             run_rate=round(6 * _number(state.get('total_runs')) / balls, 2) if balls else None,
             required_rate=(round(6 * max(0, _number(state.get('target')) - _number(state.get('total_runs'))) /
                 (max(0, _number(state.get('overs'))) * bpu - balls), 2)

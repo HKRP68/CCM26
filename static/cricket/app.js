@@ -1409,6 +1409,7 @@ function renderGameplayScreen() {
 
   // Render commentary list
   renderCommentaryFeed();
+  renderContextCommentary();
 
   if (activeGameplayTab === 'scorecard') {
     renderScorecardPanel();
@@ -2345,6 +2346,40 @@ function renderBallTimeline() {
   el.innerHTML = tl
     .map(c => `<span class="ball-chip chip-${String(c.kind || 'run').replace(/[^a-z_-]/gi, '')}">${escapeArenaText(c.label)}</span>`)
     .join('');
+}
+
+// Context feed is a separate read-only panel. Never feed these rows to
+// existing SFX/playback, which use matchState.commentary.
+let contextCommentarySignature = '';
+function renderContextCommentary() {
+  const panel = document.getElementById('context-commentary-panel');
+  if (!panel) return;
+  const data = matchState.contextCommentary;
+  const rows = Array.isArray(data?.lines) ? data.lines : [];
+  const signature = JSON.stringify([matchState.id, data]);
+  panel.classList.toggle('hidden', !rows.length);
+  if (signature === contextCommentarySignature) return;
+  contextCommentarySignature = signature;
+  const headline = document.getElementById('context-commentary-headline');
+  const list = document.getElementById('context-commentary-lines');
+  const ai = document.getElementById('context-commentary-ai');
+  headline.textContent = rows.at(-1)?.text || '';
+  list.replaceChildren();
+  for (const row of rows.slice(-30).reverse()) {
+    const item = document.createElement('p');
+    item.setAttribute('role', 'listitem');
+    item.textContent = row.runs + '/' + row.wickets + ' · ' + row.legal_balls + ' legal balls — ' + row.text;
+    list.append(item);
+  }
+  ai.replaceChildren();
+  ai.classList.toggle('hidden', !data?.aiRecap);
+  if (data?.aiRecap) {
+    const label = document.createElement('strong');
+    label.textContent = 'AI-selected analysis · ' + data.aiRecap.heading;
+    const body = document.createElement('p');
+    body.textContent = data.aiRecap.score + ' · ' + data.aiRecap.legalBalls + ' legal balls — ' + data.aiRecap.text;
+    ai.append(label, body);
+  }
 }
 
 // Render Commentary feed in Cricbuzz style
