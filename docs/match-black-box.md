@@ -1,0 +1,9 @@
+# Match Black Box v1
+
+Ordinary CIPL tournament state saves capture compressed checkpoints when scoring progress changes, in the same transaction, with failure isolation. Existing record_deliveries is the journal; no extra per-ball transaction. A cleanup snapshot is attempted. Integrity digest verifies storage corruption, not authenticity. The recorder is not a separate database backup. The additional table grows over the season; monitor size and set a retention/backup policy before broad rollout.
+
+Use /matchinspect #internalID, /matchtxt #internalID, /matchhtml #internalID, /matchdebug #internalID (admin), /matcharchive #internalID, /matchrepair #internalID (existing admin recovery). Inspector uses persisted states, final cards, linked tournament fixture/player lines, summary payload, and future indexed Telegram archive receipts. No guessed scores. Reports remain read-only, with separate sources, missing fields and conflict warnings. HTML is an evidence report, not a fully reconstructed analysis. Participants may inspect in original chat or DM, bot admins anywhere; requester-only buttons. Admins should use a private chat for diagnostics.
+
+If no evidence survives, export a diagnostic report. Old unindexed storage files require manual search. Restore database backups to a separate database and compare evidence; do not overwrite live results. No automatic backup restore, web dashboard, independent remote journal or automatic scorecard synthesis from images in this version. Existing recovery settlement checks remain in force. Tests added, not executed.
+
+All inspector commands also accept TournamentID FixtureNo, e.g. /matchtxt 18 93. An admin can export a fixture-only diagnostic when the original match link cannot be resolved. Completed official matches expose recorded over approach histories; unfinished matches do not expose hidden tactical picks. A missing Match row generates an admin diagnostic, not a fictional scorecard.

@@ -344,6 +344,7 @@ def save_state(ctx, mid, state, next_action=None, last_prompt_msg_id=None,
     session = get_session()
     try:
         ms = session.query(MatchState).filter(MatchState.match_id == mid).first()
+        previous_json = ms.state_json if ms else None
         if not ms:
             effective_na = next_action or A_PICK_DELIVERY
             new_version = 1
@@ -376,6 +377,8 @@ def save_state(ctx, mid, state, next_action=None, last_prompt_msg_id=None,
                 new_seq = (ms.ball_seq or 0) + 1
                 ms.ball_seq = new_seq
             ms.last_modified = datetime.utcnow()
+        from services.match_black_box import capture
+        capture(session, mid, serialized, new_version, previous=previous_json)
         session.commit()
         _cache_apply_write(mid, state_json=serialized, next_action=effective_na,
                            ball_seq=new_seq, version=new_version)
@@ -512,6 +515,8 @@ def update_state_cas(ctx, mid, mutator, max_retries=5, *, with_session=False):
                                MatchState.version == version)
                        .update(values, synchronize_session=False))
             if updated:
+                from services.match_black_box import capture
+                capture(session, mid, serialized, version + 1, previous=ms.state_json)
                 session.commit()
                 # next_action=None merges as "leave cached pointer untouched".
                 _cache_apply_write(mid, state_json=serialized,
@@ -624,6 +629,8 @@ def write_state_guarded(mid, state_json, rev, next_action=None,
                     version=1, ball_seq=0, last_modified=datetime.utcnow(),
                     last_prompt_msg_id=last_prompt_msg_id)
                 session.add(ms)
+                from services.match_black_box import capture
+                capture(session, mid, state_json, 1)
                 session.commit()
                 _cache_apply_write(mid, state_json=state_json,
                                    next_action=effective_na, ball_seq=0,
@@ -654,6 +661,8 @@ def write_state_guarded(mid, state_json, rev, next_action=None,
                                MatchState.version == version)
                        .update(values, synchronize_session=False))
             if updated:
+                from services.match_black_box import capture
+                capture(session, mid, state_json, version + 1, previous=ms.state_json)
                 session.commit()
                 _cache_apply_write(mid, state_json=state_json,
                                    next_action=next_action, version=version + 1)
@@ -824,6 +833,8 @@ def cleanup_state(ctx, mid):
     try:
         ms = session.query(MatchState).filter(MatchState.match_id == mid).first()
         if ms:
+            from services.match_black_box import capture
+            capture(session, mid, ms.state_json, ms.version or 0)
             session.delete(ms)
             session.commit()
             # Decrement active-match flag for heartbeat fast-path

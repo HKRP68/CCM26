@@ -68,7 +68,7 @@ def _claim(kinds=None):
         session.close()
 
 
-def _finish(job, error=None, message_id=None):
+def _finish(job, error=None, message_id=None, archive_file_id=None):
     from models import TournamentMatchDelivery as Job
     mid, kind, _, token, attempt, _ = job
     session = get_session()
@@ -84,6 +84,15 @@ def _finish(job, error=None, message_id=None):
             row.due_at = datetime.utcnow() + timedelta(seconds=min(900, 5*2**attempt))
         else:
             row.status = "sent"
+            if archive_file_id and kind in ("archive_txt", "archive_html"):
+                from models import MatchEvidenceArchive
+                receipt = session.get(MatchEvidenceArchive, (mid, kind))
+                if receipt is None:
+                    receipt = MatchEvidenceArchive(match_id=mid, kind=kind, file_id=archive_file_id)
+                    session.add(receipt)
+                else:
+                    receipt.file_id = archive_file_id
+                    receipt.recorded_at = datetime.utcnow()
         session.commit()
     finally:
         session.close()
@@ -193,9 +202,10 @@ async def _deliver(context, job):
             raise RuntimeError("Empty final artifact")
         if kind.startswith("archive_"):
             from services import tg_storage_service
-            if not await tg_storage_service.upload_text_async(content, name):
+            file_id = await tg_storage_service.upload_text_async(content, name)
+            if not file_id:
                 raise RuntimeError("Storage upload not acknowledged")
-            return None
+            return file_id
         return await context.bot.send_document(chat_id, document=BytesIO(content.encode("utf-8")),
                                                 filename=name, reply_markup=markup)
     if kind == "highlights":
@@ -309,7 +319,8 @@ async def delivery_job(context):
                 logger.exception("Match delivery failed mid=%s kind=%s", job[0], job[1])
                 await asyncio.to_thread(_finish, job, error=f"{type(exc).__name__}: {exc}")
             else:
-                await asyncio.to_thread(_finish, job, message_id=getattr(msg, "message_id", None))
+                await asyncio.to_thread(_finish, job, message_id=getattr(msg, "message_id", None),
+                    archive_file_id=msg if isinstance(msg, str) and job[1].startswith("archive_") else None)
         except Exception:
             logger.exception("Tournament delivery lane failed")
     available = [(slot, kinds) for slot, kinds in lanes.items()

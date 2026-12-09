@@ -6488,3 +6488,25 @@ class TournamentPlayerContributionRevision(Base):
 
 # Isolated HitFest tables registered before database initialization.
 from models_hitfest import HitFestBattle  # noqa: E402,F401
+
+
+class MatchBlackBoxCheckpoint(Base):
+    """Compressed, immutable evidence from successful tournament state writes."""
+    __tablename__ = "match_black_box_checkpoints"
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True)
+    digest = Column(String(64), primary_key=True)
+    captured_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    innings = Column(Integer, nullable=False)
+    delivery_count = Column(Integer, nullable=False)
+    state_version = Column(Integer, nullable=False)
+    payload = Column(LargeBinary, nullable=False)
+    __table_args__ = (Index("ix_match_black_box_recent", "match_id", "captured_at"),)
+
+
+class MatchEvidenceArchive(Base):
+    """Indexed Telegram storage receipts; no channel history scanning."""
+    __tablename__ = "match_evidence_archives"
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True)
+    kind = Column(String(24), primary_key=True)
+    file_id = Column(String(300), nullable=False)
+    recorded_at = Column(DateTime, nullable=False, default=datetime.utcnow)

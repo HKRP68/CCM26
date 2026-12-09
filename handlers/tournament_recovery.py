@@ -124,6 +124,10 @@ def _checkpoint(session, mid, card=None):
         ("saved match", _deserialize(saved.state_json) if saved and
          saved.reason != "forfeited" and saved.status != "resuming" else None),
     ]
+    # The Black Box is an additional evidence source, never an authorization
+    # to overwrite a fixture or to bypass existing settlement checks.
+    from services.match_black_box import latest_states
+    candidates.extend(("black box", state) for state in latest_states(session, mid))
     terminal = []
     for source, state in candidates:
         try:
