@@ -464,3 +464,49 @@ class ActionMessageRichTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(_HAVE_CP, "handlers.cipl_play not importable")
+class ContextCommentaryCardTests(unittest.TestCase, BlockTreeAssertions):
+    def test_both_approach_renderings_and_completed_over_use_cached_lines(self):
+        from engine.context_commentary import Line
+        s = _state(overs_played=1)
+        lines = (Line(1, 1, 1, 2, 0, "routine", "Two runs added.",
+                      "J Bumrah to K Williamson — 2", 1, "runs"),)
+        decorated = (Line(1, 1, 1, 2, 0, "routine", "Two runs added. The scoreboard keeps moving.",
+                          "J Bumrah to K Williamson — 2", 1, "runs", ai_assisted=True),)
+        original = copy.deepcopy(s)
+        with patch.object(cp, "_verified_last_over", return_value=lines), \
+             patch("services.tournament_commentary.decorate", return_value=decorated) as cache, \
+             patch("services.tournament_commentary.schedule") as enqueue, \
+             patch("services.tournament_commentary.choose") as provider:
+            fallback, blocks = cp._approach_card_renderings(s, ())
+            self.assertWellFormed(blocks)
+            self.assertEqual(len(_commentary(blocks)), 1)
+            self.assertNotIn("is_open", _commentary(blocks)[0])
+            self.assertEqual(cache.call_count, 1)
+            with patch.object(cp, "_render_over_summary", return_value="Over recap"):
+                recap = cp.completed_over_card(s, {})
+            for surface in (fallback, flatten(blocks), recap):
+                self.assertIn("J Bumrah to K Williamson — 2", surface)
+                self.assertIn("The scoreboard keeps moving.", surface)
+                self.assertIn("AI-assisted", surface)
+            self.assertIn("<blockquote expandable>", recap)
+            enqueue.assert_not_called()
+            provider.assert_not_called()
+        self.assertEqual(s, original)
+
+    def test_unreconciled_evidence_keeps_legacy_rows(self):
+        s = _state(overs_played=1)
+        s["last_over_commentary"] = [{"type": "ball", "over": "0.1", "text": "Original <line>"}]
+        with patch.object(cp, "_verified_last_over", return_value=()):
+            self.assertEqual(cp._commentary_rows(s), [("0.1", "Original <line>", "")])
+            self.assertIn("Original &lt;line&gt;", cp._commentary_block(s))
+
+    def test_html_truncates_only_whole_entries(self):
+        rows = [("Bumrah to Williamson — 2", "<" * 100, "")] * 20
+        out = cp._commentary_block({}, rows=rows, drama=[], max_chars=600)
+        self.assertLessEqual(len(out), 600)
+        self.assertTrue(out.endswith("</blockquote>"))
+        self.assertEqual(out.count("<b>"), out.count("</b>"))
+        self.assertIn("More in View Match", out)

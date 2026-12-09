@@ -934,7 +934,8 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
                               blocks=blocks)
 
 
-async def _post_tracked(context, state, text, keyboard=None, blocks=None, *, legacy=False):
+async def _post_tracked(context, state, text, keyboard=None, blocks=None, *, legacy=False,
+                        commentary_refresh=None):
     """Post an over message (e.g. the summary) tracked for deletion next over."""
     if legacy:
         blocks, text = _with_match_controls(state, text, blocks, rows=keyboard or [])
@@ -951,6 +952,13 @@ async def _post_tracked(context, state, text, keyboard=None, blocks=None, *, leg
             reply_markup=markup)
     if sent and getattr(sent, "message_id", None):
         state.setdefault("over_msg_ids", []).append(sent.message_id)
+        if legacy and commentary_refresh is not None:
+            try:
+                original_block, verified = commentary_refresh
+                _schedule_over_commentary_refresh(context, state, sent, text, markup,
+                                                  original_block, verified)
+            except Exception:
+                logger.debug("Completed-over commentary scheduling unavailable", exc_info=True)
     return sent
 
 
@@ -4790,10 +4798,13 @@ async def _run_over(context, mid, state):
         # ending below, or the match would sit on a consumed approach pick and the
         # next /rcl would bowl another over.
         try:
+            verified = _verified_last_over(state)
+            rows = _commentary_rows(state, verified=verified)
+            commentary = _commentary_block(state, rows=rows)
             await _post_tracked(context, state,
-                                completed_over_card(state, summary),
+                                completed_over_card(state, summary, commentary=commentary),
                                 keyboard=_between_overs_row(state, mid),
-                                legacy=True)
+                                legacy=True, commentary_refresh=(commentary, verified))
             await _clear_final_ball(context, state)
         except Exception:
             logger.exception("cipl over summary post failed for match %s", mid)
@@ -5021,15 +5032,14 @@ def _render_over_summary(state, summary):
     return "\n".join(lines)
 
 
-def completed_over_card(state, summary):
+def completed_over_card(state, summary, *, commentary=None):
     """The recap shown between Approach pickers in both competitions."""
     lines = [_render_over_summary(state, summary), _rate_line_html(state)]
     comparison = _comparison_collapsible_html(state)
     if comparison:
         lines.append(comparison)
-    commentary = _commentary_block(state)
-    if len(commentary) > 1800:
-        commentary = commentary[:1700].rsplit("\n", 1)[0] + '…"\n</blockquote>'
+    if commentary is None:
+        commentary = _commentary_block(state)
     if commentary:
         lines.append(commentary)
     return "\n".join(lines)
@@ -5150,11 +5160,57 @@ def _over_emoji_strip(state):
     return "".join(cipl_match._SYM.get(_sym_key(s), str(s)) for s in tl)
 
 
-def _commentary_rows(state):
-    """Last over's ball-by-ball as ``(over, text, emoji)`` rows, newest first.
+def _verified_last_over(state):
+    """Return only the recorded unit represented by last_over_timeline.
 
-    Shared by the HTML card and its block twin so both show the same lines.
+    A wicket-pick pause may already contain deliveries of the next unit. Do
+    not mistake those for the previous completed over. A terminal short over
+    is in over_runs too. Old or unreconciled saves keep their original text.
     """
+    try:
+        from engine import context_commentary as C
+        from services.record_telemetry import detail
+        timeline = state.get("last_over_timeline") or []
+        unit = len(state.get("over_runs") or [])
+        if not C.enabled() or not timeline or not unit:
+            return ()
+        feed = C.build_feed(detail(state), innings=state.get("innings", 1),
+                            runs=state.get("total_runs"), wickets=state.get("total_wickets"),
+                            legal_balls=cipl_match.balls_bowled(state),
+                            quota=cipl_match.total_balls(state), target=state.get("target"),
+                            limit=C.MAX_EVENTS)
+        rows = tuple(line for line in feed if line.over_number == unit)
+        if len(rows) != len(timeline) or any(not line.heading for line in rows):
+            return ()
+        return rows
+    except Exception:
+        logger.debug("Approach commentary evidence unavailable", exc_info=True)
+        return ()
+
+
+def _context_rows(lines, state):
+    """Use only the existing worker cache; never enqueue or call an API."""
+    if not lines:
+        return []
+    from services.tournament_commentary import decorate
+    try:
+        lines = decorate(lines, state)
+    except Exception:
+        logger.debug("Approach commentary cache unavailable", exc_info=True)
+    return [(line.heading, line.text, "· AI-assisted" if line.ai_assisted else "")
+            for line in reversed(lines)]
+
+
+def _commentary_rows(state, *, verified=None):
+    """Last over's ball-by-ball as (heading, text, marker), newest first.
+
+    Reuse verified local commentary and cached AI enrichment when available;
+    otherwise preserve the previous commentary stream and event filtering.
+    """
+    if verified is None:
+        verified = _verified_last_over(state)
+    if verified:
+        return _context_rows(verified, state)
     rows = []
     for e in reversed(state.get("last_over_commentary") or []):
         etype = e.get("type")
@@ -5171,16 +5227,85 @@ def _commentary_rows(state):
     return rows
 
 
-def _commentary_block(state):
-    """Last over's ball-by-ball as an expandable Telegram quote (newest first)."""
-    rows = _commentary_rows(state)
-    drama = _drama_rows(state)
+def _commentary_block(state, *, rows=None, drama=None, max_chars=1800):
+    """Expandable HTML quote, with whole escaped rows (never cut HTML tags)."""
+    rows = _commentary_rows(state) if rows is None else rows
+    drama = _drama_rows(state) if drama is None else drama
     if not rows and not drama:
         return ""
-    body = "\n".join([html.escape(line) for line in drama]
-                     + [f"{html.escape(over)} {html.escape(text)} {emoji}".rstrip()
-                        for over, text, emoji in rows])
-    return f'\n🟩 <b>COMMENTARY</b>\n<blockquote expandable>"{body}"</blockquote>'
+    prefix = '\n🟩 <b>COMMENTARY</b>\n<blockquote expandable>'
+    suffix = '</blockquote>'
+    entries = [html.escape(line) for line in drama]
+    entries += [f"<b>{html.escape(heading)}</b>\n{html.escape(text)}"
+                + (f" {html.escape(marker)}" if marker else "")
+                for heading, text, marker in rows]
+    selected = []
+    notice = "… More in View Match."
+    for entry in entries:
+        candidate = "\n\n".join(selected + [entry])
+        if len(prefix) + len(candidate) + len(suffix) + len(notice) + 2 > max_chars:
+            selected.append(notice)
+            break
+        selected.append(entry)
+    return prefix + "\n\n".join(selected) + suffix
+
+
+def _schedule_over_commentary_refresh(context, state, sent, text, markup, original_block, verified):
+    """Refresh ONLY the distinct, already-sent recap message, if it survives.
+
+    Never edit a live action/picker card: its message ID can be reused by the
+    next turn. No provider call, game mutation, timer reset, or new message.
+    """
+    from services.tournament_commentary import eligible, enabled
+    if (not verified or not original_block or not sent or not enabled()
+            or not eligible(state) or text.count(original_block) != 1
+            or verified[-1].over_number < max(1, state["overs"] - 5)):
+        return
+    message_id = getattr(sent, "message_id", None)
+    if not message_id or message_id == state.get("action_msg_id"):
+        return
+    # Only the scalar fields needed by decorate/eligible; immutable lines and
+    # rendered text are already detached from the mutable gameplay state.
+    keys = ("mode", "match_id", "tournament_id", "is_bot_match", "stats_disabled",
+            "official_event", "event_match_key", "standalone_super_over",
+            "event_super_over", "rain", "rain_inn1", "dls_target", "ball_format",
+            "overs", "scheduled_overs")
+    snapshot = {k: state[k] for k in keys if k in state}
+    mid, chat = state["match_id"], state["chat_id"]
+    inning, unit = verified[-1].innings, verified[-1].over_number
+    drama = tuple(_drama_rows(state))
+
+    async def refresh():
+        try:
+            for delay in (1, 2, 4, 8, 15):
+                await asyncio.sleep(delay)
+                current = context.bot_data.get(_mem_key(mid))
+                if (not current or current.get("innings") != inning
+                        or len(current.get("over_runs") or []) != unit
+                        or message_id not in (current.get("over_msg_ids") or [])
+                        or current.get("action_msg_id") == message_id):
+                    return
+                rows = await asyncio.to_thread(_context_rows, verified, snapshot)
+                if not any(marker == "· AI-assisted" for _, _, marker in rows):
+                    continue
+                new_block = _commentary_block(snapshot, rows=rows, drama=drama)
+                updated = text.replace(original_block, new_block, 1)
+                if updated != text:
+                    # No edit fallback that could send a fresh message. If the
+                    # recap was deleted while this request was in flight, stop.
+                    with R.legacy_delivery():
+                        await context.bot.edit_message_text(
+                            chat_id=chat, message_id=message_id, text=updated,
+                            parse_mode="HTML", reply_markup=markup,
+                            disable_web_page_preview=True)
+                return
+        except Exception:
+            logger.debug("Completed-over commentary refresh unavailable", exc_info=True)
+
+    try:
+        context.application.create_task(refresh())
+    except Exception:
+        logger.debug("Unable to schedule commentary refresh", exc_info=True)
 
 
 def _pitch_text(state):
@@ -5562,7 +5687,7 @@ def _approach_win_probability(state):
             R.bold(f"{bat}%"), " · ", defending, " ", R.bold(f"{100 - bat}%")]
 
 
-def _approach_card(state, *, win_probability=None):
+def _approach_card(state, *, win_probability=None, commentary_rows=None):
     """Compact broadcast-style scorecard card used on the approach-select prompts.
 
     Layout (top to bottom): heading · score row + ``vs`` line · CRR|Projected (or
@@ -5611,23 +5736,26 @@ def _approach_card(state, *, win_probability=None):
     lines += _recent_bowler_lines_html(state)
     card = "\n".join(line for line in lines if line)
     card += _bowlers_block(state)
-    card += _commentary_block(state)
+    card += _commentary_block(state, rows=commentary_rows)
     return card
 
 
 def _approach_card_renderings(state, prompt):
     """Build both send paths from one live probability snapshot."""
     win_probability = _approach_win_probability(state)
-    text = _approach_card(state, win_probability=win_probability)
+    commentary_rows = _commentary_rows(state)
+    text = _approach_card(state, win_probability=win_probability, commentary_rows=commentary_rows)
     if prompt:
         text += "\n\n" + "\n".join(rich_inline_html(line) for line in prompt if line)
-    return text, _approach_card_blocks(state, prompt, win_probability=win_probability)
+    return text, _approach_card_blocks(state, prompt, win_probability=win_probability,
+                                       commentary_rows=commentary_rows)
 
 
-def _approach_card_blocks(state, prompt=(), *, win_probability=None):
+def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None):
     """Return native Approach blocks, or None so the sender can use HTML."""
     try:
-        return _build_approach_card_blocks(state, prompt, win_probability=win_probability)
+        return _build_approach_card_blocks(state, prompt, win_probability=win_probability,
+                                           commentary_rows=commentary_rows)
     except Exception:
         logger.exception("cipl approach card blocks failed to build")
         return None
@@ -5648,7 +5776,7 @@ def _approach_table_player_names(state):
             for (key, player), label in zip(players.items(), labels)}
 
 
-def _build_approach_card_blocks(state, prompt, *, win_probability=None):
+def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None):
     inn = state.get("innings", 1)
     bat_name = str(state["bat_team_name"])
     bat_emoji = state.get("bat_team_emoji", "🏏")
@@ -5783,15 +5911,16 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None):
             [R.table(table, bordered=True, compact=True)]))
 
     # ── Last over, ball by ball ──
-    cmt = _commentary_rows(state)
+    cmt = _commentary_rows(state) if commentary_rows is None else commentary_rows
     drama = _drama_rows(state)
     if cmt or drama:
+        paragraphs = [R.paragraph([line]) for line in drama]
+        for heading, text, marker in cmt:
+            paragraphs.extend([R.paragraph([R.bold(heading)]),
+                               R.paragraph([text, f"  {marker}" if marker else ""])])
         blocks.append(R.details(
             R.bold(f"🎙 Commentary — last {unit.lower()}"),
-            [R.blockquote([R.paragraph([line]) for line in drama]
-                          + [R.paragraph([R.bold(over), "  ", text,
-                                          f"  {emoji}" if emoji else ""])
-                             for over, text, emoji in cmt])]))
+            [R.blockquote(paragraphs)]))
 
     if prompt:
         blocks.append(R.divider())
