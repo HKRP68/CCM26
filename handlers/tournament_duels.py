@@ -50,8 +50,10 @@ async def _duel_handler(update, context, *, whole_season):
                              f'Example: /{command} Virat Kohli | Jasprit Bumrah\n'
                              'For duplicate names use Player name @ Team name.')
         coverage = ''
+        season_counts = None
         if whole_season:
             rows, recorded, total = tournament_duels.season_duels(session, tour)
+            season_counts = (recorded, total)
             coverage = (f'\n\n📚 Current + linked seasons · '
                         f'Recorded encounters available in {recorded}/{total} seasons.')
         else:
@@ -65,7 +67,7 @@ async def _duel_handler(update, context, *, whole_season):
                 'and manual results do not contain ball-level encounters.' + coverage)
             return
         blocks, body = _duel_card(tour.name, row, whole_season=whole_season,
-                                  coverage=coverage)
+                                  coverage=coverage, season_counts=season_counts)
         # Reuse the requester-bound, expiring stats keyboard. One view means
         # only Close is offered; the client opens details locally.
         from handlers.tournament import _send_stats_card
@@ -79,7 +81,7 @@ async def _duel_handler(update, context, *, whole_season):
         session.close()
 
 
-def _duel_card(tournament_name, row, *, whole_season=False, coverage=""):
+def _duel_card(tournament_name, row, *, whole_season=False, coverage="", season_counts=None):
     """Compact native table with an equivalent HTML fallback; no new stats query."""
     from services import rich_message as R
 
@@ -89,6 +91,8 @@ def _duel_card(tournament_name, row, *, whole_season=False, coverage=""):
     scope = "Current + linked seasons" if whole_season else "This tournament"
     title = f"{bat['name']} vs {bowl['name']}"
     subtitle = f"{tournament_name} · {scope}"
+    if season_counts is not None:
+        subtitle += f" · {season_counts[0]}/{season_counts[1]} seasons recorded"
     groups = [
         [("Runs", row["runs"]), ("Balls", row["balls"]),
          ("Dismissals", row["dismissals"]), ("Avg", avg)],
