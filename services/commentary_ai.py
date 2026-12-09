@@ -134,12 +134,12 @@ def payload(lines):
     return {"lines": [asdict(line) for line in lines], "aiRecap": request_recap(lines)}
 
 
-def claim(path, now):
+def claim(path, now, *, max_hour=MAX_HOUR):
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM jobs WHERE created < ?", (now-TTL,))
         db.execute("DELETE FROM attempts WHERE at < ?", (now-3600,))
-        if db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] >= MAX_HOUR:
+        if db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] >= max_hour:
             return None
         last = db.execute("SELECT MAX(at) FROM attempts").fetchone()[0]
         if last is not None and now-last < 10:

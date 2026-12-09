@@ -34,18 +34,23 @@ def scope(data, series_id, season_id=None):
     return series, season
 
 
-def answer(series, selected, question):
+def answer(series, selected, question, *, intent=None):
     """Bounded grounded analyst intents, not a general LLM or causal model."""
     q = question.casefold().strip()
     players = selected["players"]
-    if any(w in q for w in ("top", "most", "leading", "best")):
-        metric = "wickets" if any(w in q for w in ("wicket", "bowler", "bowling")) else "runs" if any(w in q for w in ("run", "batter", "batting")) else None
+    # Do not silently substitute all-format/season totals for unsupported splits.
+    import re
+    unsupported = r"\b(death|powerplay|middle overs|pace|spin|pitch|venue|home|away|form|last five|last 5|pressure|dropped|fielding|catch|batting position|win probability|prediction|forecast)\b"
+    if re.search(unsupported, q) or intent == "unsupported":
+        return {"answer": "This question requires split or model evidence not yet exported by the Lab. Use the existing Statsguru or /statstour surface.", "source": "Coverage limitation"}
+    if intent in ("runs", "wickets") or (intent is None and any(w in q for w in ("top", "most", "leading", "best"))):
+        metric = intent if intent in ("runs", "wickets") else "wickets" if any(w in q for w in ("wicket", "bowler", "bowling")) else "runs" if any(w in q for w in ("run", "batter", "batting")) else None
         if metric is not None:
             available = [p for p in players if type(p.get(metric)) is int]
             ranked = sorted(available, key=lambda p: (-p[metric], p["name"]))[:5]
             return {"answer": "Recorded leaders by " + metric + ": " + ("; ".join(f"{p['name']} — {p[metric]}" for p in ranked) or "No recorded evidence."),
                     "source": "Published player aggregates", "coverage": selected.get("coverage")}
-    if any(w in q for w in ("qualification", "qualify", "standings", "points table", "playoffs", "super 8")):
+    if intent == "standings" or (intent is None and any(w in q for w in ("qualification", "qualify", "standings", "points table", "playoffs", "super 8"))):
         seasons = series["seasons"] if selected is series else [selected]
         texts = []
         for season in seasons[-10:]:
@@ -57,7 +62,7 @@ def answer(series, selected, question):
         return {"answer": (" ".join(texts) or "No published standings available.") +
                 " Official standings only; exact qualification scenarios require the existing qualification engine.",
                 "source": "Published season standings"}
-    if "chase" in q or "live" in q:
+    if intent == "live" or (intent is None and ("chase" in q or "live" in q)):
         matches = series["live"]
         if selected is not series:
             ids = {f.get("match_id") for f in series["fixtures"] if f.get("season_id") == selected["id"]}
@@ -73,7 +78,7 @@ def answer(series, selected, question):
     # which same-team fixture the user means.
     import re
     fixture = re.search(r"\bfixture\s+(\d+)\b", q)
-    if fixture and any(w in q for w in ("review", "result", "recap", "why")):
+    if fixture and (intent == "fixture" or (intent is None and any(w in q for w in ("review", "result", "recap", "why")))):
         matches = [m for m in series.get("matches", []) if str(m.get("fixture_id")) == fixture.group(1)
                    and (selected is series or m.get("season_id") == selected["id"])]
         if len(matches) != 1:
@@ -86,7 +91,7 @@ def answer(series, selected, question):
         return {"answer": text + " This is an evidence summary, not a causal explanation.",
                 "source": "Recorded fixture and reconciled delivery highlights"}
     found = [p for p in players if p.get("name") and p["name"].casefold() in q]
-    if found:
+    if found and intent in (None, "players"):
         found = sorted(found, key=lambda p: -len(p["name"]))[:2]
         text = []
         for p in found:
@@ -131,6 +136,14 @@ def ask():
             return jsonify(error="Enter a question of 1–300 characters"), 400
         data = snapshot()
         series, selected = scope(data, body.get("series"), body.get("season"))
+        if body.get("ai") is True:
+            from services.intelligence_lab_ai import request_intent
+            status, intent = request_intent(q)
+            if status == "ready":
+                return jsonify(dict(answer(series, selected, q, intent=intent),
+                                    generated_at=data["generated_at"], ai_status="ready"))
+            return jsonify(dict(answer(series, selected, q), generated_at=data["generated_at"],
+                                ai_status=status))
         return jsonify(dict(answer(series, selected, q), generated_at=data["generated_at"]))
     except (ValueError, KeyError, TypeError):
         return jsonify(error="Unknown scope or unavailable evidence"), 400
