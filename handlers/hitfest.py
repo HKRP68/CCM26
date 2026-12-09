@@ -97,7 +97,7 @@ def render(b):
                       "This over: " + " · ".join({"dot":"•","wide":"WD","noball":"NB","wicket":"W"}.get(d["outcome"],d["outcome"]) for d in s["over"]),
                       f'Legal balls: {legal}/6 • Raw runs: {p["runs"]} • Adjustments: {p["bonus"]:+d}',
                       f'Fours {p["fours"]} | Sixes {p["sixes"]} | Nines {p["nines"]}',
-                      f'⏱ {max(0,b["deadline"]-int(time.time()))}s remaining']
+                      f'⏱ {max(0,b["deadline"]-int(time.time())) if b["deadline"] else E.TURN_SECONDS}s remaining']
             if s["double"]:
                 raw = sum(d["runs"] for d in s["over"])
                 lines.append(f'⚡ Double Trouble: {raw}/10 • projected {raw+E.double_adjustment(raw)}')
@@ -159,7 +159,10 @@ async def publish(bot, b):
         msg = await bot.send_message(chat,label,reply_markup=markup)
         if not S.message_ids(b,control_message=msg.message_id):
             return
-    S.message_ids(b,rendered_revision=b["revision"])
+    values = {"rendered_revision": b["revision"]}
+    if b["status"] == "active" and not b["deadline"]:
+        values["deadline"] = int(time.time()) + E.TURN_SECONDS
+    S.message_ids(b, **values)
 
 
 async def show(bot,b):
@@ -216,7 +219,7 @@ async def callback(update,context):
             await q.answer("Old control. Use the latest buttons.",show_alert=True)
             return
         now = int(time.time())
-        if now >= b["deadline"]:
+        if not b["deadline"] or now >= b["deadline"]:
             await q.answer("This turn or lobby has expired.",show_alert=True)
             return
         if status == "setup" and action in [f"{m}{n}" for m in "cs" for n in E.FORMATS]:
@@ -242,7 +245,7 @@ async def callback(update,context):
                 await q.answer("Need two players and no protected game.",show_alert=True)
                 return
             E.start(state,now)
-            ok=S.save(b,"active",now+E.TURN_SECONDS)
+            ok=S.save(b,"active",0)
         elif status=="active" and action=="double" and E.double_available(state):
             state["double"]=True
             E.active(state)["double_used"]=True
@@ -274,10 +277,10 @@ async def sweep(context):
                 elif b["status"] in ("setup","registration") and now>=b["deadline"]:
                     if b["status"]=="registration" and len(b["state"]["players"])>=2 and not protected(b["chat"]):
                         E.start(b["state"],now)
-                        S.save(b,"active",now+E.TURN_SECONDS)
+                        S.save(b,"active",0)
                     else:
                         S.save(b,"cancelled",0)
-                elif b["status"]=="active" and now>=b["deadline"]:
+                elif b["status"]=="active" and b["deadline"] and now>=b["deadline"]:
                     E.auto_over(b["state"])
                     S.advance(b,now)
                 elif b["status"]=="rewarding":

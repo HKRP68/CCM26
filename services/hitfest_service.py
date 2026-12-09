@@ -86,7 +86,7 @@ def history(chat):
 
 def advance(b, now):
     if E.finish_turn(b["state"]):
-        return save(b, "active", now + E.TURN_SECONDS)
+        return save(b, "active", 0)
     return save(b, "rewarding", 0)
 
 
