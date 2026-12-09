@@ -3324,6 +3324,10 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         return await resume_forfeited_super_over(context, mid, state)
     action = await _get_next_action(context, mid)
     if action == A_COMPLETED:
+        if state.get("tournament_id"):
+            from handlers.tournament_recovery import has_final_card
+            if not await asyncio.to_thread(has_final_card, mid):
+                return False  # preserve evidence for admin recovery
         # Finished match whose cleanup didn't land — clear it so /rcl stops
         # finding the corpse (and can never re-prompt an over on it).
         cleanup_state(context, mid)
@@ -3391,6 +3395,10 @@ async def _resume_finished_innings(context, mid, state):
 
     status = await asyncio.to_thread(_match_row_status, mid)
     if status in ("completed", "abandoned", "cancelled"):
+        if status == "completed" and state.get("tournament_id"):
+            from handlers.tournament_recovery import has_final_card
+            if not await asyncio.to_thread(has_final_card, mid):
+                return False  # do not erase the only surviving final innings
         logger.info("cipl resume: match %s already %s — clearing stale state",
                     mid, status)
         try:
@@ -6174,10 +6182,12 @@ def _completion_text(state, result, result_line, prize_info=None, injury_news=""
     return text
 
 
-async def _complete_match(context, mid, state):
+async def _complete_match(context, mid, state, *, recovery=False):
     # Save the deciding score before announcing it. Message cleanup, standings,
     # rewards and archives must not hold the winner behind their own latency.
     await _ss(context, mid, state)
+    if state.get("tournament_id") and _is_dirty(context, mid):
+        raise RuntimeError(f"Final tournament checkpoint not durable for match {mid}")
 
     result = cipl_match.compute_result(state)
     # A tied match triggers a Super Over (interactive, user-vs-user, ball by
@@ -6259,11 +6269,15 @@ async def _complete_match(context, mid, state):
                 if session.query(TournamentMatch).filter_by(
                         match_id=mid, status="completed").first() is not None:
                     return None, ""
+                if current.status not in ("active", "playing", "in_progress"):
+                    raise RuntimeError(f"Match {mid} is not active; use /recovermatch")
             try:
                 from services.player_stats_service import persist_player_game_stats
                 persist_player_game_stats(session, state)
             except Exception:
                 logger.exception("cipl stat persistence failed for match %s", mid)
+                if state.get("tournament_id"):
+                    raise
 
             # Player-of-the-Match career credit. ``persist_player_game_stats``
             # covers batting/bowling but not the POTM award, so bump it here
@@ -6280,6 +6294,8 @@ async def _complete_match(context, mid, state):
                         _record_cipl_potm(session, state, best)
             except Exception:
                 logger.exception("cipl POTM career credit failed for match %s", mid)
+                if state.get("tournament_id"):
+                    raise
 
             match = session.get(Match, mid)
             if match:
@@ -6437,6 +6453,19 @@ async def _complete_match(context, mid, state):
             except Exception:
                 logger.exception("pitch stats recording failed for %s", mid)
 
+            if state.get("tournament_id"):
+                # Commit the immutable final Arena evidence with the official
+                # fixture and statistics. Telegram uploads happen afterwards.
+                from services.match_webapp_service import save_final_scorecard
+                archive_potm = _cipl_calc_potm(
+                    state, None if result["tie"] else result.get("winner"))
+                archive_result = ("Match Tied" if result["tie"] else
+                                  f"{result['winner']} beat {result['loser']} by "
+                                  f"{result['margin']} {result['margin_type']}")
+                if not save_final_scorecard(session, mid, result_text=archive_result,
+                                            potm=archive_potm,
+                                            arena_state=copy.deepcopy(state), archive=False):
+                    raise RuntimeError(f"Final scorecard missing for match {mid}")
             session.commit()
         except Exception:
             session.rollback()
@@ -6542,9 +6571,19 @@ async def _complete_match(context, mid, state):
         def snapshot():
             sc_session = get_session()
             try:
-                save_final_scorecard(sc_session, mid, result_text=result_text,
-                                     potm=archive_potm, archive_loop=archive_loop)
-                sc_session.commit()
+                if state.get("tournament_id"):
+                    from services.match_webapp_service import load_final_scorecard, _archive_text_scorecard
+                    card = load_final_scorecard(sc_session, mid)
+                    if not card:
+                        raise RuntimeError(f"No committed scorecard for match {mid}")
+                    if not recovery:
+                        _archive_text_scorecard(mid, card["innings"], result_text,
+                                                potm=archive_potm, archive_loop=archive_loop,
+                                                state=state)
+                else:
+                    save_final_scorecard(sc_session, mid, result_text=result_text,
+                                         potm=archive_potm, archive_loop=archive_loop)
+                    sc_session.commit()
             except Exception:
                 sc_session.rollback()
                 raise
@@ -6585,7 +6624,8 @@ async def _complete_match(context, mid, state):
     # takes it away), but the render itself is pure string work, so the state
     # read stays on the loop and only the rendering goes to a thread.
     try:
-        await _send_match_analysis(context, mid, state, result, miniapp_row)
+        if not recovery:
+            await _send_match_analysis(context, mid, state, result, miniapp_row)
     except Exception:
         logger.exception("cipl match analysis failed for match %s", mid)
 

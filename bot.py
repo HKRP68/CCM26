@@ -2116,6 +2116,8 @@ def main():
         app.add_handler(CommandHandler(["concussion", "medicalsub"], concussion_handler))
         # /rcl — resume a stuck Challenge League match from where it left off
         app.add_handler(CommandHandler(["rcl", "resumecl"], rcl_handler))
+        from handlers.tournament_recovery import recovermatch_handler
+        app.add_handler(CommandHandler("recovermatch", recovermatch_handler))
         # Pause / save / continue a Challenge League or Lets Play match, and
         # move a live one between the chat buttons and the Mini App.
         from handlers.cipl_pause import (
