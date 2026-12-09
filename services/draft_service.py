@@ -2306,6 +2306,7 @@ def publish_to_league(session, draft, *, league_name=None):
     if draft.status != STATUS_COMPLETED:
         raise DraftError("Finish the draft first — only a completed draft can "
                          "be published.")
+    from services.player_catalogue_sync import assignment_key, refresh_published_assignment
     picked = (session.query(DraftPlayer)
               .filter(DraftPlayer.draft_id == draft.id,
                       DraftPlayer.picked_by_team_id.isnot(None)).all())
@@ -2343,14 +2344,14 @@ def publish_to_league(session, draft, *, league_name=None):
             session.add(ct)
             session.flush()
         ct.logo_url = team.logo_url or ct.logo_url
-        existing = {(cp.name or "").lower(): cp for cp in
+        existing = {assignment_key(cp.source_player_id, cp.name): cp for cp in
                     session.query(ChallengePlayer)
                     .filter(ChallengePlayer.team_id == ct.id).all()}
         for order, player in enumerate(
                 sorted(by_team.get(team.id, []),
                        key=lambda p: (tier_rank(draft, p.tier) or 99,
                                       -(p.rating or 0)))):
-            key = (player.name or "").lower()
+            key = assignment_key(player.source_player_id, player.name)
             cp = existing.get(key)
             if cp is None:
                 cp = ChallengePlayer(team_id=ct.id, name=(player.name or "")[:150])
@@ -2359,6 +2360,7 @@ def publish_to_league(session, draft, *, league_name=None):
             cp.details_json = _details_json(player)
             cp.is_overseas = not bool(player.is_indian)
             cp.sort_order = order
+            refresh_published_assignment(session, cp)
 
     draft.league_id = league.id
     draft.published_at = datetime.utcnow()
