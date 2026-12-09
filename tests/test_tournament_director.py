@@ -5,10 +5,14 @@ from services import tournament_director as D, tournament_commentary as T, comme
 
 def setup(monkeypatch, tmp_path):
     p = str(tmp_path / "director.sqlite")
-    monkeypatch.setenv("CMU_AI_TOURNAMENT_DIRECTOR", "1")
-    monkeypatch.setenv("CMU_AI_TOURNAMENT_IDS", "6")
+    monkeypatch.delenv("CMU_AI_TOURNAMENT_DIRECTOR", raising=False)
+    monkeypatch.delenv("CMU_AI_TOURNAMENT_IDS", raising=False)
+    monkeypatch.delenv("CMU_AI_TOURNAMENT_STATS", raising=False)
+    monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2", "1")
+    monkeypatch.setenv("CMU_AI_COMMENTARY", "1")
     monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH", p)
     T.initialize(p)
+    assert D.remember(6, "active")
     return p
 
 
@@ -44,3 +48,25 @@ def test_provider_cannot_write_facts():
     assert not D.valid_selection("preview", p, {"angle":0,"order":[True]})
     assert not D.valid_selection("preview", p, {"angle":0,"order":[0,0]})
     assert D.render("preview",p,{"angle":99,"order":[0]}) == ["Recorded fact"]
+
+
+def test_automatic_activation_and_lifecycle(monkeypatch, tmp_path):
+    p = setup(monkeypatch, tmp_path)
+    assert D.enabled() and D.stats_enabled()
+    assert D.allowed(6, kind="stats")
+    assert not D.allowed(7)
+    assert D.remember(6, "completed")
+    assert D.allowed(6, kind="awards")
+    assert not D.allowed(6, kind="stats")
+    assert not D.allowed(6, kind="preview")
+    with closing(Q._connect(p)) as db, db:
+        db.execute("UPDATE director_scope SET observed=0")
+    assert not D.allowed(6, kind="awards")
+    monkeypatch.setenv("CMU_AI_COMMENTARY", "0")
+    assert not D.enabled() and not D.stats_enabled()
+
+
+def test_explicit_stop_remains_optional(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    monkeypatch.setenv("CMU_AI_TOURNAMENT_DIRECTOR", "0")
+    assert not D.enabled()

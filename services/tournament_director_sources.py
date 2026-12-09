@@ -75,14 +75,15 @@ def _form(fixtures, team):
 
 
 def preview(tid, mid):
-    if not D.allowed(tid):
+    if not D.enabled():
         return None
     from database import get_session
     from services import franchise_rivalry as rivalry
     db = get_session()
     try:
         tour, fixture = _verified(db, tid, mid, "live")
-        if tour is None:
+        status = D.scope_status(tour)
+        if status != "active" or not D.remember(tid, status):
             return None
         names = _names(db, tid)
         a, b = names.get(fixture.team1_id), names.get(fixture.team2_id)
@@ -117,13 +118,14 @@ def preview(tid, mid):
 
 
 def review(tid, mid, moments):
-    if not D.allowed(tid):
+    if not D.enabled():
         return None
     from database import get_session
     db = get_session()
     try:
         tour, fixture = _verified(db, tid, mid, "completed")
-        if tour is None:
+        status = D.scope_status(tour, known=tid in D.ids())
+        if status == "disabled" or not D.remember(tid, status):
             return None
         facts = [_result(fixture, _names(db, tid))]
         if fixture.inn1_runs is not None and fixture.inn2_runs is not None:
@@ -340,6 +342,26 @@ def _publish():
             db.close()
 
 
+def discover(db):
+    """Discover selected active/paused official competitions, plus known finals."""
+    from models import Tournament
+    from sqlalchemy import and_, or_
+    known = D.ids()
+    query = db.query(Tournament).filter(or_(
+        and_(Tournament.is_active.is_(True), Tournament.status.in_(("active", "paused"))),
+        Tournament.id.in_(known)))
+    seen = set()
+    selected = []
+    for tour in query:
+        seen.add(tour.id)
+        status = D.scope_status(tour, known=tour.id in known)
+        if D.remember(tour.id, status):
+            selected.append(tour.id)
+    for tid in known - seen:
+        D.remember(tid, "disabled")
+    return sorted(selected)
+
+
 def scan():
     """Only the existing worker invokes this, never a gameplay handler."""
     if not D.enabled():
@@ -348,13 +370,21 @@ def scan():
     from models import Tournament
     from services import news_service as N
     from services import tournament_commentary as T
+    db = get_session()
+    try:
+        selected = discover(db)
+    finally:
+        db.close()
     with closing(queue._connect(queue._path())) as local:
         can_generate = D.usage(local) + D.RESERVE <= T.budget()
-    for tid in sorted(D.ids()) if can_generate else ():
+    for tid in selected if can_generate else ():
         db = get_session()
         try:
             tour = db.get(Tournament, tid)
-            if tour is not None and tour.status in ("active", "paused", "completed"):
+            if tour is not None and D.scope_status(tour, known=True) != "disabled":
+                # Once final articles have queued, avoid repeated archived work.
+                if tour.status == "completed" and all(_already(tid, kind, "final") for kind in ("awards", "documentary")):
+                    continue
                 _collect(db, tour, N.settings(db)["auto_kinds"])
         except Exception:
             logger.warning("Director tournament snapshot unavailable", exc_info=True)

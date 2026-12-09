@@ -381,8 +381,6 @@ def run_worker():
                     logger.warning("Tournament AI commentary unavailable; retaining token reservation")
                     value, usage = None, None
                 finish(path,job_key,batch,value,usage)
-            elif D.enabled():
-                D.step(path, key, model)
             if D.enabled() and time.monotonic() - last_scan >= 30:
                 last_scan = time.monotonic()
                 try:
@@ -390,6 +388,8 @@ def run_worker():
                     scan()
                 except Exception:
                     logger.warning("Tournament director scan unavailable", exc_info=True)
+            if not job and D.enabled():
+                D.step(path, key, model)
         except (sqlite3.Error,OSError,ValueError,TypeError):
             logger.warning("Tournament commentary queue unavailable")
         time.sleep(2)

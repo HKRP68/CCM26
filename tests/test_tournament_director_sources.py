@@ -36,3 +36,17 @@ def test_weekly_leaders_use_previous_closed_week():
     assert key == "2026-11-30"
     assert any("X, A — 50 runs" in x for x in facts)
     assert all("Y, B" not in x for x in facts)
+
+
+def test_discover_scope_only_selected_and_known_final():
+    from services import tournament_director as D
+    def tour(status, active=True, kind="challenge"):
+        return SimpleNamespace(status=status, is_active=active, kind=kind)
+    assert D.scope_status(tour("active")) == "active"
+    assert D.scope_status(tour("paused", kind="letsplay")) == "paused"
+    assert D.scope_status(tour("active", False)) == "disabled"
+    assert D.scope_status(tour("scheduled")) == "disabled"
+    assert D.scope_status(tour("completed")) == "disabled"
+    assert D.scope_status(tour("completed", False), known=True) == "completed"
+    assert D.scope_status(tour("cancelled"), known=True) == "disabled"
+    assert D.scope_status(tour("active", kind="practice")) == "disabled"

@@ -14,8 +14,10 @@ logger = logging.getLogger(__name__)
 
 def _scope(state):
     tid, mid = state.get("tournament_id"), state.get("match_id")
-    if (not D.allowed(tid) or type(mid) is not int
-            or any(state.get(k) for k in ("is_bot_match", "stats_disabled",
+    # The asynchronous source verifies the committed fixture and can register
+    # scope even if launch precedes the first discovery.
+    if (not D.enabled() or type(tid) is not int or tid <= 0 or type(mid) is not int
+            or any(state.get(k) for k in ("is_private", "is_bot_match", "stats_disabled",
                                           "official_event", "event_match_key", "standalone_super_over"))):
         return None
     return tid, mid, state.get("chat_id")

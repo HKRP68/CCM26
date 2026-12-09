@@ -27,21 +27,72 @@ ANGLES = ("The key talking points", "What the recorded numbers show", "The tourn
 KINDS = {"preview", "review", "news", "weekly", "awards", "documentary", "stats"}
 
 
+SCOPE_TTL = 180
+
+
 def enabled():
-    return os.getenv("CMU_AI_TOURNAMENT_DIRECTOR", "").strip().lower() in ("1", "true", "yes")
+    """Automatically inherit existing commentary master configuration."""
+    from engine import context_commentary as C
+    return (C.enabled() and queue.enabled() and bool(queue._path())
+            and os.getenv("CMU_AI_TOURNAMENT_DIRECTOR", "1").strip().lower() in ("1", "true", "yes"))
 
 
 def ids():
-    """Explicit operator scope: no private or unrelated competition by default."""
+    """Previously discovered tournaments, including completed seasons."""
+    if not enabled():
+        return set()
     try:
-        values = {int(x.strip()) for x in os.getenv("CMU_AI_TOURNAMENT_IDS", "").split(",") if x.strip()}
-        return values if len(values) <= 10 and all(x > 0 for x in values) else set()
-    except ValueError:
+        with closing(queue._connect(queue._path())) as db:
+            return {r[0] for r in db.execute("SELECT tournament_id FROM director_scope")}
+    except (OSError, sqlite3.Error):
         return set()
 
 
-def allowed(tid):
-    return enabled() and bool(queue._path()) and type(tid) is int and tid in ids()
+def scope_status(tour, *, known=False):
+    """Only currently selected official tournaments and their observed finals."""
+    if tour is None or (tour.kind or "challenge") not in ("challenge", "letsplay"):
+        return "disabled"
+    if tour.is_active and tour.status in ("active", "paused"):
+        return tour.status
+    if known and tour.status == "completed":
+        return "completed"
+    return "disabled"
+
+
+def remember(tid, status):
+    """Called only by trusted discovery or a verified match lifecycle hook."""
+    if not enabled() or type(tid) is not int or tid <= 0:
+        return False
+    if status not in ("active", "paused", "completed", "disabled"):
+        return False
+    try:
+        with closing(queue._connect(queue._path())) as db, db:
+            db.execute("""INSERT INTO director_scope(tournament_id,status,observed)
+                VALUES(?,?,?) ON CONFLICT(tournament_id) DO UPDATE SET
+                status=excluded.status,observed=excluded.observed""", (tid, status, int(time.time())))
+        return status != "disabled"
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def _registered(db, tid, *, kind=None, now=None):
+    if type(tid) is not int or tid <= 0:
+        return False
+    row = db.execute("SELECT status,observed FROM director_scope WHERE tournament_id=?", (tid,)).fetchone()
+    if not row:
+        return False
+    states = ("active",) if kind in ("preview", "stats") else ("active", "paused", "completed")
+    return row[0] in states and (int(time.time()) if now is None else now)-row[1] <= SCOPE_TTL
+
+
+def allowed(tid, *, kind=None):
+    if not enabled() or type(tid) is not int or tid <= 0:
+        return False
+    try:
+        with closing(queue._connect(queue._path())) as db:
+            return _registered(db, tid, kind=kind)
+    except (OSError, sqlite3.Error):
+        return False
 
 
 def initialize(db):
@@ -53,6 +104,8 @@ def initialize(db):
     db.execute("CREATE INDEX IF NOT EXISTS director_pending ON director_jobs(status,created)")
     db.execute("""CREATE TABLE IF NOT EXISTS director_progress (
         tournament_id INTEGER PRIMARY KEY, baseline INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS director_scope (
+        tournament_id INTEGER PRIMARY KEY, status TEXT NOT NULL, observed INTEGER NOT NULL)""")
 
 
 def usage(db):
@@ -108,7 +161,7 @@ def valid_selection(kind, payload, value):
 
 
 def enqueue(tid, kind, event, payload):
-    if not allowed(tid) or not valid_payload(kind, payload):
+    if not allowed(tid, kind=kind) or not valid_payload(kind, payload):
         return None
     key = stable_key(tid, kind, event)
     now = int(time.time())
@@ -176,7 +229,7 @@ def claim(path, now):
             WHERE status='pending' ORDER BY CASE kind WHEN 'preview' THEN 0 WHEN 'review' THEN 1 WHEN 'stats' THEN 3 ELSE 2 END,created LIMIT 80""").fetchall()
         for key, tid, kind, raw in rows:
             payload = json.loads(raw)
-            if not allowed(tid) or not valid_payload(kind, payload):
+            if not _registered(db, tid, kind=kind, now=now) or not valid_payload(kind, payload):
                 db.execute("UPDATE director_jobs SET status='failed' WHERE key=?", (key,))
                 continue
             db.execute("UPDATE director_jobs SET status='running',charged=?,attempted=? WHERE key=?", (RESERVE, now, key))
@@ -251,7 +304,7 @@ def step(path, key, model):
 
 
 def stats_enabled():
-    return os.getenv("CMU_AI_TOURNAMENT_STATS", "").strip().lower() in ("1", "true", "yes")
+    return enabled() and os.getenv("CMU_AI_TOURNAMENT_STATS", "1").strip().lower() in ("1", "true", "yes")
 
 
 def reserve_preview_delivery(key):
@@ -266,7 +319,7 @@ def reserve_preview_delivery(key):
 
 
 def request_intent(tid, question):
-    if not stats_enabled() or not allowed(tid):
+    if not stats_enabled() or not allowed(tid, kind="stats"):
         return "disabled", None
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 200:
         return "unavailable", None
