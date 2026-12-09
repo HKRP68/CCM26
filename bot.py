@@ -2139,6 +2139,11 @@ def main():
         app.add_handler(CommandHandler("matcharchive", archive_handler))
         app.add_handler(CommandHandler("matchrepair", recovermatch_handler))
         app.add_handler(CallbackQueryHandler(inspect_callback, pattern=r"^mbb:"))
+        from handlers.blackbox_restore import restore_handler, restore_callback
+        app.add_handler(CommandHandler("blackboxrestore", restore_handler))
+        app.add_handler(CallbackQueryHandler(restore_callback, pattern=r"^bbr:"))
+        from handlers.match_inspect import records_handler
+        app.add_handler(CommandHandler("matchrecords", records_handler))
         # Pause / save / continue a Challenge League or Lets Play match, and
         # move a live one between the chat buttons and the Mini App.
         from handlers.cipl_pause import (

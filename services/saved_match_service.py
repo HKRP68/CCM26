@@ -37,6 +37,7 @@ REASON_LABELS = {
     REASON_CLEARED: "🧹 Cleared",
     REASON_AUTO: "⏱ Timed out",
     REASON_FORFEIT: "🏳️ Forfeited · admin restore only",
+    "blackbox_restore": "🛟 Black Box restored",
 }
 
 # Lifecycle of a saved row.

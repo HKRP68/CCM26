@@ -46,7 +46,13 @@ def capture(session, mid, raw, version, previous=None):
     if state is None:
         return
     old = _state(previous, mid)
-    if old is not None and _progress(state) == _progress(old):
+    # Retain changes to actual player selections and the resume pointer too.
+    # A same-score Impact substitution or captain handover is not cosmetic.
+    meaningful = ("_na", "current_bowler", "batting_approach", "bowling_approach",
+                  "bat_xi", "bowl_xi", "batting_order", "striker_idx", "non_striker_idx",
+                  "captain_controllers", "bat_user_tg", "bowl_user_tg")
+    if (old is not None and _progress(state) == _progress(old)
+            and all(state.get(k) == old.get(k) for k in meaningful)):
         return
     try:
         data = raw.encode("utf-8")
