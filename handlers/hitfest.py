@@ -263,33 +263,41 @@ async def callback(update,context):
         await show(context.bot,S.load(battle_id=bid))
 
 
+def _sweep_one(bid):
+    b = S.load(battle_id=bid)
+    if not b:
+        return None
+    now = int(time.time())
+    if b["status"] in ("setup", "registration", "active") and not allowed(b["chat"]):
+        S.save(b, "cancelled", 0)
+    elif b["status"] in ("setup", "registration") and now >= b["deadline"]:
+        if b["status"] == "registration" and len(b["state"]["players"]) >= 2 and not protected(b["chat"]):
+            E.start(b["state"], now)
+            S.save(b, "active", 0)
+        else:
+            S.save(b, "cancelled", 0)
+    elif b["status"] == "active" and b["deadline"] and now >= b["deadline"]:
+        E.auto_over(b["state"])
+        S.advance(b, now)
+    elif b["status"] == "rewarding":
+        S.award(b)
+    return S.load(battle_id=bid)
+
+
 async def sweep(context):
-    for bid in S.due():
+    # All database calls run off the Telegram event loop. Keep the per-chat
+    # asyncio lock across the transaction and display to serialize callbacks.
+    for bid in await asyncio.to_thread(S.due):
         try:
-            b=S.load(battle_id=bid)
+            b = await asyncio.to_thread(S.load, battle_id=bid)
             if not b:
                 continue
             async with lock(b["chat"]):
-                b=S.load(battle_id=bid)
-                now=int(time.time())
-                if b["status"] in ("setup","registration","active") and not allowed(b["chat"]):
-                    S.save(b,"cancelled",0)
-                elif b["status"] in ("setup","registration") and now>=b["deadline"]:
-                    if b["status"]=="registration" and len(b["state"]["players"])>=2 and not protected(b["chat"]):
-                        E.start(b["state"],now)
-                        S.save(b,"active",0)
-                    else:
-                        S.save(b,"cancelled",0)
-                elif b["status"]=="active" and b["deadline"] and now>=b["deadline"]:
-                    E.auto_over(b["state"])
-                    S.advance(b,now)
-                elif b["status"]=="rewarding":
-                    S.award(b)
-                b=S.load(battle_id=bid)
-                if b["rendered"]!=b["revision"]:
-                    await show(context.bot,b)
+                b = await asyncio.to_thread(_sweep_one, bid)
+                if b and b["rendered"] != b["revision"]:
+                    await show(context.bot, b)
         except Exception:
-            logger.exception("HitFest recovery failed for %s",bid)
+            logger.exception("HitFest recovery failed for %s", bid)
 
 
 async def cancel(update,context):
