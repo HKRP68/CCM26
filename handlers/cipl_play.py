@@ -1059,6 +1059,24 @@ def _between_overs_row(state, mid=None):
 # Inactivity timer for a waiting Approach pick
 # ════════════════════════════════════════════════════════════════════
 
+def _permanent_chat_error(exc):
+    """Only explicit chat access failures; not missing individual messages."""
+    from telegram.error import BadRequest, Forbidden
+    detail = str(exc).casefold()
+    return ((isinstance(exc, BadRequest) and "chat not found" in detail)
+            or (isinstance(exc, Forbidden) and any(x in detail for x in
+                ("bot was kicked", "bot was blocked", "bot is not a member",
+                 "bot is not a participant", "chat not found"))))
+
+
+def _flag_chat_unreachable(state, exc):
+    if not _permanent_chat_error(exc) or state.get("played_via") == "webapp":
+        return False
+    state["recovery_quarantine"] = {
+        "reason": "chat_unreachable", "chat_id": state.get("chat_id")}
+    return True
+
+
 def _cancel_timer(context, mid):
     context.bot_data.pop(f"cipl_timer_{mid}", None)
     if not getattr(context, "job_queue", None):
@@ -1073,6 +1091,8 @@ def _arm_timer(context, mid, expected_action):
     if not getattr(context, "job_queue", None):
         return
     state = context.bot_data.get(_mem_key(mid)) or {}
+    if state.get("recovery_quarantine"):
+        return
     if state.get("innings") == 2 and _innings_quota_used(state):
         return
     token = object()
@@ -1127,6 +1147,8 @@ def _schedule_cipl_recovery(context, mid, delays=None, force=False):
     delivered — used when a newer snapshot has replaced the one the chat was
     working from.
     """
+    if (context.bot_data.get(_mem_key(mid)) or {}).get("recovery_quarantine"):
+        return None
     if delays is None:
         delays = CIPL_STALE_RECOVERY_DELAYS if force else CIPL_RECOVERY_DELAYS
     key = f"cipl_recovery_{'force_' if force else ''}{mid}"
@@ -1138,8 +1160,8 @@ def _schedule_cipl_recovery(context, mid, delays=None, force=False):
         for delay in delays:
             await asyncio.sleep(delay)
             state = await _gs(context, mid)
-            if not is_cipl_state(state):
-                return                      # match ended or was cleared
+            if not is_cipl_state(state) or state.get("recovery_quarantine"):
+                return                      # match ended, cleared or quarantined
             if state.get("prompt_delivered") and not force:
                 return                      # a prompt landed on its own
             try:
@@ -1176,6 +1198,13 @@ async def _mark_prompt_delivered(context, mid, state, delivered, action):
     from uuid import uuid4
     state["cipl_turn_id"] = uuid4().hex
     state["prompt_delivered"] = bool(delivered)
+    if delivered:
+        state.pop("recovery_quarantine", None)
+    if state.get("recovery_quarantine"):
+        _cancel_timer(context, mid)
+        logger.warning("Match recovery quarantined: match=%s reason=chat_unreachable; checkpoint retained", mid)
+        await _ss(context, mid, state, next_action=action)
+        return
     await _ss(context, mid, state, next_action=action)
     _arm_timer(context, mid, action)
     if not delivered:
@@ -1201,6 +1230,11 @@ async def _recover_from_error(context, mid, where):
         state = await _gs(context, mid)
         if is_cipl_state(state):
             state["prompt_delivered"] = False
+            if _flag_chat_unreachable(state, exc) or state.get("recovery_quarantine"):
+                _cancel_timer(context, mid)
+                await _ss(context, mid, state)
+                logger.warning("Match recovery quarantined: match=%s reason=chat_unreachable", mid)
+                return
             await _ss(context, mid, state)
             if state.get("tournament_id") and state.get("innings") == 2 and _innings_quota_used(state):
                 _cancel_timer(context, mid)
@@ -1279,6 +1313,9 @@ async def _on_remind(context):
         state = await _gs(context, mid)
         if not state or not _timer_matches_turn(state, d):
             return
+        if state.get("recovery_quarantine") or await asyncio.to_thread(_match_row_status, mid) not in ("active", "playing", "in_progress"):
+            _cancel_timer(context, mid)
+            return
         if _super_over_active(context, mid) or _innings_quota_used(state):
             return
         if not state.get("prompt_delivered", True):
@@ -1344,6 +1381,9 @@ async def _on_timeout(context):
             return  # the user already acted
         state = await _gs(context, mid)
         if not state or not _timer_matches_turn(state, d):
+            return
+        if state.get("recovery_quarantine") or await asyncio.to_thread(_match_row_status, mid) not in ("active", "playing", "in_progress"):
+            _cancel_timer(context, mid)
             return
         if _super_over_active(context, mid) or _innings_quota_used(state):
             return
@@ -2928,7 +2968,8 @@ async def _prompt_bowler(context, mid, state=None, first=False):
         else:
             await _new_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
-    except Exception:
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
         logger.exception("cipl: bowler prompt send failed for match %s", mid)
         delivered = False
     await _mark_prompt_delivered(context, mid, state, delivered,
@@ -3072,7 +3113,8 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
-    except Exception:
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
         logger.exception("cipl: bowling-approach prompt send failed for match %s",
                          mid)
         delivered = False
@@ -3100,7 +3142,8 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
-    except Exception:
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
         logger.exception("cipl: batting-approach prompt send failed for match %s",
                          mid)
         delivered = False
@@ -3220,7 +3263,8 @@ async def _prompt_new_batsman(context, mid, state, summary=None):
     try:
         await _edit_action_message(context, state, text, rows)
         delivered = True
-    except Exception:
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
         logger.exception("cipl: new-batsman prompt send failed for match %s", mid)
         delivered = False
     await _mark_prompt_delivered(context, mid, state, delivered,
@@ -3297,7 +3341,7 @@ def _super_over_active(context, mid):
 
 
 async def cipl_resume(context, mid, state=None, *, only_if_stalled=False,
-                      lock_timeout=None):
+                      lock_timeout=None, allow_quarantined=False):
     """Re-render the current Challenge League prompt from saved state.
 
     A Challenge League match drives itself through three picks per over
@@ -3323,7 +3367,8 @@ async def cipl_resume(context, mid, state=None, *, only_if_stalled=False,
     if lock_timeout is None:
         async with lock:
             return await _resume_locked(context, mid,
-                                        only_if_stalled=only_if_stalled)
+                                        only_if_stalled=only_if_stalled,
+                                        allow_quarantined=allow_quarantined)
     try:
         await asyncio.wait_for(lock.acquire(), lock_timeout)
     except asyncio.TimeoutError:
@@ -3331,12 +3376,13 @@ async def cipl_resume(context, mid, state=None, *, only_if_stalled=False,
                        lock_timeout)
         return None
     try:
-        return await _resume_locked(context, mid, only_if_stalled=only_if_stalled)
+        return await _resume_locked(context, mid, only_if_stalled=only_if_stalled,
+                                    allow_quarantined=allow_quarantined)
     finally:
         lock.release()
 
 
-async def _resume_locked(context, mid, only_if_stalled=False):
+async def _resume_locked(context, mid, only_if_stalled=False, allow_quarantined=False):
     """``cipl_resume`` with the match lock already held by the caller.
 
     Split out so the inactivity timeout — which runs inside the lock — can
@@ -3356,6 +3402,15 @@ async def _resume_locked(context, mid, only_if_stalled=False):
     _rcl_stage(context, mid, "load match checkpoint")
     state = await _gs(context, mid)
     if not is_cipl_state(state):
+        return False
+    if state.get("recovery_quarantine") and not allow_quarantined:
+        _cancel_timer(context, mid)
+        return False
+    # Always confirm persisted lifecycle before resuming, including auto recovery.
+    status = await asyncio.to_thread(_match_row_status, mid)
+    if status not in ("active", "playing", "in_progress") and not (
+            status == "completed" and await _get_next_action(context, mid) == A_COMPLETED):
+        _cancel_timer(context, mid)
         return False
     # While a Super Over is live the main over-by-over flow is suspended —
     # never re-prompt it (that could run another main-match over after the
@@ -3676,7 +3731,7 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async def run_manual_recovery():
         try:
             ok = await cipl_resume(context, found_mid, found_state,
-                                   lock_timeout=RCL_LOCK_TIMEOUT)
+                                   lock_timeout=RCL_LOCK_TIMEOUT, allow_quarantined=True)
             if ok is None:
                 await update.message.reply_text(
                     f"Match #{found_mid}: another match step holds the lock. "
@@ -3691,6 +3746,10 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             f"Match #{found_mid}: completed. Check the final scorecard.")
                 elif status=="paused":
                     advice=f"Match #{found_mid}: paused. Use /continue {found_mid}."
+                elif (await _gs(context, found_mid) or {}).get("recovery_quarantine"):
+                    advice=(f"Match #{found_mid}: recovery quarantined — original chat is unreachable. "
+                            "Restore bot access to that chat before retrying /rcl. "
+                            "Checkpoint retained; no automatic forfeit.")
                 else:
                     advice=(f"Match #{found_mid}: resume did not succeed.\n"
                             f"Status: {status or 'unavailable'}\n"
@@ -4099,7 +4158,8 @@ async def _prompt_concussion(context, mid, state):
     try:
         await _new_action_message(context, state, text, rows)
         delivered = True
-    except Exception:
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
         logger.exception('cipl: medical prompt failed for match %s', mid)
         delivered = False
     await _mark_prompt_delivered(context, mid, state, delivered, A_PICK_CONCUSSION)
