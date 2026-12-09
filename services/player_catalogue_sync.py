@@ -32,7 +32,7 @@ def refresh_assignment(cp, player, *, country_changed=False, league=None):
 
 
 def sync_player(session, player, *, country_changed=False):
-    from models import ChallengePlayer, AuctionTarget
+    from models import ChallengePlayer, AuctionTarget, AuctionLot, AuctionSeason, DraftPlayer, PlayerDraft
     rows = session.query(ChallengePlayer).filter_by(source_player_id=player.id).all()
     for cp in rows:
         if cp in session.deleted:
@@ -42,6 +42,24 @@ def sync_player(session, player, *, country_changed=False):
     for target in session.query(AuctionTarget).filter_by(player_id=player.id):
         if target not in session.deleted:
             target.player_name = player.name
+    # Unstarted competition pools can follow the master card. Once bidding or
+    # drafting begins, the lot/pick snapshot remains the contractual evidence.
+    fields = ("name", "country", "category", "rating", "bat_rating", "bowl_rating",
+              "bat_hand", "bowl_hand", "bowl_style")
+    for lot in (session.query(AuctionLot).join(AuctionSeason, AuctionLot.season_id == AuctionSeason.id)
+                .filter(AuctionLot.player_id == player.id, AuctionSeason.status == "setup",
+                        AuctionLot.status == "queued")):
+        for field in fields + ("version",):
+            value = getattr(player, field)
+            if value is not None:
+                setattr(lot, field, value)
+    for pick in (session.query(DraftPlayer).join(PlayerDraft, DraftPlayer.draft_id == PlayerDraft.id)
+                 .filter(DraftPlayer.source_player_id == player.id, PlayerDraft.status == "setup",
+                         DraftPlayer.picked_by_team_id.is_(None))):
+        for field in fields + ("gender",):
+            value = getattr(player, field)
+            if value is not None or field == "gender":
+                setattr(pick, field, value)
     return len(rows)
 
 
@@ -67,6 +85,8 @@ def before_flush(session, flush_context, instances):
 
 
 def after_commit(session):
+    if session.in_nested_transaction():
+        return
     ids = session.info.pop("catalogue_changed_ids", set())
     if not ids:
         return
@@ -85,3 +105,18 @@ def after_rollback(session):
     # the outer transaction's accumulated change IDs here.
     if not session.in_nested_transaction():
         session.info.pop("catalogue_changed_ids", None)
+
+
+def assignment_key(master_id, name):
+    """Names are display labels, never identities for linked cards."""
+    return ("id", int(master_id)) if master_id is not None else ("name", (name or "").strip().casefold())
+
+
+def refresh_published_assignment(session, cp):
+    """Publishing an older acquisition must not roll back a current master edit."""
+    from models import Player
+    if cp.source_player_id is None:
+        return
+    player = session.get(Player, cp.source_player_id)
+    if player is not None:
+        refresh_assignment(cp, player)
