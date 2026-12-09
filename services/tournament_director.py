@@ -25,7 +25,7 @@ MAX_FACTS = 64
 TTL = 1800
 INTENTS = ("runs", "wickets", "live", "standings", "players", "fixture", "unsupported")
 ANGLES = ("The key talking points", "What the recorded numbers show", "The tournament story")
-KINDS = {"preview", "review", "news", "weekly", "awards", "documentary", "stats"}
+KINDS = {"preview", "review", "news", "weekly", "awards", "documentary", "stats", "hub"}
 
 
 SCOPE_TTL = 180
@@ -82,7 +82,7 @@ def _registered(db, tid, *, kind=None, now=None):
     row = db.execute("SELECT status,observed FROM director_scope WHERE tournament_id=?", (tid,)).fetchone()
     if not row:
         return False
-    states = ("active",) if kind in ("preview", "stats") else ("active", "paused", "completed")
+    states = ("active",) if kind in ("preview", "stats", "hub") else ("active", "paused", "completed")
     return row[0] in states and (int(time.time()) if now is None else now)-row[1] <= SCOPE_TTL
 
 
@@ -139,6 +139,9 @@ def article(title, facts):
 
 
 def valid_payload(kind, value):
+    if kind=="hub":
+        from services import cmu_gpt as H
+        return H.valid_payload(value)
     if kind == "stats" and isinstance(value, dict) and set(value) == {"question"}:
         return isinstance(value["question"], str) and 1 <= len(value["question"]) <= 200
     if kind == "stats" and (not isinstance(value, dict) or not isinstance(value.get("question"), str)
@@ -154,6 +157,9 @@ def valid_payload(kind, value):
 def valid_selection(kind, payload, value):
     if not valid_payload(kind, payload) or not isinstance(value, dict):
         return False
+    if kind=="hub":
+        from services import cmu_gpt as H
+        return H.valid_answer(payload,value)
     if "sections" in value:
         return E.valid(kind, payload, value)
     if kind == "stats":
@@ -167,8 +173,15 @@ def valid_selection(kind, payload, value):
             and len(set(order)) == len(order))
 
 
+def _general(tid,kind,payload):
+    # General GPT questions may run without tournament evidence.
+    return (type(tid)is int and tid==0 and kind=="hub" and isinstance(payload,dict)
+            and payload.get("mode")=="gpt" and payload.get("audience")=="public"
+            and payload.get("facts")==[])
+
+
 def enqueue(tid, kind, event, payload):
-    if not allowed(tid, kind=kind) or not valid_payload(kind, payload):
+    if not enabled() or not (allowed(tid,kind=kind) or _general(tid,kind,payload)) or not valid_payload(kind,payload):
         return None
     key = stable_key(tid, kind, event)
     now = int(time.time())
@@ -185,6 +198,10 @@ def enqueue(tid, kind, event, payload):
             if (usage(db) + RESERVE > T.budget() or
                     db.execute("SELECT COUNT(*) FROM director_jobs WHERE status='pending'").fetchone()[0] >= MAX_PENDING):
                 return None
+            if kind=="hub":
+                from services import cmu_gpt as H
+                if db.execute("SELECT COUNT(*) FROM director_jobs WHERE kind='hub' AND created>=?",(now-86400,)).fetchone()[0]>=H.DAILY:
+                    return None
             if kind == "stats" and db.execute(
                     "SELECT COUNT(*) FROM director_jobs WHERE kind='stats' AND created>=?", (now-86400,)
                     ).fetchone()[0] >= STATS_PER_DAY:
@@ -202,9 +219,12 @@ def read(key):
     try:
         with closing(queue._connect(queue._path())) as db:
             row = db.execute("SELECT tournament_id,kind,status,payload,selection FROM director_jobs WHERE key=?", (key,)).fetchone()
-        if not row or not allowed(row[0]):
+        if not row:
             return None
-        return row[1], row[2], json.loads(row[3]), json.loads(row[4]) if row[4] else None
+        data=json.loads(row[3])
+        if not enabled() or not (allowed(row[0]) or _general(row[0],row[1],data)):
+            return None
+        return row[1],row[2],data,json.loads(row[4]) if row[4] else None
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return None
 
@@ -230,6 +250,12 @@ def claim(path, now):
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("UPDATE director_jobs SET status='expired' WHERE status='pending' AND created<?", (now-TTL,))
+        # Keep charges and attempt history; discard question, answer and private
+        # evidence after the short delivery window. Stuck running jobs retain
+        # their conservative reservation, never automatically retry.
+        db.execute("""UPDATE director_jobs SET payload='{}',selection=NULL,status='expired'
+            WHERE kind='hub' AND created<? AND status<>'expired'""",(now-TTL,))
+        db.execute("UPDATE director_jobs SET payload='{}',selection=NULL WHERE kind='hub' AND status='expired' AND payload<>'{}'")
         db.execute("UPDATE director_jobs SET payload=? WHERE kind='stats' AND status IN ('failed','expired') AND payload<>?",
                    ('{"question":"[processed]"}', '{"question":"[processed]"}'))
         if hourly(db, now) >= T.MAX_HOUR or usage(db) + RESERVE > T.budget():
@@ -237,10 +263,10 @@ def claim(path, now):
         if db.execute("SELECT COUNT(*) FROM director_jobs WHERE attempted>=?", (now-3600,)).fetchone()[0] >= MAX_HOUR:
             return None
         rows = db.execute("""SELECT key,tournament_id,kind,payload FROM director_jobs
-            WHERE status='pending' ORDER BY CASE kind WHEN 'preview' THEN 0 WHEN 'review' THEN 1 WHEN 'stats' THEN 3 ELSE 2 END,created LIMIT 80""").fetchall()
+            WHERE status='pending' ORDER BY CASE kind WHEN 'preview' THEN 0 WHEN 'review' THEN 1 WHEN 'stats' THEN 3 WHEN 'hub' THEN 4 ELSE 2 END,created LIMIT 80""").fetchall()
         for key, tid, kind, raw in rows:
             payload = json.loads(raw)
-            if not _registered(db, tid, kind=kind, now=now) or not valid_payload(kind, payload):
+            if not (_registered(db,tid,kind=kind,now=now) or _general(tid,kind,payload)) or not valid_payload(kind,payload):
                 db.execute("UPDATE director_jobs SET status='failed' WHERE key=?", (key,))
                 continue
             db.execute("UPDATE director_jobs SET status='running',charged=?,attempted=? WHERE key=?", (RESERVE, now, key))
@@ -252,7 +278,7 @@ def finish(path, key, kind, payload, value, reported):
     charge = reported if type(reported) is int and reported > 0 else RESERVE
     ok = valid_selection(kind, payload, value)
     with closing(queue._connect(path)) as db, db:
-        stored = dict(payload, question="[processed]") if kind == "stats" else payload
+        stored = dict(payload, question="[processed]") if kind in ("stats","hub") else payload
         db.execute("""UPDATE director_jobs SET status=?,charged=?,selection=?,payload=? WHERE key=? AND status='running'""",
                    ("done" if ok else "failed", charge, json.dumps(value) if ok else None,
                     json.dumps(stored, ensure_ascii=False), key))
@@ -262,7 +288,10 @@ def finish(path, key, kind, payload, value, reported):
 def choose(kind, payload, api_key, model):
     import requests
     from services.tournament_commentary import completion_url
-    if kind == "stats" and set(payload) == {"question"}:
+    if kind=="hub":
+        from services import cmu_gpt as H
+        instruction,wire,cap=H.choose_prompt(payload)
+    elif kind == "stats" and set(payload) == {"question"}:
         instruction = ("Classify the cricket question into one intent: runs, wickets, live, standings, "
                        "players, fixture, unsupported. Return JSON with only intent.")
         wire, cap = payload, 180
@@ -283,7 +312,11 @@ def choose(kind, payload, api_key, model):
     reported = (data.get("usage") or {}).get("total_tokens")
     try:
         value = json.loads(data["choices"][0]["message"]["content"])
-        if set(payload) != {"question"} and not E.valid(kind, payload, value):
+        if kind=="hub":
+            from services import cmu_gpt as H
+            if not H.valid_answer(payload,value):
+                return None,reported
+        elif set(payload) != {"question"} and not E.valid(kind, payload, value):
             logger.warning("Director %s response rejected: editorial length, evidence or structure", kind)
             return None, reported
         return value, reported

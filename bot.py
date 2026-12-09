@@ -1642,6 +1642,8 @@ def main():
         register_live_event_handlers(app)
         from handlers.competition_universe import register as register_competition_universe
         register_competition_universe(app)
+        from handlers.cmu_gpt import register as register_cmu_gpt
+        register_cmu_gpt(app)
         app.add_handler(CommandHandler(["botstatus", "bstatus", "ping"], botstatus_handler))
         app.add_handler(CommandHandler(["start", "s"], start_handler))
         app.add_handler(CommandHandler(["debut", "d"], debut_handler))

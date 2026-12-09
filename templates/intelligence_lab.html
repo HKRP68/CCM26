@@ -13,6 +13,14 @@ main{max-width:1080px;margin:auto;padding:20px 16px 48px}h1{font-size:clamp(24px
 <div class="controls"><label>Competition <select id="series"></select></label><label>Season <select id="season"></select></label><button id="refresh">Refresh</button></div>
 <nav class="controls" id="nav" aria-label="Sections"></nav><div id="view"></div>
 <section class="panel"><h2>Ask the cricket analyst</h2><p class="hint">Verified recorded data · supported questions only</p><form class="controls" id="ask"><input id="question" maxlength="300" required placeholder="Most wickets? Compare two player names"><button>Ask</button></form><p><label><input id="tournament-ai" type="checkbox"> Use full AI statistical analysis (active tournament only; sends question and selected public statistics to configured API provider; do not include private information)</label></p><p id="answer" style="white-space:pre-wrap" aria-live="polite"></p></section>
+<section class="panel" id="ai-centre">
+<div class="eyebrow">CMU AI CENTRE</div><h2>CMU GPT & specialist studio</h2>
+<p class="hint">Ask in any language. Choose a published active season for tournament analysis, or All seasons for general CMU GPT questions. No live internet. Private franchise and administrator tools are available through Telegram /aicentre.</p>
+<form id="hub-form"><div class="controls"><select id="hub-mode" aria-label="AI department"></select><button id="hub-send">Ask AI</button></div>
+<textarea id="hub-question" rows="4" maxlength="1000" required placeholder="Ask anything… / किसी भी भाषा में पूछें" style="box-sizing:border-box;width:100%;margin-top:10px;font:inherit;padding:12px;background:transparent;color:inherit;border:1px solid #78909c66;border-radius:8px"></textarea>
+<p><label><input id="hub-consent" type="checkbox" required> Send my question and selected public evidence to the configured AI provider. Do not include private information.</label></p></form>
+<p id="hub-status" class="hint" aria-live="polite"></p><div id="hub-answer" style="white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere" aria-live="polite"></div><details id="hub-evidence" hidden><summary>Referenced evidence</summary><div id="hub-facts"></div></details><div class="controls" id="hub-audio" hidden><button id="hub-listen">Listen to show</button><button id="hub-stop">Stop audio</button></div>
+</section>
 </main><script>
 const $=id=>document.getElementById(id);let snapshot=null,tab='Live',seriesId='',seasonId='all';
 const tabs=['Live','Statsguru','Fixtures','Seasons','Match archive','Newsroom'];
@@ -50,5 +58,18 @@ const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'applicati
 $('answer').textContent=r.ok?a.answer+' · Source: '+a.source+(a.evidence?'\n\nReferenced evidence:\n'+a.evidence.join('\n'):'')+(a.ai_status==='ready'?' · AI-written analysis':a.ai_status==='local'?' · Local verified answer; no tokens used':a.ai_status==='pending'?' · AI pending; local answer shown':a.ai_status?' · AI unavailable; local answer shown':''):a.error;
 if(!r.ok||a.ai_status!=='pending')return;if(attempt<24)await new Promise(resolve=>setTimeout(resolve,5000));}}
 catch{if(revision===askRevision)$('answer').textContent='Analyst unavailable.'}};
+let hubRevision=0,hubText='';
+fetch('/api/ai/modes').then(r=>r.json()).then(data=>{$('hub-mode').replaceChildren(...data.modes.map(m=>option(m.id,m.name)))}).catch(()=>{$('hub-status').textContent='AI departments unavailable.'});
+$('hub-form').onsubmit=async e=>{e.preventDefault();const revision=++hubRevision,mode=$('hub-mode').value;
+$('hub-status').textContent='Submitting AI request…';$('hub-answer').textContent='';$('hub-evidence').hidden=true;$('hub-audio').hidden=true;$('hub-send').disabled=true;
+try{const start=await fetch('/api/ai/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({series:seriesId,season:seasonId,mode,question:$('hub-question').value,consent:$('hub-consent').checked})});const job=await start.json();if(!start.ok)throw Error(job.error||'AI unavailable');
+for(let i=0;i<60;i++){if(revision!==hubRevision)return;
+const r=await fetch('/api/ai/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:job.key})});const v=await r.json();if(revision!==hubRevision)return;
+if(v.status==='ready'){hubText=v.answer;$('hub-answer').textContent=v.answer;$('hub-status').textContent=(mode==='studio'||mode==='press'?'Fictional CMU simulation script · ':'AI interpretation · ')+v.knowledge;
+$('hub-facts').replaceChildren(...v.evidence.map(x=>el('p',x)));$('hub-evidence').hidden=!v.evidence.length;$('hub-audio').hidden=!(('speechSynthesis' in window)&&(mode==='studio'||mode==='press'));return;}
+if(v.status!=='pending')throw Error('AI response unavailable. No automatic retry.');
+$('hub-status').textContent='AI is preparing your answer…';await new Promise(resolve=>setTimeout(resolve,3000));}
+$('hub-status').textContent='AI response not ready within the viewing window.';}catch(err){if(revision===hubRevision)$('hub-status').textContent=err.message||'AI unavailable';}finally{if(revision===hubRevision)$('hub-send').disabled=false;}};
+$('hub-listen').onclick=()=>speak(hubText,navigator.language||'en-IN');$('hub-stop').onclick=()=>window.speechSynthesis?.cancel();
 window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();load();setInterval(()=>{if(!document.hidden&&tab==='Live')load()},60000);
 </script></body></html>
