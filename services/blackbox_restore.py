@@ -19,13 +19,24 @@ class RestoreError(ValueError):
 
 def _latest(session, mid):
     from models import MatchBlackBoxCheckpoint as Box
-    row = (session.query(Box).filter_by(match_id=mid)
-           .order_by(Box.captured_at.desc(), Box.state_version.desc(), Box.digest.desc()).first())
-    if not row:
+    rows = (session.query(Box).filter_by(match_id=mid)
+           .order_by(Box.captured_at.desc(), Box.state_version.desc(), Box.digest.desc()).limit(8).all())
+    if not rows:
         raise RestoreError("No Black Box checkpoint survives. Use /matchtxt or /matcharchive for evidence.")
+    row = rows[0]
     state = _decode(row, mid)
     if state is None:
         raise RestoreError("Latest checkpoint is corrupt; refusing to roll back to an older checkpoint.")
+    stream = state.get("record_deliveries") or []
+    for older in rows[1:]:
+        previous = _decode(older, mid)
+        if previous is None:
+            continue
+        if _rank(previous) > _rank(state):
+            raise RestoreError("An older checkpoint contains later gameplay progress. Manual review required.")
+        prior = previous.get("record_deliveries") or []
+        if prior and stream[:len(prior)] != prior:
+            raise RestoreError("Recorded delivery histories conflict. Manual review required.")
     return row, state
 
 
@@ -71,7 +82,7 @@ def _validate(session, mid):
     from services import cipl_match as cm, saved_match_service as svc, tournament_studio as studio
     from services.match_state_store import (NA_KEY, A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH,
                                             A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN,
-                                            A_INNINGS_BREAK)
+                                            A_INNINGS_BREAK, A_PICK_CONCUSSION)
     from services.tournament_service import tournament_team_for_challenge_team
     match = session.get(Match, mid, with_for_update=True)
     if not match or not match.tournament_id or not match.chat_id:
@@ -151,11 +162,15 @@ def _validate(session, mid):
     if not 0<=balls<=cm.total_balls(state) or state["total_runs"]<0 or state["total_wickets"]<0:
         raise RestoreError("Invalid recorded score/ball count.")
     action=state.get(NA_KEY)
-    allowed={A_PICK_CIPL_BOWLER,A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN,A_INNINGS_BREAK}
+    allowed={A_PICK_CIPL_BOWLER,A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN,A_INNINGS_BREAK,A_PICK_CONCUSSION}
     if action not in allowed:
         raise RestoreError("No supported saved resume pointer. Manual review required.")
     if action in (A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN) and not state.get("current_bowler") and not cm.is_innings_over(state):
         raise RestoreError("Pending turn is missing its original bowler.")
+    if action == A_PICK_CONCUSSION:
+        from services import concussion_substitute
+        if not concussion_substitute.pending(state):
+            raise RestoreError("Medical resume pointer has no pending assessment.")
     if action==A_INNINGS_BREAK and not cm.is_innings_over(state):
         raise RestoreError("Innings-break pointer conflicts with recorded progress.")
     for uid in svc.human_user_ids(state):

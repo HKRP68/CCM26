@@ -338,9 +338,17 @@ def _fixture_match_id(tid, number):
                             str(payload.get("tournament_id")) == str(tid) and
                             str(payload.get("fixture_id")) == str(fx.id)):
                         candidates.add(mid)
-        if len(candidates) != 1:
-            raise RecoveryError("No unique archived match for this fixture. Use the actual Match ID.")
-        return candidates.pop()
+        if len(candidates) > 1:
+            raise RecoveryError("Multiple archived matches for this fixture. Manual review required.")
+        if candidates:
+            return candidates.pop()
+        # If the summary archive is empty, the intact checkpoint can establish
+        # exact fixture identity. Recovery still validates settlement separately.
+        from services.blackbox_restore import resolve_fixture, RestoreError
+        try:
+            return resolve_fixture(tid, number)
+        except RestoreError as exc:
+            raise RecoveryError(str(exc)) from exc
     finally:
         session.close()
 
