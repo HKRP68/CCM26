@@ -7176,6 +7176,10 @@ def _record_cipl_potm(session, state, best):
     pid = best.get("player_id")
     if rid is None or not pid:
         return
+    from services.player_stats_service import existing_player_ids
+    if int(pid) not in existing_player_ids(session, [pid]):
+        logger.warning("Career POTM deferred: match=%s missing player_id=%s", state.get("match_id"), pid)
+        return
     owner_uid = None
     for xi, owner in (
         (state.get("inn1_bat_xi"), state.get("inn1_bat_team_id")),
