@@ -45,8 +45,13 @@ def innings_nrr(match, quota=None):
     default = getattr(match, "nrr_quota", None) or quota
     totals = []
     for i in (1, 2):
-        runs = int(getattr(match, f"inn{i}_runs", 0) or 0)
-        balls = int(getattr(match, f"inn{i}_balls", 0) or 0)
+        raw_runs = getattr(match, f"inn{i}_runs", None)
+        raw_balls = getattr(match, f"inn{i}_balls", None)
+        if raw_runs is None or raw_balls is None:
+            return (0, 0, 0, 0)
+        runs, balls = int(raw_runs), int(raw_balls)
+        if runs < 0 or balls < 0:
+            return (0, 0, 0, 0)
         wickets = getattr(match, f"inn{i}_wickets", None)
         limit = getattr(match, f"inn{i}_quota", None) or default
         if wickets == 10 and limit:
@@ -95,7 +100,8 @@ def tally(teams, matches, points_win=2, points_tie=1, points_loss=0,
                     t.points += points_tie
         else:
             win = rows.get(m.winner_team_id)
-            lose = t2 if win is t1 else t1
+            lose = (t2 if m.winner_team_id == m.team1_id else
+                    t1 if m.winner_team_id == m.team2_id else None)
             if win:
                 win.won += 1
                 win.points += points_win
