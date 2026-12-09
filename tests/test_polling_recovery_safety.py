@@ -39,3 +39,13 @@ def test_chat_error_distinguishes_permanent_and_transient():
     app_state = {"chat_id": -123, "played_via": "webapp"}
     assert not _flag_chat_unreachable(app_state, BadRequest("Chat not found"))
     assert "recovery_quarantine" not in app_state
+
+
+def test_quarantine_and_web_only_states_are_not_heartbeat_work():
+    from services.match_heartbeat import _eligible_state
+
+    assert _eligible_state('{"mode":"cipl_approach"}')
+    assert _eligible_state('{"mode":"cipl_approach","recovery_quarantine":{"reason":"chat_unreachable"}}') is None
+    assert _eligible_state('{"played_via":"webapp","mode":"cipl_approach"}') is None
+    assert _eligible_state('not JSON') is None
+    assert _eligible_state('[]') is None
