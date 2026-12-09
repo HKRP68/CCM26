@@ -179,6 +179,12 @@ def _ping_if_idle(dbapi_connection, connection_record, connection_proxy):
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
+# Register on the application's session factory; imports of models stay lazy.
+from services import player_catalogue_sync as _catalogue_sync
+event.listen(SessionLocal, "before_flush", _catalogue_sync.before_flush)
+event.listen(SessionLocal, "after_commit", _catalogue_sync.after_commit)
+event.listen(SessionLocal, "after_rollback", _catalogue_sync.after_rollback)
+
 
 class Base(DeclarativeBase):
     pass
