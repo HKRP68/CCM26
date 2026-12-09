@@ -2488,9 +2488,10 @@ def players_bulk_toggle_buypl():
             return redirect(request.referrer or url_for("players_list"))
 
         new_val = (action == "block")
-        n = (db.query(Player).filter(Player.id.in_(ids))
-             .update({Player.restricted_from_buypl: new_val},
-                     synchronize_session=False))
+        players = db.query(Player).filter(Player.id.in_(ids)).all()
+        for player in players:
+            player.restricted_from_buypl = new_val
+        n = len(players)
         db.commit()
         log_admin(db, "bulk_toggle_buypl", detail=(
             f"Set restricted_from_buypl={new_val} on {n} players"))
