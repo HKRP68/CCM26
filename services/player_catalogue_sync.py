@@ -67,13 +67,20 @@ def refresh_assignment(cp, player, *, country_changed=False, league=None):
 
 
 def sync_player(session, player, *, country_changed=False):
-    from models import ChallengePlayer, AuctionTarget, AuctionLot, AuctionSeason, DraftPlayer, PlayerDraft
+    from models import ChallengePlayer, AuctionTarget, AuctionLot, AuctionSeason, DraftPlayer, PlayerDraft, TournamentPlayerStats, TournamentInjury
     rows = session.query(ChallengePlayer).filter_by(source_player_id=player.id).all()
     for cp in rows:
         if cp in session.deleted:
             continue
         league = cp.team.league if country_changed and cp.team else None
         refresh_assignment(cp, player, country_changed=country_changed, league=league)
+    # These are current derived labels, not immutable match/season snapshots.
+    for row in session.query(TournamentPlayerStats).filter_by(player_id=player.id):
+        if row not in session.deleted:
+            row.name = player.name
+    for injury in session.query(TournamentInjury).filter_by(player_id=player.id):
+        if injury not in session.deleted and injury.matches_remaining > 0:
+            injury.player_name = player.name
     for target in session.query(AuctionTarget).filter_by(player_id=player.id):
         if target not in session.deleted:
             target.player_name = player.name
