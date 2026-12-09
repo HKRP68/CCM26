@@ -64,3 +64,45 @@ def test_missing_queue_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH", str(tmp_path / "missing.sqlite"))
     monkeypatch.setenv("CMU_AI_COMMENTARY", "1")
     assert not Q.enabled()
+
+
+def test_commentary_only_preserves_last_two_and_blocks_director(monkeypatch, tmp_path):
+    path = setup(monkeypatch, tmp_path)
+    def batch(over):
+        return {"innings":1,"over":over,"quota":20,"target":None,
+                "facts":[["runs",over*6,0,over*6]],"evidence":[[over,"a"*64]]}
+    batches = [batch(o) for o in range(15,21)]
+    early, penultimate, last = batches[0], batches[-2], batches[-1]
+    assert [early["over"], penultimate["over"], last["over"]] == [15,19,20]
+    assert T.enqueue(path, 99, early)
+    assert T.enqueue(path, 99, penultimate)
+    director_key = D.enqueue(6, "review", 1, D.article("Review", ["A won"]))
+    assert director_key
+    assert A.set_mode(path, "commentary", 42) == 2
+    T.initialize(path)
+    assert A.status(path)["mode"] == "commentary"
+    assert Q.enabled() and T.enabled() and not D.enabled()
+    assert not T.enqueue(path, 100, early)
+    assert T.enqueue(path, 99, last)
+    assert D.read(director_key) is None
+    assert D.enqueue(6, "review", 2, D.article("Review", ["A won"])) is None
+    assert D.claim(path, int(time.time())) is None
+    with closing(Q._connect(path)) as db:
+        assert db.execute("SELECT over_no,status FROM death_overs ORDER BY over_no").fetchall() == [
+            (15,"expired"), (19,"pending"), (20,"pending")]
+    with patch("requests.post") as post:
+        assert T.choose(early, "mock", "model") == (None,None)
+        assert D.choose("review", D.article("Review", ["A won"]), "mock", "model") == (None,None)
+        post.assert_not_called()
+    job_key, batch = T.claim(path, int(time.time()))
+    assert batch["over"] == 19
+    assert A.commentary_dispatch(path,batch,job_key)
+    A.set_mode(path, "off", 42)
+    A.set_mode(path, "commentary", 42)
+    assert not A.commentary_dispatch(path,batch,job_key)
+    assert not D.enabled()
+
+
+def test_commentary_window_for_other_quotas():
+    for quota in (1, 2, 5, 10, 20, 50):
+        assert [o for o in range(1,quota+1) if A.covers(A.COMMENTARY, {"quota":quota,"over":o})] == list(range(max(1,quota-1),quota+1))

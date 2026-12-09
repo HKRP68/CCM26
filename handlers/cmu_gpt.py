@@ -148,6 +148,6 @@ async def menu(update,context):
 def register(app):
     from telegram.ext import CommandHandler
     from handlers.ai_control import command as ai_control_command
-    app.add_handler(CommandHandler(["aioff", "aion", "aistatus", "aicontrol"], ai_control_command))
+    app.add_handler(CommandHandler(["aioff", "aion", "aistatus", "aicontrol", "aicommentary"], ai_control_command))
     app.add_handler(CommandHandler("aicentre",menu))
     app.add_handler(CommandHandler(list(COMMANDS),command))

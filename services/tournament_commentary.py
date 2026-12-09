@@ -142,7 +142,7 @@ def enqueue(path, match_id, batch):
     data = json.dumps(batch, separators=(",", ":"))
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if not ai_control.allowed_in(db):
+        if not ai_control.covers(ai_control.mode_in(db), batch):
             return False
         inserted = db.execute("""INSERT OR IGNORE INTO death_overs(match_id,innings,over_no,created,payload)
             SELECT ?,?,?,?,? WHERE
@@ -212,7 +212,8 @@ def schedule(context, state, *, terminal=False):
     if not enabled() or not eligible(state):
         return
     try:
-        candidates = batches(state, terminal=terminal)
+        mode = ai_control.mode(queue._path())
+        candidates = [b for b in batches(state, terminal=terminal) if ai_control.covers(mode, b)]
         if not candidates:
             if len(state.get("over_runs") or []) >= max(1, state["overs"]-5):
                 logger.info("AI commentary skipped: no reconciled eligible over for match=%s", state.get("match_id"))
@@ -296,7 +297,8 @@ def valid_selection(batch, value):
 def claim(path, now):
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if not ai_control.allowed_in(db):
+        mode = ai_control.mode_in(db)
+        if mode == ai_control.OFF:
             return None
         db.execute("UPDATE death_overs SET status='expired' WHERE status='pending' AND created < ?", (now-JOB_TTL,))
         from services import tournament_director as D
@@ -310,8 +312,8 @@ def claim(path, now):
         if not row:
             return None
         batch = json.loads(row[3])
-        if not valid_batch(batch):
-            db.execute("UPDATE death_overs SET status='failed' WHERE match_id=? AND innings=? AND over_no=?", row[:3])
+        if not valid_batch(batch) or not ai_control.covers(mode, batch):
+            db.execute("UPDATE death_overs SET status='expired' WHERE match_id=? AND innings=? AND over_no=?", row[:3])
             return None
         db.execute("""UPDATE death_overs SET status='running',charged=?,created=?
             WHERE match_id=? AND innings=? AND over_no=?""", (RESERVE, now, *row[:3]))
@@ -324,7 +326,7 @@ def finish(path, key, batch, value, usage):
     charged = usage if type(usage) is int and usage > 0 else RESERVE
     ok = valid_selection(batch, value)
     with closing(queue._connect(path)) as db, db:
-        if not ai_control.allowed_in(db):
+        if not ai_control.covers(ai_control.mode_in(db), batch):
             ok = False
         changed = db.execute("""UPDATE death_overs SET status=?,charged=?,selection=?
             WHERE match_id=? AND innings=? AND over_no=? AND status='running'""",
@@ -355,7 +357,7 @@ def completion_url():
     return base.rstrip("/") + "/chat/completions"
 
 
-def choose(batch, api_key, model):
+def choose(batch, api_key, model, *, job_key=None):
     import requests
     endpoint = completion_url()
     # One original reaction per delivery, generated in one over batch.
@@ -396,7 +398,7 @@ def choose(batch, api_key, model):
         logger.warning("AI commentary prompt exceeds compact size limit; using local broadcast")
         return None, None
     # Recheck at the actual outbound boundary, not just at enqueue/claim.
-    if not queue.enabled():
+    if not queue.configured() or not ai_control.commentary_dispatch(queue._path(), batch, job_key):
         return None, None
     response = requests.post(endpoint,
         headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,45),
@@ -435,7 +437,8 @@ def decorate(lines, state):
     quota = state["overs"] * 6
     target = state.get("target") if innings == 2 else None
     lookup = {}
-    if enabled() and any(line.over_number >= first for line in lines):
+    mode = ai_control.mode(queue._path()) if queue.configured() and C.enabled() else ai_control.OFF
+    if mode != ai_control.OFF and any(line.over_number >= first for line in lines):
         try:
             with closing(queue._connect(queue._path())) as db:
                 rows = db.execute("""SELECT payload,selection FROM death_overs
@@ -443,7 +446,7 @@ def decorate(lines, state):
                     (str(state["match_id"]), innings)).fetchall()
             for raw, selection in rows:
                 batch, value = json.loads(raw), json.loads(selection)
-                if (not valid_selection(batch, value) or batch["quota"] != state["overs"]
+                if (not ai_control.covers(mode, batch) or not valid_selection(batch, value) or batch["quota"] != state["overs"]
                         or batch.get("target") != target):
                     continue
                 if "lines" in value:
@@ -521,7 +524,7 @@ def run_worker():
 def _process_over(path, key, model, job):
     job_key,batch=job
     try:
-        value,usage=choose(batch,key,model)
+        value,usage=choose(batch,key,model,job_key=job_key)
     except Exception as exc:
         status=getattr(getattr(exc,"response",None),"status_code",None)
         logger.warning("Tournament AI commentary unavailable (%s, HTTP %s); retaining token reservation",
