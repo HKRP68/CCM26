@@ -360,6 +360,10 @@ def park_match_row(mid, status="paused", end_reason=None, by_user_id=None,
         saved = None
         if snapshot is not None:
             state, next_action, reason = snapshot
+            if state.get("tournament_id") and state.get("innings") == 2:
+                from services.cipl_match import is_innings_over
+                if is_innings_over(state):
+                    return None  # decided match needs finalization, not a pause
             if idle_expected is not None and not idle_turn_matches(
                     session, mid, state, idle_expected):
                 return None

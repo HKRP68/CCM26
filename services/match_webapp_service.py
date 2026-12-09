@@ -3771,6 +3771,12 @@ def restore_active_matches(session):
             except Exception:
                 logger.exception("restore: failed to clean orphan state %s", mid)
             continue
+        # A stopped tournament's final innings may be its only evidence.
+        if m.status in ("paused", "abandoned", "cancelled"):
+            state = mwa.get_state(mid)
+            if (state and state.get("tournament_id") and
+                    state.get("mode") == "cipl_approach"):
+                continue
         # Completed match with lingering live state → clean up.
         if m.status == "completed":
             # Keep legacy tournament evidence until a durable final card exists.
