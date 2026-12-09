@@ -6221,6 +6221,10 @@ async def _complete_match(context, mid, state, *, recovery=False):
             logger.exception("Super Over kickoff failed for match %s — "
                              "falling back to a tied result", mid)
 
+    if state.get("tournament_id") and not result["tie"]:
+        from handlers.tournament_recovery import preserve_final_checkpoint
+        await asyncio.to_thread(preserve_final_checkpoint, mid, state)
+
     try:
         mentions = _team_user_mentions(state)
     except Exception:
