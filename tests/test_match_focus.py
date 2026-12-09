@@ -21,3 +21,16 @@ def test_emergency_command_exact_and_bot_target():
     assert _control_command(message(1, text="/matchfocus@cmu off"), "cmu") == "off"
     assert _control_command(message(1, text="/matchfocus@other off"), "cmu") is None
     assert _control_command(message(1, text="/matchfocus off extra"), "cmu") is None
+
+
+def test_legacy_string_user_ids():
+    assert player_ids({"bat_user_tg": "101", "bowl_user_tg": 202}) == {101,202}
+
+
+def test_permission_error_not_generic_bad_request():
+    from telegram.error import BadRequest, NetworkError, Forbidden
+    from handlers.match_focus import _permission_error
+    assert _permission_error(BadRequest("Not enough rights to delete messages"))
+    assert _permission_error(Forbidden("Bot was kicked"))
+    assert not _permission_error(BadRequest("Message can't be deleted"))
+    assert not _permission_error(NetworkError("Timed out"))
