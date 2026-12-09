@@ -6965,6 +6965,7 @@ def publish_to_league(session, season, *, league_name=None):
         raise AuctionError("Finish the auction first — only a completed "
                            "auction, or one reopened with /aunpublish, can "
                            "be published.")
+    from services.player_catalogue_sync import assignment_key, refresh_published_assignment
     draft = franchise_draft_config(session, season)
     if draft is not None:
         from services import franchise_draft as D
@@ -7029,13 +7030,13 @@ def publish_to_league(session, season, *, league_name=None):
             session.flush()
         team.logo_url = franchise.logo_url or team.logo_url
 
-        existing = {(cp.name or "").lower(): cp for cp in
+        existing = {assignment_key(cp.source_player_id, cp.name): cp for cp in
                     session.query(ChallengePlayer)
                     .filter(ChallengePlayer.team_id == team.id).all()}
         squad_lots = sorted(by_franchise.get(franchise.id, []),
                             key=lambda l: (-(l.rating or 0), l.name or ""))
         for lot in squad_lots:
-            key = (lot.name or "").lower()
+            key = assignment_key(lot.player_id, lot.name)
             player = existing.get(key)
             if player is None:
                 player = ChallengePlayer(team_id=team.id,
@@ -7055,6 +7056,7 @@ def publish_to_league(session, season, *, league_name=None):
                        # say who was retained rather than bought.
                        "acquisition": ("trade" if lot.id in traded
                                        else lot.acquisition or ACQ_AUCTION)})
+            refresh_published_assignment(session, player)
         session.flush()
 
     # A player traded since the last publish must not stay on his old team as
@@ -7073,12 +7075,12 @@ def publish_to_league(session, season, *, league_name=None):
     for lot in bought:
         team = team_by_name.get(names_by_id.get(lot.sold_to_id, ""))
         if team is not None:
-            owner_team[((lot.name or "").lower(), lot.player_id)] = team.id
+            owner_team[assignment_key(lot.player_id, lot.name)] = team.id
     if owner_team:
         for cp in (session.query(ChallengePlayer)
                    .filter(ChallengePlayer.team_id.in_(
                        [t.id for t in team_by_name.values()])).all()):
-            want = owner_team.get(((cp.name or "").lower(), cp.source_player_id))
+            want = owner_team.get(assignment_key(cp.source_player_id, cp.name))
             if want is not None and cp.team_id != want:
                 session.delete(cp)
 
