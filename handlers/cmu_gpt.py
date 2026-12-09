@@ -27,7 +27,7 @@ def parse(text):
 def prepare(mode,actor,chat,group,tid,team,question):
     from database import get_session
     from services import cmu_gpt_evidence as E,tournament_director as D
-    if not D.enabled(): return None,"AI worker is disabled."
+    if not D.enabled(): return None,"AI services are currently disabled or unavailable."
     with get_session() as db:
         choices=E.resolve(db,mode,actor,chat,group,tid,team)
         if not choices and mode=="gpt" and tid is None:
@@ -135,6 +135,10 @@ async def command(update,context):
 async def menu(update,context):
     msg=update.effective_message
     if not msg:return
+    from services import tournament_director as D
+    if not await asyncio.to_thread(D.enabled):
+        await msg.reply_text("AI services are currently disabled or unavailable.")
+        return
     lines=["CMU AI CENTRE","Ask in any language. AI suggestions are advisory; questions are sent to the configured provider.",""]
     for cmd,mode in COMMANDS.items():
         lines.append(f"/{cmd} — {H.MODES[mode][0]}"+(" (private owner)" if mode in H.OWNER else " (private admin)" if mode in H.ADMIN else ""))
@@ -143,5 +147,7 @@ async def menu(update,context):
 
 def register(app):
     from telegram.ext import CommandHandler
+    from handlers.ai_control import command as ai_control_command
+    app.add_handler(CommandHandler(["aioff", "aion", "aistatus", "aicontrol"], ai_control_command))
     app.add_handler(CommandHandler("aicentre",menu))
     app.add_handler(CommandHandler(list(COMMANDS),command))

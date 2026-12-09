@@ -13,6 +13,7 @@ import sqlite3
 import time
 
 from services import commentary_ai as queue
+from services import ai_control
 from services import tournament_editorial as E
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,8 @@ def enqueue(tid, kind, event, payload):
     try:
         with closing(queue._connect(queue._path())) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if not ai_control.allowed_in(db):
+                return None
             if db.execute("SELECT 1 FROM director_jobs WHERE key=?", (key,)).fetchone():
                 return key
             if (usage(db) + RESERVE > T.budget() or
@@ -249,6 +252,8 @@ def claim(path, now):
         return None
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if not ai_control.allowed_in(db):
+            return None
         db.execute("UPDATE director_jobs SET status='expired' WHERE status='pending' AND created<?", (now-TTL,))
         # Keep charges and attempt history; discard question, answer and private
         # evidence after the short delivery window. Stuck running jobs retain
@@ -278,11 +283,13 @@ def finish(path, key, kind, payload, value, reported):
     charge = reported if type(reported) is int and reported > 0 else RESERVE
     ok = valid_selection(kind, payload, value)
     with closing(queue._connect(path)) as db, db:
+        if not ai_control.allowed_in(db):
+            ok = False
         stored = dict(payload, question="[processed]") if kind in ("stats","hub") else payload
-        db.execute("""UPDATE director_jobs SET status=?,charged=?,selection=?,payload=? WHERE key=? AND status='running'""",
+        changed = db.execute("""UPDATE director_jobs SET status=?,charged=?,selection=?,payload=? WHERE key=? AND status='running'""",
                    ("done" if ok else "failed", charge, json.dumps(value) if ok else None,
-                    json.dumps(stored, ensure_ascii=False), key))
-    return ok
+                    json.dumps(stored, ensure_ascii=False), key)).rowcount
+    return ok and changed == 1
 
 
 def choose(kind, payload, api_key, model):
@@ -302,6 +309,8 @@ def choose(kind, payload, api_key, model):
             {"role":"user","content":json.dumps(wire, ensure_ascii=False,separators=(",",":"))}],
             "response_format":{"type":"json_object"}, "max_completion_tokens":cap}
     if len(json.dumps(body, ensure_ascii=False,separators=(",",":")).encode()) > MAX_BODY:
+        return None, None
+    if not enabled():
         return None, None
     response = requests.post(completion_url(), headers={"Authorization":"Bearer "+api_key},
                              json=body, timeout=(3,65), allow_redirects=False)

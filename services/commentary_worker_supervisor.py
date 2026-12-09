@@ -22,7 +22,7 @@ def ready():
     if os.getenv("CMU_COMMENTARY_AUTOSTART", "1").strip().lower() in ("0", "false", "no", "off"):
         logger.info("Tournament AI worker: automatic startup disabled")
         return False
-    if not C.enabled() or not Q.enabled():
+    if not C.enabled() or not Q.configured():
         logger.info("Tournament AI worker: disabled by existing commentary flags")
         return False
     missing = [name for name in ("CMU_COMMENTARY_QUEUE_PATH", "OPENAI_API_KEY", "CMU_COMMENTARY_MODEL")
