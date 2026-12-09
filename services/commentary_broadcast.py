@@ -13,8 +13,8 @@ FIELDS = ("bat_runs", "bat_balls", "bowl_wickets", "bowl_runs", "bowl_balls",
           "matchup_runs", "matchup_balls", "matchup_dots")
 TOPICS = {"routine", "five_for", "collapse", "stand_broken", "milestone", "drop",
           "partnership", "response", "boundary_streak", "dot_pressure", "target_reached", "chase"}
-MAX_REACTION = 132
-MAX_WORDS = 24
+MAX_REACTION = 340
+MAX_WORDS = 55
 
 
 def context(line):
@@ -120,13 +120,14 @@ def local_text(line, *, target=None, quota=None, index=0, generated=None):
     # Keep authoritative outcome, milestones and dismissal context intact.
     detail = facts_for(line, target=target, quota=quota, index=index)
     extra = generated or reaction(line, index)
-    return " ".join(x for x in (line.text, extra, detail) if x)
+    official = line.text if not generated or line.topic != "routine" or line.outcome in ("wicket", "drop", "extra") else ""
+    return " ".join(x for x in (official, extra, detail) if x)
 
 
 def valid_reaction(text, outcome, topic):
-    if not isinstance(text, str) or not 20 <= len(text) <= MAX_REACTION:
+    if not isinstance(text, str) or not 125 <= len(text) <= MAX_REACTION:
         return False
-    if text != text.strip() or len(text.split()) > MAX_WORDS or len(text.split()) < 4:
+    if text != text.strip() or len(text.split()) > MAX_WORDS or len(text.split()) < 24:
         return False
     # No numeric claims, links, tags, control characters, code or names.
     if not re.fullmatch(r"[A-Za-z][A-Za-z ,.!?;:'’\-–—]*[.!?]", text):

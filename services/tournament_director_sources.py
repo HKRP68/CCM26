@@ -323,8 +323,11 @@ def _publish():
         value = json.loads(selection) if selection and status == "done" else None
         if not D.valid_payload(kind, payload):
             continue
-        label = "AI-assisted editorial selection" if D.valid_selection(kind, payload, value) else "Recorded statistical summary"
+        from services import tournament_editorial as E
+        generated = E.valid(kind, payload, value)
+        label = "AI-written analysis of recorded CMU simulation evidence" if generated else "Recorded statistical summary"
         body = label + "\n\n" + "\n\n".join(D.render(kind, payload, value))
+        headline = value["headline"] if generated else payload["title"]
         db = get_session()
         try:
             existing = db.query(NewsArticle.id).filter_by(dedupe_key=key).first()
@@ -333,7 +336,7 @@ def _publish():
                     local.execute("UPDATE director_jobs SET published=-1 WHERE key=?", (key,))
                 continue
             if existing is None:
-                article = N.auto_story(db, NEWS_KINDS[kind], key, payload["title"], body,
+                article = N.auto_story(db, NEWS_KINDS[kind], key, headline, body,
                                        kicker="CMU TOURNAMENT INTELLIGENCE")
                 if article is None:
                     db.rollback()
@@ -409,6 +412,10 @@ def latest_qualification(tid):
                 AND kind='news' AND status='done' ORDER BY created DESC LIMIT 1""", (tid,)).fetchone()
         if row:
             payload, value = json.loads(row[0]), json.loads(row[1])
+            from services import tournament_editorial as E
+            if E.valid("news", payload, value):
+                facts = [f for f in payload["facts"] if f.startswith(("Qualification", "Equal points"))]
+                return ["AI interpretation · latest five-fixture checkpoint", value["sections"][1]["text"], *facts[:5]]
             if D.valid_selection("news", payload, value):
                 return [x for x in D.render("news", payload, value)
                         if x.startswith(("Qualification", "Equal points"))][:7]

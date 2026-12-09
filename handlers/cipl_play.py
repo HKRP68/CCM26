@@ -834,11 +834,13 @@ def build_bench_from_draft(session, draft, side):
 # Message management (delete previous over, edit/send action message)
 # ════════════════════════════════════════════════════════════════════
 
-async def _delete_prev_over(context, state):
+async def _delete_prev_over(context, state, *, retain_commentary=False):
     chat_id = state["chat_id"]
     # Keep at most the latest eligible recap through the following bowler
     # prompt. Earlier summaries and every old action/picker are still deleted.
-    keep = state.get("commentary_recap_id")
+    keep = state.get("commentary_recap_id") if retain_commentary else None
+    if not retain_commentary:
+        state.pop("commentary_recap_id", None)
     retained = []
     for mid_msg in state.get("over_msg_ids", []) or []:
         if mid_msg == keep and mid_msg != state.get("action_msg_id"):
@@ -2866,7 +2868,7 @@ async def _prompt_bowler(context, mid, state=None, first=False):
         from services.league_record_publications import watch
         await watch(context,state)
     if not first:
-        await _delete_prev_over(context, state)
+        await _delete_prev_over(context, state, retain_commentary=True)
     if (cipl_match.odi_approach.is_odi(state) and not cipl_match.eligible_bowlers(state)):
         await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
         await context.bot.send_message(
@@ -5244,7 +5246,7 @@ def _commentary_rows(state, *, verified=None):
     return rows
 
 
-def _commentary_block(state, *, rows=None, drama=None, max_chars=2300):
+def _commentary_block(state, *, rows=None, drama=None, max_chars=2850):
     """Expandable HTML quote, with whole escaped rows (never cut HTML tags)."""
     rows = _commentary_rows(state) if rows is None else rows
     drama = _drama_rows(state) if drama is None else drama
@@ -5293,7 +5295,7 @@ def _schedule_over_commentary_refresh(context, state, sent, text, markup, origin
 
     async def refresh():
         try:
-            for delay in (1, 2, 4, 8, 15, 20):
+            for delay in (1, 2, 4, 8, 15, 20, 30, 45):
                 await asyncio.sleep(delay)
                 current = context.bot_data.get(_mem_key(mid))
                 if (not current
@@ -6643,7 +6645,7 @@ async def _send_highlights(context, state, result):
             blocks = highlights.reel_blocks(state, title_teams=teams)
             sent = await R.send_rich_message(context.bot, state["chat_id"], blocks, text)
             from services.tournament_director_delivery import schedule_review
-            moments, _ = highlights.build_reel(state)
+            moments, _ = highlights.build_reel(state, size=12)
             schedule_review(context, state, sent, moments, text, blocks)
     except Exception:
         logger.exception("cipl highlights reel failed for match %s",

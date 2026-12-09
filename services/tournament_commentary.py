@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 MAX_EVENTS = 18
 MAX_PENDING = 128
 MAX_HOUR = 60
-MAX_COMPLETION = 720
-RESERVE = 4800
-MAX_BODY_BYTES = 3800
+MAX_COMPLETION = 2400
+RESERVE = 10000
+MAX_BODY_BYTES = 7000
 DEFAULT_BUDGET = 4_500_000
 MAX_BUDGET = 5_000_000
 JOB_TTL = 600
@@ -353,14 +353,17 @@ def choose(batch, api_key, model):
             prompt["rivalry"] = batch["rivalry"]
         instruction = (
             "Write vivid, varied English cricket broadcast reactions, one per ball in order, as JSON "
-            '{"lines":["one sentence", "..."]}. Each 4-24 words, 20-132 characters, unique. '
+            '{"lines":["two or three sentences", "..."]}. Each 24-55 words, 125-340 characters, unique. '
             "Balls are outcome, cumulative runs, wickets, legal balls; context columns: "
             "batter runs, batter balls, bowler wickets, conceded, legal balls, stand runs, "
             "last twelve runs, wickets, balls, dot streak, over runs, dots, balls, "
             "pre-ball runs, pre-ball legal balls, matchup runs, balls, dots. Null means unknown. "
             "Topics are verified events. Optional rivalry is historical totals only, not this match. "
-            "React to actual scoring momentum, pressure and changing chase equation. Be expressive, "
-            "not a generic repetition of the outcome. Use only evidence up to each row. "
+            "Act as a live professional cricket broadcaster, not a score ticker. Explain the significance of "
+            "this delivery within the over and innings: momentum, the contest between players, "
+            "strike rotation, pressure, partnership and what the next delivery demands when supported. "
+            "Use two or three distinct, natural sentences; avoid repetitive filler and fabricated tactics. "
+            "Use only evidence up to each row. The heading and precise score context are added locally. "
             "No names, numbers, invented shots, length, fielding, crowd, prediction, historical claims, "
             "milestone claims or unsupported events. Local renderer adds all exact facts. "
             "Use plain English letters and punctuation, end each sentence with punctuation. "
@@ -375,7 +378,7 @@ def choose(batch, api_key, model):
         logger.warning("AI commentary prompt exceeds compact size limit; using local broadcast")
         return None, None
     response = requests.post(endpoint,
-        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,18),
+        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,45),
         allow_redirects=False)
     # requests.raise_for_status() does not reject redirects. Never follow
     # redirects or retry at another endpoint with the same credential.

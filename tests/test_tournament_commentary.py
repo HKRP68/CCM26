@@ -116,12 +116,7 @@ def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
             pass
         def json(self):
             import json
-            reactions = ["The innings keeps moving under pressure.",
-                         "That contribution keeps the chase alive.",
-                         "The batting side makes useful progress.",
-                         "The scoring effort continues to build.",
-                         "The batting side keeps the total ticking.",
-                         "That delivery adds to the innings momentum."]
+            reactions = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
             return {"choices": [{"message": {"content": json.dumps({"lines": reactions})}}],
                     "usage": {"total_tokens": 321}}
 
@@ -178,12 +173,7 @@ def test_full_broadcast_and_generated_cache(monkeypatch, tmp_path):
     assert len(local[-1].text) > len(rows[-1].text)
     T.enqueue(p,99,b)
     key, job = T.claim(p,int(time.time()))
-    reactions = ["Useful movement for the batting side.",
-                 "The innings continues to gather momentum.",
-                 "The batting side keeps applying pressure.",
-                 "A steady contribution to the chase.",
-                 "That keeps the batting effort moving.",
-                 "The scoring effort remains alive."]
+    reactions = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
     value = {"lines": reactions}
     assert T.valid_selection(job,value)
     assert T.finish(p,key,job,value,900)
@@ -198,12 +188,7 @@ def test_full_broadcast_and_generated_cache(monkeypatch, tmp_path):
 
 def test_generated_response_validation():
     batch = T.batches(state())[0]
-    phrases = ["Useful movement for the batting side.",
-               "The innings continues to gather momentum.",
-               "The batting side keeps applying pressure.",
-               "A steady contribution to the innings.",
-               "That keeps the batting effort moving.",
-               "The scoring effort remains alive."]
+    phrases = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
     assert T.valid_selection(batch,{"lines":phrases})
     for bad in ("A huge six changes the match.", "The total reaches 150 runs.",
                 "A yorker beats the batter.", "<b>Incredible ball for everyone.</b>"):
