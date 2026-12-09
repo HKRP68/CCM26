@@ -56,7 +56,7 @@ def movers(session, tour, round_no):
         session, tour.id, exclude_round=round_no)
     before_rows = standings.tally(meta, before_matches, tour.points_win or 0,
                                  tour.points_tie or 0, tour.points_loss or 0,
-                                 tour.points_no_result or 0)
+                                 tour.points_no_result or 0, quota=int(tour.overs or 0) * 6)
     for team in teams:
         before_rows[team.id].sort_order = team.sort_order
     before = standings.order(
