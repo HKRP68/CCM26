@@ -35,7 +35,7 @@ SCOPE_TTL = 180
 def enabled():
     """Automatically inherit existing commentary master configuration."""
     from engine import context_commentary as C
-    return (C.enabled() and queue.enabled() and bool(queue._path())
+    return (C.enabled() and queue.configured() and ai_control.allowed(queue._path(), "director")
             and os.getenv("CMU_AI_TOURNAMENT_DIRECTOR", "1").strip().lower() in ("1", "true", "yes"))
 
 
@@ -194,7 +194,7 @@ def enqueue(tid, kind, event, payload):
     try:
         with closing(queue._connect(queue._path())) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if not ai_control.allowed_in(db):
+            if not ai_control.allowed_in(db, "director"):
                 return None
             if db.execute("SELECT 1 FROM director_jobs WHERE key=?", (key,)).fetchone():
                 return key
@@ -252,7 +252,7 @@ def claim(path, now):
         return None
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if not ai_control.allowed_in(db):
+        if not ai_control.allowed_in(db, "director"):
             return None
         db.execute("UPDATE director_jobs SET status='expired' WHERE status='pending' AND created<?", (now-TTL,))
         # Keep charges and attempt history; discard question, answer and private
@@ -283,7 +283,7 @@ def finish(path, key, kind, payload, value, reported):
     charge = reported if type(reported) is int and reported > 0 else RESERVE
     ok = valid_selection(kind, payload, value)
     with closing(queue._connect(path)) as db, db:
-        if not ai_control.allowed_in(db):
+        if not ai_control.allowed_in(db, "director"):
             ok = False
         stored = dict(payload, question="[processed]") if kind in ("stats","hub") else payload
         changed = db.execute("""UPDATE director_jobs SET status=?,charged=?,selection=?,payload=? WHERE key=? AND status='running'""",
@@ -292,7 +292,7 @@ def finish(path, key, kind, payload, value, reported):
     return ok and changed == 1
 
 
-def choose(kind, payload, api_key, model):
+def choose(kind, payload, api_key, model, *, job_key=None):
     import requests
     from services.tournament_commentary import completion_url
     if kind=="hub":
@@ -310,7 +310,7 @@ def choose(kind, payload, api_key, model):
             "response_format":{"type":"json_object"}, "max_completion_tokens":cap}
     if len(json.dumps(body, ensure_ascii=False,separators=(",",":")).encode()) > MAX_BODY:
         return None, None
-    if not enabled():
+    if not enabled() or not ai_control.director_dispatch(queue._path(), job_key):
         return None, None
     response = requests.post(completion_url(), headers={"Authorization":"Bearer "+api_key},
                              json=body, timeout=(3,65), allow_redirects=False)
@@ -339,7 +339,7 @@ def step(path, key, model):
         return
     job_key, kind, payload = job
     try:
-        value, reported = choose(kind, payload, key, model)
+        value, reported = choose(kind, payload, key, model, job_key=job_key)
     except Exception:
         logger.warning("Tournament director provider unavailable")
         value, reported = None, None
