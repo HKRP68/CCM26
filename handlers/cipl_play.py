@@ -6508,6 +6508,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
                                             potm=archive_potm,
                                             arena_state=copy.deepcopy(state), archive=False):
                     raise RuntimeError(f"Final scorecard missing for match {mid}")
+                from services.match_recorder import capture_final
+                capture_final(session, mid, state, result, archive_result, archive_potm)
                 if not recovery:
                     from services.tournament_match_delivery import enqueue
                     enqueue(session, mid, state["chat_id"], prize, injury_news)
