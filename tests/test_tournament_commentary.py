@@ -86,3 +86,68 @@ def test_analytical_choice_uses_exact_chase_equation():
     assert T.contextual_clause(["six",174,5,109],2,{"innings":2,"quota":20,"target":186}) == "The equation is now 12 from 11 legal balls."
     assert T.contextual_clause(["runs",186,5,110],2,{"innings":2,"quota":20,"target":186}) == "The recorded target has been reached."
     assert T.contextual_clause(["dot",174,5,109],0,{"innings":2,"quota":20,"target":186}) == ""
+
+def test_api_base_url_default_and_gateway(monkeypatch):
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    assert T.completion_url() == "https://api.openai.com/v1/chat/completions"
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.tokenn.pro/v1/")
+    assert T.completion_url() == "https://api.tokenn.pro/v1/chat/completions"
+
+
+def test_invalid_api_base_never_falls_back(monkeypatch):
+    import pytest
+    for url in ("", "http://example.com/v1", "https://example.com/anthropic",
+                "https://example.com/v1/chat/completions", "https://user:pass@example.com/v1",
+                "https://example.com/v1?key=x", "https://example.com/v1#x",
+                "https://example.com:8080/v1", "https://example.com/\\v1"):
+        monkeypatch.setenv("OPENAI_BASE_URL", url)
+        with pytest.raises(ValueError):
+            T.completion_url()
+
+
+def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
+    import requests
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.tokenn.pro/v1")
+    calls = []
+
+    class Response:
+        status_code = 200
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"choices": [{"message": {"content": '{"choices":[1,1,1,1,1,1]}'}}],
+                    "usage": {"total_tokens": 321}}
+
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response()
+
+    monkeypatch.setattr(requests, "post", post)
+    batch = T.batches(state())[0]
+    value, usage = T.choose(batch, "mock-test-key", "mock-model")
+    assert T.valid_selection(batch, value)
+    assert usage == 321 and len(calls) == 1
+    url, options = calls[0]
+    assert url == "https://api.tokenn.pro/v1/chat/completions"
+    assert options["headers"]["Authorization"] == "Bearer mock-test-key"
+    assert options["allow_redirects"] is False
+    assert options["json"]["model"] == "mock-model"
+    assert options["json"]["max_completion_tokens"] == T.MAX_COMPLETION
+    assert options["json"]["response_format"] == {"type": "json_object"}
+
+
+def test_gateway_redirect_is_not_followed(monkeypatch):
+    import pytest
+    import requests
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.tokenn.pro/v1")
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        assert kwargs["allow_redirects"] is False
+        return SimpleNamespace(status_code=302)
+
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(RuntimeError, match="redirects"):
+        T.choose(T.batches(state())[0], "mock-test-key", "mock-model")
+    assert calls == ["https://api.tokenn.pro/v1/chat/completions"]

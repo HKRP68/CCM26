@@ -14,6 +14,7 @@ import logging
 import os
 import sqlite3
 import time
+from urllib.parse import urlsplit
 
 from engine import context_commentary as C
 from services import commentary_ai as queue
@@ -263,8 +264,32 @@ def finish(path, key, batch, value, usage):
     return ok
 
 
+def completion_url():
+    """Resolve an operator-configured OpenAI-compatible HTTPS base URL.
+
+    Unset uses the official endpoint. Invalid or empty configuration fails
+    closed; never send a gateway credential to another endpoint as fallback.
+    """
+    base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+    if not base or any(ch.isspace() or ord(ch) < 32 for ch in base) or "\\" in base:
+        raise ValueError("OPENAI_BASE_URL must be an HTTPS API base ending in /v1")
+    try:
+        parts = urlsplit(base)
+        valid = (parts.scheme == "https" and bool(parts.hostname)
+                 and parts.username is None and parts.password is None
+                 and parts.port in (None, 443) and not parts.query and not parts.fragment
+                 and not any(ch in base for ch in "?#")
+                 and parts.path.rstrip("/") == "/v1")
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError("OPENAI_BASE_URL must be an HTTPS API base ending in /v1")
+    return base.rstrip("/") + "/chat/completions"
+
+
 def choose(batch, api_key, model):
     import requests
+    endpoint = completion_url()
     # A single small request for every recorded delivery of this over.
     prompt = {"innings": batch["innings"], "over": batch["over"], "quota": batch["quota"],
               "target": batch.get("target"), "balls": batch["facts"]}
@@ -279,8 +304,13 @@ def choose(batch, api_key, model):
             "response_format":{"type":"json_object"}, "max_completion_tokens":MAX_COMPLETION}
     if len(json.dumps(body, separators=(",", ":")).encode()) > 1500:
         return None, None
-    response = requests.post("https://api.openai.com/v1/chat/completions",
-        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,10))
+    response = requests.post(endpoint,
+        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,10),
+        allow_redirects=False)
+    # requests.raise_for_status() does not reject redirects. Never follow
+    # redirects or retry at another endpoint with the same credential.
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Commentary API redirects are not permitted")
     response.raise_for_status()
     data = response.json()
     usage = (data.get("usage") or {}).get("total_tokens")
@@ -329,6 +359,10 @@ def run_worker():
     path, key, model = queue._path(), os.getenv("OPENAI_API_KEY"), os.getenv("CMU_COMMENTARY_MODEL")
     if not enabled() or not all((path,key,model)):
         raise SystemExit("Set CMU_CONTEXT_COMMENTARY_V2=1, CMU_AI_COMMENTARY=1, CMU_COMMENTARY_QUEUE_PATH, OPENAI_API_KEY and CMU_COMMENTARY_MODEL")
+    try:
+        completion_url()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     initialize(path)
     while True:
         try:
