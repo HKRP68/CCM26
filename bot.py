@@ -2131,6 +2131,14 @@ def main():
         from handlers.tournament_result_recovery import recoverresult_handler, recovercheck_handler
         app.add_handler(CommandHandler("recoverresult", recoverresult_handler))
         app.add_handler(CommandHandler("recovercheck", recovercheck_handler))
+        from handlers.match_inspect import inspect_handler, txt_handler, html_handler, debug_handler, archive_handler, inspect_callback
+        app.add_handler(CommandHandler("matchinspect", inspect_handler))
+        app.add_handler(CommandHandler("matchtxt", txt_handler))
+        app.add_handler(CommandHandler("matchhtml", html_handler))
+        app.add_handler(CommandHandler("matchdebug", debug_handler))
+        app.add_handler(CommandHandler("matcharchive", archive_handler))
+        app.add_handler(CommandHandler("matchrepair", recovermatch_handler))
+        app.add_handler(CallbackQueryHandler(inspect_callback, pattern=r"^mbb:"))
         # Pause / save / continue a Challenge League or Lets Play match, and
         # move a live one between the chat buttons and the Mini App.
         from handlers.cipl_pause import (
