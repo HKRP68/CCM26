@@ -360,6 +360,28 @@ def _health():
         session.close()
 
 
+def _recovery_health():
+    import json
+    from models import Match, MatchState
+    session = get_session()
+    try:
+        rows = (session.query(MatchState.match_id, MatchState.state_json, Match.status)
+                .outerjoin(Match, Match.id == MatchState.match_id).all())
+        quarantine, obsolete = [], 0
+        for mid, raw, status in rows:
+            if status not in ("active", "playing", "in_progress"):
+                obsolete += 1
+            try:
+                state = json.loads(raw or "{}")
+                if isinstance(state, dict) and state.get("recovery_quarantine"):
+                    quarantine.append(mid)
+            except (TypeError, ValueError):
+                continue
+        return sorted(quarantine), obsolete
+    finally:
+        session.close()
+
+
 async def bothealth_handler(update, context):
     from services.admin_ids import is_bot_admin
     if not update.effective_user or not is_bot_admin(update.effective_user.id):
@@ -369,7 +391,11 @@ async def bothealth_handler(update, context):
         lines = [f"CMU Bot Health", f"DB round trip: {latency:.0f} ms",
                  f"Pending finalizations: {pending}",
                  "Delivery queue: " + (", ".join(f"{k}={v}" for k,v in sorted(counts.items())) or "empty")]
-        lines += [f"#{m} {k}: {err}" for m,k,err in errors]
+        quarantine, obsolete = await asyncio.to_thread(_recovery_health)
+        lines.append(f"Quarantined matches: {len(quarantine)}")
+        lines.extend(f"#{mid}: chat unreachable; checkpoint retained" for mid in quarantine[:20])
+        lines.append(f"Obsolete live-state rows (not automatically resumed): {obsolete}")
+        lines += [f"#{m} {k}: {str(err)[:160]}" for m,k,err in errors]
         await update.effective_message.reply_text("\n".join(lines))
     except Exception:
         logger.exception("Bot health query failed")
