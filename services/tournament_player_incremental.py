@@ -64,7 +64,7 @@ def rebuild_index(session, tid, matches):
     # Also flushes pending aggregate rows before any subsequent recomputation
     # in the same caller-owned transaction.
     session.flush()
-    session.query(Entry).filter_by(tournament_id=tid).delete(synchronize_session=False)
+    session.query(Entry).filter_by(tournament_id=tid).delete(synchronize_session="fetch")
     count = 0
     for match in matches:
         if match.scorecard_json is not None:

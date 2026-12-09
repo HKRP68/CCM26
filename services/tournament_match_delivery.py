@@ -42,14 +42,13 @@ def _claim(kinds=None):
     session = get_session()
     try:
         # Atomic lease prevents multiple pollers taking the same artifact.
-        session.query(Job).filter(Job.status.in_(("pending", "sending")),
-            Job.due_at <= now, Job.attempts >= MAX_ATTEMPTS).update(
+        due = session.query(Job).filter(Job.status.in_(("pending", "sending")), Job.due_at <= now)
+        if kinds:
+            due = due.filter(Job.kind.in_(kinds))
+        due.filter(Job.attempts >= MAX_ATTEMPTS).update(
                 {"status": "failed", "claim_token": None,
                  "last_error": "Retry limit reached after expired lease"}, synchronize_session=False)
-        query = session.query(Job).filter(Job.status.in_(("pending", "sending")),
-                Job.due_at <= now, Job.attempts < MAX_ATTEMPTS)
-        if kinds:
-            query = query.filter(Job.kind.in_(kinds))
+        query = due.filter(Job.attempts < MAX_ATTEMPTS)
         row = (query.order_by(
                     case((Job.kind == "result", 0), (Job.kind == "summary", 1),
                          (Job.kind.in_(("txt", "html")), 2), else_=3),
@@ -104,6 +103,18 @@ def _load(mid):
         state = card.get("arena_state")
         if not isinstance(state, dict) or state.get("mode") != "cipl_approach":
             raise RuntimeError("Verified Approach state unavailable")
+        if (str(state.get("match_id")) != str(mid)
+                or str(state.get("tournament_id")) != str(fixture.tournament_id)
+                or (state.get("reserved_fixture_id") and
+                    str(state["reserved_fixture_id"]) != str(fixture.id))
+                or state.get("innings") != 2 or not cipl_match.is_innings_over(state)
+                or card.get("super_over")):
+            raise RuntimeError("Checkpoint does not identify a finished regulation match")
+        recorded = (fixture.inn1_runs, fixture.inn1_wickets, fixture.inn2_runs, fixture.inn2_wickets)
+        actual = (state.get("inn1_runs"), state.get("inn1_wickets"),
+                  state.get("total_runs"), state.get("total_wickets"))
+        if recorded != actual:
+            raise RuntimeError("Final scorecard conflicts with current official fixture")
         result = cipl_match.compute_result(state)
         return state, result, card
     finally:
@@ -249,6 +260,16 @@ async def _deliver(context, job):
     raise RuntimeError("Unknown delivery kind")
 
 
+def _due_kinds():
+    from models import TournamentMatchDelivery as Job
+    session = get_session()
+    try:
+        return {kind for (kind,) in session.query(Job.kind).filter(
+            Job.status.in_(("pending", "sending")), Job.due_at <= datetime.utcnow()).distinct()}
+    finally:
+        session.close()
+
+
 async def delivery_job(context):
     # Separate slots prevent slow files, archival or historical record
     # reconciliation from starving the next match's result announcement.
@@ -275,9 +296,17 @@ async def delivery_job(context):
                 await asyncio.to_thread(_finish, job, message_id=getattr(msg, "message_id", None))
         except Exception:
             logger.exception("Tournament delivery lane failed")
-    for slot, kinds in lanes.items():
-        existing = slots.get(slot)
-        if existing is None or existing.done():
+    available = [(slot, kinds) for slot, kinds in lanes.items()
+                 if slots.get(slot) is None or slots[slot].done()]
+    if not available:
+        return
+    try:
+        due = await asyncio.to_thread(_due_kinds)
+    except Exception:
+        logger.exception("Tournament delivery polling failed")
+        return
+    for slot, kinds in available:
+        if due.intersection(kinds):
             slots[slot] = context.application.create_task(once(kinds))
 
 
