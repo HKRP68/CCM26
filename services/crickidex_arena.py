@@ -930,11 +930,12 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         if context_commentary.enabled() and not state.get("event_super_over") and not final_scorecard.get("super_over"):
             from services.record_telemetry import detail
             from services.commentary_ai import payload
+            from services.tournament_commentary import decorate
             lines = context_commentary.build_feed(detail(state), innings=innings_no,
                 runs=cur_runs, wickets=cur_wkts, legal_balls=balls_bowled,
-                target=None if status == "completed" else target, quota=total_balls, limit=30)
+                target=None if status == "completed" else target, quota=total_balls, limit=108)
             if lines:
-                context_feed = payload(lines)
+                context_feed = payload(decorate(lines, state))
     except Exception:
         logger.debug("Context commentary unavailable", exc_info=True)
 

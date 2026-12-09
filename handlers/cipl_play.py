@@ -4772,6 +4772,11 @@ async def _run_over(context, mid, state):
             next_action = A_PICK_CIPL_BOWLER
         await _ss(context, mid, state, next_action=next_action)
 
+    # Queue eligible committed tournament death-over commentary, independently
+    # of whether a pin exists or anyone has the Mini App open.
+    from services import tournament_commentary
+    tournament_commentary.schedule(context, state, terminal=innings_over)
+
     # One cosmetic pin update, after the recorded over. Never wait for the
     # forecast or edit before showing the next captain's controls.
     from services import live_match_centre as centre

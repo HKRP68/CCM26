@@ -103,35 +103,13 @@ def _render(selected, facts, choice):
 
 
 def request_recap(lines):
-    """Best-effort local lookup/enqueue. Cache miss is an immediate fallback."""
-    path = _path()
-    if not enabled() or not path:
-        return None
-    facts_and_lines = _facts(lines)
-    if facts_and_lines is None:
-        return None
-    selected, facts = facts_and_lines
-    encoded = json.dumps(facts, sort_keys=True, separators=(",", ":"))
-    key = hashlib.sha256(("recap-v1:" + encoded).encode()).hexdigest()
-    now = int(time.time())
-    try:
-        with closing(_connect(path)) as db, db:
-            row = db.execute("SELECT status,selection,created FROM jobs WHERE key=?", (key,)).fetchone()
-            if row:
-                if row[0] == "done" and now-row[2] <= TTL:
-                    return _render(selected, facts, json.loads(row[1]))
-                return None
-            # Single bounded INSERT, even with multiple web processes.
-            db.execute("""INSERT OR IGNORE INTO jobs(key,created,facts)
-                SELECT ?,?,? WHERE (SELECT COUNT(*) FROM jobs) < ?""",
-                       (key, now, encoded, MAX_ROWS))
-    except (OSError, sqlite3.Error, ValueError, TypeError):
-        logger.debug("AI commentary cache unavailable", exc_info=True)
+    """Legacy per-event paid requests are intentionally disabled."""
     return None
 
 
 def payload(lines):
-    return {"lines": [asdict(line) for line in lines], "aiRecap": request_recap(lines)}
+    # Evidence hashes are internal cache keys, not public UI data.
+    return {"lines": [{k: v for k, v in asdict(line).items() if k != "evidence"} for line in lines], "aiRecap": None}
 
 
 def claim(path, now, *, max_hour=MAX_HOUR):
@@ -161,51 +139,12 @@ def finish(path, key, facts, selection):
 
 
 def choose_with_ai(facts, *, api_key, model):
-    """Worker-only call. Untrusted provider output is an enum/index selection."""
-    import requests
-
-    prompt = {"events": facts, "focus": len(facts)-1,
-              "allowed_angles": list(enumerate(ANGLES[facts[-1]["topic"]])),
-              "allowed_earlier": [i for i, f in enumerate(facts[:-1]) if f["topic"] in ANGLES]}
-    instruction = "Select the most relevant broadcast angle for the final recorded event. Optionally select one earlier related significant event. Return only JSON with integer angle and earlier (integer or null). Never invent facts or write prose."
-    selected_style = facts[-1].get("narration_style")
-    if selected_style in commentary_narration.STYLES:
-        prompt["narration"] = {"opening": ["", *commentary_narration.STYLES[selected_style]],
-                               "bridge": commentary_narration.BRIDGES[selected_style],
-                               "order": ["focus_first", "history_first"]}
-        instruction += " Also return narration with opening, bridge and order chosen exactly from the provided values. history_first requires an earlier event. No extra keys or claims."
-    response = requests.post(
-        "https://api.openai.com/v1/chat/completions",
-        headers={"Authorization": "Bearer " + api_key},
-        json={"model": model, "messages": [
-            {"role": "system", "content": instruction},
-            {"role": "user", "content": json.dumps(prompt)}],
-            "response_format": {"type": "json_object"}},
-        timeout=(3, 10))
-    response.raise_for_status()
-    return json.loads(response.json()["choices"][0]["message"]["content"])
+    raise RuntimeError("Legacy per-event AI is disabled; use tournament over batches")
 
 
 def run_worker():
-    path, key, model = _path(), os.getenv("OPENAI_API_KEY"), os.getenv("CMU_COMMENTARY_MODEL")
-    if not enabled() or not all((path, key, model)):
-        raise SystemExit("Set CMU_AI_COMMENTARY=1, CMU_COMMENTARY_QUEUE_PATH, OPENAI_API_KEY and CMU_COMMENTARY_MODEL in worker environment")
-    initialize(path)
-    while True:
-        try:
-            job = claim(path, int(time.time()))
-            if job:
-                job_key, facts = job
-                try:
-                    choice = choose_with_ai(facts, api_key=key, model=model)
-                except Exception:
-                    # Do not log provider response bodies or credentials.
-                    logger.warning("External commentary selection failed")
-                    choice = None
-                finish(path, job_key, facts, choice)
-        except (sqlite3.Error, OSError, ValueError, TypeError):
-            logger.warning("Commentary queue temporarily unavailable")
-        time.sleep(2)
+    from services.tournament_commentary import run_worker as run_tournament_worker
+    run_tournament_worker()
 
 
 if __name__ == "__main__":

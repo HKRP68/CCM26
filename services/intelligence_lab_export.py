@@ -48,15 +48,6 @@ def archive_story(game):
     return output
 
 
-def cached_recap(match):
-    """Read/enqueue only in the exporter; no provider call on this process."""
-    from engine.context_commentary import Line
-    from services.commentary_ai import request_recap
-    try:
-        lines = tuple(Line(**row) for row in match.get("context_commentary", []))
-        return request_recap(lines)
-    except (ValueError, TypeError, KeyError):
-        return None
 
 
 def build(session, ids):
@@ -81,9 +72,6 @@ def build(session, ids):
         live = L.live_snapshot(session, series, include_context=True)["matches"]
         for match in live:
             match["rivalry"] = rivalry(fixtures, match)
-            recap = cached_recap(match)
-            if recap:
-                match["ai_recap"] = recap
             match["player_history"] = [h for p in match.get("batting", [])
                 if (h := player_history(players, p["name"])) is not None]
         season_rows = []

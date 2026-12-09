@@ -88,8 +88,8 @@ def capture(state, final=None):
                 detail(state), innings=data.get("innings"), runs=data.get("total_runs"),
                 wickets=data.get("total_wickets"), legal_balls=data["live_balls"],
                 target=None if final else data.get("target"), quota=quota)
-            from services.commentary_ai import request_recap
-            data["context_ai_recap"] = request_recap(data["context_commentary"])
+            from services.tournament_commentary import decorate
+            data["context_commentary"] = decorate(data["context_commentary"], state)
         except Exception:
             logger.debug("Context commentary unavailable", exc_info=True)
     return data
@@ -390,7 +390,7 @@ def render(data, tour=None):
     commentary = data.get("context_commentary") or ()
     if commentary and not data.get("decider"):
         blocks.append(R.paragraph([R.bold("🎙 Match story: "), commentary[-1].text]))
-        sub = [R.paragraph(f"{line.runs}/{line.wickets} · {line.legal_balls} legal balls — {line.text}") for line in commentary]
+        sub = [R.paragraph([R.bold(line.heading + ": ") if line.heading else "", line.text]) for line in commentary]
         from services.commentary_context import tournament_story
         sub.extend(R.paragraph(line) for line in tournament_story(tour))
         recap = data.get("context_ai_recap")
