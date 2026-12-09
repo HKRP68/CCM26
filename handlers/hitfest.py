@@ -287,7 +287,14 @@ def _sweep_one(bid):
 async def sweep(context):
     # All database calls run off the Telegram event loop. Keep the per-chat
     # asyncio lock across the transaction and display to serialize callbacks.
-    for bid in await asyncio.to_thread(S.due):
+    now = time.monotonic()
+    if now < context.bot_data.get('hitfest_idle_until', 0):
+        return
+    due = await asyncio.to_thread(S.due)
+    if not due:
+        context.bot_data['hitfest_idle_until'] = now + 8
+        return
+    for bid in due:
         try:
             b = await asyncio.to_thread(S.load, battle_id=bid)
             if not b:
