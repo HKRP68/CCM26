@@ -207,48 +207,40 @@ async def _recover_cipl(context, mid):
         logger.info("heartbeat resumed stalled Challenge League match %s", mid)
 
 
+def _eligible_state(raw):
+    """Only chat-playable, non-quarantined checkpoints are heartbeat work."""
+    import json
+    try:
+        state = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(state, dict) or not state:
+        return None
+    if state.get("recovery_quarantine") or state.get("played_via") == "webapp":
+        return None
+    return state
+
+
 def _active_state_rows():
     from database import get_session
     from models import Match, MatchState
     from services.match_state_store import A_COMPLETED
+    from sqlalchemy import or_
     session = get_session()
     try:
-        return (session.query(MatchState).join(Match, Match.id == MatchState.match_id)
+        rows = (session.query(MatchState).join(Match, Match.id == MatchState.match_id)
                 .filter(Match.status.in_(("active", "playing", "in_progress")),
-                        MatchState.next_action != A_COMPLETED).all())
+                        or_(MatchState.next_action.is_(None),
+                            MatchState.next_action != A_COMPLETED)).all())
+        return [row for row in rows if _eligible_state(row.state_json) is not None]
     finally:
         session.close()
 
 
 def _live_cipl_match_ids():
-    """Match ids of every saved, unfinished over-by-over match (blocking)."""
-    import json
-    from database import get_session
-    from models import Match, MatchState
-    from services.match_state_store import A_COMPLETED
-
-    session = get_session()
-    try:
-        rows = (session.query(MatchState.match_id, MatchState.next_action,
-                              MatchState.state_json)
-                .join(Match, Match.id == MatchState.match_id)
-                .filter(Match.status.in_(("active", "playing", "in_progress")))
-                .order_by(MatchState.match_id).all())
-    finally:
-        session.close()
-    mids = []
-    for mid, next_action, state_json in rows:
-        if next_action == A_COMPLETED:
-            continue
-        try:
-            state = json.loads(state_json) if state_json else {}
-        except (TypeError, ValueError):
-            continue
-        if (isinstance(state, dict) and state.get("mode") == "cipl_approach"
-                and state.get("played_via") != "webapp"
-                and not state.get("recovery_quarantine")):
-            mids.append(mid)
-    return mids
+    """Only live, chat-playable CIPL matches are eligible for startup recovery."""
+    return [row.match_id for row in _active_state_rows()
+            if _eligible_state(row.state_json).get("mode") == "cipl_approach"]
 
 
 async def _startup_cipl_sweep(context):
