@@ -923,6 +923,21 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         inn1_partnerships = inn2_partnerships
         inn2_partnerships = []
 
+    # Independent read-only context feed; existing commentary and sounds stay unchanged.
+    context_feed = None
+    try:
+        from engine import context_commentary
+        if context_commentary.enabled() and not state.get("event_super_over") and not final_scorecard.get("super_over"):
+            from services.record_telemetry import detail
+            from services.commentary_ai import payload
+            lines = context_commentary.build_feed(detail(state), innings=innings_no,
+                runs=cur_runs, wickets=cur_wkts, legal_balls=balls_bowled,
+                target=None if status == "completed" else target, quota=total_balls, limit=30)
+            if lines:
+                context_feed = payload(lines)
+    except Exception:
+        logger.debug("Context commentary unavailable", exc_info=True)
+
     from services.live_batting import options as batting_options
     live_batting = batting_options(state, next_action, can_control=(
         my_role == "batting" and status != "completed"
@@ -978,6 +993,7 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         "innings1Stats": _merge_stats(state, innings_filter=1),
         "innings2Stats": _merge_stats(state, innings_filter=2),
         "commentary": commentary,
+        **({"contextCommentary": context_feed} if context_feed else {}),
         "currentDelivery": state.get("current_delivery"),
         "currentLine": (state.get("delivery_plan") or {}).get("line"),
         "currentSpinLength": (state.get("delivery_plan") or {}).get("spin_length"),

@@ -20,3 +20,23 @@ Tests added; not executed in this session because the execution environment cann
 
 ## Remaining
 P0 full parity audit, exact extra type/free hit/format-specific narratives and verified dismissal identity, canonical source/revision identifiers; P1 shared API, archived replay, dedicated MiniApp/Intelligence Lab and other gameplay surfaces; P2 independent optional AI worker with strict verification; P3 voice/languages. No LLM, TTS, forecasts or new probability modifiers in this slice. No claims of complete format or command coverage.
+
+## MiniApp and external AI extension
+
+The existing authorized Arena serializer adds an optional `contextCommentary` object with up to 30 verified lines and a cached `aiRecap`. A collapsible Match story panel uses textContent, never injects HTML, and leaves original commentary, sounds, turn handling and playback untouched. Old/incomplete streams hide the panel. Applies to existing Arena live and archived state where evidence reconciles; separate official-event and Super Over paths may have no feed. No new public endpoint.
+
+Optional external AI is a **constrained editor**, not a free-text generator. It chooses a broadcast heading and an optional earlier significant moment from a verified sequence. Only event categories and scoreboard counts are sent to the model. The response is validated as two exact indexes, then rendered from the current verified lines. It cannot supply any displayed score, name, or free-form claim. This is intentionally narrower than unrestricted LLM commentary.
+
+Run the separate worker on a shared **local** persistent volume (same host; do not use SQLite WAL on a network filesystem). On both web/bot and worker set:
+```env
+CMU_CONTEXT_COMMENTARY_V2=1
+CMU_AI_COMMENTARY=1
+CMU_COMMENTARY_QUEUE_PATH=/shared/commentary/jobs.sqlite
+```
+Only on worker set `OPENAI_API_KEY` and `CMU_COMMENTARY_MODEL` (an available Chat Completions model supporting JSON object output). Create the shared parent directory with restricted permissions and run:
+```sh
+python -m services.commentary_ai
+```
+The web/bot has no API key requirement and never makes a provider call; local SQLite access uses a 20 ms lock timeout, fails open, and has bounded rows. Worker limits: 128 cached/queued rows, 30 minute expiry, 60 attempts/hour, at least ten seconds between attempts, no automatic retries. If the worker is down, full or incompatible, normal contextual commentary still works. AI recaps are as-of the selected event and displayed only when that exact context is observed; pinned Telegram recaps appear on existing refreshes only, no new messages. Use a single shared worker/database on one host. Separate remote deployment requires an independently designed authenticated event transport; this branch does not create one.
+
+Tests: `python -m pytest -q tests/test_context_commentary.py tests/test_commentary_ai.py tests/test_live_match_centre.py`. No provider call, full repository tests or deployment verified in this session. Keep flags off until staging validates access controls, shared-volume permissions, latency, replay, mobile UI and provider billing. AI can be disabled independently with `CMU_AI_COMMENTARY=0`. Audio and free-form verified generation remain out of scope.

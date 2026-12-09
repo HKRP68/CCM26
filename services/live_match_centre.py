@@ -88,6 +88,8 @@ def capture(state, final=None):
                 detail(state), innings=data.get("innings"), runs=data.get("total_runs"),
                 wickets=data.get("total_wickets"), legal_balls=data["live_balls"],
                 target=None if final else data.get("target"), quota=quota)
+            from services.commentary_ai import request_recap
+            data["context_ai_recap"] = request_recap(data["context_commentary"])
         except Exception:
             logger.debug("Context commentary unavailable", exc_info=True)
     return data
@@ -388,7 +390,11 @@ def render(data, tour=None):
     commentary = data.get("context_commentary") or ()
     if commentary and not data.get("decider"):
         blocks.append(R.paragraph([R.bold("🎙 Match story: "), commentary[-1].text]))
-        section("🎙 Recent commentary", [R.paragraph(f"{line.runs}/{line.wickets} · {line.legal_balls} legal balls — {line.text}") for line in commentary])
+        sub = [R.paragraph(f"{line.runs}/{line.wickets} · {line.legal_balls} legal balls — {line.text}") for line in commentary]
+        recap = data.get("context_ai_recap")
+        if recap:
+            sub.insert(0, R.paragraph([R.bold("AI-selected analysis · " + recap["heading"] + ": "), recap["score"] + " · " + str(recap["legalBalls"]) + " legal balls — " + recap["text"]]))
+        section("🎙 Recent commentary", sub)
     rows=tour.get("rows") or []
     names={r["id"]:r["short_name"] for r in rows}
     current=[r for r in rows if r["id"] in set(tour.get("sides",{}).values())]
