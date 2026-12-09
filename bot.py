@@ -1236,6 +1236,7 @@ def main():
             admin_thread.join()
         return
 
+    ai_supervisor = None
     try:
         logger.info("  Telegram bot: starting...")
         logger.info("Starting bot...")
@@ -3130,6 +3131,11 @@ def main():
         except Exception:
             logger.exception("Failed to wire bot for admin notifications")
 
+        # Normal deployment automatically runs the existing paid-AI worker.
+        # Forward-only mode returned above; no additional service is needed.
+        from services import commentary_worker_supervisor
+        ai_supervisor = commentary_worker_supervisor.start()
+
         app.run_polling(
             drop_pending_updates=True,
             allowed_updates=[
@@ -3140,8 +3146,13 @@ def main():
 
     except Exception:
         logger.exception("Bot crashed")
+        if ai_supervisor is not None:
+            ai_supervisor.stop()
         if admin_thread:
             admin_thread.join()
+    finally:
+        if ai_supervisor is not None:
+            ai_supervisor.stop()
 
 
 if __name__ == "__main__":
