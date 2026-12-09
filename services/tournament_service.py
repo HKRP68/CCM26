@@ -1916,7 +1916,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
                                     if state.get("inn1_bowl_stats") is not None
                                     else state.get("inn1_bat_stats")))
     # The approach engine's legal-ball counter is authoritative, including extras.
-    if state.get("mode") == "cipl_approach":
+    if (state.get("mode") == "cipl_approach" and
+            state.get("current_over") is not None and state.get("current_ball") is not None):
         from services import cipl_match
         inn2_balls = cipl_match.balls_bowled(state)
     else:
