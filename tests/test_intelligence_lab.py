@@ -1,0 +1,26 @@
+from services.intelligence_lab import app, answer, scope
+from services.intelligence_lab_export import atomic_write, project
+
+
+def sample():
+    return dict(schema=1, generated_at=100, series=[dict(id=1, name="CMU", players=[dict(name="X", runs=42)],
+        live=[], fixtures=[], seasons=[dict(id=2, players=[dict(name="X", runs=8)])])])
+
+
+def test_lab_answer_scoped_and_unavailable():
+    series, selected = scope(sample(), 1, 2)
+    assert "X — 8" in answer(series, selected, "most runs")["answer"]
+    assert "Supported questions" in answer(series, selected, "who wins tomorrow")["answer"]
+
+
+def test_snapshot_is_atomic_and_website_needs_no_db(monkeypatch, tmp_path):
+    p = tmp_path / "snapshot.json"
+    monkeypatch.setenv("CMU_LAB_SNAPSHOT", str(p))
+    with app.test_client() as client:
+        assert client.get("/api/snapshot").status_code == 503
+        atomic_write(p, sample())
+        assert client.get("/api/snapshot").json["stale"] is True
+        assert client.get("/").status_code == 200
+        assert client.post("/api/ask", json={"series":1,"season":2,"question":"most runs"}).status_code == 200
+        assert client.post("/api/ask", json={"series":1,"season":3,"question":"most runs"}).status_code == 400
+    assert project({"name":"X","user_id":99,"record_detail":{}}, ("name",)) == {"name":"X"}

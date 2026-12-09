@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CMU Intelligence Lab</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#101820;--panel:#1b2731;--fg:#e8eef5;--muted:#a9bac9;--accent:#65d5ba}
+*{box-sizing:border-box}body{margin:0;background:var(--tg-theme-bg-color,var(--bg));color:var(--tg-theme-text-color,var(--fg));font:15px system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:20px 16px 48px}h1{font-size:clamp(24px,5vw,36px);margin:8px 0}h2{font-size:18px}p{line-height:1.55}.eyebrow{letter-spacing:.13em;font-size:12px;font-weight:700;color:var(--accent)}
+.panel{border:1px solid #78909c55;border-radius:14px;padding:14px;margin:12px 0;background:var(--tg-theme-secondary-bg-color,var(--panel))}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}select,input,button{font:inherit;padding:9px 12px;border:1px solid #78909c66;border-radius:8px;background:transparent;color:inherit}button{cursor:pointer}input{flex:1;min-width:180px}nav button[aria-pressed=true]{background:var(--accent);color:#11252a;font-weight:700}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #78909c33;white-space:nowrap}th{font-size:12px;color:var(--tg-theme-hint-color,var(--muted))}small,.hint{color:var(--tg-theme-hint-color,var(--muted))}.score{font-size:26px;font-weight:700}summary{cursor:pointer;font-weight:600}.event{border-top:1px solid #78909c33;padding:8px 0}[hidden]{display:none!important}
+</style></head><body><main>
+<div class="eyebrow">CMU / SIMULATED CRICKET</div><h1>Intelligence Lab</h1><p class="hint" id="fresh">Loading published data…</p>
+<div class="controls"><label>Competition <select id="series"></select></label><label>Season <select id="season"></select></label><button id="refresh">Refresh</button></div>
+<nav class="controls" id="nav" aria-label="Sections"></nav><div id="view"></div>
+<section class="panel"><h2>Ask the cricket analyst</h2><p class="hint">Verified recorded data · supported questions only</p><form class="controls" id="ask"><input id="question" maxlength="300" required placeholder="Most wickets? Compare two player names"><button>Ask</button></form><p id="answer" aria-live="polite"></p></section>
+</main><script>
+const $=id=>document.getElementById(id);let snapshot=null,tab='Live',seriesId='',seasonId='all';
+const tabs=['Live','Statsguru','Fixtures','Seasons','Match archive'];
+function el(tag,text,cls){const node=document.createElement(tag);if(text!=null)node.textContent=String(text);if(cls)node.className=cls;return node}
+function option(v,t){const o=el('option',t);o.value=v;return o}
+function table(rows,fields){const wrap=el('div',null,'scroll'),t=el('table'),h=el('tr');for(const [k,label] of fields)h.append(el('th',label));t.append(h);for(const row of rows){const tr=el('tr');for(const [k] of fields)tr.append(el('td',row[k]??'—'));t.append(tr)}wrap.append(t);return wrap}
+function selection(){const s=snapshot?.series.find(s=>String(s.id)===seriesId);return [s,s?.seasons.find(x=>String(x.id)===seasonId)||s]}
+function setSeasons(){const [s]=selection();$('season').replaceChildren(option('all','All seasons'),...(s?.seasons||[]).map(x=>option(x.id,x.name)));$('season').value=seasonId;if(!$('season').value){seasonId='all';$('season').value=seasonId}}
+function speak(text,lang){if(!('speechSynthesis' in window))return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=lang;window.speechSynthesis.speak(u)}
+function render(){const [s,scope]=selection();const view=$('view');view.replaceChildren();if(!s||!scope){view.append(el('p','No published competitions.'));return}
+for(const b of $('nav').children)b.setAttribute('aria-pressed',String(b.textContent===tab));
+const fixtures=s.fixtures.filter(f=>seasonId==='all'||String(f.season_id)===seasonId);
+if(tab==='Live'){const ids=new Set(fixtures.map(f=>f.match_id));const live=s.live.filter(m=>seasonId==='all'||ids.has(m.id));if(!live.length)view.append(el('p','No published live matches in this snapshot.'));
+for(const m of live){const p=el('section',null,'panel');p.append(el('h2',m.batting_team+' v '+m.bowling_team),el('div',m.runs+'/'+m.wickets+' · '+m.balls+' legal balls','score'));if(m.target!=null)p.append(el('p','Need '+Math.max(0,m.target-m.runs)+' from '+Math.max(0,m.overs*m.balls_per_over-m.balls)+' legal balls.'));
+const feed=m.context_commentary||[];if(feed.length){const latest=feed.at(-1),d=el('details');d.append(el('summary','Recent match story'),...feed.slice().reverse().map(x=>el('div',x.runs+'/'+x.wickets+' · '+x.legal_balls+' balls — '+x.text,'event')));p.append(el('p',latest.text),d);
+if('speechSynthesis' in window){const b=el('button','Listen (English)'),stop=el('button','Stop audio');b.onclick=()=>speak(latest.text,'en-IN');stop.onclick=()=>speechSynthesis.cancel();p.append(b,stop)}}
+else if(m.commentary?.length){const d=el('details');d.append(el('summary','Recorded commentary'),...m.commentary.map(x=>el('p',x.text)));p.append(d)}
+if(m.rivalry)p.append(el('p','Series head-to-head: '+Object.entries(m.rivalry.wins).map(([k,v])=>k+' '+v).join(' · ')+' · '+m.rivalry.note,'hint'));
+if(m.player_history?.length)p.append(table(m.player_history,[['name','Player'],['runs','Recorded runs'],['wickets','Recorded wickets']]));view.append(p)}}
+if(tab==='Statsguru'){const p=el('section',null,'panel'),q=el('input');q.placeholder='Search player / team';const discipline=el('select');discipline.append(option('runs','Batting'),option('wickets','Bowling'));const mount=el('div');function update(){const k=discipline.value;const rows=scope.players.filter(x=>(x.name+' '+(x.team||'')).toLowerCase().includes(q.value.toLowerCase())).slice().sort((a,b)=>(b[k]??-1)-(a[k]??-1));mount.replaceChildren(table(rows.slice(0,200),k==='runs'?[['name','Player'],['team','Team'],['runs','Runs'],['balls','Balls'],['average','Avg'],['sr','SR'],['hundreds','100s']]:[['name','Player'],['team','Team'],['wickets','Wkts'],['bowled','Balls'],['economy','Econ'],['bowling_strike_rate','SR'],['best_bowling','Best']]),el('p',rows.length+' matching records · showing up to 200','hint'))}
+q.oninput=update;discipline.onchange=update;p.append(q,discipline,mount,el('p',scope.coverage?.note||'Missing evidence is unavailable.','hint'));update();view.append(p)}
+if(tab==='Fixtures')view.append(table(fixtures,[['season','Season'],['team1','Team 1'],['team2','Team 2'],['stage','Stage'],['status','Status'],['runs1','Score 1'],['runs2','Score 2'],['result','Result']]));
+if(tab==='Seasons'){for(const x of s.seasons){const p=el('section',null,'panel');p.append(el('h2',x.name),el('p',x.status));const d=el('details');d.append(el('summary','Official standings'),table(x.standings,[['name','Team'],['played','P'],['won','W'],['lost','L'],['points','Pts'],['nrr','NRR']]));p.append(d);view.append(p)}}
+if(tab==='Match archive'){for(const g of s.matches.filter(m=>seasonId==='all'||String(m.season_id)===seasonId).slice().reverse().slice(0,100)){const p=el('details',null,'panel');p.append(el('summary',(g.team1||'Team 1')+' v '+(g.team2||'Team 2')+' · '+(g.result||'Recorded match')),table(g.players,[['name','Player'],['team_name','Team'],['bat_runs','Runs'],['bat_balls','Balls'],['bowl_wickets','Wickets'],['bowl_runs','Conceded']]));view.append(p)}}}
+let loading=false;
+async function load(){if(loading)return;loading=true;try{const r=await fetch('/api/snapshot',{cache:'no-store'});if(!r.ok)throw Error();snapshot=await r.json();$('fresh').textContent=(snapshot.stale?'Stale snapshot · ':'Published snapshot · ')+new Date(snapshot.generated_at*1000).toLocaleString();if(!snapshot.series.some(s=>String(s.id)===seriesId))seriesId=String(snapshot.series[0]?.id||'');$('series').replaceChildren(...snapshot.series.map(s=>option(s.id,s.name)));$('series').value=seriesId;setSeasons();render()}catch{$('fresh').textContent='Data unavailable or connection interrupted. Previous view retained.'}finally{loading=false}}
+for(const name of tabs){const b=el('button',name);b.type='button';b.onclick=()=>{tab=name;render()};$('nav').append(b)}
+$('series').onchange=()=>{seriesId=$('series').value;seasonId='all';setSeasons();render()};$('season').onchange=()=>{seasonId=$('season').value;render()};$('refresh').onclick=load;
+$('ask').onsubmit=async e=>{e.preventDefault();$('answer').textContent='Checking published evidence…';try{const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({series:seriesId,season:seasonId,question:$('question').value})});const a=await r.json();$('answer').textContent=r.ok?a.answer+' · Source: '+a.source:a.error}catch{$('answer').textContent='Analyst unavailable.'}};
+window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();load();setInterval(()=>{if(!document.hidden&&tab==='Live')load()},60000);
+</script></body></html>
