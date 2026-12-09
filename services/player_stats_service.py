@@ -10,7 +10,32 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, Tuple
 
-from models import PlayerGameStats
+import logging
+
+from models import Player, PlayerGameStats
+
+logger = logging.getLogger(__name__)
+
+
+def existing_player_ids(session, ids):
+    """Lock existing catalogue identities against concurrent deletion until commit."""
+    ids = {int(p) for p in ids if p is not None}
+    if not ids:
+        return set()
+    return {row[0] for row in session.query(Player.id).filter(Player.id.in_(ids))
+            .order_by(Player.id).with_for_update(read=True, key_share=True).all()}
+
+
+def valid_stat_lookups(session, state, *lookups):
+    ids = {int(p[0]) for lookup in lookups for p in lookup.values()}
+    valid = existing_player_ids(session, ids)
+    missing = ids - valid
+    if missing:
+        logger.warning("Career stats deferred: match=%s missing player_ids=%s; original match evidence retained",
+                       state.get("match_id"), sorted(missing))
+    return tuple({rid: (int(p[0]), p[1]) for rid, p in lookup.items()
+                  if int(p[0]) in valid} for lookup in lookups)
+
 
 
 # ── Fair-match stat gate ──────────────────────────────────────────────────
@@ -195,6 +220,7 @@ def _persist_odi_innings(session, state):
         for role, discipline in (("bat", "batting"), ("bowl", "bowling")):
             lookup = _build_lookup(state.get(f"{prefix}{role}_xi", []),
                                    state.get(f"{prefix}{role}_team_id"))
+            lookup, = valid_stat_lookups(session, state, lookup)
             for rid, figures in (state.get(f"{prefix}{role}_stats") or {}).items():
                 player = lookup.get(_rid_key(rid))
                 if not player or not (figures.get("balls") or figures.get("runs") or figures.get("out")):
@@ -255,6 +281,8 @@ def persist_player_game_stats(session, state: Dict[str, Any]) -> Dict[str, int]:
         bat_lookup_2 = {}
         bowl_lookup_2 = {}
 
+    bat_lookup_1, bowl_lookup_1, bat_lookup_2, bowl_lookup_2 = valid_stat_lookups(
+        session, state, bat_lookup_1, bowl_lookup_1, bat_lookup_2, bowl_lookup_2)
     counts = {"batting": 0, "bowling": 0}
 
     for stats_map, lookup in (
