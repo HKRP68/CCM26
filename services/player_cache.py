@@ -34,6 +34,7 @@ _cache = {
     "all_active": [],     # list[dict] of active players
     "loaded_at": None,
     "by_rating": {},      # rating → list[dict] for fast random access
+    "catalogue_revision": None,
 }
 
 
@@ -100,10 +101,15 @@ def _refresh(session=None):
 
 def _ensure_loaded():
     """Load on first use, or auto-refresh if stale."""
+    from services.player_catalogue_sync import poll_revision
+    revision = poll_revision()
     with _lock:
         loaded = _cache["loaded_at"]
-        if loaded is None or (datetime.utcnow() - loaded) > REFRESH_INTERVAL:
+        changed = revision is not None and revision != _cache["catalogue_revision"]
+        if changed or loaded is None or (datetime.utcnow() - loaded) > REFRESH_INTERVAL:
             _refresh()
+            if _cache["loaded_at"] != loaded:
+                _cache["catalogue_revision"] = revision
 
 
 def invalidate():

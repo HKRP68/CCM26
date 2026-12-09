@@ -1078,7 +1078,16 @@ def recompute_player_stats(session, tournament_id, *, appended_match=None):
                .order_by(TournamentMatch.id).all())
 
     aggregates = _aggregate_player_stats(_scorecard_player_lines(matches))
+    from services.player_stats_service import existing_player_ids
+    valid_ids = existing_player_ids(session, [a.get("player_id") for a in aggregates.values()])
+    from models import Player
+    names = dict(session.query(Player.id, Player.name).filter(Player.id.in_(valid_ids)).all()) if valid_ids else {}
     for acc in aggregates.values():
+        if acc.get("player_id") is not None and int(acc["player_id"]) not in valid_ids:
+            # Keep immutable scorecard identity; only the nullable FK is detached.
+            acc = dict(acc, player_id=None)
+        elif acc.get("player_id") is not None:
+            acc = dict(acc, name=names[int(acc["player_id"])])
         if acc.get("user_id") is None:
             continue  # a player row requires a user_id (NOT NULL)
         session.add(TournamentPlayerStats(tournament_id=tid, **acc))

@@ -272,6 +272,14 @@ class Player(Base):
     )
 
 
+class PlayerCatalogueRevision(Base):
+    """One shared revision for cross-process player catalogue cache refresh."""
+    __tablename__ = "player_catalogue_revision"
+
+    id = Column(Integer, primary_key=True)
+    revision = Column(BigInteger, nullable=False, default=0)
+
+
 class UserRoster(Base):
     __tablename__ = "user_roster"
 

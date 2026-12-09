@@ -530,7 +530,7 @@ def cp_to_player_dict(cp):
     bowl_rating = int(_g("bowl_rating", default=40) or 40)
     return {
         "roster_id": int(getattr(cp, "id")),
-        "player_id": _g("source_player_id", default=getattr(cp, "source_player_id", None)),
+        "player_id": getattr(cp, "source_player_id", None),
         "name": getattr(cp, "name", None) or _g("name", default="Player"),
         # ``rating``/``bat_rating``/``bowl_rating`` are the ENGINE's numbers and
         # may be adjusted before the first ball (see

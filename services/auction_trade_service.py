@@ -1439,6 +1439,7 @@ def sync_league(session, season, moves):
     if not season.league_id or not season.published_at or not moves:
         return 0
     from services import player_query
+    from services.player_catalogue_sync import refresh_published_assignment
     moved = 0
     touched = set()
     for lot, src, dst in moves:
@@ -1450,14 +1451,13 @@ def sync_league(session, season, moves):
 
         def row_on(ct):
             # Name AND card: two editions of one player share a name.
-            query = (session.query(ChallengePlayer)
-                     .filter(ChallengePlayer.team_id == ct.id,
-                             ChallengePlayer.name == key))
-            if lot.player_id:
-                query = query.filter(or_(
-                    ChallengePlayer.source_player_id == lot.player_id,
-                    ChallengePlayer.source_player_id.is_(None)))
-            return query.first()
+            query = session.query(ChallengePlayer).filter(ChallengePlayer.team_id == ct.id)
+            if lot.player_id is not None:
+                exact = query.filter(ChallengePlayer.source_player_id == lot.player_id).first()
+                if exact is not None:
+                    return exact
+            return query.filter(ChallengePlayer.name == key,
+                                ChallengePlayer.source_player_id.is_(None)).first()
         cp = row_on(src_ct) if src_ct is not None else None
         already = row_on(dst_ct)
         if cp is not None and already is not None and already.id != cp.id:
@@ -1478,6 +1478,7 @@ def sync_league(session, season, moves):
                    "auction_lot_no": lot.lot_no,
                    "acquisition": "trade",
                    "traded_from": src.name if src is not None else None})
+        refresh_published_assignment(session, cp)
         moved += 1
         touched.update(ct.id for ct in (src_ct, dst_ct) if ct is not None)
     session.flush()

@@ -235,7 +235,7 @@
   function confirmPlayerDelete(form) {
     const expected = form.elements['expected_name'].value;
     const typed = window.prompt(
-      'This permanently deletes "' + expected + '" and refunds its sell value ' +
+      'This permanently deletes "' + expected + '" from the catalogue, rosters, Challenge Data and markets (historical match evidence remains), and refunds its sell value ' +
       'to every owner.\n\nType the player name exactly to confirm:');
     if (typed === null) return false;               // cancelled
     if (typed.trim() !== expected.trim()) {

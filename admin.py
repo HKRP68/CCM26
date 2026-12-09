@@ -1530,10 +1530,7 @@ def players_data_change():
 
             # Re-sync Challenge League snapshots for every overridden player.
             for p in updated_players:
-                try:
-                    cl_synced += _resync_challenge_players(db, p)
-                except Exception:
-                    logger.exception("Challenge League re-sync failed (non-fatal)")
+                cl_synced += _resync_challenge_players(db, p)
 
             log_admin(db, "data_change",
                       detail=f"Updated {updated}, {len(not_found)} not found, "
@@ -1736,11 +1733,7 @@ def player_edit(player_id):
             # Propagate the edit into Challenge League snapshots so admins no
             # longer have to delete & re-add the player there. (UserRoster keeps
             # only a player_id FK, so it already reflects edits via JOIN.)
-            cl_updated = 0
-            try:
-                cl_updated = _resync_challenge_players(db, player)
-            except Exception:
-                logger.exception("Challenge League re-sync failed (non-fatal)")
+            cl_updated = _resync_challenge_players(db, player)
             sync_version_links(db, [old_name, player.name])
             db.commit()
             # Bust in-memory caches — the player row changed
@@ -2495,9 +2488,10 @@ def players_bulk_toggle_buypl():
             return redirect(request.referrer or url_for("players_list"))
 
         new_val = (action == "block")
-        n = (db.query(Player).filter(Player.id.in_(ids))
-             .update({Player.restricted_from_buypl: new_val},
-                     synchronize_session=False))
+        players = db.query(Player).filter(Player.id.in_(ids)).all()
+        for player in players:
+            player.restricted_from_buypl = new_val
+        n = len(players)
         db.commit()
         log_admin(db, "bulk_toggle_buypl", detail=(
             f"Set restricted_from_buypl={new_val} on {n} players"))
@@ -16604,27 +16598,10 @@ def _challenge_player_details_from_source(player, is_overseas=False):
 
 
 def _resync_challenge_players(db, player):
-    """Refresh the denormalised Challenge League snapshots for ``player``.
-
-    ChallengePlayer stores a copy of the master Player's name plus a
-    ``details_json`` blob (the match engine reads ratings/handedness/style from
-    that blob via ``cipl_match.cp_to_player_dict``). Editing the master Player
-    therefore does NOT reach Challenge League data unless we rewrite those
-    snapshots — which is why admins previously had to delete & re-add players.
-    Overseas status is league-specific, so it's recomputed per team's league.
-    Returns the number of ChallengePlayer rows updated.
-    """
-    rows = (db.query(ChallengePlayer)
-              .filter(ChallengePlayer.source_player_id == player.id).all())
-    updated = 0
-    for cp in rows:
-        league = cp.team.league if cp.team else None
-        overseas = _is_overseas_for_league(player, league) if league else bool(cp.is_overseas)
-        cp.name = (player.name or "")[:150]
-        cp.details_json = _challenge_player_details_from_source(player, overseas)
-        cp.is_overseas = overseas
-        updated += 1
-    return updated
+    """Refresh all linked current squads without discarding competition metadata."""
+    from sqlalchemy import inspect
+    from services.player_catalogue_sync import sync_player
+    return sync_player(db, player, country_changed=inspect(player).attrs.country.history.has_changes())
 
 
 def _known_player_version(db, text):
