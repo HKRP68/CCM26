@@ -44,8 +44,10 @@ async def _report(update, context, mode, mid=None):
                         InlineKeyboardButton("📊 HTML", callback_data=f"mbb:html:{mid}:{user.id}")]]
             if report["archives"]:
                 buttons.append([InlineKeyboardButton("📁 Original archive", callback_data=f"mbb:archive:{mid}:{user.id}")])
+            buttons.append([InlineKeyboardButton("📚 Match records", callback_data=f"mbb:records:{mid}:{user.id}")])
             if admin:
-                buttons.append([InlineKeyboardButton("⚠ Diagnostics", callback_data=f"mbb:debug:{mid}:{user.id}")])
+                buttons.append([InlineKeyboardButton("⚠ Diagnostics", callback_data=f"mbb:debug:{mid}:{user.id}"),
+                                InlineKeyboardButton("🛟 Restore", callback_data=f"mbb:restore:{mid}:{user.id}")])
             summary = (f"<b>🔍 CMU MATCH INSPECTOR · #{mid}</b>\n"
                        f"{html.escape(report['status'])}\n"
                        f"Match: {html.escape(str(report['match_status']))} · "
@@ -60,13 +62,14 @@ async def _report(update, context, mode, mid=None):
                 await msg.reply_text("No indexed archive receipt. Search the storage channel manually.")
                 return
             for kind, file_id in report["archives"].items():
-                if kind not in ("archive_txt", "archive_html"):
+                if kind not in ("archive_txt", "archive_html", "archive_records"):
                     continue
                 try:
                     data = await download_file_bytes_async(file_id)
                     if not data:
                         raise ValueError("Archive inaccessible")
-                    await msg.reply_document(BytesIO(data), filename=f"Match{mid}_original.{kind.split('_')[-1]}",
+                    filename = f"Match{mid}_records.txt" if kind == "archive_records" else f"Match{mid}_original.{kind.split('_')[-1]}"
+                    await msg.reply_document(BytesIO(data), filename=filename,
                                              caption="Original stored artifact; may predate a later correction.")
                 except Exception:
                     logger.warning("Archive retrieval failed %s %s", mid, kind, exc_info=True)
@@ -79,7 +82,7 @@ async def _report(update, context, mode, mid=None):
                            "<style>body{font:15px system-ui;margin:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"
                            "<h1>CMU Match Evidence</h1><pre>" + html.escape(content) + "</pre></html>")
             await msg.reply_document(BytesIO(content.encode("utf-8")),
-                filename=f"{'Match'+str(mid) if mid is not None else fixture_label}_{'diagnostics' if mode=='debug' else 'evidence'}.{ext}",
+                filename=f"{'Match'+str(mid) if mid is not None else fixture_label}_{'diagnostics' if mode=='debug' else 'records' if mode=='records' else 'evidence'}.{ext}",
                 caption=report["status"])
     except (ValueError, PermissionError) as exc:
         await msg.reply_text(str(exc))
@@ -103,14 +106,21 @@ async def debug_handler(update, context):
 async def archive_handler(update, context):
     await _report(update, context, "archive")
 
+async def records_handler(update, context):
+    await _report(update, context, "records")
+
 async def inspect_callback(update, context):
     q = update.callback_query
     try:
         _, mode, mid, owner = q.data.split(":")
-        if mode not in ("txt","html","debug","archive") or q.from_user.id != int(owner):
+        if mode not in ("txt","html","debug","archive","records","restore") or q.from_user.id != int(owner):
             await q.answer("Only the command requester can use these buttons.", show_alert=True)
             return
         await q.answer()
-        await _report(update, context, mode, int(mid))
+        if mode == "restore":
+            from handlers.blackbox_restore import preview
+            await preview(update, context, int(mid))
+        else:
+            await _report(update, context, mode, int(mid))
     except Exception:
         logger.exception("Match inspect callback failed")

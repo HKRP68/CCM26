@@ -15,7 +15,7 @@ from uuid import uuid4
 from database import get_session
 
 logger = logging.getLogger(__name__)
-KINDS = ("result", "summary", "txt", "html", "archive_txt", "archive_html",
+KINDS = ("result", "summary", "txt", "html", "archive_txt", "archive_html", "archive_records",
          "highlights", "records", "extras")
 MAX_ATTEMPTS = 8
 LEASE_SECONDS = 600
@@ -84,7 +84,7 @@ def _finish(job, error=None, message_id=None, archive_file_id=None):
             row.due_at = datetime.utcnow() + timedelta(seconds=min(900, 5*2**attempt))
         else:
             row.status = "sent"
-            if archive_file_id and kind in ("archive_txt", "archive_html"):
+            if archive_file_id and kind in ("archive_txt", "archive_html", "archive_records"):
                 from models import MatchEvidenceArchive
                 receipt = session.get(MatchEvidenceArchive, (mid, kind))
                 if receipt is None:
@@ -131,6 +131,10 @@ def _load(mid):
 
 
 def _file(mid, kind, state, result, card):
+    if kind == "archive_records":
+        from services.match_black_box import inspect
+        report = inspect(mid, 0, 0, admin=True)
+        return f"MatchNo{mid}_records.txt", report["text"]
     from handlers.cipl_play import _cipl_calc_potm
     from services.match_webapp_service import _build_text_scorecard
     from services.match_analysis import analysis_filename, build_match_analysis_html
@@ -196,7 +200,7 @@ async def _deliver(context, job):
         if msg is None:
             raise RuntimeError("Summary delivery not acknowledged")
         return msg
-    if kind in ("txt", "html", "archive_txt", "archive_html"):
+    if kind in ("txt", "html", "archive_txt", "archive_html", "archive_records"):
         name, content = await asyncio.to_thread(_file, mid, kind, state, result, card)
         if not content:
             raise RuntimeError("Empty final artifact")
@@ -304,7 +308,7 @@ async def delivery_job(context):
         "result": ("result",),
         "summary": ("summary",),
         "files": ("txt", "html"),
-        "archive": ("archive_txt", "archive_html"),
+        "archive": ("archive_txt", "archive_html", "archive_records"),
         "extra": ("highlights", "extras"),
         "records": ("records",),
     }
@@ -387,7 +391,7 @@ def _retry(mid, rebuild=False):
             if not match or match.status != "completed" or not match.chat_id:
                 raise ValueError("Committed match or original chat unavailable.")
             count = 0
-            for kind in ("summary", "txt", "html", "archive_txt", "archive_html"):
+            for kind in ("summary", "txt", "html", "archive_txt", "archive_html", "archive_records"):
                 if kind.startswith("archive_") and not storage.is_configured():
                     continue
                 job = session.get(Job, (mid, kind), with_for_update=True)

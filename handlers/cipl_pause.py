@@ -543,6 +543,8 @@ async def request_resume(context, chat, user, mid):
     state = _saved_state(row)
     if not state:
         return "⚠️ That save can't be read — it can't be resumed."
+    if row.get("reason") == "blackbox_restore" and chat.id != row.get("chat_id"):
+        return "🛟 A Black Box restored match must continue in its original tournament group."
     captains = _captain_tgs(state)
     admin = _is_admin(user.id)
     if row.get("reason") == svc.REASON_FORFEIT:
@@ -600,6 +602,9 @@ async def do_resume(context, mid, chat_id, by_tg=None):
             return "❌ That match has already been continued or discarded. See /saved."
         row = await asyncio.to_thread(svc.get_saved, mid)
         state = _saved_state(row or {})
+        if row and row.get("reason") == "blackbox_restore" and chat_id != row.get("chat_id"):
+            await asyncio.to_thread(svc.unclaim, mid)
+            return "🛟 Continue the restored match in its original tournament group."
         if not state:
             await asyncio.to_thread(svc.void, mid)
             return "⚠️ That save can't be read — it can't be resumed."
