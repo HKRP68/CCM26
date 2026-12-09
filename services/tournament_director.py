@@ -111,12 +111,14 @@ def initialize(db):
 
 def usage(db):
     return (db.execute("SELECT COALESCE(SUM(charged),0) FROM death_overs").fetchone()[0]
-            + db.execute("SELECT COALESCE(SUM(charged),0) FROM director_jobs").fetchone()[0])
+            + db.execute("SELECT COALESCE(SUM(charged),0) FROM director_jobs").fetchone()[0]
+            + db.execute("SELECT COALESCE(SUM(charged),0) FROM final_ball_jobs").fetchone()[0])
 
 
 def hourly(db, now):
     return (db.execute("SELECT COUNT(*) FROM death_overs WHERE charged>0 AND created>=?", (now-3600,)).fetchone()[0]
-            + db.execute("SELECT COUNT(*) FROM director_jobs WHERE attempted>=?", (now-3600,)).fetchone()[0])
+            + db.execute("SELECT COUNT(*) FROM director_jobs WHERE attempted>=?", (now-3600,)).fetchone()[0]
+            + db.execute("SELECT COUNT(*) FROM final_ball_jobs WHERE charged>0 AND created>=?",(now-3600,)).fetchone()[0])
 
 
 def stable_key(tid, kind, event):

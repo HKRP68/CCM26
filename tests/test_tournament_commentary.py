@@ -206,3 +206,53 @@ def test_invalid_generated_delivery_does_not_discard_good_ones():
     assert value["lines"][1:]==[None]*5
     assert T.valid_selection(b,value)
     assert B.normalize_lines(b,{"lines":[reaction]}) is None
+
+
+def test_live_final_batches_distinguish_extras_and_no_future_context():
+    s=state(balls=115)
+    first=T.final_batches(s)
+    assert len(first)==1 and first[0]["individual"] and first[0]["over"]==20
+    assert first[0]["facts"][0][3]==115
+    s2=state(balls=116)
+    s2["record_deliveries"][-1].update(legal=False,extra_type="wide",bat_runs=0)
+    s2["bowl_stats"]["b"]["balls"]=115
+    later=T.final_batches(s2)
+    assert len(later)==2 and later[0]==first[0]
+    assert later[1]["facts"][0][0]=="extra"
+    assert later[0]["evidence"][0][0]!=later[1]["evidence"][0][0]
+    assert not T.final_batches(state(balls=114))
+    assert not T.final_batches(dict(s,tournament_id=None))
+
+
+def test_final_delivery_priority_and_shared_ledger(monkeypatch,tmp_path):
+    from services import tournament_director as D
+    from contextlib import closing
+    p=str(tmp_path/"live.sqlite")
+    monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH",p)
+    monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2","1")
+    monkeypatch.setenv("CMU_AI_COMMENTARY","1")
+    T.initialize(p)
+    s=state(balls=115)
+    batch=T.final_batches(s)[0]
+    assert T.enqueue(p,99,T.batches(s)[0])
+    assert T.enqueue(p,99,batch)
+    assert not T.enqueue(p,99,batch)
+    key,job=T.claim(p,int(time.time()))
+    assert len(key)==4 and job["individual"]
+    with closing(Q._connect(p)) as db:
+        assert D.usage(db)==T.FINAL_RESERVE
+    line="The batting side takes another useful opportunity to keep the scoring effort moving. Every contribution matters in the closing over, and the next delivery brings a fresh chance to build on that progress."
+    assert T.finish(p,key,job,{"lines":[line]},444)
+    assert line in T.decorate(T.final_lines(s),s)[0].text
+    assert T.decorate(T.final_lines(s),s)[0].ai_assisted
+    assert not T.enqueue(p,99,T.batches(state(balls=120))[-1])
+    key2,job2=T.claim(p,int(time.time()))
+    assert len(key2)==3 and job2["over"]==15
+
+
+def test_legacy_final_batch_prevents_duplicate_live_spend(tmp_path):
+    p=str(tmp_path/"legacy.sqlite")
+    T.initialize(p)
+    s=state(balls=120)
+    assert T.enqueue(p,99,T.batches(s)[-1])
+    assert not T.enqueue(p,99,T.final_batches(s)[0])
