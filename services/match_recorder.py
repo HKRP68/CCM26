@@ -20,22 +20,57 @@ def enabled():
     return os.getenv("MATCH_RECORDER_ENABLED", "").lower() in ("1", "true", "yes", "on")
 
 
+def _flag(name,default=True):
+    return os.getenv(name,"1" if default else "0").lower() in ("1","true","yes","on")
+
+
+def eligible(state, *, event=False):
+    if not enabled() or not isinstance(state,dict):
+        return False
+    if event:
+        return _flag("RECORDER_LIVE_EVENTS")
+    if state.get("is_spectator") or state.get("is_bot_vs_bot") or state.get("is_vsbot") or state.get("bot_user_id"):
+        if not _flag("RECORDER_BOT_MATCHES"):
+            return False
+    if int(state.get("chat_id") or 0) >= 0 and not _flag("RECORDER_PRIVATE_MATCHES",False):
+        return False
+    if state.get("tournament_id"):
+        return _flag("RECORDER_TOURNAMENT")
+    if state.get("mode")=="cipl_approach":
+        return _flag("RECORDER_CIPL")
+    return _flag("RECORDER_PLAYMATCH")
+
+
 def latest_over(state):
     if not isinstance(state, dict):
         return None
     innings = state.get("innings")
     if innings not in (1, 2):
         return None
-    log = state.get("approach_log") or []
-    if not isinstance(log, list) or not log:
+    if state.get("mode")=="cipl_approach" or "approach_log" in state:
+        log=state.get("approach_log") or []
+        expected=innings
+        if not log and innings==2:
+            log=state.get("inn1_approach_log") or []
+            expected=1
+        if not isinstance(log,list) or not log or not isinstance(log[-1],dict):
+            return None
+        last=log[-1]
+        over=last.get("over")
+        inn=last.get("innings")
+        if inn!=expected or not isinstance(over,int) or over<=0:
+            return None
+        return inn,over
+    # Regular ball-by-ball engine: an over is complete only after the
+    # persisted pointer advances, or the innings ends part-way through it.
+    if not all(k in state for k in ("current_over","current_ball","overs","total_runs","total_wickets","bat_stats","bowl_stats")):
         return None
-    last = log[-1]
-    if not isinstance(last, dict) or last.get("innings") != innings:
-        return None
-    over = last.get("over")
-    if not isinstance(over, int) or over <= 0:
-        return None
-    return innings, over
+    from services.match_engine import is_innings_over
+    current,ball=int(state["current_over"]),int(state["current_ball"])
+    if is_innings_over(state) and ball>0:
+        return innings,current
+    completed=current-1
+    return (innings,completed) if completed>0 else None
 
 
 def _insert(session, mid, state, key, kind, extra=None):
@@ -54,7 +89,7 @@ def _insert(session, mid, state, key, kind, extra=None):
         raise ValueError("Unsupported recorder database")
     now = datetime.utcnow()
     session.execute(insert(Job).values(match_id=mid,event_key=key,
-        tournament_id=int(state["tournament_id"]),kind=kind,payload=compressed,
+        tournament_id=int(state.get("tournament_id") or 0),kind=kind,payload=compressed,
         digest=hashlib.sha256(raw).hexdigest(),created_at=now,due_at=now,
         status="pending",attempts=0).on_conflict_do_nothing(index_elements=["match_id","event_key"]))
 
@@ -63,10 +98,7 @@ def capture_over(session, mid, state, previous=None):
     if not enabled():
         return
     try:
-        # Never mirror private chats or unsupported game types.
-        if (state.get("mode") != "cipl_approach" or not state.get("tournament_id")
-                or str(state.get("match_id")) != str(mid)
-                or int(state.get("chat_id") or 0) >= 0):
+        if not eligible(state) or str(state.get("match_id"))!=str(mid):
             return
         marker = latest_over(state)
         if marker is None or marker == latest_over(previous):
@@ -84,8 +116,7 @@ def capture_final(session, mid, state, result, result_text, potm):
     if not enabled():
         return
     try:
-        if (not state.get("tournament_id") or str(state.get("match_id")) != str(mid)
-                or int(state.get("chat_id") or 0) >= 0):
+        if not eligible(state) or str(state.get("match_id"))!=str(mid):
             return
         extra = dict(result=result,result_text=result_text,potm=potm)
         with session.begin_nested():
@@ -119,16 +150,19 @@ def render_text(mid,kind,data):
     final=kind=="final"
     if final:
         header="CMU MASTER MATCH RECORDER — OFFICIAL RESULT SNAPSHOT"
+    elif kind=="super_over":
+        header="CMU MASTER MATCH RECORDER — SUPER OVER INNINGS EVIDENCE"
     else:
         header=f"CMU MASTER MATCH RECORDER — LIVE EVIDENCE (innings {data['innings']}, over {data['over']})"
-    lines=[header,f"Match #{mid} | Tournament #{state.get('tournament_id')} | Fixture row #{state.get('reserved_fixture_id','unknown')}",
+    identity=data.get("identity") or f"Match #{mid}"
+    lines=[header,f"{identity} | Tournament #{state.get('tournament_id') or 'N/A'} | Fixture row #{state.get('reserved_fixture_id','unknown')}",
            "This file records committed gameplay; live snapshots are not official results." if not final else
            "Recorded when the official match transaction committed. Later corrections may supersede this file."]
     try:
         from services.match_webapp_service import approach_scorecard,_build_text_scorecard
-        card=approach_scorecard(state)
+        card=data.get("card") or approach_scorecard(state)
         lines.append(_build_text_scorecard(mid,card["innings"],data.get("result_text") if final else None,
-                            state=state,potm=data.get("potm") if final else None))
+                            card.get("super_over"),state=state,potm=data.get("potm") if final else None))
     except Exception:
         # A renderer failure must not erase the only independent copy of the score.
         logger.exception("Master recorder scorecard renderer failed match=%s",mid)
@@ -148,6 +182,10 @@ def render_text(mid,kind,data):
                         if isinstance(row,dict) and row:
                             lines += _rows([{"name":player.get("name"),**{k:v for k,v in row.items() if k in ("runs","balls","fours","sixes","out","how_out","wickets","maidens","overs_done")}}],
                                 ("name","runs","balls","fours","sixes","out","how_out","wickets","maidens","overs_done"))
+    for inning in (data.get("card") or {}).get("innings",[]):
+        if isinstance(inning,dict) and inning.get("super_over"):
+            lines += ["",f"SUPER OVER ROUND {inning.get('round','?')} — {inning.get('bat_team','Unknown')}",
+                      *_rows(inning.get("deliveries"),("ball","over","runs","wicket","commentary","text","batter","bowler","eventKey"))]
     lines += ["", "PLAYING XI (recorded names)"]
     for key in ("inn1_bat_xi","inn1_bowl_xi","bat_xi","bowl_xi"):
         players=state.get(key)
@@ -192,3 +230,125 @@ async def health_handler(update,context):
     except Exception:
         logger.exception("Recorder health failed")
         await update.effective_message.reply_text("Recorder health unavailable. Check schema and worker logs.")
+
+
+def capture_serialized(session,mid,raw,previous=None):
+    """Recorder-only adapter, called even for non-tournament saves."""
+    if not enabled():
+        return
+    try:
+        state=json.loads(raw)
+        old=json.loads(previous) if previous else None
+        capture_over(session,mid,state,old)
+    except Exception:
+        logger.exception("Recorder state adapter failed match=%s",mid)
+
+
+def capture_card(session,mid,state,innings,result_text,super_over=None,potm=None):
+    """Shared final scorecard seam, including Super Over innings."""
+    if not enabled():
+        return
+    try:
+        if not isinstance(state,dict) or not eligible(state):
+            return
+        if super_over and not _flag("RECORDER_SUPER_OVER"):
+            return
+        state=dict(state,match_id=mid)
+        with session.begin_nested():
+            _insert(session,mid,state,"FINAL-TXT","final",
+                    dict(card={"innings":innings,"super_over":super_over},result_text=result_text,potm=potm))
+    except Exception:
+        logger.exception("Recorder final card failed match=%s",mid)
+
+
+def capture_regular_result(session,mid,state,result_text,potm=None):
+    """Legacy chat finalization does not always create a MatchScorecard."""
+    if not enabled():
+        return
+    try:
+        if not eligible(state):
+            return
+        with session.begin_nested():
+            _insert(session,mid,state,"FINAL-TXT","final",dict(result_text=result_text,potm=potm))
+    except Exception:
+        logger.exception("Recorder regular result failed match=%s",mid)
+
+
+def capture_event(session,namespace,event_id,original_state,*,final=False,result_text=None):
+    """Event campaign and competition have independent numeric ID spaces.
+    Use disjoint negative queue keys; filenames explicitly name the namespace.
+    Never mutate the event's live state. Only called in its own transaction.
+    """
+    if not enabled() or not _flag("RECORDER_LIVE_EVENTS"):
+        return
+    try:
+        if not isinstance(original_state,dict) or not original_state.get("bat_stats"):
+            return
+        raw_id=int(event_id)
+        if not 0<raw_id<1073741823 or namespace not in ("campaign","competition"):
+            return
+        mid=-(2*raw_id+(1 if namespace=="campaign" else 0))
+        state=dict(original_state,match_id=mid)
+        identity=f"Event-{namespace}-{raw_id}"
+        marker=latest_over(state)
+        # On the regulation -> Super Over transition, the engine replaces
+        # state in place. Its pinned regulation snapshot still has the last over.
+        round_no=int(state.get("event_super_over_round") or 0)
+        prefix=f"SO{round_no}-" if round_no else ""
+        regulation=state.get("event_regulation")
+        with session.begin_nested():
+            if round_no==1 and isinstance(regulation,dict) and not marker:
+                reg=dict(regulation,match_id=mid)
+                mark=latest_over(reg)
+                if mark:
+                    inn,over=mark
+                    _insert(session,mid,reg,f"I{inn}-O{over}","over",
+                            dict(innings=inn,over=over,identity=identity))
+            if marker and (not round_no or _flag("RECORDER_SUPER_OVER")):
+                inn,over=marker
+                _insert(session,mid,state,f"{prefix}I{inn}-O{over}","over",
+                        dict(innings=inn,over=over,identity=identity))
+            if final:
+                extra=dict(identity=identity,result_text=result_text)
+                # Retain decided event Super Over innings in final archive.
+                super_over=state.get("event_super_over")
+                if isinstance(super_over,dict):
+                    from services.match_webapp_service import approach_scorecard
+                    card=approach_scorecard(state)
+                    extra["card"]=dict(innings=list(card.get("innings") or [])+list(super_over.get("innings") or []),
+                                       super_over=super_over)
+                _insert(session,mid,state,"FINAL-TXT","final",extra)
+    except Exception:
+        logger.exception("Event recorder enqueue failed namespace=%s id=%s",namespace,event_id)
+
+
+def capture_super_over_innings(mid,chat_id,innings,round_no,innings_no):
+    """The standalone SO engine has no per-over MatchState save. Queue a
+    cumulative public card at its existing completed-innings boundary.
+    No raw SO state, Telegram calls, or change to match settlement.
+    """
+    if not enabled() or not _flag("RECORDER_SUPER_OVER"):
+        return
+    try:
+        if int(chat_id or 0)>=0 and not _flag("RECORDER_PRIVATE_MATCHES",False):
+            return
+        from database import get_session
+        from models import Match
+        session=get_session()
+        try:
+            match=session.get(Match,mid)
+            if not match or not innings:
+                return
+            state=dict(match_id=mid,chat_id=chat_id,tournament_id=match.tournament_id,
+                       mode="super_over",bat_team_name=innings[-1].get("bat_team"),
+                       bowl_team_name=innings[-1].get("bowl_team"),total_runs=innings[-1].get("runs"),
+                       total_wickets=innings[-1].get("wickets"))
+            if not eligible(state):
+                return
+            _insert(session,mid,state,f"SO{round_no}-I{innings_no}","super_over",
+                    dict(card={"innings":innings},innings=innings_no,over=1))
+            session.commit()
+        finally:
+            session.close()
+    except Exception:
+        logger.exception("Recorder Super Over evidence enqueue failed match=%s",mid)

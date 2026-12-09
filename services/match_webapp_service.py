@@ -2735,6 +2735,9 @@ def save_final_scorecard(session, match_id, result_text=None, extra_innings=None
         result_text=(result_text or "")[:300] or None,
     )
     session.add(row)
+    from services.match_recorder import capture_card
+    capture_card(session,match_id,arena_state if arena_state is not None else mwa.get_state(match_id),
+                 all_innings,result_text,super_over,potm)
 
     # Archive a human-readable text scorecard (MatchNo<id>.txt) to the Telegram
     # storage channel — once, on first save — for every match that flows through

@@ -2885,9 +2885,26 @@ async def _prompt_bowler(context, mid, state=None, first=False):
     if medical.pending(state):
         await _prompt_concussion(context, mid, state)
         return
-    if first:
-        from services.league_record_publications import watch
-        await watch(context,state)
+    if first and state.get("tournament_id"):
+        # Optional record announcements are not part of gameplay. Dispatch
+        # them separately rather than wait for a Telegram upload under the
+        # match lock. The watcher and its outbox already deduplicate records.
+        try:
+            from services.league_record_publications import watch
+            key=f"record_watch_task:{mid}"
+            prior=context.bot_data.get(key)
+            if prior is None or prior.done():
+                async def publish_watch(snapshot):
+                    try:
+                        await watch(context,snapshot)
+                    except Exception:
+                        logger.exception("Record watch failed for match %s",mid)
+                    finally:
+                        if context.bot_data.get(key) is asyncio.current_task():
+                            context.bot_data.pop(key,None)
+                context.bot_data[key]=asyncio.create_task(publish_watch(copy.deepcopy(state)),name=key)
+        except Exception:
+            logger.exception("Could not schedule optional record watch for %s",mid)
     if not first:
         await _delete_prev_over(context, state, retain_commentary=True)
     if (cipl_match.odi_approach.is_odi(state) and not cipl_match.eligible_bowlers(state)):
@@ -3326,6 +3343,7 @@ async def _resume_locked(context, mid, only_if_stalled=False):
     re-send a prompt that never reached the chat instead of deadlocking on a
     second acquire of a non-reentrant lock.
     """
+    _rcl_stage(context, mid, "flush pending gameplay save")
     # Unsaved progress goes to the DB before anything is re-shown, so the
     # prompt below and the saved row describe the same point in the match.
     # If the DB is still unreachable the in-memory copy (the newest) is used.
@@ -3335,6 +3353,7 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         logger.exception("cipl resume: flush failed for match %s", mid)
     if only_if_stalled and timer_armed(context, mid):
         return False
+    _rcl_stage(context, mid, "load match checkpoint")
     state = await _gs(context, mid)
     if not is_cipl_state(state):
         return False
@@ -3346,7 +3365,19 @@ async def _resume_locked(context, mid, only_if_stalled=False):
     if state.get("forfeit_super_over"):
         from handlers.super_over import resume_forfeited_super_over
         return await resume_forfeited_super_over(context, mid, state)
+    _rcl_stage(context, mid, "check resume pointer and match status")
     action = await _get_next_action(context, mid)
+    # A stale runtime state after pause/settlement is not authority to
+    # restart the clock or bowl another over. Check only for manual recovery
+    # to avoid a new DB read in the heartbeat hot path.
+    if not only_if_stalled:
+        status = await asyncio.to_thread(_match_row_status,mid)
+        if status not in ("active","playing","in_progress"):
+            if status=="completed" and action==A_COMPLETED:
+                pass  # allow the existing verified terminal cleanup below
+            else:
+                logger.warning("Manual resume blocked for match %s status=%s",mid,status)
+                return False
     if action == A_COMPLETED:
         if state.get("tournament_id"):
             from handlers.tournament_recovery import has_final_card
@@ -3359,8 +3390,9 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         release_match_lock(mid)
         return False
     if medical.pending(state):
+        _rcl_stage(context, mid, "pending concussion decision")
         await _prompt_concussion(context, mid, state)
-        return True
+        return state.get("prompt_delivered") is not False
     # The innings has already used its full quota (its over count / 100 balls,
     # all out, or the chase won). /rcl must NEVER re-prompt a pick here: doing
     # so played one over too many whenever an end-of-innings handler had failed
@@ -3373,9 +3405,12 @@ async def _resume_locked(context, mid, only_if_stalled=False):
             return False  # a newer snapshot is saved; its resume is scheduled
     # Saved matches from before the bench fix need their substitutes restored
     # before the resumed prompt decides whether to show the Impact button.
+    _rcl_stage(context, mid, "verify eligible players")
     if not await _refresh_tournament_impact_benches(state):
+        logger.warning("cipl resume: fixture/bench validation unavailable for %s",mid)
         return False
     try:
+        _rcl_stage(context, mid, "re-send outstanding selection")
         # Re-render the outstanding pick. Keep action_msg_id so an approach
         # resume edits the existing prompt IN PLACE (no duplicate), and a
         # bowler resume replaces it via _new_action_message (which deletes the
@@ -3394,13 +3429,25 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         elif action == A_PICK_BAT_APPROACH and state.get("current_bowler"):
             await _prompt_bat_approach(context, mid, state)
         else:
-            # A_PICK_CIPL_BOWLER, an unknown action, or a missing bowler all
-            # resume cleanly from the start of the over (bowler selection).
+            # At the start of an over a stale pointer can safely re-show
+            # bowler selection. Never reset a bowler mid-over just because
+            # a stored pointer or bowler is malformed.
+            if int(state.get("current_ball") or 0)>0 or state.get("over_in_progress"):
+                logger.warning("CIPL partial over requires explicit repair match=%s action=%s",mid,action)
+                return False
             await _prompt_bowler(context, mid, state, first=True)
-        return True
+        return state.get("prompt_delivered") is not False
     except Exception:
         logger.exception("cipl_resume failed for match %s", mid)
         return False
+
+
+def _rcl_stage(context, mid, stage):
+    # Only track manual requests; the heartbeat uses the same engine.
+    key = f"manual_rcl_stage:{mid}"
+    if key in context.bot_data:
+        context.bot_data[key] = stage
+    logger.debug("CIPL recovery match=%s stage=%s", mid, stage)
 
 
 async def _resume_finished_innings(context, mid, state):
@@ -3415,9 +3462,12 @@ async def _resume_finished_innings(context, mid, state):
     if state.get("innings", 1) == 1:
         logger.info("cipl resume: innings 1 quota used for match %s — "
                     "running the innings break instead of another over", mid)
+        _rcl_stage(context, mid, "start second innings")
         await _innings_break(context, mid, state)
-        return True
+        latest = context.bot_data.get(_mem_key(mid), state)
+        return latest.get("prompt_delivered") is not False
 
+    _rcl_stage(context, mid, "verify final match status")
     status = await asyncio.to_thread(_match_row_status, mid)
     if status in ("completed", "abandoned", "cancelled"):
         if state.get("tournament_id"):
@@ -3445,12 +3495,14 @@ async def _resume_finished_innings(context, mid, state):
 
     logger.info("cipl resume: innings 2 quota used for match %s — posting the "
                 "result instead of another over", mid)
+    _rcl_stage(context, mid, "finalize decided match")
     await _complete_match(context, mid, state)
     return True
 
 
 RCL_LOCK_TIMEOUT = 15  # seconds /rcl waits for a busy match before saying so
 RCL_COOLDOWN = 5  # seconds between two resumes of the same match
+RCL_FEEDBACK_TIMEOUT = 20  # report a slow step without cancelling its DB work
 
 RCL_USAGE = ("ℹ️ Usage: <code>/rcl</code> resumes the match in this chat, "
              "<code>/rcl &lt;MatchId&gt;</code> resumes a match by its id.")
@@ -3531,8 +3583,9 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         found_state = await _gs(context, found_mid)
         if not is_cipl_state(found_state):
             await update.message.reply_text(
-                f"❌ Match #{found_mid} isn't an active Challenge League or "
-                "Lets Play match.")
+                f"⚠️ No playable Challenge League state found for match #{found_mid}. "
+                f"If saved, use /continue {found_mid}. For a broken tournament match, "
+                f"ask an admin to inspect /matchdebug {found_mid} or /blackboxrestore {found_mid}.")
             return
     else:
         found_mid, found_state = await _find_cipl_match_in_chat(context, cid)
@@ -3563,6 +3616,16 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "❌ Only the two captains in this match can use /rcl to resume it.")
         return
 
+    task_key = f"manual_rcl_task:{found_mid}"
+    stage_key = f"manual_rcl_stage:{found_mid}"
+    existing = context.bot_data.get(task_key)
+    if existing is not None and not existing.done():
+        await update.message.reply_text(
+            f"Match #{found_mid}: recovery already running. "
+            f"Stage: {context.bot_data.get(stage_key, 'checking match state')}. "
+            "No second recovery was started.")
+        return
+
     wait = _rcl_cooldown_left(context, found_mid)
     if wait:
         await update.message.reply_text(
@@ -3584,8 +3647,8 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ok = await resume_super_over(context, found_mid)
         if not ok:
             await update.message.reply_text(
-                "⚠️ Couldn't re-show the Super Over right now. Please try again, "
-                "or ask an admin to /removematch you if it stays stuck.")
+                "⚠️ Couldn't re-show the Super Over right now. Please try again. "
+                "If it stays stuck, ask an admin to inspect its evidence; do not clear it.")
         return
 
     # Label the resume after whichever mode this match is (Lets Play vs cipl).
@@ -3606,22 +3669,78 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"🔄 <b>Resuming {_label} match #{found_mid}…</b>{where}{where_note}",
         parse_mode="HTML")
-    ok = await cipl_resume(context, found_mid, found_state,
-                           lock_timeout=RCL_LOCK_TIMEOUT)
-    if ok is None:
-        # A step of the match (usually the over being simulated) still holds
-        # the lock. Waiting on it forever made /rcl look dead — and the
-        # cooldown must not block the retry this message asks for.
-        context.bot_data.pop(f"rcl_cd_{found_mid}", None)
+    # A timeout on to_thread does not stop its SQL transaction. Keep a single
+    # tracked task alive and report progress rather than cancel and retry it.
+    context.bot_data[stage_key] = "acquire match lock"
+
+    async def run_manual_recovery():
+        try:
+            ok = await cipl_resume(context, found_mid, found_state,
+                                   lock_timeout=RCL_LOCK_TIMEOUT)
+            if ok is None:
+                await update.message.reply_text(
+                    f"Match #{found_mid}: another match step holds the lock. "
+                    "No duplicate recovery was started. Do not clear the match.")
+                return
+            if not ok:
+                status = await asyncio.to_thread(_match_row_status,found_mid)
+                if status=="completed":
+                    advice=(f"Match #{found_mid}: completed. Use /recovermatch {found_mid} "
+                            "if tournament results or files are missing."
+                            if found_state.get("tournament_id") else
+                            f"Match #{found_mid}: completed. Check the final scorecard.")
+                elif status=="paused":
+                    advice=f"Match #{found_mid}: paused. Use /continue {found_mid}."
+                else:
+                    advice=(f"Match #{found_mid}: resume did not succeed.\n"
+                            f"Status: {status or 'unavailable'}\n"
+                            f"Stage: {context.bot_data.get(stage_key, 'unknown')}\n"
+                            "Saved evidence has not been deliberately cleared. "
+                            "Ask an admin to inspect server logs before replaying.")
+                await update.message.reply_text(advice)
+            else:
+                status=await asyncio.to_thread(_match_row_status,found_mid)
+                if status=="completed":
+                    await update.message.reply_text(
+                        f"Match #{found_mid}: result recorded. "
+                        "Scorecard delivery may be queued separately.")
+                else:
+                    latest=await _gs(context,found_mid)
+                    if is_cipl_state(latest) and latest.get("prompt_delivered") is False:
+                        await update.message.reply_text(
+                            f"Match #{found_mid}: progress saved but prompt delivery failed. "
+                            "Use /rcl again; do not replay the over.")
+                    elif is_cipl_state(latest) and _innings_quota_used(found_state) and found_state.get("innings")==1 and latest.get("innings")==2:
+                        await update.message.reply_text(
+                            f"Match #{found_mid}: second innings restored. Target: {latest.get('target','unknown')}.")
+        except Exception as exc:
+            logger.exception("Manual /rcl failed for match %s stage=%s",
+                             found_mid,context.bot_data.get(stage_key))
+            await update.message.reply_text(
+                f"Match #{found_mid}: recovery incomplete.\n"
+                f"Stage: {context.bot_data.get(stage_key,'unknown')}\n"
+                f"Error type: {type(exc).__name__}\n"
+                "Official accounting may already have committed. Do not clear or replay the match.")
+        finally:
+            context.bot_data.pop(f"rcl_cd_{found_mid}",None)
+            context.bot_data.pop(stage_key,None)
+
+    task=asyncio.create_task(run_manual_recovery(),name=task_key)
+    context.bot_data[task_key]=task
+    def done(finished):
+        if context.bot_data.get(task_key) is finished:
+            context.bot_data.pop(task_key,None)
+        if not finished.cancelled() and finished.exception():
+            logger.error("Manual recovery feedback failed match=%s type=%s",
+                         found_mid,type(finished.exception()).__name__)
+    task.add_done_callback(done)
+    try:
+        await asyncio.wait_for(asyncio.shield(task),timeout=RCL_FEEDBACK_TIMEOUT)
+    except asyncio.TimeoutError:
         await update.message.reply_text(
-            "⏳ The match is still finishing its last step — try /rcl again "
-            "in a few seconds.")
-        return
-    if not ok:
-        await update.message.reply_text(
-            "🏁 Nothing to resume — this match has already finished.\n"
-            "Start a new one with /cipl or /letsplay. If you're still stuck in "
-            "a match, ask an admin to /removematch you.")
+            f"Match #{found_mid}: recovery still running.\n"
+            f"Stage: {context.bot_data.get(stage_key,'checking match state')}\n"
+            "The existing operation was not cancelled. A repeated /rcl will show its status.")
 
 
 async def _find_cipl_match_in_chat(context, cid):
@@ -6104,48 +6223,61 @@ def innings_break_card(state, scorecard=None):
 
 
 async def _innings_break(context, mid, state):
-    # Clear the last over of innings 1 (its "simulating…" prompt + summary) so the
-    # break message is the only thing left from innings 1 — even if the innings
-    # ended on the final ball or an all-out.
-    await _delete_prev_over(context, state)
-
-    summary_text = _innings_scorecard(state, innings_label="1st Innings")
+    # Advance a finished innings only once, on a private copy. If the
+    # engine or rain calculation raises, the original committed score is
+    # still intact and no partially swapped XI is left in memory.
+    _cancel_timer(context, mid)
+    _rcl_stage(context, mid, "prepare innings transition")
+    first = state
+    state = copy.deepcopy(first)
     cipl_match.end_first_innings(state)
-    # A first innings that lost overs to rain is not chased down by one run
-    # more: the target is the resource-scaled par, which end_first_innings
-    # cannot know because the score was not final when the rain came.
-    dls_lines = []
     revised = rain.first_innings_target(state)
     if revised is not None:
         state["target"] = revised
         state["dls_target"] = revised
-        dls_lines = rain.break_lines(state, revised)
+    state["prompt_delivered"] = False
+    # Preserve the old action ID until its retirement; a failed network
+    # request must not create two valid pickers. Save the chase before any
+    # message cleanup, rendering, record publication or external request.
+    _rcl_stage(context, mid, "save second innings checkpoint")
     await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
-    from services import live_match_centre as centre
-    centre.schedule(context, state)
-    blocks, text = innings_break_card(state, summary_text)
-    if dls_lines:
-        text = f"{text}\n\n" + "\n".join(dls_lines)
-        if blocks:
-            for line in dls_lines:
-                blocks.append(R.paragraph(line))
-    kb = _between_overs_row(state, mid)
-    blocks, text = _with_match_controls(state, text, blocks, rows=kb or [])
-    # The break card is cosmetic. A failed send must not stop the chase from
-    # starting below — that left the match sitting on an innings break with no
-    # picker and no clock, waiting for someone to type /rcl.
+    if _is_dirty(context, mid):
+        _schedule_cipl_recovery(context, mid, force=True)
+        raise RuntimeError("Second innings checkpoint not durable")
+    _rcl_stage(context, mid, "retire previous over messages")
     try:
-        sent = await R.send_rich_message(
-            context.bot, state["chat_id"], blocks, text)
+        await asyncio.wait_for(_delete_prev_over(context, state), timeout=5)
     except Exception:
-        logger.exception("cipl innings-break card send failed for match %s", mid)
-        sent = None
-    # Keep the break card up through the first over of the chase (the target also
-    # rides along in every over header), then let the normal previous-over delete
-    # sweep it away the moment over 2 begins — so the chat doesn't accumulate it.
-    state["over_msg_ids"] = [sent.message_id] if sent and getattr(sent, "message_id", None) else []
-    state["action_msg_id"] = None
-    await _prompt_bowler(context, mid, state, first=True)
+        logger.warning("Innings-break cleanup delayed match %s",mid,exc_info=True)
+    # Everything in this block is optional presentation. No failure may
+    # prevent the committed innings 2 bowler prompt from being attempted.
+    _rcl_stage(context, mid, "publish innings break")
+    sent=None
+    try:
+        from services import live_match_centre as centre
+        centre.schedule(context,state)
+        try:
+            summary_text=_innings_scorecard(first,innings_label="1st Innings")
+        except Exception:
+            logger.exception("First innings recap unavailable match %s",mid)
+            summary_text=(f"{html.escape(str(first.get('bat_team_name','Batting side')))}: "
+                          f"{first.get('total_runs','?')}/{first.get('total_wickets','?')}")
+        blocks,text=innings_break_card(state,summary_text)
+        if revised is not None:
+            dls_lines=rain.break_lines(state,revised)
+            text=f"{text}\n\n"+"\n".join(dls_lines)
+            if blocks:
+                for line in dls_lines:
+                    blocks.append(R.paragraph(line))
+        kb=_between_overs_row(state,mid)
+        blocks,text=_with_match_controls(state,text,blocks,rows=kb or [])
+        sent=await asyncio.wait_for(R.send_rich_message(context.bot,state["chat_id"],blocks,text),timeout=8)
+    except Exception:
+        logger.exception("Optional innings-break presentation failed for match %s",mid)
+    if sent and getattr(sent,"message_id",None):
+        state.setdefault("over_msg_ids",[]).append(sent.message_id)
+    _rcl_stage(context, mid, "send second innings bowler picker")
+    await _prompt_bowler(context,mid,state,first=True)
 
 
 def match_result_line(result, mentions=None):
@@ -6215,6 +6347,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
     # Save the deciding score before announcing it. Message cleanup, standings,
     # rewards and archives must not hold the winner behind their own latency.
     _cancel_timer(context, mid)
+    _rcl_stage(context, mid, "save terminal score")
     await _ss(context, mid, state)
     if state.get("tournament_id") and _is_dirty(context, mid):
         _schedule_cipl_recovery(context, mid, force=True)
@@ -6248,6 +6381,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
                              "falling back to a tied result", mid)
 
     if state.get("tournament_id") and not result["tie"]:
+        _rcl_stage(context, mid, "preserve final checkpoint")
         from handlers.tournament_recovery import preserve_final_checkpoint
         await asyncio.to_thread(preserve_final_checkpoint, mid, state)
 
@@ -6534,6 +6668,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
     if state.get("tournament_id") and not recovery:
         import time as _time
         started = _time.monotonic()
+        _rcl_stage(context, mid, "commit official tournament accounting")
         await asyncio.to_thread(_finalize_match_db)
         logger.info("tournament finalization committed match=%s elapsed_ms=%.0f",
                     mid, (_time.monotonic() - started) * 1000)
@@ -6558,6 +6693,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
         logger.exception("cipl early summary POTM failed for match %s", mid)
     render_task = asyncio.create_task(asyncio.to_thread(
         _build_cipl_summary_image, render_state, result))
+    _rcl_stage(context, mid, "commit result and prepare match summary")
     finalize_task = asyncio.create_task(asyncio.to_thread(_finalize_match_db))
     if state.get("tournament_id"):
         try:

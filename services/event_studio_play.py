@@ -538,6 +538,10 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
                                          game.state, entry.team_key, kind, winner))
         if game.state.get("event_moment"):
             detail["continuation"] = cricket.view(game.state, entry.team_key)["moment"]
+    if kind=="completed":
+        from services.match_recorder import capture_event
+        capture_event(db,"campaign",game.id,game.state,final=True,
+                      result_text=f"Recorded winner: {winner}" if winner else "Recorded tie/no winner")
     result = StudioResult(game_id=game.id, kind=kind, winner=winner, detail=detail, recorded_at=now)
     db.add(result)
     game.status = kind
@@ -645,6 +649,8 @@ def _apply_pick(db, game, entry, config, state, kind, value, clock=None, *, now=
         from services import event_studio_broadcast as broadcast
         chat = db.scalar(select(User.telegram_id).where(User.id == entry.user_id, User.dm_blocked.is_(False)))
         broadcast.enqueue(db, "campaign", game.id, state, [chat], now)
+    from services.match_recorder import capture_event
+    capture_event(db,"campaign",game.id,state)
     game.state = state
     if (kind not in (picks.PICK_BOWLER, "continue") and
             (terminal or state.get("event_next_action") != picks.PICK_ACTION[picks.PICK_NEW_BATSMAN])):
@@ -949,6 +955,8 @@ def run_due(db, game_id, now, *, over_budget=8):
         state = deepcopy(game.state)
     for step in range(game.step, min(maximum, game.step + over_budget)):
         terminal = cricket.advance(state, game.seed, step)
+        from services.match_recorder import capture_event
+        capture_event(db,"campaign",game.id,state)
         game.failure_at = None
         game.failure_type = None
         game.step = step + 1

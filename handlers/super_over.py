@@ -1917,6 +1917,15 @@ async def _end_innings(context, mid, chase_won=False):
     # full scorecard + commentary for the archive and the Mini App.
     so.setdefault("so_innings", []).append(detail)
     so.setdefault("so_all_innings", []).append(detail)
+    # The SO engine is in-memory; its finished innings needs a dedicated
+    # evidence hook. No Telegram upload here, and disabled is a fast no-op.
+    from services.match_recorder import enabled as recorder_enabled, capture_super_over_innings
+    if recorder_enabled():
+        try:
+            await asyncio.to_thread(capture_super_over_innings,mid,so["chat_id"],
+                                    _super_over_miniapp_innings(so),so.get("so_number",1),so["innings_no"])
+        except Exception:
+            logger.exception("Super Over recorder capture failed (%s)",mid)
     # Bank the players this Super Over actually used, so a replay cannot reuse
     # them: everyone who came to the crease, and the bowler who bowled.
     so["batted"][bat_uid] |= {int(r) for r in inn.get("at_crease", ())}
@@ -2425,9 +2434,15 @@ async def _finalize_practice(context, so, winner_uid, loser_uid, margin_text, ma
             match.inn2_runs, match.inn2_wickets = pair[1]['runs'], pair[1]['wickets']
         if not session.query(MatchScorecard).filter_by(match_id=mid).first():
             innings = _super_over_miniapp_innings(so)
+            summary=_super_over_summary(so, win['name'], margin_text)
             session.add(MatchScorecard(match_id=mid, result_text=result[:300],
                 scorecard_json=json.dumps(dict(innings=innings, current_innings=len(innings),
-                    super_over=_super_over_summary(so, win['name'], margin_text), unranked=True))))
+                    super_over=summary, unranked=True))))
+            from services.match_recorder import capture_card
+            capture_card(session,mid,dict(match_id=mid,chat_id=so["chat_id"],mode="super_over",
+                         total_runs=innings[-1].get("runs") if innings else None,
+                         total_wickets=innings[-1].get("wickets") if innings else None),
+                         innings,result,summary)
         session.commit()
     except Exception:
         session.rollback()

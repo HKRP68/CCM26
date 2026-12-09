@@ -907,10 +907,12 @@ def _apply(db, row, room, event, config, state, kind, value, now):
         kind == picks.PICK_BOWL_APPROACH and state.get("event_pvp"))
     advance = int(bowled and (terminal is not None or
                             state["event_next_action"] != picks.PICK_ACTION[picks.PICK_NEW_BATSMAN]))
+    from services.match_recorder import capture_event
     if terminal:
         try:
             with db.begin_nested():
                 _queue_cards(db, row, room, state, now)
+                capture_event(db,"competition",row.id,state)
                 row.state = state
                 row.failure_at = row.failure_type = None
                 row.step += advance
@@ -920,6 +922,7 @@ def _apply(db, row, room, event, config, state, kind, value, now):
             raise studio.ExecutionUnavailable("The result could not be recorded. The previous turn is saved.") from exc
     else:
         _queue_cards(db, row, room, state, now)
+        capture_event(db,"competition",row.id,state)
         row.state = state
         row.failure_at = row.failure_type = None
         row.step += advance
@@ -1065,6 +1068,10 @@ def _finish(db, row, room, event, config, kind, now, *, winner=None, reason=None
             detail["news_facts"] = cricket.news_facts(row.state)
         from services.competition_analytics import extract
         detail["universe_telemetry"] = extract(row.state)
+    if kind=="completed":
+        from services.match_recorder import capture_event
+        capture_event(db,"competition",row.id,row.state,final=True,
+                      result_text=f"Recorded winner: {winner}" if winner else "Recorded tie/no winner")
     db.add(StudioFixtureResult(fixture_id=row.id, kind=kind, winner=winner, detail=detail, recorded_at=now))
     row.status, row.next_pick_at = kind, None
     row.version += 1
@@ -1317,6 +1324,8 @@ def _finish_at_deadline(db, row, room, event, config, now, budget):
             cricket.match.bring_in_batsman(state)
         terminal = (cricket.resolve_over(state, row.seed, row.step) if state.get('over_in_progress')
                     else cricket.advance(state, row.seed, row.step))
+        from services.match_recorder import capture_event
+        capture_event(db,"competition",row.id,state)
         row.step += 1
         if terminal:
             row.state = state
@@ -1402,6 +1411,8 @@ def run_fixture(db, fixture_id, now, *, budget=6):
     state["event_super_over_allowed"] = True
     for _ in range(budget):
         terminal = cricket.advance(state, row.seed, row.step)
+        from services.match_recorder import capture_event
+        capture_event(db,"competition",row.id,state)
         row.step += 1
         if terminal:
             row.state = state
