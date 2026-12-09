@@ -77,6 +77,8 @@ def schedule_preview(context, state):
             if payload is None:
                 return
             key = await asyncio.to_thread(D.enqueue, tid, "preview", mid, payload)
+            if not await asyncio.to_thread(D.reserve_preview_delivery, key):
+                return
             blocks, text = _layout("preview", payload)
             message = await R.send_rich_message(context.bot, chat, blocks, text)
             await _refresh(context, chat, getattr(message, "message_id", None), key, "preview")

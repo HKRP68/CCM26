@@ -265,8 +265,10 @@ def _collect(db, tour, enabled_news):
     names = _names(db, tid)
     if "tournament_digest" in enabled_news:
         base = _news_baseline(tid, tour.name, count)
-        point = checkpoint(count, base)
-        if point and not _already(tid, "news", point) and all(f.completed_at is not None for f in completed):
+        # Recover missed editions chronologically, at most one per scan.
+        point = next((p for p in range(base + 5, count + 1, 5)
+                      if not _already(tid, "news", p)), None)
+        if point and all(f.completed_at is not None for f in completed):
             # Result stories refer to the exact latest completed checkpoint.
             # Qualification and form facts explicitly refer to the current
             # observed revision, not a reconstructed historical table.
@@ -318,6 +320,10 @@ def _publish():
         db = get_session()
         try:
             existing = db.query(NewsArticle.id).filter_by(dedupe_key=key).first()
+            if existing is None and NEWS_KINDS[kind] not in N.settings(db)["auto_kinds"]:
+                with closing(queue._connect(path)) as local, local:
+                    local.execute("UPDATE director_jobs SET published=-1 WHERE key=?", (key,))
+                continue
             if existing is None:
                 article = N.auto_story(db, NEWS_KINDS[kind], key, payload["title"], body,
                                        kicker="CMU TOURNAMENT INTELLIGENCE")
@@ -341,7 +347,10 @@ def scan():
     from database import get_session
     from models import Tournament
     from services import news_service as N
-    for tid in sorted(D.ids()):
+    from services import tournament_commentary as T
+    with closing(queue._connect(queue._path())) as local:
+        can_generate = D.usage(local) + D.RESERVE <= T.budget()
+    for tid in sorted(D.ids()) if can_generate else ():
         db = get_session()
         try:
             tour = db.get(Tournament, tid)
