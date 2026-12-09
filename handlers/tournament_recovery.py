@@ -172,12 +172,12 @@ async def recovermatch_handler(update, context):
                 state = await _gs(context, mid)
                 validate_terminal(mid, state)
                 await asyncio.to_thread(_validate_live_fixture, mid, state)
-                await _complete_match(context, mid, state)
-                # The normal finalizer already sent its HTML. Verify durable
-                # accounting and then deliver the text file explicitly.
+                await _complete_match(context, mid, state, recovery=True)
+                # Explicit recovery delivers both files and reports their
+                # individual outcomes rather than relying on best-effort sends.
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                     _repair_completed, mid)
-                files = (await asyncio.to_thread(_render_files, mid, state, result, card, potm))[:1]
+                files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             elif status == "completed":
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                     _repair_completed, mid)
@@ -194,7 +194,7 @@ async def recovermatch_handler(update, context):
 
     lines = [f"Match #{mid} — recovery", "Official fixture and final scorecard: verified",
              "Tournament accounting: " + ("repaired" if repaired else "recorded"),
-             "No second match or reward awarded."]
+             "Original match ID preserved; no duplicate reward awarded."]
     for name, content in files:
         if not content or not chat_id:
             lines.append(f"{name}: not delivered")
@@ -207,7 +207,7 @@ async def recovermatch_handler(update, context):
         except Exception:
             logger.exception("Recovery chat delivery failed %s %s", mid, name)
             lines.append(f"{name}: chat delivery failed")
-        if status == "completed" and tg_storage_service.is_configured():
+        if tg_storage_service.is_configured():
             try:
                 archived = await tg_storage_service.upload_text_async(content, name)
                 lines.append(f"{name}: " + ("archived" if archived else "archive failed"))
