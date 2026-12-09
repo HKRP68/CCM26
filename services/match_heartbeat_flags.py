@@ -51,13 +51,8 @@ def has_active_matches(context_or_app) -> bool:
     last = bd.get(_K_LAST_SYNC)
     if last is None or (now - last).total_seconds() > SYNC_INTERVAL:
         try:
-            from database import get_session
-            from models import MatchState
-            s = get_session()
-            try:
-                count = s.query(MatchState).count()
-            finally:
-                s.close()
+            from services.match_heartbeat import _active_state_rows
+            count = len(_active_state_rows())
             bd[_K_ACTIVE_MATCHES] = int(count)
             bd[_K_LAST_SYNC] = now
         except Exception:
