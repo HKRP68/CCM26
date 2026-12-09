@@ -546,6 +546,7 @@ def sync_league(session, draft):
     """
     if not draft.league_id:
         return (0, 0, 0)
+    from services.player_catalogue_sync import assignment_key, refresh_published_assignment
     league_teams = (session.query(ChallengeTeam)
                     .filter(ChallengeTeam.league_id == draft.league_id).all())
     if not league_teams:
@@ -558,7 +559,7 @@ def sync_league(session, draft):
     for cp in (session.query(ChallengePlayer)
                .filter(ChallengePlayer.team_id.in_(
                    [ct.id for ct in league_teams])).all()):
-        published[(cp.name or "").lower()] = cp
+        published[assignment_key(cp.source_player_id, cp.name)] = cp
 
     moved = added = dropped = 0
     still_drafted = set()
@@ -567,7 +568,7 @@ def sync_league(session, draft):
         if ct is None:
             continue
         for order, player in enumerate(ds.squad_sorted(session, draft, team.id)):
-            key = (player.name or "")[:150].lower()
+            key = assignment_key(player.source_player_id, player.name)
             still_drafted.add(key)
             cp = published.get(key)
             if cp is None:
@@ -583,12 +584,13 @@ def sync_league(session, draft):
             cp.details_json = ds.challenge_details_json(player)
             cp.is_overseas = not bool(player.is_indian)
             cp.sort_order = order
+            refresh_published_assignment(session, cp)
 
     # Anyone in this draft's pool who is no longer on a squad loses their row.
     # Scoped to the pool on purpose — a hand-added league player is not ours
     # to delete.
-    in_pool = {(name or "").lower() for (name,) in
-               session.query(DraftPlayer.name)
+    in_pool = {assignment_key(pid, name) for pid, name in
+               session.query(DraftPlayer.source_player_id, DraftPlayer.name)
                .filter(DraftPlayer.draft_id == draft.id).all()}
     for key, cp in list(published.items()):
         if key in still_drafted or key not in in_pool:
