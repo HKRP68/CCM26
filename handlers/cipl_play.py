@@ -6241,7 +6241,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
     result_markup = InlineKeyboardMarkup(miniapp_row) if miniapp_row else None
     result_msg_id = state.get("result_msg_id")
     result_sent = bool(result_msg_id)
-    if not result_sent:
+    if not result_sent and not state.get("tournament_id"):
         try:
             sent = await context.bot.send_message(
                 state["chat_id"], _completion_text(state, result, result_line),
@@ -6486,8 +6486,9 @@ async def _complete_match(context, mid, state, *, recovery=False):
             session.close()
         return prize, injury_news
 
-    # Render and accounting are independent. Neither the initial result nor
-    # summary delivery waits for standings, rewards, quests or record rebuilds.
+    # Render can run in parallel, but official tournament publication waits
+    # for the database commit. A failed transaction must never publish a
+    # misleading final result or summary image.
     render_state = copy.deepcopy(state)
     try:
         best = _cipl_potm_select(render_state, None if result["tie"] else result.get("winner"))
@@ -6499,6 +6500,12 @@ async def _complete_match(context, mid, state, *, recovery=False):
     render_task = asyncio.create_task(asyncio.to_thread(
         _build_cipl_summary_image, render_state, result))
     finalize_task = asyncio.create_task(asyncio.to_thread(_finalize_match_db))
+    if state.get("tournament_id"):
+        try:
+            await finalize_task
+        except BaseException:
+            await asyncio.gather(render_task, return_exceptions=True)
+            raise
     sent_summary = None
     channel_summary_image = None
     try:
