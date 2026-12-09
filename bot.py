@@ -2772,6 +2772,9 @@ def main():
             bluff_answer_message,
         ), group=2)
 
+        from handlers.hitfest import register as register_hitfest
+        register_hitfest(app)
+
         # ── CMU Community Arena ──────────────────────────────────────
         app.add_handler(CommandHandler("community", gc_community_handler))
         app.add_handler(CommandHandler("cxp", gc_cxp_handler))

@@ -171,6 +171,9 @@ async def _maybe_launch_auto(context):
     try:
         if G.active_game_for_chat(session, official) is not None:
             return
+        from models_hitfest import HitFestBattle
+        if session.query(HitFestBattle.id).filter_by(active_slot=official).first():
+            return
         state = _state_row(session, official)
         today = X.ist_today_str(now)
         if state.games_today_date != today:

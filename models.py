@@ -6485,3 +6485,6 @@ class TournamentPlayerContributionRevision(Base):
     __tablename__ = "tournament_player_contribution_revisions"
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
     source_count = Column(Integer, nullable=False, default=0)
+
+# Isolated HitFest tables registered before database initialization.
+from models_hitfest import HitFestBattle  # noqa: E402,F401
