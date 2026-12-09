@@ -203,7 +203,8 @@ def snapshot(session, tour):
         last = ordered[0]
         if (len(ordered)==1 or last.completed_at != ordered[1].completed_at) and {
                 last.team1_id,last.team2_id} <= ids:
-            delta = standings.tally([(r["id"],r["name"],0) for r in table],[last],*points)
+            delta = standings.tally([(r["id"],r["name"],0) for r in table], [last],
+                                    *points, quota=int(tour.overs or 0) * 6)
             previous = dict(match_no=last.match_no,
                 base=tuple((tid,v-delta[tid].points) for tid,v in base),
                 fixtures=tuple(sorted((*fixtures,(last.id,last.team1_id,last.team2_id)))),
@@ -216,7 +217,8 @@ def snapshot(session, tour):
         [(r.id, r.points, r.won, r.runs_for, r.balls_for, r.runs_against, r.balls_against)
          for r in rows],
         [(f.id, f.team1_id, f.team2_id, "open" if f.status != "completed" else "completed",
-          f.winner_team_id, f.result_type, f.inn1_runs, f.inn1_balls, f.inn2_runs, f.inn2_balls)
+          f.winner_team_id, f.result_type, f.inn1_runs, f.inn1_balls, f.inn2_runs, f.inn2_balls,
+          getattr(f, "inn1_wickets", None), getattr(f, "inn2_wickets", None))
          for f in matches]
     ], sort_keys=True, default=str).encode()).hexdigest()
     return dict(available=True, supported=supported, tournament_id=tour.id,

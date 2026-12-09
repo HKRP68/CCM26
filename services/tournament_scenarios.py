@@ -135,7 +135,7 @@ def defending_margin(session, tour, team, fixture_id, runs, balls):
                                               tour.points_tie, tour.points_no_result))
     fields = ("points", "won", "runs_for", "balls_for", "runs_against", "balls_against")
     initial = standings.tally([(row.id, row.name, row.points_adjust) for row in tour.teams],
-                              matches, pw, pt, pl, pn)
+                              matches, pw, pt, pl, pn, quota=int(tour.overs or 0) * 6)
     if any((getattr(row, field) or 0) != getattr(initial[row.id], field)
            for row in authoritative for field in fields):
         return {"available": False, "reason": "The stored table differs from its fixture records. Ask an admin to reconcile it."}

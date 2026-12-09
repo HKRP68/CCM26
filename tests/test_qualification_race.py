@@ -64,7 +64,7 @@ def test_scorecard_validation_all_out_chase_no_result_and_super_over():
     match, known = scenario_match(f, {"outcome": "team2", "scorecard": score}, 120)
     assert known and match.inn1_balls == 113 and match.inn2_balls == 98
     rows = standings.tally([(1, "A", 0), (2, "B", 0)], [match])
-    assert standings.nrr(rows[2]) == pytest.approx(185 / (98/6) - 180 / (113/6))
+    assert standings.nrr(rows[2]) == pytest.approx(185 / (98/6) - 180 / (120/6))
     with pytest.raises(ValueError):
         scenario_match(f, {"outcome": "team1", "scorecard": score}, 120)
     with pytest.raises(ValueError):

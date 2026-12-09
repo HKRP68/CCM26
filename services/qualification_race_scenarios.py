@@ -1,8 +1,8 @@
 """Read-only scorecard and result scenarios for Qualification Race.
 
 All aggregate arithmetic is delegated to the official standings module.
-The current official recorder stores actual eligible legal balls, including
-all-outs; never silently replace those counts with the allocated quota.
+Raw scorecards keep actual legal balls. The shared NRR calculator applies
+the allocated quota to all-out innings, exactly like the official table.
 """
 from types import SimpleNamespace
 from services import qualification_race as race, standings
@@ -31,6 +31,7 @@ def scenario_match(fixture, spec, quota):
     score = spec.get("scorecard")
     first = sides[0]
     values = [0, 0, 0, 0]
+    w1 = w2 = None
     known = outcome == "no_result"
     if score is not None:
         if not isinstance(score, dict) or outcome == "no_result":
@@ -70,7 +71,8 @@ def scenario_match(fixture, spec, quota):
                            result_type="no_result" if outcome == "no_result" else
                            "tie" if outcome == "tie" else "win",
                            inn1_runs=values[0], inn1_balls=values[1],
-                           inn2_runs=values[2], inn2_balls=values[3]), known
+                           inn2_runs=values[2], inn2_balls=values[3],
+                           inn1_wickets=w1, inn2_wickets=w2, nrr_quota=quota), known
 
 
 class Projection:
@@ -111,7 +113,8 @@ class Projection:
             matches.append(match)
             if not known:
                 unknown.update((match.team1_id, match.team2_id))
-        delta = standings.tally([(r.id, r.name, 0) for r in self.rows], matches, *self.points)
+        delta = standings.tally([(r.id, r.name, 0) for r in self.rows], matches,
+                                *self.points, quota=self.quota)
         projected = []
         for r in self.rows:
             fields = {k: (getattr(r, k, 0) or 0) + getattr(delta[r.id], k) for k in FIELDS}
