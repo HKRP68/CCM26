@@ -6510,3 +6510,24 @@ class MatchEvidenceArchive(Base):
     kind = Column(String(24), primary_key=True)
     file_id = Column(String(300), nullable=False)
     recorded_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class MatchRecorderJob(Base):
+    """Independent mirror outbox; deliberately survives deletion of Match rows."""
+    __tablename__ = "match_recorder_jobs"
+    match_id = Column(Integer, primary_key=True)
+    event_key = Column(String(48), primary_key=True)
+    tournament_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String(24), nullable=False)
+    payload = Column(LargeBinary, nullable=False)
+    digest = Column(String(64), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    due_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    status = Column(String(16), nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    lease = Column(String(40), nullable=True)
+    telegram_message_id = Column(BigInteger, nullable=True)
+    telegram_file_id = Column(String(300), nullable=True)
+    destination_chat_id = Column(BigInteger, nullable=True)
+    last_error = Column(String(100), nullable=True)
+    __table_args__ = (Index("ix_match_recorder_due", "status", "due_at"),)
