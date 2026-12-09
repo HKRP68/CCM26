@@ -40,6 +40,8 @@ class Line:
     outcome: str = ""
     evidence: str = ""
     ai_assisted: bool = False
+    # Replay-only per-delivery context, not part of the public serialized feed.
+    broadcast: tuple = ()
 
 
 def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
@@ -78,6 +80,13 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
     total = lost = legal = dots = 0
     bat = defaultdict(int)
     bowl_wickets = defaultdict(int)
+    bat_faced = defaultdict(int)
+    bowl_conceded = defaultdict(int)
+    bowl_legal = defaultdict(int)
+    matchup = defaultdict(lambda: [0, 0, 0])
+    recent_events = deque()
+    over_total = over_dots = over_legal = 0
+    last_unit = 0
     dropped = {}
     recent_wickets = deque()
     recent_lines = deque(maxlen=limit)
@@ -110,10 +119,34 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
         stand_key = key
         before_stand = stand_runs
         before_bat = bat[rid]
+        before_total, before_legal = total, legal
         bat[rid] += br
         total += tr
         over_number = legal // unit_size + 1
         legal += int(event["legal"])
+        if over_number != last_unit:
+            over_total = over_dots = over_legal = 0
+            last_unit = over_number
+        over_total += tr
+        over_dots += int(event["legal"] and tr == 0 and not wicket)
+        over_legal += int(event["legal"])
+        faced, conceded = event.get("faced"), event.get("conceded")
+        if _number(faced) and faced <= 1 and bat_faced[rid] is not None:
+            bat_faced[rid] += faced
+        else:
+            bat_faced[rid] = None
+        if _number(conceded) and conceded <= tr and bowl_conceded[bid] is not None:
+            bowl_conceded[bid] += conceded
+        else:
+            bowl_conceded[bid] = None
+        bowl_legal[bid] += int(event["legal"])
+        pair_fig = matchup[(rid, bid)]
+        pair_fig[0] += br
+        pair_fig[1] += int(event["legal"])
+        pair_fig[2] += int(event["legal"] and tr == 0 and not wicket)
+        recent_events.append((legal, tr, int(wicket)))
+        while recent_events and recent_events[0][0] <= legal - 12:
+            recent_events.popleft()
         lost += int(wicket)
         if lost > 10:
             return ()
@@ -210,9 +243,14 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
         heading = f"{compact_player_name(bowler)} to {compact_player_name(batter)} — {marker}"
         evidence = hashlib.sha256(json.dumps([event, total, lost, legal], sort_keys=True,
                                              separators=(",", ":"), default=str).encode()).hexdigest()
+        broadcast = (bat[rid], bat_faced[rid], bowl_wickets[bid], bowl_conceded[bid],
+                     bowl_legal[bid], stand_runs if key is not None else None,
+                     sum(x[1] for x in recent_events), sum(x[2] for x in recent_events),
+                     min(12, legal), dots, over_total, over_dots, over_legal,
+                     before_total, before_legal, *pair_fig)
         recent_lines.append(Line(event["seq"], innings, legal, total, lost, topic,
                                  base + (" " + note if note else ""), heading, over_number,
-                                 outcome, evidence))
+                                 outcome, evidence, broadcast=broadcast))
         if wicket:
             stand_key, stand_runs = None, 0
         previous_boundary, previous_wicket = boundary, wicket

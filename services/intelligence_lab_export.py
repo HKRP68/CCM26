@@ -44,7 +44,8 @@ def archive_story(game):
                            wickets=game.get(f"inn{innings}_wickets"),
                            legal_balls=game.get(f"inn{innings}_balls"), limit=30)
         significant = [line for line in lines if line.topic != "routine"]
-        output.extend(asdict(line) for line in significant[-6:])
+        output.extend({k:v for k,v in asdict(line).items() if k not in ("evidence","broadcast")}
+                      for line in significant[-6:])
     return output
 
 

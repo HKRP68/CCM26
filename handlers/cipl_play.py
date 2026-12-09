@@ -834,14 +834,23 @@ def build_bench_from_draft(session, draft, side):
 # Message management (delete previous over, edit/send action message)
 # ════════════════════════════════════════════════════════════════════
 
-async def _delete_prev_over(context, state):
+async def _delete_prev_over(context, state, *, retain_commentary=False):
     chat_id = state["chat_id"]
+    # Keep at most the latest eligible recap through the following bowler
+    # prompt. Earlier summaries and every old action/picker are still deleted.
+    keep = state.get("commentary_recap_id") if retain_commentary else None
+    if not retain_commentary:
+        state.pop("commentary_recap_id", None)
+    retained = []
     for mid_msg in state.get("over_msg_ids", []) or []:
+        if mid_msg == keep and mid_msg != state.get("action_msg_id"):
+            retained.append(mid_msg)
+            continue
         try:
             await context.bot.delete_message(chat_id, mid_msg)
         except Exception:
             pass
-    state["over_msg_ids"] = []
+    state["over_msg_ids"] = retained
     state["action_msg_id"] = None
 
 
@@ -955,6 +964,12 @@ async def _post_tracked(context, state, text, keyboard=None, blocks=None, *, leg
         if legacy and commentary_refresh is not None:
             try:
                 original_block, verified = commentary_refresh
+                from services.tournament_commentary import eligible
+                if (verified and eligible(state)
+                        and verified[-1].over_number >= max(1, state["overs"]-5)):
+                    state["commentary_recap_id"] = sent.message_id
+                else:
+                    state.pop("commentary_recap_id", None)
                 _schedule_over_commentary_refresh(context, state, sent, text, markup,
                                                   original_block, verified)
             except Exception:
@@ -2853,7 +2868,7 @@ async def _prompt_bowler(context, mid, state=None, first=False):
         from services.league_record_publications import watch
         await watch(context,state)
     if not first:
-        await _delete_prev_over(context, state)
+        await _delete_prev_over(context, state, retain_commentary=True)
     if (cipl_match.odi_approach.is_odi(state) and not cipl_match.eligible_bowlers(state)):
         await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
         await context.bot.send_message(
@@ -5041,7 +5056,7 @@ def completed_over_card(state, summary, *, commentary=None):
     if comparison:
         lines.append(comparison)
     if commentary is None:
-        commentary = _commentary_block(state)
+        commentary = _commentary_block(state,max_chars=max(200,min(2850,3500-len("\n".join(lines)))))
     if commentary:
         lines.append(commentary)
     return "\n".join(lines)
@@ -5199,7 +5214,9 @@ def _context_rows(lines, state):
         lines = decorate(lines, state)
     except Exception:
         logger.debug("Approach commentary cache unavailable", exc_info=True)
-    return [(line.heading, line.text, "· AI-assisted" if line.ai_assisted else "")
+    from services.tournament_commentary import eligible
+    return [(line.heading, line.text, "· AI-assisted" if line.ai_assisted else
+             "· Local broadcast" if eligible(state) and line.over_number >= max(1, state["overs"]-5) else "")
             for line in reversed(lines)]
 
 
@@ -5229,7 +5246,7 @@ def _commentary_rows(state, *, verified=None):
     return rows
 
 
-def _commentary_block(state, *, rows=None, drama=None, max_chars=1800):
+def _commentary_block(state, *, rows=None, drama=None, max_chars=2850):
     """Expandable HTML quote, with whole escaped rows (never cut HTML tags)."""
     rows = _commentary_rows(state) if rows is None else rows
     drama = _drama_rows(state) if drama is None else drama
@@ -5271,26 +5288,26 @@ def _schedule_over_commentary_refresh(context, state, sent, text, markup, origin
     keys = ("mode", "match_id", "tournament_id", "is_bot_match", "stats_disabled",
             "official_event", "event_match_key", "standalone_super_over",
             "event_super_over", "rain", "rain_inn1", "dls_target", "ball_format",
-            "overs", "scheduled_overs")
+            "overs", "scheduled_overs", "target")
     snapshot = {k: state[k] for k in keys if k in state}
     mid, chat = state["match_id"], state["chat_id"]
-    inning, unit = verified[-1].innings, verified[-1].over_number
     drama = tuple(_drama_rows(state))
 
     async def refresh():
         try:
-            for delay in (1, 2, 4, 8, 15):
+            for delay in (1, 2, 4, 8, 15, 20, 30, 45):
                 await asyncio.sleep(delay)
                 current = context.bot_data.get(_mem_key(mid))
-                if (not current or current.get("innings") != inning
-                        or len(current.get("over_runs") or []) != unit
+                if (not current
+                        or message_id != current.get("commentary_recap_id")
                         or message_id not in (current.get("over_msg_ids") or [])
                         or current.get("action_msg_id") == message_id):
                     return
                 rows = await asyncio.to_thread(_context_rows, verified, snapshot)
                 if not any(marker == "· AI-assisted" for _, _, marker in rows):
                     continue
-                new_block = _commentary_block(snapshot, rows=rows, drama=drama)
+                new_block = _commentary_block(snapshot,rows=rows,drama=drama,
+                    max_chars=max(200,min(2850,3900-len(text)+len(original_block))))
                 updated = text.replace(original_block, new_block, 1)
                 if updated != text:
                     # No edit fallback that could send a fresh message. If the
@@ -5738,7 +5755,7 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     lines += _recent_bowler_lines_html(state)
     card = "\n".join(line for line in lines if line)
     card += _bowlers_block(state)
-    card += _commentary_block(state, rows=commentary_rows)
+    card += _commentary_block(state, rows=commentary_rows,max_chars=max(200,min(2850,3400-len(card))))
     return card
 
 
@@ -6629,7 +6646,7 @@ async def _send_highlights(context, state, result):
             blocks = highlights.reel_blocks(state, title_teams=teams)
             sent = await R.send_rich_message(context.bot, state["chat_id"], blocks, text)
             from services.tournament_director_delivery import schedule_review
-            moments, _ = highlights.build_reel(state)
+            moments, _ = highlights.build_reel(state, size=12)
             schedule_review(context, state, sent, moments, text, blocks)
     except Exception:
         logger.exception("cipl highlights reel failed for match %s",

@@ -52,7 +52,7 @@ def test_persistent_dedup_budget_and_cache(monkeypatch,tmp_path):
     monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH",path)
     monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2","1")
     monkeypatch.setenv("CMU_AI_COMMENTARY","1")
-    monkeypatch.setenv("CMU_COMMENTARY_TOKEN_BUDGET","1800")
+    monkeypatch.setenv("CMU_COMMENTARY_TOKEN_BUDGET",str(T.RESERVE))
     T.initialize(path)
     s=state(balls=90)
     b=T.batches(s)[0]
@@ -64,9 +64,9 @@ def test_persistent_dedup_budget_and_cache(monkeypatch,tmp_path):
     assert not T.claim(path,int(time.time()))
     from services.record_telemetry import detail
     lines=build_feed(detail(s),innings=1,runs=90,wickets=0,legal_balls=90)
-    assert all("scoreboard keeps moving" in line.text for line in T.decorate(lines,s))
+    assert all("scoreboard keeps moving" in line.text and not line.ai_assisted for line in T.decorate(lines,s))
     T.enqueue(path,100,b)
-    assert not T.claim(path,int(time.time()))  # 500 used + 1800 reserve > 1800
+    assert not T.claim(path,int(time.time()))  # 500 used + reserve exceeds budget
 
 
 def test_invalid_response_unknown_usage_and_no_retry(monkeypatch,tmp_path):
@@ -115,7 +115,9 @@ def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
         def raise_for_status(self):
             pass
         def json(self):
-            return {"choices": [{"message": {"content": '{"choices":[1,1,1,1,1,1]}'}}],
+            import json
+            reactions = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
+            return {"choices": [{"message": {"content": json.dumps({"lines": reactions})}}],
                     "usage": {"total_tokens": 321}}
 
     def post(url, **kwargs):
@@ -151,3 +153,56 @@ def test_gateway_redirect_is_not_followed(monkeypatch):
     with pytest.raises(RuntimeError, match="redirects"):
         T.choose(T.batches(state())[0], "mock-test-key", "mock-model")
     assert calls == ["https://api.tokenn.pro/v1/chat/completions"]
+
+
+def test_full_broadcast_and_generated_cache(monkeypatch, tmp_path):
+    p = str(tmp_path / "rich.sqlite")
+    monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH",p)
+    monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2","1")
+    monkeypatch.setenv("CMU_AI_COMMENTARY","1")
+    T.initialize(p)
+    s = state(innings=2)
+    s["target"] = 150
+    b = T.batches(s)[0]
+    assert len(b["context"]) == 6 and len(b["topics"]) == 6
+    from services.record_telemetry import detail
+    rows = build_feed(detail(s),innings=2,runs=90,wickets=0,legal_balls=90)
+    local = T.decorate(rows,s)
+    assert all(not x.ai_assisted for x in local)
+    assert "60 needed from 30 balls" in local[-1].text
+    assert len(local[-1].text) > len(rows[-1].text)
+    T.enqueue(p,99,b)
+    key, job = T.claim(p,int(time.time()))
+    reactions = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
+    value = {"lines": reactions}
+    assert T.valid_selection(job,value)
+    assert T.finish(p,key,job,value,900)
+    enriched = T.decorate(rows,s)
+    assert all(x.ai_assisted for x in enriched)
+    assert reactions[-1] in enriched[-1].text
+    assert "60 needed from 30 balls" in enriched[-1].text
+    assert not T.claim(p,int(time.time()))
+    # A changed target must not reuse the stale provider reaction.
+    assert not any(x.ai_assisted for x in T.decorate(rows,dict(s,target=151)))
+
+
+def test_generated_response_validation():
+    batch = T.batches(state())[0]
+    phrases = ["The batting side keeps the scoreboard moving with useful running. That is a sensible way to maintain some rhythm and keep the innings progressing rather than letting scoring opportunities slip away.", "The scoring effort remains steady as the batter adds to the total. It is the accumulation of these contributions that can make the difference when the innings enters its closing stages.", "The batter makes another useful contribution without a dramatic scoring moment. There is value in keeping the innings moving and leaving the next delivery as another opportunity to add to the total.", "The runs continue to come in measured fashion for the batting side. Keeping the scoreboard active is a useful foundation from which the innings can build a more substantial finish.", "The batting side finds another way to keep the total progressing. The focus remains on taking available scoring opportunities and making productive use of the deliveries that remain in the innings.", "The innings keeps gathering runs through another contribution from the batter. The scoring effort is sustained, and the next delivery offers a fresh chance to build further on that work."]
+    assert T.valid_selection(batch,{"lines":phrases})
+    for bad in ("A huge six changes the match.", "The total reaches 150 runs.",
+                "A yorker beats the batter.", "<b>Incredible ball for everyone.</b>"):
+        assert not T.valid_selection(batch,{"lines":[bad]+phrases[1:]})
+    assert not T.valid_selection(batch,{"lines":phrases[:-1]})
+    assert not T.valid_selection(batch,{"lines":[phrases[0]]*6})
+
+
+def test_invalid_generated_delivery_does_not_discard_good_ones():
+    from services import commentary_broadcast as B
+    b=T.batches(state())[0]
+    reaction="The batter keeps the scoring effort moving with another contribution. This allows the innings to continue building, and the next delivery brings a fresh chance to make that progress count."
+    value=B.normalize_lines(b,{"lines":[reaction,"Too short.",reaction,None,None,None]})
+    assert value["lines"][0]==reaction
+    assert value["lines"][1:]==[None]*5
+    assert T.valid_selection(b,value)
+    assert B.normalize_lines(b,{"lines":[reaction]}) is None

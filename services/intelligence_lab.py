@@ -103,6 +103,59 @@ def answer(series, selected, question, *, intent=None):
     return {"answer": "Supported questions: most runs, most wickets, live chase equation, or exact player names (including comparison). Other questions need additional recorded evidence and analyst intents.", "source": "Coverage limitation"}
 
 
+def analyst_facts(series,selected,question,local):
+    """Bounded public scope only, no hidden roster, identity or match state."""
+    import re
+    facts=["Only the selected public tournament and the supplied statistics are in scope.",
+           "Totals are not phase, pitch, opponent or form splits; missing evidence must remain unavailable."]
+    if local["source"]!="Coverage limitation":
+        facts.append("Verified local answer: "+local["answer"])
+    q=question.casefold()
+    players=[p for p in selected.get("players",[]) if p.get("name") and not p.get("ambiguous_identity")]
+    def metric(p,k):
+        v=p.get(k)
+        return v if type(v) in (int,float) else -1
+    chosen=[]
+    for p in players:
+        name=p["name"].casefold()
+        if name in q or any(len(token)>=4 and token in q.split() for token in name.split()):
+            chosen.append(p)
+    for k in ("runs","wickets","sr","economy","average"):
+        usable=[p for p in players if metric(p,k)>=0 and (k not in ("sr","average") or metric(p,"balls")>=20)
+                and (k!="economy" or metric(p,"bowled")>=12)]
+        chosen.extend(sorted(usable,key=lambda p:metric(p,k),reverse=k!="economy")[:5])
+    seen=set()
+    for p in chosen:
+        name=p["name"]
+        if name in seen: continue
+        seen.add(name)
+        values=", ".join(f"{k} {p[k]}" for k in ("matches","runs","balls","average","sr","wickets","bowled","conceded","economy","fifties","hundreds") if type(p.get(k)) in (int,float))
+        facts.append(f"Published player aggregate: {name}, {values or 'no usable metrics'}.")
+    for rank,row in enumerate(selected.get("standings",[])[:20],1):
+        if row.get("name"):
+            facts.append(f"Official standings rank {rank}: {row['name']}, played {row.get('played','unavailable')}, won {row.get('won','unavailable')}, points {row.get('points','unavailable')}, NRR {row.get('nrr','unavailable')}.")
+    fixtures=[f for f in series.get("fixtures",[]) if f.get("season_id")==selected["id"]]
+    match=re.search(r"\bfixture\s+(\d+)\b",q)
+    if match:
+        # Match archive only for explicitly selected fixture, not guessed teams.
+        cards=[m for m in series.get("matches",[]) if m.get("season_id")==selected["id"] and str(m.get("fixture_id"))==match.group(1)]
+        if len(cards)==1:
+            card=cards[0];facts.append("Selected fixture result: "+str(card.get("result") or "unavailable"))
+            for p in card.get("players",[])[:24]:
+                if p.get("name"):
+                    values=", ".join(f"{k} {p[k]}" for k in ("bat_runs","bat_balls","bowl_wickets","bowl_runs","bowl_balls") if type(p.get(k)) is int)
+                    facts.append(f"Selected fixture player: {p['name']} — {values}.")
+    for f in [f for f in fixtures if f.get("status")=="completed"][-5:]:
+        facts.append(f"Recorded fixture {f.get('id')}: {f.get('team1')} v {f.get('team2')}: {f.get('result') or 'result unavailable'}.")
+    ids={f.get("match_id") for f in fixtures if f.get("match_id") is not None}
+    for m in series.get("live",[]):
+        if m.get("id") in ids:
+            facts.append(f"Live snapshot: {m.get('batting_team')} {m.get('runs')}/{m.get('wickets')}; target {m.get('target')}; legal balls {m.get('balls')}.")
+    # Keep query-specific facts near the front, and prevent an overlarge prompt.
+    # This is selected evidence, not the full tournament database.
+    return facts[:60]
+
+
 @app.after_request
 def secure(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -137,21 +190,16 @@ def ask():
         data = snapshot()
         series, selected = scope(data, body.get("series"), body.get("season"))
         local = answer(series, selected, q)
-        # Paid classification is optional, local-first, active-tournament only.
+        # AI is an explicit user choice; normal local statistics remain available.
         if body.get("ai") is True and selected is not series:
             from services import tournament_director as D
             tid = selected.get("tournament_id")
-            if local["source"] != "Coverage limitation":
-                return jsonify(dict(local, generated_at=data["generated_at"], ai_status="local"))
             if not selected.get("tournament_active") or time.time()-data["generated_at"] > 180:
                 return jsonify(dict(local, generated_at=data["generated_at"], ai_status="disabled"))
-            if "requires split or model evidence" in local["answer"]:
-                return jsonify(dict(local, generated_at=data["generated_at"], ai_status="local"))
-            status, intent = D.request_intent(tid, q)
-            if status == "ready":
-                return jsonify(dict(answer(series, selected, q, intent=intent),
-                                    generated_at=data["generated_at"], ai_status="ready"))
-            return jsonify(dict(local, generated_at=data["generated_at"], ai_status=status))
+            status, generated = D.request_analysis(tid,q,analyst_facts(series,selected,q,local))
+            if status=="ready":
+                return jsonify(dict(generated,generated_at=data["generated_at"],ai_status="ready"))
+            return jsonify(dict(local,generated_at=data["generated_at"],ai_status=status))
         return jsonify(dict(local, generated_at=data["generated_at"]))
     except (ValueError, KeyError, TypeError):
         return jsonify(error="Unknown scope or unavailable evidence"), 400

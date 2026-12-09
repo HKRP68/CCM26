@@ -25,21 +25,38 @@ def _scope(state):
 
 def _layout(kind, payload, value=None, *, base_text="", base_blocks=None):
     from services import rich_message as R
-    facts = D.render(kind, payload, value)
-    ai = D.valid_selection(kind, payload, value)
-    title = ("AI MATCH PREVIEW" if kind == "preview" else "AI POST-MATCH ANALYSIS") if ai else (
-        "MATCH PREVIEW" if kind == "preview" else "POST-MATCH ANALYSIS")
+    from services import tournament_editorial as E
+    parts = E.parts(kind,payload,value)
+    title = ("AI MATCH PREVIEW" if kind == "preview" else "AI POST-MATCH ANALYSIS") if parts else (
+        "MATCH PREVIEW · recorded facts" if kind == "preview" else "POST-MATCH FACTS")
     blocks = list(base_blocks or [])
     if kind == "preview":
-        blocks.append(R.heading(title, 2))
-        blocks.append(R.paragraph(payload["title"]))
-        blocks.append(R.details(R.bold("Scouting & rivalry — tap to expand"), [R.paragraph(x) for x in facts]))
+        blocks.extend([R.heading(title,2),R.paragraph(payload["title"])])
+    paragraphs, lines = [], []
+    if parts:
+        paragraphs.append(R.paragraph(R.bold(value["headline"])))
+        lines.append("<b>"+html.escape(value["headline"])+"</b>")
+        for heading, prose, refs in parts:
+            paragraphs.extend([R.paragraph(R.bold(heading)),R.paragraph(prose)])
+            lines.extend(["<b>"+html.escape(heading)+"</b>",html.escape(prose)])
+        paragraphs.append(R.paragraph("AI interpretation of recorded evidence."))
+        lines.append("AI interpretation of recorded evidence.")
     else:
-        blocks.append(R.details(R.bold(title + " — tap to expand"), [R.paragraph(x) for x in facts]))
-    text = base_text + ("\n\n" if base_text else "") + "<b>" + title + "</b>\n"
-    if kind == "preview":
-        text += html.escape(payload["title"]) + "\n"
-    text += "<blockquote expandable>" + "\n".join(html.escape(x) for x in facts) + "</blockquote>"
+        # Keep the existing highlights visible; don't duplicate its entire reel.
+        for fact in payload["facts"][:4]:
+            paragraphs.append(R.paragraph(fact))
+            lines.append(html.escape(fact))
+    blocks.append(R.details(R.bold(title+" — tap to expand"),paragraphs))
+    prefix=base_text+("\n\n" if base_text else "")+"<b>"+title+"</b>\n"
+    if kind=="preview":
+        prefix+=html.escape(payload["title"])+"\n"
+    budget=max(0,3950-len(prefix)-len("<blockquote expandable></blockquote>"))
+    selected=[]
+    for line in lines:
+        if len("\n".join(selected+[line]))>budget:
+            break
+        selected.append(line)
+    text=prefix+"<blockquote expandable>"+"\n".join(selected)+"</blockquote>"
     return blocks, text
 
 
@@ -47,7 +64,7 @@ async def _refresh(context, chat, message_id, key, kind, base_text="", base_bloc
     from services import rich_message as R
     if not key or not message_id:
         return
-    for delay in (1, 2, 4, 8, 15, 20):
+    for delay in (1, 2, 4, 8, 15, 20, 30, 45, 60):
         await asyncio.sleep(delay)
         cached = await asyncio.to_thread(D.read, key)
         if cached is None or cached[1] in ("failed", "expired"):
