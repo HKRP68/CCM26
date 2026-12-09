@@ -40,15 +40,14 @@ def capture(session, mid, raw, version, previous=None):
     because an optional backup could not be written. The same DB is not a
     disaster-independent backup.
     """
+    from services.match_recorder import capture_serialized
+    capture_serialized(session, mid, raw, previous)
     if not isinstance(raw, str) or "cipl_approach" not in raw or "tournament_id" not in raw:
         return
     state = _state(raw, mid)
     if state is None:
         return
     old = _state(previous, mid)
-    # Separate savepoint: a Black Box failure must not suppress the mirror.
-    from services.match_recorder import capture_over
-    capture_over(session, mid, state, old)
     # Retain changes to actual player selections and the resume pointer too.
     # A same-score Impact substitution or captain handover is not cosmetic.
     meaningful = ("_na", "current_bowler", "batting_approach", "bowling_approach",

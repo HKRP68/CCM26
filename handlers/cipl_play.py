@@ -3374,6 +3374,7 @@ async def _resume_locked(context, mid, only_if_stalled=False):
     # Saved matches from before the bench fix need their substitutes restored
     # before the resumed prompt decides whether to show the Impact button.
     if not await _refresh_tournament_impact_benches(state):
+        logger.warning("cipl resume: fixture/bench validation unavailable for %s",mid)
         return False
     try:
         # Re-render the outstanding pick. Keep action_msg_id so an approach
@@ -3531,8 +3532,9 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         found_state = await _gs(context, found_mid)
         if not is_cipl_state(found_state):
             await update.message.reply_text(
-                f"❌ Match #{found_mid} isn't an active Challenge League or "
-                "Lets Play match.")
+                f"⚠️ No playable Challenge League state found for match #{found_mid}. "
+                f"If saved, use /continue {found_mid}. For a broken tournament match, "
+                f"ask an admin to inspect /matchdebug {found_mid} or /blackboxrestore {found_mid}.")
             return
     else:
         found_mid, found_state = await _find_cipl_match_in_chat(context, cid)
@@ -3606,8 +3608,17 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"🔄 <b>Resuming {_label} match #{found_mid}…</b>{where}{where_note}",
         parse_mode="HTML")
-    ok = await cipl_resume(context, found_mid, found_state,
-                           lock_timeout=RCL_LOCK_TIMEOUT)
+    try:
+        ok = await cipl_resume(context, found_mid, found_state,
+                               lock_timeout=RCL_LOCK_TIMEOUT)
+    except Exception:
+        logger.exception("Manual /rcl failed for match %s",found_mid)
+        context.bot_data.pop(f"rcl_cd_{found_mid}",None)
+        await update.message.reply_text(
+            f"⚠️ Match #{found_mid}: resume encountered an error. "
+            f"Your match has not been declared finished. Use /matchdebug {found_mid} "
+            "for tournament evidence; do not clear the match.")
+        return
     if ok is None:
         # A step of the match (usually the over being simulated) still holds
         # the lock. Waiting on it forever made /rcl look dead — and the
@@ -3618,10 +3629,18 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "in a few seconds.")
         return
     if not ok:
-        await update.message.reply_text(
-            "🏁 Nothing to resume — this match has already finished.\n"
-            "Start a new one with /cipl or /letsplay. If you're still stuck in "
-            "a match, ask an admin to /removematch you.")
+        context.bot_data.pop(f"rcl_cd_{found_mid}",None)
+        status=await asyncio.to_thread(_match_row_status,found_mid)
+        if status=="completed":
+            advice=(f"Use /recovermatch {found_mid} if tournament results or files are missing."
+                    if found_state.get("tournament_id") else "Check the final scorecard.")
+        elif status=="paused":
+            advice=f"Match is paused. Use /continue {found_mid}."
+        else:
+            advice=(f"Resume did not succeed (status: {status or 'unavailable'}). "
+                    f"Use /matchdebug {found_mid} and ask an admin to review the saved state. "
+                    "Do not clear or replay the match.")
+        await update.message.reply_text(advice)
 
 
 async def _find_cipl_match_in_chat(context, cid):

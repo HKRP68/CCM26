@@ -26,3 +26,20 @@ def test_public_file_does_not_emit_hidden_plans(monkeypatch):
            "batting_approach":"SECRET_PLAN","record_deliveries":[{"seq":1,"team_runs":4,"secret":"SECRET_DELIVERY"}]}
     txt=render_text(25045,"over",{"state":state,"innings":1,"over":1})
     assert "team_runs=4" in txt and "SECRET_" not in txt
+
+
+def test_regular_over_boundary():
+    s=dict(innings=1,current_over=3,current_ball=0,overs=20,total_runs=12,total_wickets=0,bat_stats={},bowl_stats={})
+    assert latest_over(s)==(1,2)
+    assert latest_over(dict(s,current_ball=3))==(1,2)
+    assert latest_over(dict(s,current_ball=3,total_wickets=10))==(1,3)
+
+
+def test_private_requires_explicit_opt_in(monkeypatch):
+    from services.match_recorder import eligible
+    monkeypatch.setenv("MATCH_RECORDER_ENABLED","1")
+    monkeypatch.delenv("RECORDER_PRIVATE_MATCHES",raising=False)
+    assert eligible({"chat_id":-100,"mode":"cipl_approach"})
+    assert not eligible({"chat_id":101,"mode":"cipl_approach"})
+    monkeypatch.setenv("RECORDER_PRIVATE_MATCHES","1")
+    assert eligible({"chat_id":101,"mode":"cipl_approach"})

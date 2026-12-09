@@ -6903,6 +6903,10 @@ async def _end_innings(ctx, mid):
                 from services.post_match import process_completed_match
                 process_completed_match(
                     session, m, count_result=not s.get("stats_disabled"), state=s)
+            from services.match_recorder import capture_regular_result
+            if m and m.status == "completed":
+                capture_regular_result(session,mid,s,f"{winner_name} wins {margin}",
+                                       (potm_name,potm_stats,None) if potm_name else None)
             session.commit()
         except Exception:
             session.rollback()

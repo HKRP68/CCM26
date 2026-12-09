@@ -73,7 +73,8 @@ async def deliver(bot,chat_id,topic,job):
     state=data["state"];mid=job["mid"];key=job["key"]
     if str(state.get("match_id"))!=str(mid):
         raise ValueError("Checkpoint identity mismatch")
-    caption=(f"CMU #{mid} · T{state.get('tournament_id')} · {key}\n"
+    identity=data.get("identity") or f"MatchNo{mid}"
+    caption=(f"CMU {identity} · T{state.get('tournament_id') or 'N/A'} · {key}\n"
              f"{state.get('bat_team_name','Batting')} {state.get('total_runs','?')}/{state.get('total_wickets','?')} "
              f"vs {state.get('bowl_team_name','Bowling')}")[:1024]
     kwargs={"message_thread_id":topic} if topic else {}
@@ -84,7 +85,7 @@ async def deliver(bot,chat_id,topic,job):
         msg=await bot.send_photo(chat_id,photo=png,caption=caption,**kwargs)
         return msg.message_id,msg.photo[-1].file_id
     content=await asyncio.to_thread(render_text,mid,job["kind"],data)
-    filename=f"MatchNo{mid}_{key}.txt"
+    filename=f"{identity}_{key}.txt"
     msg=await bot.send_document(chat_id,document=BytesIO(content.encode("utf-8")),
         filename=filename,caption=caption,**kwargs)
     return msg.message_id,msg.document.file_id
