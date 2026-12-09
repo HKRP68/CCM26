@@ -1153,7 +1153,7 @@ def main():
 
     # Show env status
     logger.info("  BOT_TOKEN: %s", "set" if BOT_TOKEN else "NOT SET")
-    logger.info("  DATABASE_URL: %s", os.getenv('DATABASE_URL', 'sqlite:///cricket_bot.db'))
+    logger.info("  DATABASE_URL: %s", "set" if os.getenv("DATABASE_URL") else "local default")
     logger.info("  ADMIN_PASSWORD: %s", "set" if os.getenv('ADMIN_PASSWORD') else "using default")
     logger.info("  PORT: %s", os.getenv('PORT', os.getenv('ADMIN_PORT', '5000')))
     forward_only_mode = is_forward_only_mode()
@@ -1237,7 +1237,14 @@ def main():
         return
 
     ai_supervisor = None
+    polling_lease = None
     try:
+        from database import engine
+        from services.polling_lease import PollingLease, telegram_error_handler
+        polling_lease = PollingLease(BOT_TOKEN, engine)
+        if not polling_lease.acquire():
+            logger.critical("Another deployment owns this bot token; refusing to poll")
+            raise SystemExit(1)
         logger.info("  Telegram bot: starting...")
         logger.info("Starting bot...")
         # Keep the bot responsive under load.  PTB processes updates
@@ -1254,6 +1261,7 @@ def main():
                .connection_pool_size(connection_pool_size)
                .pool_timeout(pool_timeout)
                .build())
+        app.add_error_handler(telegram_error_handler)
 
         if forward_only_mode:
             app.add_handler(TypeHandler(_TGUpdate, forward_only_guard), group=-100)
@@ -3187,11 +3195,12 @@ def main():
         logger.exception("Bot crashed")
         if ai_supervisor is not None:
             ai_supervisor.stop()
-        if admin_thread:
-            admin_thread.join()
+        raise
     finally:
         if ai_supervisor is not None:
             ai_supervisor.stop()
+        if polling_lease is not None:
+            polling_lease.close()
 
 
 if __name__ == "__main__":
