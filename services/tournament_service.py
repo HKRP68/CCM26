@@ -1044,7 +1044,7 @@ def _apply_line(acc, line, hattricks):
             acc["best_bowl_runs"] = rc
 
 
-def recompute_player_stats(session, tournament_id):
+def recompute_player_stats(session, tournament_id, *, appended_match=None):
     """Rebuild ``TournamentPlayerStats`` from the stored match scorecards.
 
     Authoritative + idempotent: deletes the tournament's player rows and rebuilds
@@ -1061,6 +1061,12 @@ def recompute_player_stats(session, tournament_id):
     # aggregate rows. The lock makes the second rebuild wait and see the first's
     # committed match, so the final rebuild is computed from the full set.
     session.query(Tournament).filter_by(id=tid).with_for_update().first()
+    # Only ordinary append completions can use the indexed fast path.
+    # Replacements, imports, removals and first deployment retain full rebuild.
+    if appended_match is not None:
+        from services.tournament_player_incremental import append_player_stats
+        if append_player_stats(session, tid, appended_match):
+            return
     # "fetch" evicts the deleted rows from the session identity map so the rows we
     # re-create below (which may reuse the same primary keys) don't collide with
     # stale instances when recompute runs twice within one session.
@@ -1076,6 +1082,8 @@ def recompute_player_stats(session, tournament_id):
         if acc.get("user_id") is None:
             continue  # a player row requires a user_id (NOT NULL)
         session.add(TournamentPlayerStats(tournament_id=tid, **acc))
+    from services.tournament_player_incremental import rebuild_index
+    rebuild_index(session, tid, matches)
 
 
 DETAILED_STAT_FIELDS = ("fifties", "hundreds", "ducks", "three_fers", "five_fers",
@@ -1292,13 +1300,15 @@ def recompute_standings(session, tournament_id):
             setattr(tt, field, getattr(calculated[tt.id], field))
 
 
-def recompute_tournament(session, tournament_id, *, appended_match=None):
-    """Rebuild both standings and player stats from the recorded matches."""
+def recompute_tournament(session, tournament_id, *, appended_match=None,
+                         defer_publications=False):
+    """Rebuild standings and update only affected player identities for appends."""
     recompute_standings(session, tournament_id)
-    recompute_player_stats(session, tournament_id)
+    recompute_player_stats(session, tournament_id, appended_match=appended_match)
     session.flush()
-    from services.league_record_publications import reconcile
-    reconcile(session, tournament_id, appended_match=appended_match)
+    if not defer_publications:
+        from services.league_record_publications import reconcile
+        reconcile(session, tournament_id, appended_match=appended_match)
     from services.live_records import invalidate_after_commit
     invalidate_after_commit(session)
 
@@ -1856,7 +1866,8 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None):
     return tm
 
 
-def record_tournament_match(session, state, winner_user_id=None, result_text=None):
+def record_tournament_match(session, state, winner_user_id=None, result_text=None, *,
+                            defer_publications=False):
     """Record a completed tournament match: standings + per-player stats.
 
     Idempotent on ``match_id``. ``winner_user_id`` overrides result derivation
@@ -2054,7 +2065,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     session.flush()
     # A fresh completion cannot change record snapshots from earlier matches.
     # Replays replace evidence and still need the full correction pass.
-    recompute_tournament(session, tid, appended_match=None if replacing_simulation else tm)
+    recompute_tournament(session, tid, appended_match=None if replacing_simulation else tm,
+                         defer_publications=defer_publications and not replacing_simulation)
     from services.competition_sources import capture_challenge
     capture_challenge(session, tour, tm, state)
 
@@ -2065,10 +2077,11 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     # can print the injury news without a second trip to the database.
     try:
         from services import injury_service
-        tm._injury_report = injury_service.process_match(
-            session, tour, tm, lines,
-            user_by_team={t.id: uid for t, uid in
-                          ((t_inn1, inn1_bat_uid), (t_inn2, inn2_bat_uid)) if t})
+        with session.begin_nested():
+            tm._injury_report = injury_service.process_match(
+                session, tour, tm, lines,
+                user_by_team={t.id: uid for t, uid in
+                              ((t_inn1, inn1_bat_uid), (t_inn2, inn2_bat_uid)) if t})
     except Exception:
         logger.exception("Injury processing failed for tournament %s", tid)
         tm._injury_report = {"new": [], "recovered": []}
@@ -2081,7 +2094,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     # recorded separately in record_manual_result.
     try:
         from services import tournament_dynamics
-        tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)
+        with session.begin_nested():
+            tournament_dynamics.record_match_dynamics(session, state, tm, simulated=False)
     except Exception:
         logger.exception("Tournament dynamics recording failed for tournament %s", tid)
     # Captain Decision Review — score each side's human manager from the live
@@ -2089,7 +2103,8 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     # dynamics facts, so reverse_match_dynamics clears it on a replay.
     try:
         from services import captain_review
-        captain_review.persist_reviews(session, state, tm)
+        with session.begin_nested():
+            captain_review.persist_reviews(session, state, tm)
     except Exception:
         logger.exception("Captain decision review failed for tournament %s", tid)
 

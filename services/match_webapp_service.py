@@ -2935,12 +2935,14 @@ def get_scorecard_any(session, match_id, user_id):
     """Return the live scorecard if the match is in progress, else the
     persisted final one. Used by the Mini App scorecard view (read-only for
     completed matches)."""
-    state = mwa.get_state(match_id)
-    if state:
-        sc = build_scorecard(match_id, user_id)
-        sc["completed"] = False
-        return sc
+    # A committed final card takes precedence over a stale live cache.
     final = load_final_scorecard(session, match_id)
+    if not final:
+        state = mwa.get_state(match_id)
+        if state:
+            sc = build_scorecard(match_id, user_id)
+            sc["completed"] = False
+            return sc
     if final:
         final = dict(final)
         if isinstance(final.get("arena_state"), dict):

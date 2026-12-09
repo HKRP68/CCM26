@@ -6453,3 +6453,35 @@ from models_community import (  # noqa: E402,F401
     CommunityAchievement, CommunityConfig, CommunitySchedulerState,
     CommunityAuditLog,
 )
+
+
+class TournamentMatchDelivery(Base):
+    """Durable, independently retryable post-match artifact."""
+    __tablename__ = "tournament_match_deliveries"
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True)
+    kind = Column(String(24), primary_key=True)
+    chat_id = Column(BigInteger, nullable=False)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    due_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    claim_token = Column(String(40), nullable=True)
+    metadata_json = Column(Text, nullable=True)
+    last_error = Column(String(500), nullable=True)
+    sent_message_id = Column(BigInteger, nullable=True)
+
+
+class TournamentPlayerContribution(Base):
+    """Indexed, per-fixture player aggregate used for incremental leaderboards."""
+    __tablename__ = "tournament_player_contributions"
+    fixture_id = Column(Integer, ForeignKey("tournament_matches.id", ondelete="CASCADE"), primary_key=True)
+    identity_key = Column(Text, primary_key=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False)
+    aggregate_json = Column(Text, nullable=False)
+    __table_args__ = (Index("ix_tournament_contribution_player", "tournament_id", "identity_key"),)
+
+
+class TournamentPlayerContributionRevision(Base):
+    """Only append incrementally after a complete authoritative index rebuild."""
+    __tablename__ = "tournament_player_contribution_revisions"
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    source_count = Column(Integer, nullable=False, default=0)
