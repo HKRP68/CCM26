@@ -27,6 +27,8 @@ MAX_PENDING = 128
 MAX_HOUR = 60
 MAX_COMPLETION = 2400
 RESERVE = 18000
+FINAL_RESERVE = 5000
+FINAL_COMPLETION = 600
 MAX_BODY_BYTES = 14000
 DEFAULT_BUDGET = 4_500_000
 MAX_BUDGET = 5_000_000
@@ -66,7 +68,7 @@ def eligible(state):
                 and state.get("scheduled_overs", state["overs"]) == state["overs"])
 
 
-def batches(state, *, innings=None, terminal=False):
+def batches(state, *, innings=None, terminal=False, open_final=False):
     """Pure evidence projection. Only finished eligible overs, or a terminal
     partial over; extras belong to the over in progress, not the prior over."""
     if not eligible(state):
@@ -100,7 +102,7 @@ def batches(state, *, innings=None, terminal=False):
     output = []
     for over, rows in groups.items():
         closed = rows[-1].legal_balls == over * 6 or (terminal and rows[-1] == feed[-1])
-        if not closed or not 1 <= len(rows) <= MAX_EVENTS:
+        if (not closed and not (open_final and over == quota)) or not 1 <= len(rows) <= MAX_EVENTS:
             continue
         if any(row.outcome not in PHRASES or not row.evidence for row in rows):
             continue
@@ -122,6 +124,41 @@ def batches(state, *, innings=None, terminal=False):
     return output
 
 
+def final_batches(state, *, innings=None):
+    """Split only the final scheduled over into one immutable job per delivery.
+
+    A sequence number, not the legal-ball count, identifies wides and no-balls.
+    Replaying a later checkpoint preserves each earlier delivery fingerprint.
+    """
+    output=[]
+    for group in batches(state,innings=innings,open_final=True):
+        if group["over"]!=group["quota"] or "context" not in group:
+            continue
+        for i in range(len(group["facts"])):
+            item=dict(group,individual=True)
+            for name in ("facts","evidence","context","topics","notes"):
+                item[name]=[group[name][i]]
+            # The prior deliveries are already reflected in each row's context.
+            # Do not include any subsequent ball in the provider prompt.
+            output.append(item)
+    return output
+
+
+def final_lines(state):
+    """Verified final-over delivery records for the current card."""
+    if not eligible(state):
+        return ()
+    from services.record_telemetry import detail
+    try:
+        balls=sum(int(x.get("balls") or 0) for x in (state.get("bowl_stats") or {}).values())
+        rows=C.build_feed(detail(state),innings=state.get("innings",1),
+            runs=state.get("total_runs"),wickets=state.get("total_wickets"),
+            legal_balls=balls,quota=state["overs"]*6,limit=C.MAX_EVENTS)
+        return tuple(x for x in rows if x.over_number==state["overs"])
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return ()
+
+
 def initialize(path):
     with closing(queue._connect(path, create=True)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
@@ -131,11 +168,19 @@ def initialize(path):
             charged INTEGER NOT NULL DEFAULT 0, selection TEXT,
             PRIMARY KEY(match_id, innings, over_no))""")
         db.execute("CREATE INDEX IF NOT EXISTS death_status ON death_overs(status,created)")
+        db.execute("""CREATE TABLE IF NOT EXISTS final_ball_jobs (
+            match_id TEXT NOT NULL, innings INTEGER NOT NULL, over_no INTEGER NOT NULL,
+            seq INTEGER NOT NULL, created INTEGER NOT NULL, payload TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending', charged INTEGER NOT NULL DEFAULT 0,
+            selection TEXT, PRIMARY KEY(match_id,innings,over_no,seq))""")
+        db.execute("CREATE INDEX IF NOT EXISTS final_ball_status ON final_ball_jobs(status,created)")
         from services import tournament_director as D
         D.initialize(db)
 
 
 def enqueue(path, match_id, batch):
+    if batch.get("individual") is True:
+        return enqueue_final(path,match_id,batch)
     now = int(time.time())
     data = json.dumps(batch, separators=(",", ":"))
     with closing(queue._connect(path)) as db, db:
@@ -143,12 +188,40 @@ def enqueue(path, match_id, batch):
             SELECT ?,?,?,?,? WHERE
             (SELECT COUNT(*) FROM death_overs WHERE status='pending') < ?
             AND (SELECT COUNT(*) FROM death_overs WHERE match_id=? AND innings=?) < 6
+            AND NOT EXISTS(SELECT 1 FROM final_ball_jobs WHERE match_id=? AND innings=? AND over_no=?)
             AND (SELECT COALESCE(SUM(charged),0) FROM death_overs)
-                + (SELECT COALESCE(SUM(charged),0) FROM director_jobs) + ? <= ?""",
+                + (SELECT COALESCE(SUM(charged),0) FROM director_jobs)
+                + (SELECT COALESCE(SUM(charged),0) FROM final_ball_jobs) + ? <= ?""",
             (str(match_id), batch["innings"], batch["over"], now, data, MAX_PENDING,
-             str(match_id), batch["innings"], RESERVE, budget())).rowcount
+             str(match_id), batch["innings"],str(match_id),batch["innings"],batch["over"],RESERVE,budget())).rowcount
     if inserted:
         logger.info("AI commentary queued: match=%s innings=%s over=%s", match_id, batch["innings"], batch["over"])
+    return bool(inserted)
+
+
+def enqueue_final(path,match_id,batch):
+    from services import tournament_director as D
+    if not valid_batch(batch) or batch.get("individual") is not True:
+        return False
+    mid,inn,over,seq=str(match_id),batch["innings"],batch["over"],batch["evidence"][0][0]
+    with closing(queue._connect(path)) as db,db:
+        db.execute("BEGIN IMMEDIATE")
+        # A previous-version final-over batch is never paid for twice.
+        if db.execute("SELECT 1 FROM death_overs WHERE match_id=? AND innings=? AND over_no=?",
+                      (mid,inn,over)).fetchone():
+            return False
+        if D.usage(db)+FINAL_RESERVE>budget():
+            return False
+        pending=db.execute("SELECT COUNT(*) FROM final_ball_jobs WHERE status='pending'").fetchone()[0]
+        count=db.execute("SELECT COUNT(*) FROM final_ball_jobs WHERE match_id=? AND innings=? AND over_no=?",
+                         (mid,inn,over)).fetchone()[0]
+        if pending>=MAX_PENDING or count>=MAX_EVENTS:
+            return False
+        inserted=db.execute("""INSERT OR IGNORE INTO final_ball_jobs
+            (match_id,innings,over_no,seq,created,payload) VALUES(?,?,?,?,?,?)""",
+            (mid,inn,over,seq,int(time.time()),json.dumps(batch,separators=(",",":")))).rowcount
+    if inserted:
+        logger.info("Live final-ball AI queued: match=%s innings=%s over=%s delivery=%s",mid,inn,over,seq)
     return bool(inserted)
 
 
@@ -173,8 +246,11 @@ def enqueue_verified(mid, tid, expected):
         terminal = expected.get("terminal", False)
         # Reconcile the exact batch against the committed state, including
         # current/archived first innings. Never trust a browser-supplied ID.
-        for batch in batches(state, innings=expected["innings"], terminal=terminal):
-            if batch["over"] == expected["over"] and batch["evidence"] == expected["evidence"] and batch["quota"] == expected["quota"]:
+        candidates=(final_batches(state,innings=expected["innings"]) if expected.get("individual")
+                    else batches(state,innings=expected["innings"],terminal=terminal))
+        for batch in candidates:
+            if (batch["over"]==expected["over"] and batch["evidence"]==expected["evidence"]
+                    and batch["quota"]==expected["quota"] and batch.get("target")==expected.get("target")):
                 # Optional prior rivalry comes only from the already cached
                 # official preview, never a new API request or a live scan.
                 if batch["over"] == max(1, batch["quota"]-5):
@@ -193,8 +269,7 @@ def enqueue_verified(mid, tid, expected):
                                         break
                     except Exception:
                         logger.debug("Cached rivalry unavailable")
-                enqueue(queue._path(), mid, batch)
-                return
+                return enqueue(queue._path(),mid,batch)
         logger.info("AI commentary skipped: committed evidence not reconciled for match=%s innings=%s over=%s", mid, expected["innings"], expected["over"])
     except Exception:
         logger.warning("Tournament commentary submission unavailable: match=%s", mid, exc_info=True)
@@ -214,10 +289,31 @@ def schedule(context, state, *, terminal=False):
             return
         batch = dict(candidates[-1], terminal=terminal)
         mid, tid = state["match_id"], state["tournament_id"]
-        # Use the existing application task registry for graceful shutdown.
-        context.application.create_task(asyncio.to_thread(enqueue_verified, mid, tid, batch))
+        if batch["over"]==batch["quota"] and "context" in batch:
+            # Catch up any missing per-delivery submissions without paying for
+            # a duplicate whole-over batch (including resume paths).
+            for item in final_batches(state):
+                context.application.create_task(asyncio.to_thread(enqueue_verified,mid,tid,item))
+        else:
+            context.application.create_task(asyncio.to_thread(enqueue_verified,mid,tid,batch))
     except Exception:
         logger.debug("Tournament commentary scheduling unavailable", exc_info=True)
+
+
+async def submit_live_final(state):
+    """Submit the saved latest ball; bounded DB wait, never await the provider."""
+    if not enabled() or not eligible(state):
+        return False
+    items=final_batches(state)
+    if not items:
+        return False
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(enqueue_verified,
+            state["match_id"],state["tournament_id"],items[-1]),timeout=1.0)
+    except (asyncio.TimeoutError,Exception):
+        # The completed-over hook can recover a missed submission.
+        logger.debug("Live final-ball queue unavailable",exc_info=True)
+        return False
 
 
 def valid_batch(batch):
@@ -238,6 +334,8 @@ def valid_batch(batch):
                 or not isinstance(key, list) or len(key) != 2 or type(key[0]) is not int
                 or not isinstance(key[1], str) or len(key[1]) != 64):
             return False
+    if batch.get("individual") is True and (over!=quota or len(facts)!=1 or "context" not in batch):
+        return False
     ctx, topics = batch.get("context"), batch.get("topics")
     if ctx is not None or topics is not None:
         if not (isinstance(ctx, list) and isinstance(topics, list)
@@ -288,38 +386,50 @@ def valid_selection(batch, value):
             and all(type(x) is int and 0 <= x <= 2 for x in value["choices"]))
 
 
-def claim(path, now):
-    with closing(queue._connect(path)) as db, db:
+def claim(path,now):
+    with closing(queue._connect(path)) as db,db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("UPDATE death_overs SET status='expired' WHERE status='pending' AND created < ?", (now-JOB_TTL,))
+        for table in ("death_overs","final_ball_jobs"):
+            db.execute(f"UPDATE {table} SET status='expired' WHERE status='pending' AND created<?",(now-JOB_TTL,))
         from services import tournament_director as D
-        if D.hourly(db, now) >= MAX_HOUR:
+        if D.hourly(db,now)>=MAX_HOUR:
             return None
-        used = D.usage(db)
-        if used + RESERVE > budget():
+        used=D.usage(db)
+        row=db.execute("""SELECT match_id,innings,over_no,seq,payload FROM final_ball_jobs
+            WHERE status='pending' ORDER BY created,match_id,innings,seq LIMIT 1""").fetchone()
+        table="final_ball_jobs"
+        reserve=FINAL_RESERVE
+        where="match_id=? AND innings=? AND over_no=? AND seq=?"
+        if row is None:
+            row=db.execute("""SELECT match_id,innings,over_no,payload FROM death_overs
+                WHERE status='pending' ORDER BY created,match_id,innings,over_no LIMIT 1""").fetchone()
+            table="death_overs"
+            reserve=RESERVE
+            where="match_id=? AND innings=? AND over_no=?"
+        if not row or used+reserve>budget():
             return None
-        row = db.execute("""SELECT match_id,innings,over_no,payload FROM death_overs
-            WHERE status='pending' ORDER BY created,match_id,innings,over_no LIMIT 1""").fetchone()
-        if not row:
-            return None
-        batch = json.loads(row[3])
+        key=tuple(row[:-1])
+        batch=json.loads(row[-1])
         if not valid_batch(batch):
-            db.execute("UPDATE death_overs SET status='failed' WHERE match_id=? AND innings=? AND over_no=?", row[:3])
+            db.execute(f"UPDATE {table} SET status='failed' WHERE {where}",key)
             return None
-        db.execute("""UPDATE death_overs SET status='running',charged=?,created=?
-            WHERE match_id=? AND innings=? AND over_no=?""", (RESERVE, now, *row[:3]))
-        return row[:3], batch
+        db.execute(f"UPDATE {table} SET status='running',charged=?,created=? WHERE {where}",
+                   (reserve,now,*key))
+        return key,batch
 
 
-def finish(path, key, batch, value, usage):
-    # Never assume a timeout or unknown usage was free. A completed provider
-    # response with a valid token count releases the unused reservation.
-    charged = usage if type(usage) is int and usage > 0 else RESERVE
-    ok = valid_selection(batch, value)
-    with closing(queue._connect(path)) as db, db:
-        db.execute("""UPDATE death_overs SET status=?,charged=?,selection=?
-            WHERE match_id=? AND innings=? AND over_no=? AND status='running'""",
-            ("done" if ok else "failed", charged, json.dumps(value) if ok else None, *key))
+def finish(path,key,batch,value,usage):
+    individual=len(key)==4
+    reserve=FINAL_RESERVE if individual else RESERVE
+    charged=usage if type(usage) is int and usage>0 else reserve
+    ok=valid_selection(batch,value)
+    if individual:
+        ok=ok and isinstance(value,dict) and "lines" in value
+    table="final_ball_jobs" if individual else "death_overs"
+    where="match_id=? AND innings=? AND over_no=?"+(" AND seq=?" if individual else "")
+    with closing(queue._connect(path)) as db,db:
+        db.execute(f"UPDATE {table} SET status=?,charged=?,selection=? WHERE {where} AND status='running'",
+                   ("done" if ok else "failed",charged,json.dumps(value) if ok else None,*key))
     return ok
 
 
@@ -380,9 +490,11 @@ def choose(batch, api_key, model):
     else:
         instruction = ("Return JSON only, one 0..2 choice per recorded ball: "
                        '{"choices":[0,1]} where 0=plain, 1=engaging, 2=analytical.')
+    if batch.get("individual"):
+        instruction += " This is a live final-over delivery: focus on the changing equation, wickets and immediate tactical pressure, not on a future result."
     body = {"model": model, "messages": [{"role":"system","content":instruction},
             {"role":"user","content":json.dumps(prompt,separators=(",",":"))}],
-            "response_format":{"type":"json_object"}, "max_completion_tokens":MAX_COMPLETION}
+            "response_format":{"type":"json_object"}, "max_completion_tokens":FINAL_COMPLETION if batch.get("individual") else MAX_COMPLETION}
     if len(json.dumps(body, separators=(",", ":")).encode()) > MAX_BODY_BYTES:
         logger.warning("AI commentary prompt exceeds compact size limit; using local broadcast")
         return None, None
@@ -429,6 +541,9 @@ def decorate(lines, state):
                 rows = db.execute("""SELECT payload,selection FROM death_overs
                     WHERE match_id=? AND innings=? AND status='done'""",
                     (str(state["match_id"]), innings)).fetchall()
+                rows+=db.execute("""SELECT payload,selection FROM final_ball_jobs
+                    WHERE match_id=? AND innings=? AND status='done'""",
+                    (str(state["match_id"]),innings)).fetchall()
             for raw, selection in rows:
                 batch, value = json.loads(raw), json.loads(selection)
                 if (not valid_selection(batch, value) or batch["quota"] != state["overs"]
@@ -515,8 +630,8 @@ def _process_over(path, key, model, job):
                        type(exc).__name__,status if status is not None else "unknown")
         value,usage=None,None
     ok=finish(path,job_key,batch,value,usage)
-    logger.info("AI commentary %s: match=%s innings=%s over=%s tokens=%s",
-                "ready" if ok else "local fallback",*job_key,usage if type(usage)is int else "unknown")
+    logger.info("AI commentary %s: job=%s tokens=%s",
+                "ready" if ok else "local fallback",job_key,usage if type(usage)is int else "unknown")
 
 
 def _run_loop(path,key,model):

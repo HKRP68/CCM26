@@ -4607,6 +4607,13 @@ def _announce_drama_async(context, state, summary, milestone_events=None):
 def _live_final_over(state):
     chase = cipl_match.chase(state)
     paced = not cipl_match.odi_approach.is_odi(state) or cipl_match.odi_approach.is_v2(state)
+    # First innings also gets the existing paced reveal, only for eligible
+    # official tournament commentary. The simulation engine is unchanged.
+    if paced and state.get("innings",1)==1:
+        from services import tournament_commentary as T
+        if T.enabled() and T.eligible(state):
+            left=cipl_match.total_balls(state)-cipl_match.balls_bowled(state)
+            return 0<left<=cipl_match.balls_per_unit(state) and not cipl_match.is_innings_over(state)
     return (paced and bool(chase) and chase["runs_required"] > 0
             and 0 < chase["balls_remaining"] <= cipl_match.balls_per_unit(state)
             and not cipl_match.is_innings_over(state))
@@ -4637,11 +4644,16 @@ def _final_ball_text(state, summary):
                 "4": "💥 FOUR!", "6": "🚀 SIX!", "W": "☝️ WICKET!",
                 "WD": "↔️ WIDE", "NB": "🚫 NO BALL", "LB": "🦵 LEG BYES"}.get(symbol, "🏏 DELIVERY")
     chase = cipl_match.chase(state)
-    remaining = chase["balls_remaining"]
-    need = chase["runs_required"]
+    remaining = chase["balls_remaining"] if chase else max(0,cipl_match.total_balls(state)-cipl_match.balls_bowled(state))
+    need = chase["runs_required"] if chase else None
     bat = html.escape(str(state["bat_team_name"]))
     bowl = html.escape(str(state["bowl_team_name"]))
-    if need == 0:
+    if chase is None:
+        suspense = ("🏁 <b>First innings complete.</b>" if cipl_match.is_innings_over(state)
+                    else f"🎯 <b>{remaining}</b> legal balls remaining")
+        if state.get("free_hit") and not cipl_match.is_innings_over(state):
+            suspense += "\n🆓 FREE HIT next!"
+    elif need == 0:
         suspense = f"🏆 Target reached — <b>{bat} win!</b>"
     elif cipl_match.is_innings_over(state):
         suspense = ("🤝 <b>Scores level — innings tied!</b>" if need == 1 else
@@ -4654,7 +4666,7 @@ def _final_ball_text(state, summary):
                 else cipl_match.format_overs(state))
     timeline = " ".join(cipl_match._SYM.get(_sym_key(s), s) for s in summary.get("over_timeline", []))
     lines = [f"🔥 <b>FINAL {_unit_word(state).upper()}</b> · {progress}",
-             f"🏏 <b>{bat} {cipl_match.format_score(state)}</b> · Target {state['target']}",
+             f"🏏 <b>{bat} {cipl_match.format_score(state)}</b>" + (f" · Target {state['target']}" if chase else ""),
              f"🎳 {html.escape(str(summary.get('bowler', state.get('current_bowler') or {}).get('name', 'Bowler')))}",
              "", f"<b>{headline}</b>", html.escape(str(event.get("text", "")))]
     if symbol in {"WD", "NB"}:
@@ -4665,18 +4677,65 @@ def _final_ball_text(state, summary):
     return "\n".join(lines)
 
 
-async def _reveal_final_ball(context, state, summary):
-    text = _final_ball_text(state, summary)
-    if not text:
+def _final_ai_text(base,line,snapshot):
+    from services import tournament_commentary as T
+    decorated=T.decorate((line,),snapshot)[0]
+    label="AI COMMENTARY" if decorated.ai_assisted else "LOCAL COMMENTARY · AI pending or unavailable"
+    return (base+"\n\n<b>"+label+"</b>\n<blockquote expandable><b>"+
+            html.escape(decorated.heading)+"</b>\n"+html.escape(decorated.text)+"</blockquote>"),decorated.ai_assisted
+
+
+def _refresh_final_ai(context,chat,message_id,base,line,snapshot):
+    """A distinct, immutable delivery post: never a gameplay or picker edit."""
+    async def work():
+        try:
+            for delay in (1,2,4,8,15,30,45,60):
+                await asyncio.sleep(delay)
+                text,ready=await asyncio.to_thread(_final_ai_text,base,line,snapshot)
+                if ready:
+                    with R.legacy_delivery():
+                        await context.bot.edit_message_text(chat_id=chat,message_id=message_id,
+                            text=text,parse_mode="HTML",disable_web_page_preview=True)
+                    return
+            # A final local label must not imply the provider is still pending.
+            text,_=await asyncio.to_thread(_final_ai_text,base,line,snapshot)
+            text=text.replace("LOCAL COMMENTARY · AI pending or unavailable","LOCAL COMMENTARY · AI unavailable",1)
+            with R.legacy_delivery():
+                await context.bot.edit_message_text(chat_id=chat,message_id=message_id,
+                    text=text,parse_mode="HTML",disable_web_page_preview=True)
+        except Exception:
+            logger.debug("Final delivery AI refresh unavailable",exc_info=True)
+    try:
+        context.application.create_task(work())
+    except Exception:
+        logger.debug("Final delivery AI refresh scheduling unavailable",exc_info=True)
+
+
+async def _reveal_final_ball(context,state,summary):
+    base=_final_ball_text(state,summary)
+    if not base:
         return
-    # Send first: a Telegram failure must not erase the last visible score.
+    from services import tournament_commentary as T
+    lines=T.final_lines(state) if T.enabled() else ()
+    line=lines[-1] if lines else None
+    snapshot={k:state[k] for k in ("mode","match_id","tournament_id","is_bot_match","stats_disabled",
+        "official_event","event_match_key","standalone_super_over","event_super_over","rain","rain_inn1",
+        "dls_target","ball_format","overs","scheduled_overs","target") if k in state}
+    text,ready=_final_ai_text(base,line,snapshot) if line else (base,False)
     with R.legacy_delivery():
-        sent = await context.bot.send_message(state["chat_id"], text,
-                                              parse_mode="HTML", disable_web_page_preview=True)
-    if sent and getattr(sent, "message_id", None):
-        await _clear_final_ball(context, state)
-        state["final_ball_msg_id"] = sent.message_id
-        state.setdefault("over_msg_ids", []).append(sent.message_id)
+        sent=await context.bot.send_message(state["chat_id"],text,parse_mode="HTML",disable_web_page_preview=True)
+    if sent and getattr(sent,"message_id",None):
+        await _clear_final_ball(context,state)
+        if line:
+            # Keep each already revealed eligible delivery available for a
+            # later edit, even after the match ends. No extra messages are
+            # posted for enrichment, and no active controls are attached.
+            if not ready:
+                _refresh_final_ai(context,state["chat_id"],sent.message_id,base,line,snapshot)
+        else:
+            # Preserve the original ephemeral non-AI final-ball flow.
+            state["final_ball_msg_id"]=sent.message_id
+            state.setdefault("over_msg_ids",[]).append(sent.message_id)
 
 
 async def _simulate_live_final_over(context, mid, state, pause):
@@ -4690,6 +4749,10 @@ async def _simulate_live_final_over(context, mid, state, pause):
                   else A_PICK_BAT_APPROACH)
         await _ss(context, mid, state, next_action=action)
         try:
+            from services import tournament_commentary as T
+            # Only a persisted, reconciled actual delivery may be submitted.
+            if T.enabled() and T.eligible(state):
+                await T.submit_live_final(state)
             await _reveal_final_ball(context, state, summary)
         except Exception:
             logger.exception("cipl final-ball reveal failed for match %s", mid)
