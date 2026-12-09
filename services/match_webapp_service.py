@@ -2686,7 +2686,7 @@ def approach_scorecard(state, *, official_event=False):
 
 def save_final_scorecard(session, match_id, result_text=None, extra_innings=None,
                          super_over=None, potm=None, archive_loop=None,
-                         arena_state=None):
+                         arena_state=None, archive=True):
     """Snapshot the final scorecard from live state into MatchScorecard so it
     can be viewed read-only after the match. Idempotent. Call at completion,
     BEFORE the live state is cleaned up.
@@ -2707,7 +2707,9 @@ def save_final_scorecard(session, match_id, result_text=None, extra_innings=None
     if existing:
         return True  # already saved
 
-    sc = build_scorecard(match_id, None)  # user_id not needed for full card
+    sc = (approach_scorecard(arena_state)
+          if isinstance(arena_state, dict) and arena_state.get("mode") == "cipl_approach"
+          else build_scorecard(match_id, None))  # user_id not needed
     if not sc.get("ok"):
         # Live state already gone → no scorecard can be snapshotted. The recap
         # path has a live-state fallback, but log so this is visible if it recurs.
@@ -2737,8 +2739,9 @@ def save_final_scorecard(session, match_id, result_text=None, extra_innings=None
     # Archive a human-readable text scorecard (MatchNo<id>.txt) to the Telegram
     # storage channel — once, on first save — for every match that flows through
     # this seam (Mini-App /cm, /cipl, Super Over), complete or abandoned.
-    _archive_text_scorecard(match_id, all_innings, result_text, super_over,
-                            potm=potm, archive_loop=archive_loop)
+    if archive:
+        _archive_text_scorecard(match_id, all_innings, result_text, super_over,
+                                potm=potm, archive_loop=archive_loop)
     return True
 
 
@@ -2879,7 +2882,7 @@ _TEXT_ARCHIVE_TASKS = set()
 
 
 def _archive_text_scorecard(match_id, innings, result_text, super_over=None,
-                            potm=None, archive_loop=None):
+                            potm=None, archive_loop=None, state=None):
     """Best-effort, non-blocking upload of the text scorecard. Schedules the
     async upload on the running loop; silently no-ops if storage is unconfigured
     or there is no running loop."""
@@ -2892,7 +2895,7 @@ def _archive_text_scorecard(match_id, innings, result_text, super_over=None,
         # state in the store at completion time, and none of them had to be
         # changed to say so.
         text = _build_text_scorecard(match_id, innings, result_text, super_over,
-                                     state=mwa.get_state(match_id), potm=potm)
+                                     state=state if state is not None else mwa.get_state(match_id), potm=potm)
         import asyncio
         loop = archive_loop or asyncio.get_running_loop()
         def schedule_upload():
@@ -3770,6 +3773,12 @@ def restore_active_matches(session):
             continue
         # Completed match with lingering live state → clean up.
         if m.status == "completed":
+            # Keep legacy tournament evidence until a durable final card exists.
+            state = mwa.get_state(mid)
+            if (state and state.get("tournament_id") and
+                    state.get("mode") == "cipl_approach" and
+                    not load_final_scorecard(session, mid)):
+                continue
             try:
                 from services.match_state_store import cleanup_state
                 cleanup_state(mwa.fresh_ctx(), mid)
