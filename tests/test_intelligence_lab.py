@@ -24,3 +24,10 @@ def test_snapshot_is_atomic_and_website_needs_no_db(monkeypatch, tmp_path):
         assert client.post("/api/ask", json={"series":1,"season":2,"question":"most runs"}).status_code == 200
         assert client.post("/api/ask", json={"series":1,"season":3,"question":"most runs"}).status_code == 400
     assert project({"name":"X","user_id":99,"record_detail":{}}, ("name",)) == {"name":"X"}
+
+
+def test_qualification_uses_published_standings_only():
+    s, selected = scope(sample(), 1, 2)
+    selected["standings"] = [dict(name="A", points=10, nrr=0.25)]
+    reply = answer(s, selected, "Can A qualify?")
+    assert "10 points" in reply["answer"] and "exact qualification scenarios" in reply["answer"]

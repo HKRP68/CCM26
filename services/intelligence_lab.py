@@ -45,6 +45,18 @@ def answer(series, selected, question):
             ranked = sorted(available, key=lambda p: (-p[metric], p["name"]))[:5]
             return {"answer": "Recorded leaders by " + metric + ": " + ("; ".join(f"{p['name']} — {p[metric]}" for p in ranked) or "No recorded evidence."),
                     "source": "Published player aggregates", "coverage": selected.get("coverage")}
+    if any(w in q for w in ("qualification", "qualify", "standings", "points table", "playoffs", "super 8")):
+        seasons = series["seasons"] if selected is series else [selected]
+        texts = []
+        for season in seasons[-10:]:
+            table = season.get("standings") or []
+            if table:
+                texts.append(season.get("name", "Season") + ": " + "; ".join(
+                    f"{r['name']} — {r.get('points', 'unavailable')} points, NRR {r.get('nrr', 'unavailable')}"
+                    for r in table[:20] if r.get("name")))
+        return {"answer": (" ".join(texts) or "No published standings available.") +
+                " Official standings only; exact qualification scenarios require the existing qualification engine.",
+                "source": "Published season standings"}
     if "chase" in q or "live" in q:
         matches = series["live"]
         if selected is not series:
@@ -57,6 +69,22 @@ def answer(series, selected, question):
                 body += f" Need {max(0,m['target']-m['runs'])} from {max(0,m['overs']*m['balls_per_over']-m['balls'])} legal balls."
             texts.append(body)
         return {"answer": " ".join(texts) or "No published live matches in this snapshot.", "source": "Exported live score snapshots"}
+    # Explicit review by fixture number is deterministic and avoids guessing
+    # which same-team fixture the user means.
+    import re
+    fixture = re.search(r"\bfixture\s+(\d+)\b", q)
+    if fixture and any(w in q for w in ("review", "result", "recap", "why")):
+        matches = [m for m in series.get("matches", []) if str(m.get("fixture_id")) == fixture.group(1)
+                   and (selected is series or m.get("season_id") == selected["id"])]
+        if len(matches) != 1:
+            return {"answer": "Select an unambiguous fixture and season.", "source": "Coverage limitation"}
+        match = matches[0]
+        events = match.get("commentary") or []
+        text = match.get("result") or "Result detail unavailable."
+        if events:
+            text += " Recorded highlights: " + " ".join(e["text"] for e in events[-3:])
+        return {"answer": text + " This is an evidence summary, not a causal explanation.",
+                "source": "Recorded fixture and reconciled delivery highlights"}
     found = [p for p in players if p.get("name") and p["name"].casefold() in q]
     if found:
         found = sorted(found, key=lambda p: -len(p["name"]))[:2]
@@ -65,7 +93,7 @@ def answer(series, selected, question):
             if p.get("ambiguous_identity"):
                 text.append(p["name"] + ": ambiguous player identity; inspect source records.")
                 continue
-            text.append(p["name"] + " — " + ", ".join(f"{k}: {p[k] if p.get(k) is not None else 'unavailable'}" for k in ("runs","average","sr","wickets","economy")))
+            text.append(p["name"] + " — " + ", ".join(f"{k}: {p.get(k) if p.get(k) is not None else 'unavailable'}" for k in ("runs","average","sr","wickets","economy")))
         return {"answer": "; ".join(text), "source": "Published player aggregates", "coverage": selected.get("coverage")}
     return {"answer": "Supported questions: most runs, most wickets, live chase equation, or exact player names (including comparison). Other questions need additional recorded evidence and analyst intents.", "source": "Coverage limitation"}
 

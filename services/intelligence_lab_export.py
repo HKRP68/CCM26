@@ -28,6 +28,37 @@ def project(row, fields):
     return {k: row[k] for k in fields if k in row}
 
 
+def archive_story(game):
+    """Archive highlights only when event totals reconcile with official figures."""
+    from dataclasses import asdict
+    from engine.context_commentary import build_feed
+    if (game.get("analytics") or {}).get("invalid_reason"):
+        return []
+    detail = next((l.get("record_detail") for l in game.get("lines", [])
+                   if isinstance(l.get("record_detail"), dict)), None)
+    if detail is None:
+        return []
+    output = []
+    for innings in (1, 2):
+        lines = build_feed(detail, innings=innings, runs=game.get(f"runs{innings}"),
+                           wickets=game.get(f"inn{innings}_wickets"),
+                           legal_balls=game.get(f"inn{innings}_balls"), limit=30)
+        significant = [line for line in lines if line.topic != "routine"]
+        output.extend(asdict(line) for line in significant[-6:])
+    return output
+
+
+def cached_recap(match):
+    """Read/enqueue only in the exporter; no provider call on this process."""
+    from engine.context_commentary import Line
+    from services.commentary_ai import request_recap
+    try:
+        lines = tuple(Line(**row) for row in match.get("context_commentary", []))
+        return request_recap(lines)
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
 def build(session, ids):
     from services import live_records as L, cricket_portal_statistics as S
     from services import cricket_portal_competitions as C, league_season_service as LS
@@ -50,6 +81,9 @@ def build(session, ids):
         live = L.live_snapshot(session, series, include_context=True)["matches"]
         for match in live:
             match["rivalry"] = rivalry(fixtures, match)
+            recap = cached_recap(match)
+            if recap:
+                match["ai_recap"] = recap
             match["player_history"] = [h for p in match.get("batting", [])
                 if (h := player_history(players, p["name"])) is not None]
         season_rows = []
@@ -69,7 +103,8 @@ def build(session, ids):
                 fixture_id=g.get("fixture_id"), team1=g.get("team1"), team2=g.get("team2"),
                 result=g.get("result"), date=g.get("date"), pitch=g.get("pitch"),
                 venue=g.get("venue"), ball_format=g.get("ball_format"),
-                players=[project(l, SCORE_FIELDS) for l in g.get("lines", [])]))
+                players=[project(l, SCORE_FIELDS) for l in g.get("lines", [])],
+                commentary=archive_story(g)))
         result.append(dict(id=series.id, name=series.name, seasons=season_rows,
                            players=players, fixtures=fixtures, live=live, matches=match_cards,
                            coverage=S._coverage(games, legacy)))
