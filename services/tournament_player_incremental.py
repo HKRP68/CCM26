@@ -116,11 +116,15 @@ def append_player_stats(session, tid, match):
             aggregate[key] = merge_contribution(aggregate.get(key), json.loads(row.aggregate_json))
         from services.player_stats_service import existing_player_ids
         valid_ids = existing_player_ids(session, [a.get("player_id") for a in aggregate.values()])
+        from models import Player
+        names = dict(session.query(Player.id, Player.name).filter(Player.id.in_(valid_ids)).all()) if valid_ids else {}
         # Master-only identities cannot be reconstructed from a detached aggregate
         # row; use a full rebuild on later appends to avoid duplicate rows.
         for key, acc in aggregate.items():
             if acc.get("player_id") is not None and int(acc["player_id"]) not in valid_ids:
                 acc = dict(acc, player_id=None)
+            elif acc.get("player_id") is not None:
+                acc = dict(acc, name=names[int(acc["player_id"])])
             existing = old.get(key)
             if acc.get("user_id") is None:
                 if existing:
