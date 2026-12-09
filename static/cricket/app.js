@@ -2368,7 +2368,12 @@ function renderContextCommentary() {
   for (const row of rows.slice(-30).reverse()) {
     const item = document.createElement('p');
     item.setAttribute('role', 'listitem');
-    item.textContent = row.runs + '/' + row.wickets + ' · ' + row.legal_balls + ' legal balls — ' + row.text;
+    const heading = document.createElement('strong');
+    heading.textContent = row.heading || (row.runs + '/' + row.wickets + ' · ' + row.legal_balls + ' legal balls');
+    const text = document.createElement('span');
+    text.textContent = row.text;
+    text.style.display = 'block';
+    item.append(heading, text);
     list.append(item);
   }
   ai.replaceChildren();

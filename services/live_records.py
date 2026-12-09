@@ -118,7 +118,8 @@ def live_snapshot(session, series, season=None, *, include_context=False):
                         legal_balls=balls, target=_number(state.get("target")) or None,
                         quota=_number(state.get("overs")) * bpu, limit=30)
                     if lines:
-                        context_feed = [asdict(line) for line in lines]
+                        from services.tournament_commentary import decorate
+                        context_feed = [asdict(line) for line in decorate(lines, state)]
             except Exception:
                 # The public live scoreboard remains available if telemetry is incomplete.
                 pass

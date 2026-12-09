@@ -70,6 +70,8 @@ def capture(state, before, outcome, *, dismissed=None):
                                                   legal=before['legal'],runs=before['runs']))
     row = {k:before[k] for k in ('innings','phase','team','opponent','batter','batter_id','rid','bowler','bowler_id','bid','pair')}
     row['bowler_style'] = before.get('bowler_style')
+    if illegal:
+        row['extra_type'] = kind
     row.update(seq=len(stream)+1,legal=not illegal,
                team_runs=int(state.get('total_runs') or 0)-before['runs'],
                bat_runs=int(bat.get('runs') or 0)-before['bat_runs'],
