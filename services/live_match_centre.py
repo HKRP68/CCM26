@@ -77,6 +77,19 @@ def capture(state, final=None):
     data.update(innings_cards=innings,final=final,live_balls=_legal_balls(state.get("bowl_stats")),
                 first_balls=_legal_balls(state.get("inn1_bowl_stats")),
                 player_lines=deepcopy(_collect_player_lines(state)))
+    from engine import context_commentary
+    if context_commentary.enabled():
+        # Bounded deterministic read of the existing recorded stream. Do not
+        # publish private state or depend on an external commentary provider.
+        try:
+            from services.record_telemetry import detail
+            quota = 100 if data.get("ball_format") == "The100" else int(data.get("overs") or 0) * 6
+            data["context_commentary"] = context_commentary.build_feed(
+                detail(state), innings=data.get("innings"), runs=data.get("total_runs"),
+                wickets=data.get("total_wickets"), legal_balls=data["live_balls"],
+                target=None if final else data.get("target"), quota=quota)
+        except Exception:
+            logger.debug("Context commentary unavailable", exc_info=True)
     return data
 
 
@@ -372,6 +385,10 @@ def render(data, tour=None):
         blocks.append(R.paragraph(R.bold(equation)))
     def section(title,sub):
         blocks.append(R.details(R.bold(title),sub or [R.paragraph("Not available from recorded match evidence.")]))
+    commentary = data.get("context_commentary") or ()
+    if commentary and not data.get("decider"):
+        blocks.append(R.paragraph([R.bold("🎙 Match story: "), commentary[-1].text]))
+        section("🎙 Recent commentary", [R.paragraph(f"{line.runs}/{line.wickets} · {line.legal_balls} legal balls — {line.text}") for line in commentary])
     rows=tour.get("rows") or []
     names={r["id"]:r["short_name"] for r in rows}
     current=[r for r in rows if r["id"] in set(tour.get("sides",{}).values())]
@@ -483,6 +500,8 @@ def render(data, tour=None):
         top=[f"{names[r['id']]}: {_target_text(r,ctx)}" for r in ctx["rivals"][:3]]
         if top:
             text.append(escape(names[team]+": "+" · ".join(top)))
+    if commentary and not data.get("decider"):
+        text.append(escape("Match story: " + commentary[-1].text))
     text.append("Use the existing View Match button for the full scorecard.")
     return blocks,"\n".join(text)
 
