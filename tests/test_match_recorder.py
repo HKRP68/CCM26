@@ -43,3 +43,8 @@ def test_private_requires_explicit_opt_in(monkeypatch):
     assert not eligible({"chat_id":101,"mode":"cipl_approach"})
     monkeypatch.setenv("RECORDER_PRIVATE_MATCHES","1")
     assert eligible({"chat_id":101,"mode":"cipl_approach"})
+
+
+def test_first_innings_archive_after_event_transition():
+    state={"mode":"cipl_approach","innings":2,"approach_log":[],"inn1_approach_log":[{"innings":1,"over":20}]}
+    assert latest_over(state)==(1,20)

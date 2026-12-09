@@ -49,14 +49,16 @@ def latest_over(state):
         return None
     if state.get("mode")=="cipl_approach" or "approach_log" in state:
         log=state.get("approach_log") or []
+        expected=innings
         if not log and innings==2:
             log=state.get("inn1_approach_log") or []
+            expected=1
         if not isinstance(log,list) or not log or not isinstance(log[-1],dict):
             return None
         last=log[-1]
         over=last.get("over")
         inn=last.get("innings")
-        if inn not in (1,2) or not isinstance(over,int) or over<=0:
+        if inn!=expected or not isinstance(over,int) or over<=0:
             return None
         return inn,over
     # Regular ball-by-ball engine: an over is complete only after the
@@ -148,6 +150,8 @@ def render_text(mid,kind,data):
     final=kind=="final"
     if final:
         header="CMU MASTER MATCH RECORDER — OFFICIAL RESULT SNAPSHOT"
+    elif kind=="super_over":
+        header="CMU MASTER MATCH RECORDER — SUPER OVER INNINGS EVIDENCE"
     else:
         header=f"CMU MASTER MATCH RECORDER — LIVE EVIDENCE (innings {data['innings']}, over {data['over']})"
     identity=data.get("identity") or f"Match #{mid}"
@@ -178,6 +182,10 @@ def render_text(mid,kind,data):
                         if isinstance(row,dict) and row:
                             lines += _rows([{"name":player.get("name"),**{k:v for k,v in row.items() if k in ("runs","balls","fours","sixes","out","how_out","wickets","maidens","overs_done")}}],
                                 ("name","runs","balls","fours","sixes","out","how_out","wickets","maidens","overs_done"))
+    for inning in (data.get("card") or {}).get("innings",[]):
+        if isinstance(inning,dict) and inning.get("super_over"):
+            lines += ["",f"SUPER OVER ROUND {inning.get('round','?')} — {inning.get('bat_team','Unknown')}",
+                      *_rows(inning.get("deliveries"),("ball","over","runs","wicket","commentary","text","batter","bowler","eventKey"))]
     lines += ["", "PLAYING XI (recorded names)"]
     for key in ("inn1_bat_xi","inn1_bowl_xi","bat_xi","bowl_xi"):
         players=state.get(key)
@@ -283,15 +291,64 @@ def capture_event(session,namespace,event_id,original_state,*,final=False,result
         state=dict(original_state,match_id=mid)
         identity=f"Event-{namespace}-{raw_id}"
         marker=latest_over(state)
-        # Event Super Overs reset innings/over numbers, so use a separate key.
+        # On the regulation -> Super Over transition, the engine replaces
+        # state in place. Its pinned regulation snapshot still has the last over.
         round_no=int(state.get("event_super_over_round") or 0)
         prefix=f"SO{round_no}-" if round_no else ""
+        regulation=state.get("event_regulation")
         with session.begin_nested():
-            if marker:
+            if round_no==1 and isinstance(regulation,dict) and not marker:
+                reg=dict(regulation,match_id=mid)
+                mark=latest_over(reg)
+                if mark:
+                    inn,over=mark
+                    _insert(session,mid,reg,f"I{inn}-O{over}","over",
+                            dict(innings=inn,over=over,identity=identity))
+            if marker and (not round_no or _flag("RECORDER_SUPER_OVER")):
                 inn,over=marker
                 _insert(session,mid,state,f"{prefix}I{inn}-O{over}","over",
                         dict(innings=inn,over=over,identity=identity))
             if final:
-                _insert(session,mid,state,"FINAL-TXT","final",dict(identity=identity,result_text=result_text))
+                extra=dict(identity=identity,result_text=result_text)
+                # Retain decided event Super Over innings in final archive.
+                super_over=state.get("event_super_over")
+                if isinstance(super_over,dict):
+                    from services.match_webapp_service import approach_scorecard
+                    card=approach_scorecard(state)
+                    extra["card"]=dict(innings=list(card.get("innings") or [])+list(super_over.get("innings") or []),
+                                       super_over=super_over)
+                _insert(session,mid,state,"FINAL-TXT","final",extra)
     except Exception:
         logger.exception("Event recorder enqueue failed namespace=%s id=%s",namespace,event_id)
+
+
+def capture_super_over_innings(mid,chat_id,innings,round_no,innings_no):
+    """The standalone SO engine has no per-over MatchState save. Queue a
+    cumulative public card at its existing completed-innings boundary.
+    No raw SO state, Telegram calls, or change to match settlement.
+    """
+    if not enabled() or not _flag("RECORDER_SUPER_OVER"):
+        return
+    try:
+        if int(chat_id or 0)>=0 and not _flag("RECORDER_PRIVATE_MATCHES",False):
+            return
+        from database import get_session
+        from models import Match
+        session=get_session()
+        try:
+            match=session.get(Match,mid)
+            if not match or not innings:
+                return
+            state=dict(match_id=mid,chat_id=chat_id,tournament_id=match.tournament_id,
+                       mode="super_over",bat_team_name=innings[-1].get("bat_team"),
+                       bowl_team_name=innings[-1].get("bowl_team"),total_runs=innings[-1].get("runs"),
+                       total_wickets=innings[-1].get("wickets"))
+            if not eligible(state):
+                return
+            _insert(session,mid,state,f"SO{round_no}-I{innings_no}","super_over",
+                    dict(card={"innings":innings},innings=innings_no,over=1))
+            session.commit()
+        finally:
+            session.close()
+    except Exception:
+        logger.exception("Recorder Super Over evidence enqueue failed match=%s",mid)

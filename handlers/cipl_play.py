@@ -3347,6 +3347,17 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         from handlers.super_over import resume_forfeited_super_over
         return await resume_forfeited_super_over(context, mid, state)
     action = await _get_next_action(context, mid)
+    # A stale runtime state after pause/settlement is not authority to
+    # restart the clock or bowl another over. Check only for manual recovery
+    # to avoid a new DB read in the heartbeat hot path.
+    if not only_if_stalled:
+        status = await asyncio.to_thread(_match_row_status,mid)
+        if status not in ("active","playing","in_progress"):
+            if status=="completed" and action==A_COMPLETED:
+                pass  # allow the existing verified terminal cleanup below
+            else:
+                logger.warning("Manual resume blocked for match %s status=%s",mid,status)
+                return False
     if action == A_COMPLETED:
         if state.get("tournament_id"):
             from handlers.tournament_recovery import has_final_card
@@ -3395,10 +3406,14 @@ async def _resume_locked(context, mid, only_if_stalled=False):
         elif action == A_PICK_BAT_APPROACH and state.get("current_bowler"):
             await _prompt_bat_approach(context, mid, state)
         else:
-            # A_PICK_CIPL_BOWLER, an unknown action, or a missing bowler all
-            # resume cleanly from the start of the over (bowler selection).
+            # At the start of an over a stale pointer can safely re-show
+            # bowler selection. Never reset a bowler mid-over just because
+            # a stored pointer or bowler is malformed.
+            if int(state.get("current_ball") or 0)>0 or state.get("over_in_progress"):
+                logger.warning("CIPL partial over requires explicit repair match=%s action=%s",mid,action)
+                return False
             await _prompt_bowler(context, mid, state, first=True)
-        return True
+        return state.get("prompt_delivered") is not False
     except Exception:
         logger.exception("cipl_resume failed for match %s", mid)
         return False
@@ -3586,8 +3601,8 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ok = await resume_super_over(context, found_mid)
         if not ok:
             await update.message.reply_text(
-                "⚠️ Couldn't re-show the Super Over right now. Please try again, "
-                "or ask an admin to /removematch you if it stays stuck.")
+                "⚠️ Couldn't re-show the Super Over right now. Please try again. "
+                "If it stays stuck, ask an admin to inspect its evidence; do not clear it.")
         return
 
     # Label the resume after whichever mode this match is (Lets Play vs cipl).
