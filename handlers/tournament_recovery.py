@@ -168,7 +168,7 @@ def _validate_live_fixture(mid, state):
         session.close()
 
 
-def _repair_stopped(mid):
+def _repair_stopped(mid, *, missing_live=False):
     """Finalize a falsely stopped match's tournament records in one transaction.
 
     Do not repeat career totals, wallet payouts or penalties for legacy rows:
@@ -181,8 +181,11 @@ def _repair_stopped(mid):
     session = get_session()
     try:
         match = session.get(Match, mid, with_for_update=True)
-        if not match or match.status not in STOPPED_STATUSES:
+        allowed = ("active", "playing", "in_progress") if missing_live else STOPPED_STATUSES
+        if not match or match.status not in allowed:
             raise RecoveryError("Match status changed; retry recovery.")
+        if missing_live and session.query(MatchState).filter_by(match_id=mid).first():
+            raise RecoveryError("Live state reappeared; retry normal recovery.")
         if match.end_reason not in (None, END_AUTO, END_PAUSED):
             raise RecoveryError("Explicit admin/player termination cannot be overwritten automatically.")
         if (match.winner_id is not None or match.loser_id is not None
@@ -400,6 +403,7 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
         await msg.reply_text("Usage: /recovermatch #123")
         return
     mid = int(token)
+    partial_accounting = False
     try:
         async with get_match_lock(mid):
             status, state, end_reason, source = await asyncio.to_thread(_inspect, mid)
@@ -413,17 +417,19 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
                     raise RecoveryError("Super Over is active. Use /rcl.")
                 live_state = await _gs(context, mid)
                 if not live_state:
-                    raise RecoveryError("Active match has no live state. "
-                                        "Final checkpoint may require admin reconciliation.\n"
-                                        + await asyncio.to_thread(_summary_diagnostic, mid))
-                state = live_state
-                validate_terminal(mid, state)
-                await asyncio.to_thread(_validate_live_fixture, mid, state)
-                await _complete_match(context, mid, state, recovery=True)
-                # Explicit recovery delivers both files and reports their
-                # individual outcomes rather than relying on best-effort sends.
-                state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
-                    _repair_completed, mid)
+                    # Only a verified terminal backup, with no live row and no
+                    # existing settlement, can use this non-gameplay path.
+                    validate_terminal(mid, state)
+                    state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
+                        _repair_stopped, mid, missing_live=True)
+                    partial_accounting = True
+                else:
+                    state = live_state
+                    validate_terminal(mid, state)
+                    await asyncio.to_thread(_validate_live_fixture, mid, state)
+                    await _complete_match(context, mid, state, recovery=True)
+                    state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
+                        _repair_completed, mid)
                 files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             elif status == "completed":
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
@@ -455,7 +461,7 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
     lines = [f"Match #{mid} — recovery", "Official fixture and final scorecard: verified",
              "Tournament accounting: " + ("repaired" if repaired else "recorded"),
              "Original match ID preserved; no duplicate reward awarded."]
-    if status in STOPPED_STATUSES:
+    if status in STOPPED_STATUSES or partial_accounting:
         lines.append("Recovered from " + source + " (previous status: " + status + ").")
         lines.append("Career totals, wallet rewards and penalties were not replayed; review separately.")
     for name, content in files:
