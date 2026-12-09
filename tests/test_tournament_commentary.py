@@ -80,3 +80,9 @@ def test_invalid_response_unknown_usage_and_no_retry(monkeypatch,tmp_path):
     assert not T.claim(path,int(time.time()))
     with Q._connect(path) as db:
         assert db.execute("SELECT charged,status FROM death_overs").fetchone()==(T.RESERVE,"failed")
+
+
+def test_analytical_choice_uses_exact_chase_equation():
+    assert T.contextual_clause(["six",174,5,109],2,{"innings":2,"quota":20,"target":186}) == "The equation is now 12 from 11 legal balls."
+    assert T.contextual_clause(["runs",186,5,110],2,{"innings":2,"quota":20,"target":186}) == "The recorded target has been reached."
+    assert T.contextual_clause(["dot",174,5,109],0,{"innings":2,"quota":20,"target":186}) == ""

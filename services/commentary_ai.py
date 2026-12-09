@@ -108,7 +108,8 @@ def request_recap(lines):
 
 
 def payload(lines):
-    return {"lines": [asdict(line) for line in lines], "aiRecap": request_recap(lines)}
+    # Evidence hashes are internal cache keys, not public UI data.
+    return {"lines": [{k: v for k, v in asdict(line).items() if k != "evidence"} for line in lines], "aiRecap": None}
 
 
 def claim(path, now, *, max_hour=MAX_HOUR):

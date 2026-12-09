@@ -116,10 +116,11 @@ def live_snapshot(session, series, season=None, *, include_context=False):
                     lines = context_commentary.build_feed(detail(state), innings=_number(state.get("innings")) or 1,
                         runs=_number(state.get("total_runs")), wickets=_number(state.get("total_wickets")),
                         legal_balls=balls, target=_number(state.get("target")) or None,
-                        quota=_number(state.get("overs")) * bpu, limit=30)
+                        quota=_number(state.get("overs")) * bpu, limit=108)
                     if lines:
                         from services.tournament_commentary import decorate
-                        context_feed = [asdict(line) for line in decorate(lines, state)]
+                        context_feed = [{k: v for k, v in asdict(line).items() if k != "evidence"}
+                                        for line in decorate(lines, state)]
             except Exception:
                 # The public live scoreboard remains available if telemetry is incomplete.
                 pass

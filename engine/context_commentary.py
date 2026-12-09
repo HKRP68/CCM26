@@ -39,6 +39,7 @@ class Line:
     over_number: int = 0
     outcome: str = ""
     evidence: str = ""
+    ai_assisted: bool = False
 
 
 def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
@@ -70,6 +71,7 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
         return ()
     if any(a["innings"] > b["innings"] for a, b in zip(events, events[1:])):
         return ()
+    unit_size = 5 if detail.get("ball_format") == "The100" else 6
     rows = [e for e in events if e["innings"] == innings]
     if not rows:
         return ()
@@ -110,7 +112,7 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
         before_bat = bat[rid]
         bat[rid] += br
         total += tr
-        over_number = legal // 6 + 1
+        over_number = legal // unit_size + 1
         legal += int(event["legal"])
         lost += int(wicket)
         if lost > 10:
@@ -191,6 +193,9 @@ def build_feed(detail, *, innings, runs, wickets, legal_balls, target=None,
         from services.player_name_display import compact_player_name
         if wicket:
             marker, outcome = ("W" + (f" + {tr}" if tr else "")), "wicket"
+            if not event["legal"]:
+                kind = event.get("extra_type")
+                marker += " " + ("WD" if kind == "wide" else "NB" if kind == "noball" else "EXTRA")
         elif not event["legal"]:
             kind = event.get("extra_type")
             marker = f"{tr} {'WD' if kind == 'wide' else 'NB' if kind == 'noball' else 'EXTRA'}"

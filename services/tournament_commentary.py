@@ -9,7 +9,6 @@ restarts, retries or edited scorecards. Unknown usage retains its reservation.
 from contextlib import closing
 from dataclasses import replace
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -204,6 +203,26 @@ def valid_batch(batch):
     return True
 
 
+def contextual_clause(fact, choice, batch):
+    """Render a chosen reaction using actual score and resources, not invented facts."""
+    kind, runs, wickets, balls = fact
+    if choice == 0:
+        return ""
+    if choice == 1:
+        return PHRASES[kind][1]
+    left = max(0, batch["quota"] * 6 - balls)
+    target = batch.get("target")
+    if batch["innings"] == 2 and type(target) is int and target > 0:
+        need = max(0, target-runs)
+        if need == 0:
+            return "The recorded target has been reached."
+        if left:
+            return f"The equation is now {need} from {left} legal balls."
+    if batch["innings"] == 1 and left:
+        return f"The score is {runs}/{wickets}, with {left} scheduled legal balls remaining."
+    return PHRASES[kind][2]
+
+
 def valid_selection(batch, value):
     return (valid_batch(batch) and isinstance(value, dict) and set(value) == {"choices"}
             and isinstance(value["choices"], list) and len(value["choices"]) == len(batch["facts"])
@@ -290,11 +309,17 @@ def decorate(lines, state):
             if not valid_selection(batch, value) or batch["quota"] != state["overs"]:
                 continue
             for key, fact, choice in zip(batch["evidence"], batch["facts"], value["choices"]):
-                lookup[tuple(key)] = PHRASES[fact[0]][choice]
+                lookup[tuple(key)] = contextual_clause(fact, choice, batch)
         output = []
         for line in lines:
             extra = lookup.get((line.seq, line.evidence))
-            output.append(replace(line, text=line.text+" "+extra) if extra else line)
+            if (line.seq, line.evidence) in lookup:
+                text = line.text
+                if extra and extra.casefold() not in text.casefold():
+                    text += " " + extra
+                output.append(replace(line, text=text, ai_assisted=True))
+            else:
+                output.append(line)
         return tuple(output)
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
         return tuple(lines)

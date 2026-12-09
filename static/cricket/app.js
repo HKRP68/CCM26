@@ -2365,7 +2365,7 @@ function renderContextCommentary() {
   const ai = document.getElementById('context-commentary-ai');
   headline.textContent = rows.at(-1)?.text || '';
   list.replaceChildren();
-  for (const row of rows.slice(-30).reverse()) {
+  for (const row of rows.slice(-108).reverse()) {
     const item = document.createElement('p');
     item.setAttribute('role', 'listitem');
     const heading = document.createElement('strong');
@@ -2374,6 +2374,11 @@ function renderContextCommentary() {
     text.textContent = row.text;
     text.style.display = 'block';
     item.append(heading, text);
+    if (row.ai_assisted) {
+      const marker = document.createElement('small');
+      marker.textContent = 'AI-assisted';
+      item.append(marker);
+    }
     list.append(item);
   }
   ai.replaceChildren();
