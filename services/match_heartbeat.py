@@ -85,14 +85,8 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             A_INNINGS_BREAK, A_COMPLETED,
         )
         from database import get_session
-        from models import MatchState
         now = datetime.utcnow()
-
-        session = get_session()
-        try:
-            states = session.query(MatchState).all()
-        finally:
-            session.close()
+        states = await asyncio.to_thread(_active_state_rows)
 
         # Sync the flag — if DB shows no states, clear the in-memory hint
         # so the next tick can fast-skip.
@@ -118,7 +112,7 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             mem = context.bot_data.get(_mem_key(mid))
             if not mem:
                 # Cold cache — get_state will repopulate
-                mem = get_state(context, mid)
+                mem = await asyncio.to_thread(get_state, context, mid)
             if not mem:
                 continue
 
@@ -126,7 +120,7 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             # endpoints, NOT by the bot. Don't re-render bot prompts or
             # auto-decide them here — that would double-drive the match.
             # (A separate webapp timeout sweep handles abandoned Mini-App matches.)
-            if mem.get("played_via") == "webapp":
+            if mem.get("played_via") == "webapp" or mem.get("recovery_quarantine"):
                 continue
 
             # Challenge League (/cipl) and Lets Play matches run their own
@@ -213,17 +207,32 @@ async def _recover_cipl(context, mid):
         logger.info("heartbeat resumed stalled Challenge League match %s", mid)
 
 
+def _active_state_rows():
+    from database import get_session
+    from models import Match, MatchState
+    from services.match_state_store import A_COMPLETED
+    session = get_session()
+    try:
+        return (session.query(MatchState).join(Match, Match.id == MatchState.match_id)
+                .filter(Match.status.in_(("active", "playing", "in_progress")),
+                        MatchState.next_action != A_COMPLETED).all())
+    finally:
+        session.close()
+
+
 def _live_cipl_match_ids():
     """Match ids of every saved, unfinished over-by-over match (blocking)."""
     import json
     from database import get_session
-    from models import MatchState
+    from models import Match, MatchState
     from services.match_state_store import A_COMPLETED
 
     session = get_session()
     try:
         rows = (session.query(MatchState.match_id, MatchState.next_action,
                               MatchState.state_json)
+                .join(Match, Match.id == MatchState.match_id)
+                .filter(Match.status.in_(("active", "playing", "in_progress")))
                 .order_by(MatchState.match_id).all())
     finally:
         session.close()
@@ -236,7 +245,8 @@ def _live_cipl_match_ids():
         except (TypeError, ValueError):
             continue
         if (isinstance(state, dict) and state.get("mode") == "cipl_approach"
-                and state.get("played_via") != "webapp"):
+                and state.get("played_via") != "webapp"
+                and not state.get("recovery_quarantine")):
             mids.append(mid)
     return mids
 
