@@ -34,8 +34,14 @@ ANGLES = {
 }
 
 
-def enabled():
+def configured():
+    """Deployment permission, independent of the runtime pause."""
     return os.getenv("CMU_AI_COMMENTARY", "").strip().lower() in ("1", "true", "yes")
+
+
+def enabled():
+    from services import ai_control
+    return configured() and ai_control.allowed(_path())
 
 
 def _path():

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from engine import context_commentary as C
 from services import commentary_ai as queue
+from services import ai_control
 from services import commentary_broadcast as B
 
 logger = logging.getLogger(__name__)
@@ -133,12 +134,16 @@ def initialize(path):
         db.execute("CREATE INDEX IF NOT EXISTS death_status ON death_overs(status,created)")
         from services import tournament_director as D
         D.initialize(db)
+        ai_control.initialize(db)
 
 
 def enqueue(path, match_id, batch):
     now = int(time.time())
     data = json.dumps(batch, separators=(",", ":"))
     with closing(queue._connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not ai_control.allowed_in(db):
+            return False
         inserted = db.execute("""INSERT OR IGNORE INTO death_overs(match_id,innings,over_no,created,payload)
             SELECT ?,?,?,?,? WHERE
             (SELECT COUNT(*) FROM death_overs WHERE status='pending') < ?
@@ -291,6 +296,8 @@ def valid_selection(batch, value):
 def claim(path, now):
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if not ai_control.allowed_in(db):
+            return None
         db.execute("UPDATE death_overs SET status='expired' WHERE status='pending' AND created < ?", (now-JOB_TTL,))
         from services import tournament_director as D
         if D.hourly(db, now) >= MAX_HOUR:
@@ -317,10 +324,12 @@ def finish(path, key, batch, value, usage):
     charged = usage if type(usage) is int and usage > 0 else RESERVE
     ok = valid_selection(batch, value)
     with closing(queue._connect(path)) as db, db:
-        db.execute("""UPDATE death_overs SET status=?,charged=?,selection=?
+        if not ai_control.allowed_in(db):
+            ok = False
+        changed = db.execute("""UPDATE death_overs SET status=?,charged=?,selection=?
             WHERE match_id=? AND innings=? AND over_no=? AND status='running'""",
-            ("done" if ok else "failed", charged, json.dumps(value) if ok else None, *key))
-    return ok
+            ("done" if ok else "failed", charged, json.dumps(value) if ok else None, *key)).rowcount
+    return ok and changed == 1
 
 
 def completion_url():
@@ -385,6 +394,9 @@ def choose(batch, api_key, model):
             "response_format":{"type":"json_object"}, "max_completion_tokens":MAX_COMPLETION}
     if len(json.dumps(body, separators=(",", ":")).encode()) > MAX_BODY_BYTES:
         logger.warning("AI commentary prompt exceeds compact size limit; using local broadcast")
+        return None, None
+    # Recheck at the actual outbound boundary, not just at enqueue/claim.
+    if not queue.enabled():
         return None, None
     response = requests.post(endpoint,
         headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,45),
@@ -487,7 +499,8 @@ def parent_alive():
 
 def run_worker():
     path, key, model = queue._path(), os.getenv("OPENAI_API_KEY"), os.getenv("CMU_COMMENTARY_MODEL")
-    if not enabled() or not all((path,key,model)):
+    # A paused worker must still start after restart so /aion needs no restart.
+    if not C.enabled() or not queue.configured() or not all((path,key,model)):
         raise SystemExit("Set CMU_CONTEXT_COMMENTARY_V2=1, CMU_AI_COMMENTARY=1, CMU_COMMENTARY_QUEUE_PATH, OPENAI_API_KEY and CMU_COMMENTARY_MODEL")
     try:
         completion_url()

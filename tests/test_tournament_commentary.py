@@ -105,7 +105,11 @@ def test_invalid_api_base_never_falls_back(monkeypatch):
             T.completion_url()
 
 
-def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
+def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch, tmp_path):
+    path = str(tmp_path / "queue.sqlite")
+    monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH", path)
+    monkeypatch.setenv("CMU_AI_COMMENTARY", "1")
+    T.initialize(path)
     import requests
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.tokenn.pro/v1")
     calls = []
@@ -138,7 +142,11 @@ def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
     assert options["json"]["response_format"] == {"type": "json_object"}
 
 
-def test_gateway_redirect_is_not_followed(monkeypatch):
+def test_gateway_redirect_is_not_followed(monkeypatch, tmp_path):
+    path = str(tmp_path / "queue.sqlite")
+    monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH", path)
+    monkeypatch.setenv("CMU_AI_COMMENTARY", "1")
+    T.initialize(path)
     import pytest
     import requests
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.tokenn.pro/v1")
