@@ -350,6 +350,7 @@ def purge_player_references(session, player, *, refund=True):
     pid = player.id
     name = player.name
     rating = player.rating
+    _purge_challenge_and_pending_references(session, pid)
 
     # 1) Roster rows — refund owners, return traits, clear trade/captain refs.
     roster_rows = session.query(UserRoster).filter(UserRoster.player_id == pid).all()
@@ -376,6 +377,8 @@ def purge_player_references(session, player, *, refund=True):
                 user.roster_count = max(0, (user.roster_count or 0) - 1)
                 if user.captain_roster_id == row.id:
                     user.captain_roster_id = None
+                if user.vice_captain_roster_id == row.id:
+                    user.vice_captain_roster_id = None
                 if refund:
                     sv = get_sell_value(rating)
                     user.total_coins = (user.total_coins or 0) + sv
@@ -413,3 +416,76 @@ def purge_player_references(session, player, *, refund=True):
         renumber_roster(session, user_id)
     session.flush()
     return refunded_users
+
+
+def _purge_challenge_and_pending_references(session, pid):
+    """Remove selectable references, but never rewrite played match evidence.
+
+    Live auction/draft financial records and pending prizes must be resolved
+    before deletion, rather than silently dropping a purchased player.
+    """
+    import json
+    from models import (ChallengePlayer, UserTeamLastXI, TournamentTeam,
+                        TournamentInjury, BuyConfirmation, Giveaway, MiniappGift,
+                        AuctionLot, AuctionSeason, AuctionTarget, DraftPlayer,
+                        PlayerDraft, ODIPlayerInnings)
+    from sqlalchemy import or_
+
+    # Serialize deletion with finalization's catalogue key-share locks.
+    session.query(Player.id).filter_by(id=pid).with_for_update().first()
+    if (session.query(AuctionLot.id).join(AuctionSeason, AuctionLot.season_id == AuctionSeason.id)
+            .filter(AuctionLot.player_id == pid,
+                    AuctionSeason.status.in_(("setup", "live", "paused"))).first()):
+        raise ValueError("Player is in an unfinished auction. Resolve the lot before deleting.")
+    if (session.query(DraftPlayer.id).join(PlayerDraft, DraftPlayer.draft_id == PlayerDraft.id)
+            .filter(DraftPlayer.source_player_id == pid,
+                    PlayerDraft.status.in_(("setup", "live", "paused"))).first()):
+        raise ValueError("Player is in an unfinished draft. Resolve the pick before deleting.")
+    if session.query(Giveaway.id).filter(Giveaway.prize_player_id == pid,
+            Giveaway.status.in_(("scheduled", "running"))).first():
+        raise ValueError("Player is a pending giveaway prize. Resolve the giveaway before deleting.")
+    if session.query(MiniappGift.id).filter(MiniappGift.player_id == pid,
+            MiniappGift.claimed_at.is_(None)).first():
+        raise ValueError("Player is an unclaimed gift. Resolve the gift before deleting.")
+    # ODI innings are immutable career evidence with a non-null FK; do not
+    # destroy them or silently move them to another player.
+    if session.query(ODIPlayerInnings.match_id).filter_by(player_id=pid).first():
+        raise ValueError("Player has ODI innings records; deactivate the card instead.")
+
+    # Include legacy JSON-only links, but never remove a different valid card
+    # simply because its outdated JSON points at this ID.
+    rows = session.query(ChallengePlayer).filter(or_(
+        ChallengePlayer.source_player_id == pid,
+        ChallengePlayer.source_player_id.is_(None))).all()
+    removed = {}
+    for cp in rows:
+        try:
+            details = json.loads(cp.details_json or "{}")
+        except (ValueError, TypeError):
+            details = {}
+        legacy_pid = details.get("source_player_id") if isinstance(details, dict) else None
+        if cp.source_player_id != pid and str(legacy_pid) != str(pid):
+            continue
+        removed.setdefault(cp.team_id, set()).add(cp.id)
+        session.delete(cp)
+    for team_id, roster_ids in removed.items():
+        for xi in session.query(UserTeamLastXI).filter_by(team_id=team_id):
+            try:
+                ids = json.loads(xi.player_ids)
+                if not isinstance(ids, list):
+                    raise ValueError("invalid XI")
+                xi.player_ids = json.dumps([i for i in ids if str(i) not in {str(r) for r in roster_ids}])
+            except (TypeError, ValueError):
+                # Discard unusable selection preferences, not match snapshots.
+                session.delete(xi)
+        for team in session.query(TournamentTeam).filter_by(challenge_team_id=team_id):
+            if team.captain_roster_id in roster_ids or team.captain_player_id == pid:
+                team.captain_roster_id = None
+                team.captain_player_id = None
+        session.query(TournamentInjury).filter(
+            TournamentInjury.roster_id.in_(roster_ids)).delete(synchronize_session=False)
+    session.query(BuyConfirmation).filter_by(player_id=pid).delete(synchronize_session=False)
+    session.query(AuctionTarget).filter_by(player_id=pid).delete(synchronize_session=False)
+    session.query(Giveaway).filter_by(prize_player_id=pid).update(
+        {Giveaway.prize_player_id: None}, synchronize_session=False)
+    session.flush()
