@@ -391,6 +391,8 @@ def render(data, tour=None):
     if commentary and not data.get("decider"):
         blocks.append(R.paragraph([R.bold("🎙 Match story: "), commentary[-1].text]))
         sub = [R.paragraph(f"{line.runs}/{line.wickets} · {line.legal_balls} legal balls — {line.text}") for line in commentary]
+        from services.commentary_context import tournament_story
+        sub.extend(R.paragraph(line) for line in tournament_story(tour))
         recap = data.get("context_ai_recap")
         if recap:
             sub.insert(0, R.paragraph([R.bold("AI-selected analysis · " + recap["heading"] + ": "), recap["score"] + " · " + str(recap["legalBalls"]) + " legal balls — " + recap["text"]]))

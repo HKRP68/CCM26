@@ -6,6 +6,7 @@ The application renders the selection against the exact verified facts.
 """
 from contextlib import closing
 from dataclasses import asdict
+from services import commentary_narration
 import hashlib
 import json
 import logging
@@ -68,17 +69,22 @@ def _facts(lines):
     # leave the process. The model sees only public event categories and counts.
     facts = [{"topic": x.topic, "runs": x.runs, "wickets": x.wickets,
               "legal_balls": x.legal_balls} for x in selected]
+    if commentary_narration.active():
+        facts[-1]["narration_style"] = commentary_narration.style()
     return selected, facts
 
 
 def validate(facts, selection):
-    if not isinstance(selection, dict) or set(selection) != {"angle", "earlier"}:
+    if not isinstance(selection, dict) or set(selection) not in ({"angle", "earlier"}, {"angle", "earlier", "narration"}):
         return False
     angle, earlier = selection["angle"], selection["earlier"]
     options = ANGLES.get(facts[-1]["topic"], ())
-    return (type(angle) is int and 0 <= angle < len(options)
+    core = (type(angle) is int and 0 <= angle < len(options)
             and (earlier is None or (type(earlier) is int and 0 <= earlier < len(facts)-1
                  and facts[earlier]["topic"] in ANGLES)))
+    selected_style = facts[-1].get("narration_style")
+    return core and (("narration" not in selection and selected_style is None) or
+                     ("narration" in selection and commentary_narration.valid(selection["narration"], earlier, selected_style)))
 
 
 def _render(selected, facts, choice):
@@ -87,7 +93,9 @@ def _render(selected, facts, choice):
     focus = selected[-1]
     earlier = choice["earlier"]
     text = focus.text
-    if earlier is not None:
+    if "narration" in choice:
+        text = commentary_narration.render(focus.text, selected[earlier].text if earlier is not None else None, choice["narration"])
+    elif earlier is not None:
         text += " Earlier: " + selected[earlier].text
     return dict(seq=focus.seq, innings=focus.innings, legalBalls=focus.legal_balls,
                 score=f"{focus.runs}/{focus.wickets}",
@@ -159,11 +167,18 @@ def choose_with_ai(facts, *, api_key, model):
     prompt = {"events": facts, "focus": len(facts)-1,
               "allowed_angles": list(enumerate(ANGLES[facts[-1]["topic"]])),
               "allowed_earlier": [i for i, f in enumerate(facts[:-1]) if f["topic"] in ANGLES]}
+    instruction = "Select the most relevant broadcast angle for the final recorded event. Optionally select one earlier related significant event. Return only JSON with integer angle and earlier (integer or null). Never invent facts or write prose."
+    selected_style = facts[-1].get("narration_style")
+    if selected_style in commentary_narration.STYLES:
+        prompt["narration"] = {"opening": ["", *commentary_narration.STYLES[selected_style]],
+                               "bridge": commentary_narration.BRIDGES[selected_style],
+                               "order": ["focus_first", "history_first"]}
+        instruction += " Also return narration with opening, bridge and order chosen exactly from the provided values. history_first requires an earlier event. No extra keys or claims."
     response = requests.post(
         "https://api.openai.com/v1/chat/completions",
         headers={"Authorization": "Bearer " + api_key},
         json={"model": model, "messages": [
-            {"role": "system", "content": "Select the most relevant broadcast angle for the final recorded event. Optionally select one earlier related significant event. Return only JSON with integer angle and earlier (integer or null). Never invent facts or write prose."},
+            {"role": "system", "content": instruction},
             {"role": "user", "content": json.dumps(prompt)}],
             "response_format": {"type": "json_object"}},
         timeout=(3, 10))
