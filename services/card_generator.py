@@ -373,6 +373,7 @@ def generate_template_card(player, force_global_portrait=False, template_variant
                                                      tcfg.get("show_portrait", True))
     if preview_show_portrait is not None:
         tcfg["show_portrait"] = bool(preview_show_portrait)
+    _sync_catalogue_revision()
     cache_key = (player.id, bool(force_global_portrait), tcfg["variant"])
     cached = None if is_live_preview else _TEMPLATE_CARD_CACHE.get(cache_key)
     if cached is not None:
@@ -495,6 +496,7 @@ def generate_card(player) -> bytes | None:
         logger.exception("website-template card dispatch failed; using tier card")
 
     # Generated-card cache check
+    _sync_catalogue_revision()
     cached = _CARD_CACHE.get(player.id)
     if cached is not None:
         return cached
@@ -656,6 +658,18 @@ _TEMPLATE_CARD_CACHE = {}
 # full Pillow re-render + photo re-upload). Cleared whenever the card could
 # change (player edit or template/style change via the invalidate hooks below).
 _GENERATED_FILE_ID_CACHE = {}
+_seen_catalogue_revision = None
+
+
+def _sync_catalogue_revision():
+    global _seen_catalogue_revision
+    from services.player_catalogue_sync import poll_revision
+    revision = poll_revision()
+    if revision is not None and revision != _seen_catalogue_revision:
+        _CARD_CACHE.clear()
+        _TEMPLATE_CARD_CACHE.clear()
+        _GENERATED_FILE_ID_CACHE.clear()
+        _seen_catalogue_revision = revision
 
 
 def _is_persistable_player_id(player_id):
@@ -718,6 +732,7 @@ def get_generated_card_file_id(player_id):
     Checks the in-memory L1 cache first, then the persistent DB column. A DB hit
     is promoted into L1 so subsequent sends in this process skip the query.
     """
+    _sync_catalogue_revision()
     if player_id in _GENERATED_FILE_ID_CACHE:
         return _GENERATED_FILE_ID_CACHE[player_id]
     file_id = _db_get_gen_file_id(player_id)
