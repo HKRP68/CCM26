@@ -6182,7 +6182,7 @@ def _completion_text(state, result, result_line, prize_info=None, injury_news=""
     return text
 
 
-async def _complete_match(context, mid, state):
+async def _complete_match(context, mid, state, *, recovery=False):
     # Save the deciding score before announcing it. Message cleanup, standings,
     # rewards and archives must not hold the winner behind their own latency.
     await _ss(context, mid, state)
@@ -6576,9 +6576,10 @@ async def _complete_match(context, mid, state):
                     card = load_final_scorecard(sc_session, mid)
                     if not card:
                         raise RuntimeError(f"No committed scorecard for match {mid}")
-                    _archive_text_scorecard(mid, card["innings"], result_text,
-                                            potm=archive_potm, archive_loop=archive_loop,
-                                            state=state)
+                    if not recovery:
+                        _archive_text_scorecard(mid, card["innings"], result_text,
+                                                potm=archive_potm, archive_loop=archive_loop,
+                                                state=state)
                 else:
                     save_final_scorecard(sc_session, mid, result_text=result_text,
                                          potm=archive_potm, archive_loop=archive_loop)
@@ -6623,7 +6624,8 @@ async def _complete_match(context, mid, state):
     # takes it away), but the render itself is pure string work, so the state
     # read stays on the loop and only the rendering goes to a thread.
     try:
-        await _send_match_analysis(context, mid, state, result, miniapp_row)
+        if not recovery:
+            await _send_match_analysis(context, mid, state, result, miniapp_row)
     except Exception:
         logger.exception("cipl match analysis failed for match %s", mid)
 
