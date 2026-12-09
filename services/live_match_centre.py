@@ -204,6 +204,57 @@ def _candidate_targets(projection, fixture, data, chaser, defender, rows):
     return outcomes
 
 
+# Cache small public conditional summaries by official revision, not live balls.
+from collections import OrderedDict as _ForecastOrderedDict
+from threading import RLock as _ForecastRLock
+_CONDITIONAL_CACHE = _ForecastOrderedDict()
+_CONDITIONAL_LOCK = _ForecastRLock()
+
+
+def _conditional_forecast(snap, fixture, ids, team_ids, events, results, forecast):
+    key = (snap["tournament_id"], snap["stage_id"], snap["revision"], fixture.id, tuple(sorted(ids)))
+    with _CONDITIONAL_LOCK:
+        cached = _CONDITIONAL_CACHE.get(key)
+        if cached is not None:
+            _CONDITIONAL_CACHE.move_to_end(key)
+            return cached
+        out = {}
+        index=next(i for i,f in enumerate(snap["fixtures"]) if f[0]==fixture.id)
+        out["forecast"]={}
+        for t in ids:
+            col=team_ids.index(t)
+            outcome=0 if t==fixture.team1_id else 1
+            entries=[]
+            for label,cutoff in snap["cutoffs"]:
+                entries.append((label,forecast._summary(results[cutoff],col,events[index]==outcome),
+                                forecast._summary(results[cutoff],col,events[index]==1-outcome)))
+            out["forecast"][t]=entries
+        out["rivals"]=[]
+        names={r["id"]:r["short_name"] for r in snap["table"]}
+        for j,(fid,a,b) in enumerate(snap["fixtures"]):
+            if fid==fixture.id:
+                continue
+            for t in ids:
+                if t in (a,b):
+                    continue
+                col=team_ids.index(t)
+                label,cut=snap["cutoffs"][0]
+                first=forecast._summary(results[cut],col,events[j]==0)
+                second=forecast._summary(results[cut],col,events[j]==1)
+                if first["chance"] is None or second["chance"] is None:
+                    continue
+                swing=first["chance"]-second["chance"]
+                if abs(swing)>=1:
+                    out["rivals"].append(dict(id=fid,team=names[t],fixture=f"{names[a]} v {names[b]}",
+                        support=names[a] if swing>0 else names[b],swing=abs(swing)))
+        out["rivals"].sort(key=lambda x:-x["swing"])
+        out["rivals"]=out["rivals"][:8]
+        _CONDITIONAL_CACHE[key] = out
+        while len(_CONDITIONAL_CACHE) > 24:
+            _CONDITIONAL_CACHE.popitem(last=False)
+        return out
+
+
 def tournament_data(data):
     from database import get_session
     from models import Tournament, TournamentPlayerStats
@@ -275,35 +326,7 @@ def tournament_data(data):
             args=forecast._inputs(snap,"neutral")
             team_ids,_,_,events,results=forecast._run(args)
             index=next(i for i,f in enumerate(snap["fixtures"]) if f[0]==fixture.id)
-            result["forecast"]={}
-            for t in ids:
-                col=team_ids.index(t)
-                outcome=0 if t==fixture.team1_id else 1
-                entries=[]
-                for label,cutoff in snap["cutoffs"]:
-                    entries.append((label,forecast._summary(results[cutoff],col,events[index]==outcome),
-                                    forecast._summary(results[cutoff],col,events[index]==1-outcome)))
-                result["forecast"][t]=entries
-            result["rivals"]=[]
-            names={r["id"]:r["short_name"] for r in snap["table"]}
-            for j,(fid,a,b) in enumerate(snap["fixtures"]):
-                if fid==fixture.id:
-                    continue
-                for t in ids:
-                    if t in (a,b):
-                        continue
-                    col=team_ids.index(t)
-                    label,cut=snap["cutoffs"][0]
-                    first=forecast._summary(results[cut],col,events[j]==0)
-                    second=forecast._summary(results[cut],col,events[j]==1)
-                    if first["chance"] is None or second["chance"] is None:
-                        continue
-                    swing=first["chance"]-second["chance"]
-                    if abs(swing)>=1:
-                        result["rivals"].append(dict(id=fid,team=names[t],fixture=f"{names[a]} v {names[b]}",
-                            support=names[a] if swing>0 else names[b],swing=abs(swing)))
-            result["rivals"].sort(key=lambda x:-x["swing"])
-            result["rivals"]=result["rivals"][:8]
+            result.update(_conditional_forecast(snap, fixture, ids, team_ids, events, results, forecast))
         except Exception:
             logger.debug("Live centre forecast unavailable",exc_info=True)
         if (data.get("innings")==2 and not data.get("decider") and

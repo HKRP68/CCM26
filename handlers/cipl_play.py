@@ -26,6 +26,7 @@ from io import BytesIO
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
+from telegram.error import BadRequest
 
 from database import get_session
 from models import ChallengePlayer, Match, User
@@ -895,8 +896,14 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if prev:
         try:
             await context.bot.delete_message(state["chat_id"], prev)
+        except BadRequest as exc:
+            if "not found" not in str(exc).lower():
+                # A non-deletable picker can still be edited in place.
+                return await _edit_action_message(context, state, text, keyboard,
+                                                  extras=extras, blocks=blocks)
         except Exception:
-            pass
+            # Never post a second live picker after an uncertain deletion.
+            raise
         try:
             (state.get("over_msg_ids") or []).remove(prev)
         except ValueError:
@@ -909,7 +916,7 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if blocks and R.rich_text_enabled():
         # ``text`` is the HTML twin: send_rich_message falls back to it.
         sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
-                                         text, reply_markup=markup)
+                                         text, reply_markup=markup, strict_transport=True)
     else:
         sent = await context.bot.send_message(
             state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
@@ -930,15 +937,23 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
     if mid_msg:
         if blocks and await R.edit_rich_message(
                 context.bot, state["chat_id"], mid_msg, blocks,
-                reply_markup=markup, fallback_text=text):
+                reply_markup=markup, fallback_text=text, strict_transport=True):
             return
         try:
             await context.bot.edit_message_text(
                 text, chat_id=state["chat_id"], message_id=mid_msg,
                 parse_mode="HTML", reply_markup=markup)
             return
-        except Exception:
-            pass
+        except BadRequest as exc:
+            detail = str(exc).lower()
+            if "not modified" in detail:
+                return  # already rendered; no replacement message
+            if "not found" not in detail:
+                raise  # do not duplicate on formatting/permission failures
+            state["action_msg_id"] = None
+            state["over_msg_ids"] = [m for m in state.get("over_msg_ids", []) if m != mid_msg]
+        # Network/flood errors propagate to the existing recovery path. They
+        # are not evidence that the old message disappeared.
     await _new_action_message(context, state, text, keyboard, extras=extras,
                               blocks=blocks)
 
@@ -1057,9 +1072,11 @@ def _arm_timer(context, mid, expected_action):
     _cancel_timer(context, mid)
     if not getattr(context, "job_queue", None):
         return
+    state = context.bot_data.get(_mem_key(mid)) or {}
+    if state.get("innings") == 2 and _innings_quota_used(state):
+        return
     token = object()
     context.bot_data[f"cipl_timer_{mid}"] = token
-    state = context.bot_data.get(_mem_key(mid)) or {}
     data = {"mid": mid, "expected": expected_action, "timer_token": token,
             "turn_id": state.get("cipl_turn_id")}
     if CIPL_REMIND and CIPL_REMIND < CIPL_TIMEOUT:
@@ -1185,6 +1202,10 @@ async def _recover_from_error(context, mid, where):
         if is_cipl_state(state):
             state["prompt_delivered"] = False
             await _ss(context, mid, state)
+            if state.get("tournament_id") and state.get("innings") == 2 and _innings_quota_used(state):
+                _cancel_timer(context, mid)
+                _schedule_cipl_recovery(context, mid, force=True)
+                return
         action = await _get_next_action(context, mid)
         if action and action != A_COMPLETED:
             _arm_timer(context, mid, action)
@@ -2885,7 +2906,10 @@ async def _prompt_bowler(context, mid, state=None, first=False):
     text, rows, blocks = bowler_prompt(
         state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"))
     try:
-        await _new_action_message(context, state, text, rows, blocks=blocks)
+        if first and state.get("action_msg_id"):
+            await _edit_action_message(context, state, text, rows, blocks=blocks)
+        else:
+            await _new_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
     except Exception:
         logger.exception("cipl: bowler prompt send failed for match %s", mid)
@@ -6190,8 +6214,10 @@ def _completion_text(state, result, result_line, prize_info=None, injury_news=""
 async def _complete_match(context, mid, state, *, recovery=False):
     # Save the deciding score before announcing it. Message cleanup, standings,
     # rewards and archives must not hold the winner behind their own latency.
+    _cancel_timer(context, mid)
     await _ss(context, mid, state)
     if state.get("tournament_id") and _is_dirty(context, mid):
+        _schedule_cipl_recovery(context, mid, force=True)
         raise RuntimeError(f"Final tournament checkpoint not durable for match {mid}")
 
     result = cipl_match.compute_result(state)
@@ -6277,6 +6303,9 @@ async def _complete_match(context, mid, state, *, recovery=False):
                     raise RuntimeError(f"Tournament match {mid} is missing")
                 if session.query(TournamentMatch).filter_by(
                         match_id=mid, status="completed").first() is not None:
+                    from services.match_webapp_service import load_final_scorecard
+                    if current.status != "completed" or not load_final_scorecard(session, mid):
+                        raise RuntimeError(f"Partially committed result for match {mid}; use /recovermatch")
                     return None, ""
                 if current.status not in ("active", "playing", "in_progress"):
                     raise RuntimeError(f"Match {mid} is not active; use /recovermatch")
@@ -6352,7 +6381,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
             try:
                 if state.get("tournament_id"):
                     from services import tournament_service
-                    tm = tournament_service.record_tournament_match(session, state)
+                    tm = tournament_service.record_tournament_match(
+                        session, state, defer_publications=not recovery)
                     if tm is None:
                         # Keep the final score and reservation; retry accounting.
                         raise RuntimeError(f"No tournament result recorded for match {mid}")
@@ -6360,16 +6390,19 @@ async def _complete_match(context, mid, state, *, recovery=False):
                     # recorded row. Render here, inside the session — the rows are
                     # detached by the time the chat card is built.
                     report = getattr(tm, "_injury_report", None) if tm else None
-                    if report:
-                        from services import injury_service
-                        injury_news = injury_service.render_report(
-                            session, state["tournament_id"], report)
-                    # A finished round opens the next; a finished league seeds
-                    # the playoffs. Say so on the result card.
-                    news = tournament_service.schedule_news(session, tm)
-                    if news:
-                        injury_news = (f"{injury_news}\n\n{news}"
-                                       if injury_news else news)
+                    # News formatting is optional and must not undo the result.
+                    try:
+                        with session.begin_nested():
+                            if report:
+                                from services import injury_service
+                                injury_news = injury_service.render_report(
+                                    session, state["tournament_id"], report)
+                            news = tournament_service.schedule_news(session, tm)
+                            if news:
+                                injury_news = (f"{injury_news}\n\n{news}"
+                                               if injury_news else news)
+                    except Exception:
+                        logger.warning("Tournament result news failed %s", mid, exc_info=True)
                     # Captain Decision Review teaser (presentation only; built
                     # here inside the session). A no-op when the system is off or
                     # neither side had live human captaincy.
@@ -6475,6 +6508,14 @@ async def _complete_match(context, mid, state, *, recovery=False):
                                             potm=archive_potm,
                                             arena_state=copy.deepcopy(state), archive=False):
                     raise RuntimeError(f"Final scorecard missing for match {mid}")
+                if not recovery:
+                    from services.tournament_match_delivery import enqueue
+                    enqueue(session, mid, state["chat_id"], prize, injury_news)
+                from models import MatchState
+                live_row = session.query(MatchState).filter_by(match_id=mid).first()
+                if live_row:
+                    live_row.next_action = A_COMPLETED
+                    live_row.version = (live_row.version or 0) + 1
             session.commit()
         except Exception:
             session.rollback()
@@ -6486,9 +6527,25 @@ async def _complete_match(context, mid, state, *, recovery=False):
             session.close()
         return prize, injury_news
 
-    # Render can run in parallel, but official tournament publication waits
-    # for the database commit. A failed transaction must never publish a
-    # misleading final result or summary image.
+    # Tournament delivery is a durable outbox, committed with the result.
+    # No image or Telegram flood wait holds the live match lock.
+    if state.get("tournament_id") and not recovery:
+        import time as _time
+        started = _time.monotonic()
+        await asyncio.to_thread(_finalize_match_db)
+        logger.info("tournament finalization committed match=%s elapsed_ms=%.0f",
+                    mid, (_time.monotonic() - started) * 1000)
+        from services import live_match_centre as centre
+        try:
+            await centre.stop(context, mid)
+        except Exception:
+            logger.debug("Final live centre stop failed %s", mid, exc_info=True)
+        cleanup_state(context, mid)
+        release_match_lock(mid)
+        return
+
+    # Render can run in parallel for non-tournament matches and explicit
+    # admin recovery. Official tournament publication waits for the commit.
     render_state = copy.deepcopy(state)
     try:
         best = _cipl_potm_select(render_state, None if result["tie"] else result.get("winner"))
