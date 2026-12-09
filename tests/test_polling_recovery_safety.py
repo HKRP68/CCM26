@@ -19,6 +19,7 @@ def test_polling_lease_exclusive_per_token(tmp_path):
         duplicate.close()  # cannot release another process's lease
         assert first.renew()
         first.close()
+        duplicate = PollingLease('token-a', engine)
         assert duplicate.acquire(wait=0)
     finally:
         first.close()
