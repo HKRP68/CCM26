@@ -224,3 +224,65 @@ def db_facts(db,tour,team,mode,question):
         visible=I.fixture_list(db,tour,"pending",0)
         facts.extend(f"Visible unfinished fixture {f['id']}: {' v '.join(f['teams'])}, {f['status']}." for f in visible["fixtures"][:8])
     return facts
+
+
+def player_line(p):
+    return f"Published player aggregate: {p.get('name')}, team {p.get('team') or 'not recorded'} — "+", ".join(
+        f"{k} {p[k]}" for k in ("matches","runs","balls","average","sr","wickets","bowled","conceded","economy","fifties","hundreds") if type(p.get(k)) in (int,float))
+
+def fixture_line(f):
+    return f"Fixture ID {f.get('id')}, {f.get('season') or 'selected season'}, {f.get('stage') or 'stage unknown'}: {f.get('team1')} v {f.get('team2')}; {f.get('result') or f.get('status') or 'result unavailable'}"+(" (administrative simulation)" if f.get("simulated") else "")
+
+def public_facts(series,season,mode,question):
+    """Use only the server-side published export, never client-supplied facts."""
+    fixtures=[f for f in series.get("fixtures",[]) if f.get("season_id")==season["id"]]
+    matches=[m for m in series.get("matches",[]) if m.get("season_id")==season["id"]]
+    completed=[f for f in fixtures if f.get("status")=="completed"]
+    completed.sort(key=lambda f:(str(f.get("date") or ""),str(f.get("id") or "")),reverse=True)
+    facts=[f"Selected published CMU simulation competition {series['name']}, {season.get('name','season')}.",
+           f"Snapshot coverage: {len(completed)} completed of {len(fixtures)} published fixture rows, including unresolved slots if present."]
+    names=[r.get("name") for r in season.get("standings",[]) if r.get("name")]
+    selected=exact_named(question,names)
+    players=[p for p in season.get("players",[]) if p.get("name") and not p.get("ambiguous_identity")]
+    if mode=="rules":
+        facts.extend(season.get("ai_rules") or ["Full configured rulebook not exported."])
+    if mode=="pitch":
+        facts.extend(pitch_facts(fixtures))
+    if mode=="teamweek":
+        facts.extend(weekly_candidates(matches,fixtures))
+    if mode in ("history","opposition") and len(selected)>=2:
+        a,b=selected[:2]
+        pool=series.get("fixtures",[]) if mode=="history" else completed
+        meetings=[f for f in pool if f.get("status")=="completed" and {norm(f.get("team1")),norm(f.get("team2"))}=={norm(a),norm(b)}]
+        wins=Counter(f.get("winner") for f in meetings if f.get("winner"))
+        facts.append(f"Recorded meetings in {'published series' if mode=='history' else 'selected season'}: {a} versus {b}, {len(meetings)} completed, {a} wins {wins[a]}, {b} wins {wins[b]}.")
+        facts.extend(fixture_line(f) for f in meetings[-10:])
+    if mode=="history":
+        facts.extend("Published season: "+str(s.get("name"))+"; "+str(s.get("status")) for s in series.get("seasons",[])[-10:])
+        for s in series.get("seasons",[])[-10:]:
+            facts.extend(s.get("ai_honours",[])[:5])
+    if mode in ("tactical","press","studio"):
+        match=re.search(r"\bfixture\s+(\d+)\b",question,re.I)
+        requested=[m for m in matches if str(m.get("fixture_id"))==match.group(1)] if match else []
+        if not requested and not match:
+            candidates=[m for m in matches if not selected or any(n in (m.get("team1"),m.get("team2")) for n in selected)]
+            requested=sorted(candidates,key=lambda m:str(m.get("date") or ""),reverse=True)[:1]
+        if len(requested)==1:
+            m=requested[0]
+            facts.append(f"Selected fixture {m.get('fixture_id')}: {m.get('team1')} v {m.get('team2')} — {m.get('result')}.")
+            for p in m.get("players",[])[:24]:
+                facts.append(f"Recorded scorecard: {p.get('name')}, {p.get('team_name')}, "+", ".join(f"{k}={p[k]}" for k in ("bat_runs","bat_balls","bowl_wickets","bowl_runs","bowl_balls") if type(p.get(k)) is int))
+            facts.extend(str(e.get("text")) for e in m.get("commentary",[])[:12] if e.get("text"))
+        elif match:
+            facts.append("The requested fixture ID has no unique published scorecard.")
+    for row in season.get("standings",[])[:20]:
+        facts.append(f"Published table: {row.get('name')}, played {row.get('played')}, points {row.get('points')}, NRR {row.get('nrr')}.")
+    relevant=[p for p in players if norm(p["name"]) in norm(question) or any(norm(n)==norm(p.get("team")) or n in (p.get("teams") or []) for n in selected)]
+    leaders=sorted(players,key=lambda p:-(p.get("runs") if type(p.get("runs"))is int else -1))[:8]+sorted(players,key=lambda p:-(p.get("wickets") if type(p.get("wickets"))is int else -1))[:8]
+    facts.extend(player_line(p) for p in relevant[:24]+leaders)
+    own=[f for f in completed if not selected or any(n in (f.get("team1"),f.get("team2")) for n in selected)]
+    facts.extend(fixture_line(f) for f in own[:10])
+    if mode=="studio":
+        facts.extend("Published newsroom headline: "+s["headline"] for s in season.get("editorial",[])[:5] if s.get("headline"))
+    facts.append("Only the supplied published sample supports CMU claims. Missing phase splits, auction prices, fantasy scoring, and causal comparisons remain unknown.")
+    return facts

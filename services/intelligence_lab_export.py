@@ -91,7 +91,11 @@ def build(session, ids):
                         .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc()).limit(30)):
                     editorial.append({"headline": story.headline, "body": story.body,
                                       "published_at": story.published_at.isoformat() if story.published_at else None})
+            from services.cmu_gpt_evidence import rules as ai_rules
+            from services.tournament_director_sources import award_facts
             season_rows.append(dict(id=sid2, name=LS.season_title(season),
+                ai_rules=ai_rules(session,tour) if tour else [],
+                ai_honours=award_facts(session,tour) if tour and tour.status=="completed" else [],
                 tournament_id=tour.id if tour else None,
                 tournament_active=bool(tour and tour.status == "active"),
                 editorial=editorial,

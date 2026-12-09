@@ -205,3 +205,44 @@ def ask():
         return jsonify(error="Unknown scope or unavailable evidence"), 400
     except OSError:
         return jsonify(error="No published snapshot available"), 503
+
+
+@app.get("/api/ai/modes")
+def ai_modes():
+    from services import cmu_gpt as H
+    return jsonify(modes=[{"id":key,"name":label} for key,(label,_) in H.MODES.items() if key in H.PUBLIC])
+
+
+@app.post("/api/ai/submit")
+def ai_submit():
+    from services import cmu_gpt as H
+    from services.cmu_gpt_evidence import public_facts
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict) or body.get("consent") is not True:
+        return jsonify(error="Explicit AI request consent required"),400
+    mode,q=body.get("mode"),body.get("question")
+    if not isinstance(mode,str) or mode not in H.PUBLIC or not isinstance(q,str) or not 1<=len(q.strip())<=H.MAX_QUESTION:
+        return jsonify(error="Unknown public mode or invalid question"),400
+    try:
+        # General questions are allowed without a selected active season;
+        # never attach archived or private data to the general scope.
+        if body.get("season") in (None,"","all") and mode=="gpt":
+            key=H.submit(0,mode,q,[])
+        else:
+            data=snapshot()
+            series,season=scope(data,body.get("series"),body.get("season"))
+            if season is series or not season.get("tournament_active") or time.time()-data["generated_at"]>180:
+                return jsonify(error="Choose a fresh active published tournament season."),400
+            key=H.submit(season["tournament_id"],mode,q,public_facts(series,season,mode,q))
+        if not key:return jsonify(error="AI unavailable or budget/queue limit reached"),503
+        return jsonify(status="pending",key=key),202
+    except (ValueError,TypeError,KeyError,OSError):
+        return jsonify(error="Published evidence unavailable"),400
+
+
+@app.post("/api/ai/result")
+def ai_result():
+    from services import cmu_gpt as H
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict):return jsonify(status="unavailable"),400
+    return jsonify(H.poll(body.get("key"),"public"))
