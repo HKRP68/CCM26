@@ -79,7 +79,21 @@ def build(session, ids):
             sid2 = season.id
             selected = [(g, l) for g, l in pairs if g.get("season_id") == sid2]
             old = [r for r in legacy if r.get("season_id") == sid2]
+            tour = LS.season_tournament(session, season)
+            from models import NewsArticle
+            editorial = []
+            if tour is not None:
+                prefix = f"director:{tour.id}:"
+                for story in (session.query(NewsArticle).filter(
+                        NewsArticle.status == "published",
+                        NewsArticle.dedupe_key.like(prefix + "%"))
+                        .order_by(NewsArticle.published_at.desc(), NewsArticle.id.desc()).limit(30)):
+                    editorial.append({"headline": story.headline, "body": story.body,
+                                      "published_at": story.published_at.isoformat() if story.published_at else None})
             season_rows.append(dict(id=sid2, name=LS.season_title(season),
+                tournament_id=tour.id if tour else None,
+                tournament_active=bool(tour and tour.status == "active"),
+                editorial=editorial,
                 status=LS.season_stage(session, season)["label"],
                 standings=[project(r, TABLE_FIELDS) for r in R.standings_view(session, season)
                            if isinstance(r, dict)],

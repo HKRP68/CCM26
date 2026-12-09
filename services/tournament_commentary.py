@@ -122,6 +122,8 @@ def initialize(path):
             charged INTEGER NOT NULL DEFAULT 0, selection TEXT,
             PRIMARY KEY(match_id, innings, over_no))""")
         db.execute("CREATE INDEX IF NOT EXISTS death_status ON death_overs(status,created)")
+        from services import tournament_director as D
+        D.initialize(db)
 
 
 def enqueue(path, match_id, batch):
@@ -132,7 +134,8 @@ def enqueue(path, match_id, batch):
             SELECT ?,?,?,?,? WHERE
             (SELECT COUNT(*) FROM death_overs WHERE status='pending') < ?
             AND (SELECT COUNT(*) FROM death_overs WHERE match_id=? AND innings=?) < 6
-            AND (SELECT COALESCE(SUM(charged),0) FROM death_overs) + ? <= ?""",
+            AND (SELECT COALESCE(SUM(charged),0) FROM death_overs)
+                + (SELECT COALESCE(SUM(charged),0) FROM director_jobs) + ? <= ?""",
             (str(match_id), batch["innings"], batch["over"], now, data, MAX_PENDING,
              str(match_id), batch["innings"], RESERVE, budget()))
 
@@ -234,9 +237,10 @@ def claim(path, now):
     with closing(queue._connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("UPDATE death_overs SET status='expired' WHERE status='pending' AND created < ?", (now-JOB_TTL,))
-        if db.execute("SELECT COUNT(*) FROM death_overs WHERE charged>0 AND created>=?", (now-3600,)).fetchone()[0] >= MAX_HOUR:
+        from services import tournament_director as D
+        if D.hourly(db, now) >= MAX_HOUR:
             return None
-        used = db.execute("SELECT COALESCE(SUM(charged),0) FROM death_overs").fetchone()[0]
+        used = D.usage(db)
         if used + RESERVE > budget():
             return None
         row = db.execute("""SELECT match_id,innings,over_no,payload FROM death_overs
@@ -364,6 +368,8 @@ def run_worker():
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     initialize(path)
+    from services import tournament_director as D
+    last_scan = 0
     while True:
         try:
             job = claim(path, int(time.time()))
@@ -375,6 +381,15 @@ def run_worker():
                     logger.warning("Tournament AI commentary unavailable; retaining token reservation")
                     value, usage = None, None
                 finish(path,job_key,batch,value,usage)
+            if D.enabled() and time.monotonic() - last_scan >= 30:
+                last_scan = time.monotonic()
+                try:
+                    from services.tournament_director_sources import scan
+                    scan()
+                except Exception:
+                    logger.warning("Tournament director scan unavailable", exc_info=True)
+            if not job and D.enabled():
+                D.step(path, key, model)
         except (sqlite3.Error,OSError,ValueError,TypeError):
             logger.warning("Tournament commentary queue unavailable")
         time.sleep(2)

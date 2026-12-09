@@ -64,12 +64,20 @@ REJECT_REASONS = {
 # Auto-story kinds, with the label the website shows beside each switch.
 AUTO_KINDS = {
     "tournament_champion": "🏆 Tournament champions",
+    "tournament_digest": "📰 Tournament newsroom · every five fixtures",
+    "tournament_weekly": "⭐ Tournament weekly leaders",
+    "tournament_season_awards": "🏅 Season award analysis",
+    "tournament_documentary": "🎬 Season documentary",
     "auction_record": "💰 Record auction buys",
     "auction_complete": "🔨 Auction wrap-ups",
     "season_winners": "📅 Monthly season winners",
     "ranked_season": "🥇 Ranked ladder champions",
     "hall_of_fame": "🌟 Hall of Fame records",
 }
+
+# Distinguish legacy saved settings from a deliberate new selection.
+_DIRECTOR_KINDS = {"tournament_digest", "tournament_weekly", "tournament_season_awards", "tournament_documentary"}
+_DIRECTOR_DEFAULTS_MARKER = "director_defaults_v1"
 
 _ASSET_PREFIX = "data/news"
 
@@ -91,7 +99,10 @@ def settings(db):
     if raw_kinds is None:
         kinds = set(AUTO_KINDS)
     else:
-        kinds = {k.strip() for k in raw_kinds.split(",") if k.strip() in AUTO_KINDS}
+        stored = {k.strip() for k in raw_kinds.split(",") if k.strip()}
+        kinds = stored.intersection(AUTO_KINDS)
+        if stored and _DIRECTOR_DEFAULTS_MARKER not in stored and not stored.intersection(_DIRECTOR_KINDS):
+            kinds.update(_DIRECTOR_KINDS)
     return {
         "submit_reward_coins": int(getattr(cfg, "news_submit_reward_coins", 100) or 0)
         if cfg else 100,
@@ -110,7 +121,8 @@ def save_settings(db, *, submit_reward_coins, auto_publish, auto_announce, auto_
     cfg.news_submit_reward_coins = max(0, int(submit_reward_coins or 0))
     cfg.news_auto_publish = bool(auto_publish)
     cfg.news_auto_announce = bool(auto_announce)
-    cfg.news_auto_kinds = ",".join(k for k in AUTO_KINDS if k in set(auto_kinds))
+    cfg.news_auto_kinds = ",".join([_DIRECTOR_DEFAULTS_MARKER] +
+                                  [k for k in AUTO_KINDS if k in set(auto_kinds)])
 
 
 # ── Images ──────────────────────────────────────────────────────────────────

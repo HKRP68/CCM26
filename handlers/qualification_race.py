@@ -188,10 +188,23 @@ async def _async_load(tid, selected=0, model="neutral"):
 def _presentation(data,picker=False,view="overview"):
     try:
         if data.get("forecast",{}).get("available"):
-            return forecast_rich.blocks(data,picker,view),forecast_rich.html(data,picker,view)
+            blocks, text = forecast_rich.blocks(data,picker,view),forecast_rich.html(data,picker,view)
+        else:
+            blocks, text = rich.blocks(data,picker),_render(data,picker)
     except Exception:
         logger.exception("Forecast presentation failed; preserving existing race")
-    return rich.blocks(data,picker),_render(data,picker)
+        blocks, text = rich.blocks(data,picker),_render(data,picker)
+    # The current mathematical solver remains authoritative. This optional
+    # cached digest is dated to its checkpoint and never recalculates odds.
+    if not picker and data.get("available") and view == "overview":
+        from services.tournament_director_sources import latest_qualification
+        facts = latest_qualification(data.get("tournament_id"))
+        if facts:
+            from html import escape
+            title = "AI qualification insight · last newsroom checkpoint"
+            blocks = list(blocks or []) + [R.details(R.bold(title), [R.paragraph(x) for x in facts])]
+            text += "\n\n<b>" + title + "</b>\n<blockquote expandable>" + "\n".join(escape(x) for x in facts) + "</blockquote>"
+    return blocks, text
 
 
 async def _reply(message,data,owner,selected=0,model="neutral",view="overview"):

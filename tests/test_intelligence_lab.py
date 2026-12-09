@@ -44,3 +44,25 @@ def test_external_lab_ai_is_disabled_even_if_old_flag_is_set(monkeypatch):
     from services import intelligence_lab_ai as A
     monkeypatch.setenv("CMU_LAB_AI", "1")
     assert A.request_intent("who leads the scoring chart?") == ("disabled", None)
+
+
+def test_tournament_stats_local_first_and_scope(monkeypatch, tmp_path):
+    import time
+    from unittest.mock import patch
+    data = sample()
+    data["generated_at"] = int(time.time())
+    data["series"][0]["seasons"][0].update(tournament_id=6, tournament_active=True)
+    p = tmp_path / "snapshot.json"
+    atomic_write(p, data)
+    monkeypatch.setenv("CMU_LAB_SNAPSHOT", str(p))
+    with app.test_client() as client, patch("services.tournament_director.request_intent",
+                                            return_value=("ready", "runs")) as route:
+        local = client.post("/api/ask", json={"series":1,"season":2,"question":"most runs","ai":True}).json
+        assert local["ai_status"] == "local"
+        route.assert_not_called()
+        result = client.post("/api/ask", json={"series":1,"season":2,"question":"who leads the scoring chart?","ai":True}).json
+        assert result["ai_status"] == "ready" and "X — 8" in result["answer"]
+        route.assert_called_once_with(6, "who leads the scoring chart?")
+        route.reset_mock()
+        client.post("/api/ask", json={"series":1,"season":"all","question":"who leads the scoring chart?","ai":True})
+        route.assert_not_called()

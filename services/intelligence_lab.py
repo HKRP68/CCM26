@@ -136,15 +136,23 @@ def ask():
             return jsonify(error="Enter a question of 1–300 characters"), 400
         data = snapshot()
         series, selected = scope(data, body.get("series"), body.get("season"))
-        if body.get("ai") is True:
-            from services.intelligence_lab_ai import request_intent
-            status, intent = request_intent(q)
+        local = answer(series, selected, q)
+        # Paid classification is optional, local-first, active-tournament only.
+        if body.get("ai") is True and selected is not series:
+            from services import tournament_director as D
+            tid = selected.get("tournament_id")
+            if local["source"] != "Coverage limitation":
+                return jsonify(dict(local, generated_at=data["generated_at"], ai_status="local"))
+            if not selected.get("tournament_active") or time.time()-data["generated_at"] > 180:
+                return jsonify(dict(local, generated_at=data["generated_at"], ai_status="disabled"))
+            if "requires split or model evidence" in local["answer"]:
+                return jsonify(dict(local, generated_at=data["generated_at"], ai_status="local"))
+            status, intent = D.request_intent(tid, q)
             if status == "ready":
                 return jsonify(dict(answer(series, selected, q, intent=intent),
                                     generated_at=data["generated_at"], ai_status="ready"))
-            return jsonify(dict(answer(series, selected, q), generated_at=data["generated_at"],
-                                ai_status=status))
-        return jsonify(dict(answer(series, selected, q), generated_at=data["generated_at"]))
+            return jsonify(dict(local, generated_at=data["generated_at"], ai_status=status))
+        return jsonify(dict(local, generated_at=data["generated_at"]))
     except (ValueError, KeyError, TypeError):
         return jsonify(error="Unknown scope or unavailable evidence"), 400
     except OSError:
