@@ -324,8 +324,11 @@ def _collect(db, tour, enabled_news):
         facts.extend(awards)
         from services.tournament_editorial_evidence import recent_performers
         facts.extend(recent_performers(completed,max_rows=12))
-        # Summarize the entire observed season by stage, rather than only sampling
-        # isolated highlights. Administrative simulations remain part of results.
+        # Reserve space for the actual finale and chronological chapters before
+        # adding the per-team summaries for potentially many stages.
+        if completed and all(f.completed_at is not None for f in completed):
+            indices=sorted({0,(count-1)//4,(count-1)//2,3*(count-1)//4,count-1})
+            facts.extend(f"Season chapter {i+1}/{count}: {_result(completed[i],names)}" for i in indices)
         stages=defaultdict(list)
         for f in completed:
             stages[str(f.stage or "league")].append(f)
@@ -336,11 +339,6 @@ def _collect(db, tour, enabled_news):
                 if played:
                     wins=sum(f.winner_team_id==team for f in played)
                     facts.append(f"{stage} team record: {name}, {wins} wins from {len(played)} completed fixtures.")
-        if completed and all(f.completed_at is not None for f in completed):
-            # Chronological chapter samples: first, quarter, midpoint, final.
-            indices = sorted({0, (count-1)//4, (count-1)//2, 3*(count-1)//4, count-1})
-            facts.extend(f"Season chapter {i+1}/{count}: {_result(completed[i], names)}"
-                         for i in indices)
         D.enqueue(tid, "documentary", "final", D.article(f"{tour.name} · Season chronicle", facts))
 
 

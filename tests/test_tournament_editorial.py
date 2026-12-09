@@ -20,3 +20,7 @@ def test_reject_duplicate_and_unreferenced_sections():
     p,v=example()
     v["sections"][0]["refs"]=[99]
     assert not E.valid("review",p,v)
+
+
+def test_numeric_print_forms():
+    assert E.numeric_tokens("1,000 runs; 1.40 NRR")==E.numeric_tokens("1000 runs; 1.4 NRR")

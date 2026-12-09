@@ -125,9 +125,9 @@ def local_text(line, *, target=None, quota=None, index=0, generated=None):
 
 
 def valid_reaction(text, outcome, topic, notes=None):
-    if not isinstance(text, str) or not 125 <= len(text) <= MAX_REACTION:
+    if not isinstance(text, str) or not 100 <= len(text) <= MAX_REACTION:
         return False
-    if text != text.strip() or len(text.split()) > MAX_WORDS or len(text.split()) < 24:
+    if text != text.strip() or len(text.split()) > MAX_WORDS or len(text.split()) < 18:
         return False
     # Allow actual names and exact figures supplied for this delivery.
     # A numerical subset check cannot prove semantic accuracy.
@@ -167,6 +167,36 @@ def valid_lines(batch, value):
             and isinstance(out, list) and 1 <= len(rows) == len(ctx) == len(topics) == len(out)
             and all(valid_context(x) for x in ctx)
             and all(t in TOPICS for t in topics)
-            and all(valid_reaction(t,row[0],topic,note) for t,row,topic,note in
+            and any(isinstance(t,str) for t in out)
+            and all(t is None or valid_reaction(t,row[0],topic,note) for t,row,topic,note in
                     zip(out,rows,topics,batch.get("notes") or [None]*len(rows)))
-            and len({t.casefold() for t in out}) == len(out))
+            and len({t.casefold() for t in out if isinstance(t,str)}) == sum(isinstance(t,str) for t in out))
+
+
+def normalize_lines(batch,value):
+    """Keep good generated deliveries, use local fallback for individual bad ones.
+
+    Never shift an output to a different delivery if array lengths disagree.
+    No extra provider calls or retry after a rejected row.
+    """
+    if not isinstance(value,dict) or set(value)!={"lines"}:
+        return None
+    rows=batch.get("facts") or []
+    texts=value["lines"]
+    if not isinstance(texts,list) or len(texts)!=len(rows):
+        return None
+    topics=batch.get("topics") or []
+    notes=batch.get("notes") or [None]*len(rows)
+    if len(topics)!=len(rows) or len(notes)!=len(rows):
+        return None
+    result=[]
+    seen=set()
+    for text,row,topic,note in zip(texts,rows,topics,notes):
+        clean=" ".join(text.split()) if isinstance(text,str) else None
+        if clean is not None and valid_reaction(clean,row[0],topic,note) and clean.casefold() not in seen:
+            result.append(clean)
+            seen.add(clean.casefold())
+        else:
+            result.append(None)
+    normalized={"lines":result}
+    return normalized if valid_lines(batch,normalized) else None

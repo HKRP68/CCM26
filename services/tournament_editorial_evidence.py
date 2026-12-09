@@ -82,18 +82,22 @@ def recent_performers(fixtures, max_rows=10):
         if not getattr(f,"is_simulated",False):
             rows.extend(scorecard(f))
     totals=defaultdict(lambda:[0,0,0,0,0])
+    incomplete=defaultdict(set)
     for r in rows:
         if not r.get("name") or not r.get("team_name"): continue
         # Aggregate only matching player identity within the team.
         k=(str(r.get("player_id") or r["name"]),str(r["name"]),str(r["team_name"]))
         a=totals[k]
         for i,k2 in enumerate(("bat_runs","bat_balls","bowl_wickets","bowl_balls","bowl_runs")):
-            if nonnegative(r.get(k2)): a[i]+=r[k2]
+            if nonnegative(r.get(k2)):
+                a[i]+=r[k2]
+            else:
+                incomplete[k].add(i)
     facts=[]
-    for (_,name,team),a in sorted(totals.items(),key=lambda x:(-x[1][0],x[0]))[:max_rows//2]:
-        if a[1]:
-            facts.append(f"Recorded batting in selected fixtures: {name}, {team}, {a[0]} runs from {a[1]} balls.")
-    for (_,name,team),a in sorted(totals.items(),key=lambda x:(-x[1][2],x[1][4],x[0]))[:max_rows//2]:
-        if a[3] and a[2]:
-            facts.append(f"Recorded bowling in selected fixtures: {name}, {team}, {a[2]} wickets for {a[4]} runs in {a[3]} balls.")
+    batting=[(k,a) for k,a in totals.items() if a[1]>0 and not incomplete[k].intersection((0,1))]
+    bowling=[(k,a) for k,a in totals.items() if a[3]>0 and a[2]>0 and not incomplete[k].intersection((2,3,4))]
+    for (_,name,team),a in sorted(batting,key=lambda x:(-x[1][0],x[0]))[:max_rows//2]:
+        facts.append(f"Recorded batting in selected fixtures: {name}, {team}, {a[0]} runs from {a[1]} balls.")
+    for (_,name,team),a in sorted(bowling,key=lambda x:(-x[1][2],x[1][4],x[0]))[:max_rows//2]:
+        facts.append(f"Recorded bowling in selected fixtures: {name}, {team}, {a[2]} wickets for {a[4]} runs in {a[3]} balls.")
     return facts

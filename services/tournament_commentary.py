@@ -401,9 +401,12 @@ def choose(batch, api_key, model):
     except (ValueError, TypeError, KeyError, IndexError):
         value = None
     # Do not silently downgrade new narration jobs to the old canned choices.
-    if "context" in batch and not B.valid_lines(batch, value):
-        logger.warning("AI commentary response rejected: invalid or incomplete narration for innings=%s over=%s", batch["innings"], batch["over"])
-        value = None
+    if "context" in batch:
+        value=B.normalize_lines(batch,value)
+        if value is None:
+            logger.warning("AI commentary response rejected: no valid aligned narration for innings=%s over=%s",batch["innings"],batch["over"])
+        elif any(t is None for t in value["lines"]):
+            logger.info("AI commentary partial: innings=%s over=%s; rejected deliveries use local broadcast",batch["innings"],batch["over"])
     return value, usage
 
 
@@ -433,7 +436,8 @@ def decorate(lines, state):
                     continue
                 if "lines" in value:
                     for key, reaction in zip(batch["evidence"], value["lines"]):
-                        lookup[tuple(key)] = ("generated", reaction)
+                        if isinstance(reaction,str):
+                            lookup[tuple(key)] = ("generated", reaction)
                 else:
                     for key, fact, choice in zip(batch["evidence"], batch["facts"], value["choices"]):
                         lookup[tuple(key)] = ("legacy", contextual_clause(fact, choice, batch))

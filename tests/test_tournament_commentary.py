@@ -195,3 +195,14 @@ def test_generated_response_validation():
         assert not T.valid_selection(batch,{"lines":[bad]+phrases[1:]})
     assert not T.valid_selection(batch,{"lines":phrases[:-1]})
     assert not T.valid_selection(batch,{"lines":[phrases[0]]*6})
+
+
+def test_invalid_generated_delivery_does_not_discard_good_ones():
+    from services import commentary_broadcast as B
+    b=T.batches(state())[0]
+    reaction="The batter keeps the scoring effort moving with another contribution. This allows the innings to continue building, and the next delivery brings a fresh chance to make that progress count."
+    value=B.normalize_lines(b,{"lines":[reaction,"Too short.",reaction,None,None,None]})
+    assert value["lines"][0]==reaction
+    assert value["lines"][1:]==[None]*5
+    assert T.valid_selection(b,value)
+    assert B.normalize_lines(b,{"lines":[reaction]}) is None
