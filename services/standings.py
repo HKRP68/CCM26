@@ -32,7 +32,40 @@ def nrr(row):
     return rf - ra
 
 
-def tally(teams, matches, points_win=2, points_tie=1, points_loss=0, points_no_result=1):
+NRR_FIELDS = ("runs_for", "balls_for", "runs_against", "balls_against")
+
+
+def innings_nrr(match, quota=None):
+    """Regulation innings totals for NRR, without changing actual deliveries.
+
+    An all-out innings uses its allocated quota. Explicit per-innings quota
+    metadata wins over the competition default. Unknown quotas leave actual
+    balls unchanged; do not assume 20 overs for an arbitrary format.
+    """
+    default = getattr(match, "nrr_quota", None) or quota
+    totals = []
+    for i in (1, 2):
+        raw_runs = getattr(match, f"inn{i}_runs", None)
+        raw_balls = getattr(match, f"inn{i}_balls", None)
+        if raw_runs is None or raw_balls is None:
+            return (0, 0, 0, 0)
+        runs, balls = int(raw_runs), int(raw_balls)
+        if runs < 0 or balls < 0:
+            return (0, 0, 0, 0)
+        wickets = getattr(match, f"inn{i}_wickets", None)
+        limit = getattr(match, f"inn{i}_quota", None) or default
+        if wickets == 10 and limit:
+            balls = max(balls, int(limit))
+        totals.extend((runs, balls))
+    # A fixture with missing score evidence must not contribute just one side
+    # or positive runs with no denominator. Its points still count.
+    if not totals[1] or not totals[3]:
+        return (0, 0, 0, 0)
+    return tuple(totals)
+
+
+def tally(teams, matches, points_win=2, points_tie=1, points_loss=0,
+          points_no_result=1, *, quota=None):
     """Fresh standings from ``matches`` — ``{team_id: SimpleNamespace}``.
 
     ``teams`` is ``[(id, name, points_adjust)]``. Mirrors
@@ -51,8 +84,7 @@ def tally(teams, matches, points_win=2, points_tie=1, points_loss=0, points_no_r
                     team.no_result += 1
                     team.points += points_no_result
             continue
-        i1r, i1b = int(m.inn1_runs or 0), int(m.inn1_balls or 0)
-        i2r, i2b = int(m.inn2_runs or 0), int(m.inn2_balls or 0)
+        i1r, i1b, i2r, i2b = innings_nrr(m, quota)
         if t1:
             t1.played += 1
             t1.runs_for += i1r; t1.balls_for += i1b
@@ -68,7 +100,8 @@ def tally(teams, matches, points_win=2, points_tie=1, points_loss=0, points_no_r
                     t.points += points_tie
         else:
             win = rows.get(m.winner_team_id)
-            lose = t2 if win is t1 else t1
+            lose = (t2 if m.winner_team_id == m.team1_id else
+                    t1 if m.winner_team_id == m.team2_id else None)
             if win:
                 win.won += 1
                 win.points += points_win

@@ -256,7 +256,8 @@ def activity(session, tour):
     if not stages:
         projected = standings.tally([(team.id, team.name, team.points_adjust) for team in tour.teams],
                                     completed, tour.points_win or 0, tour.points_tie or 0,
-                                    tour.points_loss or 0, tour.points_no_result or 0)
+                                    tour.points_loss or 0, tour.points_no_result or 0,
+                                    quota=int(tour.overs or 0) * 6)
         drift = [team.name for team in tour.teams if (team.points or 0) != projected[team.id].points
                  or abs(standings.nrr(team) - standings.nrr(projected[team.id])) > 1e-8]
     inflight = (session.query(func.count(TournamentChallenge.fixture_id))

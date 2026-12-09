@@ -1281,55 +1281,15 @@ def recompute_standings(session, tournament_id):
         tt.runs_for = tt.balls_for = tt.runs_against = tt.balls_against = 0
     if not tour:
         return
-    pw, ptie, pl = (tour.points_win or 0), (tour.points_tie or 0), (tour.points_loss or 0)
-    # Only completed league/group-stage fixtures contribute league points —
-    # unplayed schedule rows and knockout matches must never move the table.
-    league_matches = (session.query(TournamentMatch)
-                      .filter_by(tournament_id=tid)
-                      .filter(TournamentMatch.status == "completed")
-                      .filter(TournamentMatch.stage.in_(("league", "group")))
-                      .all())
-    for m in league_matches:
-        t1 = teams.get(m.team1_id)
-        t2 = teams.get(m.team2_id)
-        if m.result_type == "no_result":
-            for tt in (t1, t2):
-                if tt:
-                    tt.played += 1
-                    tt.no_result += 1
-                    tt.points += tour.points_no_result or 0
-            continue  # abandoned innings never contribute to NRR
-        i1r, i1b = int(m.inn1_runs or 0), int(m.inn1_balls or 0)
-        i2r, i2b = int(m.inn2_runs or 0), int(m.inn2_balls or 0)
-        if t1:
-            t1.played += 1
-            t1.runs_for += i1r; t1.balls_for += i1b
-            t1.runs_against += i2r; t1.balls_against += i2b
-        if t2:
-            t2.played += 1
-            t2.runs_for += i2r; t2.balls_for += i2b
-            t2.runs_against += i1r; t2.balls_against += i1b
-        if m.winner_team_id is None:
-            for tt in (t1, t2):
-                if tt:
-                    tt.tied += 1
-                    tt.points += ptie
-        else:
-            win = teams.get(m.winner_team_id)
-            lose = t2 if win is t1 else t1
-            if win:
-                win.won += 1
-                win.points += pw
-            if lose:
-                lose.lost += 1
-                lose.points += pl
-
-    # Manual adjustments last, so a penalty or an award survives every rebuild.
-    # ``points`` is derived from the results; ``points_adjust`` is the only part
-    # of it a human sets, and it is re-applied here each time rather than being
-    # written into ``points`` once and lost on the next recompute.
+    from services import standings
+    matches = completed_league_matches(session, tid)
+    calculated = standings.tally(
+        [(tt.id, tt.name, tt.points_adjust) for tt in teams.values()], matches,
+        tour.points_win or 0, tour.points_tie or 0, tour.points_loss or 0,
+        tour.points_no_result or 0, quota=int(tour.overs or 0) * 6)
     for tt in teams.values():
-        tt.points += int(tt.points_adjust or 0)
+        for field in ("played", "won", "lost", "tied", "no_result", "points", *standings.NRR_FIELDS):
+            setattr(tt, field, getattr(calculated[tt.id], field))
 
 
 def recompute_tournament(session, tournament_id, *, appended_match=None):
@@ -1951,12 +1911,19 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
     inn2_wkts = int(state.get("total_wickets") or 0)
     # Balls faced include faced no-balls. Innings overs/NRR count only legal
     # deliveries, so use bowlers' counts when the source state has them.
-    inn1_balls = _legal_balls(state.get("inn1_bowl_stats")
-                              if state.get("inn1_bowl_stats") is not None
-                              else state.get("inn1_bat_stats"))
-    inn2_balls = _legal_balls(state.get("bowl_stats")
-                              if state.get("bowl_stats") is not None
-                              else state.get("bat_stats"))
+    inn1_balls = (int(state["inn1_balls"]) if state.get("inn1_balls") is not None
+                  else _legal_balls(state.get("inn1_bowl_stats")
+                                    if state.get("inn1_bowl_stats") is not None
+                                    else state.get("inn1_bat_stats")))
+    # The approach engine's legal-ball counter is authoritative, including extras.
+    if (state.get("mode") == "cipl_approach" and
+            state.get("current_over") is not None and state.get("current_ball") is not None):
+        from services import cipl_match
+        inn2_balls = cipl_match.balls_bowled(state)
+    else:
+        inn2_balls = _legal_balls(state.get("bowl_stats")
+                                  if state.get("bowl_stats") is not None
+                                  else state.get("bat_stats"))
 
     # Winner
     if winner_user_id is not None:

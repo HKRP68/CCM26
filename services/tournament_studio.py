@@ -122,6 +122,9 @@ def _validate_config(config, team_count):
             raise ValueError("Invalid fixture release mode.")
         if stage.get("tiebreak", "nrr_wins_h2h") not in standings.TIEBREAKS + ("percentage",):
             raise ValueError("Invalid standings tiebreaker.")
+        if stage.get("carry", {}).get("nrr_mode", "reset") not in (
+                "reset", "full", "selected_results", "percentage"):
+            raise ValueError("Invalid NRR carry-over mode.")
         rules = stage.get("tiebreak_order", [])
         if not isinstance(rules, list) or set(rules) - RANKING_RULES or len(set(rules)) != len(rules):
             raise ValueError("Choose distinct supported standings tiebreakers.")
@@ -328,8 +331,47 @@ def _points(stage):
                  (("win", 2), ("tie", 1), ("loss", 0), ("no_result", 1)))
 
 
+def _carry_nrr(session, stage, ids, quota):
+    """Carry raw NRR totals, never a rounded or averaged NRR.
+
+    By default full/selected-results points carry the corresponding NRR
+    evidence. Reset, rank and manual point bonuses carry no NRR. Percentage
+    carry can opt into proportionally weighted totals via nrr_mode.
+    """
+    from models import TournamentStage, TournamentMatch
+    carry = stage.config.get("carry", {})
+    points_mode = carry.get("mode", "reset")
+    mode = carry.get("nrr_mode", points_mode if points_mode in ("full", "selected_results") else "reset")
+    if mode == "reset" or stage.position <= 1:
+        return {}
+    if mode not in ("full", "selected_results", "percentage"):
+        raise ValueError("Invalid NRR carry-over mode.")
+    source = session.query(TournamentStage).filter_by(
+        tournament_id=stage.tournament_id, position=stage.position - 1).one_or_none()
+    if source is None:
+        return {}
+    members = [(m.team_id, "", 0) for m in _members(session, source)]
+    matches = match_query(session, source).filter_by(status="completed").filter(
+        TournamentMatch.stage.in_(scheduler.LEAGUE_STAGES)).all()
+    if mode == "selected_results":
+        eligible = set(carry.get("opponents", ids)) & set(ids)
+        matches = [m for m in matches if {m.team1_id, m.team2_id} <= eligible]
+    totals = standings.tally(members, matches, *_points(source), quota=quota)
+    if mode in ("full", "percentage"):
+        previous = _carry_nrr(session, source, [x[0] for x in members], quota)
+        for tid, fields in previous.items():
+            if tid in totals:
+                for key, value in fields.items():
+                    setattr(totals[tid], key, getattr(totals[tid], key) + value)
+    weight = float(carry.get("percent", 0)) / 100 if mode == "percentage" else 1
+    if not 0 <= weight <= 1:
+        raise ValueError("NRR carry-over percentage must be between 0 and 100.")
+    return {tid: {field: getattr(totals[tid], field) * weight
+                  for field in standings.NRR_FIELDS} for tid in ids if tid in totals}
+
+
 def stage_table(session, stage, *, through_round=None):
-    from models import TournamentMatch, TournamentTeam
+    from models import Tournament, TournamentMatch, TournamentTeam
 
     if stage.final_table is not None and through_round is None:
         return stage.final_table
@@ -342,7 +384,14 @@ def stage_table(session, stage, *, through_round=None):
         query = query.filter(TournamentMatch.round_no <= through_round)
     matches = query.all()
     points = _points(stage)
-    rows = standings.tally([(m.team_id, teams[m.team_id].name, 0) for m in members], matches, *points)
+    tour = session.get(Tournament, stage.tournament_id)
+    quota = int(tour.overs or 0) * 6 if tour else None
+    rows = standings.tally([(m.team_id, teams[m.team_id].name, 0) for m in members],
+                          matches, *points, quota=quota)
+    carried = _carry_nrr(session, stage, list(rows), quota)
+    for tid, fields in carried.items():
+        for key, value in fields.items():
+            setattr(rows[tid], key, getattr(rows[tid], key) + value)
     kind = stage.config.get("tiebreak", "nrr_wins_h2h")
     for m in members:
         row = rows[m.team_id]
