@@ -64,3 +64,18 @@ def test_checkpoint_falls_back_to_saved_terminal_state():
         actual, source, _ = recovery._checkpoint(session, 7)
     assert actual["match_id"] == 7
     assert source == "saved match"
+
+
+def test_final_checkpoint_signature_detects_different_scores():
+    assert recovery._terminal_signature({"total_runs": 120}) != recovery._terminal_signature({"total_runs": 121})
+
+
+def test_summary_diagnostic_reports_partial_evidence():
+    payload = {"tournament_id": 4, "fixture_id": 93, "inn1_team": "A",
+               "inn2_team": "B", "inn1_runs": 120, "inn1_wickets": 5,
+               "inn2_runs": 121, "inn2_wickets": 3, "winner_name": "B"}
+    with patch("services.scorecard_delivery.load_cards", return_value=[
+            {"card_type": "summary", "payload": payload}]):
+        report = recovery._summary_diagnostic(7)
+    assert "120/5" in report and "121/3" in report
+    assert "not full player or ball data" in report

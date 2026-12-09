@@ -71,6 +71,47 @@ def _check_recorded_result(match, state, result):
 
 
 STOPPED_STATUSES = ("paused", "abandoned", "cancelled")
+FINAL_CHECKPOINT = "final_checkpoint"
+
+
+def preserve_final_checkpoint(mid, state):
+    """Independent durable evidence, even if tournament accounting rolls back.
+
+    Reuse SavedMatch storage, but mark it non-playable so /continue cannot
+    bowl another ball. Never change a real forfeit's saved position.
+    """
+    from services.saved_match_service import save_snapshot
+    from services.match_state_store import A_COMPLETED
+    validate_terminal(mid, state)
+    session = get_session()
+    try:
+        match = session.get(Match, mid, with_for_update=True)
+        if not match or match.status not in ("active", "playing", "in_progress"):
+            raise RecoveryError("Final checkpoint: match no longer active.")
+        saved = session.query(SavedMatch).filter_by(match_id=mid).with_for_update().first()
+        if saved and (saved.reason == "forfeited" or saved.status == "resuming"):
+            raise RecoveryError("Final checkpoint conflicts with an existing save.")
+        if saved and saved.reason == FINAL_CHECKPOINT:
+            previous = _deserialize(saved.state_json)
+            if _terminal_signature(previous) != _terminal_signature(state):
+                raise RecoveryError("Conflicting final checkpoints.")
+        save_snapshot(mid, state, A_COMPLETED, FINAL_CHECKPOINT,
+                      prev_status=match.status, session=session)
+        saved = session.query(SavedMatch).filter_by(match_id=mid).first()
+        saved.status = "void"
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def _terminal_signature(state):
+    return tuple(state.get(k) for k in (
+        "tournament_id", "reserved_fixture_id", "inn1_bat_team_id",
+        "bat_team_id", "inn1_runs", "inn1_wickets", "total_runs",
+        "total_wickets", "target"))
 
 
 def _checkpoint(session, mid, card=None):
@@ -92,12 +133,8 @@ def _checkpoint(session, mid, card=None):
         terminal.append((source, state))
     if terminal:
         # Never choose between conflicting terminal scores.
-        def signature(state):
-            return tuple(state.get(k) for k in (
-                "tournament_id", "reserved_fixture_id", "inn1_bat_team_id",
-                "bat_team_id", "inn1_runs", "inn1_wickets", "total_runs",
-                "total_wickets", "target"))
-        if any(signature(state) != signature(terminal[0][1]) for _, state in terminal):
+        if any(_terminal_signature(state) != _terminal_signature(terminal[0][1])
+               for _, state in terminal):
             raise RecoveryError("Conflicting final checkpoints; manual review required.")
         return terminal[0][1], terminal[0][0], saved
     for source, state in candidates:
@@ -131,7 +168,7 @@ def _validate_live_fixture(mid, state):
         session.close()
 
 
-def _repair_stopped(mid):
+def _repair_stopped(mid, *, missing_live=False):
     """Finalize a falsely stopped match's tournament records in one transaction.
 
     Do not repeat career totals, wallet payouts or penalties for legacy rows:
@@ -144,8 +181,11 @@ def _repair_stopped(mid):
     session = get_session()
     try:
         match = session.get(Match, mid, with_for_update=True)
-        if not match or match.status not in STOPPED_STATUSES:
+        allowed = ("active", "playing", "in_progress") if missing_live else STOPPED_STATUSES
+        if not match or match.status not in allowed:
             raise RecoveryError("Match status changed; retry recovery.")
+        if missing_live and session.query(MatchState).filter_by(match_id=mid).first():
+            raise RecoveryError("Live state reappeared; retry normal recovery.")
         if match.end_reason not in (None, END_AUTO, END_PAUSED):
             raise RecoveryError("Explicit admin/player termination cannot be overwritten automatically.")
         if (match.winner_id is not None or match.loser_id is not None
@@ -266,7 +306,87 @@ def _render_files(mid, state, result, card, potm):
     return [(f"MatchNo{mid}.txt", text), (analysis_filename(mid), html)]
 
 
-async def recovermatch_handler(update, context):
+def _fixture_match_id(tid, number):
+    session = get_session()
+    try:
+        rows = session.query(TournamentMatch).filter_by(
+            tournament_id=tid, match_no=number).all()
+        if len(rows) != 1:
+            raise RecoveryError("Fixture number is missing or ambiguous in this tournament.")
+        fx = rows[0]
+        if fx.match_id:
+            return fx.match_id
+        # A stale-fixture repair may already have released the link. Look only
+        # at archived summaries carrying this exact tournament and fixture ID.
+        from models import MatchScorecardImage
+        from services.scorecard_delivery import load_cards
+        candidates = set()
+        matches = session.query(Match.id).filter_by(tournament_id=tid).all()
+        mids = [row[0] for row in matches]
+        if mids:
+            archived = session.query(MatchScorecardImage.match_id).filter(
+                MatchScorecardImage.match_id.in_(mids),
+                MatchScorecardImage.card_type == "summary").distinct().all()
+            for (mid,) in archived:
+                for card in load_cards(mid, session=session):
+                    payload = card["payload"]
+                    if (card["card_type"] == "summary" and
+                            str(payload.get("tournament_id")) == str(tid) and
+                            str(payload.get("fixture_id")) == str(fx.id)):
+                        candidates.add(mid)
+        if len(candidates) != 1:
+            raise RecoveryError("No unique archived match for this fixture. Use the actual Match ID.")
+        return candidates.pop()
+    finally:
+        session.close()
+
+
+def _summary_diagnostic(mid):
+    from services.scorecard_delivery import load_cards
+    for card in load_cards(mid):
+        if card["card_type"] != "summary":
+            continue
+        p = card["payload"]
+        if not p.get("tournament_id") or not p.get("fixture_id"):
+            continue
+        return (f"Archived summary found for match #{mid} (fixture ID {p['fixture_id']}).\n"
+                f"{p.get('inn1_team')}: {p.get('inn1_runs')}/{p.get('inn1_wickets')} "
+                f"({p.get('inn1_overs')})\n"
+                f"{p.get('inn2_team')}: {p.get('inn2_runs')}/{p.get('inn2_wickets')} "
+                f"({p.get('inn2_overs')})\n"
+                f"{p.get('winner_name')} — {p.get('win_margin_text')}\n"
+                "Summary contains only top performers, not full player or ball data. "
+                "Use verified full scorecard import or a database backup for exact recovery. "
+                "No official stats were invented or changed.")
+    return "No archived tournament summary found."
+
+
+async def recoverfixture_handler(update, context):
+    from services.admin_ids import is_bot_admin
+    msg, user = update.effective_message, update.effective_user
+    if not msg or not user:
+        return
+    if not is_bot_admin(user.id):
+        await msg.reply_text("Only bot admins can recover tournament fixtures.")
+        return
+    args = getattr(context, "args", None) or []
+    if len(args) != 2 or any(not x.isascii() or not x.isdigit() or len(x) > 10
+                             or not 0 < int(x) <= 2147483647 for x in args):
+        await msg.reply_text("Usage: /recoverfixture <TournamentID> <FixtureNumber>")
+        return
+    try:
+        mid = await asyncio.to_thread(_fixture_match_id, *map(int, args))
+    except RecoveryError as exc:
+        await msg.reply_text(str(exc))
+        return
+    except Exception:
+        logger.exception("Fixture recovery lookup failed")
+        await msg.reply_text("Fixture lookup failed; check server logs.")
+        return
+    await recovermatch_handler(update, context, resolved_mid=mid)
+
+
+async def recovermatch_handler(update, context, *, resolved_mid=None):
     from services.admin_ids import is_bot_admin
     from handlers.cipl_play import _gs, _complete_match, _super_over_active
     from services import tg_storage_service
@@ -277,30 +397,39 @@ async def recovermatch_handler(update, context):
         await msg.reply_text("Only bot admins can recover official tournament matches.")
         return
     args = getattr(context, "args", None) or []
-    token = args[0].removeprefix("#") if len(args) == 1 else ""
+    token = str(resolved_mid) if resolved_mid is not None else (args[0].removeprefix("#") if len(args) == 1 else "")
     if not (token.isascii() and token.isdigit() and len(token) <= 10
             and 0 < int(token) <= 2147483647):
         await msg.reply_text("Usage: /recovermatch #123")
         return
     mid = int(token)
+    partial_accounting = False
     try:
         async with get_match_lock(mid):
             status, state, end_reason, source = await asyncio.to_thread(_inspect, mid)
             if not state:
                 raise RecoveryError(f"Match #{mid}: status={status}, end reason={end_reason or 'unknown'}. "
                                     "No surviving final scorecard, live checkpoint or saved match. "
-                                    "Exact recovery requires a database backup or original scorecard evidence.")
+                                    "Exact recovery requires a database backup or original scorecard evidence.\n"
+                                    + await asyncio.to_thread(_summary_diagnostic, mid))
             if status in ("active", "playing", "in_progress"):
                 if _super_over_active(context, mid):
                     raise RecoveryError("Super Over is active. Use /rcl.")
-                state = await _gs(context, mid)
-                validate_terminal(mid, state)
-                await asyncio.to_thread(_validate_live_fixture, mid, state)
-                await _complete_match(context, mid, state, recovery=True)
-                # Explicit recovery delivers both files and reports their
-                # individual outcomes rather than relying on best-effort sends.
-                state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
-                    _repair_completed, mid)
+                live_state = await _gs(context, mid)
+                if not live_state:
+                    # Only a verified terminal backup, with no live row and no
+                    # existing settlement, can use this non-gameplay path.
+                    validate_terminal(mid, state)
+                    state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
+                        _repair_stopped, mid, missing_live=True)
+                    partial_accounting = True
+                else:
+                    state = live_state
+                    validate_terminal(mid, state)
+                    await asyncio.to_thread(_validate_live_fixture, mid, state)
+                    await _complete_match(context, mid, state, recovery=True)
+                    state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
+                        _repair_completed, mid)
                 files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             elif status == "completed":
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
@@ -315,7 +444,14 @@ async def recovermatch_handler(update, context):
                 raise RecoveryError(f"Match #{mid}: status={status}, end reason={end_reason or 'unknown'}, "
                                     f"checkpoint={source}. Not eligible for automatic recovery.")
     except RecoveryError as exc:
-        await msg.reply_text(str(exc))
+        try:
+            diagnostic = await asyncio.to_thread(_summary_diagnostic, mid)
+        except Exception:
+            diagnostic = "Archived summary lookup failed."
+        message = str(exc)
+        if diagnostic not in message:
+            message += "\n\n" + diagnostic
+        await msg.reply_text(message)
         return
     except Exception:
         logger.exception("Tournament recovery failed: match %s admin %s", mid, user.id)
@@ -325,7 +461,7 @@ async def recovermatch_handler(update, context):
     lines = [f"Match #{mid} — recovery", "Official fixture and final scorecard: verified",
              "Tournament accounting: " + ("repaired" if repaired else "recorded"),
              "Original match ID preserved; no duplicate reward awarded."]
-    if status in STOPPED_STATUSES:
+    if status in STOPPED_STATUSES or partial_accounting:
         lines.append("Recovered from " + source + " (previous status: " + status + ").")
         lines.append("Career totals, wallet rewards and penalties were not replayed; review separately.")
     for name, content in files:
