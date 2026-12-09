@@ -83,9 +83,10 @@ def schedule_preview(context, state):
                 return
             blocks, text = _layout("preview", payload)
             message = await R.send_rich_message(context.bot, chat, blocks, text)
+            logger.info("Tournament preview posted: match=%s, AI queued=%s", mid, bool(key))
             await _refresh(context, chat, getattr(message, "message_id", None), key, "preview")
         except Exception:
-            logger.debug("Tournament preview unavailable", exc_info=True)
+            logger.warning("Tournament preview unavailable: match=%s", mid, exc_info=True)
     try:
         context.application.create_task(work())
     except Exception:

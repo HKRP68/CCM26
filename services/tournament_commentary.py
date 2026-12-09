@@ -6,7 +6,7 @@ contextual clauses for each recorded delivery; score/names remain canonical.
 Persistent unique over ledger: no duplicate spend from viewers, resume,
 restarts, retries or edited scorecards. Unknown usage retains its reservation.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 import asyncio
 import json
@@ -15,6 +15,7 @@ import os
 import sqlite3
 import time
 from urllib.parse import urlsplit
+from pathlib import Path
 
 from engine import context_commentary as C
 from services import commentary_ai as queue
@@ -359,6 +360,34 @@ def decorate(lines, state):
         return tuple(lines)
 
 
+@contextmanager
+def worker_lock(path):
+    """Exclusive per-ledger worker ownership on the Linux deployment host.
+
+    All CLI and supervised workers use this same lock. Keep the lock file
+    (never unlink it) to avoid two different inodes during a restart.
+    """
+    import fcntl
+    lock_path = Path(path).resolve().with_name(Path(path).resolve().name + ".worker.lock")
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def parent_alive():
+    """Standalone workers have no parent constraint; supervised ones exit
+    if their bot process disappears unexpectedly."""
+    parent = os.getenv("CMU_COMMENTARY_PARENT_PID")
+    return not parent or parent == str(os.getppid())
+
+
 def run_worker():
     path, key, model = queue._path(), os.getenv("OPENAI_API_KEY"), os.getenv("CMU_COMMENTARY_MODEL")
     if not enabled() or not all((path,key,model)):
@@ -367,10 +396,22 @@ def run_worker():
         completion_url()
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    initialize(path)
+    path = str(Path(path).expanduser().resolve())
+    os.environ["CMU_COMMENTARY_QUEUE_PATH"] = path
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with worker_lock(path) as acquired:
+        if not acquired:
+            logger.info("Tournament AI worker: persistent queue already owned by another worker")
+            return
+        initialize(path)
+        logger.info("Tournament AI worker ready: shared ledger initialized, tournament detection automatic")
+        _run_loop(path, key, model)
+
+
+def _run_loop(path, key, model):
     from services import tournament_director as D
     last_scan = 0
-    while True:
+    while parent_alive():
         try:
             job = claim(path, int(time.time()))
             if job:

@@ -83,8 +83,12 @@ def preview(tid, mid):
     try:
         tour, fixture = _verified(db, tid, mid, "live")
         status = D.scope_status(tour)
-        if status != "active" or not D.remember(tid, status):
+        if status != "active":
+            logger.info("Tournament preview skipped: match=%s is not bound to a selected active fixture", mid)
             return None
+        # Registry failure must not hide an otherwise valid local preview.
+        if not D.remember(tid, status):
+            logger.warning("Tournament preview match=%s: AI queue unavailable; using local facts", mid)
         names = _names(db, tid)
         a, b = names.get(fixture.team1_id), names.get(fixture.team2_id)
         if not a or not b:
@@ -125,8 +129,10 @@ def review(tid, mid, moments):
     try:
         tour, fixture = _verified(db, tid, mid, "completed")
         status = D.scope_status(tour, known=tid in D.ids())
-        if status == "disabled" or not D.remember(tid, status):
+        if status == "disabled":
             return None
+        if not D.remember(tid, status):
+            logger.warning("Tournament review match=%s: AI queue unavailable; using local facts", mid)
         facts = [_result(fixture, _names(db, tid))]
         if fixture.inn1_runs is not None and fixture.inn2_runs is not None:
             facts.append(f"Recorded innings totals: {fixture.inn1_runs} and {fixture.inn2_runs}.")
