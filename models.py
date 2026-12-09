@@ -6453,3 +6453,18 @@ from models_community import (  # noqa: E402,F401
     CommunityAchievement, CommunityConfig, CommunitySchedulerState,
     CommunityAuditLog,
 )
+
+
+class TournamentMatchDelivery(Base):
+    """Durable, independently retryable post-match artifact."""
+    __tablename__ = "tournament_match_deliveries"
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), primary_key=True)
+    kind = Column(String(24), primary_key=True)
+    chat_id = Column(BigInteger, nullable=False)
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    due_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    claim_token = Column(String(40), nullable=True)
+    metadata_json = Column(Text, nullable=True)
+    last_error = Column(String(500), nullable=True)
+    sent_message_id = Column(BigInteger, nullable=True)

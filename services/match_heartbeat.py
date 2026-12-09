@@ -188,10 +188,19 @@ async def _recover_cipl(context, mid):
     # other match. only_if_stalled re-checks the clock once the lock is held:
     # the step that was holding it has usually just prompted and armed one.
     try:
-        resumed = await asyncio.wait_for(
-            cipl_resume(context, mid, only_if_stalled=True,
-                        lock_timeout=CIPL_RESUME_TIMEOUT),
-            timeout=CIPL_RESUME_HARD_TIMEOUT)
+        key = f"heartbeat_resume_task:{mid}"
+        task = context.bot_data.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(cipl_resume(context, mid, only_if_stalled=True,
+                                                  lock_timeout=CIPL_RESUME_TIMEOUT), name=key)
+            context.bot_data[key] = task
+            def completed(done):
+                if context.bot_data.get(key) is done:
+                    context.bot_data.pop(key, None)
+                if not done.cancelled() and done.exception():
+                    logger.error("Heartbeat resume failed for match %s: %s", mid, done.exception())
+            task.add_done_callback(completed)
+        resumed = await asyncio.wait_for(asyncio.shield(task), timeout=CIPL_RESUME_HARD_TIMEOUT)
     except asyncio.TimeoutError:
         logger.warning("cipl heartbeat resume timed out for match %s", mid)
         return

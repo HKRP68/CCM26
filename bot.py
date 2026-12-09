@@ -2865,6 +2865,12 @@ def main():
         except Exception:
             logger.exception("Failed to schedule tournament channel publications")
 
+        from services.tournament_match_delivery import delivery_job, bothealth_handler, retrydelivery_handler
+        app.add_handler(CommandHandler("bothealth", bothealth_handler))
+        app.add_handler(CommandHandler("retrydelivery", retrydelivery_handler))
+        if app.job_queue:
+            app.job_queue.run_repeating(delivery_job, interval=5, first=2,
+                                        name="tournament_match_delivery", job_kwargs={"max_instances": 1})
         if app.job_queue:
             from services.tournament_pulse import job as tournament_pulse_job
             app.job_queue.run_repeating(tournament_pulse_job, interval=120, first=120,

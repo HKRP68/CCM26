@@ -1057,9 +1057,11 @@ def _arm_timer(context, mid, expected_action):
     _cancel_timer(context, mid)
     if not getattr(context, "job_queue", None):
         return
+    state = context.bot_data.get(_mem_key(mid)) or {}
+    if state.get("innings") == 2 and _innings_quota_used(state):
+        return
     token = object()
     context.bot_data[f"cipl_timer_{mid}"] = token
-    state = context.bot_data.get(_mem_key(mid)) or {}
     data = {"mid": mid, "expected": expected_action, "timer_token": token,
             "turn_id": state.get("cipl_turn_id")}
     if CIPL_REMIND and CIPL_REMIND < CIPL_TIMEOUT:
@@ -1185,6 +1187,10 @@ async def _recover_from_error(context, mid, where):
         if is_cipl_state(state):
             state["prompt_delivered"] = False
             await _ss(context, mid, state)
+            if state.get("tournament_id") and state.get("innings") == 2 and _innings_quota_used(state):
+                _cancel_timer(context, mid)
+                _schedule_cipl_recovery(context, mid, force=True)
+                return
         action = await _get_next_action(context, mid)
         if action and action != A_COMPLETED:
             _arm_timer(context, mid, action)
@@ -6190,8 +6196,10 @@ def _completion_text(state, result, result_line, prize_info=None, injury_news=""
 async def _complete_match(context, mid, state, *, recovery=False):
     # Save the deciding score before announcing it. Message cleanup, standings,
     # rewards and archives must not hold the winner behind their own latency.
+    _cancel_timer(context, mid)
     await _ss(context, mid, state)
     if state.get("tournament_id") and _is_dirty(context, mid):
+        _schedule_cipl_recovery(context, mid, force=True)
         raise RuntimeError(f"Final tournament checkpoint not durable for match {mid}")
 
     result = cipl_match.compute_result(state)
@@ -6277,6 +6285,9 @@ async def _complete_match(context, mid, state, *, recovery=False):
                     raise RuntimeError(f"Tournament match {mid} is missing")
                 if session.query(TournamentMatch).filter_by(
                         match_id=mid, status="completed").first() is not None:
+                    from services.match_webapp_service import load_final_scorecard
+                    if current.status != "completed" or not load_final_scorecard(session, mid):
+                        raise RuntimeError(f"Partially committed result for match {mid}; use /recovermatch")
                     return None, ""
                 if current.status not in ("active", "playing", "in_progress"):
                     raise RuntimeError(f"Match {mid} is not active; use /recovermatch")
@@ -6475,6 +6486,14 @@ async def _complete_match(context, mid, state, *, recovery=False):
                                             potm=archive_potm,
                                             arena_state=copy.deepcopy(state), archive=False):
                     raise RuntimeError(f"Final scorecard missing for match {mid}")
+                if not recovery:
+                    from services.tournament_match_delivery import enqueue
+                    enqueue(session, mid, state["chat_id"], prize, injury_news)
+                from models import MatchState
+                live_row = session.query(MatchState).filter_by(match_id=mid).first()
+                if live_row:
+                    live_row.next_action = A_COMPLETED
+                    live_row.version = (live_row.version or 0) + 1
             session.commit()
         except Exception:
             session.rollback()
@@ -6486,9 +6505,25 @@ async def _complete_match(context, mid, state, *, recovery=False):
             session.close()
         return prize, injury_news
 
-    # Render can run in parallel, but official tournament publication waits
-    # for the database commit. A failed transaction must never publish a
-    # misleading final result or summary image.
+    # Tournament delivery is a durable outbox, committed with the result.
+    # No image or Telegram flood wait holds the live match lock.
+    if state.get("tournament_id") and not recovery:
+        import time as _time
+        started = _time.monotonic()
+        await asyncio.to_thread(_finalize_match_db)
+        logger.info("tournament finalization committed match=%s elapsed_ms=%.0f",
+                    mid, (_time.monotonic() - started) * 1000)
+        from services import live_match_centre as centre
+        try:
+            await centre.stop(context, mid)
+        except Exception:
+            logger.debug("Final live centre stop failed %s", mid, exc_info=True)
+        cleanup_state(context, mid)
+        release_match_lock(mid)
+        return
+
+    # Render can run in parallel for non-tournament matches and explicit
+    # admin recovery. Official tournament publication waits for the commit.
     render_state = copy.deepcopy(state)
     try:
         best = _cipl_potm_select(render_state, None if result["tie"] else result.get("winner"))
