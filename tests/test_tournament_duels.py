@@ -174,3 +174,55 @@ class DuelTests(F.FourTeamCase):
         self.assertIn('Runs: <b>22</b>', text)
         self.assertIn('Abhishek Sharma', text)
         self.assertIn('ROYAL BANGLA TIGER', text)
+
+
+    def test_compact_duel_layout_preserves_counts_and_coverage(self):
+        from handlers.tournament_duels import _duel_card
+        from services.tournament_duels import compare
+        row = compare(self.snapshot()['tournament_duels'], 'Kohli', 'Bumrah')
+        blocks, body = _duel_card('<Cup>', row, whole_season=True,
+                                  season_counts=(1, 2),
+                                  coverage='Recorded encounters available in 1/2 seasons.')
+        self.assertEqual([block['type'] for block in blocks],
+                         ['paragraph', 'paragraph', 'table', 'details'])
+        self.assertEqual([len(cells) for cells in blocks[2]['cells']], [4, 4])
+        self.assertFalse(blocks[3].get('is_open', False))
+        self.assertIn('Runs: <b>11</b>', body)
+        self.assertIn('Dismissals: <b>1</b>', body)
+        self.assertIn('SR: <b>183.3</b>', body)
+        self.assertIn('Avg: <b>11.0</b>', body)
+        self.assertIn('1/2 seasons recorded', body)
+        self.assertIn('&lt;Cup&gt;', body)
+        self.assertIn('<blockquote expandable>', body)
+        self.assertIn('Legal deliveries: 5', body)
+
+    def test_duel_keyboard_only_close_and_requester_authorized(self):
+        from handlers import tournament as H
+        from handlers.tournament_duels import _duel_card
+        from services.tournament_duels import compare
+        row = compare(self.snapshot()['tournament_duels'], 'Kohli', 'Bumrah')
+        page = _duel_card('Cup', row)
+        update = SimpleNamespace(message=SimpleNamespace(chat_id=42),
+                                 effective_user=SimpleNamespace(id=100))
+        context = SimpleNamespace(bot_data={}, job_queue=None)
+        async def exercise():
+            with patch.object(H.R, 'reply_rich', AsyncMock(return_value=SimpleNamespace(message_id=7))), \
+                 patch.object(H.R, 'edit_rich', AsyncMock()) as edit:
+                await H._send_stats_card(update, context, {'duel': [page]}, 'duel')
+                token, state = next(iter(context.bot_data['statstour_cards'].items()))
+                keyboard = H._stats_keyboard(token, state)
+                self.assertEqual([[b.text for b in line] for line in keyboard.inline_keyboard], [['✕ Close']])
+                q = SimpleNamespace(data=f'stour_{token}_close',
+                                    from_user=SimpleNamespace(id=200),
+                                    message=SimpleNamespace(chat_id=42, message_id=7),
+                                    answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+                callback = SimpleNamespace(callback_query=q)
+                await H.statstour_callback(callback, context)
+                self.assertIn(token, context.bot_data['statstour_cards'])
+                q.edit_message_reply_markup.assert_not_awaited()
+                q.from_user.id = 100
+                await H.statstour_callback(callback, context)
+                q.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+                edit.assert_not_awaited()
+                self.assertNotIn(token, context.bot_data['statstour_cards'])
+        asyncio.run(exercise())

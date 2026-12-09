@@ -50,8 +50,10 @@ async def _duel_handler(update, context, *, whole_season):
                              f'Example: /{command} Virat Kohli | Jasprit Bumrah\n'
                              'For duplicate names use Player name @ Team name.')
         coverage = ''
+        season_counts = None
         if whole_season:
             rows, recorded, total = tournament_duels.season_duels(session, tour)
+            season_counts = (recorded, total)
             coverage = (f'\n\n📚 Current + linked seasons · '
                         f'Recorded encounters available in {recorded}/{total} seasons.')
         else:
@@ -64,20 +66,12 @@ async def _duel_handler(update, context, *, whole_season):
                 'Matchups are tracked from this update onward; older scorecards '
                 'and manual results do not contain ball-level encounters.' + coverage)
             return
-        bat, bowl = row['batter'], row['bowler']
-        sr = f"{row['runs'] * 100 / row['balls']:.1f}" if row['balls'] else '—'
-        avg = f"{row['runs'] / row['dismissals']:.1f}" if row['dismissals'] else '—'
-        e = html.escape
-        await update.message.reply_text(
-            f"🏏 <b>{e(tour.name)} — {'Season Matchup' if whole_season else 'Player vs Player'}</b>\n"
-            f"{e(bat['name'])} ({e(bat['team'])})\nvs "
-            f"{e(bowl['name'])} ({e(bowl['team'])})\n\n"
-            f"Runs: <b>{row['runs']}</b> · Balls faced: <b>{row['balls']}</b>\n"
-            f"Dismissals: <b>{row['dismissals']}</b> · Dots: {row['dots']}\n"
-            f"4s: {row['fours']} · 6s: {row['sixes']}\n"
-            f"Strike rate: <b>{sr}</b> · Average: {avg}\n\n"
-            'Main innings only. Extras excluded from runs; run outs excluded from dismissals.' + coverage,
-            parse_mode='HTML')
+        blocks, body = _duel_card(tour.name, row, whole_season=whole_season,
+                                  coverage=coverage, season_counts=season_counts)
+        # Reuse the requester-bound, expiring stats keyboard. One view means
+        # only Close is offered; the client opens details locally.
+        from handlers.tournament import _send_stats_card
+        await _send_stats_card(update, context, {"duel": [(blocks, body)]}, "duel")
     except ValueError as exc:
         await update.message.reply_text(str(exc))
     except Exception:
@@ -85,6 +79,51 @@ async def _duel_handler(update, context, *, whole_season):
         await update.message.reply_text('Could not load player matchups.')
     finally:
         session.close()
+
+
+def _duel_card(tournament_name, row, *, whole_season=False, coverage="", season_counts=None):
+    """Compact native table with an equivalent HTML fallback; no new stats query."""
+    from services import rich_message as R
+
+    bat, bowl = row["batter"], row["bowler"]
+    sr = f"{row['runs'] * 100 / row['balls']:.1f}" if row["balls"] else "—"
+    avg = f"{row['runs'] / row['dismissals']:.1f}" if row["dismissals"] else "—"
+    scope = "Current + linked seasons" if whole_season else "This tournament"
+    title = f"{bat['name']} vs {bowl['name']}"
+    subtitle = f"{tournament_name} · {scope}"
+    if season_counts is not None:
+        subtitle += f" · {season_counts[0]}/{season_counts[1]} seasons recorded"
+    groups = [
+        [("Runs", row["runs"]), ("Balls", row["balls"]),
+         ("Dismissals", row["dismissals"]), ("Avg", avg)],
+        [("SR", sr), ("Dots", row["dots"]), ("4s", row["fours"]), ("6s", row["sixes"])],
+    ]
+    blocks = [
+        R.paragraph(R.bold(title)),
+        R.paragraph(subtitle),
+        R.table([[R.cell([R.bold(label), " ", str(value)], align="center")
+                  for label, value in group] for group in groups],
+                bordered=True, compact=True),
+    ]
+    detail_lines = [
+        f"Batter: {bat['name']} · {bat['team']}",
+        f"Bowler: {bowl['name']} · {bowl['team']}",
+        f"Legal deliveries: {row['legal_balls']}",
+    ]
+    if coverage:
+        detail_lines.append(coverage.strip().removeprefix("📚 "))
+    detail_lines.append("Main innings only. Extras excluded from runs; run outs excluded from dismissals.")
+    blocks.append(R.details(R.bold("Teams & record coverage"),
+                            [R.paragraph(line) for line in detail_lines]))
+    e = html.escape
+    body = "\n".join([
+        f"<b>{e(title)}</b>", e(subtitle), "",
+        *[" · ".join(f"{e(label)}: <b>{e(str(value))}</b>" for label, value in group)
+          for group in groups],
+        "", "<b>Teams &amp; record coverage</b>",
+        "<blockquote expandable>" + "\n".join(e(line) for line in detail_lines) + "</blockquote>",
+    ])
+    return blocks, body
 
 
 def captain_record(matches, me_id, other_id):
