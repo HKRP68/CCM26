@@ -3326,7 +3326,8 @@ async def _resume_locked(context, mid, only_if_stalled=False):
     if action == A_COMPLETED:
         if state.get("tournament_id"):
             from handlers.tournament_recovery import has_final_card
-            if not await asyncio.to_thread(has_final_card, mid):
+            status = await asyncio.to_thread(_match_row_status, mid)
+            if status != "completed" or not await asyncio.to_thread(has_final_card, mid):
                 return False  # preserve evidence for admin recovery
         # Finished match whose cleanup didn't land — clear it so /rcl stops
         # finding the corpse (and can never re-prompt an over on it).
@@ -3395,10 +3396,14 @@ async def _resume_finished_innings(context, mid, state):
 
     status = await asyncio.to_thread(_match_row_status, mid)
     if status in ("completed", "abandoned", "cancelled"):
-        if status == "completed" and state.get("tournament_id"):
+        if state.get("tournament_id"):
             from handlers.tournament_recovery import has_final_card
-            if not await asyncio.to_thread(has_final_card, mid):
-                return False  # do not erase the only surviving final innings
+            if status != "completed" or not await asyncio.to_thread(has_final_card, mid):
+                await context.bot.send_message(
+                    state["chat_id"],
+                    f"Final innings saved, but official result is not verified. "
+                    f"Ask a bot admin to use /recovermatch {mid}.")
+                return True  # preserve the only surviving final innings
         logger.info("cipl resume: match %s already %s — clearing stale state",
                     mid, status)
         try:

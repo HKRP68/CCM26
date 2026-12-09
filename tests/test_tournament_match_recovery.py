@@ -41,3 +41,26 @@ def test_recovery_refuses_conflicting_official_result():
                             margin_type="wickets", margin_value=6)
     with pytest.raises(recovery.RecoveryError, match="conflicts"):
         recovery._check_recorded_result(match, state, {"margin_type": "wickets", "margin": 6})
+
+
+def test_stopped_statuses_are_recognized():
+    assert set(recovery.STOPPED_STATUSES) == {"paused", "abandoned", "cancelled"}
+
+
+def test_checkpoint_falls_back_to_saved_terminal_state():
+    import json
+    from unittest.mock import MagicMock
+    from models import MatchState, SavedMatch
+    state = {"match_id": 7, "tournament_id": 4, "innings": 2}
+    session = MagicMock()
+    saved = SimpleNamespace(state_json=json.dumps(state), reason="auto_ended", status="saved")
+    session.query.side_effect = lambda model: SimpleNamespace(filter_by=lambda **kw:
+        SimpleNamespace(first=lambda: saved if model is SavedMatch else None))
+    def validate(mid, value):
+        if not value:
+            raise recovery.RecoveryError("missing")
+        return {"tie": False}
+    with patch.object(recovery, "validate_terminal", side_effect=validate):
+        actual, source, _ = recovery._checkpoint(session, 7)
+    assert actual["match_id"] == 7
+    assert source == "saved match"
