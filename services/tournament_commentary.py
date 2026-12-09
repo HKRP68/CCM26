@@ -19,13 +19,15 @@ from pathlib import Path
 
 from engine import context_commentary as C
 from services import commentary_ai as queue
+from services import commentary_broadcast as B
 
 logger = logging.getLogger(__name__)
 MAX_EVENTS = 18
 MAX_PENDING = 128
 MAX_HOUR = 60
-MAX_COMPLETION = 160
-RESERVE = 1800
+MAX_COMPLETION = 720
+RESERVE = 4800
+MAX_BODY_BYTES = 3800
 DEFAULT_BUDGET = 4_500_000
 MAX_BUDGET = 5_000_000
 JOB_TTL = 600
@@ -102,15 +104,19 @@ def batches(state, *, innings=None, terminal=False):
             continue
         if any(row.outcome not in PHRASES or not row.evidence for row in rows):
             continue
-        # The compact prompt does not contain player names, user/chat IDs,
-        # previous innings text, or the whole match. Use the actual post-ball
-        # score plus the outcome class, legal progress and current chase target.
+        # No names or roster/user/chat IDs enter the provider prompt. Replay
+        # context is attached to each row as it was observed, never from a
+        # later scorecard or subsequent delivery.
         facts = [[row.outcome, row.runs, row.wickets, row.legal_balls] for row in rows]
         target = state.get("target") if inn == 2 else None
         if type(target) is not int or target <= 0:
             target = None
-        output.append(dict(innings=inn, over=over, quota=quota, target=target,
-                           facts=facts, evidence=[[row.seq, row.evidence] for row in rows]))
+        batch = dict(innings=inn, over=over, quota=quota, target=target,
+                     facts=facts, evidence=[[row.seq, row.evidence] for row in rows])
+        if all(B.valid_context(list(row.broadcast)) for row in rows):
+            batch["context"] = [list(row.broadcast) for row in rows]
+            batch["topics"] = [row.topic for row in rows]
+        output.append(batch)
     return output
 
 
@@ -131,14 +137,17 @@ def enqueue(path, match_id, batch):
     now = int(time.time())
     data = json.dumps(batch, separators=(",", ":"))
     with closing(queue._connect(path)) as db, db:
-        db.execute("""INSERT OR IGNORE INTO death_overs(match_id,innings,over_no,created,payload)
+        inserted = db.execute("""INSERT OR IGNORE INTO death_overs(match_id,innings,over_no,created,payload)
             SELECT ?,?,?,?,? WHERE
             (SELECT COUNT(*) FROM death_overs WHERE status='pending') < ?
             AND (SELECT COUNT(*) FROM death_overs WHERE match_id=? AND innings=?) < 6
             AND (SELECT COALESCE(SUM(charged),0) FROM death_overs)
                 + (SELECT COALESCE(SUM(charged),0) FROM director_jobs) + ? <= ?""",
             (str(match_id), batch["innings"], batch["over"], now, data, MAX_PENDING,
-             str(match_id), batch["innings"], RESERVE, budget()))
+             str(match_id), batch["innings"], RESERVE, budget())).rowcount
+    if inserted:
+        logger.info("AI commentary queued: match=%s innings=%s over=%s", match_id, batch["innings"], batch["over"])
+    return bool(inserted)
 
 
 def enqueue_verified(mid, tid, expected):
@@ -154,6 +163,7 @@ def enqueue_verified(mid, tid, expected):
         if (match is None or match.tournament_id != int(tid) or fixture is None or
                 fixture.is_simulated or fixture.status in ("cancelled", "abandoned", "void") or
                 match.status in ("cancelled", "abandoned") or stored is None):
+            logger.info("AI commentary skipped: no committed tournament fixture/state for match=%s", mid)
             return
         state = json.loads(stored.state_json)
         if str(state.get("match_id")) != str(mid) or str(state.get("tournament_id")) != str(tid):
@@ -163,10 +173,29 @@ def enqueue_verified(mid, tid, expected):
         # current/archived first innings. Never trust a browser-supplied ID.
         for batch in batches(state, innings=expected["innings"], terminal=terminal):
             if batch["over"] == expected["over"] and batch["evidence"] == expected["evidence"] and batch["quota"] == expected["quota"]:
+                # Optional prior rivalry comes only from the already cached
+                # official preview, never a new API request or a live scan.
+                if batch["over"] == max(1, batch["quota"]-5):
+                    try:
+                        from services import tournament_director as D
+                        cached = D.read(D.stable_key(int(tid), "preview", int(mid)))
+                        if cached and cached[0] == "preview":
+                            # Redact franchise names by retaining only verified
+                            # numerical summary extracted from the cached fact.
+                            import re
+                            for fact in cached[2].get("facts", ()):
+                                if fact.startswith("Rivalry —"):
+                                    nums = re.findall(r"(\d+) (?:wins|ties|no results|simulated)", fact)
+                                    if len(nums) == 5:
+                                        batch["rivalry"] = [int(x) for x in nums]
+                                        break
+                    except Exception:
+                        logger.debug("Cached rivalry unavailable")
                 enqueue(queue._path(), mid, batch)
                 return
+        logger.info("AI commentary skipped: committed evidence not reconciled for match=%s innings=%s over=%s", mid, expected["innings"], expected["over"])
     except Exception:
-        logger.debug("Tournament commentary submission unavailable", exc_info=True)
+        logger.warning("Tournament commentary submission unavailable: match=%s", mid, exc_info=True)
     finally:
         session.close()
 
@@ -178,6 +207,8 @@ def schedule(context, state, *, terminal=False):
     try:
         candidates = batches(state, terminal=terminal)
         if not candidates:
+            if len(state.get("over_runs") or []) >= max(1, state["overs"]-5):
+                logger.info("AI commentary skipped: no reconciled eligible over for match=%s", state.get("match_id"))
             return
         batch = dict(candidates[-1], terminal=terminal)
         mid, tid = state["match_id"], state["tournament_id"]
@@ -205,6 +236,17 @@ def valid_batch(batch):
                 or not isinstance(key, list) or len(key) != 2 or type(key[0]) is not int
                 or not isinstance(key[1], str) or len(key[1]) != 64):
             return False
+    ctx, topics = batch.get("context"), batch.get("topics")
+    if ctx is not None or topics is not None:
+        if not (isinstance(ctx, list) and isinstance(topics, list)
+                and len(ctx) == len(topics) == len(facts)
+                and all(B.valid_context(row) for row in ctx)
+                and all(topic in B.TOPICS for topic in topics)):
+            return False
+    rivalry = batch.get("rivalry")
+    if rivalry is not None and not (isinstance(rivalry, list) and len(rivalry) == 5
+                                   and all(type(x) is int and 0 <= x <= 100000 for x in rivalry)):
+        return False
     return True
 
 
@@ -229,8 +271,14 @@ def contextual_clause(fact, choice, batch):
 
 
 def valid_selection(batch, value):
-    return (valid_batch(batch) and isinstance(value, dict) and set(value) == {"choices"}
-            and isinstance(value["choices"], list) and len(value["choices"]) == len(batch["facts"])
+    if not valid_batch(batch) or not isinstance(value, dict):
+        return False
+    if "lines" in value:
+        return B.valid_lines(batch, value)
+    # Backward compatibility: existing cached selections and queued V1 jobs
+    # remain usable without paying for them again.
+    return (set(value) == {"choices"} and isinstance(value["choices"], list)
+            and len(value["choices"]) == len(batch["facts"])
             and all(type(x) is int and 0 <= x <= 2 for x in value["choices"]))
 
 
@@ -295,22 +343,39 @@ def completion_url():
 def choose(batch, api_key, model):
     import requests
     endpoint = completion_url()
-    # A single small request for every recorded delivery of this over.
+    # One original reaction per delivery, generated in one over batch.
     prompt = {"innings": batch["innings"], "over": batch["over"], "quota": batch["quota"],
               "target": batch.get("target"), "balls": batch["facts"]}
-    instruction = (
-        "You are a cricket broadcast editor. Each row is [outcome, cumulative score, "
-        "wickets, legal balls]. Select 0=plain, 1=engaging, 2=analytical for each row, "
-        "using score, wickets, chase equation and sequence. Prefer plain on routine balls, "
-        "engaging on significant moments, analytical on pressure. Return ONLY JSON "
-        '{"choices":[0,1,...]} with one integer 0..2 per row. No prose or extra keys.')
+    if "context" in batch:
+        prompt["context"] = batch["context"]
+        prompt["topics"] = batch["topics"]
+        if "rivalry" in batch:
+            prompt["rivalry"] = batch["rivalry"]
+        instruction = (
+            "Write vivid, varied English cricket broadcast reactions, one per ball in order, as JSON "
+            '{"lines":["one sentence", "..."]}. Each 4-24 words, 20-132 characters, unique. '
+            "Balls are outcome, cumulative runs, wickets, legal balls; context columns: "
+            "batter runs, batter balls, bowler wickets, conceded, legal balls, stand runs, "
+            "last twelve runs, wickets, balls, dot streak, over runs, dots, balls, "
+            "pre-ball runs, pre-ball legal balls, matchup runs, balls, dots. Null means unknown. "
+            "Topics are verified events. Optional rivalry is historical totals only, not this match. "
+            "React to actual scoring momentum, pressure and changing chase equation. Be expressive, "
+            "not a generic repetition of the outcome. Use only evidence up to each row. "
+            "No names, numbers, invented shots, length, fielding, crowd, prediction, historical claims, "
+            "milestone claims or unsupported events. Local renderer adds all exact facts. "
+            "Use plain English letters and punctuation, end each sentence with punctuation. "
+            "Return JSON only, one reaction for every row.")
+    else:
+        instruction = ("Return JSON only, one 0..2 choice per recorded ball: "
+                       '{"choices":[0,1]} where 0=plain, 1=engaging, 2=analytical.')
     body = {"model": model, "messages": [{"role":"system","content":instruction},
             {"role":"user","content":json.dumps(prompt,separators=(",",":"))}],
             "response_format":{"type":"json_object"}, "max_completion_tokens":MAX_COMPLETION}
-    if len(json.dumps(body, separators=(",", ":")).encode()) > 1500:
+    if len(json.dumps(body, separators=(",", ":")).encode()) > MAX_BODY_BYTES:
+        logger.warning("AI commentary prompt exceeds compact size limit; using local broadcast")
         return None, None
     response = requests.post(endpoint,
-        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,10),
+        headers={"Authorization":"Bearer "+api_key}, json=body, timeout=(3,18),
         allow_redirects=False)
     # requests.raise_for_status() does not reject redirects. Never follow
     # redirects or retry at another endpoint with the same credential.
@@ -323,41 +388,57 @@ def choose(batch, api_key, model):
         value = json.loads(data["choices"][0]["message"]["content"])
     except (ValueError, TypeError, KeyError, IndexError):
         value = None
+    # Do not silently downgrade new narration jobs to the old canned choices.
+    if "context" in batch and not B.valid_lines(batch, value):
+        logger.warning("AI commentary response rejected: invalid or incomplete narration for innings=%s over=%s", batch["innings"], batch["over"])
+        value = None
     return value, usage
 
 
 def decorate(lines, state):
-    """Cache-only presentation for all screens. Does not enqueue."""
-    if not enabled() or not eligible(state) or not lines:
+    """Immediate full local broadcast plus cache-only generated reactions.
+
+    Every verified eligible delivery gets context even while AI is pending or
+    fails. Only validated provider output earns the AI-assisted marker.
+    """
+    if not eligible(state) or not lines:
         return tuple(lines)
     innings = lines[-1].innings
-    if lines[-1].legal_balls < max(0, state["overs"]-6)*6:
-        return tuple(lines)
-    try:
-        with closing(queue._connect(queue._path())) as db:
-            rows = db.execute("""SELECT payload,selection FROM death_overs
-                WHERE match_id=? AND innings=? AND status='done'""",
-                (str(state["match_id"]), innings)).fetchall()
-        lookup = {}
-        for raw, selection in rows:
-            batch, value = json.loads(raw), json.loads(selection)
-            if not valid_selection(batch, value) or batch["quota"] != state["overs"]:
-                continue
-            for key, fact, choice in zip(batch["evidence"], batch["facts"], value["choices"]):
-                lookup[tuple(key)] = contextual_clause(fact, choice, batch)
-        output = []
-        for line in lines:
-            extra = lookup.get((line.seq, line.evidence))
-            if (line.seq, line.evidence) in lookup:
-                text = line.text
-                if extra and extra.casefold() not in text.casefold():
-                    text += " " + extra
-                output.append(replace(line, text=text, ai_assisted=True))
-            else:
-                output.append(line)
-        return tuple(output)
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
-        return tuple(lines)
+    first = max(1, state["overs"]-5)
+    quota = state["overs"] * 6
+    target = state.get("target") if innings == 2 else None
+    lookup = {}
+    if enabled() and any(line.over_number >= first for line in lines):
+        try:
+            with closing(queue._connect(queue._path())) as db:
+                rows = db.execute("""SELECT payload,selection FROM death_overs
+                    WHERE match_id=? AND innings=? AND status='done'""",
+                    (str(state["match_id"]), innings)).fetchall()
+            for raw, selection in rows:
+                batch, value = json.loads(raw), json.loads(selection)
+                if (not valid_selection(batch, value) or batch["quota"] != state["overs"]
+                        or batch.get("target") != target):
+                    continue
+                if "lines" in value:
+                    for key, reaction in zip(batch["evidence"], value["lines"]):
+                        lookup[tuple(key)] = ("generated", reaction)
+                else:
+                    for key, fact, choice in zip(batch["evidence"], batch["facts"], value["choices"]):
+                        lookup[tuple(key)] = ("legacy", contextual_clause(fact, choice, batch))
+        except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+            logger.debug("AI commentary cache unavailable", exc_info=True)
+    output = []
+    for line in lines:
+        if line.over_number < first:
+            output.append(line)
+            continue
+        selected = lookup.get((line.seq, line.evidence))
+        original = selected[1] if selected and selected[0] == "generated" else None
+        text = B.local_text(line, target=target, quota=quota, index=line.seq, generated=original)
+        if selected and selected[0] == "legacy" and selected[1] and selected[1].casefold() not in text.casefold():
+            text += " " + selected[1]
+        output.append(replace(line, text=text, ai_assisted=bool(selected)))
+    return tuple(output)
 
 
 @contextmanager
@@ -418,10 +499,16 @@ def _run_loop(path, key, model):
                 job_key, batch = job
                 try:
                     value, usage = choose(batch,key,model)
-                except Exception:
-                    logger.warning("Tournament AI commentary unavailable; retaining token reservation")
+                except Exception as exc:
+                    # Do not log provider body, headers, key, or full URL.
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    logger.warning("Tournament AI commentary unavailable (%s, HTTP %s); retaining token reservation",
+                                   type(exc).__name__, status if status is not None else "unknown")
                     value, usage = None, None
-                finish(path,job_key,batch,value,usage)
+                ok = finish(path,job_key,batch,value,usage)
+                logger.info("AI commentary %s: match=%s innings=%s over=%s tokens=%s",
+                            "ready" if ok else "local fallback", *job_key,
+                            usage if type(usage) is int else "unknown")
             if D.enabled() and time.monotonic() - last_scan >= 30:
                 last_scan = time.monotonic()
                 try:

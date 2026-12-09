@@ -52,7 +52,7 @@ def test_persistent_dedup_budget_and_cache(monkeypatch,tmp_path):
     monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH",path)
     monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2","1")
     monkeypatch.setenv("CMU_AI_COMMENTARY","1")
-    monkeypatch.setenv("CMU_COMMENTARY_TOKEN_BUDGET","1800")
+    monkeypatch.setenv("CMU_COMMENTARY_TOKEN_BUDGET",str(T.RESERVE))
     T.initialize(path)
     s=state(balls=90)
     b=T.batches(s)[0]
@@ -64,9 +64,9 @@ def test_persistent_dedup_budget_and_cache(monkeypatch,tmp_path):
     assert not T.claim(path,int(time.time()))
     from services.record_telemetry import detail
     lines=build_feed(detail(s),innings=1,runs=90,wickets=0,legal_balls=90)
-    assert all("scoreboard keeps moving" in line.text for line in T.decorate(lines,s))
+    assert all("scoreboard keeps moving" in line.text and line.ai_assisted for line in T.decorate(lines,s))
     T.enqueue(path,100,b)
-    assert not T.claim(path,int(time.time()))  # 500 used + 1800 reserve > 1800
+    assert not T.claim(path,int(time.time()))  # 500 used + reserve exceeds budget
 
 
 def test_invalid_response_unknown_usage_and_no_retry(monkeypatch,tmp_path):
@@ -115,7 +115,14 @@ def test_gateway_uses_one_request_and_keeps_budget_fields(monkeypatch):
         def raise_for_status(self):
             pass
         def json(self):
-            return {"choices": [{"message": {"content": '{"choices":[1,1,1,1,1,1]}'}}],
+            import json
+            reactions = ["The innings keeps moving under pressure.",
+                         "That contribution keeps the chase alive.",
+                         "The batting side makes useful progress.",
+                         "The scoring effort continues to build.",
+                         "The batting side keeps the total ticking.",
+                         "That delivery adds to the innings momentum."]
+            return {"choices": [{"message": {"content": json.dumps({"lines": reactions})}}],
                     "usage": {"total_tokens": 321}}
 
     def post(url, **kwargs):
@@ -151,3 +158,55 @@ def test_gateway_redirect_is_not_followed(monkeypatch):
     with pytest.raises(RuntimeError, match="redirects"):
         T.choose(T.batches(state())[0], "mock-test-key", "mock-model")
     assert calls == ["https://api.tokenn.pro/v1/chat/completions"]
+
+
+def test_full_broadcast_and_generated_cache(monkeypatch, tmp_path):
+    p = str(tmp_path / "rich.sqlite")
+    monkeypatch.setenv("CMU_COMMENTARY_QUEUE_PATH",p)
+    monkeypatch.setenv("CMU_CONTEXT_COMMENTARY_V2","1")
+    monkeypatch.setenv("CMU_AI_COMMENTARY","1")
+    T.initialize(p)
+    s = state(innings=2)
+    s["target"] = 150
+    b = T.batches(s)[0]
+    assert len(b["context"]) == 6 and len(b["topics"]) == 6
+    from services.record_telemetry import detail
+    rows = build_feed(detail(s),innings=2,runs=90,wickets=0,legal_balls=90)
+    local = T.decorate(rows,s)
+    assert all(not x.ai_assisted for x in local)
+    assert "60 needed from 30 balls" in local[-1].text
+    assert len(local[-1].text) > len(rows[-1].text)
+    T.enqueue(p,99,b)
+    key, job = T.claim(p,int(time.time()))
+    reactions = ["Useful movement for the batting side.",
+                 "The innings continues to gather momentum.",
+                 "The batting side keeps applying pressure.",
+                 "A steady contribution to the chase.",
+                 "That keeps the batting effort moving.",
+                 "The scoring effort remains alive."]
+    value = {"lines": reactions}
+    assert T.valid_selection(job,value)
+    assert T.finish(p,key,job,value,900)
+    enriched = T.decorate(rows,s)
+    assert all(x.ai_assisted for x in enriched)
+    assert reactions[-1] in enriched[-1].text
+    assert "60 needed from 30 balls" in enriched[-1].text
+    assert not T.claim(p,int(time.time()))
+    # A changed target must not reuse the stale provider reaction.
+    assert not any(x.ai_assisted for x in T.decorate(rows,dict(s,target=151)))
+
+
+def test_generated_response_validation():
+    batch = T.batches(state())[0]
+    phrases = ["Useful movement for the batting side.",
+               "The innings continues to gather momentum.",
+               "The batting side keeps applying pressure.",
+               "A steady contribution to the innings.",
+               "That keeps the batting effort moving.",
+               "The scoring effort remains alive."]
+    assert T.valid_selection(batch,{"lines":phrases})
+    for bad in ("A huge six changes the match.", "The total reaches 150 runs.",
+                "A yorker beats the batter.", "<b>Incredible ball for everyone.</b>"):
+        assert not T.valid_selection(batch,{"lines":[bad]+phrases[1:]})
+    assert not T.valid_selection(batch,{"lines":phrases[:-1]})
+    assert not T.valid_selection(batch,{"lines":[phrases[0]]*6})
