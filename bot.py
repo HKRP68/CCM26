@@ -2121,8 +2121,9 @@ def main():
         from handlers.tournament_recovery import recovermatch_handler, recoverfixture_handler
         app.add_handler(CommandHandler("recovermatch", recovermatch_handler))
         app.add_handler(CommandHandler("recoverfixture", recoverfixture_handler))
-        from handlers.tournament_result_recovery import recoverresult_handler
+        from handlers.tournament_result_recovery import recoverresult_handler, recovercheck_handler
         app.add_handler(CommandHandler("recoverresult", recoverresult_handler))
+        app.add_handler(CommandHandler("recovercheck", recovercheck_handler))
         # Pause / save / continue a Challenge League or Lets Play match, and
         # move a live one between the chat buttons and the Mini App.
         from handlers.cipl_pause import (
