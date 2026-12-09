@@ -6363,7 +6363,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
             try:
                 if state.get("tournament_id"):
                     from services import tournament_service
-                    tm = tournament_service.record_tournament_match(session, state)
+                    tm = tournament_service.record_tournament_match(
+                        session, state, defer_publications=not recovery)
                     if tm is None:
                         # Keep the final score and reservation; retry accounting.
                         raise RuntimeError(f"No tournament result recorded for match {mid}")
@@ -6371,16 +6372,19 @@ async def _complete_match(context, mid, state, *, recovery=False):
                     # recorded row. Render here, inside the session — the rows are
                     # detached by the time the chat card is built.
                     report = getattr(tm, "_injury_report", None) if tm else None
-                    if report:
-                        from services import injury_service
-                        injury_news = injury_service.render_report(
-                            session, state["tournament_id"], report)
-                    # A finished round opens the next; a finished league seeds
-                    # the playoffs. Say so on the result card.
-                    news = tournament_service.schedule_news(session, tm)
-                    if news:
-                        injury_news = (f"{injury_news}\n\n{news}"
-                                       if injury_news else news)
+                    # News formatting is optional and must not undo the result.
+                    try:
+                        with session.begin_nested():
+                            if report:
+                                from services import injury_service
+                                injury_news = injury_service.render_report(
+                                    session, state["tournament_id"], report)
+                            news = tournament_service.schedule_news(session, tm)
+                            if news:
+                                injury_news = (f"{injury_news}\n\n{news}"
+                                               if injury_news else news)
+                    except Exception:
+                        logger.warning("Tournament result news failed %s", mid, exc_info=True)
                     # Captain Decision Review teaser (presentation only; built
                     # here inside the session). A no-op when the system is off or
                     # neither side had live human captaincy.

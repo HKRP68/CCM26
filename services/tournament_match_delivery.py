@@ -16,7 +16,7 @@ from database import get_session
 
 logger = logging.getLogger(__name__)
 KINDS = ("result", "summary", "txt", "html", "archive_txt", "archive_html",
-         "highlights", "extras")
+         "highlights", "records", "extras")
 MAX_ATTEMPTS = 8
 LEASE_SECONDS = 600
 
@@ -179,6 +179,23 @@ async def _deliver(context, job):
             schedule_review(context, state, sent, moments, text, blocks)
             return sent
         return None
+    if kind == "records":
+        from services.league_record_publications import reconcile
+        from services import league_records
+        def rebuild_publications():
+            from models import TournamentMatch
+            session = get_session()
+            try:
+                fixture = session.query(TournamentMatch).filter_by(match_id=mid, status="completed").first()
+                if not fixture:
+                    raise RuntimeError("Missing official fixture")
+                reconcile(session, fixture.tournament_id, appended_match=fixture)
+                session.commit()
+            finally:
+                session.close()
+        await asyncio.to_thread(rebuild_publications)
+        await league_records.announce(context, state, final=True)
+        return None
     if kind == "extras":
         # Best-effort ancillary presentation; separate from primary artifacts.
         from services import live_match_centre as centre, league_records
@@ -208,8 +225,21 @@ async def _deliver(context, job):
                 cp._fire_milestones_async(context, chat_id, [(key, fields)])
             except Exception:
                 logger.debug("Win celebration failed", exc_info=True)
-        await optional(league_records.announce(context, state, final=True))
-        await optional(publish_match(context, state, result, photo=None))
+        # POTM and channel graphics remain best effort; core files have
+        # independent durable retries above.
+        try:
+            best = cp._cipl_potm_select(state, None if result["tie"] else result.get("winner"))
+            if best:
+                await optional(sd.send_potm_card(context.bot, chat_id,
+                    player_id=best.get("player_id"), name=best.get("name"), team=best.get("team")))
+        except Exception:
+            logger.debug("POTM artwork failed", exc_info=True)
+        photo = None
+        try:
+            photo = await asyncio.to_thread(cp._build_cipl_summary_image, state, result)
+        except Exception:
+            logger.debug("Channel summary artwork unavailable", exc_info=True)
+        await optional(publish_match(context, state, result, photo=photo))
         return None
     raise RuntimeError("Unknown delivery kind")
 
