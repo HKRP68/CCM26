@@ -40,6 +40,8 @@ def capture(session, mid, raw, version, previous=None):
     because an optional backup could not be written. The same DB is not a
     disaster-independent backup.
     """
+    if not isinstance(raw, str) or "cipl_approach" not in raw or "tournament_id" not in raw:
+        return
     state = _state(raw, mid)
     if state is None:
         return
@@ -164,8 +166,17 @@ def inspect(mid, tg_id, chat_id, admin=False, *, debug=False):
     session = get_session()
     try:
         match = session.get(Match, mid)
-        if not match or not match.tournament_id:
-            raise ValueError("Tournament match not found. Use the internal Match ID, not fixture number.")
+        if not match:
+            if not admin:
+                raise ValueError("Tournament match not found. Use the internal Match ID, not fixture number.")
+            return {"text": f"CMU MATCH EVIDENCE REPORT\nMatch #{mid}\nNO MATCH ROW FOUND\n"
+                    "The internal match ID may be incorrect or the match may have been deleted. "
+                    "Try the tournament/fixture number or search external backups and original chat artifacts.\n"
+                    "No match data was inferred.\n", "status": "NO MATCH ROW FOUND",
+                    "source": "None", "match_status": None, "fixture_status": None,
+                    "archives": {}, "warnings": ["Verify the internal match ID."]}
+        if not match.tournament_id:
+            raise ValueError("This is not a recorded tournament match.")
         participants = {u.telegram_id for u in session.query(User).filter(User.id.in_([match.user1_id, match.user2_id]))}
         if not admin and (tg_id not in participants or (chat_id != tg_id and chat_id != match.chat_id)):
             raise PermissionError("Only match participants or bot admins can inspect this match.")
@@ -254,6 +265,20 @@ def inspect(mid, tg_id, chat_id, admin=False, *, debug=False):
             lines += ["", "BALL-BY-BALL EVIDENCE (observed deliveries only)",
                       _line("Coverage", state.get("record_innings_starts"))]
             lines += list(_public_rows(events, DELIVERY)) or ["Unavailable"]
+            for key, label, fields in (
+                ("inn1_partnership_history", "First innings partnerships", ("wicket","batsman1","batsman2","runs","balls")),
+                ("partnership_history", "Current innings partnerships", ("wicket","batsman1","batsman2","runs","balls")),
+                ("commentary_log", "Retained commentary (bounded history)", ("over","score","text")),
+            ):
+                rows = list(_public_rows(state.get(key), fields))
+                if rows:
+                    lines += ["", label.upper(), *rows]
+            # Do not expose hidden approach choices during a live/paused match.
+            if match.status == "completed" and official and _score(state) == official:
+                for key in ("inn1_approach_log", "approach_log"):
+                    rows = list(_public_rows(state.get(key), ("innings","over","phase","bat","bowl","bowler","runs","wickets","balls")))
+                    if rows:
+                        lines += ["", "RECORDED COMPLETED OVER APPROACHES", *rows]
         elif fixture:
             raw = _json(fixture.scorecard_json)
             if isinstance(raw, list) and raw:
@@ -266,18 +291,31 @@ def inspect(mid, tg_id, chat_id, admin=False, *, debug=False):
                 lines += list(_public_rows(detail.get("deliveries"), DELIVERY)) or ["Unavailable"]
         for image in images:
             payload = _json(image.payload_json)
-            if not isinstance(payload, dict) or image.card_type != "summary":
+            if not isinstance(payload, dict):
                 continue
             if payload.get("broadcast_match_id") not in (None, mid, str(mid)):
-                warnings.append("Archived summary identity mismatch; excluded.")
+                warnings.append("Archived image identity mismatch; excluded.")
                 continue
-            evidence = True
+            if image.card_type in ("batting", "bowling"):
+                fields = ("team_name", "total_runs", "total_wickets", "overs_str")
+                lines += ["", f"ARCHIVED {image.card_type.upper()} CARD · innings {image.innings}"]
+                lines += [_line(key, payload[key]) for key in fields if key in payload]
+                rows = payload.get("batsmen_rows" if image.card_type == "batting" else "bowlers_rows") or []
+                rows = list(_public_rows(rows, ("name","player_name","status","runs","balls","fours","sixes",
+                                               "dismissal","overs","maidens","runs_conceded","wickets")))
+                lines += rows or ["Player rows unavailable"]
+                evidence |= bool(rows or any(payload.get(k) is not None for k in ("total_runs","total_wickets")))
+                continue
+            if image.card_type != "summary":
+                continue
+            evidence |= any(payload.get(k) is not None for k in ("inn1_runs","inn2_runs"))
             lines += ["", "ARCHIVED SUMMARY — partial presentation evidence, not settlement proof"]
             for field in ("inn1_team","inn1_runs","inn1_wickets","inn1_overs","inn2_team","inn2_runs",
                           "inn2_wickets","inn2_overs","winner_name","win_margin_text","potm_name","potm_stats"):
                 if field in payload:
                     lines.append(_line(field, payload[field]))
-            for side, figures in (payload.get("top_per_team") or {}).items():
+            top = payload.get("top_per_team")
+            for side, figures in (top if isinstance(top, dict) else {}).items():
                 if isinstance(figures, dict):
                     lines += [str(side), *list(_public_rows(figures.get("batters"), BAT)),
                               *list(_public_rows(figures.get("bowlers"), BOWL))]
@@ -298,3 +336,59 @@ def inspect(mid, tg_id, chat_id, admin=False, *, debug=False):
                 "archives": receipts, "warnings": warnings}
     finally:
         session.close()
+
+
+def fixture_report(tid, number, tg_id, chat_id, admin, *, debug=False):
+    """Exact fixture lookup. If its match link is missing, never guess a match."""
+    from database import get_session
+    from models import TournamentMatch, TournamentTeam
+    if not admin:
+        # Linked fixtures may be read by participants, but an unlinked fixture
+        # has no match-user authorization to trust.
+        from handlers.tournament_recovery import _fixture_match_id, RecoveryError
+        try:
+            mid = _fixture_match_id(tid, number)
+        except RecoveryError as exc:
+            raise PermissionError("An admin must inspect an unlinked or ambiguous fixture.") from exc
+        return mid, inspect(mid, tg_id, chat_id, admin, debug=debug)
+    session = get_session()
+    try:
+        rows = session.query(TournamentMatch).filter_by(tournament_id=tid, match_no=number).all()
+        if len(rows) != 1:
+            raise ValueError("Fixture missing or ambiguous in this tournament.")
+        fx = rows[0]
+        mid = fx.match_id
+        lines = ["CMU FIXTURE EVIDENCE REPORT", f"Tournament #{tid} | Fixture {number} (row {fx.id})",
+                 _line("Fixture status", fx.status), _line("Linked match ID", mid)]
+        for n, team_id in ((1, fx.team1_id), (2, fx.team2_id)):
+            team = session.get(TournamentTeam, team_id) if team_id else None
+            lines += [f"Innings {n} / team slot: {_known(team.name if team else None)}",
+                      _line("Runs", getattr(fx,f"inn{n}_runs")), _line("Wickets",getattr(fx,f"inn{n}_wickets")),
+                      _line("Legal balls",getattr(fx,f"inn{n}_balls"))]
+        lines += [_line("Recorded result",fx.result_text)]
+        raw = _json(fx.scorecard_json)
+        if isinstance(raw, list):
+            lines += ["", "RECORDED PLAYER LINES", *list(_public_rows(raw, PLAYER))]
+            detail = next((p.get("record_detail") for p in raw if isinstance(p, dict) and isinstance(p.get("record_detail"), dict)), {})
+            lines += ["", "RECORDED DELIVERIES", _line("Coverage",detail.get("innings_starts")),
+                      *list(_public_rows(detail.get("deliveries"), DELIVERY))]
+        evidence = fx.inn1_runs is not None or fx.inn2_runs is not None or bool(raw)
+        status = "FIXTURE EVIDENCE ONLY" if evidence else "NO RECOVERABLE MATCH DATA"
+        lines += ["", "No original match was uniquely linked. No match ID or score was inferred.",
+                  "Use a verified internal match ID, original archive or database backup. No accounting changes."]
+        partial = {"text": "\n".join(lines)+"\n", "status": status, "source": "Tournament fixture",
+                   "match_status": None, "fixture_status": fx.status, "archives": {},
+                   "warnings": ["Original match link unavailable."]}
+    finally:
+        session.close()
+    if mid is None:
+        from handlers.tournament_recovery import _fixture_match_id, RecoveryError
+        try:
+            mid = _fixture_match_id(tid, number)
+        except RecoveryError:
+            pass
+    if mid is not None:
+        report = inspect(mid, tg_id, chat_id, admin, debug=debug)
+        if report["status"] != "NO MATCH ROW FOUND":
+            return mid, report
+    return None, partial

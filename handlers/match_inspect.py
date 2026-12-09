@@ -12,8 +12,8 @@ logger = logging.getLogger(__name__)
 
 def _id(args):
     token = args[0].removeprefix("#") if len(args) == 1 else ""
-    if not token.isascii() or not token.isdigit() or not 0 < int(token) <= 2147483647:
-        raise ValueError("Usage: /matchinspect #MatchID (internal ID)")
+    if not token.isascii() or not token.isdigit() or len(token) > 10 or not 0 < int(token) <= 2147483647:
+        raise ValueError("Usage: /matchinspect #MatchID OR /matchinspect TournamentID FixtureNo")
     return int(token)
 
 
@@ -24,8 +24,21 @@ async def _report(update, context, mode, mid=None):
         return
     admin = is_bot_admin(user.id)
     try:
-        mid = mid if mid is not None else _id(context.args or [])
-        report = await asyncio.to_thread(inspect, mid, user.id, chat.id, admin, debug=mode=="debug")
+        args = getattr(context, "args", []) or []
+        fixture_label = None
+        if mid is None and len(args) == 2:
+            from services.match_black_box import fixture_report
+            tid, number = _id([args[0]]), _id([args[1]])
+            mid, report = await asyncio.to_thread(fixture_report, tid, number, user.id, chat.id, admin, debug=mode=="debug")
+            fixture_label = f"T{tid}_F{number}"
+        else:
+            mid = mid if mid is not None else _id(args)
+            report = await asyncio.to_thread(inspect, mid, user.id, chat.id, admin, debug=mode=="debug")
+        if mode == "inspect" and mid is None:
+            # There is no safe internal ID for callbacks. Give the fixture file directly.
+            await msg.reply_document(BytesIO(report["text"].encode("utf-8")),
+                filename=f"{fixture_label}_evidence.txt", caption=report["status"])
+            return
         if mode == "inspect":
             buttons = [[InlineKeyboardButton("📄 TXT", callback_data=f"mbb:txt:{mid}:{user.id}"),
                         InlineKeyboardButton("📊 HTML", callback_data=f"mbb:html:{mid}:{user.id}")]]
@@ -66,7 +79,7 @@ async def _report(update, context, mode, mid=None):
                            "<style>body{font:15px system-ui;margin:2rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>"
                            "<h1>CMU Match Evidence</h1><pre>" + html.escape(content) + "</pre></html>")
             await msg.reply_document(BytesIO(content.encode("utf-8")),
-                filename=f"Match{mid}_{'diagnostics' if mode=='debug' else 'evidence'}.{ext}",
+                filename=f"{'Match'+str(mid) if mid is not None else fixture_label}_{'diagnostics' if mode=='debug' else 'evidence'}.{ext}",
                 caption=report["status"])
     except (ValueError, PermissionError) as exc:
         await msg.reply_text(str(exc))

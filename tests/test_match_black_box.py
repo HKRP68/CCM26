@@ -30,3 +30,28 @@ def test_public_delivery_does_not_expose_hidden_state():
 
 def test_unknown_is_not_zero():
     assert list(_public_rows([{"seq":1,"team_runs":None}], DELIVERY))==["seq=1 | team_runs=Unavailable"]
+
+
+def test_capture_survives_cleanup_and_skips_cosmetic_saves(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from models import Base, Match, Tournament, User, MatchBlackBoxCheckpoint
+    from services.match_black_box import capture, latest_states
+    engine = create_engine(f"sqlite:///{tmp_path / 'box.sqlite'}")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine, autoflush=False) as session:
+            a,b = User(telegram_id=101),User(telegram_id=102)
+            tour = Tournament(name="Recovery")
+            session.add_all([a,b,tour]);session.flush()
+            match=Match(user1_id=a.id,user2_id=b.id,tournament_id=tour.id,status="active")
+            session.add(match);session.flush()
+            mid=match.id
+            raw=json.dumps(dict(state(),match_id=mid,tournament_id=tour.id))
+            capture(session,mid,raw,1)
+            capture(session,mid,json.dumps(dict(json.loads(raw),prompt_delivered=True)),2,previous=raw)
+            session.commit()
+            assert session.query(MatchBlackBoxCheckpoint).filter_by(match_id=mid).count()==1
+            assert latest_states(session,mid)[0]["total_runs"]==82
+    finally:
+        engine.dispose()
