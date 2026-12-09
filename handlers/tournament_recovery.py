@@ -358,7 +358,9 @@ def _summary_diagnostic(mid):
                 "Summary contains only top performers, not full player or ball data. "
                 "Use verified full scorecard import or a database backup for exact recovery. "
                 "No official stats were invented or changed.")
-    return "No archived tournament summary found."
+    return ("No archived tournament summary found for this internal match ID. "
+            "If you have the original summary image, /recoverresult can record "
+            "verified innings totals and standings only; missing player data remains unavailable.")
 
 
 async def recoverfixture_handler(update, context):
