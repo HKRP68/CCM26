@@ -6453,3 +6453,6 @@ from models_community import (  # noqa: E402,F401
     CommunityAchievement, CommunityConfig, CommunitySchedulerState,
     CommunityAuditLog,
 )
+
+# Isolated HitFest tables registered before database initialization.
+from models_hitfest import HitFestBattle  # noqa: E402,F401

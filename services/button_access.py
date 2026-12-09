@@ -36,6 +36,7 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 # second participant, and match-control buttons where the match state itself
 # validates whose turn/action it is.
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
+    "hf:",  # HitFest validates active batter/creator and revision in its own handler.
     # Group RCPL checks room, host and franchise ownership for each action.
     "rcpl:",
     # Live Events checks group/invite access, lobby host and each fixture's
