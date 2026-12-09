@@ -39,7 +39,7 @@ def week_bounds(now=None):
     end=today-timedelta(days=today.weekday())
     return end-timedelta(days=7),end
 
-def weekly_candidates(matches,fixtures,now=None):
+def weekly_candidates(matches,fixtures,now=None,roles=()):
     start,end=week_bounds(now)
     accepted={str(f.get("id")) for f in fixtures if f.get("status")=="completed" and not f.get("simulated")
               and f.get("date") and start.isoformat()<=str(f["date"])[:10]<end.isoformat()}
@@ -65,9 +65,50 @@ def weekly_candidates(matches,fixtures,now=None):
     bat=sorted(((k,a) for k,a in totals.items() if a[1] and not missing[k].intersection((0,1))),key=lambda x:(-x[1][0],x[0]))[:12]
     bowl=sorted(((k,a) for k,a in totals.items() if a[3] and a[2] and not missing[k].intersection((2,3,4))),key=lambda x:(-x[1][2],x[1][4],x[0]))[:12]
     facts=[f"Previous closed UTC week: {start} through {end-timedelta(days=1)}; {len(covered)} of {len(accepted)} selected completed fixtures with named player rows. Candidates are observed scorecard rows, not official awards."]
+    # Only use roles explicitly recorded in the corresponding squad. Skip
+    # ambiguous same-name identities rather than merging their performances.
+    by_role=defaultdict(list)
+    for r in roles:
+        by_role[(norm(r.get("name")),norm(r.get("team")))].append(r.get("role"))
+    eligible={}
+    for k,a in totals.items():
+        rr=by_role.get((norm(k[0]),norm(k[1])),[])
+        if len(rr)!=1 or rr[0] not in ("Wicket Keeper","Batsman","Bowler","All-rounder"):
+            continue
+        if not missing[k].intersection((0,1,2,3,4)):
+            eligible[k]=(a,rr[0])
+    picks=[]
+    used=set()
+    def choose(pool,n,rank):
+        for k in sorted(pool,key=rank):
+            if norm(k[0]) in used: continue
+            picks.append(k);used.add(norm(k[0]));n-=1
+            if n==0:break
+        return n==0
+    bat_rank=lambda k:(-eligible[k][0][0],-eligible[k][0][1],k)
+    bowl_rank=lambda k:(-eligible[k][0][2],eligible[k][0][4]/eligible[k][0][3],-eligible[k][0][3],k)
+    keep=[k for k,(a,r) in eligible.items() if r=="Wicket Keeper" and a[1]>0]
+    bowling=[k for k,(a,r) in eligible.items() if r in ("Bowler","All-rounder") and a[3]>0]
+    batting=[k for k,(a,r) in eligible.items() if a[1]>0]
+    if choose(keep,1,bat_rank) and choose(bowling,5,bowl_rank) and choose(batting,5,bat_rank) and len(picks)==11:
+        facts.append("Editorial Team of the Week XI: one keeper by runs, five recorded bowling options by wickets then economy, five remaining players by runs. Distinct names; no official franchise eligibility or award is implied.")
+        for k in picks:
+            a,r=eligible[k]
+            facts.append(f"Editorial XI: {k[0]}, {k[1]}, {r}, {a[0]} runs from {a[1]} balls; {a[2]} wickets for {a[4]} runs from {a[3]} balls.")
+    else:
+        facts.append("Insufficient unambiguous role/scorecard coverage for an editorial XI; provide a shortlist, not invented selections.")
     facts.extend(f"Weekly batting candidate: {n}, {t}, {a[0]} runs from {a[1]} balls." for (n,t),a in bat)
     facts.extend(f"Weekly bowling candidate: {n}, {t}, {a[2]} wickets for {a[4]} runs from {a[3]} balls." for (n,t),a in bowl)
     return facts
+
+def recorded_roles(db,tour):
+    from models import ChallengePlayer,TournamentTeam
+    from services.xi_rules import challenge_player_category
+    rows=db.query(TournamentTeam).filter_by(tournament_id=tour.id).all()
+    teams={r.challenge_team_id:r.name for r in rows if r.challenge_team_id}
+    if not teams:return []
+    return [{"name":p.name,"team":teams[p.team_id],"role":challenge_player_category(p)}
+            for p in db.query(ChallengePlayer).filter(ChallengePlayer.team_id.in_(teams))]
 
 def authorized(db,mode,tid,actor,chat_id,group,team_id=None):
     from models import Tournament,LeagueSeason,LeagueSeries
@@ -176,7 +217,7 @@ def db_facts(db,tour,team,mode,question):
         start,end=week_bounds()
         games=[f for f in completed if f.completed_at and start<=f.completed_at.date()<end and not f.is_simulated]
         facts.extend(weekly_candidates([dict(fixture_id=f.id,players=V.scorecard(f)) for f in games],
-                 [dict(id=f.id,status="completed",date=f.completed_at.isoformat(),simulated=False) for f in games]))
+                 [dict(id=f.id,status="completed",date=f.completed_at.isoformat(),simulated=False) for f in games],roles=recorded_roles(db,tour)))
     if mode=="history":
         facts.extend(S.award_facts(db,tour))
         if len(selected)>=2 and (tour.kind or "challenge")=="challenge":
@@ -202,7 +243,7 @@ def db_facts(db,tour,team,mode,question):
             identity=A.resolve(db,name)
             season=LS.season_for_tournament(db,tour.id)
             auction=LS.season_auction(db,season) if season else None
-            if identity.status=="ok" and auction:
+            if identity.status=="ok" and auction and auction.published_at:
                 block=SC.scout_block(db,auction,identity.identity)
                 facts.extend(unescape(re.sub(r"<[^>]*>","",line)) for line in block.splitlines() if line.strip())
             elif identity.status=="ambiguous":
@@ -249,7 +290,7 @@ def public_facts(series,season,mode,question):
     if mode=="pitch":
         facts.extend(pitch_facts(fixtures))
     if mode=="teamweek":
-        facts.extend(weekly_candidates(matches,fixtures))
+        facts.extend(weekly_candidates(matches,fixtures,roles=season.get("ai_roles",[])))
     if mode in ("history","opposition") and len(selected)>=2:
         a,b=selected[:2]
         pool=series.get("fixtures",[]) if mode=="history" else completed

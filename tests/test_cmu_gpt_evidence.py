@@ -25,3 +25,22 @@ def test_public_capability_cannot_read_owner(monkeypatch):
     monkeypatch.setattr(D,"read",lambda key:("hub","done",p,{"answer":"Private","refs":[0],"knowledge":"recorded"}))
     assert H.poll("director:2:hub:"+"a"*32,"public")=={"status":"unavailable"}
     assert H.poll("director:2:hub:"+"a"*32,"owner")["answer"]=="Private"
+
+
+def test_weekly_editorial_xi_requires_role_and_scorecard_coverage():
+    from datetime import datetime, timezone
+    roles=[];players=[]
+    for i in range(11):
+        name=f"P{i}"
+        role="Wicket Keeper" if i==0 else "Bowler" if i<6 else "Batsman"
+        roles.append({"name":name,"team":"A","role":role})
+        players.append(dict(name=name,team_name="A",bat_runs=10+i,bat_balls=10,
+                      bowl_wickets=2 if 0<i<6 else 0,bowl_balls=24 if 0<i<6 else 0,
+                      bowl_runs=20 if 0<i<6 else 0))
+    fixtures=[dict(id=1,status="completed",date="2026-12-03",simulated=False)]
+    matches=[dict(fixture_id=1,players=players)]
+    now=datetime(2026,12,9,tzinfo=timezone.utc)
+    facts=E.weekly_candidates(matches,fixtures,now,roles=roles)
+    assert sum(x.startswith("Editorial XI:") for x in facts)==11
+    facts=E.weekly_candidates(matches,fixtures,now,roles=[])
+    assert not any(x.startswith("Editorial XI:") for x in facts)

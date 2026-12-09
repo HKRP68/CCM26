@@ -14,7 +14,7 @@ MODES={
     "scout":("Auction Scout","Evaluate observed player performance and, when available, recorded contract values. No invented price, rating, availability or bid."),
     "opposition":("Opposition Analyst","Scout public recent form and matchups. No secret approach choices or private opponent information."),
     "tactical":("Tactical Investigator","Evaluate recorded tactical outcomes and phase evidence. Distinguish correlation from causality; no invented counterfactual simulation."),
-    "teamweek":("Team of the Week","Explain the supplied editorial candidate pool for the previous closed UTC week. No fabricated roles, stats or official award. If evidence cannot establish a legal XI, give a shortlist."),
+    "teamweek":("Team of the Week","Explain the supplied evidence-ranked editorial XI for the previous closed UTC week, when available. It is an all-franchise media selection, not an official league lineup. If role coverage is insufficient, explain the shortlist instead. Never fabricate roles or statistics."),
     "fantasy":("Fantasy Analyst","Explain public player statistics for hypothetical fantasy selections. No betting, guaranteed points, invented scoring rules or real-money advice."),
     "transfer":("Transfer Advisor","Review the owner's squad depth, performance and recorded contracts. Suggest needs, not executable trades or fabricated availability, prices or eligibility."),
     "pitch":("Pitch Analyst","Compare recorded outcomes by pitch and state sample sizes. No causal inference or balancing changes from observational results."),
