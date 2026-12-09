@@ -1,0 +1,372 @@
+"""Tournament Director facts and scheduled newsroom integration.
+
+The main bot only schedules optional editorial work after committed lifecycle
+events. The existing commentary worker performs periodic discovery and news
+publication. All metrics, outcomes and honours come from official services.
+"""
+from collections import defaultdict
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+import time
+
+from services import tournament_director as D, commentary_ai as queue
+
+logger = logging.getLogger(__name__)
+NEWS_KINDS = {"news": "tournament_digest", "weekly": "tournament_weekly",
+              "awards": "tournament_season_awards", "documentary": "tournament_documentary"}
+
+
+def _confirmed(db, tid):
+    from models import TournamentMatch as M
+    return (db.query(M).filter(M.tournament_id == tid, M.team1_id.isnot(None),
+                               M.team2_id.isnot(None), M.status.in_(("scheduled", "live", "completed")))
+            .order_by(M.completed_at, M.id).all())
+
+
+def _complete(fixtures):
+    # A missing completion timestamp cannot establish chronology. Count it
+    # for official progress, but do not build a chronological digest from it.
+    return sorted((f for f in fixtures if f.status == "completed"),
+                  key=lambda f: (f.completed_at.isoformat() if f.completed_at else "", f.id))
+
+
+def _names(db, tid):
+    from models import TournamentTeam
+    return {t.id: t.name for t in db.query(TournamentTeam).filter_by(tournament_id=tid)}
+
+
+def _result(f, names):
+    a, b = names.get(f.team1_id, "Unknown team"), names.get(f.team2_id, "Unknown team")
+    result = f.result_text
+    if not result:
+        if f.result_type == "no_result":
+            result = "No result"
+        elif f.winner_team_id in (f.team1_id, f.team2_id):
+            result = names.get(f.winner_team_id, "Winner") + " won"
+        elif f.result_type == "tie":
+            result = "Tie"
+        else:
+            result = "Recorded result; margin unavailable"
+    return f"{a} v {b}: {result}" + (" (administratively simulated)" if f.is_simulated else "")
+
+
+def _verified(db, tid, mid, status):
+    from models import Match, Tournament, TournamentMatch
+    tour = db.get(Tournament, tid)
+    match = db.get(Match, mid)
+    fixture = db.query(TournamentMatch).filter_by(tournament_id=tid, match_id=mid).one_or_none()
+    if (tour is None or match is None or match.tournament_id != tid or fixture is None
+            or fixture.status != status or fixture.is_simulated
+            or fixture.team1_id is None or fixture.team2_id is None
+            or fixture.team1_id == fixture.team2_id):
+        return None, None
+    return tour, fixture
+
+
+def _form(fixtures, team):
+    rows = [f for f in fixtures if team in (f.team1_id, f.team2_id)
+            and f.status == "completed" and not f.is_simulated and f.completed_at is not None][-5:]
+    return ["W" if f.winner_team_id == team else
+            "L" if f.winner_team_id in (f.team1_id, f.team2_id) else
+            "NR" if f.result_type == "no_result" else
+            "T" if f.result_type == "tie" else "?" for f in rows]
+
+
+def preview(tid, mid):
+    if not D.allowed(tid):
+        return None
+    from database import get_session
+    from services import franchise_rivalry as rivalry
+    db = get_session()
+    try:
+        tour, fixture = _verified(db, tid, mid, "live")
+        if tour is None:
+            return None
+        names = _names(db, tid)
+        a, b = names.get(fixture.team1_id), names.get(fixture.team2_id)
+        if not a or not b:
+            return None
+        prior = _complete(_confirmed(db, tid))
+        facts = [f"{tour.name}: {a} v {b}."]
+        for team in (fixture.team1_id, fixture.team2_id):
+            form = _form(prior, team)
+            if form:
+                facts.append(f"{names[team]} — last {len(form)} recorded results, oldest first: {' '.join(form)}.")
+        if fixture.venue:
+            facts.append(f"Venue: {fixture.venue}.")
+        if fixture.pitch_type:
+            facts.append(f"Scheduled pitch: {fixture.pitch_type}.")
+        try:
+            if (tour.kind or "challenge") == "challenge":
+                h = rivalry.compare(db, tour, a, b)
+                if h["played"]:
+                    facts.append(f"Rivalry — {h['team_a']} {h['wins_a']} wins, {h['team_b']} {h['wins_b']} wins; "
+                                 f"{h['ties']} ties, {h['no_results']} no results across linked records "
+                                 f"({h['simulated']} simulated).")
+                    if h["recent"]:
+                        m = h["recent"][0]
+                        outcome = m.get("winner") or m["result"]
+                        facts.append(f"Latest recorded meeting: {m['season']} — {outcome}.")
+        except Exception:
+            logger.debug("Rivalry evidence unavailable", exc_info=True)
+        return D.article(f"Match preview · {a} v {b}", facts)
+    finally:
+        db.close()
+
+
+def review(tid, mid, moments):
+    if not D.allowed(tid):
+        return None
+    from database import get_session
+    db = get_session()
+    try:
+        tour, fixture = _verified(db, tid, mid, "completed")
+        if tour is None:
+            return None
+        facts = [_result(fixture, _names(db, tid))]
+        if fixture.inn1_runs is not None and fixture.inn2_runs is not None:
+            facts.append(f"Recorded innings totals: {fixture.inn1_runs} and {fixture.inn2_runs}.")
+        for m in moments[:5]:
+            if isinstance(m, dict) and m.get("text"):
+                facts.append(f"Innings {m['inn']}, over {m['over']}: {m['text']}")
+        return D.article("Post-match analysis · " + tour.name, facts)
+    finally:
+        db.close()
+
+
+def checkpoint(count, baseline):
+    """Newest five-fixture checkpoint; no historical standings backfill."""
+    value = count // 5 * 5
+    return value if value > baseline and value >= 5 else None
+
+
+def baseline(tour_name, count):
+    # User's supplied Season 6 checkpoint, not a live-data assertion.
+    if " ".join(str(tour_name).upper().split()) == "CMU LEAGUE SEASON 6" and count >= 85:
+        return 85
+    return count // 5 * 5
+
+
+def _news_baseline(tid, name, count):
+    with closing(queue._connect(queue._path())) as db, db:
+        db.execute("INSERT OR IGNORE INTO director_progress(tournament_id,baseline) VALUES(?,?)",
+                   (tid, baseline(name, count)))
+        return db.execute("SELECT baseline FROM director_progress WHERE tournament_id=?", (tid,)).fetchone()[0]
+
+
+def qualification_facts(db, tour, count):
+    from services import qualification_race as Q
+    data = Q.snapshot(db, tour)
+    if not data.get("available") or not data.get("cutoffs"):
+        return ["Qualification: no supported cutoff is currently published."]
+    facts = []
+    table = data["table"]
+    for label, cut in data["cutoffs"][:2]:
+        selected = [r for r in table if max(1, cut-1) <= r["rank"] <= cut+1]
+        for team in selected:
+            detail = Q.detail(data, team["id"])
+            row = next((x for x in detail["cutoffs"] if x["label"] == label), None)
+            if row:
+                text = f"Qualification ({data['stage']}, {count} completed) — {team['name']}: {label}: {row['status']}"
+                if row.get("best") is not None:
+                    text += f"; rank bounds {row['best']}–{row['worst']}"
+                if row.get("wins") is not None and row["wins"] > 0:
+                    text += f"; {row['wins']} wins guarantee cutoff"
+                facts.append(text + ".")
+    facts.append("Equal points may need official NRR or configured tiebreakers; unknown future scorecards remain unresolved.")
+    return facts
+
+
+def power_facts(completed, names, count):
+    # A transparent form index, not a predicted strength or official standings.
+    ranked = []
+    for tid, name in names.items():
+        form = [x for x in _form(completed, tid) if x in ("W", "L", "T")]
+        if len(form) >= 3:
+            ranked.append((form.count("W") / len(form), name, form))
+    ranked.sort(key=lambda x: (-x[0], x[1]))
+    facts = []
+    for score, name, form in ranked[:5]:
+        rank = 1 + sum(x[0] > score for x in ranked)
+        facts.append(f"Form power ranking at {count} completed — #{rank} {name}: "
+                     f"{form.count('W')}/{len(form)} wins in recent recorded decisions "
+                     "(up to five, minimum three; no-results excluded).")
+    return facts
+
+
+def weekly_facts(completed, now):
+    # Previous closed UTC calendar week, not an arbitrary five-match period.
+    today = now.date()
+    end = datetime.combine(today - timedelta(days=today.weekday()), datetime.min.time())
+    start = end - timedelta(days=7)
+    games = [f for f in completed if f.completed_at is not None and not f.is_simulated
+             and start <= f.completed_at.replace(tzinfo=None) < end]
+    totals = defaultdict(lambda: [0, 0])
+    covered = 0
+    for f in games:
+        try:
+            lines = json.loads(f.scorecard_json or "[]")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(lines, list):
+            continue
+        seen = set()
+        observed = False
+        for line in lines:
+            if not isinstance(line, dict) or not line.get("name") or not line.get("team_name"):
+                continue
+            key = (str(line["name"]), str(line["team_name"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            for i, metric in enumerate(("bat_runs", "bowl_wickets")):
+                n = line.get(metric)
+                if type(n) is int and n >= 0:
+                    totals[key][i] += n
+                    observed = True
+        covered += int(observed)
+    facts = [f"Week {start.date()} to {(end - timedelta(days=1)).date()} UTC: "
+             f"{covered}/{len(games)} recorded match scorecards with usable player evidence."]
+    for index, metric in enumerate(("runs", "wickets")):
+        best = max((v[index] for v in totals.values()), default=0)
+        if best:
+            for (name, team), v in sorted(totals.items()):
+                if v[index] == best:
+                    facts.append(f"Weekly {metric} leader (recorded evidence): {name}, {team} — {best} {metric}.")
+    return start.date().isoformat(), facts if len(facts) > 1 else []
+
+
+def award_facts(db, tour):
+    from models import TournamentHonour
+    rows = db.query(TournamentHonour).filter_by(tournament_id=tour.id).all()
+    facts = []
+    for row in sorted(rows, key=lambda x: (x.award, x.player_name or "", x.team_name or "")):
+        winner = ", ".join(x for x in (row.player_name, row.team_name) if x)
+        if not winner:
+            continue
+        value = f" — recorded criterion/value: {row.value}" if row.value else " — criterion value unavailable"
+        facts.append(f"Official {row.award.replace('_',' ')}: {winner}{value}.")
+    return facts
+
+
+def _already(tid, kind, event):
+    with closing(queue._connect(queue._path())) as db:
+        return db.execute("SELECT 1 FROM director_jobs WHERE key=?",
+                          (D.stable_key(tid, kind, event),)).fetchone() is not None
+
+
+def _collect(db, tour, enabled_news):
+    tid = tour.id
+    fixtures = _confirmed(db, tid)
+    completed = _complete(fixtures)
+    count = len(completed)
+    names = _names(db, tid)
+    if "tournament_digest" in enabled_news:
+        base = _news_baseline(tid, tour.name, count)
+        point = checkpoint(count, base)
+        if point and not _already(tid, "news", point) and all(f.completed_at is not None for f in completed):
+            # Result stories refer to the exact latest completed checkpoint.
+            # Qualification and form facts explicitly refer to the current
+            # observed revision, not a reconstructed historical table.
+            facts = [f"{point} confirmed fixtures completed at this checkpoint; "
+                     f"{count} of {len(fixtures)} confirmed fixtures now completed in the tournament."]
+            facts.extend(_result(f, names) for f in completed[point-5:point])
+            facts.extend(qualification_facts(db, tour, count))
+            facts.extend(power_facts(completed, names, count))
+            D.enqueue(tid, "news", point, D.article(f"{tour.name} · Fixture {point} newsroom", facts))
+    if "tournament_weekly" in enabled_news:
+        week, facts = weekly_facts(completed, datetime.now(timezone.utc))
+        if facts and not _already(tid, "weekly", week):
+            D.enqueue(tid, "weekly", week, D.article(f"{tour.name} · Players of the week", facts))
+    if tour.status != "completed":
+        return
+    awards = award_facts(db, tour)
+    # Wait until official awards exist; never decide winners using AI.
+    if awards and "tournament_season_awards" in enabled_news and not _already(tid, "awards", "final"):
+        D.enqueue(tid, "awards", "final", D.article(f"{tour.name} · Official season awards", awards))
+    if awards and "tournament_documentary" in enabled_news and not _already(tid, "documentary", "final"):
+        facts = [f"Season finished with {count} confirmed completed fixtures."]
+        facts.extend(awards[:5])
+        if completed and all(f.completed_at is not None for f in completed):
+            # Chronological chapter samples: first, quarter, midpoint, final.
+            indices = sorted({0, (count-1)//4, (count-1)//2, 3*(count-1)//4, count-1})
+            facts.extend(f"Season chapter {i+1}/{count}: {_result(completed[i], names)}"
+                         for i in indices)
+        D.enqueue(tid, "documentary", "final", D.article(f"{tour.name} · Season chronicle", facts))
+
+
+def _publish():
+    from database import get_session
+    from models import NewsArticle
+    from services import news_service as N
+    path = queue._path()
+    with closing(queue._connect(path)) as local:
+        pending = local.execute("""SELECT key,tournament_id,kind,payload,status,selection FROM director_jobs
+            WHERE published=0 AND kind IN ('news','weekly','awards','documentary')
+            AND status IN ('done','failed','expired') ORDER BY created LIMIT 5""").fetchall()
+    for key, tid, kind, raw, status, selection in pending:
+        if not D.allowed(tid):
+            continue
+        payload = json.loads(raw)
+        value = json.loads(selection) if selection and status == "done" else None
+        if not D.valid_payload(kind, payload):
+            continue
+        label = "AI-assisted editorial selection" if D.valid_selection(kind, payload, value) else "Recorded statistical summary"
+        body = label + "\n\n" + "\n\n".join(D.render(kind, payload, value))
+        db = get_session()
+        try:
+            existing = db.query(NewsArticle.id).filter_by(dedupe_key=key).first()
+            if existing is None:
+                article = N.auto_story(db, NEWS_KINDS[kind], key, payload["title"], body,
+                                       kicker="CMU TOURNAMENT INTELLIGENCE")
+                if article is None:
+                    db.rollback()
+                    continue
+                db.commit()
+            with closing(queue._connect(path)) as local, local:
+                local.execute("UPDATE director_jobs SET published=1 WHERE key=?", (key,))
+        except Exception:
+            db.rollback()
+            logger.warning("Director news publication unavailable", exc_info=True)
+        finally:
+            db.close()
+
+
+def scan():
+    """Only the existing worker invokes this, never a gameplay handler."""
+    if not D.enabled():
+        return
+    from database import get_session
+    from models import Tournament
+    from services import news_service as N
+    for tid in sorted(D.ids()):
+        db = get_session()
+        try:
+            tour = db.get(Tournament, tid)
+            if tour is not None and tour.status in ("active", "paused", "completed"):
+                _collect(db, tour, N.settings(db)["auto_kinds"])
+        except Exception:
+            logger.warning("Director tournament snapshot unavailable", exc_info=True)
+        finally:
+            db.close()
+    _publish()
+
+
+def latest_qualification(tid):
+    """Cache-only last digest insight, explicitly not a fresh forecast."""
+    if not D.allowed(tid):
+        return []
+    try:
+        with closing(queue._connect(queue._path())) as db:
+            row = db.execute("""SELECT payload,selection FROM director_jobs WHERE tournament_id=?
+                AND kind='news' AND status='done' ORDER BY created DESC LIMIT 1""", (tid,)).fetchone()
+        if row:
+            payload, value = json.loads(row[0]), json.loads(row[1])
+            if D.valid_selection("news", payload, value):
+                return [x for x in D.render("news", payload, value)
+                        if x.startswith(("Qualification", "Equal points"))][:7]
+    except Exception:
+        logger.debug("Cached qualification unavailable", exc_info=True)
+    return []

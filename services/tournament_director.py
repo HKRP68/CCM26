@@ -162,7 +162,8 @@ def render(kind, payload, selection=None):
     if not valid_selection(kind, payload, selection):
         return payload["facts"][:8]
     # Keep every selected claim verbatim. Do not let the model create facts.
-    return [ANGLES[selection["angle"]]] + [payload["facts"][i] for i in selection["order"]]
+    order = selection["order"] + [i for i in range(len(payload["facts"])) if i not in selection["order"]]
+    return [ANGLES[selection["angle"]]] + [payload["facts"][i] for i in order]
 
 
 def claim(path, now):

@@ -64,6 +64,10 @@ REJECT_REASONS = {
 # Auto-story kinds, with the label the website shows beside each switch.
 AUTO_KINDS = {
     "tournament_champion": "🏆 Tournament champions",
+    "tournament_digest": "📰 Tournament newsroom · every five fixtures",
+    "tournament_weekly": "⭐ Tournament weekly leaders",
+    "tournament_season_awards": "🏅 Season award analysis",
+    "tournament_documentary": "🎬 Season documentary",
     "auction_record": "💰 Record auction buys",
     "auction_complete": "🔨 Auction wrap-ups",
     "season_winners": "📅 Monthly season winners",

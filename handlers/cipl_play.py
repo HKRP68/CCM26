@@ -2604,6 +2604,8 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
     # Clear the pre-match setup chatter (keep the toss result) and pin a polished
     # announcement carrying the Watch Match button.
     await _cleanup_setup_and_announce(context, state, draft)
+    from services.tournament_director_delivery import schedule_preview
+    schedule_preview(context, state)
     await _prompt_bowler(context, match.id, state, first=True)
 
 
@@ -6624,8 +6626,11 @@ async def _send_highlights(context, state, result):
                      f"{state.get('bat_team_name') or ''}")
         text = highlights.render_reel(state, title_teams=teams)
         if text:
-            await R.send_rich_message(context.bot, state["chat_id"],
-                                      highlights.reel_blocks(state, title_teams=teams), text)
+            blocks = highlights.reel_blocks(state, title_teams=teams)
+            sent = await R.send_rich_message(context.bot, state["chat_id"], blocks, text)
+            from services.tournament_director_delivery import schedule_review
+            moments, _ = highlights.build_reel(state)
+            schedule_review(context, state, sent, moments, text, blocks)
     except Exception:
         logger.exception("cipl highlights reel failed for match %s",
                          state.get("match_id"))
