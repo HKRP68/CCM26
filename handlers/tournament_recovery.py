@@ -33,7 +33,7 @@ def has_final_card(mid):
 
 def validate_terminal(mid, state):
     from handlers.cipl_play import _innings_quota_used, is_cipl_state
-    if (not is_cipl_state(state) or not state.get("tournament_id")
+    if (not isinstance(state, dict) or not is_cipl_state(state) or not state.get("tournament_id")
             or str(state.get("match_id")) != str(mid)):
         raise RecoveryError("No matching tournament checkpoint survives.")
     if state.get("innings") != 2 or not _innings_quota_used(state):
@@ -114,14 +114,30 @@ def _terminal_signature(state):
         "total_wickets", "target"))
 
 
+def _decode_recovery_state(raw, source):
+    if not raw:
+        return None
+    try:
+        state = _deserialize(raw)
+        if not isinstance(state, dict):
+            raise ValueError("Non-object checkpoint")
+        return state
+    except Exception as exc:
+        # A corrupt source might contain newer evidence. Never silently
+        # substitute an older checkpoint for official accounting.
+        logger.warning("Unreadable %s during recovery", source, exc_info=True)
+        raise RecoveryError(f"{source} is unreadable ({type(exc).__name__}). "
+                            "Use /matchtxt for surviving evidence; manual reconciliation required.") from exc
+
+
 def _checkpoint(session, mid, card=None):
     """Prefer a verified terminal snapshot; an older pause is not a final result."""
     row = session.query(MatchState).filter_by(match_id=mid).first()
     saved = session.query(SavedMatch).filter_by(match_id=mid).first()
     candidates = [
         ("final scorecard", (card or {}).get("arena_state")),
-        ("live checkpoint", _deserialize(row.state_json) if row else None),
-        ("saved match", _deserialize(saved.state_json) if saved and
+        ("live checkpoint", _decode_recovery_state(row.state_json, "Live checkpoint") if row else None),
+        ("saved match", _decode_recovery_state(saved.state_json, "Saved match") if saved and
          saved.reason != "forfeited" and saved.status != "resuming" else None),
     ]
     # The Black Box is an additional evidence source, never an authorization
@@ -304,10 +320,22 @@ def _repair_completed(mid):
 def _render_files(mid, state, result, card, potm):
     from services.match_webapp_service import _build_text_scorecard
     from services.match_analysis import analysis_filename, build_match_analysis_html
-    text = _build_text_scorecard(mid, card["innings"], card.get("result_text"),
-                                 card.get("super_over"), state=state, potm=potm)
-    html = build_match_analysis_html(state, result, card, potm)
-    return [(f"MatchNo{mid}.txt", text), (analysis_filename(mid), html)]
+    files = []
+    try:
+        text = _build_text_scorecard(mid, card["innings"], card.get("result_text"),
+                                     card.get("super_over"), state=state, potm=potm)
+        files.append((f"MatchNo{mid}.txt", text))
+    except Exception:
+        logger.exception("Recovery TXT rendering failed match %s", mid)
+        files.append((f"MatchNo{mid}.txt", None))
+    try:
+        name = analysis_filename(mid)
+        html = build_match_analysis_html(state, result, card, potm)
+        files.append((name, html))
+    except Exception:
+        logger.exception("Recovery HTML rendering failed match %s", mid)
+        files.append((f"MatchNo{mid}_analysis.html", None))
+    return files
 
 
 def _fixture_match_id(tid, number):
@@ -418,9 +446,11 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
         return
     mid = int(token)
     partial_accounting = False
+    phase = "checkpoint lookup"
     try:
         async with get_match_lock(mid):
             status, state, end_reason, source = await asyncio.to_thread(_inspect, mid)
+            phase = "validate recorded match and fixture"
             if not state:
                 raise RecoveryError(f"Match #{mid}: status={status}, end reason={end_reason or 'unknown'}. "
                                     "No surviving final scorecard, live checkpoint or saved match. "
@@ -429,11 +459,13 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
             if status in ("active", "playing", "in_progress"):
                 if _super_over_active(context, mid):
                     raise RecoveryError("Super Over is active. Use /rcl.")
+                phase = "read live state"
                 live_state = await _gs(context, mid)
                 if not live_state:
                     # Only a verified terminal backup, with no live row and no
                     # existing settlement, can use this non-gameplay path.
                     validate_terminal(mid, state)
+                    phase = "repair missing live state accounting"
                     state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                         _repair_stopped, mid, missing_live=True)
                     partial_accounting = True
@@ -441,18 +473,25 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
                     state = live_state
                     validate_terminal(mid, state)
                     await asyncio.to_thread(_validate_live_fixture, mid, state)
+                    phase = "finalize active match"
                     await _complete_match(context, mid, state, recovery=True)
+                    phase = "verify completed accounting"
                     state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                         _repair_completed, mid)
+                phase = "render recovered artifacts"
                 files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             elif status == "completed":
+                phase = "verify or repair completed accounting"
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                     _repair_completed, mid)
+                phase = "render recovered artifacts"
                 files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             elif status in STOPPED_STATUSES:
                 validate_terminal(mid, state)
+                phase = "repair stopped match accounting"
                 state, result, card, potm, repaired, chat_id = await asyncio.to_thread(
                     _repair_stopped, mid)
+                phase = "render recovered artifacts"
                 files = await asyncio.to_thread(_render_files, mid, state, result, card, potm)
             else:
                 raise RecoveryError(f"Match #{mid}: status={status}, end reason={end_reason or 'unknown'}, "
@@ -467,9 +506,16 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
             message += "\n\n" + diagnostic
         await msg.reply_text(message)
         return
-    except Exception:
-        logger.exception("Tournament recovery failed: match %s admin %s", mid, user.id)
-        await msg.reply_text(f"Match #{mid}: recovery incomplete. Check server logs and retry with the same ID.")
+    except Exception as exc:
+        # Do not expose raw database exceptions, SQL or secrets in Telegram.
+        logger.exception("Tournament recovery failed: match %s admin %s stage %s",
+                         mid, user.id, phase)
+        await msg.reply_text(
+            f"Match #{mid}: recovery incomplete.\n"
+            f"Stage: {phase}\nError type: {type(exc).__name__}\n"
+            "Official settlement may already have committed; do not clear or replay the match.\n"
+            f"Use /matchdebug {mid} and /matchtxt {mid} for surviving evidence. "
+            f"Check server logs for 'Tournament recovery failed: match {mid}'.")
         return
 
     lines = [f"Match #{mid} — recovery", "Official fixture and final scorecard: verified",
@@ -480,7 +526,7 @@ async def recovermatch_handler(update, context, *, resolved_mid=None):
         lines.append("Career totals, wallet rewards and penalties were not replayed; review separately.")
     for name, content in files:
         if not content or not chat_id:
-            lines.append(f"{name}: not delivered")
+            lines.append(f"{name}: rendering unavailable or original chat missing; use /matchtxt {mid} for evidence")
             continue
         try:
             doc = BytesIO(content.encode("utf-8"))
