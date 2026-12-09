@@ -25,28 +25,37 @@ def enqueue(session, mid, chat_id, prize=None, news=""):
     from models import TournamentMatchDelivery as Job
     from services import tg_storage_service as storage
     data = json.dumps({"prize": prize, "news": news}, default=str)
+    pending = {(r.match_id, r.kind) for r in session.new if isinstance(r, Job)}
     for kind in KINDS:
         if kind.startswith("archive_") and not storage.is_configured():
             continue
-        if session.get(Job, (mid, kind)) is None:
+        if (mid, kind) not in pending and session.get(Job, (mid, kind)) is None:
             session.add(Job(match_id=mid, kind=kind, chat_id=chat_id,
                             status="pending", attempts=0,
                             due_at=datetime.utcnow(), metadata_json=data))
 
 
-def _claim():
+def _claim(kinds=None):
     from models import TournamentMatchDelivery as Job
     from sqlalchemy import case
     now = datetime.utcnow()
     session = get_session()
     try:
         # Atomic lease prevents multiple pollers taking the same artifact.
-        row = (session.query(Job).filter(Job.status.in_(("pending", "sending")),
-                Job.due_at <= now).order_by(
+        session.query(Job).filter(Job.status.in_(("pending", "sending")),
+            Job.due_at <= now, Job.attempts >= MAX_ATTEMPTS).update(
+                {"status": "failed", "claim_token": None,
+                 "last_error": "Retry limit reached after expired lease"}, synchronize_session=False)
+        query = session.query(Job).filter(Job.status.in_(("pending", "sending")),
+                Job.due_at <= now, Job.attempts < MAX_ATTEMPTS)
+        if kinds:
+            query = query.filter(Job.kind.in_(kinds))
+        row = (query.order_by(
                     case((Job.kind == "result", 0), (Job.kind == "summary", 1),
                          (Job.kind.in_(("txt", "html")), 2), else_=3),
                     Job.due_at, Job.match_id).with_for_update(skip_locked=True).first())
         if row is None:
+            session.commit()
             return None
         row.attempts += 1
         row.status = "sending"
@@ -234,31 +243,42 @@ async def _deliver(context, job):
                     player_id=best.get("player_id"), name=best.get("name"), team=best.get("team")))
         except Exception:
             logger.debug("POTM artwork failed", exc_info=True)
-        photo = None
-        try:
-            photo = await asyncio.to_thread(cp._build_cipl_summary_image, state, result)
-        except Exception:
-            logger.debug("Channel summary artwork unavailable", exc_info=True)
-        await optional(publish_match(context, state, result, photo=photo))
+        # The channel publisher checks its configuration before rendering.
+        await optional(publish_match(context, state, result, photo=None))
         return None
     raise RuntimeError("Unknown delivery kind")
 
 
 async def delivery_job(context):
-    # Bounded concurrent sends; never cancel a gameplay worker. Leases survive
-    # a restart. Independent kinds do not block each other on a failed upload.
-    async def once():
-        job = await asyncio.to_thread(_claim)
-        if not job:
-            return
+    # Separate slots prevent slow files, archival or historical record
+    # reconciliation from starving the next match's result announcement.
+    slots = context.bot_data.setdefault("tournament_delivery_slots", {})
+    lanes = {
+        "result": ("result",),
+        "summary": ("summary",),
+        "files": ("txt", "html"),
+        "archive": ("archive_txt", "archive_html"),
+        "extra": ("highlights", "extras"),
+        "records": ("records",),
+    }
+    async def once(kinds):
         try:
-            msg = await asyncio.wait_for(_deliver(context, job), timeout=180)
-        except Exception as exc:
-            logger.exception("Match delivery failed mid=%s kind=%s", job[0], job[1])
-            await asyncio.to_thread(_finish, job, error=f"{type(exc).__name__}: {exc}")
-        else:
-            await asyncio.to_thread(_finish, job, message_id=getattr(msg, "message_id", None))
-    await asyncio.gather(once(), once())
+            job = await asyncio.to_thread(_claim, kinds)
+            if not job:
+                return
+            try:
+                msg = await asyncio.wait_for(_deliver(context, job), timeout=180)
+            except Exception as exc:
+                logger.exception("Match delivery failed mid=%s kind=%s", job[0], job[1])
+                await asyncio.to_thread(_finish, job, error=f"{type(exc).__name__}: {exc}")
+            else:
+                await asyncio.to_thread(_finish, job, message_id=getattr(msg, "message_id", None))
+        except Exception:
+            logger.exception("Tournament delivery lane failed")
+    for slot, kinds in lanes.items():
+        existing = slots.get(slot)
+        if existing is None or existing.done():
+            slots[slot] = context.application.create_task(once(kinds))
 
 
 def _health():
@@ -267,7 +287,8 @@ def _health():
     session = get_session()
     start = time.monotonic()
     try:
-        session.execute(__import__("sqlalchemy").text("SELECT 1"))
+        from sqlalchemy import text
+        session.execute(text("SELECT 1"))
         latency = (time.monotonic()-start)*1000
         counts = dict(session.query(Job.status, func.count()).group_by(Job.status).all())
         pending = (session.query(Match.id).join(SavedMatch, SavedMatch.match_id==Match.id)
@@ -295,10 +316,31 @@ async def bothealth_handler(update, context):
         await update.effective_message.reply_text("Health query failed. Check database/server logs.")
 
 
-def _retry(mid):
-    from models import TournamentMatchDelivery as Job
+def _retry(mid, rebuild=False):
+    from models import TournamentMatchDelivery as Job, Match
+    from services import tg_storage_service as storage
     session = get_session()
     try:
+        if rebuild:
+            # Explicitly reconstruct only primary artifacts from a verified,
+            # already committed ordinary match. Never redo accounting.
+            state, result, card = _load(mid)
+            if card.get("super_over") or result.get("tie"):
+                raise ValueError("Use the existing Super Over recovery tools.")
+            match = session.get(Match, mid, with_for_update=True)
+            if not match or match.status != "completed" or not match.chat_id:
+                raise ValueError("Committed match or original chat unavailable.")
+            count = 0
+            for kind in ("summary", "txt", "html", "archive_txt", "archive_html"):
+                if kind.startswith("archive_") and not storage.is_configured():
+                    continue
+                if session.get(Job, (mid, kind)) is None:
+                    session.add(Job(match_id=mid, kind=kind, chat_id=match.chat_id,
+                                    status="pending", attempts=0, due_at=datetime.utcnow(),
+                                    metadata_json="{}"))
+                    count += 1
+            session.commit()
+            return count
         rows = session.query(Job).filter_by(match_id=mid,status="failed").with_for_update().all()
         for row in rows:
             row.status, row.attempts, row.due_at = "pending", 0, datetime.utcnow()
@@ -314,8 +356,16 @@ async def retrydelivery_handler(update, context):
     if not update.effective_user or not is_bot_admin(update.effective_user.id):
         return
     args = getattr(context,"args",[]) or []
-    if len(args)!=1 or not args[0].lstrip("#").isdigit():
-        await update.effective_message.reply_text("Usage: /retrydelivery #MatchID")
+    if (len(args) not in (1, 2) or not args[0].lstrip("#").isdigit()
+            or (len(args) == 2 and args[1] != "REBUILD")):
+        await update.effective_message.reply_text("Usage: /retrydelivery #MatchID [REBUILD]")
         return
-    count = await asyncio.to_thread(_retry, int(args[0].lstrip("#")))
-    await update.effective_message.reply_text(f"{count} failed artifact(s) queued. Official results and rewards unchanged.")
+    try:
+        count = await asyncio.to_thread(_retry, int(args[0].lstrip("#")), len(args) == 2)
+    except Exception:
+        logger.exception("Artifact recovery refused")
+        await update.effective_message.reply_text("No verified final scorecard available, or unsupported match. Use /recovermatch.")
+        return
+    await update.effective_message.reply_text(
+        f"{count} artifact(s) queued. Official results and rewards unchanged."
+        + (" Older deliveries may be duplicated if they were not previously tracked." if len(args) == 2 else ""))
