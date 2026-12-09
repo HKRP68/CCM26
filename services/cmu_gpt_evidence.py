@@ -110,11 +110,20 @@ def recorded_roles(db,tour):
     return [{"name":p.name,"team":teams[p.team_id],"role":challenge_player_category(p)}
             for p in db.query(ChallengePlayer).filter(ChallengePlayer.team_id.in_(teams))]
 
+def published_tournament(db,tid):
+    """Same publication boundary as the existing public league records portal."""
+    from models import LeagueSeason,LeagueSeries
+    return db.query(LeagueSeason.id).join(LeagueSeries,LeagueSeries.id==LeagueSeason.series_id).filter(
+        LeagueSeries.is_active.is_(True),LeagueSeason.tournament_id==tid).first() is not None
+
+
 def authorized(db,mode,tid,actor,chat_id,group,team_id=None):
-    from models import Tournament,LeagueSeason,LeagueSeries
-    from services import tournament_director as D,tournament_franchise as F
+    from models import Tournament
+    from services import tournament_director as D,tournament_franchise as F,tournament_intelligence as I
     from services.admin_ids import is_bot_admin
-    from services.cmu_gpt import OWNER,ADMIN
+    from services.cmu_gpt import OWNER,ADMIN,PUBLIC
+    if not actor or mode not in PUBLIC|OWNER|ADMIN:
+        return None,None
     if mode in OWNER|ADMIN and group:
         return None,None
     if mode in ADMIN and not is_bot_admin(actor):
@@ -127,16 +136,21 @@ def authorized(db,mode,tid,actor,chat_id,group,team_id=None):
         return (tour,team) if team else (None,None)
     if mode in ADMIN:
         return tour,None
+    # Public modes are public in both group and private chat when the
+    # competition is published. Unpublished competitions retain their
+    # existing official-chat boundary; owner/admin access to them is DM-only.
     if group:
-        return (tour,None) if tour.announce_chat_id==chat_id else (None,None)
-    published=(db.query(LeagueSeason.id).join(LeagueSeries,LeagueSeries.id==LeagueSeason.series_id)
-        .filter(LeagueSeries.is_active.is_(True),LeagueSeason.tournament_id==tid).first())
-    return (tour,None) if published else (None,None)
+        if tour.announce_chat_id is not None and tour.announce_chat_id==chat_id:
+            return tour,None
+        return (tour,None) if published_tournament(db,tid) else (None,None)
+    if published_tournament(db,tid) or is_bot_admin(actor) or I.owned_team_ids(db,tour,actor):
+        return tour,None
+    return None,None
 
 def resolve(db,mode,actor,chat_id,group,tid=None,team_id=None):
     from models import Tournament
     from services import tournament_intelligence as I
-    from services.cmu_gpt import OWNER
+    from services.cmu_gpt import OWNER,PUBLIC
     rows=db.query(Tournament).filter(Tournament.is_active.is_(True),Tournament.status=="active")
     if tid is not None: rows=rows.filter(Tournament.id==tid)
     choices=[]
@@ -149,7 +163,37 @@ def resolve(db,mode,actor,chat_id,group,tid=None,team_id=None):
         else:
             a,b=authorized(db,mode,tour.id,actor,chat_id,group)
             if a is not None: choices.append((a,b))
+    # Prefer the actual tournament group, so another published league does
+    # not cause an unnecessary selection prompt during a tournament match.
+    if tid is None and group and mode in PUBLIC:
+        local=[(t,x) for t,x in choices if t.announce_chat_id==chat_id]
+        if local:
+            return local
     return choices
+
+
+def latest_press_choice(db,choices,question):
+    """Resolve the default latest-match request across authorized scopes only."""
+    from models import TournamentMatch
+    # Explicit fixture/team selection and other questions retain the existing
+    # disambiguation prompt rather than silently selecting a different league.
+    if norm(question).rstrip(".!?") not in (
+        "create a fictional interview about the latest recorded match",
+        "latest recorded match","latest match","latest"):
+        return None
+    ids=[t.id for t,_ in choices]
+    if not ids:
+        return None
+    f=(db.query(TournamentMatch.tournament_id)
+       .filter(TournamentMatch.tournament_id.in_(ids),
+               TournamentMatch.status=="completed",
+               TournamentMatch.team1_id.isnot(None),TournamentMatch.team2_id.isnot(None),
+               TournamentMatch.completed_at.isnot(None))
+       .order_by(TournamentMatch.completed_at.desc(),TournamentMatch.id.desc()).first())
+    if f:
+        return next(((t,x) for t,x in choices if t.id==f[0]),None)
+    return None
+
 
 def owner_facts(db,tour,team,mode):
     from services import tournament_franchise as F,league_season_service as LS
@@ -235,6 +279,7 @@ def db_facts(db,tour,team,mode,question):
             facts.append(f"Recorded fixture {f.id}: "+S._result(f,names))
             facts.extend(V.match_facts(f))
         elif match: facts.append("Requested fixture ID is unavailable in this tournament.")
+        else: facts.append("No confirmed completed match is recorded in this tournament; do not invent an interview about an actual result.")
     if mode=="scout":
         from services import auction_intel as A,auction_scouting as SC,league_season_service as LS
         from html import unescape

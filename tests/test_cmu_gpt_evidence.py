@@ -44,3 +44,55 @@ def test_weekly_editorial_xi_requires_role_and_scorecard_coverage():
     assert sum(x.startswith("Editorial XI:") for x in facts)==11
     facts=E.weekly_candidates(matches,fixtures,now,roles=[])
     assert not any(x.startswith("Editorial XI:") for x in facts)
+
+
+def test_public_access_across_groups_and_private_owner(tmp_path,monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+    from models import Tournament,TournamentTeam,LeagueSeries,LeagueSeason,TournamentMatch
+    from services import admin_ids
+    from datetime import datetime
+    monkeypatch.setattr(admin_ids,"is_bot_admin",lambda actor:actor==99)
+    engine=create_engine("sqlite:///"+str(tmp_path/"ai-access.db"))
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as db:
+        public=Tournament(name="Public Season",kind="challenge",status="active",is_active=True,announce_chat_id=-100)
+        private=Tournament(name="Unpublished",kind="letsplay",status="active",is_active=True,announce_chat_id=-200)
+        series=LeagueSeries(name="Published Series",is_active=True)
+        db.add_all([public,private,series]);db.flush()
+        db.add(LeagueSeason(series_id=series.id,season_no=1,tournament_id=public.id))
+        a=TournamentTeam(tournament_id=public.id,name="A",owner_tg_id=1)
+        b=TournamentTeam(tournament_id=public.id,name="B",owner_tg_id=2)
+        c=TournamentTeam(tournament_id=private.id,name="C",user_tg_id=3)
+        d=TournamentTeam(tournament_id=private.id,name="D",user_tg_id=4)
+        db.add_all([a,b,c,d]);db.flush()
+        # Public mode works in any group for a published season.
+        assert E.authorized(db,"press",public.id,5,-300,True)[0] is public
+        assert E.authorized(db,"studio",public.id,5,5,False)[0] is public
+        # The private competition must never be exposed to unrelated groups.
+        assert E.authorized(db,"press",private.id,3,-300,True)==(None,None)
+        assert E.authorized(db,"press",private.id,5,5,False)==(None,None)
+        assert E.authorized(db,"press",private.id,3,3,False)[0] is private
+        assert E.authorized(db,"press",private.id,99,99,False)[0] is private
+        assert E.authorized(db,"press",private.id,5,-200,True)[0] is private
+        assert E.authorized(db,"coach",public.id,1,-100,True,a.id)==(None,None)
+        assert E.authorized(db,"coach",public.id,1,1,False,b.id)==(None,None)
+        assert E.authorized(db,"coach",public.id,1,1,False,a.id)==(public,a)
+        assert E.authorized(db,"admin",public.id,5,5,False)==(None,None)
+        assert E.authorized(db,"admin",public.id,99,-100,True)==(None,None)
+        # When both are accessible, the official group remains the default.
+        assert E.resolve(db,"press",5,-200,True)==[(private,None)]
+        assert E.resolve(db,"press",5,-300,True)==[(public,None)]
+        db.add_all([
+            TournamentMatch(tournament_id=public.id,team1_id=a.id,team2_id=b.id,match_no=1,stage="league",status="completed",completed_at=datetime(2026,12,8)),
+            TournamentMatch(tournament_id=private.id,team1_id=c.id,team2_id=d.id,match_no=1,stage="league",status="completed",completed_at=datetime(2026,12,9))
+        ]);db.flush()
+        q="Create a fictional interview about the latest recorded match."
+        assert E.latest_press_choice(db,[(public,None),(private,None)],q)==(private,None)
+        assert E.latest_press_choice(db,[(public,None)],q)==(public,None)
+        assert E.latest_press_choice(db,[(public,None),(private,None)],"fixture 1") is None
+        # Publication revocation is respected on the next access recheck.
+        series.is_active=False;db.flush()
+        assert E.authorized(db,"press",public.id,5,-300,True)==(None,None)
+    engine.dispose()

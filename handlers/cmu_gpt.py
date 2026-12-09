@@ -32,8 +32,17 @@ def prepare(mode,actor,chat,group,tid,team,question):
         choices=E.resolve(db,mode,actor,chat,group,tid,team)
         if not choices and mode=="gpt" and tid is None:
             return (0,None,H.submit(0,mode,question,[])),""
+        if len(choices)>1 and mode=="press" and tid is None:
+            latest=E.latest_press_choice(db,choices,question)
+            if latest is not None:
+                choices=[latest]
         if len(choices)!=1:
-            if not choices: return None,"No accessible active tournament. Owner/admin modes require the correct private Telegram account."
+            if not choices:
+                if mode in H.OWNER:
+                    return None,"No active franchise is assigned to this Telegram account. Use the bot's private chat with the franchise owner/co-owner account."
+                if mode in H.ADMIN:
+                    return None,"No accessible active tournament. Administrator commands require a verified administrator in the bot's private chat."
+                return None,"No accessible active tournament for this public command. Use the official tournament group or an active published league; franchise owners can also use their private bot chat. No owner/admin permission is required for public modes."
             return None,"Choose a tournament/team: "+"; ".join(f"#{t.id}"+(f" team:{x.id}" if x else "")+" "+t.name+(f" / {x.name}" if x else "") for t,x in choices[:10])
         tour,owned=choices[0]
         if not D.remember(tour.id,"active"): return None,"AI queue unavailable."
