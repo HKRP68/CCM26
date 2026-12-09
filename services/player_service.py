@@ -426,7 +426,7 @@ def _purge_challenge_and_pending_references(session, pid):
     """
     import json
     from models import (ChallengePlayer, UserTeamLastXI, TournamentTeam,
-                        TournamentInjury, BuyConfirmation, Giveaway, MiniappGift,
+                        TournamentInjury, Giveaway, MiniappGift,
                         AuctionLot, AuctionSeason, AuctionTarget, DraftPlayer,
                         PlayerDraft, ODIPlayerInnings)
     from sqlalchemy import or_
@@ -484,7 +484,7 @@ def _purge_challenge_and_pending_references(session, pid):
                 team.captain_player_id = None
         session.query(TournamentInjury).filter(
             TournamentInjury.roster_id.in_(roster_ids)).delete(synchronize_session=False)
-    session.query(BuyConfirmation).filter_by(player_id=pid).delete(synchronize_session=False)
+    # BuyConfirmation is a replay-protection receipt, not a selectable card.
     session.query(AuctionTarget).filter_by(player_id=pid).delete(synchronize_session=False)
     session.query(Giveaway).filter_by(prize_player_id=pid).update(
         {Giveaway.prize_player_id: None}, synchronize_session=False)
