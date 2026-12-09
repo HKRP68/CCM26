@@ -26,6 +26,7 @@ from io import BytesIO
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
+from telegram.error import BadRequest
 
 from database import get_session
 from models import ChallengePlayer, Match, User
@@ -895,8 +896,14 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if prev:
         try:
             await context.bot.delete_message(state["chat_id"], prev)
+        except BadRequest as exc:
+            if "not found" not in str(exc).lower():
+                # A non-deletable picker can still be edited in place.
+                return await _edit_action_message(context, state, text, keyboard,
+                                                  extras=extras, blocks=blocks)
         except Exception:
-            pass
+            # Never post a second live picker after an uncertain deletion.
+            raise
         try:
             (state.get("over_msg_ids") or []).remove(prev)
         except ValueError:
@@ -909,7 +916,7 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if blocks and R.rich_text_enabled():
         # ``text`` is the HTML twin: send_rich_message falls back to it.
         sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
-                                         text, reply_markup=markup)
+                                         text, reply_markup=markup, strict_transport=True)
     else:
         sent = await context.bot.send_message(
             state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
@@ -930,15 +937,23 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
     if mid_msg:
         if blocks and await R.edit_rich_message(
                 context.bot, state["chat_id"], mid_msg, blocks,
-                reply_markup=markup, fallback_text=text):
+                reply_markup=markup, fallback_text=text, strict_transport=True):
             return
         try:
             await context.bot.edit_message_text(
                 text, chat_id=state["chat_id"], message_id=mid_msg,
                 parse_mode="HTML", reply_markup=markup)
             return
-        except Exception:
-            pass
+        except BadRequest as exc:
+            detail = str(exc).lower()
+            if "not modified" in detail:
+                return  # already rendered; no replacement message
+            if "not found" not in detail:
+                raise  # do not duplicate on formatting/permission failures
+            state["action_msg_id"] = None
+            state["over_msg_ids"] = [m for m in state.get("over_msg_ids", []) if m != mid_msg]
+        # Network/flood errors propagate to the existing recovery path. They
+        # are not evidence that the old message disappeared.
     await _new_action_message(context, state, text, keyboard, extras=extras,
                               blocks=blocks)
 
@@ -2891,7 +2906,10 @@ async def _prompt_bowler(context, mid, state=None, first=False):
     text, rows, blocks = bowler_prompt(
         state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"))
     try:
-        await _new_action_message(context, state, text, rows, blocks=blocks)
+        if first and state.get("action_msg_id"):
+            await _edit_action_message(context, state, text, rows, blocks=blocks)
+        else:
+            await _new_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
     except Exception:
         logger.exception("cipl: bowler prompt send failed for match %s", mid)

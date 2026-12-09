@@ -3469,7 +3469,17 @@ async def _expire_challenge_draft(ctx):
     data = ctx.job.data
     draft_id = data["draft_id"]
     draft = ctx.bot_data.get(_challenge_team_draft_key(draft_id))
-    if not draft or draft.get("match_launched"):
+    if not draft or draft.get("match_launched") or draft.get("match_started"):
+        return
+    # This absolute-age backstop must not cancel an active selection window.
+    # The generation-checked inactivity job owns its expiry instead.
+    if draft.get("sel_awaiting") and draft.get("sel_generation") is not None:
+        return
+    from time import monotonic
+    remaining = CHALLENGE_DRAFT_EXPIRE - (monotonic() - draft.get("sel_last_activity", 0))
+    if remaining > 0 and getattr(ctx, "job_queue", None):
+        ctx.job_queue.run_once(_expire_challenge_draft, remaining,
+                               name=f"cl_draft_{draft_id}", data=data)
         return
     # A /cdraft in its picking phase is the one pre-match step that is not
     # "abandoned" just because it has run long: eleven slots at a minute each
@@ -3539,15 +3549,21 @@ async def _clear_selection_reminder(context, draft):
 async def _arm_selection_timer(context, draft, awaiting, phase):
     """(Re)start the reminder + forfeit timers for the players in ``awaiting``."""
     draft_id = draft.get("draft_id")
+    from time import monotonic
+    generation = draft.get("sel_generation", 0) + 1
+    draft["sel_generation"] = generation
+    draft["sel_last_activity"] = monotonic()
     _cancel_selection_jobs(context, draft_id)
-    await _clear_selection_reminder(context, draft)
     awaiting = [tg for tg in (awaiting or []) if tg]
     draft["sel_awaiting"] = awaiting
     draft["sel_phase"] = phase
+    await _clear_selection_reminder(context, draft)
+    if draft.get("sel_generation") != generation:
+        return
     jq = getattr(context, "job_queue", None)
     if not awaiting or not jq:
         return
-    data = {"draft_id": draft_id}
+    data = {"draft_id": draft_id, "generation": generation}
     try:
         jq.run_once(_selection_reminder, CL_SELECT_REMIND, name=f"cl_remind_{draft_id}", data=data)
         jq.run_once(_selection_forfeit, CL_SELECT_WINDOW, name=f"cl_forfeit_{draft_id}", data=data)
@@ -3564,9 +3580,12 @@ async def _touch_selection_timer(context, draft):
 
 
 async def _disarm_selection_timer(context, draft):
+    from time import monotonic
+    draft["sel_generation"] = draft.get("sel_generation", 0) + 1
+    draft["sel_last_activity"] = monotonic()
+    draft["sel_awaiting"] = []
     _cancel_selection_jobs(context, draft.get("draft_id"))
     await _clear_selection_reminder(context, draft)
-    draft["sel_awaiting"] = []
 
 
 async def _selection_reminder(ctx):
@@ -3575,6 +3594,8 @@ async def _selection_reminder(ctx):
     draft = ctx.bot_data.get(_challenge_team_draft_key(draft_id))
     if not draft or draft.get("match_launched") or draft.get("match_started"):
         return
+    if ctx.job.data.get("generation") != draft.get("sel_generation"):
+        return  # cancelled/replaced timer from a previous selection window
     awaiting = draft.get("sel_awaiting") or []
     chat_id = draft.get("chat_id")
     if not awaiting or chat_id is None:
@@ -3585,6 +3606,8 @@ async def _selection_reminder(ctx):
             await ctx.bot.delete_message(chat_id, prev)
         except Exception:
             pass
+    if ctx.job.data.get("generation") != draft.get("sel_generation"):
+        return
     mentions = ", ".join(_mention_for_tg(draft, tg) for tg in awaiting)
     secs = max(0, CL_SELECT_WINDOW - CL_SELECT_REMIND)
     text = (f"⏳ {mentions}, you have <b>{secs} seconds</b> to pick your "
@@ -3592,7 +3615,13 @@ async def _selection_reminder(ctx):
             f"will be cancelled.")
     try:
         sent = await ctx.bot.send_message(chat_id, text, parse_mode="HTML")
-        draft["sel_remind_msg_id"] = sent.message_id
+        if ctx.job.data.get("generation") == draft.get("sel_generation"):
+            draft["sel_remind_msg_id"] = sent.message_id
+        else:
+            try:
+                await ctx.bot.delete_message(chat_id, sent.message_id)
+            except Exception:
+                pass
     except Exception:
         logger.exception("Failed to send selection reminder")
 
@@ -3620,9 +3649,15 @@ async def _selection_forfeit(ctx):
     draft = ctx.bot_data.get(_challenge_team_draft_key(draft_id))
     if not draft or draft.get("match_launched") or draft.get("match_started"):
         return
+    if ctx.job.data.get("generation") != draft.get("sel_generation"):
+        return  # cancelled/replaced timer from a previous selection window
     if not (draft.get("sel_awaiting") or []):
         return
     _cancel_selection_jobs(ctx, draft_id)
+    # Invalidate the expired draft before any Telegram await; a concurrent
+    # callback cannot accept a selection while we are deleting its messages.
+    _release_draft_chat_lock(ctx.bot_data, draft)
+    ctx.bot_data.pop(_challenge_team_draft_key(draft_id), None)
     chat_id = draft.get("chat_id")
     prev = draft.pop("sel_remind_msg_id", None)
     if prev and chat_id is not None:
@@ -3634,8 +3669,6 @@ async def _selection_forfeit(ctx):
     # the draft + per-chat lock so a fresh challenge can start.
     await _delete_setup_messages(ctx, draft)
     label = _selection_phase_label(draft.get("sel_phase"))
-    _release_draft_chat_lock(ctx.bot_data, draft)
-    ctx.bot_data.pop(_challenge_team_draft_key(draft_id), None)
     if chat_id is None:
         return
     try:

@@ -139,17 +139,33 @@ async def _deliver(context, job):
     mid, kind, chat_id, _, _, meta = job
     state, result, card = await asyncio.to_thread(_load, mid)
     # Rebuild display state only from the committed snapshot.
-    row = cp._miniapp_row(state)
-    markup = InlineKeyboardMarkup(row) if row else None
-    line = cp.match_result_line(result, cp._team_user_mentions(state))
+    # Optional UI must not block summary or either file lane.
+    markup = None
+    if kind in ("result", "summary", "txt", "html"):
+        try:
+            row = cp._miniapp_row(state)
+            markup = InlineKeyboardMarkup(row) if row else None
+        except Exception:
+            logger.warning("Match %s delivery keyboard unavailable", mid, exc_info=True)
+    if kind in ("result", "summary"):
+        try:
+            mentions = cp._team_user_mentions(state)
+        except Exception:
+            mentions = {}
+        line = cp.match_result_line(result, mentions)
     if kind == "result":
         text = cp._completion_text(state, result, line, meta.get("prize"), meta.get("news") or "")
         if state.get("result_msg_id"):
             try:
-                return await context.bot.edit_message_text(chat_id, state["result_msg_id"], text,
-                    parse_mode="HTML", reply_markup=markup)
-            except Exception:
-                pass
+                return await context.bot.edit_message_text(text, chat_id=chat_id,
+                    message_id=state["result_msg_id"], parse_mode="HTML", reply_markup=markup)
+            except Exception as exc:
+                from telegram.error import BadRequest
+                if isinstance(exc, BadRequest) and "not modified" in str(exc).lower():
+                    from types import SimpleNamespace
+                    return SimpleNamespace(message_id=state["result_msg_id"])
+                if not isinstance(exc, BadRequest) or "not found" not in str(exc).lower():
+                    raise
         return await context.bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
     if kind == "summary":
         # Persist the replay payload even if rendering or the upload fails.
@@ -363,10 +379,15 @@ def _retry(mid, rebuild=False):
             for kind in ("summary", "txt", "html", "archive_txt", "archive_html"):
                 if kind.startswith("archive_") and not storage.is_configured():
                     continue
-                if session.get(Job, (mid, kind)) is None:
+                job = session.get(Job, (mid, kind), with_for_update=True)
+                if job is None:
                     session.add(Job(match_id=mid, kind=kind, chat_id=match.chat_id,
                                     status="pending", attempts=0, due_at=datetime.utcnow(),
                                     metadata_json="{}"))
+                    count += 1
+                elif job.status == "failed":
+                    job.status, job.attempts, job.due_at = "pending", 0, datetime.utcnow()
+                    job.claim_token = None
                     count += 1
             session.commit()
             return count
