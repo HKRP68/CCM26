@@ -112,7 +112,7 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             mem = context.bot_data.get(_mem_key(mid))
             if not mem:
                 # Cold cache — get_state will repopulate
-                mem = await asyncio.to_thread(get_state, context, mid)
+                mem = get_state(context, mid)
             if not mem:
                 continue
 
