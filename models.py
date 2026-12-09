@@ -6486,6 +6486,9 @@ class TournamentPlayerContributionRevision(Base):
     tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
     source_count = Column(Integer, nullable=False, default=0)
 
+# Isolated HitFest tables registered before database initialization.
+from models_hitfest import HitFestBattle  # noqa: E402,F401
+
 
 class MatchBlackBoxCheckpoint(Base):
     """Compressed, immutable evidence from successful tournament state writes."""
