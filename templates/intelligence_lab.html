@@ -12,7 +12,7 @@ main{max-width:1080px;margin:auto;padding:20px 16px 48px}h1{font-size:clamp(24px
 <div class="eyebrow">CMU / SIMULATED CRICKET</div><h1>Intelligence Lab</h1><p class="hint" id="fresh">Loading published data…</p>
 <div class="controls"><label>Competition <select id="series"></select></label><label>Season <select id="season"></select></label><button id="refresh">Refresh</button></div>
 <nav class="controls" id="nav" aria-label="Sections"></nav><div id="view"></div>
-<section class="panel"><h2>Ask the cricket analyst</h2><p class="hint">Verified recorded data · supported questions only</p><form class="controls" id="ask"><input id="question" maxlength="300" required placeholder="Most wickets? Compare two player names"><button>Ask</button></form><p><label><input id="tournament-ai" type="checkbox"> Use optional AI for unresolved questions (active tournament only; sends question to configured API provider; do not include private information)</label></p><p id="answer" aria-live="polite"></p></section>
+<section class="panel"><h2>Ask the cricket analyst</h2><p class="hint">Verified recorded data · supported questions only</p><form class="controls" id="ask"><input id="question" maxlength="300" required placeholder="Most wickets? Compare two player names"><button>Ask</button></form><p><label><input id="tournament-ai" type="checkbox"> Use full AI statistical analysis (active tournament only; sends question and selected public statistics to configured API provider; do not include private information)</label></p><p id="answer" style="white-space:pre-wrap" aria-live="polite"></p></section>
 </main><script>
 const $=id=>document.getElementById(id);let snapshot=null,tab='Live',seriesId='',seasonId='all';
 const tabs=['Live','Statsguru','Fixtures','Seasons','Match archive','Newsroom'];
@@ -45,10 +45,10 @@ for(const name of tabs){const b=el('button',name);b.type='button';b.onclick=()=>
 $('series').onchange=()=>{seriesId=$('series').value;seasonId='all';setSeasons();render()};$('season').onchange=()=>{seasonId=$('season').value;render()};$('refresh').onclick=load;
 let askRevision=0;
 $('ask').onsubmit=async e=>{e.preventDefault();const revision=++askRevision;const query={series:seriesId,season:seasonId,question:$('question').value,ai:$('tournament-ai').checked};$('answer').textContent='Checking published evidence…';
-try{for(let attempt=0;attempt<6;attempt++){if(revision!==askRevision||query.series!==seriesId||query.season!==seasonId)return;
+try{for(let attempt=0;attempt<25;attempt++){if(revision!==askRevision||query.series!==seriesId||query.season!==seasonId)return;
 const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query)});const a=await r.json();if(revision!==askRevision||query.series!==seriesId||query.season!==seasonId)return;
-$('answer').textContent=r.ok?a.answer+' · Source: '+a.source+(a.ai_status==='ready'?' · AI interpreted':a.ai_status==='local'?' · Local verified answer; no tokens used':a.ai_status==='pending'?' · AI pending; local answer shown':a.ai_status?' · AI unavailable; local answer shown':''):a.error;
-if(!r.ok||a.ai_status!=='pending')return;if(attempt<5)await new Promise(resolve=>setTimeout(resolve,3000));}}
+$('answer').textContent=r.ok?a.answer+' · Source: '+a.source+(a.evidence?'\n\nReferenced evidence:\n'+a.evidence.join('\n'):'')+(a.ai_status==='ready'?' · AI-written analysis':a.ai_status==='local'?' · Local verified answer; no tokens used':a.ai_status==='pending'?' · AI pending; local answer shown':a.ai_status?' · AI unavailable; local answer shown':''):a.error;
+if(!r.ok||a.ai_status!=='pending')return;if(attempt<24)await new Promise(resolve=>setTimeout(resolve,5000));}}
 catch{if(revision===askRevision)$('answer').textContent='Analyst unavailable.'}};
 window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();load();setInterval(()=>{if(!document.hidden&&tab==='Live')load()},60000);
 </script></body></html>

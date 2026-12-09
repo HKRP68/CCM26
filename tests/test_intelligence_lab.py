@@ -46,23 +46,24 @@ def test_external_lab_ai_is_disabled_even_if_old_flag_is_set(monkeypatch):
     assert A.request_intent("who leads the scoring chart?") == ("disabled", None)
 
 
-def test_tournament_stats_local_first_and_scope(monkeypatch, tmp_path):
+def test_tournament_stats_full_ai_and_scope(monkeypatch, tmp_path):
     import time
     from unittest.mock import patch
     data = sample()
     data["generated_at"] = int(time.time())
-    data["series"][0]["seasons"][0].update(tournament_id=6, tournament_active=True)
-    p = tmp_path / "snapshot.json"
-    atomic_write(p, data)
-    monkeypatch.setenv("CMU_LAB_SNAPSHOT", str(p))
-    with app.test_client() as client, patch("services.tournament_director.request_intent",
-                                            return_value=("ready", "runs")) as route:
-        local = client.post("/api/ask", json={"series":1,"season":2,"question":"most runs","ai":True}).json
-        assert local["ai_status"] == "local"
+    data["series"][0]["seasons"][0].update(tournament_id=6,tournament_active=True)
+    p=tmp_path/"snapshot.json"
+    atomic_write(p,data)
+    monkeypatch.setenv("CMU_LAB_SNAPSHOT",str(p))
+    with app.test_client() as client, patch("services.tournament_director.request_analysis",
+            return_value=("ready",{"answer":"X leads with 8 runs","source":"AI","evidence":["X 8 runs"]})) as route:
+        local=client.post("/api/ask",json={"series":1,"season":2,"question":"most runs"}).json
+        assert "X — 8" in local["answer"]
         route.assert_not_called()
-        result = client.post("/api/ask", json={"series":1,"season":2,"question":"who leads the scoring chart?","ai":True}).json
-        assert result["ai_status"] == "ready" and "X — 8" in result["answer"]
-        route.assert_called_once_with(6, "who leads the scoring chart?")
+        result=client.post("/api/ask",json={"series":1,"season":2,"question":"most runs","ai":True}).json
+        assert result["ai_status"]=="ready" and "8 runs" in result["answer"]
+        assert route.call_args.args[:2]==(6,"most runs")
+        assert any("X" in f for f in route.call_args.args[2])
         route.reset_mock()
-        client.post("/api/ask", json={"series":1,"season":"all","question":"who leads the scoring chart?","ai":True})
+        client.post("/api/ask",json={"series":1,"season":"all","question":"most runs","ai":True})
         route.assert_not_called()

@@ -5056,7 +5056,7 @@ def completed_over_card(state, summary, *, commentary=None):
     if comparison:
         lines.append(comparison)
     if commentary is None:
-        commentary = _commentary_block(state)
+        commentary = _commentary_block(state,max_chars=max(200,min(2850,3500-len("\n".join(lines)))))
     if commentary:
         lines.append(commentary)
     return "\n".join(lines)
@@ -5306,7 +5306,8 @@ def _schedule_over_commentary_refresh(context, state, sent, text, markup, origin
                 rows = await asyncio.to_thread(_context_rows, verified, snapshot)
                 if not any(marker == "· AI-assisted" for _, _, marker in rows):
                     continue
-                new_block = _commentary_block(snapshot, rows=rows, drama=drama)
+                new_block = _commentary_block(snapshot,rows=rows,drama=drama,
+                    max_chars=max(200,min(2850,3900-len(text)+len(original_block))))
                 updated = text.replace(original_block, new_block, 1)
                 if updated != text:
                     # No edit fallback that could send a fresh message. If the
@@ -5754,7 +5755,7 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     lines += _recent_bowler_lines_html(state)
     card = "\n".join(line for line in lines if line)
     card += _bowlers_block(state)
-    card += _commentary_block(state, rows=commentary_rows)
+    card += _commentary_block(state, rows=commentary_rows,max_chars=max(200,min(2850,3400-len(card))))
     return card
 
 

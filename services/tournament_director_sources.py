@@ -116,6 +116,20 @@ def preview(tid, mid):
                         facts.append(f"Latest recorded meeting: {m['season']} — {outcome}.")
         except Exception:
             logger.debug("Rivalry evidence unavailable", exc_info=True)
+        from services.tournament_editorial_evidence import recent_performers
+        # Current stage table is authoritative; avoid re-running qualification scenarios at launch.
+        try:
+            from services import qualification_race as Q
+            data=Q.snapshot(db,tour)
+            for row in data.get("table",[]):
+                if row["id"] in (fixture.team1_id,fixture.team2_id):
+                    facts.append(f"Current {data['stage']} standings: {row['name']} rank {row['rank']}, {row['points']} points, NRR {row['nrr']:.3f}, {row['remaining']} fixtures remaining.")
+        except Exception:
+            logger.debug("Preview standings unavailable",exc_info=True)
+        for team in (fixture.team1_id,fixture.team2_id):
+            games=[f for f in prior if team in (f.team1_id,f.team2_id) and not f.is_simulated][-5:]
+            # Selected fixtures include opponents, not a private squad or a predicted XI.
+            facts.extend(recent_performers(games,max_rows=6))
         return D.article(f"Match preview · {a} v {b}", facts)
     finally:
         db.close()
@@ -134,9 +148,13 @@ def review(tid, mid, moments):
         if not D.remember(tid, status):
             logger.warning("Tournament review match=%s: AI queue unavailable; using local facts", mid)
         facts = [_result(fixture, _names(db, tid))]
-        if fixture.inn1_runs is not None and fixture.inn2_runs is not None:
-            facts.append(f"Recorded innings totals: {fixture.inn1_runs} and {fixture.inn2_runs}.")
-        for m in moments[:5]:
+        from services.tournament_editorial_evidence import match_facts
+        facts.extend(match_facts(fixture))
+        if fixture.pitch_type:
+            facts.append(f"Recorded pitch: {fixture.pitch_type}.")
+        if fixture.venue:
+            facts.append(f"Recorded venue: {fixture.venue}.")
+        for m in moments[:12]:
             if isinstance(m, dict) and m.get("text"):
                 facts.append(f"Innings {m['inn']}, over {m['over']}: {m['text']}")
         return D.article("Post-match analysis · " + tour.name, facts)
@@ -177,7 +195,8 @@ def qualification_facts(db, tour, count):
             detail = Q.detail(data, team["id"])
             row = next((x for x in detail["cutoffs"] if x["label"] == label), None)
             if row:
-                text = f"Qualification ({data['stage']}, {count} completed) — {team['name']}: {label}: {row['status']}"
+                text = (f"Qualification ({data['stage']}, {count} completed) — {team['name']}: {label}: {row['status']}; "
+                        f"rank {team['rank']}, {team['points']} points, NRR {team['nrr']:.3f}, {team['remaining']} left")
                 if row.get("best") is not None:
                     text += f"; rank bounds {row['best']}–{row['worst']}"
                 if row.get("wins") is not None and row["wins"] > 0:
@@ -196,7 +215,7 @@ def power_facts(completed, names, count):
             ranked.append((form.count("W") / len(form), name, form))
     ranked.sort(key=lambda x: (-x[0], x[1]))
     facts = []
-    for score, name, form in ranked[:5]:
+    for score, name, form in ranked:
         rank = 1 + sum(x[0] > score for x in ranked)
         facts.append(f"Form power ranking at {count} completed — #{rank} {name}: "
                      f"{form.count('W')}/{len(form)} wins in recent recorded decisions "
@@ -285,6 +304,10 @@ def _collect(db, tour, enabled_news):
             facts.extend(_result(f, names) for f in completed[point-5:point])
             facts.extend(qualification_facts(db, tour, count))
             facts.extend(power_facts(completed, names, count))
+            from services.tournament_editorial_evidence import recent_performers
+            facts.extend(recent_performers(completed[point-5:point],max_rows=10))
+            for f in sorted((f for f in fixtures if f.status=="scheduled"),key=lambda f:(f.match_no,f.id))[:5]:
+                facts.append(f"Upcoming confirmed fixture {f.match_no}: {names.get(f.team1_id,'Unknown')} v {names.get(f.team2_id,'Unknown')}.")
             D.enqueue(tid, "news", point, D.article(f"{tour.name} · Fixture {point} newsroom", facts))
     if "tournament_weekly" in enabled_news:
         week, facts = weekly_facts(completed, datetime.now(timezone.utc))
@@ -298,7 +321,21 @@ def _collect(db, tour, enabled_news):
         D.enqueue(tid, "awards", "final", D.article(f"{tour.name} · Official season awards", awards))
     if awards and "tournament_documentary" in enabled_news and not _already(tid, "documentary", "final"):
         facts = [f"Season finished with {count} confirmed completed fixtures."]
-        facts.extend(awards[:5])
+        facts.extend(awards)
+        from services.tournament_editorial_evidence import recent_performers
+        facts.extend(recent_performers(completed,max_rows=12))
+        # Summarize the entire observed season by stage, rather than only sampling
+        # isolated highlights. Administrative simulations remain part of results.
+        stages=defaultdict(list)
+        for f in completed:
+            stages[str(f.stage or "league")].append(f)
+        for stage,games in stages.items():
+            facts.append(f"Season stage {stage}: {len(games)} completed fixtures, {sum(bool(f.is_simulated) for f in games)} administrative simulations.")
+            for team,name in names.items():
+                played=[f for f in games if team in (f.team1_id,f.team2_id)]
+                if played:
+                    wins=sum(f.winner_team_id==team for f in played)
+                    facts.append(f"{stage} team record: {name}, {wins} wins from {len(played)} completed fixtures.")
         if completed and all(f.completed_at is not None for f in completed):
             # Chronological chapter samples: first, quarter, midpoint, final.
             indices = sorted({0, (count-1)//4, (count-1)//2, 3*(count-1)//4, count-1})

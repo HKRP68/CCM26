@@ -3,7 +3,7 @@ from services import tournament_editorial as E
 def example():
     payload={"title":"Recorded match","facts":["A won by 26 runs.","B scored 205."]}
     text="The result gives the batting and bowling performances a shared context. The recorded margin is a useful starting point for analysis, but the available evidence does not establish every tactical decision or the causal mechanism behind the result."
-    value={"headline":"A recorded victory","sections":[{"key":k,"text":text+" "+str(i) if False else text+" "+suffix,"refs":[0,1]} for i,((k,_),suffix) in enumerate(zip(E.SECTIONS["review"],["The result stands.","The innings ended.","The batting side finished.","The bowling side completed play.","The teams can review it."]))]}
+    value={"headline":"A recorded victory","sections":[{"key":k,"text":text+" "+suffix,"refs":[0,1]} for i,((k,_),suffix) in enumerate(zip(E.SECTIONS["review"],["The result stands.","The innings ended.","The batting side finished.","The bowling side completed play.","The teams can review it."]))]}
     return payload,value
 
 def test_written_editorial_and_numeric_evidence():

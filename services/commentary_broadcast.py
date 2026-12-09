@@ -124,18 +124,25 @@ def local_text(line, *, target=None, quota=None, index=0, generated=None):
     return " ".join(x for x in (official, extra, detail) if x)
 
 
-def valid_reaction(text, outcome, topic):
+def valid_reaction(text, outcome, topic, notes=None):
     if not isinstance(text, str) or not 125 <= len(text) <= MAX_REACTION:
         return False
     if text != text.strip() or len(text.split()) > MAX_WORDS or len(text.split()) < 24:
         return False
-    # No numeric claims, links, tags, control characters, code or names.
-    if not re.fullmatch(r"[A-Za-z][A-Za-z ,.!?;:'’\-–—]*[.!?]", text):
+    # Allow actual names and exact figures supplied for this delivery.
+    # A numerical subset check cannot prove semantic accuracy.
+    from services.tournament_editorial import numeric_tokens
+    if not text[0].isalpha() or text[-1] not in ".!?" or any(ord(ch)<32 for ch in text):
+        return False
+    if re.search(r"[<>]|https?://|www\.",text,re.I):
+        return False
+    if numeric_tokens(text)-numeric_tokens(notes or ""):
         return False
     if re.search(r"\b(?:yorker|bouncer|slower|swing|seam|googly|cover drive|pull shot|sweep|edge|crowd|stadium|weather|injur\w*|umpire|review|lbw|stump\w*|caught|run.out|bowled|guarantee\w*|champion\w*|record.break\w*|won the match|will win|has won)\b", text, re.I):
         return False
-    if outcome not in ("four", "six") and re.search(r"\b(?:boundary|boundaries|maximum|six|four)\b", text, re.I):
-        # A future need for a boundary is allowed only in local exact facts.
+    # A batter can need a boundary after a dot or a single. Only reject
+    # explicit contradictions, not discussion of the next delivery.
+    if outcome not in ("four","six") and re.search(r"\b(?:hits|strikes|smashes) (?:a |the )?(?:boundary|maximum|six|four)\b",text,re.I):
         return False
     if outcome != "wicket" and re.search(r"\b(?:breakthrough|dismiss\w*|wicket falls|wicket taken)\b", text, re.I):
         return False
@@ -160,5 +167,6 @@ def valid_lines(batch, value):
             and isinstance(out, list) and 1 <= len(rows) == len(ctx) == len(topics) == len(out)
             and all(valid_context(x) for x in ctx)
             and all(t in TOPICS for t in topics)
-            and all(valid_reaction(t, row[0], topic) for t,row,topic in zip(out,rows,topics))
+            and all(valid_reaction(t,row[0],topic,note) for t,row,topic,note in
+                    zip(out,rows,topics,batch.get("notes") or [None]*len(rows)))
             and len({t.casefold() for t in out}) == len(out))

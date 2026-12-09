@@ -338,3 +338,27 @@ def request_intent(tid, question):
     if status == "done" and valid_selection(kind, payload, value):
         return "ready", value["intent"]
     return ("pending" if status in ("pending", "running") else "unavailable"), None
+
+
+def request_analysis(tid, question, facts):
+    """One cached full written answer per question and evidence revision."""
+    if not stats_enabled() or not allowed(tid,kind="stats"):
+        return "disabled",None
+    if not isinstance(question,str) or not 1<=len(question.strip())<=300:
+        return "unavailable",None
+    payload=article("Published tournament statistics",facts)
+    payload["question"]=clean(question,300)
+    # Stable evidence revisions prevent stale answers being presented as current.
+    event="prose-"+hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:32]
+    key=enqueue(tid,"stats",event,payload)
+    result=read(key)
+    if result is None:
+        return "unavailable",None
+    kind,status,stored,value=result
+    if status=="done" and E.valid(kind,stored,value):
+        parts=E.parts(kind,stored,value)
+        used=sorted({i for _,_,refs in parts for i in refs})
+        return "ready",{"answer":"\n\n".join(E.render(kind,stored,value)),
+                         "source":"AI interpretation of published tournament statistics",
+                         "evidence":[stored["facts"][i] for i in used]}
+    return ("pending" if status in ("pending","running") else "unavailable"),None

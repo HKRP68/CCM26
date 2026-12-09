@@ -64,7 +64,7 @@ def test_persistent_dedup_budget_and_cache(monkeypatch,tmp_path):
     assert not T.claim(path,int(time.time()))
     from services.record_telemetry import detail
     lines=build_feed(detail(s),innings=1,runs=90,wickets=0,legal_balls=90)
-    assert all("scoreboard keeps moving" in line.text and line.ai_assisted for line in T.decorate(lines,s))
+    assert all("scoreboard keeps moving" in line.text and not line.ai_assisted for line in T.decorate(lines,s))
     T.enqueue(path,100,b)
     assert not T.claim(path,int(time.time()))  # 500 used + reserve exceeds budget
 
