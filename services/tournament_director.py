@@ -173,8 +173,15 @@ def valid_selection(kind, payload, value):
             and len(set(order)) == len(order))
 
 
+def _general(tid,kind,payload):
+    # General GPT questions may run without tournament evidence.
+    return (type(tid)is int and tid==0 and kind=="hub" and isinstance(payload,dict)
+            and payload.get("mode")=="gpt" and payload.get("audience")=="public"
+            and payload.get("facts")==[])
+
+
 def enqueue(tid, kind, event, payload):
-    if not allowed(tid, kind=kind) or not valid_payload(kind, payload):
+    if not enabled() or not (allowed(tid,kind=kind) or _general(tid,kind,payload)) or not valid_payload(kind,payload):
         return None
     key = stable_key(tid, kind, event)
     now = int(time.time())
@@ -212,9 +219,12 @@ def read(key):
     try:
         with closing(queue._connect(queue._path())) as db:
             row = db.execute("SELECT tournament_id,kind,status,payload,selection FROM director_jobs WHERE key=?", (key,)).fetchone()
-        if not row or not allowed(row[0]):
+        if not row:
             return None
-        return row[1], row[2], json.loads(row[3]), json.loads(row[4]) if row[4] else None
+        data=json.loads(row[3])
+        if not enabled() or not (allowed(row[0]) or _general(row[0],row[1],data)):
+            return None
+        return row[1],row[2],data,json.loads(row[4]) if row[4] else None
     except (OSError, sqlite3.Error, ValueError, TypeError):
         return None
 
@@ -256,7 +266,7 @@ def claim(path, now):
             WHERE status='pending' ORDER BY CASE kind WHEN 'preview' THEN 0 WHEN 'review' THEN 1 WHEN 'stats' THEN 3 WHEN 'hub' THEN 4 ELSE 2 END,created LIMIT 80""").fetchall()
         for key, tid, kind, raw in rows:
             payload = json.loads(raw)
-            if not _registered(db, tid, kind=kind, now=now) or not valid_payload(kind, payload):
+            if not (_registered(db,tid,kind=kind,now=now) or _general(tid,kind,payload)) or not valid_payload(kind,payload):
                 db.execute("UPDATE director_jobs SET status='failed' WHERE key=?", (key,))
                 continue
             db.execute("UPDATE director_jobs SET status='running',charged=?,attempted=? WHERE key=?", (RESERVE, now, key))

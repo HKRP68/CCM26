@@ -108,7 +108,7 @@ def submit(tid,mode,question,facts,audience="public"):
 
 def poll(key,audience):
     from services import tournament_director as D
-    if not isinstance(key,str) or not re.fullmatch(r"director:[1-9][0-9]*:hub:[A-Za-z0-9_-]{32}",key):
+    if not isinstance(key,str) or not re.fullmatch(r"director:(?:0|[1-9][0-9]*):hub:[A-Za-z0-9_-]{32}",key):
         return {"status":"unavailable"}
     result=D.read(key)
     if not result:
