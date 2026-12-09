@@ -1452,9 +1452,9 @@ def main():
         app.add_handler(TypeHandler(_TGUpdate, _ban_check), group=-90)
 
         # Focus guard blocks spectator messages before game handlers.
-        from handlers.match_focus import focus_guard, matchfocus_handler
-        app.add_handler(TypeHandler(_TGUpdate, focus_guard), group=-95)
-        app.add_handler(CommandHandler(["matchfocus", "tfocus"], matchfocus_handler))
+        from handlers.match_focus import focus_guard, focus_command_route
+        app.add_handler(TypeHandler(_TGUpdate, focus_guard), group=-95, )
+        app.add_handler(CommandHandler(["matchfocus", "tfocus"], focus_command_route), group=-16)
 
         # Gameplay-only gate, after bans and before membership/command routing.
         # Shared tournament/casual buttons are classified from server state.
