@@ -288,7 +288,15 @@ async def bid_command(update, context):
 
 
 async def _clock(context):
-    rooms = await asyncio.to_thread(MP.active_auctions, due_before=time.time())
+    now = time.time()
+    if now < context.bot_data.get('rcpl_idle_until', 0):
+        return
+    rooms = await asyncio.to_thread(MP.active_auctions, due_before=now)
+    if not rooms and now >= context.bot_data.get('rcpl_probe_at', 0):
+        context.bot_data['rcpl_probe_at'] = now + 15
+        if not await asyncio.to_thread(MP.active_auctions):
+            context.bot_data['rcpl_idle_until'] = now + 5
+            context.bot_data['rcpl_probe_at'] = 0
     for room in rooms:
         before = None
 

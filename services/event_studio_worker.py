@@ -161,7 +161,15 @@ def _sweep_community(now):
 async def _refresh_setups(context):
     from handlers.event_competitions import due_setup_updates, send_setup_updates
 
-    for fixture in await asyncio.to_thread(due_setup_updates):
+    import time
+    now = time.monotonic()
+    if now < context.bot_data.get('event_setup_idle_until', 0):
+        return
+    due = await asyncio.to_thread(due_setup_updates)
+    if not due:
+        context.bot_data['event_setup_idle_until'] = now + 6
+        return
+    for fixture in due:
         await send_setup_updates(context.bot, fixture)
 
 
