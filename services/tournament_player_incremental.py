@@ -89,6 +89,9 @@ def append_player_stats(session, tid, match):
             or match.scorecard_json is None or _source_count(session, tid) != revision.source_count+1
             or session.query(Entry.fixture_id).filter_by(fixture_id=match.id).first() is not None):
         return False
+    # Detached master-only legacy rows have no stable FK for matching the index.
+    if session.query(Stats.id).filter_by(tournament_id=tid, player_id=None, roster_id=None).first():
+        return False
     additions = _contributions(match)
     keys = set(additions)
     # Detect ambiguous legacy rows and fall back before modifying the index.
@@ -111,7 +114,13 @@ def append_player_stats(session, tid, match):
                     .order_by(Entry.fixture_id, Entry.identity_key)):
             key = row.identity_key
             aggregate[key] = merge_contribution(aggregate.get(key), json.loads(row.aggregate_json))
+        from services.player_stats_service import existing_player_ids
+        valid_ids = existing_player_ids(session, [a.get("player_id") for a in aggregate.values()])
+        # Master-only identities cannot be reconstructed from a detached aggregate
+        # row; use a full rebuild on later appends to avoid duplicate rows.
         for key, acc in aggregate.items():
+            if acc.get("player_id") is not None and int(acc["player_id"]) not in valid_ids:
+                acc = dict(acc, player_id=None)
             existing = old.get(key)
             if acc.get("user_id") is None:
                 if existing:
