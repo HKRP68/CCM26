@@ -278,6 +278,10 @@ async def _resume_super_over(context, mid):
     if not so:
         return False
     try:
+        if _ipl(so) and so.get("interruption"):
+            from services import live_match_centre as centre
+            centre.schedule(context, so["main_state"])
+            return True
         if _ipl(so) and so.get("_winner_uid"):
             winner = so["_winner_uid"]
             loser = next(u for u in so["teams"] if u != winner)
@@ -296,6 +300,8 @@ async def _resume_super_over(context, mid):
                 inn["pending"] = {"delivery": None, "length": None}
             inn["msg_id"] = None          # force a fresh prompt message
             await _prompt(context, mid)
+        elif _ipl(so) and so.get("bat_confirmed") and so.get("bowl_confirmed"):
+            await _start_innings(context, mid)
         else:
             # Kill the dropped/old selection message's buttons, then re-send.
             await _disable_message(context, so["chat_id"], so.get("sel_msg_id"))
@@ -724,6 +730,8 @@ async def _send_selection(context, mid):
             so["interruption"] = "Insufficient eligible players; admin resolution required."
             await _checkpoint(context, so)
             centre.schedule(context, so["main_state"])
+            if not so["main_state"].get("pinned_msg_id"):
+                await context.bot.send_message(so["chat_id"], so["interruption"])
             return
         so["turn_token"] = int(so.get("turn_token", 0)) + 1
         await _checkpoint(context, so)
@@ -2062,8 +2070,11 @@ async def _end_innings(context, mid, chase_won=False):
     # tie-resolution maths). ``so_all_innings`` accumulates every round's detail
     # and is never reset, so a replayed (tied) Super Over keeps each round's
     # full scorecard + commentary for the archive and the Mini App.
-    so.setdefault("so_innings", []).append(detail)
-    so.setdefault("so_all_innings", []).append(detail)
+    for key in ("so_innings", "so_all_innings"):
+        rows = so.setdefault(key, [])
+        if not _ipl(so) or not any(r.get("round") == detail["round"]
+                                    and r.get("team_uid") == bat_uid for r in rows):
+            rows.append(detail)
     # The SO engine is in-memory; its finished innings needs a dedicated
     # evidence hook. No Telegram upload here, and disabled is a fast no-op.
     from services.match_recorder import enabled as recorder_enabled, capture_super_over_innings
@@ -2446,6 +2457,16 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     if _ipl(so):
         # Do not publish a winner until the transaction has actually committed.
         settled = await asyncio.to_thread(_finalize_db)
+        # The DB/card and recorder outbox are committed before channel upload.
+        # The Telegram storage copy is best-effort, never a settlement trigger.
+        try:
+            from services.match_webapp_service import approach_scorecard, _archive_text_scorecard
+            regulation = approach_scorecard(so["main_state"])["innings"]
+            _archive_text_scorecard(mid, list(regulation) + _super_over_miniapp_innings(so),
+                f"{win['name']} {result_phrase} (Super Over)",
+                _super_over_summary(so, win["name"], margin_text), archive_loop=archive_loop)
+        except Exception:
+            logger.exception("Tournament Super Over storage archive failed (%s)", mid)
         async def committed():
             return settled
         finalization = asyncio.create_task(committed())

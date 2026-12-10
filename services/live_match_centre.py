@@ -423,8 +423,11 @@ def _ipl_sections(d):
                                f"{b.get('scoreRuns')}/{b.get('scoreWickets')}")
                    for b in row.get("deliveries_log", []))
         (current if row["round"] == d["round"] else previous).append(R.details(R.bold(title),sub))
-    return [R.details(R.bold("Ball-by-ball"), current or [R.paragraph("Awaiting deliveries.")]),
-            R.details(R.bold("Previous Super Overs"), previous or [R.paragraph("No previous rounds.")])]
+    expanded=d.get("expanded") or ()
+    return [R.details(R.bold("Ball-by-ball"), current or [R.paragraph("Awaiting deliveries.")],
+                      is_open="balls" in expanded),
+            R.details(R.bold("Previous Super Overs"), previous or [R.paragraph("No previous rounds.")],
+                      is_open="history" in expanded)]
 
 
 def render(data, tour=None):
@@ -454,6 +457,16 @@ def render(data, tour=None):
               *[escape(line) for line in lines]]
         if result:
             text.append(escape(str(result)))
+        for row in d["rows"]:
+            current = row["round"] == d["round"]
+            if ("balls" if current else "history") not in (d.get("expanded") or ()):
+                continue
+            line = f"SO {row['round']} · {row['team']} {row['runs']}/{row['wickets']}: " + " ".join(
+                str(b.get("symbol", "•")) for b in row.get("deliveries_log", []))
+            if sum(len(x) for x in text) + len(line) > 3300:
+                text.append("More deliveries in View Match.")
+                break
+            text.append(escape(line))
         text.append("Use View Match for full scorecard.")
         return blocks,"\n".join(text)
     if data.get("decider"):
@@ -610,17 +623,49 @@ def render(data, tour=None):
 # A single latest-wins worker per match edits the exact existing pin. The
 # caller never awaits forecast work during a normal over.
 import asyncio
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup, InlineKeyboardButton
 
 _PENDING = "live_centre_pending_"
 _TASK = "live_centre_task_"
 _ACTIVE = "live_centre_active_"
 
 
-def markup(state, *, final=False):
+def markup(state, *, final=False, decider=None):
     from handlers import cipl_play as cp
-    rows=cp._miniapp_row(state) if final else cp._view_and_impact_rows(state)
+    rows=list((cp._miniapp_row(state) if final else cp._view_and_impact_rows(state)) or [])
+    if decider and decider.get("ipl"):
+        mid=state["match_id"]
+        opened=decider.get("expanded") or ()
+        rows.append([InlineKeyboardButton("Ball-by-ball " + ("▴" if "balls" in opened else "▾"),
+                                         callback_data=f"so_view_{mid}_balls"),
+                     InlineKeyboardButton("Previous Super Overs " + ("▴" if "history" in opened else "▾"),
+                                         callback_data=f"so_view_{mid}_history")])
     return InlineKeyboardMarkup(rows) if rows else None
+
+
+async def super_over_view_callback(update, context):
+    """Spectator-safe presentation only; never change nominations or deliveries."""
+    q=update.callback_query
+    try:
+        _,_,mid,section=q.data.split("_")
+        mid=int(mid)
+    except (ValueError, AttributeError):
+        await q.answer("Invalid view.")
+        return
+    so=context.bot_data.get(f"so_{mid}")
+    state=(so or {}).get("main_state") or {}
+    if (not so or not so.get("tournament_ipl") or section not in ("balls","history")
+            or getattr(q.message,"chat_id",None)!=state.get("chat_id")
+            or getattr(q.message,"message_id",None)!=state.get("pinned_msg_id")):
+        await q.answer("This live centre is no longer active.",show_alert=True)
+        return
+    opened=context.bot_data.setdefault(f"so_view_sections_{mid}",set())
+    if section in opened:
+        opened.remove(section)
+    else:
+        opened.add(section)
+    schedule(context,state)
+    await q.answer()
 
 
 def initial(state):
@@ -699,13 +744,14 @@ def schedule(context,state):
         so=context.bot_data.get(f"so_{mid}")
         if isinstance(so,dict) and so.get("tournament_ipl"):
             data["decider"] = _ipl_decider(so)
+            data["decider"]["expanded"] = tuple(context.bot_data.get(f"so_view_sections_{mid}",()))
         elif isinstance(so,dict):
             inn=so.get("inn") or {}
             side=(so.get("teams") or {}).get(so.get("bat_uid")) or {}
             data["decider"]=dict(round=so.get("so_number",1),innings=so.get("innings_no",1),
                 team=side.get("name") if inn else None,runs=inn.get("runs"),wickets=inn.get("wickets"),
                 legal=inn.get("legal"),target=so.get("target") if so.get("innings_no")==2 else None)
-        keyboard=markup(state,final=bool(data.get("decider")))
+        keyboard=markup(state,final=bool(data.get("decider")),decider=data.get("decider"))
         pending,task,active=(_PENDING+str(mid),_TASK+str(mid),_ACTIVE+str(mid))
         # Keep a detached public snapshot for a rival-result refresh. No task
         # has access to a mutable live game state or its private plans.
@@ -766,6 +812,7 @@ async def finish(context,state,result):
         logger.debug("Live centre final edit failed",exc_info=True)
     finally:
         context.bot_data.pop("live_centre_before_"+str(state["match_id"]),None)
+        context.bot_data.pop(f"so_view_sections_{state['match_id']}",None)
 
 
 def refresh_rivals(context,tournament_id,finished_mid):

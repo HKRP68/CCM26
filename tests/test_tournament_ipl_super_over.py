@@ -1,12 +1,11 @@
 """Tournament-only IPL Super Over flow: scripted balls, real captain callbacks."""
 import asyncio
 import json
-from copy import deepcopy
 
 import handlers.super_over as so
 from handlers import cipl_play as cp
 from services import live_match_centre as centre
-from tests.test_super_over import (FakeContext, FakeQuery, _upd, _tournament_tied_state,
+from test_super_over import (FakeContext, FakeQuery, _upd, _tournament_tied_state,
                                    HOST_UID, GUEST_UID, WIDE, BOWLED)
 
 
