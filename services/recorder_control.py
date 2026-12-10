@@ -26,6 +26,14 @@ backup_receipts = Table("cmu_recorder_backup_receipts", metadata,
     Column("verified_at", DateTime, nullable=False))
 
 
+backup_attempts = Table("cmu_recorder_backup_attempts", metadata,
+    Column("match_id", Integer, primary_key=True),
+    Column("event_key", String(48), primary_key=True),
+    Column("digest", String(64), primary_key=True),
+    Column("attempts", Integer, nullable=False),
+    Column("next_attempt_at", DateTime, nullable=False),
+    Column("error", String(100), nullable=False))
+
 audit_receipts = Table("cmu_recorder_audit_receipts", metadata,
     Column("match_id", Integer, primary_key=True),
     Column("digest", String(64), nullable=False),
