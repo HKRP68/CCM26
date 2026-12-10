@@ -89,6 +89,24 @@ class TelemetryTests(unittest.TestCase):
         state.update(overs=5,current_over=5);self.assertEqual('death',T.phase(state))
         state.update(overs=20,ball_format='The100',current_over=6);self.assertEqual('middle',T.phase(state))
 
+    def test_same_name_opposing_players_keep_separate_phase_figures(self):
+        # Two opposing players share a display name. Their phase figures must
+        # stay on their own team, not be merged into one inflated row.
+        def dlv(innings, team, opp, runs):
+            return dict(innings=innings, phase="powerplay", team=team, opponent=opp,
+                        batter="Alex", bowler="Zed", rid=str(innings), bid=str(100+innings),
+                        pair=[{"name": "Alex", "rid": innings}], legal=True,
+                        team_runs=runs, bat_runs=runs, faced=1, conceded=runs,
+                        wicket=False, bowler_wicket=False, wicket_number=1,
+                        how=None, fielder=None)
+        detail = dict(version=1, ball_format="T20", overs=20,
+                      deliveries=[dlv(1, "A", "B", 4), dlv(2, "B", "A", 6)],
+                      innings_starts={"1": {"complete": False}, "2": {"complete": False}})
+        bat = [p for p in T.analyse(detail)["phases"] if p["side"] == "bat"]
+        self.assertEqual(2, len(bat))
+        self.assertEqual({("A", 4), ("B", 6)},
+                         {(p["team"], p["runs"]) for p in bat})
+
     def test_corrected_aggregate_invalidates_stale_advanced_evidence(self):
         from services import config_service
         state=self.state()

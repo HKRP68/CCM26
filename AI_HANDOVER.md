@@ -56,6 +56,15 @@ The eight CodeRabbit findings were fixed:
   `_try_add` globally is out of scope for this PR. Replied on the thread, no code
   change.
 
+- **Follow-up 2 (CodeRabbit re-review, "outside diff" finding):** letting
+  same-name opposing players' evidence through (the #6 fix) exposed that phase
+  and fielding figures in `record_telemetry.analyse` — and the cross-game
+  aggregation in `league_record_insights.advanced` — were keyed by name only, so
+  two opposing players sharing a display name merged into one inflated, single-
+  team row. Both now key on team as well (phases: `(side, name, team, phase)`;
+  fielding: `(name, team)`). Distinct-name figures are unchanged. Regression test
+  `test_same_name_opposing_players_keep_separate_phase_figures` added.
+
 - **Known bugs:** none introduced. Pre-existing cross-suite pollution noted in
   the repo guidance (`tests/_module_swap.py`) still applies; baseline taken per
   suite, not whole-run. Two pre-existing failures confirmed on the base commit

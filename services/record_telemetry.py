@@ -185,12 +185,15 @@ def analyse(detail, lines=None):
                 stand['milestones'].setdefault(str(n),stand['balls'])
         stand['closed'] = stand['closed'] or e['wicket']
         for side, name, team in [('bat',e.get('batter'),e.get('team')),('bowl',e.get('bowler'),e.get('opponent'))]:
-            p = phases.setdefault((side,name,e['phase']),dict(side=side,name=name,team=team,phase=e['phase'],runs=0,balls=0,wickets=0))
+            # Key on the team too: two opposing players can share a display name,
+            # and (now that same-name evidence is no longer discarded) merging
+            # them here would credit one side with both players' figures.
+            p = phases.setdefault((side,name,team,e['phase']),dict(side=side,name=name,team=team,phase=e['phase'],runs=0,balls=0,wickets=0))
             p['runs'] += e['bat_runs'] if side=='bat' else e['conceded']
             p['balls'] += e['faced'] if side=='bat' else int(e['legal'])
             p['wickets'] += int(e['bowler_wicket']) if side=='bowl' else 0
         if e['wicket'] and e.get('fielder'):
-            f = fielders.setdefault(e['fielder'],dict(name=e['fielder'],team=e.get('opponent'),catches=0,keeper_catches=0,stumpings=0,direct_runouts=0,assisted_runouts=0,unclassified_runouts=0))
+            f = fielders.setdefault((e['fielder'],e.get('opponent')),dict(name=e['fielder'],team=e.get('opponent'),catches=0,keeper_catches=0,stumpings=0,direct_runouts=0,assisted_runouts=0,unclassified_runouts=0))
             how = e.get('how') or ''
             if 'caught' in how or how in ('c&b','c & b'):
                 f['keeper_catches' if e.get('keeper') else 'catches'] += 1
@@ -200,7 +203,7 @@ def analyse(detail, lines=None):
                 field = 'direct_runouts' if e.get('direct_hit') is True else 'assisted_runouts' if e.get('direct_hit') is False else 'unclassified_runouts'
                 f[field] += 1
                 for name in set(e.get('assists') or [])-{e['fielder']}:
-                    helper=fielders.setdefault(name,dict(name=name,team=e.get('opponent'),catches=0,keeper_catches=0,stumpings=0,direct_runouts=0,assisted_runouts=0,unclassified_runouts=0))
+                    helper=fielders.setdefault((name,e.get('opponent')),dict(name=name,team=e.get('opponent'),catches=0,keeper_catches=0,stumpings=0,direct_runouts=0,assisted_runouts=0,unclassified_runouts=0))
                     helper['assisted_runouts'] += 1
     return dict(partnerships=list(stands.values()),phases=list(phases.values()),fielding=list(fielders.values()),
                 deliveries=events,coverage=detail.get('innings_starts') or {})
