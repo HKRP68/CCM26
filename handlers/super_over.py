@@ -63,6 +63,8 @@ Over, and /endmatch can still recover a stuck one.
 """
 
 import asyncio
+from functools import wraps
+from copy import deepcopy
 import html
 import logging
 from datetime import datetime
@@ -130,11 +132,34 @@ def _get(context, mid):
     return context.bot_data.get(_so_key(mid))
 
 
-def forfeit_snapshot(context, mid):
-    """Capture a live tiebreaker alongside the regulation match."""
-    so = _get(context, mid)
-    if not so or "score" not in so or so.get("_winner_uid"):
-        return None
+def tournament_ipl_rules(state):
+    """Only real, full-length two-human tournament approach fixtures."""
+    return bool(state and state.get("mode") == "cipl_approach"
+                and state.get("tournament_id") and state.get("reserved_fixture_id")
+                and state.get("overs") == 20
+                and state.get("ball_format") in (None, "", "T20")
+                and not any(state.get(k) for k in ("is_bot_match", "official_event",
+                    "standalone_super_over", "stats_disabled", "dls_target"))
+                and state.get("bat_user_tg") and state.get("bowl_user_tg")
+                and state["bat_user_tg"] != state["bowl_user_tg"])
+
+
+def _ipl(so):
+    return bool(so.get("tournament_ipl"))
+
+
+async def _checkpoint(context, so):
+    if not _ipl(so):
+        return
+    from handlers.cipl_play import _ss, _is_dirty
+    state = so["main_state"]
+    state["tournament_super_over"] = deepcopy(_snapshot(so))
+    await _ss(context, so["mid"], state)
+    if _is_dirty(context, so["mid"]):
+        raise RuntimeError("Tournament Super Over checkpoint not durable")
+
+
+def _snapshot(so):
     snapshot = {key: value for key, value in so.items()
                 if key not in ("main_state", "sel_msg_id", "inn")}
     for key in ("batted", "used_bowlers"):
@@ -145,14 +170,24 @@ def forfeit_snapshot(context, mid):
     return snapshot
 
 
+def forfeit_snapshot(context, mid):
+    """Capture a live tiebreaker alongside the regulation match."""
+    so = _get(context, mid)
+    if not so or "score" not in so or so.get("_winner_uid"):
+        return None
+    return _snapshot(so)
+
+
 async def resume_forfeited_super_over(context, mid, state):
     """Recreate the tiebreaker as it stood in the admin-restored match."""
-    so = dict(state["forfeit_super_over"])
+    so = deepcopy(state.get("tournament_super_over") or state["forfeit_super_over"])
     so.update(mid=mid, chat_id=state["chat_id"], main_state=state)
     for key in ("teams", "score"):
         so[key] = {int(uid): value for uid, value in so[key].items()}
     for key in ("batted", "used_bowlers"):
         so[key] = {int(uid): set(players) for uid, players in so[key].items()}
+    so["results"] = [{(k if k == "n" else int(k)): v for k,v in row.items()}
+                     for row in so.get("results", [])]
     if so.get("inn"):
         inn = so["inn"] = dict(so["inn"])
         for key in ("bat", "streak"):
@@ -234,6 +269,12 @@ async def resume_super_over(context, mid):
     if not so:
         return False
     try:
+        if _ipl(so) and so.get("_winner_uid"):
+            return False  # terminal settlement requires explicit admin verification
+        if _ipl(so) and (so.get("inn") or {}).get("stage") == "END":
+            await _end_innings(context, mid, chase_won=bool(
+                so.get("target") and so["inn"]["runs"] >= so["target"]))
+            return True
         if "inn" in so and so.get("bat_confirmed") and so.get("bowl_confirmed"):
             inn = so["inn"]
             # If we somehow stalled mid-resolution, restart the ball cleanly from
@@ -290,7 +331,7 @@ async def start_super_over(context, mid, state) -> bool:
         }
         # Need at least 2 batters + 1 bowler available on each side.
         for t in teams.values():
-            if len(t["xi"]) < 2:
+            if len(t["xi"]) < 2 and not tournament_ipl_rules(state):
                 logger.warning("Super Over aborted: team %s has <2 players", t["uid"])
                 return False
 
@@ -308,6 +349,7 @@ async def start_super_over(context, mid, state) -> bool:
 
         so = {
             "mid": mid,
+            "tournament_ipl": tournament_ipl_rules(state),
             "chat_id": state["chat_id"],
             "pitch": _pitch_for_engine(state.get("pitch_type")),
             "is_letsplay": bool(state.get("is_letsplay")),
@@ -329,6 +371,11 @@ async def start_super_over(context, mid, state) -> bool:
         }
         context.bot_data[_so_key(mid)] = so
 
+        if _ipl(so):
+            _begin_super_over(so)
+            await _checkpoint(context, so)
+            await _send_selection(context, mid)
+            return True
         m = main
         standalone = bool(state.get('standalone_super_over'))
         if standalone:
@@ -368,6 +415,9 @@ async def start_super_over(context, mid, state) -> bool:
         logger.exception("start_super_over failed for match %s", mid)
         # Roll back the partial Super Over so the caller's fallback (the normal
         # tied-result completion) runs cleanly — including its own stat persist.
+        if state.get("tournament_super_over"):
+            # Never settle a regulation tie just because the decider UI failed.
+            return True
         context.bot_data.pop(_so_key(mid), None)
         return False
 
@@ -582,6 +632,8 @@ def _begin_super_over(so):
 
 
 def _reset_selection(so):
+    if _ipl(so):
+        so.pop("inn", None)
     so["sel_batters"] = []
     so["sel_bowler"] = None
     so["bat_confirmed"] = False
@@ -616,7 +668,7 @@ def _eligible_batters(so, uid):
     out = so["batted"][uid]
     xi = _role_pool(so, uid, "batters")
     pool = [p for p in xi if int(p["roster_id"]) not in out]
-    if len(pool) >= SO_BATTERS:
+    if _ipl(so) or len(pool) >= SO_BATTERS:
         return pool
     for p in xi:
         if len(pool) >= SO_BATTERS:
@@ -633,7 +685,7 @@ def _eligible_bowlers(so, uid):
     used = so["used_bowlers"][uid]
     xi = _role_pool(so, uid, "bowlers")
     pool = [p for p in xi if int(p["roster_id"]) not in used]
-    return pool if pool else xi
+    return pool if _ipl(so) or pool else xi
 
 
 def _player_by_rid(so, uid, rid):
@@ -651,6 +703,17 @@ async def _send_selection(context, mid):
     so = _get(context, mid)
     if not so:
         return
+    if _ipl(so):
+        from services import live_match_centre as centre
+        if (len(_eligible_batters(so, so["bat_uid"])) < SO_BATTERS
+                or not _eligible_bowlers(so, so["bowl_uid"])):
+            so["interruption"] = "Insufficient eligible players; admin resolution required."
+            await _checkpoint(context, so)
+            centre.schedule(context, so["main_state"])
+            return
+        so["turn_token"] = int(so.get("turn_token", 0)) + 1
+        await _checkpoint(context, so)
+        centre.schedule(context, so["main_state"])
     text, kb = _render_selection(so)
     sent = await context.bot.send_message(
         so["chat_id"], text, parse_mode="HTML",
@@ -709,6 +772,18 @@ def _render_selection(so):
             f"{mark}🎯 {p['name']}", callback_data=f"so_bowl_{so['mid']}_{rid}")])
     bowl_done = "✅ Bowler confirmed" if so["bowl_confirmed"] else "Confirm Bowler"
     kb.append([InlineKeyboardButton(bowl_done, callback_data=f"so_bowlok_{so['mid']}")])
+    if _ipl(so):
+        lines.append("<i>Unavailable: dismissed in an earlier round / bowled the previous round.</i>")
+        for uid, role, pool in ((so["bat_uid"], "bat", _eligible_batters(so, so["bat_uid"])),
+                                (so["bowl_uid"], "bowl", _eligible_bowlers(so, so["bowl_uid"]))):
+            allowed = {int(p["roster_id"]) for p in pool}
+            blocked = [html.escape(p["name"]) for p in so["teams"][uid]["xi"]
+                       if int(p["roster_id"]) not in allowed]
+            if blocked:
+                lines.append(f"🚫 {role}: " + ", ".join(blocked))
+        if so.get("next_round_notice"):
+            lines.insert(1, html.escape(so["next_round_notice"]))
+        kb = _tokenize(so, kb)
     return "\n".join(lines), kb
 
 
@@ -716,6 +791,9 @@ async def _refresh_selection(context, mid, q):
     so = _get(context, mid)
     if not so or not so.get("sel_msg_id"):
         return
+    if _ipl(so):
+        so["turn_token"] = int(so.get("turn_token", 0)) + 1
+        await _checkpoint(context, so)
     text, kb = _render_selection(so)
     try:
         await q.edit_message_text(text, parse_mode="HTML",
@@ -727,7 +805,7 @@ async def _refresh_selection(context, mid, q):
 def _parse(q, prefix):
     """Return (mid, rest) from callback data 'prefix_{mid}[_{rest}]' or (None, None)."""
     try:
-        data = q.data
+        data = q.data.split("~", 1)[0]
         body = data[len(prefix):]
         parts = body.split("_", 1)
         mid = int(parts[0])
@@ -737,6 +815,36 @@ def _parse(q, prefix):
         return None, None
 
 
+def _tokenize(so, rows):
+    return [[InlineKeyboardButton(b.text, callback_data=
+             f"{b.callback_data}~{so['turn_token']}") for b in row] for row in rows]
+
+
+def _guard_turn(handler):
+    @wraps(handler)
+    async def wrapped(update, context):
+        q = update.callback_query
+        try:
+            mid = int(q.data.split("_", 3)[2].split("~")[0])
+        except (ValueError, IndexError):
+            return await handler(update, context)
+        so = _get(context, mid)
+        if not so or not _ipl(so):
+            return await handler(update, context)
+        # One serialized callback per live decider, with a durable turn token
+        # on every keyboard (including selection toggles).
+        lock = context.bot_data.setdefault(f"so_turn_lock_{mid}", asyncio.Lock())
+        async with lock:
+            so = _get(context, mid)
+            if (not so or so.get("interruption") or so.get("_winner_uid")
+                    or q.data.rsplit("~", 1)[-1] != str(so.get("turn_token"))):
+                await q.answer("This Super Over action is no longer current.", show_alert=True)
+                return
+            return await handler(update, context)
+    return wrapped
+
+
+@_guard_turn
 async def so_bat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_bat_{mid}_{rid} — batting owner toggles a batter (max 3)."""
     q = update.callback_query
@@ -774,6 +882,7 @@ async def so_bat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _refresh_selection(context, mid, q)
 
 
+@_guard_turn
 async def so_batok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_batok_{mid} — batting owner confirms exactly 3 batters."""
     q = update.callback_query
@@ -787,7 +896,7 @@ async def so_batok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer(f"❌ Only {bat['name']} can confirm batters.", show_alert=True)
         return
     eligible = {int(p["roster_id"]) for p in _eligible_batters(so, so["bat_uid"])}
-    need = min(SO_BATTERS, len(eligible))
+    need = SO_BATTERS if _ipl(so) else min(SO_BATTERS, len(eligible))
     if len(so["sel_batters"]) != need:
         await q.answer(f"Select {need} batters first.", show_alert=True)
         return
@@ -805,6 +914,7 @@ async def so_batok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _maybe_start_innings(context, mid)
 
 
+@_guard_turn
 async def so_bowl_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_bowl_{mid}_{rid} — bowling owner picks the single bowler."""
     q = update.callback_query
@@ -835,6 +945,7 @@ async def so_bowl_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _refresh_selection(context, mid, q)
 
 
+@_guard_turn
 async def so_bowlok_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_bowlok_{mid} — bowling owner confirms the bowler."""
     q = update.callback_query
@@ -1069,6 +1180,12 @@ async def _prompt(context, mid):
         if row:
             kb.append(row)
 
+    if _ipl(so):
+        so["turn_token"] = int(so.get("turn_token", 0)) + 1
+        await _checkpoint(context, so)
+        kb = _tokenize(so, kb)
+        from services import live_match_centre as centre
+        centre.schedule(context, so["main_state"])
     text = _score_card(so, note=note)
     markup = InlineKeyboardMarkup(kb)
     if inn.get("msg_id"):
@@ -1084,6 +1201,7 @@ async def _prompt(context, mid):
     inn["msg_id"] = getattr(sent, "message_id", None)
 
 
+@_guard_turn
 async def so_deliv_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_dv_{mid}_{idx} — bowling owner picks a delivery/variation."""
     q = update.callback_query
@@ -1114,6 +1232,7 @@ async def so_deliv_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _prompt(context, mid)
 
 
+@_guard_turn
 async def so_len_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_ln_{mid}_{idx} — bowling owner picks a length (pacers only)."""
     q = update.callback_query
@@ -1141,6 +1260,7 @@ async def so_len_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _prompt(context, mid)
 
 
+@_guard_turn
 async def so_shot_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """so_sh_{mid}_{idx} — batting owner picks a shot, then the ball resolves."""
     q = update.callback_query
@@ -1481,7 +1601,7 @@ async def _resolve_ball(context, mid, shot):
         delivery_repeat=inn["repeat"], wickets=inn['wickets'])
 
     main_state = so.get('main_state') or {}
-    planned_tie = (int(main_state.get('_planned_super_overs') or 0) >= 2
+    planned_tie = (not _ipl(so) and int(main_state.get('_planned_super_overs') or 0) >= 2
                    and so['so_number'] == 1)
     if planned_tie:
         if so.get('target') is None:
@@ -1491,7 +1611,7 @@ async def _resolve_ball(context, mid, shot):
             from services.tournament_match_settings import constrain_tie_outcome
             oc = constrain_tie_outcome(oc, runs=inn['runs'], par=so['target'] - 1,
                 remaining=6 - inn['legal'], wickets=inn['wickets'], wicket_limit=2, innings_balls=6)
-    elif main_state.get('_planned_winner_user_id'):
+    elif not _ipl(so) and main_state.get('_planned_winner_user_id'):
         from services.tournament_match_settings import apply_winner_outcome
         oc = apply_winner_outcome(oc,
             winner_is_batting=so['bat_uid'] == main_state['_planned_winner_user_id'],
@@ -1669,6 +1789,15 @@ async def _resolve_ball(context, mid, shot):
                                      or inn["legal"] >= SO_LEGAL_BALLS):
         innings_ended_reason = "innings complete"
 
+    if _ipl(so):
+        # Commit the resolved delivery before any Telegram operation. A restart
+        # on an innings boundary must advance, not sample another delivery.
+        ended = bool(innings_ended_reason or (so.get("target") and inn["runs"] >= so["target"]))
+        inn["stage"] = "END" if ended else "DELIV"
+        inn["pending"] = {"delivery": None, "length": None}
+        so["turn_token"] = int(so.get("turn_token", 0)) + 1
+        await _checkpoint(context, so)
+
     # Update the existing regulation-match pin from public decider facts.
     from services import live_match_centre as centre
     centre.schedule(context, so.get("main_state"))
@@ -1688,7 +1817,7 @@ async def _resolve_ball(context, mid, shot):
     # Safety valve against a pathological run of wides/no-balls never reaching
     # 6 legal balls — cap total deliveries so an innings always terminates.
     if (innings_ended_reason or inn["legal"] >= SO_LEGAL_BALLS
-            or inn["deliveries"] >= SO_MAX_DELIVERIES):
+            or (not _ipl(so) and inn["deliveries"] >= SO_MAX_DELIVERIES)):
         await asyncio.sleep(_BALL_PAUSE)
         await _end_innings(context, mid)
         return
@@ -1892,6 +2021,8 @@ def _decide_super_over(so, first_uid, second_uid, chase_won=False):
         return second_uid, first_uid, "runs"
     if f_runs > s_runs:
         return first_uid, second_uid, "runs"
+    if _ipl(so):
+        return None, None, "tie"
     if int(so.get('main_state', {}).get('_planned_super_overs') or 0) >= 2 and so.get('so_number') == 1:
         return None, None, "tie"
     if f_six != s_six:
@@ -1928,16 +2059,22 @@ async def _end_innings(context, mid, chase_won=False):
             logger.exception("Super Over recorder capture failed (%s)",mid)
     # Bank the players this Super Over actually used, so a replay cannot reuse
     # them: everyone who came to the crease, and the bowler who bowled.
-    so["batted"][bat_uid] |= {int(r) for r in inn.get("at_crease", ())}
-    so["used_bowlers"][so["bowl_uid"]].add(int(inn["bowler_rid"]))
+    if _ipl(so):
+        so["batted"][bat_uid].update(int(r) for r, stats in inn["bat"].items()
+                                     if stats.get("out"))
+        so["used_bowlers"][so["bowl_uid"]] = {int(inn["bowler_rid"])}
+    else:
+        so["batted"][bat_uid] |= {int(r) for r in inn.get("at_crease", ())}
+        so["used_bowlers"][so["bowl_uid"]].add(int(inn["bowler_rid"]))
 
     if so["innings_no"] == 1:
         so["target"] = inn["runs"] + 1
         bat = so["teams"][bat_uid]
         nxt = so["teams"][so["bowl_uid"]]
-        await context.bot.send_message(
-            so["chat_id"],
-            "🔥 <b>SUPER OVER — INNINGS 1 COMPLETE</b>\n\n"
+        if not _ipl(so):
+            await context.bot.send_message(
+                so["chat_id"],
+                "🔥 <b>SUPER OVER — INNINGS 1 COMPLETE</b>\n\n"
             f"{html.escape(bat['name'])}: <b>{inn['runs']}/{inn['wickets']}</b>\n\n"
             f"🎯 Target for <b>{html.escape(nxt['name'])}</b>: <b>{so['target']}</b> run(s)\n\n"
             "🔁 <b>ROLE SWAP</b> — select your players for the chase.",
@@ -1979,6 +2116,11 @@ async def _super_over_tied(context, mid):
     so["first_bat_uid"] = next_first
     so["so_number"] = n + 1
     nf = so["teams"][next_first]
+    if _ipl(so):
+        so["next_round_notice"] = f"Scores level. Super Over {n + 1} next · {nf['name']} bats first."
+        _begin_super_over(so)
+        await _send_selection(context, mid)
+        return
     await context.bot.send_message(
         so["chat_id"],
         "🔥 <b>SUPER OVER TIED!</b>\n\n"
@@ -2066,6 +2208,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                      else f"won the match by {margin} {margin_type}")
     so["_winner_uid"] = winner_uid
     so["_margin_text"] = margin_text
+    if _ipl(so):
+        await _checkpoint(context, so)
     if (so.get('main_state') or {}).get('standalone_super_over'):
         await _finalize_practice(context, so, winner_uid, loser_uid, margin_text, margin)
         return
@@ -2078,7 +2222,14 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
         injury_news = ""
         session = get_session()
         try:
-            m = session.get(Match, mid)
+            m = session.query(Match).filter_by(id=mid).with_for_update().first() if _ipl(so) else session.get(Match, mid)
+            if _ipl(so) and (not m or m.status not in ("active", "playing", "in_progress")):
+                raise RuntimeError("Tournament Super Over settlement is not live")
+            if _ipl(so):
+                from services.player_stats_service import persist_player_game_stats
+                persist_player_game_stats(session, so["main_state"])
+                m.inn1_runs, m.inn1_wickets = so["main"]["team1_runs"], so["main"]["team1_wkts"]
+                m.inn2_runs, m.inn2_wickets = so["main"]["team2_runs"], so["main"]["team2_wkts"]
             if m:
                 m.status = "completed"
                 m.completed_at = datetime.utcnow()
@@ -2113,6 +2264,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                     archive_loop=archive_loop)
             except Exception:
                 logger.exception("Super Over final scorecard snapshot failed (%s)", mid)
+                if _ipl(so):
+                    raise
             # Record the tournament result if the main match was an official tournament
             # match — the Super Over winner is the tournament winner.
             #
@@ -2134,6 +2287,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                         # Free the fixture this match reserved so it goes back to
                         # 'scheduled' and can be replayed or entered by hand, rather
                         # than sitting on the dashboard as a match still in progress.
+                        if _ipl(so):
+                            raise RuntimeError("Tournament fixture not recorded; preserve checkpoint")
                         _release_reserved_fixture(session, main_state, mid)
                     # Injuries (when the tournament has them on) ride back on the
                     # recorded row. Render inside the session — the rows are detached
@@ -2149,6 +2304,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                                        if injury_news else news)
             except Exception:
                 logger.exception("tournament Super Over recording failed (%s)", mid)
+                if _ipl(so):
+                    raise
             # Record the CL Tour series result — a Super Over decides a tied tour
             # match, so the winner here is the series winner. Like the tournament
             # block above, the tags live on the saved live state under "main_state".
@@ -2246,6 +2403,8 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
             session.rollback()
             prize, injury_news = None, ""
             logger.exception("Super Over finalisation failed (%s)", mid)
+            if _ipl(so):
+                raise
         finally:
             session.close()
 
@@ -2255,7 +2414,14 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     # main state. Copying a dict while the worker mutates it can fail mid-copy.
     from copy import deepcopy
     presentation = dict(so, main_state=deepcopy(so.get("main_state")))
-    finalization = asyncio.create_task(asyncio.to_thread(_finalize_db))
+    if _ipl(so):
+        # Do not publish a winner until the transaction has actually committed.
+        settled = await asyncio.to_thread(_finalize_db)
+        async def committed():
+            return settled
+        finalization = asyncio.create_task(committed())
+    else:
+        finalization = asyncio.create_task(asyncio.to_thread(_finalize_db))
 
     try:
         # Winner announcement.
@@ -2397,6 +2563,7 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     except Exception:
         logger.exception("Super Over cleanup failed (%s)", mid)
     context.bot_data.pop(_so_key(mid), None)
+    context.bot_data.pop(f"so_turn_lock_{mid}", None)
 
     # Publish season records and channel copies only once the match chat has
     # received its result, scorecards, rewards and analysis, and state is clean.
