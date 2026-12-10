@@ -146,13 +146,15 @@ async def _maintenance(worker_id):
     import time
     task = None
     next_backup = 0.0
+    next_audit = 0.0
+    audit_task = None
     status = "not_configured"
     try:
         while True:
             if task is not None and task.done():
                 try:
                     task.result()
-                    status = "verified"
+                    status = "batch_ok"
                     next_backup = time.monotonic() + 30
                 except Exception as exc:
                     logger.warning("Recorder backup batch failed: %s", type(exc).__name__)
@@ -162,6 +164,15 @@ async def _maintenance(worker_id):
             if backup.configured() and task is None and time.monotonic() >= next_backup:
                 status = "running"
                 task = asyncio.create_task(asyncio.to_thread(backup.backup_batch))
+            if audit_task is not None and audit_task.done():
+                try:
+                    audit_task.result()
+                except Exception as exc:
+                    logger.warning("Recorder integrity audit failed: %s", type(exc).__name__)
+                audit_task = None
+                next_audit = time.monotonic() + 120
+            if audit_task is None and time.monotonic() >= next_audit:
+                audit_task = asyncio.create_task(asyncio.to_thread(control.audit_batch))
             try:
                 await asyncio.to_thread(control.beat, worker_id, "online", status)
             except Exception as exc:
@@ -170,6 +181,8 @@ async def _maintenance(worker_id):
     finally:
         if task is not None:
             task.cancel()
+        if audit_task is not None:
+            audit_task.cancel()
         try:
             await asyncio.to_thread(control.beat, worker_id, "stopped", status)
         except Exception:
