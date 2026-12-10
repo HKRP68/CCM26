@@ -12,3 +12,6 @@ requests>=2.32.0
 playwright>=1.49,<2
 
 numpy>=1.26,<3
+
+boto3>=1.35,<2
+cryptography>=44

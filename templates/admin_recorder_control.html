@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Master Recorder{% endblock %}
+{% block content %}
+<style>
+.rc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}
+.rc-panel{border:1px solid #71809655;border-radius:12px;padding:16px;margin:12px 0}
+.rc-metric{font-size:28px;font-weight:700}
+.rc-muted{opacity:.72;font-size:.88rem}
+.rc-table{overflow:auto}
+.rc-table table{width:100%;border-collapse:collapse}
+.rc-table th,.rc-table td{padding:9px;text-align:left;border-bottom:1px solid #71809644;white-space:nowrap}
+.rc-warn{color:#d97706;font-weight:600}
+.rc-good{color:#159566;font-weight:600}
+.rc-tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:10px 0}
+.rc-tools input{max-width:180px;padding:8px}
+</style>
+<h1>CMU Master Recorder</h1>
+<p class="rc-muted">Evidence, delivery and recovery control centre · UTC · read-only diagnostics. Stale is a review signal, not proof of failure.</p>
+{% if error %}<p class="rc-warn">{{ error }}</p>{% endif %}
+<div class="rc-grid">
+  <div class="rc-panel"><div class="rc-muted">Worker heartbeats online</div><div class="rc-metric">{{ health.online if health else 'Unavailable' }}</div></div>
+  <div class="rc-panel"><div class="rc-muted">Verified remote evidence copies</div><div class="rc-metric">{{ health.backup_receipts if health and health.backup_receipts is not none else 'Unavailable' }}</div></div>
+  <div class="rc-panel"><div class="rc-muted">Registry records on this page</div><div class="rc-metric">{{ matches|length }}</div></div>
+</div>
+{% if health %}<div class="rc-panel"><h2>Workers</h2>
+{% for w in health.workers %}<p><b>{{ w.worker_id[:8] }}</b> · {{ 'Online heartbeat' if w.online else 'Offline / stopped' }} · {{ w.age_seconds }}s ago · Backup: {{ w.backup_status }}</p>{% else %}<p>No recent worker heartbeat.</p>{% endfor %}
+</div>{% endif %}
+<div class="rc-panel"><h2>Artifact delivery</h2><div class="rc-table"><table><thead><tr><th>Kind</th><th>Status</th><th>Count</th></tr></thead><tbody>
+{% for c in counts %}<tr><td>{{ c.kind }}</td><td>{{ c.status }}</td><td>{{ c.count }}</td></tr>{% else %}<tr><td colspan="3">No available queue counts.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="rc-panel"><h2>Match registry</h2>
+<div class="rc-tools"><a href="{{ url_for('admin_recorder_control') }}">Active / saved</a><a href="{{ url_for('admin_recorder_control',history=1) }}">History</a><a href="">Refresh</a>
+<form method="get" action="{{ url_for('admin_recorder_control') }}"><input name="match_id" type="number" placeholder="Match ID" required><button type="submit">Inspect archive</button></form></div>
+<div class="rc-table"><table><thead><tr><th>Match</th><th>Mode</th><th>Status</th><th>Score</th><th>Last checkpoint</th></tr></thead><tbody>
+{% for m in matches %}<tr><td><a href="{{ url_for('admin_recorder_control',match_id=m.id) }}">#{{ m.id }}</a></td><td>{{ m.mode }}</td><td class="{{ 'rc-good' if m.status=='live' else 'rc-warn' if m.status in ['quarantined','review_stale','missing_checkpoint','invalid_checkpoint','delivery_unconfirmed'] else '' }}">{{ m.status }}</td><td>{{ m.team }} {{ m.runs if m.runs is not none else '?' }}/{{ m.wickets if m.wickets is not none else '?' }}</td><td>{{ m.last_modified or '—' }}</td></tr>{% else %}<tr><td colspan="5">No records on this page.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if matches %}<p><a href="{{ url_for('admin_recorder_control',before=matches[-1].id,history=1 if history else 0) }}">Next page</a></p>{% endif %}</div>
+{% if audit %}<div class="rc-panel"><h2>Archive #{{ audit.id }}</h2><p>{{ audit.status }} · Final evidence verified: {{ audit.final_valid }} · Official card: {{ audit.card_present }}</p>
+{% for issue in audit.issues %}<p class="rc-warn">{{ issue }}</p>{% endfor %}
+<p class="rc-muted">No automatic replay. For failed jobs use /recorderretry {{ audit.id }} CONFIRM in private admin DM.</p>
+<div class="rc-table"><table><thead><tr><th>Artifact</th><th>Status</th><th>Attempts</th><th>Receipt</th></tr></thead><tbody>{% for j in audit.jobs %}<tr><td>{{ j.key }}</td><td>{{ j.status }} {{ j.error or '' }}</td><td>{{ j.attempts }}</td><td>{% if j.message_id and j.chat_id and (j.chat_id|string).startswith('-100') %}<a href="https://t.me/c/{{ (j.chat_id|string)[4:] }}/{{ j.message_id }}" target="_blank" rel="noopener noreferrer">Telegram</a>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+<div class="rc-panel"><h2>Recent automatic audit findings</h2>{% for a in audit_issues %}<p><a href="{{ url_for('admin_recorder_control',match_id=a.id) }}">#{{ a.id }}</a> · {{ a.count }} review item(s) · {{ a.checked_at }} UTC</p>{% else %}<p>No flagged records returned. This is not a guarantee of full integrity.</p>{% endfor %}</div>
+<div class="rc-panel"><h2>Failed deliveries</h2>{% for f in failed %}<p><a href="{{ url_for('admin_recorder_control',match_id=f.id) }}">#{{ f.id }}</a> · {{ f.key }} · {{ f.error }} ({{ f.attempts }} attempts)</p>{% else %}<p>No failed jobs in the returned list.</p>{% endfor %}</div>
+{% endblock %}

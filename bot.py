@@ -2894,6 +2894,8 @@ def main():
         app.add_handler(CommandHandler("retrydelivery", retrydelivery_handler))
         from services.match_recorder import health_handler
         app.add_handler(CommandHandler("recorderhealth", health_handler))
+        from handlers.recorder_control import register as register_recorder_control
+        register_recorder_control(app)
         if app.job_queue:
             app.job_queue.run_repeating(delivery_job, interval=5, first=2,
                                         name="tournament_match_delivery", job_kwargs={"max_instances": 1})

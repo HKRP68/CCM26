@@ -47,7 +47,7 @@ def claim(prefer_final=True):
         session.close()
 
 
-def backfill_final_images(limit=100):
+def backfill_final_images(limit=100, *, event_key='FINAL-IMAGE', kind='image'):
     """Reuse immutable final TXT payloads, never replay gameplay or accounting."""
     from database import get_session
     from models import MatchRecorderJob as Job
@@ -56,16 +56,18 @@ def backfill_final_images(limit=100):
     from sqlalchemy import exists, select, literal
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-    if not images_enabled():
+    if kind == 'image' and not images_enabled():
+        return 0
+    if kind == 'bundle' and os.getenv('RECORDER_ARCHIVE_BUNDLE','1').lower() not in ('1','true','yes','on'):
         return 0
     session = get_session()
     try:
         other = aliased(Job)
         missing = ~exists().where(other.match_id == Job.match_id,
-                                   other.event_key == "FINAL-IMAGE")
+                                   other.event_key == event_key)
         now = datetime.utcnow()
-        source = (select(Job.match_id, literal("FINAL-IMAGE"), Job.tournament_id,
-                         literal("image"), Job.payload, Job.digest, literal(now),
+        source = (select(Job.match_id, literal(event_key), Job.tournament_id,
+                         literal(kind), Job.payload, Job.digest, literal(now),
                          literal(now), literal("pending"), literal(0))
                   .where(Job.event_key == "FINAL-TXT", Job.kind == "final", missing)
                   .order_by(Job.created_at, Job.match_id).limit(limit))
@@ -126,11 +128,65 @@ async def deliver(bot,chat_id,topic,job):
             caption = (caption + "\n" + result_line)[:1024]
         msg=await bot.send_photo(chat_id,photo=png,caption=caption,**kwargs)
         return msg.message_id,msg.photo[-1].file_id
+    if job["kind"] == "bundle":
+        from services.recorder_archive import build_package
+        archive = await asyncio.to_thread(build_package, mid, data)
+        msg = await bot.send_document(chat_id, document=BytesIO(archive),
+                                      filename=f"{identity}_archive.zip", caption=caption, **kwargs)
+        return msg.message_id, msg.document.file_id
     content=await asyncio.to_thread(render_text,mid,job["kind"],data)
     filename=f"{identity}_{key}.txt"
     msg=await bot.send_document(chat_id,document=BytesIO(content.encode("utf-8")),
         filename=filename,caption=caption,**kwargs)
     return msg.message_id,msg.document.file_id
+
+
+async def _maintenance(worker_id):
+    from services import recorder_control as control, recorder_backup as backup
+    import time
+    task = None
+    next_backup = 0.0
+    next_audit = 0.0
+    audit_task = None
+    status = "not_configured"
+    try:
+        while True:
+            if task is not None and task.done():
+                try:
+                    task.result()
+                    status = "batch_ok"
+                    next_backup = time.monotonic() + 30
+                except Exception as exc:
+                    logger.warning("Recorder backup batch failed: %s", type(exc).__name__)
+                    status = "error"
+                    next_backup = time.monotonic() + 120
+                task = None
+            if backup.configured() and task is None and time.monotonic() >= next_backup:
+                status = "running"
+                task = asyncio.create_task(asyncio.to_thread(backup.backup_batch))
+            if audit_task is not None and audit_task.done():
+                try:
+                    audit_task.result()
+                except Exception as exc:
+                    logger.warning("Recorder integrity audit failed: %s", type(exc).__name__)
+                audit_task = None
+                next_audit = time.monotonic() + 120
+            if audit_task is None and time.monotonic() >= next_audit:
+                audit_task = asyncio.create_task(asyncio.to_thread(control.audit_batch))
+            try:
+                await asyncio.to_thread(control.beat, worker_id, "online", status)
+            except Exception as exc:
+                logger.warning("Recorder heartbeat failed: %s", type(exc).__name__)
+            await asyncio.sleep(15)
+    finally:
+        if task is not None:
+            task.cancel()
+        if audit_task is not None:
+            audit_task.cancel()
+        try:
+            await asyncio.to_thread(control.beat, worker_id, "stopped", status)
+        except Exception:
+            pass
 
 
 async def run():
@@ -150,6 +206,18 @@ async def run():
         if getattr(destination,"username",None):
             raise RuntimeError("Refusing to mirror matches into a public chat.")
         logger.info("Master recorder started for private archive destination")
+        from services import recorder_control
+        await asyncio.to_thread(recorder_control.initialize)
+        maintenance = asyncio.create_task(_maintenance(uuid4().hex))
+        try:
+            await _delivery_loop(bot, chat_id, topic)
+        finally:
+            maintenance.cancel()
+            await asyncio.gather(maintenance, return_exceptions=True)
+
+
+async def _delivery_loop(bot, chat_id, topic):
+        from telegram.error import RetryAfter
         next_backfill = 0.0
         claims = 0
         while True:
@@ -158,6 +226,9 @@ async def run():
                 if time.monotonic() >= next_backfill:
                     try:
                         added = await asyncio.to_thread(backfill_final_images)
+                        bundles = await asyncio.to_thread(backfill_final_images, event_key="FINAL-BUNDLE", kind="bundle")
+                        if bundles > 0:
+                            logger.info("Recorder queued %s final archive packages", bundles)
                         if added > 0:
                             logger.info("Recorder queued %s missing final images from archived evidence", added)
                     except Exception as exc:
