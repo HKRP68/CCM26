@@ -16,7 +16,7 @@ LEASE_SECONDS=600
 MAX_ATTEMPTS=12
 
 
-def claim():
+def claim(prefer_final=True):
     from database import get_session
     from models import MatchRecorderJob as Job
     session=get_session()
@@ -31,7 +31,7 @@ def claim():
         # Final artifacts outrank live snapshots, but every fifth claim can
         # service the oldest due job to avoid starving over evidence.
         ordering = [Job.created_at, Job.match_id, Job.event_key]
-        if int(now.timestamp()) % 5:
+        if prefer_final:
             ordering.insert(0, case((Job.kind == "image", 0), (Job.kind == "final", 1), else_=2))
         row=due.filter(Job.attempts<MAX_ATTEMPTS).order_by(*ordering).with_for_update(skip_locked=True).first()
         if not row:
@@ -123,7 +123,7 @@ async def deliver(bot,chat_id,topic,job):
             raise RuntimeError("SummaryRendererUnavailable")
         result_line = str(data.get("result_text") or "")
         if result_line:
-            caption = (caption + "\\n" + result_line)[:1024]
+            caption = (caption + "\n" + result_line)[:1024]
         msg=await bot.send_photo(chat_id,photo=png,caption=caption,**kwargs)
         return msg.message_id,msg.photo[-1].file_id
     content=await asyncio.to_thread(render_text,mid,job["kind"],data)
@@ -151,6 +151,7 @@ async def run():
             raise RuntimeError("Refusing to mirror matches into a public chat.")
         logger.info("Master recorder started for private archive destination")
         next_backfill = 0.0
+        claims = 0
         while True:
             try:
                 import time
@@ -162,10 +163,11 @@ async def run():
                     except Exception as exc:
                         logger.warning("Recorder image reconciliation failed: %s", type(exc).__name__)
                     next_backfill = time.monotonic() + 60
-                job=await asyncio.to_thread(claim)
+                job=await asyncio.to_thread(claim, claims % 5 != 4)
                 if not job:
                     await asyncio.sleep(5)
                     continue
+                claims += 1
                 try:
                     mid,fid=await asyncio.wait_for(deliver(bot,chat_id,topic,job),timeout=120)
                 except RetryAfter as exc:
