@@ -248,6 +248,13 @@ async def health_handler(update,context):
                f"Latest mirrored event: {recent}"]
         lines += [f"#{m} {key}: {err}" for m,key,err in failed]
         lines.append("Final images: " + await asyncio.to_thread(_image_health))
+        from services.recorder_control import worker_health
+        try:
+            health = await asyncio.to_thread(worker_health)
+            lines.append(f"Worker heartbeats online: {health['online']}")
+            lines.append(f"Verified backup receipts: {health['backup_receipts'] if health['backup_receipts'] is not None else 'unavailable'}")
+        except Exception:
+            lines.append("Worker heartbeat status unavailable.")
         lines += ["Worker runs as a separate service. Pending rows require a running worker."]
         await update.effective_message.reply_text("\n".join(lines))
     except Exception:
