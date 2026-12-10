@@ -27,7 +27,13 @@ def claim():
             session.execute(text("BEGIN IMMEDIATE"))
         due=session.query(Job).filter(Job.status.in_(("pending","sending")),Job.due_at<=now)
         due.filter(Job.attempts>=MAX_ATTEMPTS).update({"status":"failed","last_error":"RetryLimit","lease":None},synchronize_session=False)
-        row=due.filter(Job.attempts<MAX_ATTEMPTS).order_by(Job.created_at,Job.match_id,Job.event_key).with_for_update(skip_locked=True).first()
+        from sqlalchemy import case
+        # Final artifacts outrank live snapshots, but every fifth claim can
+        # service the oldest due job to avoid starving over evidence.
+        ordering = [Job.created_at, Job.match_id, Job.event_key]
+        if int(now.timestamp()) % 5:
+            ordering.insert(0, case((Job.kind == "image", 0), (Job.kind == "final", 1), else_=2))
+        row=due.filter(Job.attempts<MAX_ATTEMPTS).order_by(*ordering).with_for_update(skip_locked=True).first()
         if not row:
             session.commit()
             return None
@@ -37,6 +43,39 @@ def claim():
                  lease=row.lease,attempts=row.attempts)
         session.commit()
         return job
+    finally:
+        session.close()
+
+
+def backfill_final_images(limit=100):
+    """Reuse immutable final TXT payloads, never replay gameplay or accounting."""
+    from database import get_session
+    from models import MatchRecorderJob as Job
+    from services.match_recorder import images_enabled
+    from sqlalchemy.orm import aliased
+    from sqlalchemy import exists, select, literal
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    if not images_enabled():
+        return 0
+    session = get_session()
+    try:
+        other = aliased(Job)
+        missing = ~exists().where(other.match_id == Job.match_id,
+                                   other.event_key == "FINAL-IMAGE")
+        now = datetime.utcnow()
+        source = (select(Job.match_id, literal("FINAL-IMAGE"), Job.tournament_id,
+                         literal("image"), Job.payload, Job.digest, literal(now),
+                         literal(now), literal("pending"), literal(0))
+                  .where(Job.event_key == "FINAL-TXT", Job.kind == "final", missing)
+                  .order_by(Job.created_at, Job.match_id).limit(limit))
+        insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+        result = session.execute(insert(Job).from_select(
+            ["match_id", "event_key", "tournament_id", "kind", "payload", "digest",
+             "created_at", "due_at", "status", "attempts"], source
+        ).on_conflict_do_nothing(index_elements=["match_id", "event_key"]))
+        session.commit()
+        return result.rowcount
     finally:
         session.close()
 
@@ -64,8 +103,8 @@ def finish(job,chat_id,message_id=None,file_id=None,error=None,delay=None):
 
 
 def _image(data):
-    from handlers.cipl_play import _build_cipl_summary_image
-    return _build_cipl_summary_image(data["state"],data["result"])
+    from services.recorder_summary_image import render_summary
+    return render_summary(data)
 
 
 async def deliver(bot,chat_id,topic,job):
@@ -82,6 +121,9 @@ async def deliver(bot,chat_id,topic,job):
         png=await asyncio.to_thread(_image,data)
         if not png:
             raise RuntimeError("SummaryRendererUnavailable")
+        result_line = str(data.get("result_text") or "")
+        if result_line:
+            caption = (caption + "\\n" + result_line)[:1024]
         msg=await bot.send_photo(chat_id,photo=png,caption=caption,**kwargs)
         return msg.message_id,msg.photo[-1].file_id
     content=await asyncio.to_thread(render_text,mid,job["kind"],data)
@@ -108,8 +150,18 @@ async def run():
         if getattr(destination,"username",None):
             raise RuntimeError("Refusing to mirror matches into a public chat.")
         logger.info("Master recorder started for private archive destination")
+        next_backfill = 0.0
         while True:
             try:
+                import time
+                if time.monotonic() >= next_backfill:
+                    try:
+                        added = await asyncio.to_thread(backfill_final_images)
+                        if added > 0:
+                            logger.info("Recorder queued %s missing final images from archived evidence", added)
+                    except Exception as exc:
+                        logger.warning("Recorder image reconciliation failed: %s", type(exc).__name__)
+                    next_backfill = time.monotonic() + 60
                 job=await asyncio.to_thread(claim)
                 if not job:
                     await asyncio.sleep(5)
