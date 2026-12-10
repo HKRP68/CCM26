@@ -19012,7 +19012,10 @@ def admin_tournament_detail(tournament_id):
                         if not fx or fx.tournament_id != t.id:
                             raise ValueError("Fixture not found in this tournament.")
                         tournament_service.simulate_fixture(
-                            db, fx.id, request.form.get("outcome") or "random")
+                            db, fx.id, request.form.get("outcome") or "random",
+                            margin_type=request.form.get("margin_type"),
+                            margin_value=request.form.get("margin_value"),
+                            full_scorecard=request.form.get("simulation_mode") == "full")
                         _tournament_recompute_at.pop(t.id, None)
                         log_admin(db, "tournament_simulate_result", "tournament", t.id,
                                   f"fixture {fx.id}: {fx.result_text}")

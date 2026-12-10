@@ -101,6 +101,36 @@
     <option value="2">{{ tt_map[fx.team2_id].name if tt_map.get(fx.team2_id) else 'Team 2' }} wins</option>
     <option value="random" selected>🎲 Random winner</option>
   </select>
+  {# Full scorecards need an actual Challenge League squad for BOTH sides (see
+     services.tournament_controlled_sim.load_xi). Lets Play fixtures, or any side
+     without a challenge squad, can only be simulated score-only, so Full
+     scorecard is not offered for them and Score only is the default. #}
+  {% set full_supported = (tt_map.get(fx.team1_id) and tt_map[fx.team1_id].challenge_team_id
+                           and tt_map.get(fx.team2_id) and tt_map[fx.team2_id].challenge_team_id) %}
+  <div style="display:flex;gap:.45rem;align-items:end;flex-wrap:wrap;width:100%;">
+    <div><label for="sim_margin_value_{{ fx.id }}">Winning margin</label>
+      <input type="number" id="sim_margin_value_{{ fx.id }}" name="margin_value" min="1" step="1" disabled placeholder="Auto" style="width:95px;">
+    </div>
+    <div><label for="sim_margin_type_{{ fx.id }}">Win by</label>
+      <select id="sim_margin_type_{{ fx.id }}" name="margin_type" onchange="const n=this.form.elements.margin_value; n.disabled=this.value==='auto'; n.required=!n.disabled; if(n.disabled)n.value=''; if(this.value==='wickets')n.max='10';else n.removeAttribute('max');">
+        <option value="auto" selected>Automatic</option>
+        <option value="runs">Runs</option>
+        <option value="wickets">Wickets (1–10)</option>
+      </select>
+    </div>
+    <div><label for="sim_mode_{{ fx.id }}">Record</label>
+      <select id="sim_mode_{{ fx.id }}" name="simulation_mode">
+        {% if full_supported %}
+        <option value="full" selected>Full scorecard + player stats</option>
+        <option value="score">Score only (no player stats)</option>
+        {% else %}
+        <option value="score" selected>Score only (no player stats)</option>
+        {% endif %}
+      </select>
+    </div>
+  </div>
+  <small style="color:var(--muted);width:100%;">Custom margin determines batting order.
+    {% if full_supported %}Full mode uses eligible saved XI / best legal XI, simulated legal deliveries, POTM and tournament stats. No personal match rewards. Run margins must be feasible for this format.{% else %}Full scorecards need a Challenge League squad for both teams, so this fixture records score only. Run margins must be feasible for this format.{% endif %}</small>
   <button class="action-btn" type="submit" style="width:auto;">🎲 Simulate</button>
 </form>
 {% endmacro %}
