@@ -8,9 +8,9 @@ import base64
 import hashlib
 import json
 import os
-from datetime import datetime
-from sqlalchemy import select, exists
-from services.recorder_control import backup_receipts, upsert
+from datetime import datetime, timedelta
+from sqlalchemy import select, exists, or_, and_, delete
+from services.recorder_control import backup_receipts, backup_attempts, upsert
 
 
 def configured():
@@ -40,14 +40,20 @@ def backup_batch(limit=10):
     try:
         missing = ~exists().where(backup_receipts.c.match_id == Job.match_id,
             backup_receipts.c.event_key == Job.event_key, backup_receipts.c.digest == Job.digest)
+        identity = and_(backup_attempts.c.match_id == Job.match_id,
+                        backup_attempts.c.event_key == Job.event_key,
+                        backup_attempts.c.digest == Job.digest)
         rows = db.execute(select(Job.match_id, Job.event_key, Job.digest, Job.payload,
-                                 Job.kind, Job.tournament_id).where(missing)
+                                 Job.kind, Job.tournament_id, backup_attempts.c.attempts)
+                          .outerjoin(backup_attempts, identity)
+                          .where(missing, or_(backup_attempts.c.next_attempt_at.is_(None),
+                                             backup_attempts.c.next_attempt_at <= datetime.utcnow()))
                           .order_by(Job.created_at, Job.match_id).limit(limit)).all()
     finally:
         db.close()
     count = 0
     errors = 0
-    for mid, key, digest, payload, kind, tid in rows:
+    for mid, key, digest, payload, kind, tid, previous_attempts in rows:
         try:
             data = decode(payload, digest)
             if str(data["state"].get("match_id")) != str(mid):
@@ -75,6 +81,8 @@ def backup_batch(limit=10):
                 upsert(conn, backup_receipts, dict(match_id=mid,event_key=key,digest=digest,
                     object_key=object_key,cipher_sha256=checksum,verified_at=datetime.utcnow()),
                     ["match_id","event_key","digest"])
+                conn.execute(delete(backup_attempts).where(backup_attempts.c.match_id==mid,
+                    backup_attempts.c.event_key==key, backup_attempts.c.digest==digest))
             count += 1
         except Exception as exc:
             # Don't expose URLs, credentials, or raw match evidence.
@@ -82,6 +90,12 @@ def backup_batch(limit=10):
             logging.getLogger(__name__).warning("Recorder backup failed match=%s event=%s type=%s",
                                                 mid,key,type(exc).__name__)
             errors += 1
+            attempts = (previous_attempts or 0) + 1
+            delay = min(86400, 60 * 2 ** min(attempts, 11))
+            with engine.begin() as conn:
+                upsert(conn, backup_attempts, dict(match_id=mid,event_key=key,digest=digest,
+                    attempts=attempts,next_attempt_at=datetime.utcnow()+timedelta(seconds=delay),
+                    error=type(exc).__name__[:100]), ["match_id","event_key","digest"])
     if errors:
         raise RuntimeError("One or more backup records could not be verified")
     return count
