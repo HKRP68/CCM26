@@ -101,6 +101,25 @@
     <option value="2">{{ tt_map[fx.team2_id].name if tt_map.get(fx.team2_id) else 'Team 2' }} wins</option>
     <option value="random" selected>🎲 Random winner</option>
   </select>
+  <div style="display:flex;gap:.45rem;align-items:end;flex-wrap:wrap;width:100%;">
+    <div><label>Winning margin</label>
+      <input type="number" name="margin_value" min="1" step="1" disabled placeholder="Auto" style="width:95px;">
+    </div>
+    <div><label>Win by</label>
+      <select name="margin_type" onchange="const n=this.form.elements.margin_value; n.disabled=this.value==='auto'; n.required=!n.disabled; if(n.disabled)n.value=''; if(this.value==='wickets')n.max='10';else n.removeAttribute('max');">
+        <option value="auto" selected>Automatic</option>
+        <option value="runs">Runs</option>
+        <option value="wickets">Wickets (1–10)</option>
+      </select>
+    </div>
+    <div><label>Record</label>
+      <select name="simulation_mode">
+        <option value="full" selected>Full scorecard + player stats</option>
+        <option value="score">Score only (no player stats)</option>
+      </select>
+    </div>
+  </div>
+  <small style="color:var(--muted);width:100%;">Custom margin determines batting order. Full mode uses eligible saved XI / best legal XI, simulated legal deliveries, POTM and tournament stats. No personal match rewards. Run margins must be feasible for this format.</small>
   <button class="action-btn" type="submit" style="width:auto;">🎲 Simulate</button>
 </form>
 {% endmacro %}

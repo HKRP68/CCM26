@@ -265,6 +265,72 @@ class SimulateTests(RoundCase):
         with self.assertRaises(ValueError):
             self.ts.simulate_fixture(self.session, self.fixtures(1)[0].id, "3")
 
+    def test_exact_margin_both_batting_orders(self):
+        for fx, choice, kind, number in zip(self.fixtures(1), ("1", "2"),
+                                              ("wickets", "runs"), (10, 87)):
+            original = {"1": fx.team1_id, "2": fx.team2_id}
+            self.ts.simulate_fixture(self.session, fx.id, choice,
+                rng=random.Random(44), margin_type=kind, margin_value=number)
+            self.assertEqual(fx.winner_team_id, original[choice])
+            self.assertEqual(number, 10-fx.inn2_wickets if kind == "wickets"
+                             else fx.inn1_runs-fx.inn2_runs)
+            self.assertIn(f"by {number} {kind}", fx.result_text)
+            self.assertTrue(fx.is_simulated)
+
+    def test_invalid_wicket_margin_does_not_change_fixture(self):
+        fx = self.fixtures(1)[0]
+        for value in (0, 11, "-1", "2.5"):
+            with self.assertRaises(ValueError):
+                self.ts.simulate_fixture(self.session, fx.id, "1",
+                    margin_type="wickets", margin_value=value)
+        self.assertEqual("scheduled", fx.status)
+        self.assertIsNone(fx.scorecard_json)
+
+    def test_full_simulated_fixture_has_reconciled_player_stats(self):
+        import json
+        from models import ChallengePlayer, TournamentPlayerStats, User
+        fx = self.fixtures(1)[0]
+        for team in self.teams.values():
+            if team.id not in (fx.team1_id, fx.team2_id):
+                continue
+            tg = next(_TG)
+            user = User(telegram_id=tg, first_name=team.name)
+            self.session.add(user)
+            team.owner_tg_id = tg
+            for i, role in enumerate(["Wicket Keeper"] + ["Batsman"]*5 + ["Bowler"]*5):
+                self.session.add(ChallengePlayer(team_id=team.challenge_team_id,
+                    name=f"{team.name} {i}", sort_order=i,
+                    details_json=json.dumps(dict(category=role, rating=85,
+                                      bat_rating=80, bowl_rating=80))))
+        self.session.commit()
+        self.ts.simulate_fixture(self.session, fx.id, "1", rng=random.Random(3),
+            margin_type="wickets", margin_value=7, full_scorecard=True)
+        self.session.flush()
+        self.assertEqual(3, fx.inn2_wickets)
+        lines = json.loads(fx.scorecard_json)
+        self.assertEqual(22, len(lines))
+        self.assertTrue(all(x["simulated"] for x in lines))
+        self.assertTrue(lines[0]["match_potm"]["name"])
+        for first, runs, wkts, balls in [(True, fx.inn1_runs, fx.inn1_wickets, fx.inn1_balls),
+                                         (False, fx.inn2_runs, fx.inn2_wickets, fx.inn2_balls)]:
+            bat = [x for x in lines if x["batting_first"] == first]
+            bowl = [x for x in lines if x["batting_first"] != first]
+            self.assertEqual(runs, sum(x["bat_runs"] for x in bat))
+            self.assertEqual(wkts, sum(x["bat_out"] for x in bat))
+            self.assertEqual(balls, sum(x["bat_balls"] for x in bat))
+            self.assertEqual(runs, sum(x["bowl_runs"] for x in bowl))
+            self.assertEqual(wkts, sum(x["bowl_wickets"] for x in bowl))
+            self.assertEqual(balls, sum(x["bowl_balls"] for x in bowl))
+        stats = self.session.query(TournamentPlayerStats).filter_by(
+            tournament_id=self.tour.id).all()
+        self.assertEqual(22, len(stats))
+        self.assertEqual(fx.inn1_runs + fx.inn2_runs, sum(x.bat_runs for x in stats))
+        self.ts.delete_tournament_match(self.session, fx.id)
+        self.session.flush()
+        self.assertEqual("scheduled", fx.status)
+        self.assertFalse(self.session.query(TournamentPlayerStats).filter_by(
+            tournament_id=self.tour.id).count())
+
     def test_scorelines_scale_with_overs(self):
         rng = random.Random(7)
         for overs in (5, 10, 20, 50):

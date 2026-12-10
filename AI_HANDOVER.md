@@ -1,3 +1,12 @@
+## 2026-12-10 — Controlled tournament simulations with full scorecards
+
+- Schedule simulation form now accepts automatic margin or a positive exact runs/wickets margin (wickets capped at ten). Full scorecard is the default web option; score-only is explicit. Legacy Telegram /tsim remains score-only for compatibility.
+- New services/tournament_controlled_sim.py: conditional legal-delivery scorecard model, separate from interactive CIPL. Exact scoreline constraints, batting order, bounded run feasibility, rating-weighted deliveries, legal bowler rotation, batting/bowling lines, POTM and simulated delivery evidence. Uses registered franchise owner for existing stats FK, valid saved XI when available, otherwise legal fit squad XI. Missing/illegal squads fail full simulation rather than inventing players. Supports six-ball formats up to 50 overs; no wides/no-balls, human captaincy, injuries or user rewards generated. Run cap is format-specific (six runs per legal ball).
+- services/tournament_service.py: records full scorecard and result text before standings, player aggregates, bracket, awards, record reconciliation and result publications; keeps existing simulated replay behavior. No actual Match row or career reward is manufactured. Score-only legacy unchanged except result text available before publication.
+- admin.py and templates/_tournament_macros.html: validated form options, no arbitrary UI run cap, wicket min/max, clear mode selector and generated-stat disclosure.
+- Added regression tests in tests/test_tournament_rounds_and_sim.py for either batting orientation, exact margins, invalid input, player/team totals, full stat rebuild and removal.
+- Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/main failed with Could not resolve host: github.com (exit 128). Cannot run checkout baseline/pytest here. Next: python -m pytest --asyncio-mode=auto tests/test_tournament_rounds_and_sim.py tests/test_tournament_table_admin.py tests/test_tournament_studio.py tests/test_tournament_player_incremental.py on checkout. Verify real replay replaces simulated stats once, no side effects on human records, admin UI for a full squad, and stage/qualification/record publications. Do not merge before CI/staging review.
+
 ## 2026-12-08 — Complete pinned Live Match Centre
 
 - Added services/live_match_centre.py: public scorecard facts, nine native expandable sections, shared official ranking/Nrr projection and forecast data, scoped fixture IDs, cached target equations, coalesced edits to the exact existing pin.
