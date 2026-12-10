@@ -223,6 +223,19 @@ def _health():
         session.close()
 
 
+def _image_health():
+    from database import get_session
+    from models import MatchRecorderJob as Job
+    from sqlalchemy import func
+    session = get_session()
+    try:
+        counts = dict(session.query(Job.status, func.count()).filter_by(kind="image")
+                      .group_by(Job.status).all())
+        return ", ".join(f"{key}={value}" for key,value in sorted(counts.items())) or "none queued"
+    finally:
+        session.close()
+
+
 async def health_handler(update,context):
     import asyncio
     from services.admin_ids import is_bot_admin
@@ -234,6 +247,7 @@ async def health_handler(update,context):
                "Queue: "+(", ".join(f"{k}={v}" for k,v in sorted(counts.items())) or "empty"),
                f"Latest mirrored event: {recent}"]
         lines += [f"#{m} {key}: {err}" for m,key,err in failed]
+        lines.append("Final images: " + await asyncio.to_thread(_image_health))
         lines += ["Worker runs as a separate service. Pending rows require a running worker."]
         await update.effective_message.reply_text("\n".join(lines))
     except Exception:
