@@ -761,7 +761,7 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                       pressure=0.0, balls_faced=None, batter_runs=None,
                       fielding_quality=None, bat_hand=None, chem_bond=0.0,
                       extras_mult=1.0, line=None, footwork=None,
-                      stroke=None, intent=None, super_over=False):
+                      stroke=None, intent=None, super_over=False, tactical_super_over=False):
     """Calculate one ball outcome.
 
     pitch_wear: 0-100 (deterioration). 0 fresh; 100 fully worn.
@@ -938,6 +938,16 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     # Final normalize
     _normalize(probs)
 
+    # Manual tournament Super Over only. Apply after normalization so this
+    # conditional shot layer cannot alter wide/no-ball/leg-bye probability.
+    # Do not stack with explicit precision controls.
+    tactical = None
+    if super_over and tactical_super_over and not any((line, footwork, stroke, intent)):
+        from engine.super_over_tactics import apply as apply_so_tactics
+        tactical = apply_so_tactics(
+            probs, shot=shot, variation=variation, length=length, pitch=pitch,
+            bowl_style=bowl_style, bowl_hand=bowl_hand, bat_hand=bat_hand,
+            free_hit=free_hit)
     # Shift dot mass only, after all probability floors and tactical layers.
     from engine import death_rotation
     if not super_over and death_rotation.active(over - 1, "T20", total_overs * 6):
@@ -951,6 +961,8 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
         d["traits_activated"] = traits_activated
         if shot_matchup:
             d["shot_matchup"] = shot_matchup
+        if tactical is not None:
+            d["tactical_matchup"] = tactical
         if free_hit:
             d["free_hit"] = True
         if mystery:
