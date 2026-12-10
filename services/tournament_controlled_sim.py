@@ -106,7 +106,15 @@ def load_xi(session, tour, team):
             xi, valid, error = fallback, True, ""
     if not valid:
         raise ValueError(f"{team.name}: {error}")
-    return owner.id, [cp_to_player_dict(p) for p in xi]
+    # Normalise the role on each dict to the canonical category the validator
+    # used (cp_to_player_dict keeps the raw admin/import text, e.g. "All Round"),
+    # so the scorecard's bowling-option and keeper checks agree with validation.
+    out = []
+    for p in xi:
+        d = cp_to_player_dict(p)
+        d["category"] = xi_rules.challenge_player_category(p)
+        out.append(d)
+    return owner.id, out
 
 
 def _line(player, team, uid, first):

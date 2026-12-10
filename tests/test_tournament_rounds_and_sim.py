@@ -411,6 +411,32 @@ class SimulateTests(RoundCase):
         self.assertFalse(self.session.query(TournamentPlayerStats).filter_by(
             tournament_id=self.tour.id).count())
 
+    def test_full_simulation_accepts_normalised_role_aliases(self):
+        # An XI whose bowling options use the "All Round" alias passes the XI
+        # validator (which normalises the role), so the delivery model must see
+        # the same normalised category and not reject the XI's bowlers.
+        import json
+        from models import ChallengePlayer, User
+        fx = self.fixtures(1)[0]
+        for team in self.teams.values():
+            if team.id not in (fx.team1_id, fx.team2_id):
+                continue
+            tg = next(_TG)
+            self.session.add(User(telegram_id=tg, first_name=team.name))
+            team.owner_tg_id = tg
+            roles = ["WK"] + ["Batsman"] * 5 + ["Bowler"] + ["All Round"] * 4
+            for i, role in enumerate(roles):
+                self.session.add(ChallengePlayer(team_id=team.challenge_team_id,
+                    name=f"{team.name} {i}", sort_order=i,
+                    details_json=json.dumps(dict(category=role, rating=80,
+                                      bat_rating=78, bowl_rating=78))))
+        self.session.commit()
+        self.ts.simulate_fixture(self.session, fx.id, "1", rng=random.Random(9),
+                                 margin_type="runs", margin_value=20, full_scorecard=True)
+        self.session.flush()
+        lines = json.loads(fx.scorecard_json)
+        self.assertEqual(22, len(lines))
+
     def test_scorelines_scale_with_overs(self):
         rng = random.Random(7)
         for overs in (5, 10, 20, 50):

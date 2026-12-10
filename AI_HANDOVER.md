@@ -45,9 +45,22 @@ The eight CodeRabbit findings were fixed:
   zero-over rejection, and the two-swap legal-XI fallback. Full-suite baseline
   comparison pending in this session.
 
+- **Follow-up (CodeRabbit re-review of e958654):** two new findings on the fix
+  commit. (a) `services/tournament_controlled_sim.py` `load_xi` now normalises
+  each returned player's `category` via `xi_rules.challenge_player_category`, so
+  a role alias like "All Round" that the validator accepts is also seen as a
+  bowling option by the delivery model (regression test added). (b) The Major
+  note about a failed `_try_add` of `sim_teams_swapped` breaking loads is a
+  pre-existing property of the `_try_add` helper — the column is added exactly
+  like `is_simulated`/`planned_super_overs` (non-null, mapped non-null); hardening
+  `_try_add` globally is out of scope for this PR. Replied on the thread, no code
+  change.
+
 - **Known bugs:** none introduced. Pre-existing cross-suite pollution noted in
   the repo guidance (`tests/_module_swap.py`) still applies; baseline taken per
-  suite, not whole-run.
+  suite, not whole-run. Two pre-existing failures confirmed on the base commit
+  (`test_tournament_studio::test_miniapp_stage_navigation_uses_dynamic_names`,
+  `test_tournament_injuries::...impact_button`).
 
 ## 2026-12-10 — PR #615 review corrections
 
