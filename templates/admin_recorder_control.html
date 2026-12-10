@@ -39,5 +39,6 @@
 {% for issue in audit.issues %}<p class="rc-warn">{{ issue }}</p>{% endfor %}
 <p class="rc-muted">No automatic replay. For failed jobs use /recorderretry {{ audit.id }} CONFIRM in private admin DM.</p>
 <div class="rc-table"><table><thead><tr><th>Artifact</th><th>Status</th><th>Attempts</th><th>Receipt</th></tr></thead><tbody>{% for j in audit.jobs %}<tr><td>{{ j.key }}</td><td>{{ j.status }} {{ j.error or '' }}</td><td>{{ j.attempts }}</td><td>{% if j.message_id and j.chat_id and (j.chat_id|string).startswith('-100') %}<a href="https://t.me/c/{{ (j.chat_id|string)[4:] }}/{{ j.message_id }}" target="_blank" rel="noopener noreferrer">Telegram</a>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+<div class="rc-panel"><h2>Recent automatic audit findings</h2>{% for a in audit_issues %}<p><a href="{{ url_for('admin_recorder_control',match_id=a.id) }}">#{{ a.id }}</a> · {{ a.count }} review item(s) · {{ a.checked_at }} UTC</p>{% else %}<p>No flagged records returned. This is not a guarantee of full integrity.</p>{% endfor %}</div>
 <div class="rc-panel"><h2>Failed deliveries</h2>{% for f in failed %}<p><a href="{{ url_for('admin_recorder_control',match_id=f.id) }}">#{{ f.id }}</a> · {{ f.key }} · {{ f.error }} ({{ f.attempts }} attempts)</p>{% else %}<p>No failed jobs in the returned list.</p>{% endfor %}</div>
 {% endblock %}
