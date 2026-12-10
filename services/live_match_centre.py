@@ -370,6 +370,63 @@ def _target_text(item,context):
     return "Restrict to "+", ".join(f"{a}–{b}" for a,b in item["ranges"][:5])
 
 
+def _ipl_decider(so):
+    """Public facts only; never expose pending shot/delivery or hidden plans."""
+    from handlers.super_over import _capture_innings_detail, _name
+    from copy import deepcopy
+    rows = deepcopy(so.get("so_all_innings") or [])
+    inn = so.get("inn") or {}
+    n = so.get("so_number", 1)
+    if inn and not any(d.get("round") == n and d.get("team_uid") == so["bat_uid"]
+                       for d in rows):
+        rows.append(_capture_innings_detail(so, inn, so["bat_uid"], so["bowl_uid"]))
+    return dict(ipl=True, round=n, innings=so["innings_no"],
+        teams=[so["teams"][u]["name"] for u in (so["first_bat_uid"],
+               next(u for u in so["teams"] if u != so["first_bat_uid"]))],
+        team=so["teams"][so["bat_uid"]]["name"], runs=inn.get("runs", 0),
+        wickets=inn.get("wickets", 0), legal=inn.get("legal", 0),
+        target=so.get("target"), free_hit=bool(inn.get("free_hit")),
+        striker=_name(so, so["bat_uid"], inn["striker"]) if inn else None,
+        bowler=_name(so, so["bowl_uid"], inn["bowler_rid"]) if inn else None,
+        notice=so.get("next_round_notice"), interruption=so.get("interruption"),
+        rows=rows)
+
+
+def _ipl_lines(d):
+    lines = [f"⚡ SUPER OVER {d['round']} · " + " vs ".join(d["teams"])]
+    current = [r for r in d["rows"] if r.get("round") == d["round"]]
+    if current:
+        lines.append(" · ".join(f"{r['team']} {r['runs']}/{r['wickets']} "
+            f"({sum(b.get('balls', 0) for b in r.get('bowlers', []))} balls)" for r in current))
+    if d.get("target") is not None:
+        lines.append(f"🎯 Target {d['target']} · Need {max(0,d['target']-d['runs'])} off "
+                     f"{max(0,6-d['legal'])} · {max(0,2-d['wickets'])} wickets left")
+    if d.get("striker"):
+        lines.append(f"🏏 {d['striker']} · 🎳 {d['bowler']}"
+                     + (" · FREE HIT" if d["free_hit"] else ""))
+    elif not d.get("interruption"):
+        lines.append(f"{d['team']} to bat · Selecting players")
+    if d.get("notice"):
+        lines.append(d["notice"])
+    if d.get("interruption"):
+        lines.append(d["interruption"])
+    return lines
+
+
+def _ipl_sections(d):
+    current, previous = [], []
+    for row in d["rows"]:
+        title = f"SO {row['round']} · {row['team']} {row['runs']}/{row['wickets']}"
+        balls = " ".join(str(b.get("symbol", "•")) for b in row.get("deliveries_log", []))
+        sub = [R.paragraph(balls or "No deliveries recorded.")]
+        sub.extend(R.paragraph(f"{b.get('ball')} · {b.get('symbol')} · {b.get('batter')}: "
+                               f"{b.get('scoreRuns')}/{b.get('scoreWickets')}")
+                   for b in row.get("deliveries_log", []))
+        (current if row["round"] == d["round"] else previous).append(R.details(R.bold(title),sub))
+    return [R.details(R.bold("Ball-by-ball"), current or [R.paragraph("Awaiting deliveries.")]),
+            R.details(R.bold("Previous Super Overs"), previous or [R.paragraph("No previous rounds.")])]
+
+
 def render(data, tour=None):
     """Return one native rich card and compact legacy HTML twin."""
     tour=tour or {}
@@ -387,6 +444,18 @@ def render(data, tour=None):
     if len(cards)==1:
         blocks.append(R.paragraph(f"{data.get('bat_team_name') or cards[0]['bat_team']} v {data.get('bowl_team_name') or cards[0]['bowl_team']}"))
     blocks.append(_table(("TEAM","SCORE","OVERS"),[(i["bat_team"],f"{i['runs']}/{i['wickets']}",i["overs"]) for i in cards],right=(1,2)))
+    if (data.get("decider") or {}).get("ipl"):
+        d=data["decider"]
+        lines=_ipl_lines(d)
+        blocks.extend([R.heading(lines[0],3)] + [R.paragraph(line) for line in lines[1:]])
+        blocks.extend(_ipl_sections(d))
+        text=[f"<b>{escape(title)}</b>",escape(tour.get("name") or data.get("tournament_name") or "CMU Tournament"),
+              *[f"{escape(str(i['bat_team']))} {i['runs']}/{i['wickets']} ({escape(str(i['overs']))})" for i in cards],
+              *[escape(line) for line in lines]]
+        if result:
+            text.append(escape(str(result)))
+        text.append("Use View Match for full scorecard.")
+        return blocks,"\n".join(text)
     if data.get("decider"):
         d=data["decider"]
         blocks.append(R.heading(f"⚡ Super Over {d['round']} · innings {d['innings']}",3))
@@ -628,7 +697,9 @@ def schedule(context,state):
         data=capture(state)
         mid=int(data["match_id"])
         so=context.bot_data.get(f"so_{mid}")
-        if isinstance(so,dict):
+        if isinstance(so,dict) and so.get("tournament_ipl"):
+            data["decider"] = _ipl_decider(so)
+        elif isinstance(so,dict):
             inn=so.get("inn") or {}
             side=(so.get("teams") or {}).get(so.get("bat_uid")) or {}
             data["decider"]=dict(round=so.get("so_number",1),innings=so.get("innings_no",1),
@@ -687,6 +758,9 @@ async def finish(context,state,result):
     try:
         await stop(context,state["match_id"])
         data=capture(state,final=result)
+        so=context.bot_data.get(f"so_{state['match_id']}")
+        if isinstance(so,dict) and so.get("tournament_ipl"):
+            data["decider"] = _ipl_decider(so)
         await asyncio.wait_for(_edit(context,data,markup(state,final=True),terminal=True),timeout=8)
     except Exception:
         logger.debug("Live centre final edit failed",exc_info=True)

@@ -259,6 +259,15 @@ def find_super_over_in_chat(bot_data, chat_id):
 
 
 async def resume_super_over(context, mid):
+    so = _get(context, mid)
+    if so and _ipl(so):
+        lock = context.bot_data.setdefault(f"so_turn_lock_{mid}", asyncio.Lock())
+        async with lock:
+            return await _resume_super_over(context, mid)
+    return await _resume_super_over(context, mid)
+
+
+async def _resume_super_over(context, mid):
     """Re-render the live Super Over prompt (selection or current ball).
 
     The /playmatch-style recovery for a Super Over: if a prompt message was
@@ -270,7 +279,10 @@ async def resume_super_over(context, mid):
         return False
     try:
         if _ipl(so) and so.get("_winner_uid"):
-            return False  # terminal settlement requires explicit admin verification
+            winner = so["_winner_uid"]
+            loser = next(u for u in so["teams"] if u != winner)
+            await _finalize(context, mid, winner, loser)
+            return True
         if _ipl(so) and (so.get("inn") or {}).get("stage") == "END":
             await _end_innings(context, mid, chase_won=bool(
                 so.get("target") and so["inn"]["runs"] >= so["target"]))
@@ -415,9 +427,11 @@ async def start_super_over(context, mid, state) -> bool:
         logger.exception("start_super_over failed for match %s", mid)
         # Roll back the partial Super Over so the caller's fallback (the normal
         # tied-result completion) runs cleanly — including its own stat persist.
-        if state.get("tournament_super_over"):
+        if tournament_ipl_rules(state):
             # Never settle a regulation tie just because the decider UI failed.
-            return True
+            if state.get("tournament_super_over"):
+                return True
+            raise
         context.bot_data.pop(_so_key(mid), None)
         return False
 
@@ -1008,6 +1022,8 @@ async def _start_innings(context, mid):
         await _send_selection(context, mid)
         return
     bowler_rid = so["sel_bowler"]
+    if _ipl(so):
+        so.pop("next_round_notice", None)
     so["inn"] = {
         "trio": trio,
         "striker": trio[0],
@@ -2177,11 +2193,12 @@ _COUNTBACK_TEXT = {
 async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     so = _get(context, mid)
     # Append the deciding super over to the results log.
-    so["results"].append({
-        "n": so["so_number"],
-        winner_uid: so["score"].get(winner_uid),
-        loser_uid: so["score"].get(loser_uid),
-    })
+    if not (_ipl(so) and so.get("_winner_uid")):
+        so["results"].append({
+            "n": so["so_number"],
+            winner_uid: so["score"].get(winner_uid),
+            loser_uid: so["score"].get(loser_uid),
+        })
     win = so["teams"][winner_uid]
     lose = so["teams"][loser_uid]
     # Injury news from the tournament recording below, rendered while its session
@@ -2226,8 +2243,14 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
             if _ipl(so) and (not m or m.status not in ("active", "playing", "in_progress")):
                 raise RuntimeError("Tournament Super Over settlement is not live")
             if _ipl(so):
+                from models import TournamentMatch
+                state = so["main_state"]
+                fx = session.get(TournamentMatch, int(state["reserved_fixture_id"]), with_for_update=True)
+                if (not fx or fx.match_id != mid or fx.status != "live" or fx.is_simulated
+                        or str(fx.tournament_id) != str(state["tournament_id"])):
+                    raise RuntimeError("Original tournament fixture is not live and bound")
                 from services.player_stats_service import persist_player_game_stats
-                persist_player_game_stats(session, so["main_state"])
+                persist_player_game_stats(session, state)
                 m.inn1_runs, m.inn1_wickets = so["main"]["team1_runs"], so["main"]["team1_wkts"]
                 m.inn2_runs, m.inn2_wickets = so["main"]["team2_runs"], so["main"]["team2_wkts"]
             if m:
@@ -2256,12 +2279,15 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
             # match stays viewable in the Mini App — same as the normal completion.
             try:
                 from services.match_webapp_service import save_final_scorecard
-                save_final_scorecard(
+                saved = save_final_scorecard(
                     session, mid,
                     result_text=f"{win['name']} {result_phrase} (Super Over)",
                     extra_innings=_super_over_miniapp_innings(so),
                     super_over=_super_over_summary(so, win["name"], margin_text),
-                    archive_loop=archive_loop)
+                    archive_loop=archive_loop,
+                    **({"arena_state": so["main_state"], "archive": False} if _ipl(so) else {}))
+                if _ipl(so) and not saved:
+                    raise RuntimeError("Final Super Over scorecard not saved")
             except Exception:
                 logger.exception("Super Over final scorecard snapshot failed (%s)", mid)
                 if _ipl(so):
@@ -2293,6 +2319,9 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
                     # Injuries (when the tournament has them on) ride back on the
                     # recorded row. Render inside the session — the rows are detached
                     # by the time the announcement below is built.
+                    if _ipl(so) and (tm.id != int(main_state["reserved_fixture_id"])
+                                     or tm.winner_team_id is None):
+                        raise RuntimeError("Tournament settlement did not match reserved fixture/winner")
                     report = getattr(tm, "_injury_report", None) if tm else None
                     if report:
                         from services import injury_service
