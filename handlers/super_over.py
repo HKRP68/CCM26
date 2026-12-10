@@ -1667,10 +1667,11 @@ async def _resolve_ball(context, mid, shot):
     # A good fit is not evidence that the ball was executed perfectly.
     fit = oc.get("tactical_matchup")
     if fit and extra_type not in ("Wide", "LegByes", "Leg Bye", "Byes"):
-        label = {"favourable":"Suitable choice", "risky":"Risky choice",
-                 "mixed":"Conditional choice"}.get(fit["quality"],"Conditional choice")
-        details = " ".join(fit.get("reasons") or [])
-        feedback = ("\n🧠 <b>" + label + "</b> · <i>" +
+        label = {"favourable":"Suitable fit", "risky":"Risky fit",
+                 "mixed":"Conditional fit"}.get(fit["quality"],"Conditional choice")
+        reasons = fit.get("reasons") or []
+        details = " ".join(reasons[-2:])
+        feedback = ("\n🧠 <b>Delivery × shot: " + label + "</b> · <i>" +
                     html.escape(details) + "</i>")
         # Preserve on the next prompt too, rather than disappearing after
         # the ball animation; never claim it caused the sampled result.

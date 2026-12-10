@@ -3,8 +3,8 @@
 Never called by gameplay. No Telegram, database writes, admin fixtures,
 autoplay, scoring overrides, or forced outcomes. Scripted test captains submit
 registered delivery/length/shot buttons; the normal handler scores each ball.
-Compare the existing settling penalty with a candidate half-strength penalty
-only in this process, without changing production settings.
+Compare tactics off/on with existing vs candidate half-strength settling
+penalty only in this process, without changing production settings.
 
 python -m tools.calibrate_manual_super_overs --n 100 --seed 42
 python -m tools.calibrate_manual_super_overs --n 350 --live-config > calibration.json

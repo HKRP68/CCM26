@@ -32,6 +32,7 @@ def test_all_registered_choices_across_every_pitch_and_handedness():
                                 assert all(math.isfinite(x) and x>0 for x in weights.values())
                                 assert math.isclose(sum(weights.values()),100,abs_tol=1e-10)
                                 assert all(weights[k]==BASE[k] for k in ("wide","noball","legbye"))
+                                assert all(result["pre"][k]==result["post"][k] for k in ("wide","noball","legbye"))
                                 if fh:
                                     assert weights["W"]==BASE["W"]
                                 assert result==t.apply(BASE.copy(),**args,free_hit=fh)
@@ -56,6 +57,9 @@ def test_spin_direction_and_skid():
     assert g["expected_spin_turn"]=="in" and l["expected_spin_turn"]=="away"
     f=t.evaluate(**choice("Pull","Flipper",None,"Dry","Leg Spinner"))
     assert f["score"]<0
+    c1=t.evaluate(**choice("Flick","Off Cutter","Full Length","Dry","Medium Pacer"))
+    c2=t.evaluate(**choice("Flick","Off Cutter","Full Length","Dry","Medium Pacer",ah="Left"))
+    assert c1["score"]>c2["score"]
 
 def test_probability_changes_not_deterministic_and_defend_does_not_boost_boundaries():
     good,bad=BASE.copy(),BASE.copy()
@@ -76,3 +80,39 @@ def test_unknown_inputs_and_surprise_neutral():
     weights=BASE.copy()
     info=t.apply(weights,**choice("Slog","Surprise",None,"Dusty","Leg Spinner"))
     assert info["score"]==0 and weights==BASE
+
+
+def test_scope_uses_only_new_natural_tournament_pvp():
+    from handlers.super_over import _manual_tournament_tactics
+    base=dict(mode="cipl_approach",tournament_id=18,reserved_fixture_id=1856,
+              overs=20,ball_format="T20",bat_user_tg=101,bowl_user_tg=202,
+              _planned_super_overs=0)
+    assert _manual_tournament_tactics(base)
+    for change in (dict(tournament_id=None),dict(reserved_fixture_id=None),
+                   dict(overs=10),dict(ball_format="ODI"),dict(bowl_user_tg=101),
+                   dict(event_id=5),dict(standalone_super_over=True),
+                   dict(is_bot_match=True),dict(stats_disabled=True),
+                   dict(_planned_super_overs=2),dict(_planned_winner_user_id=1)):
+        assert not _manual_tournament_tactics(dict(base,**change))
+
+
+def test_real_probability_engine_opt_in_is_exact_noop_for_other_calls(monkeypatch):
+    from services import probability_engine as pe, config_service as cfg
+    import random
+    monkeypatch.setitem(cfg._CACHE,"data",dict(cfg.DEFAULTS))
+    monkeypatch.setitem(pe._SHOT_MODS_CACHE,"data",{})
+    args=("Fast","Right","Seam Up","Full","Bouncy",19,20,"Drive",95,94)
+    kw=dict(bat_hand="Right",balls_faced=0,batter_runs=0)
+    def draw(**extra):
+        random.seed(123)
+        return pe.calculate_outcome(*args,**kw,**extra)
+    assert draw(super_over=False)==draw(super_over=False,tactical_super_over=True)
+    old=draw(super_over=True)
+    assert "tactical_matchup" not in old
+    on=draw(super_over=True,tactical_super_over=True)
+    info=on["tactical_matchup"]
+    assert info["quality"]=="favourable"
+    assert info["post"]["4"]>info["pre"]["4"]
+    assert info["pre"]["wide"]==info["post"]["wide"]
+    explicit=draw(super_over=True,tactical_super_over=True,footwork="front")
+    assert "tactical_matchup" not in explicit

@@ -12,7 +12,7 @@ Only then does the ball resolve. No automated selection or forced outcome.
   movement and timing modestly. Spin uses a named-delivery fit plus expected
   conventional turn for off/leg break, orthodox, Chinaman and wrong-way balls.
   A flipper, arm ball and slider are treated as skid risks; top spinner as dip
-  and bounce. Carrom ball/Teesra/Surprise do not invent a direction.
+  and bounce. Conventional cutters have a small handedness-dependent fit. Carrom ball/Teesra/Surprise do not invent a direction.
 - Pitch-specific residuals: seam on Green, grip on Dusty/Dry, steep bounce on
   Bouncy, true carry on Hard, little deviation on Flat, limited carry on Dead,
   neutral Even. Existing base pitch, bowler and shot modifiers remain.
@@ -31,7 +31,7 @@ Only then does the ball resolve. No automated selection or forced outcome.
   fixtures unchanged. No global setting or migration. The existing
   shot_matchup precision layer is not stacked with this layer.
 - Feedback and accepted choices are archived, including pre/post normalized
-  in-play sampling weights (not fielding-adjusted realized outcome rates).
+  sampling weights (including unchanged extras) (not fielding-adjusted realized outcome rates).
   Feedback is after the choice, not a suggested shot or guaranteed result.
 
 ## Testing

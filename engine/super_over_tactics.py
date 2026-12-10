@@ -12,6 +12,7 @@ from services.bowling_service import AVAILABLE_SHOTS, get_delivery_options
 
 VERSION = "so-tactics-v1"
 SCORING = ("dot", "1", "2", "3", "4", "6", "W")
+ALL_OUTCOMES = SCORING + ("wide", "noball", "legbye")
 
 # Order exactly matches the eight existing Telegram shots. No new UI choices.
 SHOTS = ("Defend", "Drive", "Cut", "Pull", "Flick", "Sweep", "Loft", "Slog")
@@ -101,6 +102,17 @@ SPIN_NOTE = {
     "Surprise":"Unspecified variation; no precise delivery suitability is inferred.",
 }
 
+SHOT_NOTE = {
+    "Defend":"Use a compact bat face; survival and scoring are different goals.",
+    "Drive":"Front-foot contact works best when the ball is within the hitting arc.",
+    "Cut":"Wait for width and usable bounce; neither is guaranteed by the picker.",
+    "Pull":"Control the horizontal swing; chest-high bounce can still cause a top edge.",
+    "Flick":"Meet the ball late and work with the angle; do not assume leg-stump line.",
+    "Sweep":"Read the length and turn before getting low; skid can beat the sweep.",
+    "Loft":"Hit through the available arc; mistiming can bring deep fielders into play.",
+    "Slog":"Large hitting arc trades control for power; movement and length changes matter.",
+}
+
 def _idx(shot):
     return SHOTS.index(shot) if shot in SHOTS else None
 
@@ -125,6 +137,14 @@ def _spin_turn(variation, bowl_hand, bat_hand):
     return "in" if into else "away"
 
 
+def _cutter_turn(variation,bowl_hand,bat_hand):
+    a,b=_hand(bowl_hand),_hand(bat_hand)
+    if a is None or b is None or variation not in ("Off Cutter","Leg Cutter"):
+        return None
+    into=(variation=="Off Cutter")== (a==b)
+    return "in" if into else "away"
+
+
 def _pitch_fit(pitch, spin, variation, length, shot):
     """Residual pitch x delivery x shot effect (NOT pitch or bowler main effect)."""
     aerial = shot in ("Loft","Slog")
@@ -133,6 +153,10 @@ def _pitch_fit(pitch, spin, variation, length, shot):
     short = length in ("Hard","Back of Length","Short of Length","Hit the Deck","Bouncer")
     if pitch == "Dusty":
         if spin and variation != "Surprise":
+            if variation in ("Googly","Wrong'un","Doosra") and aerial:
+                return -.70,"Wrong-way turn on a dusty surface punishes a premeditated swing."
+            if variation in ("Flipper","Arm Ball","Backspinner","Slider") and shot=="Sweep":
+                return -.40,"A straighter or skidding variation may stay low instead of turning as expected."
             if shot in ("Sweep","Flick") and variation not in ("Top Spinner","Flipper","Arm Ball"):
                 return .45,"Dusty turn: controlled rotation can use the grip."
             if aerial or shot in ("Cut","Pull"):
@@ -141,6 +165,8 @@ def _pitch_fit(pitch, spin, variation, length, shot):
             return -.50,"Cutters can grip on the dusty surface and hold up the swing."
     elif pitch == "Dry":
         if spin and variation != "Surprise":
+            if variation in ("Flipper","Backspinner","Slider","Arm Ball") and shot in ("Pull","Cut","Sweep"):
+                return -.45,"Low bounce and skid make a horizontal-bat stroke less forgiving."
             if shot in ("Sweep","Flick") and variation not in ("Top Spinner","Flipper","Arm Ball"):
                 return .30,"Slow grip rewards controlled contact and placement."
             if aerial:
@@ -170,15 +196,21 @@ def _pitch_fit(pitch, spin, variation, length, shot):
     elif pitch == "Even":
         pass
     elif pitch == "Hard":
+        if spin and variation=="Top Spinner" and shot in ("Sweep","Pull"):
+            return -.25,"True bounce amplifies an overspun ball's rise."
         if not spin and not pace_off and ((length=="Full" and shot in ("Drive","Loft")) or
                                           (short and length!="Bouncer" and shot in ("Cut","Pull"))):
             return .40,"True carry rewards a well-matched front- or back-foot stroke."
     elif pitch == "Flat":
+        if spin and variation in ("Off Break","Orthodox","Leg Break","Chinaman") and shot=="Drive":
+            return .20,"Even bounce can make a correctly read conventional spin ball easier to drive."
         if not spin and not pace_off and length=="Full" and (timing or aerial):
             return .30,"Even bounce helps a properly matched fuller-length stroke."
         if pace_off and aerial:
             return -.20,"Disguise and pace change still matter on a flat track."
     elif pitch == "Dead":
+        if spin and variation in ("Off Break","Orthodox","Leg Break","Chinaman") and shot in ("Drive","Loft"):
+            return .20,"Limited surface turn makes a properly read stroke easier; release still matters."
         if not spin and not pace_off and length=="Full" and shot in ("Drive","Loft","Flick"):
             return .30,"Minimal deviation helps clean contact on fuller balls."
         if short and shot in ("Cut","Pull"):
@@ -227,12 +259,21 @@ def evaluate(*, shot, variation, length, pitch, bowl_style, bowl_hand, bat_hand)
         scale=.55 if family in ("Yorker","Bouncer") else 1.0
         score+=scale*PACE_VARIATION[variation][i]
         turn=None
+        cutter=_cutter_turn(variation,bowl_hand,bat_hand)
+        if cutter=="in" and shot=="Flick":
+            score+=.20*scale
+            reasons.append("Expected cutter movement in can suit late leg-side contact.")
+        elif cutter=="away" and shot in ("Flick","Slog"):
+            score-=.25*scale
+            reasons.append("Hitting across expected cutter movement away can expose the edge.")
     delta,note=_pitch_fit(pitch,spin,variation,family,shot)
     score=max(-3.0,min(3.0,score+delta))
     if note:
         reasons.append(note)
     if variation=="Surprise":
         score=0.0
+    elif score:
+        reasons.append(SHOT_NOTE[shot])
     return dict(version=VERSION,score=round(score,3),
                 quality="favourable" if score>=.75 else "risky" if score<=-.75 else "mixed",
                 pitch=pitch,variation=variation,length=length,shot=shot,
@@ -252,7 +293,7 @@ def apply(probs, *, shot, variation, length, pitch, bowl_style, bowl_hand, bat_h
     if info is None:
         return None
     score=info["score"]
-    before={k:float(probs[k]) for k in SCORING}
+    before={k:float(probs[k]) for k in ALL_OUTCOMES}
     keys=[k for k in SCORING if not (free_hit and k=="W")]
     # Defend is a survival choice, not a way to receive more boundary weight.
     # Transfer wicket mass to blocks/rotation and back; a free-hit block has
@@ -284,6 +325,6 @@ def apply(probs, *, shot, variation, length, pitch, bowl_style, bowl_hand, bat_h
         if after>0:
             for k in keys:
                 probs[k]*=total/after
-    info["pre"]={k:round(before[k],5) for k in SCORING}
-    info["post"]={k:round(float(probs[k]),5) for k in SCORING}
+    info["pre"]={k:round(before[k],5) for k in ALL_OUTCOMES}
+    info["post"]={k:round(float(probs[k]),5) for k in ALL_OUTCOMES}
     return info
