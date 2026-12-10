@@ -1014,6 +1014,8 @@ def _score_card(so, note=None):
     lines += [
         "",
         f"Score: <b>{inn['runs']}/{inn['wickets']}</b> ({over_disp}/1)",
+        f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
+        f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
         f"🌡 Pressure: {_pressure_bar(so, inn)}",
         "",
         f"🏏 {_batter_label(so, inn, s_rid)} <b>{sb['r']}</b>({sb['b']})  •  "
