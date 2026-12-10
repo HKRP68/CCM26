@@ -11,8 +11,11 @@ def test_manual_callback_calibration_small_smoke():
 
 def test_candidate_changes_only_settling_delta():
     def original(p,b,r):
-        p["dot"]*=1.25
-        p["4"]*=0.8
+        if b is not None:
+            p["dot"]*=1.25
+            p["4"]*=0.8
+        if r is not None and r>=30:
+            p["4"]*=1.08
     for scale,expected in [(1.0,12.5),(0.5,11.25)]:
         probs={"dot":10,"4":10,"W":5,"wide":1}
         half_settling(original,scale)(probs,0,0)

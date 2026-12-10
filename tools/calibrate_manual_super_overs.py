@@ -76,10 +76,14 @@ def scripts(style, hand, plan):
 
 def half_settling(original, scale):
     def candidate(probs, balls_faced, batter_runs):
+        if scale == 1.0 or balls_faced is None or balls_faced > 5:
+            return original(probs, balls_faced, batter_runs)
         before = dict(probs)
-        original(probs, balls_faced, batter_runs)
+        original(probs, balls_faced, None)
         for key in probs:
             probs[key] = before[key] + scale * (probs[key] - before[key])
+        # Preserve the normal confidence layer, even in a rare 30+ SO.
+        original(probs, None, batter_runs)
     return candidate
 
 
@@ -95,7 +99,8 @@ async def innings(so_mod, *, pitch, bat, bowl, style, hand, plan, target=None,
                  teams={1:dict(name="A",tg=101,xi=batting),
                         2:dict(name="B",tg=202,xi=bowling)},
                  sel_batters=[1,2,3],sel_bowler=9,sel_msg_id=None,
-                 main_state={},so_innings=[])
+                 main_state=dict(mode="cipl_approach",tournament_id=1,
+                                 reserved_fixture_id=1,overs=20),so_innings=[])
     context=SimpleNamespace(bot=SinkBot(),bot_data={so_mod._so_key(1):state})
     # _prompt sends positional chat id/text in production.
     async def sink_send(*args, **kwargs):

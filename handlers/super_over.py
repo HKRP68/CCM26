@@ -1014,8 +1014,6 @@ def _score_card(so, note=None):
     lines += [
         "",
         f"Score: <b>{inn['runs']}/{inn['wickets']}</b> ({over_disp}/1)",
-        f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
-        f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
         f"🌡 Pressure: {_pressure_bar(so, inn)}",
         "",
         f"🏏 {_batter_label(so, inn, s_rid)} <b>{sb['r']}</b>({sb['b']})  •  "
@@ -1023,6 +1021,15 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
+    main_state = so.get("main_state") or {}
+    if (main_state.get("mode") == "cipl_approach" and main_state.get("tournament_id")
+            and main_state.get("reserved_fixture_id") and main_state.get("overs") == 20
+            and not (main_state.get("is_bot_match") or main_state.get("official_event")
+                     or main_state.get("standalone_super_over"))
+            and bat.get("tg") and bowl.get("tg") and bat["tg"] != bowl["tg"]):
+        lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
+                  f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
+                  "🎮 Manual · Captains choose every delivery and shot"]
     if inn["recent"]:
         lines.append("Recent: " + " ".join(_ball_symbol(s) for s in inn["recent"]))
     if inn.get("hype"):
