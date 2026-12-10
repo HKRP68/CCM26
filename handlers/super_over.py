@@ -1329,6 +1329,8 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
     over_no = (legal_num - 1) // 6      # a Super Over is one 6-ball over
     ball_no = (legal_num - 1) % 6 + 1
     so["_delivery_seq"] = int(so.get("_delivery_seq", 0)) + 1
+    batter_profile = _player_by_rid(so, so["bat_uid"], s_rid) or {}
+    bowler_profile = _player_by_rid(so, so["bowl_uid"], inn.get("bowler_rid")) or {}
     inn.setdefault("deliveries_log", []).append({
         "index": so["_delivery_seq"],
         "round": so.get("so_number", 1),
@@ -1355,6 +1357,10 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
         "pitch": so.get("pitch"),
         "batterRosterId": s_rid,
         "bowlerRosterId": inn.get("bowler_rid"),
+        "batterRating": batter_profile.get("bat_rating"),
+        "bowlerRating": bowler_profile.get("bowl_rating"),
+        "bowlerStyle": bowler_profile.get("bowl_style"),
+        "bowlerHand": bowler_profile.get("bowl_hand"),
     })
 
 
