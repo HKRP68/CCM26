@@ -26,6 +26,14 @@ backup_receipts = Table("cmu_recorder_backup_receipts", metadata,
     Column("verified_at", DateTime, nullable=False))
 
 
+audit_receipts = Table("cmu_recorder_audit_receipts", metadata,
+    Column("match_id", Integer, primary_key=True),
+    Column("digest", String(64), nullable=False),
+    Column("checked_at", DateTime, nullable=False),
+    Column("issue_count", Integer, nullable=False),
+    Column("issues_json", String(4000), nullable=False))
+
+
 def initialize():
     from database import engine
     # Worker-owned additive tables, without altering gameplay schema.
@@ -207,3 +215,42 @@ def failed(limit=25):
                 for r in db.query(Job).filter_by(status="failed").order_by(Job.due_at.desc()).limit(limit)]
     finally:
         db.close()
+
+
+def audit_batch(limit=10):
+    """Bounded automatic audit of final evidence; never repairs accounting."""
+    from database import engine, get_session
+    from models import MatchRecorderJob as Job
+    db = get_session()
+    try:
+        # Revisit old checks slowly because official corrections and delivery
+        # receipts may have changed without changing the immutable digest.
+        rows = (db.query(Job.match_id, Job.digest)
+                .outerjoin(audit_receipts, audit_receipts.c.match_id == Job.match_id)
+                .filter(Job.event_key == "FINAL-TXT",
+                    or_(audit_receipts.c.match_id.is_(None),
+                        audit_receipts.c.digest != Job.digest,
+                        audit_receipts.c.checked_at < datetime.utcnow()-timedelta(days=1)))
+                .order_by(audit_receipts.c.checked_at.asc().nulls_first(), Job.created_at)
+                .limit(limit).all())
+    finally:
+        db.close()
+    for mid, digest in rows:
+        result = audit(mid)
+        with engine.begin() as conn:
+            upsert(conn, audit_receipts, dict(match_id=mid, digest=digest,
+                checked_at=datetime.utcnow(), issue_count=len(result["issues"]),
+                issues_json=json.dumps(result["issues"][:15])[:4000]), ["match_id"])
+    return len(rows)
+
+
+def recent_audit_issues(limit=20):
+    from database import engine
+    from sqlalchemy import inspect
+    with engine.connect() as conn:
+        if not inspect(conn).has_table(audit_receipts.name):
+            return []
+        rows = conn.execute(select(audit_receipts).where(audit_receipts.c.issue_count > 0)
+                .order_by(audit_receipts.c.checked_at.desc()).limit(limit)).mappings()
+        return [dict(id=r["match_id"], count=r["issue_count"],
+                     checked_at=r["checked_at"].isoformat()) for r in rows]
