@@ -29334,14 +29334,15 @@ def admin_recorder_control():
         counts = control.queue_stats()
         matches = control.registry(100, before=before, active_only=not history)
         failed = control.failed()
+        audit_issues = control.recent_audit_issues()
         audit = control.audit(mid) if mid and -2147483648 <= mid <= 2147483647 else None
     except Exception as exc:
         logger.warning("Recorder control unavailable: %s", type(exc).__name__)
-        health, counts, matches, failed, audit = None, [], [], [], None
+        health, counts, matches, failed, audit, audit_issues = None, [], [], [], None, []
         error = "Recorder data unavailable; check worker/database logs."
     response = app.make_response(render_template("admin_recorder_control.html",
         health=health, counts=counts, matches=matches, failed=failed, audit=audit,
-        history=history, error=error))
+        audit_issues=audit_issues, history=history, error=error))
     response.headers["Cache-Control"] = "no-store"
     return response
 
