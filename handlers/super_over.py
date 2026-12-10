@@ -258,6 +258,19 @@ async def resume_super_over(context, mid):
 # Entry point — called from handlers.cipl_play._complete_match on a tie
 # ════════════════════════════════════════════════════════════════════
 
+def _manual_tournament_tactics(state):
+    """Full-length natural human-v-human Challenge League T20 only."""
+    a,b=state.get("bat_user_tg"),state.get("bowl_user_tg")
+    return bool(state.get("mode")=="cipl_approach" and state.get("tournament_id")
+                and state.get("reserved_fixture_id") and state.get("overs")==20
+                and str(state.get("ball_format") or "T20").upper()=="T20"
+                and a and b and a!=b
+                and not any(state.get(k) for k in (
+                    "is_bot_match","is_bot","official_event","event_id","is_event_match",
+                    "standalone_super_over","stats_disabled","dls_target","_planned_winner_user_id",
+                    "_planned_super_overs")))
+
+
 async def start_super_over(context, mid, state) -> bool:
     """Begin the Super Over for a tied match. Returns True if it started.
 
@@ -310,6 +323,8 @@ async def start_super_over(context, mid, state) -> bool:
             "mid": mid,
             "chat_id": state["chat_id"],
             "pitch": _pitch_for_engine(state.get("pitch_type")),
+            # Frozen at handoff; old resumed matches keep the old model.
+            "tactical_model": "so-tactics-v1" if _manual_tournament_tactics(state) else None,
             "is_letsplay": bool(state.get("is_letsplay")),
             "teams": teams,
             "main": main,
@@ -1021,12 +1036,7 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
-    main_state = so.get("main_state") or {}
-    if (main_state.get("mode") == "cipl_approach" and main_state.get("tournament_id")
-            and main_state.get("reserved_fixture_id") and main_state.get("overs") == 20
-            and not (main_state.get("is_bot_match") or main_state.get("official_event")
-                     or main_state.get("standalone_super_over"))
-            and bat.get("tg") and bowl.get("tg") and bat["tg"] != bowl["tg"]):
+    if so.get("tactical_model") == "so-tactics-v1":
         lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
                   f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
                   "🎮 Manual · Captains choose every delivery and shot"]
@@ -1370,6 +1380,8 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
         "bowlerRating": bowler_profile.get("bowl_rating"),
         "bowlerStyle": bowler_profile.get("bowl_style"),
         "bowlerHand": bowler_profile.get("bowl_hand"),
+        "batterHand": batter_profile.get("bat_hand"),
+        "tacticalMatchup": oc.get("tactical_matchup"),
     })
 
 
@@ -1389,7 +1401,8 @@ def _required_rate(target, runs, legal):
 def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
                      bat_traits=None, bowl_traits=None, free_hit=False,
                      legal=0, target=None, runs=0, shot=None,
-                     variation=None, length=None, delivery_repeat=0, wickets=0):
+                     variation=None, length=None, delivery_repeat=0, wickets=0,
+                     tactical_model=False):
     """Resolve ONE Super Over delivery — a single ball of /playmatch.
 
     Pure (no Telegram, no state mutation) so the balance can be simulated and
@@ -1461,11 +1474,15 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
         delivery_repeat=delivery_repeat,
         extras_mult=SO_EXTRAS_MULT,
         super_over=True,
+        tactical_super_over=bool(tactical_model),
         pressure=super_over_engine.chase_pressure(target, runs, legal, wickets),
     )
     activated = oc.get("traits_activated") or []
+    tactical = oc.get("tactical_matchup")
     oc = _normalize_outcome(oc)
     oc["traits_activated"] = activated
+    if tactical is not None:
+        oc["tactical_matchup"] = tactical
     return oc
 
 
@@ -1501,7 +1518,8 @@ async def _resolve_ball(context, mid, shot):
         free_hit=free_hit, legal=inn["legal"], target=so.get("target"),
         runs=inn["runs"], shot=shot,
         variation=inn["pending"]["delivery"], length=inn["pending"]["length"],
-        delivery_repeat=inn["repeat"], wickets=inn['wickets'])
+        delivery_repeat=inn["repeat"], wickets=inn['wickets'],
+        tactical_model=so.get("tactical_model")=="so-tactics-v1")
 
     main_state = so.get('main_state') or {}
     planned_tie = (int(main_state.get('_planned_super_overs') or 0) >= 2
@@ -1645,6 +1663,18 @@ async def _resolve_ball(context, mid, shot):
             f"<i>{html.escape(_name(so, so['bat_uid'], s_rid))} plays the {html.escape(shot)}</i>\n"
             f"{trait_tag}{html.escape(commentary)}{no_ball_tag}")
     inn["hype"] = _crowd_line(so, inn, otype, runs, out)
+    # Feedback is AFTER commitment/resolution, never an answer key on buttons.
+    # A good fit is not evidence that the ball was executed perfectly.
+    fit = oc.get("tactical_matchup")
+    if fit and extra_type not in ("Wide", "LegByes", "Leg Bye", "Byes"):
+        label = {"favourable":"Suitable choice", "risky":"Risky choice",
+                 "mixed":"Conditional choice"}.get(fit["quality"],"Conditional choice")
+        details = " ".join(fit.get("reasons") or [])
+        feedback = ("\n🧠 <b>" + label + "</b> · <i>" +
+                    html.escape(details) + "</i>")
+        # Preserve on the next prompt too, rather than disappearing after
+        # the ball animation; never claim it caused the sampled result.
+        inn["hype"] += feedback
 
     # Batters cross on odd runs — off the bat, off byes/leg byes, and off a
     # no-ball alike.
