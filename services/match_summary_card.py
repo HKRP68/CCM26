@@ -1010,10 +1010,8 @@ def _draw_result(img, draw, ts, winner_name, win_margin_text, accent, y=RESULT_Y
                   (s(RESULT_X1), s(y1)), (s(RESULT_X1 - 14), s(y1))],
                  fill=(*gold, 255))
 
-    head = headline.upper() if headline else f"{(winner_name or '—').upper()} WON"
-    tail = str(win_margin_text or "").upper().strip()
-    if tail.startswith("BY "):
-        head, tail = head + " BY", tail[3:]
+    from services.result_card_text import result_parts
+    head, tail = result_parts(winner_name, win_margin_text, headline=headline)
     f = _font_for(ts, "result", 32, family="headline")
     max_w = (RESULT_BEVELS[1][0] - RESULT_BEVELS[0][1]) - 40
     while (_tracked_w(draw, head + " " + tail, f, 1.6) > max_w

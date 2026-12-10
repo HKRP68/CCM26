@@ -297,7 +297,9 @@ def _draw_result(draw, x, y, w, text_settings, winner_name, win_margin_text):
     draw.polygon([(x, y + h), (x + 110, y + h), (x + 110, y)], fill=(255, 70, 50, 90))
     draw.polygon([(x + w, y + h), (x + w - 110, y + h), (x + w - 110, y)], fill=(0, 170, 255, 90))
     f = _font_for(text_settings, "result", 52, family="display")
-    txt = _text(text_settings, "result", f"{(winner_name or '—').upper()} WON {str(win_margin_text or '').upper()} 🏆").upper()
+    from services.result_card_text import result_parts
+    head, tail = result_parts(winner_name, win_margin_text)
+    txt = _text(text_settings, "result", f"{head} {tail}".strip() + " 🏆").upper()
     txt = _fit_text(draw, txt, f, w - 80, 10)
     tw = _tracked_width(draw, txt, f, 3)
     rx, ry = _xy(text_settings, "result", x + (w - tw) // 2, y + 8)

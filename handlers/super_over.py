@@ -1312,7 +1312,8 @@ def _turning_points(so):
 
 
 def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
-                     otype, extra_type, out, legal, sym, free_hit, commentary):
+                     otype, extra_type, out, legal, sym, free_hit, commentary,
+                     shot=None):
     """Append one resolved delivery to the innings' ball-by-ball log.
 
     Called immediately after the delivery has been scored (runs, wicket, extras
@@ -1347,6 +1348,13 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
         "scoreWickets": inn["wickets"],
         "symbol": sym,
         "commentary": commentary,
+        # Actual accepted inputs, never inferred from outcome or commentary.
+        "shot": shot,
+        "variation": (inn.get("pending") or {}).get("delivery"),
+        "length": (inn.get("pending") or {}).get("length"),
+        "pitch": so.get("pitch"),
+        "batterRosterId": s_rid,
+        "bowlerRosterId": inn.get("bowler_rid"),
     })
 
 
@@ -1609,7 +1617,7 @@ async def _resolve_ball(context, mid, shot):
         batter_name=_name(so, so['bat_uid'], s_rid),
         bowler_name=_name(so, so['bowl_uid'], inn['bowler_rid']),
         runs=runs, otype=otype, extra_type=extra_type, out=out,
-        legal=legal, sym=sym, free_hit=free_hit, commentary=commentary)
+        legal=legal, sym=sym, free_hit=free_hit, commentary=commentary, shot=shot)
     free_hit_tag = "🆓 <b>FREE HIT</b>\n" if free_hit else ""
     no_ball_tag = ("\n🆓 <i>Free hit coming up — only a run out can dismiss!</i>"
                    if (otype == "extra" and extra_type == "No Ball") else "")
@@ -2488,7 +2496,7 @@ def _final_reward_text(so, win, lose, prize, margin_text):
     lines = [
         "🏆 <b>MATCH RESULT</b>",
         f"{_mention(win['tg'], win['name'])} (<b>{html.escape(win['name'])}</b>) "
-        f"won the match {html.escape(margin_text)} <i>(Super Over)</i>.",
+        f"{html.escape(margin_text)} <i>(Super Over)</i>.",
     ]
     # Player of the Match — taken from the MAIN match performance (like /cipl).
     try:
