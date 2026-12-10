@@ -1857,6 +1857,12 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
         choice = rng.choice(("1", "2"))
     kind, number = controlled.margin_request(margin_type, margin_value)
     tour = session.get(Tournament, tm.tournament_id)
+    league = (session.get(ChallengeLeague, tour.league_id)
+              if tour and tour.league_id else None)
+    # Both score-only and full simulation use six-ball overs. Reject Hundred
+    # before generating any totals rather than storing incorrect NRR/evidence.
+    if league and (league.match_format or "").strip().casefold() == "the100":
+        raise ValueError("The Hundred requires 100-ball simulation, which is not supported yet.")
     overs = (tour.overs if tour else None) or 20
     first_slot = "1"
     if kind == "auto" and not full_scorecard:

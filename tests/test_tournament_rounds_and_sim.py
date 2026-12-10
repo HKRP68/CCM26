@@ -286,6 +286,26 @@ class SimulateTests(RoundCase):
         self.assertEqual("scheduled", fx.status)
         self.assertIsNone(fx.scorecard_json)
 
+    def test_hundred_rejected_before_any_result_is_recorded(self):
+        from models import ChallengeLeague, TournamentPlayerStats
+        league = self.session.get(ChallengeLeague, self.tour.league_id)
+        league.match_format = "The100"
+        self.session.commit()
+        fx = self.fixtures(1)[0]
+        for options in ({}, {"full_scorecard": True},
+                        {"margin_type": "runs", "margin_value": 15},
+                        {"full_scorecard": True, "margin_type": "wickets", "margin_value": 5}):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, "Hundred.*100-ball"):
+                    self.ts.simulate_fixture(self.session, fx.id, "1", **options)
+                self.assertEqual("scheduled", fx.status)
+                self.assertIsNone(fx.inn1_runs)
+                self.assertIsNone(fx.inn2_runs)
+                self.assertIsNone(fx.scorecard_json)
+                self.assertIsNone(fx.winner_team_id)
+                self.assertFalse(self.session.query(TournamentPlayerStats).filter_by(
+                    tournament_id=self.tour.id).count())
+
     def test_full_simulated_fixture_has_reconciled_player_stats(self):
         import json
         from models import ChallengePlayer, TournamentPlayerStats, User
@@ -297,7 +317,9 @@ class SimulateTests(RoundCase):
             user = User(telegram_id=tg, first_name=team.name)
             self.session.add(user)
             team.owner_tg_id = tg
-            for i, role in enumerate(["Wicket Keeper"] + ["Batsman"]*5 + ["Bowler"]*5):
+            # Shared XI validation accepts role aliases; the delivery model
+            # must accept the identical XI instead of rejecting its bowlers.
+            for i, role in enumerate(["WK"] + ["Batsman"]*5 + ["Bowl"]*3 + ["ALR"]*2):
                 self.session.add(ChallengePlayer(team_id=team.challenge_team_id,
                     name=f"{team.name} {i}", sort_order=i,
                     details_json=json.dumps(dict(category=role, rating=85,
@@ -321,6 +343,32 @@ class SimulateTests(RoundCase):
             self.assertEqual(runs, sum(x["bowl_runs"] for x in bowl))
             self.assertEqual(wkts, sum(x["bowl_wickets"] for x in bowl))
             self.assertEqual(balls, sum(x["bowl_balls"] for x in bowl))
+        from engine.context_commentary import build_feed
+        from services.record_telemetry import analyse
+        from services.tournament_editorial_evidence import match_facts
+        detail = lines[0]["record_detail"]
+        analysis = analyse(detail, lines)
+        self.assertNotIn("invalid_reason", analysis)
+        for i in (1, 2):
+            events = [e for e in detail["deliveries"] if e["innings"] == i]
+            runs, wkts, balls = (getattr(fx, f"inn{i}_{key}")
+                                 for key in ("runs", "wickets", "balls"))
+            lost = 0
+            for event in events:
+                self.assertEqual(lost + 1, event["wicket_number"])
+                lost += int(event["wicket"])
+            self.assertEqual(wkts, lost)
+            stands = [s for s in analysis["partnerships"] if s["innings"] == i]
+            self.assertEqual(len(stands), len({s["wicket"] for s in stands}))
+            self.assertEqual(runs, sum(s["runs"] for s in stands))
+            self.assertEqual(balls, sum(s["balls"] for s in stands))
+            self.assertEqual(wkts, sum(s["closed"] for s in stands))
+            self.assertEqual(balls, len(build_feed(detail, innings=i, runs=runs,
+                wickets=wkts, legal_balls=balls, limit=balls)))
+        facts = match_facts(fx)
+        self.assertFalse(any("unavailable or unreconciled" in fact for fact in facts))
+        self.assertTrue(any("powerplay:" in fact for fact in facts))
+        self.assertTrue(any("added" in fact and "for wicket" in fact for fact in facts))
         stats = self.session.query(TournamentPlayerStats).filter_by(
             tournament_id=self.tour.id).all()
         self.assertEqual(22, len(stats))

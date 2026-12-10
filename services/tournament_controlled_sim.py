@@ -114,11 +114,11 @@ def _line(player, team, uid, first):
 
 def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng, chase=False):
     from services.record_telemetry import phase
+    from services.xi_rules import _category_is_bowling_option, _category_is_keeper
     runs, wickets, balls = totals
     # Five best eligible bowlers rotate; this honors the standard per-bowler
     # quota (ceil(overs/5)) and prevents consecutive overs by the same bowler.
-    eligible = [p for p in bowl if str(p.get("category", "")).lower().replace("-", " ") in
-                ("bowler", "all rounder", "allrounder")]
+    eligible = [p for p in bowl if _category_is_bowling_option(p.get("category"))]
     eligible.sort(key=lambda p: p.get("bowl_rating", 0), reverse=True)
     if len(eligible) < 5:
         raise ValueError(f"{opponent} needs five bowling options.")
@@ -199,9 +199,12 @@ def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng
                    bowler_id=b.get("player_id"), bid=str(bid), bowler_style=b.get("bowl_style"),
                    pair=[dict(name=x["name"], rid=x["roster_id"]) for x in (p, q)],
                    legal=True, team_runs=n, bat_runs=n, faced=1, conceded=n,
-                   wicket=wicket, bowler_wicket=wicket, wicket_number=wickets-remaining_w,
+                   # Number the stand before applying the wicket, including
+                   # its dismissal ball (record_telemetry.capture convention).
+                   wicket=wicket, bowler_wicket=wicket,
+                   wicket_number=wickets-remaining_w + 1 - int(wicket),
                    how=how, fielder=fielder["name"] if fielder else None,
-                   keeper=bool(fielder and str(fielder.get("category","")).lower().replace(" ","") == "wicketkeeper"),
+                   keeper=bool(fielder and _category_is_keeper(fielder.get("category"))),
                    simulated=True)
         if fielder:
             row.update(fielder_rid=fielder["roster_id"], fielder_id=fielder.get("player_id"))

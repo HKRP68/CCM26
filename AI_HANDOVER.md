@@ -1,3 +1,11 @@
+## 2026-12-10 — PR #615 review corrections
+
+- Addressed all three reported P2 findings on feature/tournament-controlled-simulation: use the same bowling-role predicate as the XI validator (including Bowl/ALR), use the matching keeper predicate for fielding evidence, reject The Hundred before any six-ball simulation is persisted, and number every delivery by the partnership active before the ball.
+- Extended tests/test_tournament_rounds_and_sim.py: Hundred rejection in automatic/explicit, full/score-only modes without result mutation; actual alias-role squad simulation; partnership reconciliation, complete commentary replay and editorial phase/partnership facts.
+- Decision: Hundred is rejected in score-only and legacy automatic simulation as well as full mode, since all use six-ball totals. No changes to interactive Hundred gameplay.
+- Baseline blocked: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/feature/tournament-controlled-simulation failed (exit 128, Could not resolve host: github.com). No repository checkout or full pytest execution available. Review reproductions are from the existing PR review, not independently executed here.
+- Next: run python -m pytest --asyncio-mode=auto tests/test_tournament_rounds_and_sim.py tests/test_tournament_player_incremental.py on a checkout; confirm review/CI before merge. No main-branch change.
+
 ## 2026-12-10 — Controlled tournament simulations with full scorecards
 
 - Schedule simulation form now accepts automatic margin or a positive exact runs/wickets margin (wickets capped at ten). Full scorecard is the default web option; score-only is explicit. Legacy Telegram /tsim remains score-only for compatibility.
