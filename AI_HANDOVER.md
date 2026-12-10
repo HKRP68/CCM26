@@ -1,3 +1,54 @@
+## 2026-12-10 — PR #615 review corrections (round 2: CodeRabbit + remaining)
+
+Addressed the review findings on `feature/tournament-controlled-simulation`. The
+three Codex P2s (bowling predicate, Hundred guard, partnership numbering) were
+already fixed by commit 44095fd and verified still-correct; no further change.
+The eight CodeRabbit findings were fixed:
+
+- **Completed work (this round):**
+  - #4 `AI_HANDOVER.md` — clarified legacy `/tsim` no longer simulates The Hundred.
+  - #9 `services/tournament_service.py` `simulate_fixture` — a missing over quota
+    still defaults to 20, but an explicit `0` now reaches `score_plan` and is
+    rejected; legacy auto score-only keeps `quota or 20`.
+  - #10/#11 `templates/_tournament_macros.html` `simulate_form` — margin/mode
+    controls now have labels tied by unique per-fixture `for`/`id`; Full scorecard
+    is only offered (and only the default) when **both** teams have a Challenge
+    League squad, otherwise Score only is shown and selected (Lets Play fixtures).
+  - #8 (Major) `record_manual_result` — non-Studio path now takes the tournament
+    `FOR UPDATE` lock and refreshes the fixture before the status check, closing
+    the race where a manual submit and a full simulation both passed the gate and
+    left orphaned simulated player aggregates.
+  - #6 `services/record_telemetry.py` — `analyse()` reconciles evidence by roster
+    id when every delivery and line carries one (falls back to name for older
+    evidence); `capture()` now also stores `dismissed_rid`. Stops same-named
+    opposing players being merged and the evidence being wrongly discarded.
+  - #7 `models.py` / `database.py` / `tournament_service.py` — new
+    `tournament_matches.sim_teams_swapped` flag records the wicket-win slot swap;
+    `delete_tournament_match` swaps the slots back and clears it, and a real
+    replay clears it. Schedule order is restored when a simulated result is removed.
+  - #5 `services/bot_xi_builder.py` / `tournament_controlled_sim.py` — added
+    `legal_challenge_xi()`, a bounded (≤18-player) exhaustive legal-XI search used
+    as a fallback in `load_xi` when the greedy builder's single-swap repair can't
+    reach a squad's only two-swap legal XI.
+
+- **Modified files:** `AI_HANDOVER.md`, `services/tournament_service.py`,
+  `services/record_telemetry.py`, `services/bot_xi_builder.py`,
+  `services/tournament_controlled_sim.py`, `templates/_tournament_macros.html`,
+  `models.py`, `database.py`, and tests `tests/test_tournament_rounds_and_sim.py`,
+  `tests/test_bot_xi_builder.py`.
+
+- **Tests:** `pip install "pytest-asyncio<1"`; run with `--asyncio-mode=auto`.
+  Focused suites green: `tests/test_tournament_rounds_and_sim.py` (56),
+  `tests/test_record_telemetry.py`, `tests/test_tournament_awards.py`,
+  `tests/test_bot_xi_builder.py` (20), plus awards/editorial/evidence/context —
+  141 passed together. New regression tests: wicket-win slot restore on removal,
+  zero-over rejection, and the two-swap legal-XI fallback. Full-suite baseline
+  comparison pending in this session.
+
+- **Known bugs:** none introduced. Pre-existing cross-suite pollution noted in
+  the repo guidance (`tests/_module_swap.py`) still applies; baseline taken per
+  suite, not whole-run.
+
 ## 2026-12-10 — PR #615 review corrections
 
 - Addressed all three reported P2 findings on feature/tournament-controlled-simulation: use the same bowling-role predicate as the XI validator (including Bowl/ALR), use the matching keeper predicate for fielding evidence, reject The Hundred before any six-ball simulation is persisted, and number every delivery by the partnership active before the ball.
@@ -10,7 +61,7 @@
 
 - Schedule simulation form now accepts automatic margin or a positive exact runs/wickets margin (wickets capped at ten). Full scorecard is the default web option; score-only is explicit. Legacy Telegram /tsim remains score-only for compatibility.
 - New services/tournament_controlled_sim.py: conditional legal-delivery scorecard model, separate from interactive CIPL. Exact scoreline constraints, batting order, bounded run feasibility, rating-weighted deliveries, legal bowler rotation, batting/bowling lines, POTM and simulated delivery evidence. Uses registered franchise owner for existing stats FK, valid saved XI when available, otherwise legal fit squad XI. Missing/illegal squads fail full simulation rather than inventing players. Supports six-ball formats up to 50 overs; no wides/no-balls, human captaincy, injuries or user rewards generated. Run cap is format-specific (six runs per legal ball).
-- services/tournament_service.py: records full scorecard and result text before standings, player aggregates, bracket, awards, record reconciliation and result publications; keeps existing simulated replay behavior. No actual Match row or career reward is manufactured. Score-only legacy unchanged except result text available before publication.
+- services/tournament_service.py: records full scorecard and result text before standings, player aggregates, bracket, awards, record reconciliation and result publications; keeps existing simulated replay behavior. No actual Match row or career reward is manufactured. Score-only legacy behaviour is unchanged except (a) result text is available before publication and (b) The Hundred is now rejected up front — legacy automatic `/tsim` no longer simulates Hundred fixtures, because this simulator only produces six-ball totals (see the 2026-12-10 correction entry and the guard in `services/tournament_service.py`).
 - admin.py and templates/_tournament_macros.html: validated form options, no arbitrary UI run cap, wicket min/max, clear mode selector and generated-stat disclosure.
 - Added regression tests in tests/test_tournament_rounds_and_sim.py for either batting orientation, exact margins, invalid input, player/team totals, full stat rebuild and removal.
 - Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/main failed with Could not resolve host: github.com (exit 128). Cannot run checkout baseline/pytest here. Next: python -m pytest --asyncio-mode=auto tests/test_tournament_rounds_and_sim.py tests/test_tournament_table_admin.py tests/test_tournament_studio.py tests/test_tournament_player_incremental.py on checkout. Verify real replay replaces simulated stats once, no side effects on human records, admin UI for a full squad, and stage/qualification/record publications. Do not merge before CI/staging review.

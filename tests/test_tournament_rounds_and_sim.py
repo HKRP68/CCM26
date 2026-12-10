@@ -277,6 +277,25 @@ class SimulateTests(RoundCase):
             self.assertIn(f"by {number} {kind}", fx.result_text)
             self.assertTrue(fx.is_simulated)
 
+    def test_wicket_win_slot_swap_is_restored_when_the_result_is_removed(self):
+        # A wicket win is a chase: the loser bats first, so the fixture swaps its
+        # two slots to keep innings 1 in slot 1. Removing the result must put the
+        # scheduled order back so the Record form asks for the same side first.
+        fx = self.fixtures(1)[0]
+        original = (fx.team1_id, fx.team2_id)
+        self.ts.simulate_fixture(self.session, fx.id, "1", rng=random.Random(5),
+                                 margin_type="wickets", margin_value=4)
+        self.session.flush()
+        # Slots swapped while the result stands; innings 1 belongs to slot 1.
+        self.assertTrue(fx.sim_teams_swapped)
+        self.assertEqual((fx.team1_id, fx.team2_id), (original[1], original[0]))
+        self.assertEqual(fx.winner_team_id, original[0])  # team "1" won the chase
+        self.ts.delete_tournament_match(self.session, fx.id)
+        self.session.flush()
+        self.assertEqual("scheduled", fx.status)
+        self.assertFalse(fx.sim_teams_swapped)
+        self.assertEqual((fx.team1_id, fx.team2_id), original)
+
     def test_invalid_wicket_margin_does_not_change_fixture(self):
         fx = self.fixtures(1)[0]
         for value in (0, 11, "-1", "2.5"):
@@ -284,6 +303,19 @@ class SimulateTests(RoundCase):
                 self.ts.simulate_fixture(self.session, fx.id, "1",
                     margin_type="wickets", margin_value=value)
         self.assertEqual("scheduled", fx.status)
+        self.assertIsNone(fx.scorecard_json)
+
+    def test_zero_over_quota_is_rejected_in_controlled_mode(self):
+        # A configured zero-over quota must reach validation in the controlled
+        # path rather than being silently defaulted to 20.
+        self.tour.overs = 0
+        self.session.flush()
+        fx = self.fixtures(1)[0]
+        with self.assertRaises(ValueError):
+            self.ts.simulate_fixture(self.session, fx.id, "1",
+                                     margin_type="runs", margin_value=10)
+        self.assertEqual("scheduled", fx.status)
+        self.assertIsNone(fx.inn1_runs)
         self.assertIsNone(fx.scorecard_json)
 
     def test_hundred_rejected_before_any_result_is_recorded(self):

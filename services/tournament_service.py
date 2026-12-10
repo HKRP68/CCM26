@@ -1498,6 +1498,12 @@ def delete_tournament_match(session, tournament_match_id):
     if tm.match_no and tm.match_no > 0:
         # A real scheduled/knockout fixture — revert it to a pending fixture so the
         # pair can replay it, rather than dropping it from the schedule entirely.
+        # A simulated result may have swapped the two slots so the side batting
+        # first showed in slot 1; undo that so the schedule's original order (and
+        # the Record result form) returns to how it was before the simulation.
+        if tm.sim_teams_swapped:
+            tm.team1_id, tm.team2_id = tm.team2_id, tm.team1_id
+            tm.sim_teams_swapped = False
         tm.status = "scheduled"
         tm.is_simulated = False
         tm.replay_claimed_at = None
@@ -1544,6 +1550,14 @@ def record_manual_result(session, fixture_id, *,
         active = active_stage(session, tm.tournament_id)
         if active is None or active.id != tm.tournament_stage_id:
             raise ValueError("This fixture does not belong to the active stage.")
+    else:
+        # Non-Studio fixture: take the tournament lock and refresh the fixture
+        # before checking its status, so a manual submit and a full simulation
+        # (which also locks the tournament) can't both pass the "scheduled" gate
+        # and double-record — the second write would otherwise leave orphaned
+        # simulated player aggregates behind the later result.
+        session.query(Tournament).filter_by(id=tm.tournament_id).with_for_update().first()
+        session.refresh(tm)
     if tm.status == "completed":
         raise ValueError("This fixture is already completed — remove its result "
                          "first to re-enter it.")
@@ -1556,8 +1570,10 @@ def record_manual_result(session, fixture_id, *,
     if not tm.team1_id or not tm.team2_id:
         raise ValueError("Both teams must be set before recording a result.")
 
-    if simulation_first_slot == "2" and simulated:
+    swapped = bool(simulated and simulation_first_slot == "2")
+    if swapped:
         tm.team1_id, tm.team2_id = tm.team2_id, tm.team1_id
+    tm.sim_teams_swapped = swapped
     i1r = max(0, int(inn1_runs or 0))
     i2r = max(0, int(inn2_runs or 0))
     i1w = max(0, min(10, int(inn1_wickets or 0)))
@@ -1863,13 +1879,18 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     # before generating any totals rather than storing incorrect NRR/evidence.
     if league and (league.match_format or "").strip().casefold() == "the100":
         raise ValueError("The Hundred requires 100-ball simulation, which is not supported yet.")
-    overs = (tour.overs if tour else None) or 20
+    quota = tour.overs if tour else None
     first_slot = "1"
     if kind == "auto" and not full_scorecard:
+        # Legacy automatic score-only: a missing/zero quota still defaults to 20.
+        overs = quota or 20
         totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng)
         kind = "wickets" if choice == "2" else "runs"
         number = 10 - totals2[1] if kind == "wickets" else totals1[0] - totals2[0]
     else:
+        # Controlled path: default only a *missing* quota, so an explicit zero
+        # reaches score_plan and is rejected instead of silently becoming 20.
+        overs = quota if quota is not None else 20
         first_slot, totals1, totals2, kind, number = controlled.score_plan(
             overs, choice, kind, number, rng)
     teams = {slot: session.get(TournamentTeam, team_id)
@@ -2066,6 +2087,9 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
             # set in motion before the real one is written over it.
             _retract_simulated(session, tm)
         tm.is_simulated = False
+        # The real match sets the batting order below, so drop any slot swap a
+        # simulated result left on the fixture.
+        tm.sim_teams_swapped = False
         tm.replay_claimed_at = None
         tm.match_id = match_id
         tm.team1_id = t_inn1.id if t_inn1 else None

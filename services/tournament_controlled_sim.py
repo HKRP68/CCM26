@@ -70,7 +70,7 @@ def load_xi(session, tour, team):
     """Select an actual, fit, rule-valid franchise XI, not fabricated players."""
     from models import ChallengePlayer, User, UserTeamLastXI
     from services import tournament_service, xi_rules, injury_service
-    from services.bot_xi_builder import build_challenge_bot_xi
+    from services.bot_xi_builder import build_challenge_bot_xi, legal_challenge_xi
     from services.cipl_match import cp_to_player_dict
     if not team.challenge_team_id:
         raise ValueError("Full scorecard simulation currently requires Challenge League squads.")
@@ -97,6 +97,13 @@ def load_xi(session, tour, team):
     if not xi_rules.validate_challenge_xi(xi, *args)[0]:
         xi = build_challenge_bot_xi(squad, *args)
     valid, error = xi_rules.validate_challenge_xi(xi, *args)
+    if not valid:
+        # The greedy builder only repairs with single swaps, so a squad whose
+        # one legal XI needs two coordinated swaps falls through to a bounded
+        # exhaustive search before full simulation is refused.
+        fallback = legal_challenge_xi(squad, *args)
+        if fallback:
+            xi, valid, error = fallback, True, ""
     if not valid:
         raise ValueError(f"{team.name}: {error}")
     return owner.id, [cp_to_player_dict(p) for p in xi]

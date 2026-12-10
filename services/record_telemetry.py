@@ -96,6 +96,9 @@ def capture(state, before, outcome, *, dismissed=None):
             row["fielder_id"] = candidates[0].get("player_id")
     if wicket and dismissed_rid != before['rid']:
         row['dismissed_batter'] = dismissed.get('name')
+        # Carry the roster id too, so reconciliation can credit the out by id
+        # even when two players share a display name.
+        row['dismissed_rid'] = dismissed_rid
     stream.append(row)
 
 
@@ -127,16 +130,36 @@ def analyse(detail, lines=None):
     # partnership or fielding evidence official. Require event totals to agree
     # whenever the innings were observed from the start.
     if lines is not None and events and all(x.get('complete') for x in (detail.get('innings_starts') or {}).values()):
+        # Reconcile by roster id when every delivery and scorecard line carries
+        # one (simulated innings, and real innings once ids are recorded), so two
+        # opposing players who share a display name are not merged into a single
+        # bucket — which would flag a false mismatch and discard the evidence.
+        # Older evidence without ids keeps name-based reconciliation.
+        def _nz(v):
+            return v not in (None, "")
+        use_ids = (all(_nz(e.get('rid')) and _nz(e.get('bid')) for e in events)
+                   and all(_nz(e.get('dismissed_rid')) for e in events if e.get('dismissed_batter'))
+                   and all(_nz(line.get('roster_id')) for line in lines))
+        def _bat_key(e):
+            return str(e.get('rid')) if use_ids else e.get('batter')
+        def _bowl_key(e):
+            return str(e.get('bid')) if use_ids else e.get('bowler')
+        def _out_key(e):
+            if use_ids:
+                return str(e.get('dismissed_rid') or e.get('rid'))
+            return e.get('dismissed_batter') or e.get('batter')
+        def _line_key(line):
+            return str(line.get('roster_id')) if use_ids else line.get('name')
         totals = defaultdict(lambda:dict(bat_runs=0,bat_balls=0,bowl_runs=0,bowl_balls=0,bowl_wickets=0,outs=0))
         for event in events:
-            b=totals[event.get('batter')]
+            b=totals[_bat_key(event)]
             b['bat_runs']+=event['bat_runs'];b['bat_balls']+=event['faced']
             if event['wicket']:
-                totals[event.get('dismissed_batter') or event.get('batter')]['outs'] += 1
-            b=totals[event.get('bowler')]
+                totals[_out_key(event)]['outs'] += 1
+            b=totals[_bowl_key(event)]
             b['bowl_runs']+=event['conceded'];b['bowl_balls']+=int(event['legal']);b['bowl_wickets']+=int(event['bowler_wicket'])
         for line in lines:
-            counts=totals.get(line.get('name'))
+            counts=totals.get(_line_key(line))
             if counts is None:
                 continue
             mismatch=any(counts[k]!=int(line.get(k) or 0) for k in ('bat_runs','bat_balls','bowl_runs','bowl_balls','bowl_wickets'))
