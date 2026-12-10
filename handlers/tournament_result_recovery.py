@@ -200,6 +200,9 @@ def _apply(mid, fixture_id, tid, short, first, second, admin_tg, *, stale_confir
                     (fx.status == "live" and fx.match_id == mid) or
                     (fx.status == "scheduled" and fx.match_id is None))):
             raise RecoveryError("Fixture changed, is already completed, or is not a league fixture.")
+        from services.tournament_live_reset import was_reset_attempt
+        if was_reset_attempt(session, fx.id, mid):
+            raise RecoveryError("This attempt was explicitly reset by an administrator.")
         if fx.match_id is None and _candidate_ids(session, tid, fx.id) != {mid}:
             raise RecoveryError("Released fixture no longer has a unique original match.")
         teams = [session.get(TournamentTeam, x) for x in (fx.team1_id, fx.team2_id)]

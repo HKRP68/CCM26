@@ -1205,7 +1205,7 @@ def _run_tournament_super_over(seed, record_result):
     saved_record, saved_release = (ts.record_tournament_match,
                                    lss.release_fixture)
     ts.record_tournament_match = fake_record
-    lss.release_fixture = lambda session, fixture_id: released.append(fixture_id)
+    lss.release_fixture = lambda session, fixture_id, **kwargs: released.append(fixture_id)
     try:
         ctx = FakeContext()
         state = _tournament_tied_state()

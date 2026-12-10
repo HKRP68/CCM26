@@ -224,13 +224,14 @@
         {% if fx.status != 'scheduled' %}
           <div class="teams-versus">
             <div class="team-block">{{ team_badge(t1, 42) }}<div class="team-name-display">{{ t1.name if t1 else 'TBD' }}</div>
-              <div class="score-display">{{ fx.inn1_runs }}/{{ fx.inn1_wickets }}</div></div>
+              {% if fx.inn1_runs is not none and fx.inn1_wickets is not none %}<div class="score-display">{{ fx.inn1_runs }}/{{ fx.inn1_wickets }}</div>{% endif %}</div>
             <div class="vs-divider">VS</div>
             <div class="team-block">{{ team_badge(t2, 42) }}<div class="team-name-display">{{ t2.name if t2 else 'TBD' }}</div>
-              <div class="score-display">{{ fx.inn2_runs }}/{{ fx.inn2_wickets }}</div></div>
+              {% if fx.inn2_runs is not none and fx.inn2_wickets is not none %}<div class="score-display">{{ fx.inn2_runs }}/{{ fx.inn2_wickets }}</div>{% endif %}</div>
           </div>
           {% if fx.result_text %}<div class="result-banner"><i class="fas fa-trophy"></i> {{ fx.result_text }}</div>{% endif %}
           <div class="fixture-footer">
+            {% if fx.status == 'live' and fx.match_no %}<a class="action-btn danger-btn" href="{{ url_for('admin_tournament_fixture_confirm_delete', tournament_id=t.id, fixture_id=fx.id, via='reset_live', return_to='schedule') }}"><i class="fas fa-rotate-left"></i> Return to Scheduled</a>{% endif %}
             {% if not stage %}
             <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form"
                   onsubmit="return confirm({% if fx.status == 'completed' %}'Delete this completed fixture? Its result is removed and the points table, NRR and player stats are rebuilt without it.'{% else %}'Delete this live fixture? The match being played will no longer count for it.'{% endif %});">
@@ -330,6 +331,7 @@
         </div>
         {% else %}
         <div class="fixture-footer">
+          {% if fx.status == 'live' and fx.match_no %}<a class="action-btn danger-btn" href="{{ url_for('admin_tournament_fixture_confirm_delete', tournament_id=t.id, fixture_id=fx.id, via='reset_live', return_to='schedule') }}"><i class="fas fa-rotate-left"></i> Return to Scheduled</a>{% endif %}
           {% if not stage %}
           <form method="POST" action="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="inline-form"
                   onsubmit="return confirm({% if fx.status == 'completed' %}'Delete this completed fixture? Its result is removed and the points table, NRR and player stats are rebuilt without it.'{% else %}'Delete this live fixture? The match being played will no longer count for it.'{% endif %});">

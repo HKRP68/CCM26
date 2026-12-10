@@ -213,6 +213,76 @@ class AdminFixtureAndResetTests(unittest.TestCase):
         # A numbered fixture goes back to unplayed rather than leaving the schedule.
         self.assertEqual("scheduled", self.session.get(TournamentMatch, fid).status)
 
+    def test_live_fixture_reset_preserves_schedule_and_rejects_stale_attempt(self):
+        from models import TournamentMatch, Match, User
+        from services.tournament_live_reset import was_reset_attempt
+        from services import tournament_service, league_schedule_service
+        u1 = User(telegram_id=660_000 + next(_PID), first_name="A")
+        u2 = User(telegram_id=660_000 + next(_PID), first_name="B")
+        self.session.add_all([u1, u2])
+        self.session.flush()
+        fx = self.fixture(status="live")
+        old = Match(user1_id=u1.id, user2_id=u2.id, status="active",
+                    tournament_id=self.tour.id)
+        self.session.add(old)
+        self.session.flush()
+        fx.match_id, fx.pitch_type, fx.venue = old.id, "dry", "Test ground"
+        fx.inn1_runs = 12
+        self.session.commit()
+        fid, mid, number = fx.id, old.id, fx.match_no
+        url = f"/tournaments/{self.tour.id}/fixtures/{fid}/reset-live"
+        response = self.client.post(url)
+        self.assertIn("confirm-delete", response.headers["Location"])
+        page = self.client.get(response.headers["Location"]).get_data(as_text=True)
+        self.assertIn("Yes, return to Scheduled", page)
+        self.session.expire_all()
+        self.assertEqual("live", self.session.get(TournamentMatch, fid).status)
+        response = self.client.post(url, data={"confirmed": "1",
+            "expected_match_id": str(mid), "return_to": "schedule"})
+        self.assertTrue(response.headers["Location"].endswith(self.schedule_url()))
+        self.session.expire_all()
+        fx = self.session.get(TournamentMatch, fid)
+        self.assertEqual(("scheduled", number, "dry", "Test ground", 1),
+                         (fx.status, fx.match_no, fx.pitch_type, fx.venue, fx.round_no))
+        self.assertEqual((self.a.id, self.b.id), (fx.team1_id, fx.team2_id))
+        self.assertIsNone(fx.match_id)
+        self.assertIsNone(fx.inn1_runs)
+        self.assertIsNone(self.session.get(Match, mid).tournament_id)
+        self.assertTrue(was_reset_attempt(self.session, fid, mid))
+        self.assertIsNone(tournament_service.record_tournament_match(self.session,
+            {"tournament_id": self.tour.id, "reserved_fixture_id": fid, "match_id": mid}))
+        new = Match(user1_id=u1.id, user2_id=u2.id, status="active",
+                    tournament_id=self.tour.id)
+        self.session.add(new)
+        self.session.flush()
+        fx.status, fx.match_id = "live", new.id
+        self.session.commit()
+        self.assertFalse(was_reset_attempt(self.session, fid, new.id))
+        league_schedule_service.release_fixture(self.session, fid, match_id=mid)
+        self.session.commit()
+        self.client.post(url, data={"confirmed": "1", "expected_match_id": str(mid)})
+        self.session.expire_all()
+        self.assertEqual("live", self.session.get(TournamentMatch, fid).status)
+        self.assertEqual(new.id, self.session.get(TournamentMatch, fid).match_id)
+
+    def test_unbound_live_fixture_reset(self):
+        from models import TournamentMatch
+        fx = self.fixture(status="live")
+        fid = fx.id
+        self.client.post(f"/tournaments/{self.tour.id}/fixtures/{fid}/reset-live",
+                         data={"confirmed": "1", "expected_match_id": ""})
+        self.session.expire_all()
+        self.assertEqual("scheduled", self.session.get(TournamentMatch, fid).status)
+
+    def test_completed_fixture_cannot_be_reset_live(self):
+        from models import TournamentMatch
+        fx = self.fixture(status="completed")
+        fid = fx.id
+        self.client.post(f"/tournaments/{self.tour.id}/fixtures/{fid}/reset-live",
+                         data={"confirmed": "1", "expected_match_id": ""})
+        self.session.expire_all()
+        self.assertEqual("completed", self.session.get(TournamentMatch, fid).status)
+
     def test_reset_user_flags_the_account_for_debut(self):
         from models import User, UserStats
         user = User(telegram_id=660_000 + next(_PID), first_name="Resettable",

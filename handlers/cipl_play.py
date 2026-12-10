@@ -1611,7 +1611,7 @@ async def _forfeit_live_match(context, mid, state, expected):
         if rfx:
             try:
                 from services import league_schedule_service
-                league_schedule_service.release_fixture(session, rfx)
+                league_schedule_service.release_fixture(session, rfx, match_id=mid)
             except Exception:
                 logger.exception("releasing reserved fixture failed for match %s", mid)
         session.commit()
@@ -1935,7 +1935,7 @@ def _release_launch_reservations(draft):
     try:
         if fixture_id:
             from services import league_schedule_service
-            league_schedule_service.release_fixture(session, fixture_id)
+            league_schedule_service.release_fixture(session, fixture_id, match_id=draft.get("match_id"))
         if tour_match_id:
             from services.cl_tour_service import unlink_match_from_cl_tour
             unlink_match_from_cl_tour(session, tour_match_id)
@@ -6573,7 +6573,9 @@ async def _complete_match(context, mid, state, *, recovery=False):
             # No-op for casual Challenge League matches (no tournament_id in state).
             # A tie reaching here did NOT go to a Super Over, so it is recorded as a tie.
             try:
-                if state.get("tournament_id"):
+                from services.tournament_live_reset import was_reset_attempt
+                if state.get("tournament_id") and not was_reset_attempt(
+                        session, state.get("reserved_fixture_id"), mid):
                     from services import tournament_service
                     tm = tournament_service.record_tournament_match(
                         session, state, defer_publications=not recovery)

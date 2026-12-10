@@ -1892,6 +1892,10 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
         return None
 
     match_id = state.get("match_id")
+    from services.tournament_live_reset import was_reset_attempt
+    if was_reset_attempt(session, state.get("reserved_fixture_id"), match_id):
+        logger.info("Ignoring reset tournament attempt %s", match_id)
+        return None
     # Idempotency is on a *completed* row: a fixture is bound to its match id the
     # moment the match launches (``bind_fixture_match``), so "a row already
     # carries this match id" on its own only means "this match is under way" —

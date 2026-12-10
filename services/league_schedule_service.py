@@ -1709,7 +1709,7 @@ def heal_live_fixtures(session, tournament_id=None, grace_minutes=180):
     return healed
 
 
-def release_fixture(session, fixture_id):
+def release_fixture(session, fixture_id, *, match_id=None):
     """Revert a reserved fixture (live -> scheduled) when a match is abandoned.
 
     Clears the bound match id along with the status: the fixture is open again,
@@ -1721,6 +1721,10 @@ def release_fixture(session, fixture_id):
     from models import TournamentMatch
     if not fixture_id:
         return
+    if match_id is not None:
+        from services.tournament_live_reset import was_reset_attempt
+        if was_reset_attempt(session, fixture_id, match_id):
+            return
     (session.query(TournamentMatch)
      .filter(TournamentMatch.id == int(fixture_id),
              TournamentMatch.status == "live")

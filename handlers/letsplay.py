@@ -2259,7 +2259,7 @@ def _release_lpt_fixture(draft):
     session = get_session()
     try:
         from services import league_schedule_service
-        league_schedule_service.release_fixture(session, fixture_id)
+        league_schedule_service.release_fixture(session, fixture_id, match_id=(draft or {}).get("match_id"))
         session.commit()
     except Exception:
         session.rollback()

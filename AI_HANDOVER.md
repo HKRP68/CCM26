@@ -1,3 +1,12 @@
+## 2026-12-10 — Admin return live fixture to Scheduled
+
+- New services/tournament_live_reset.py and authenticated POST in admin.py, with explicit server confirmation and expected linked match ID. Keeps numbered schedule/stage/round/teams/pitch/venue, clears attempt fields, detaches the old Match from official tournament accounting without deleting evidence or stopping the separate Telegram game. Refuses completed fixtures, inactive Studio stages, changed attempts and finished linked results needing review.
+- Schedule and Overview show Return to Scheduled for live numbered fixtures; null live scores no longer render None/None. Existing fixture delete remains distinct.
+- Completion and release paths in tournament_service, league_schedule_service, CIPL, Lets Play, Super Over and result-only recovery consult reset evidence; older attempts are excluded. Audit markers are retained in AdminLog.
+- Added regression cases in tests/test_admin_fixture_delete_and_reset.py: linked and unbound live reset, schedule metadata, stale callbacks and completed protection; adjusted Super Over release mock for the match identity keyword.
+- Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/main failed (Could not resolve host: github.com); no checkout/baseline or pytest run possible in this session. Next: run python -m pytest --asyncio-mode=auto tests/test_admin_fixture_delete_and_reset.py tests/test_tournament_table_admin.py tests/test_super_over.py tests/test_tournament_result_recovery.py tests/test_tournament_match_recovery.py on a checkout, then stage live and paused resets plus a new match and delayed callback. Inspect integration with any additional live match delivery paths before deployment.
+- No production data changed. The previous Telegram game is not forcibly terminated and may need to be ended by participants before replay; its ordinary non-tournament stats can still be recorded.
+
 ## 2026-12-08 — Complete pinned Live Match Centre
 
 - Added services/live_match_centre.py: public scorecard facts, nine native expandable sections, shared official ranking/Nrr projection and forecast data, scoped fixture IDs, cached target equations, coalesced edits to the exact existing pin.
