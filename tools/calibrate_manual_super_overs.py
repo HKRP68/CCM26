@@ -142,7 +142,7 @@ async def innings(so_mod, *, pitch, bat, bowl, style, hand, plan, target=None,
         log=inn["deliveries_log"][-1]
         assert log["shot"]==shot and log["variation"]==variation and log["length"]==length
         assert bool(log.get("tacticalMatchup"))==bool(tactical)
-        if tactical=="so-tactics-v2":
+        if tactical in ("so-tactics-v2","so-tactics-v3"):
             assert log["tacticalMatchup"]["version"]==tactical
         assert inn["legal"]<=6 and inn["wickets"]<=2
         if not state.get("_test_ended"):
@@ -221,7 +221,7 @@ async def run(n, seed, live_config=False, pitches=PITCHES, ratings=RATINGS,
                 for style in styles:
                     for plan in plans:
                         cell=dict(pitch=pitch,bat=bat,bowl=bowl,style=style,plan=plan)
-                        for tactical,scale in ((False,1.0),(True,1.0),(False,.5),(True,.5),("so-tactics-v2",1.0)):
+                        for tactical,scale in ((False,1.0),(True,1.0),(False,.5),(True,.5),("so-tactics-v2",1.0),("so-tactics-v3",1.0)):
                             first,second=[],[]
                             wins=Counter()
                             with patch.object(pe,"_apply_batter_context",half_settling(orig,scale)):
@@ -242,14 +242,14 @@ async def run(n, seed, live_config=False, pitches=PITCHES, ratings=RATINGS,
                                          "chase" if b["runs"]>a["runs"] else
                                          "setting" if b["runs"]<a["runs"] else "level"]+=1
                             report.append(dict(**cell,tactical_model=("so-tactics-v1" if tactical is True else tactical or None),
-                                               settling_scale=.5 if tactical=="so-tactics-v2" else scale,
+                                               settling_scale=.5 if tactical in ("so-tactics-v2","so-tactics-v3") else scale,
                                                setting=summary(first),chasing=summary(second),
                                                result_counts=dict(wins)))
     return dict(settings_source=source,seed=seed,pairs_per_cell=n,
                 settings={k:v for k,v in config.items() if k.startswith("sim_") and k.endswith("_adjust")},
                 shot_modifiers={k:v for k,v in mods.items() if k in AVAILABLE_SHOTS},
                 results=report,
-                note="Offline scripted manual callbacks; no historical tactical reconstruction. No countback/replay outcome forced. V2 uses its own half settling and softened duel; no duplicate offline settling adjustment.")
+                note="Offline scripted manual callbacks; no historical tactical reconstruction. No countback/replay outcome forced. V2 and V3 use their own half settling and softened duel; no duplicate offline settling adjustment.")
 
 
 def main():

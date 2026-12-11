@@ -265,7 +265,7 @@ def _new_super_over_model():
     affect the six-ball contest. Resumed snapshots retain their pinned model.
     Existing admin outcome controls remain separate from this choice.
     """
-    from engine.super_over_balance import VERSION
+    from engine.super_over_boundaries import VERSION
     return VERSION
 
 
@@ -1034,7 +1034,7 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
-    if so.get("tactical_model") in ("so-tactics-v1", "so-tactics-v2"):
+    if so.get("tactical_model") in ("so-tactics-v1", "so-tactics-v2", "so-tactics-v3"):
         lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
                   f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
                   "🎮 Manual · Captains choose every delivery and shot"]
@@ -1481,7 +1481,7 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
     incidents = {k:oc[k] for k in ("dropped_catch","misfield","disallowed_wicket","duel")
                  if k in oc}
     oc = _normalize_outcome(oc)
-    if tactical_model == "so-tactics-v2":
+    if tactical_model in ("so-tactics-v2","so-tactics-v3"):
         oc.update(incidents)
     oc["traits_activated"] = activated
     if tactical is not None:
@@ -1516,7 +1516,7 @@ async def _resolve_ball(context, mid, shot):
 
     model = so.get("tactical_model")
     so_pattern = None
-    if model == "so-tactics-v2":
+    if model in ("so-tactics-v2","so-tactics-v3"):
         from engine.super_over_balance import pattern
         so_pattern = pattern(inn.get("deliveries_log") or [], *this_ball)
 
@@ -1528,7 +1528,7 @@ async def _resolve_ball(context, mid, shot):
         runs=inn["runs"], shot=shot,
         variation=inn["pending"]["delivery"], length=inn["pending"]["length"],
         delivery_repeat=inn["repeat"], wickets=inn['wickets'],
-        tactical_model=model if model in ("so-tactics-v1","so-tactics-v2") else False,
+        tactical_model=model if model in ("so-tactics-v1","so-tactics-v2","so-tactics-v3") else False,
         so_pattern=so_pattern)
 
     main_state = so.get('main_state') or {}
@@ -1651,7 +1651,7 @@ async def _resolve_ball(context, mid, shot):
         inn["free_hit"] = False   # a legal delivery consumes the free hit
     inn["deliveries"] += 1
     inn["recent"].append(sym)
-    if model == "so-tactics-v2":
+    if model in ("so-tactics-v2","so-tactics-v3"):
         from engine.super_over_balance import commentary as tactical_commentary
         commentary = tactical_commentary(oc, _name(so, so["bat_uid"], s_rid),
                                          _name(so, so["bowl_uid"], inn["bowler_rid"]), shot)

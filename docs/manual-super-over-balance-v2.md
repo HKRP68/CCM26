@@ -44,3 +44,6 @@ interactive snapshots retain their pinned behavior. Official Live Events'
 separate over-level Approach engine is not migrated by this patch; no change
 to its published seeded competition behavior. Existing tie rules and explicit
 admin settings are unchanged.
+
+V3 inherits V2 and is the current default on both shared Super Over paths.
+See docs/super-over-boundaries-v3.md for the extra conditional boundary layer.

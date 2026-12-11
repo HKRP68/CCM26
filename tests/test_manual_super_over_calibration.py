@@ -4,7 +4,7 @@ from tools.calibrate_manual_super_overs import run, half_settling, summary
 def test_manual_callback_calibration_small_smoke():
     report=asyncio.run(run(2,42,pitches=("Bouncy",),ratings=((95,94),),
                            styles=("Fast","Off Spinner"),plans=("rotation",)))
-    assert len(report["results"])==10
+    assert len(report["results"])==12
     for cell in report["results"]:
         assert cell["setting"]["n"]==2 and cell["chasing"]["n"]==2
         assert sum(cell["result_counts"].values())==2
