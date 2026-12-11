@@ -86,6 +86,34 @@ live code before fixing; duplicates across the two bots were fixed once.
   lines; `alltime_card` and `record_card` are plain text (no blockquotes) and were
   left as-is. Added a `season_card` regression case to
   `tests/test_season_history_fallback.py` (4 passed).
+- **Follow-up 3 (Codex re-review of e0ab6e0)**: Codex flagged a NEW class (P2) —
+  player identity carried one season's catalogue `player_id` across every
+  selected source, so a cross-season compare (`/seasons <player> | S1 vs S2`)
+  silently reported zero for a legacy name-only season, and match-filter
+  selectors rejected its id-less scorecard entries as unknown identities. Fixed
+  by resolving identity **per source** with a name fallback for legacy rows:
+  - `services/statstour_advanced.py` `_aggregate_rows`: identity is now
+    `player_id == pid OR (player_id IS NULL AND lower(name) == name)` — matches
+    the id where a source recorded one, falls back to the name for legacy rows,
+    and still excludes a different same-named player (who keeps a distinct id).
+  - `services/statstour_advanced.py` `_player_matches`: a scorecard entry with
+    no `player_id` and a matching name is now resolved as this player (`True`)
+    instead of `None` (unknown), mirroring the aggregate fallback so the
+    known/missing coverage accounting stays consistent.
+  - `services/season_archive.py` `_player_filter` (used by `stat_rows_for`, the
+    season-by-season walk): same OR-clause fix.
+  - Added `tests/test_player_stat_splits.py::test_cross_season_comparison_credits_legacy_name_only_season`
+    (sets a catalogue id on the live row, archives, then nulls the archived
+    `StatsSeasonPlayer.player_id` to simulate a pre-identity season). Verified it
+    fails without the fix (`[280, 0]`) and passes with it (`[280, 280]`), and that
+    the match-filter split equals its identified twin instead of zero. The
+    `_advanced_player_response` handler needed no change — the core fallback now
+    resolves legacy sources even when `row` carries an id.
+- **Test results for follow-up 3** (`--asyncio-mode=auto`):
+  - `tests/test_player_stat_splits.py tests/test_statstour_fielding.py tests/test_season_archive.py tests/test_tournament_intelligence.py`
+    → 51 passed (isolation).
+  - `tests/test_league_seasons_command.py tests/test_league_history.py tests/test_season_history_fallback.py tests/test_player_stat_splits.py`
+    → 34 passed, 4 failed (the pre-existing OwnerReleaseTests only; no new failures).
 - **Exact next step**: none outstanding. If driving the PR further, re-run the
   broader tournament suites and do not merge without the owner's go-ahead.
 
