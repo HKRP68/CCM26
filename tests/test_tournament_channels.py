@@ -159,6 +159,108 @@ class ChannelTests(F.FourTeamCase):
         self.session.rollback()
         self.assertEqual(self.session.query(Post).filter_by(tournament_id=self.tour.id).count(), 0)
 
+    def test_simulation_queues_without_rendering_and_renders_after_commit(self):
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fx = self.fixtures(1)[0]
+        with patch('services.scorecard_delivery.render_card', return_value=self.image) as render:
+            self.ts.simulate_fixture(self.session, fx.id, '1', margin_type='runs', margin_value=35)
+            render.assert_not_called()
+            row = self.session.query(Post).filter_by(tournament_id=self.tour.id).one()
+            self.assertIn('SIMULATED RESULT', row.caption)
+            self.assertIn('35 RUNS', row.caption)
+            self.assertTrue(row.photo)
+            post_id = row.id
+            self.session.commit()
+            bot = self.bot()
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+            render.assert_called_once()
+            bot.send_photo.assert_awaited_once()
+        self.session.expire_all()
+        self.assertEqual('sent', self.session.get(Post, post_id).status)
+
+    def test_removed_simulation_is_not_published_by_deferred_worker(self):
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fx = self.fixtures(1)[0]
+        self.ts.simulate_fixture(self.session, fx.id, '1', margin_type='runs', margin_value=35)
+        post_id = self.session.query(Post).filter_by(tournament_id=self.tour.id).one().id
+        self.session.commit()
+        self.ts.delete_tournament_match(self.session, fx.id)
+        self.session.commit()
+        bot = self.bot()
+        with patch('services.scorecard_delivery.render_card') as render:
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+            render.assert_not_called()
+        bot.send_photo.assert_not_awaited()
+        self.session.expire_all()
+        self.assertEqual('cancelled', self.session.get(Post, post_id).status)
+
+    def test_simulation_removed_during_render_is_cancelled(self):
+        from database import get_session
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fid = self.fixtures(1)[0].id
+        self.ts.simulate_fixture(self.session, fid, '1', margin_type='runs', margin_value=35)
+        post_id = self.session.query(Post).filter_by(tournament_id=self.tour.id).one().id
+        self.session.commit()
+
+        def render_then_remove(*args):
+            session = get_session()
+            try:
+                self.ts.delete_tournament_match(session, fid)
+                session.commit()
+            finally:
+                session.close()
+            return self.image
+
+        bot = self.bot()
+        with patch('services.scorecard_delivery.render_card', side_effect=render_then_remove) as render:
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+            render.assert_called_once()
+        bot.send_photo.assert_not_awaited()
+        bot.send_media_group.assert_not_awaited()
+        self.session.expire_all()
+        row = self.session.get(Post, post_id)
+        self.assertEqual('cancelled', row.status)
+        self.assertEqual(b'', row.photo)
+
+    def test_replaced_simulation_during_render_does_not_send_old_result(self):
+        from database import get_session
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fid, tid = self.fixtures(1)[0].id, self.tour.id
+        self.ts.simulate_fixture(self.session, fid, '1', margin_type='runs', margin_value=35)
+        post_id = self.session.query(Post).filter_by(tournament_id=tid).one().id
+        self.session.commit()
+
+        def render_then_replace(*args):
+            session = get_session()
+            try:
+                self.ts.delete_tournament_match(session, fid)
+                self.ts.simulate_fixture(session, fid, '2', margin_type='runs', margin_value=20)
+                session.commit()
+            finally:
+                session.close()
+            return self.image
+
+        bot = self.bot()
+        with patch('services.scorecard_delivery.render_card', side_effect=render_then_replace):
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+        bot.send_photo.assert_not_awaited()
+        self.session.expire_all()
+        self.assertEqual('cancelled', self.session.get(Post, post_id).status)
+        new_post = self.session.query(Post).filter_by(tournament_id=tid, status='pending').one()
+        self.assertNotEqual(post_id, new_post.id)
+        self.assertIn('20 RUNS', new_post.caption)
+        new_id = new_post.id
+        self.session.commit()
+        with patch('services.scorecard_delivery.render_card', return_value=self.image):
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[new_id]))
+        bot.send_photo.assert_awaited_once()
+        self.session.expire_all()
+        self.assertEqual('sent', self.session.get(Post, new_id).status)
+
     def test_pending_removed_award_is_cancelled_instead_of_posted(self):
         from models import TournamentHonour, TournamentChannelPost as Post
         self.finish()

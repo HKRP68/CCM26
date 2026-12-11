@@ -66,6 +66,8 @@ def match_caption(tour, fixture, state, result, *, super_over=None):
     def build(limit=70, detail=True):
         name = lambda value: _short(value, limit)
         lines = [f'🏏 {name(tour.name)} — {stage}', f'{name(a)} vs {name(b)}', '']
+        if getattr(fixture, 'is_simulated', False):
+            lines += ['SIMULATED RESULT', '']
         if super_over:
             lines.append('🤝 MATCH TIED — SUPER OVER THRILLER! ⚡')
         elif result.get('tie'):
@@ -252,11 +254,31 @@ async def publish_match(context, state, result, *, photo=None, super_over=None):
 
 async def dispatch(context, *, ids=None):
     from database import get_session
-    from models import Tournament, TournamentHonour, TournamentChannelPost as Post
+    from models import Tournament, TournamentHonour, TournamentMatch, TournamentChannelPost as Post
     from services.tournament_awards import CEREMONY_AWARDS
     from sqlalchemy import or_
     from telegram import InputMediaPhoto
     from telegram.error import BadRequest
+
+    def current_simulation(session, row, tour):
+        try:
+            fid = int(row.event_key.split(':', 2)[1])
+        except (ValueError, IndexError):
+            return None
+        fixture = session.get(TournamentMatch, fid)
+        if (tour is None or fixture is None or fixture.tournament_id != tour.id
+                or fixture.status != 'completed' or not fixture.is_simulated
+                or fixture.completed_at is None
+                or row.event_key != _simulation_event_key(fixture)):
+            return None
+        return fixture
+
+    def cancel(row):
+        row.status = 'cancelled'
+        row.photo = b''
+        row.extra_photo = None
+        row.media_ref = None
+
     def claim():
         session = get_session()
         try:
@@ -275,8 +297,17 @@ async def dispatch(context, *, ids=None):
                 if tour and row.kind in ('intel_progress', 'intel_reminder'):
                     from services.tournament_pulse import current_publication
                     obsolete = not current_publication(session, tour, row)
+                summary_payload = None
+                if row.kind == 'match' and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
+                    # Snapshot the committed fixture before releasing the claim
+                    # transaction. A removed/replayed result must not publish.
+                    fixture = current_simulation(session, row, tour)
+                    if fixture is None:
+                        obsolete = True
+                    else:
+                        summary_payload = _fixture_result_payload(session, tour, fixture)[2]
                 if not tour or row.chat_id not in channels(tour) or obsolete:
-                    row.status = 'cancelled'; row.photo = b''; row.extra_photo = None; row.media_ref = None
+                    cancel(row)
                     continue
                 if row.kind == 'ceremony' and session.query(Post.id).filter(Post.tournament_id == row.tournament_id,
                     Post.chat_id == row.chat_id, Post.kind == 'ceremony', Post.id < row.id, Post.status.in_(('pending','sending'))).first():
@@ -284,15 +315,40 @@ async def dispatch(context, *, ids=None):
                 claimed = session.query(Post).filter_by(id=row.id, status='pending').update({'status':'sending', 'claimed_at':now}, synchronize_session=False)
                 if claimed:
                     items.append(dict(id=row.id, chat_id=row.chat_id, caption=row.caption, photo=row.photo,
-                        extra=row.extra_photo, ref=row.media_ref, parse_mode=row.parse_mode))
+                        extra=row.extra_photo, ref=row.media_ref, parse_mode=row.parse_mode,
+                        summary_payload=summary_payload, event_key=row.event_key,
+                        claimed_at=now))
             session.commit(); return items
         finally:
             session.close()
+
+    def revalidate_simulation(item):
+        """Re-read the committed attempt after slow rendering, before sending."""
+        session = get_session()
+        try:
+            row = session.get(Post, item['id'], with_for_update=True)
+            # Do not cancel or finish a different worker's newer claim.
+            if (row is None or row.status != 'sending'
+                    or row.claimed_at != item['claimed_at']
+                    or row.event_key != item['event_key']):
+                return False
+            tour = session.get(Tournament, row.tournament_id)
+            if (tour is None or row.chat_id not in channels(tour)
+                    or current_simulation(session, row, tour) is None):
+                cancel(row)
+                session.commit()
+                return False
+            return True
+        finally:
+            session.close()
+
     def finish(item, messages=None, error=None):
         session = get_session()
         try:
             row = session.get(Post, item['id'])
-            if row:
+            if row and (not item.get('summary_payload') or
+                        (row.status == 'sending' and row.claimed_at == item['claimed_at']
+                         and row.event_key == item['event_key'])):
                 row.attempts += 1
                 row.last_error = str(error)[:500] if error else None
                 if error:
@@ -310,6 +366,22 @@ async def dispatch(context, *, ids=None):
     for item in await asyncio.to_thread(claim):
         chat_id = int(item['chat_id']) if item['chat_id'].startswith('-') else item['chat_id']
         try:
+            if item.get('summary_payload'):
+                # The web transaction already saved a lightweight fallback
+                # card. Upgrade it to the normal styled card after commit,
+                # outside both the web worker and the DB claim transaction.
+                try:
+                    from services.scorecard_delivery import render_card, CARD_SUMMARY
+                    rendered = await asyncio.to_thread(render_card, CARD_SUMMARY,
+                                                       item['summary_payload'])
+                    if rendered and not item['caption'].startswith('🏏 Tournament result — full summary'):
+                        item['photo'] = rendered
+                except Exception:
+                    logger.exception('Deferred simulated summary failed for post %s', item['id'])
+                # Even if rendering failed and we use the fallback, the
+                # fixture may have been removed or replaced while rendering.
+                if not await asyncio.to_thread(revalidate_simulation, item):
+                    continue
             if item['extra']:
                 messages = await context.bot.send_media_group(chat_id=chat_id, media=[
                     InputMediaPhoto(io.BytesIO(item['photo']), caption=item['caption'], parse_mode=item['parse_mode']),
@@ -337,12 +409,14 @@ async def publication_job(context):
         logger.exception('Tournament channel delivery job failed')
 
 
-def queue_fixture_result(session, fixture):
-    """Manual/deadline results share the same destinations after their commit."""
-    from models import Tournament, TournamentTeam
-    tour = session.get(Tournament, fixture.tournament_id)
-    if not tour or not channels(tour):
-        return []
+def _simulation_event_key(fixture):
+    # A new simulation after an admin removes a result gets its own publication;
+    # pending posts from the previous attempt become obsolete.
+    return f'fixture:{fixture.id}:sim:{fixture.completed_at.isoformat()}'
+
+
+def _fixture_result_payload(session, tour, fixture):
+    from models import TournamentTeam
     a = session.get(TournamentTeam, fixture.team1_id)
     b = session.get(TournamentTeam, fixture.team2_id)
     winner = session.get(TournamentTeam, fixture.winner_team_id) if fixture.winner_team_id else None
@@ -351,17 +425,30 @@ def queue_fixture_result(session, fixture):
     margin = max(0, 10-int(fixture.inn2_wickets or 0)) if chasing else max(0, int(fixture.inn1_runs or 0)-int(fixture.inn2_runs or 0))
     result = dict(tie=not winner, winner=winner.name if winner else None, margin=margin,
                   margin_type='wickets' if chasing else 'runs')
-    caption = match_caption(tour, fixture, state, result)
-    photo = None
-    try:
-        from services.scorecard_delivery import render_card, CARD_SUMMARY
-        photo = render_card(CARD_SUMMARY, dict(inn1_team=state['inn1_bat_team'], inn2_team=state['bat_team_name'],
+    payload = dict(inn1_team=state['inn1_bat_team'], inn2_team=state['bat_team_name'],
             inn1_runs=fixture.inn1_runs, inn1_wickets=fixture.inn1_wickets, inn1_overs=_overs(fixture.inn1_balls),
             inn2_runs=fixture.inn2_runs, inn2_wickets=fixture.inn2_wickets, inn2_overs=_overs(fixture.inn2_balls),
             winner_name=result['winner'] or 'Match Tied', win_margin_text=fixture.result_text or '',
             overs_total=tour.overs, tournament_id=tour.id, season_number=fixture.season_number,
-            fixture_id=fixture.id,
-            match_no=fixture.match_no, stadium=fixture.venue, pitch_type=fixture.pitch_type))
+            fixture_id=fixture.id, match_no=fixture.match_no, stadium=fixture.venue, pitch_type=fixture.pitch_type)
+    return state, result, payload
+
+
+def queue_fixture_result(session, fixture):
+    """Manual/deadline results share the same destinations after their commit."""
+    from models import Tournament
+    tour = session.get(Tournament, fixture.tournament_id)
+    if not tour or not channels(tour):
+        return []
+    state, result, payload = _fixture_result_payload(session, tour, fixture)
+    caption = match_caption(tour, fixture, state, result)
+    if fixture.is_simulated:
+        return queue(session, tour, _simulation_event_key(fixture),
+                     'match', caption, None)
+    photo = None
+    try:
+        from services.scorecard_delivery import render_card, CARD_SUMMARY
+        photo = render_card(CARD_SUMMARY, payload)
     except Exception:
         logger.exception('Manual match summary render failed for fixture %s', fixture.id)
     return queue(session, tour, f'fixture:{fixture.id}', 'match', caption, photo)

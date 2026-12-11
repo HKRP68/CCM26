@@ -338,6 +338,38 @@ class SimulateTests(RoundCase):
                 self.assertFalse(self.session.query(TournamentPlayerStats).filter_by(
                     tournament_id=self.tour.id).count())
 
+    def test_full_run_margin_records_stats_without_historical_publication_scan(self):
+        import json
+        from unittest.mock import patch
+        from models import ChallengePlayer, TournamentPlayerStats, User
+        fx = self.fixtures(1)[0]
+        winner_id = fx.team2_id
+        for team in self.teams.values():
+            if team.id not in (fx.team1_id, fx.team2_id):
+                continue
+            tg = next(_TG)
+            self.session.add(User(telegram_id=tg, first_name=team.name))
+            team.owner_tg_id = tg
+            for i, role in enumerate(["WK"] + ["Batsman"]*5 + ["Bowler"]*5):
+                self.session.add(ChallengePlayer(team_id=team.challenge_team_id,
+                    name=f"{team.name} {i}", sort_order=i,
+                    details_json=json.dumps(dict(category=role, rating=85,
+                                      bat_rating=80, bowl_rating=80))))
+        self.session.commit()
+        with patch('services.league_record_publications.reconcile',
+                   side_effect=AssertionError('Simulations must not rebuild played-match publications')) as reconcile:
+            self.ts.simulate_fixture(self.session, fx.id, "2", rng=random.Random(44),
+                margin_type="runs", margin_value=35, full_scorecard=True)
+            self.session.commit()
+            reconcile.assert_not_called()
+        self.assertEqual("completed", fx.status)
+        self.assertEqual(winner_id, fx.winner_team_id)
+        self.assertEqual(35, fx.inn1_runs - fx.inn2_runs)
+        self.assertEqual(22, len(json.loads(fx.scorecard_json)))
+        stats = self.session.query(TournamentPlayerStats).filter_by(tournament_id=self.tour.id).all()
+        self.assertEqual(22, len(stats))
+        self.assertEqual(fx.inn1_runs + fx.inn2_runs, sum(x.bat_runs for x in stats))
+
     def test_full_simulated_fixture_has_reconciled_player_stats(self):
         import json
         from models import ChallengePlayer, TournamentPlayerStats, User
