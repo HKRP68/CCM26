@@ -428,7 +428,13 @@ def set_manual_honours(season, *, champion=None, runner_up=None):
     for key, team in (("champion", champion), ("runner_up", runner_up)):
         team = (team or "").strip()
         if team:
-            data[key] = {"team": team[:120], "player": None, "value": None}
+            prior = data.get(key) or {}
+            # A no-op re-save must not strip an existing classification: keep the
+            # recorded value (e.g. a league-only "top of the table" placement)
+            # when the same team is saved unchanged, so the honour is not silently
+            # reclassified as a final appearance. A real change clears it.
+            value = prior.get("value") if prior.get("team") == team[:120] else None
+            data[key] = {"team": team[:120], "player": None, "value": value}
         elif key in data and not data[key].get("player"):
             data.pop(key)
     season.honours_json = _dumps(data) if data else None

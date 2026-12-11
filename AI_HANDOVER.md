@@ -114,6 +114,35 @@ live code before fixing; duplicates across the two bots were fixed once.
     → 51 passed (isolation).
   - `tests/test_league_seasons_command.py tests/test_league_history.py tests/test_season_history_fallback.py tests/test_player_stat_splits.py`
     → 34 passed, 4 failed (the pre-existing OwnerReleaseTests only; no new failures).
+- **Follow-up 4 (CodeRabbit re-review, 3 minor findings)**:
+  - *Identity per season* (`handlers/league_seasons.py:588`): the same issue as
+    Codex follow-up 3 — already fixed by that commit (`_aggregate_rows` name
+    fallback). CodeRabbit reviewed the pre-fix diff (`e0ab6e0`); no new action,
+    covered by `test_cross_season_comparison_credits_legacy_name_only_season`.
+  - *Championship leaderboard HTML fallback* (`handlers/league_seasons.py`
+    `overview_card`, ~line 211): the title leaderboard spans every franchise
+    (unbounded), but was emitted as one `HC.detail` blockquote, so a long list
+    could make `html_parts` split a blockquote open. Added
+    `handlers/season_history.py::detail_sections` (bounds rows into
+    `_SECTION_BUDGET`-sized blockquotes, labelling continuations "(cont. N)",
+    keeping every row) and switched `overview_card` to it. The adjacent "Season
+    honours" detail is page-bounded to 8 rows and left as-is. New test
+    `test_detail_sections_bound_a_long_leaderboard_fallback`.
+  - *Honour provenance* (`services/league_history.py::_final_honour`,
+    `services/league_season_service.py::set_manual_honours`): a no-op admin
+    re-save of a league-only season's honours via `set_manual_honours` cleared
+    `value` to `None`, so `_final_honour` then read the champion as a final
+    appearance (a real final also carries `value=None`, so `value` cannot by
+    itself prove a final — confirmed `tournament_awards.winners` emits
+    champion/runner_up with `value=None`). Fixed by preserving the prior `value`
+    when the same team is saved unchanged (CodeRabbit's recommended option);
+    `_final_honour` itself is unchanged because requiring a non-null value would
+    wrongly declassify real finals. New test
+    `test_manual_honours_resave_preserves_table_placement_classification`.
+- **Test results for follow-up 4** (`--asyncio-mode=auto`):
+  - `tests/test_league_history.py tests/test_season_history_fallback.py` → 11 passed.
+  - `tests/test_league_seasons_command.py tests/test_league_history.py tests/test_season_history_fallback.py tests/test_player_stat_splits.py tests/test_season_archive.py`
+    → 48 passed, 4 failed (the pre-existing OwnerReleaseTests only; no new failures).
 - **Exact next step**: none outstanding. If driving the PR further, re-run the
   broader tournament suites and do not merge without the owner's go-ahead.
 

@@ -49,6 +49,30 @@ def detail(label, head, rows):
     return R.details(R.bold(label), [block]), f"<b>{e(label)}</b>\n<blockquote expandable>{body}</blockquote>"
 
 
+def detail_sections(label, head, rows):
+    """``detail`` split into size-bounded blockquotes so an unbounded table (a
+    full-history leaderboard, say) never forces ``html_parts`` to cut a
+    ``<blockquote>`` open. Returns ``(blocks, html_lines)``; every row is kept.
+    """
+    chunks, current, size = [], [], 0
+    for row in rows:
+        extra = len(" · ".join(e(v) for v in row)) + (1 if current else 0)
+        if current and size + extra > _SECTION_BUDGET:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(row)
+        size += extra
+    if current:
+        chunks.append(current)
+    blocks, lines = [], []
+    for i, chunk in enumerate(chunks):
+        head_label = label if i == 0 else f"{label} (cont. {i + 1})"
+        block, body = table(head, chunk)
+        blocks.append(R.details(R.bold(head_label), [block]))
+        lines.append(f"<b>{e(head_label)}</b>\n<blockquote expandable>{body}</blockquote>")
+    return blocks, lines
+
+
 def card(title, head, rows, note="", *, limit=10):
     blocks = [R.paragraph(R.bold(title))]
     lines = [f"<b>{e(title)}</b>"]

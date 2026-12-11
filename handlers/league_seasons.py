@@ -208,10 +208,12 @@ def overview_card(session, series, page=0):
     else:
         html_lines.append("<i>No seasons yet.</i>")
         blocks.append(R.paragraph(R.italic("No seasons yet.")))
-    entry=HC.detail("Championship leaderboard",("Franchise","Titles"),
-                    [(t,n) for t,n,_ in titles])
-    if entry:
-        blocks.append(entry[0]);html_lines.append(entry[1])
+    # The leaderboard spans every title-winning franchise, so bound its HTML
+    # fallback into section-sized blockquotes rather than one that html_parts
+    # might split open.
+    tblocks,tlines=HC.detail_sections("Championship leaderboard",("Franchise","Titles"),
+                                      [(t,n) for t,n,_ in titles])
+    blocks.extend(tblocks);html_lines.extend(tlines)
     note="Select a season. /seasons <team> | Legacy for franchise history."
     blocks.append(R.footer(note));html_lines.append(f"<i>{_e(note)}</i>")
     # Blank lines between sections keep the HTML fallback splittable at whole

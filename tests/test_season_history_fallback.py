@@ -21,6 +21,24 @@ def test_quote_sections_are_bounded_and_self_contained():
         assert len(section) <= HC._SECTION_BUDGET + 200
 
 
+def test_detail_sections_bound_a_long_leaderboard_fallback():
+    rows = [(f"Championship Franchise Number {i:03d} City", 5) for i in range(200)]
+    blocks, lines = HC.detail_sections("Championship leaderboard", ("Franchise", "Titles"), rows)
+    assert len(lines) >= 2  # 200 franchises cannot fit one message
+    assert len(blocks) == len(lines)
+    for line in lines:
+        assert line.count("<blockquote") == 1
+        assert line.count("</blockquote>") == 1
+        assert len(line) <= HC._SECTION_BUDGET + 200
+    body = "\n\n".join(lines)
+    for i in range(200):  # every row is preserved across the sections
+        assert f"Championship Franchise Number {i:03d} City" in body
+    parts = R.html_parts(body)
+    assert len(parts) >= 2
+    for part in parts:
+        assert _balanced(part)
+
+
 def test_html_fallback_never_splits_a_blockquote():
     names = [f"Player Name Number {i:03d} With A Fairly Long Label" for i in range(200)]
     body = "\n\n".join(HC._quote_sections("S1 · Recorded players", names))

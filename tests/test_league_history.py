@@ -74,6 +74,23 @@ def test_recorded_qualifier_counts_before_champion_is_known():
     assert result["history"][0]["playoff"] is True
 
 
+def test_manual_honours_resave_preserves_table_placement_classification():
+    LS = H.LS
+    season = SimpleNamespace(honours_json=LS._dumps(
+        {"champion": {"team": "A", "player": None, "value": "top of the table"}}))
+    # A no-op admin re-save of the same champion must not strip the placement
+    # provenance, which would make a league table-topper look like a final
+    # winner via _final_honour.
+    LS.set_manual_honours(season, champion="A")
+    champ = LS.honours(season)["champion"]
+    assert champ["value"] == "top of the table"
+    assert H._final_honour(champ) is False
+    # Naming a genuinely different champion is a real change: the stale
+    # placement is cleared rather than carried onto the new team.
+    LS.set_manual_honours(season, champion="C")
+    assert LS.honours(season)["champion"] == {"team": "C", "player": None, "value": None}
+
+
 def test_honour_only_franchise_is_listed_without_fabricated_results():
     season=SimpleNamespace(season_no=6)
     # Snapshot lists only A and B; C is champion by saved honour alone.
