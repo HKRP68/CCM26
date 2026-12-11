@@ -74,20 +74,20 @@ def legacy_card(session, series, name, other=None):
             return f"{value}/{v['playoff_known']}" if v["playoff_known"] else "—"
         if k in ("played","wins","losses","ties","nr") and not v["results_covered"]:
             return "—"
-        return str(value)
+        return str(value) if value is not None else "—"
     metrics=[("Seasons","seasons"),("Titles","titles"),("Recorded finals","finals"),("Matches","played"),
              ("Wins","wins"),("Losses","losses"),("Win %","win_rate"),("Playoff seasons / observed","qualified"),
-             ("Leading run scorer","runs"),("Leading wicket taker","wickets"),("Result-covered seasons","results_covered")]
+             ("Leading run scorer","runs"),("Leading wicket taker","wickets"),("Longest recorded win streak","streak"),("Result-covered seasons","results_covered")]
     if other:
         b=H.franchise_history(session, manifest, other)
         rows=[(label,val(a,k),val(b,k)) for label,k in metrics]
         h2h=H.meetings(manifest,name,other)
         rows.extend([("H2H wins",h2h["wins_a"],h2h["wins_b"]),("H2H meetings",h2h["played"],h2h["played"])])
         return card(f"{series.name} · Franchise comparison",("Metric",a["name"],b["name"]),rows,
-                    "Recorded results and honours only. Franchise names are not automatically merged across renames.",limit=13)
+                    "Recorded results and honours only. Franchise names are not automatically merged across renames.",limit=14)
     blocks,body=card(f"{a['name']} · Franchise Legacy",("Metric","Value"),
                      [(label,val(a,k)) for label,k in metrics],
-                     "Recorded results only; win rate includes ties/no results in the denominator. Missing archives may affect totals.",limit=11)
+                     "Recorded results only; win rate includes ties/no results in the denominator. Missing archives may affect totals.",limit=12)
     history=[(f"S{h['season']}", "Champion" if h["title"] else "Finalist" if h["final"] else h["rank"],
               h["wins"],h["losses"]) for h in reversed(a["history"])]
     # Add historical placements without treating missing ranks as last place.
@@ -102,6 +102,12 @@ def legacy_card(session, series, name, other=None):
                      ("Season","Finish","W","L"),history[i:i+10])
         if entry:
             blocks.append(entry[0]);body+="\n"+entry[1]
+    # Player participation is a recorded appearance list, not a complete auction squad.
+    for h in reversed(a["history"]):
+        if h["players"]:
+            label=f"S{h['season']} · Recorded players ({len(h['players'])})"
+            blocks.append(R.details(R.bold(label),[R.list_block(h["players"])]))
+            body+=f"\n<b>{e(label)}</b>\n<blockquote expandable>"+" · ".join(e(n) for n in h["players"])+"</blockquote>"
     return blocks,body
 
 
@@ -117,6 +123,12 @@ def xi_card(session,series):
     for label, names in rows:
         blocks.append(R.details(R.bold(label),[R.list_block(names)]))
         body+=f"\n<b>{e(label)}</b>\n<blockquote expandable>"+"\n".join(e(n) for n in names)+"</blockquote>"
+    if rows:
+        from collections import Counter
+        appearances=Counter(n for _,names in rows for n in set(names))
+        entry=detail("Most official XI selections",("Player","Selections"),appearances.most_common(15))
+        if entry:
+            blocks.append(entry[0]);body+="\n"+entry[1]
     if not rows:
         blocks.append(R.paragraph("No official Best XI has been recorded."))
         body+="\nNo official Best XI has been recorded."
