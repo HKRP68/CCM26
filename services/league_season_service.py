@@ -1411,7 +1411,11 @@ def _grouped(rows):
             stats = out[key] = CareerStats(row.name)
             stats.seasons = 1
         stats.add(row)
-        stats.team_name = row.team_name or stats.team_name
+        names = getattr(stats, "_history_teams", set())
+        if row.team_name:
+            names.add(row.team_name)
+        stats._history_teams = names
+        stats.team_name = " / ".join(sorted(names,key=str.casefold)) or None
     return out
 
 
