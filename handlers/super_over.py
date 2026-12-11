@@ -1701,6 +1701,7 @@ async def _resolve_ball(context, mid, shot):
         moment = super_over_drama.highlight(inn.get("deliveries_log") or [],
                                             target=so.get("target"))
         if moment:
+            inn["deliveries_log"][-1]["dramaHighlight"] = moment
             inn["hype"] += "\n🎬 <b>" + html.escape(moment) + "</b>"
     # Feedback is AFTER commitment/resolution, never an answer key on buttons.
     # A good fit is not evidence that the ball was executed perfectly.

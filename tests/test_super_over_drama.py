@@ -27,6 +27,7 @@ def test_last_ball_and_actual_events():
     assert "winning boundary" in d.highlight([row(6,balls=6,score=16)],target=15)
     assert "winning run" in d.highlight([row(1,legal=False,extra="Wide",score=15)],target=15)
     assert "SECOND WICKET" in d.highlight([row(0,wicket=True,wickets=2)])
+    assert "innings over" in d.highlight([row(0,wicket=True,wickets=1,balls=6)])
     assert "BREAKTHROUGH" in d.highlight([row(0),row(0),row(4)])
 
 def test_rotation_only_and_never_uses_chase_target():

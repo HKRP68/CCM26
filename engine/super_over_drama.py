@@ -129,7 +129,8 @@ def highlight(history, *, target=None):
     if wickets>=2:
         return "SECOND WICKET — innings over."
     if last.get("wicket"):
-        return "BIG WICKET — one wicket remaining."
+        return ("WICKET ON THE FINAL BALL — innings over."
+                if legal>=6 else "BIG WICKET — one wicket remaining.")
     if last.get("extra")=="No Ball":
         return "NO BALL — the next legal delivery is a free hit."
     if last.get("extra")=="Wide":
