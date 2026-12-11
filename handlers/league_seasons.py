@@ -22,6 +22,7 @@ import asyncio
 import html
 import io
 import logging
+import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -31,6 +32,8 @@ from handlers import player_stat_splits as split_cards
 from services import league_season_service as LS
 from services import player_stat_splits as splits
 from services import rich_message as R
+from services import league_history as history, statstour_advanced as advanced
+from handlers import season_history as HC
 
 logger = logging.getLogger(__name__)
 
@@ -83,19 +86,30 @@ def _close_markup(rows, opener):
     return InlineKeyboardMarkup(list(rows) + [[_btn("✖ Close", "c", 0, 0, opener)]])
 
 
-def _overview_keyboard(series, rows, opener):
+def _overview_keyboard(series, rows, opener, page=0):
     buttons = [[_btn("📄 Records file", "d", series.id, "latest", opener)],
                [_btn("📊 All-time", "a", series.id, "runs", opener),
-                _btn("👑 Records", "r", series.id, "0-runs", opener)]]
-    line = []
-    for row in rows[:12]:
-        line.append(_btn(f"S{row['season'].season_no}", "s", series.id,
-                         row["season"].id, opener))
-        if len(line) == 4:
-            buttons.append(line)
-            line = []
-    if line:
-        buttons.append(line)
+                _btn("👑 Records", "r", series.id, "0-runs", opener)],
+               [_btn("Hall of Fame", "l", series.id, 0, opener),
+                _btn("Awards", "w", series.id, 0, opener)],
+               [_btn("Best XI", "x", series.id, 0, opener),
+                _btn("Fielding", "f", series.id, "0-hands", opener)],
+               [_btn("Captains", "k", series.id, 0, opener),
+                _btn("Owners", "u", series.id, 0, opener)]]
+    if len(rows) >= 2:
+        buttons.append([_btn("Compare latest seasons", "m", series.id,
+                             f"{rows[1]['season'].season_no}-{rows[0]['season'].season_no}", opener)])
+    visible = rows[page*8:page*8+8]
+    for i in range(0,len(visible),4):
+        buttons.append([_btn(f"S{row['season'].season_no}", "s", series.id, row["season"].id, opener)
+                        for row in visible[i:i+4]])
+    nav=[]
+    if page:
+        nav.append(_btn("‹ Newer", "o", series.id, page-1, opener))
+    if (page+1)*8 < len(rows):
+        nav.append(_btn("Older ›", "o", series.id, page+1, opener))
+    if nav:
+        buttons.append(nav)
     return _close_markup(buttons, opener)
 
 
@@ -160,31 +174,38 @@ def _picker_keyboard(series_list, opener, records=False):
 
 # ── Cards: (blocks, html) ────────────────────────────────────────────
 
-def overview_card(session, series):
+def overview_card(session, series, page=0):
     rows = LS.overview(session, series)
+    page = max(0, min(page, (len(rows)-1)//8)) if rows else 0
     titles = LS.titles(session, series)
-    head = f"🏆 {series.name} — every season"
-    html_lines = [f"<b>{_e(head)}</b>"]
-    items = []
-    for row in rows:
-        line = f"S{row['season'].season_no} · {row['title']} — {_season_summary(row)}"
-        html_lines.append(_e(line))
-        items.append(line)
-    if not rows:
+    head = f"🏆 {series.name} · History & Legacy"
+    subtitle = f"{len(rows)} seasons · every season"
+    html_lines = [f"<b>{_e(head)}</b>", _e(subtitle)]
+    blocks = [R.paragraph(R.bold(head)), R.paragraph(subtitle)]
+    table_rows = []
+    awards = []
+    for row in rows[page*8:page*8+8]:
+        label = f"S{row['season'].season_no}"
+        champion = (row["honours"].get("champion") or {}).get("team")
+        value = champion if champion and row["stage"]["done"] else row["stage"]["label"]
+        table_rows.append((label, value))
+        summary = _season_summary(row)
+        awards.append((label, summary))
+    if table_rows:
+        block,body=HC.table(("Season","Champion / status"),table_rows)
+        blocks.append(block);html_lines.append(body)
+        entry=HC.detail("Season honours",("Season","Recorded honours"),awards)
+        if entry:
+            blocks.append(entry[0]);html_lines.append(entry[1])
+    else:
         html_lines.append("<i>No seasons yet.</i>")
-    if titles:
-        most = ", ".join(f"{team} {n}" for team, n, _w in titles[:3])
-        html_lines.append(f"\n🏆 <b>Titles:</b> {_e(most)}")
-    html_lines.append("\n<i>Tap a season, or 📊 All-time. "
-                      "/seasons &lt;player&gt; for one player.</i>")
-    blocks = [R.heading(head, size=2)]
-    blocks.append(R.list_block(items) if items
-                  else R.paragraph(R.italic("No seasons yet.")))
-    if titles:
-        blocks.append(R.paragraph([R.bold("🏆 Titles: "),
-                                   ", ".join(f"{t} {n}" for t, n, _w in titles[:3])]))
-    blocks.append(R.footer(["Tap a season, or 📊 All-time. ",
-                            R.code("/seasons <player>"), " for one player."]))
+        blocks.append(R.paragraph(R.italic("No seasons yet.")))
+    entry=HC.detail("Championship leaderboard",("Franchise","Titles"),
+                    [(t,n) for t,n,_ in titles])
+    if entry:
+        blocks.append(entry[0]);html_lines.append(entry[1])
+    note="Select a season. /seasons <team> | Legacy for franchise history."
+    blocks.append(R.footer(note));html_lines.append(f"<i>{_e(note)}</i>")
     return blocks, "\n".join(html_lines), rows
 
 
@@ -221,7 +242,7 @@ def season_card(session, series, season):
     h = LS.honours(season)
     head = f"🏆 {series.name} — {LS.season_title(season)}"
     lines = [f"<b>{_e(head)}</b>", _e(f"Squads: {LS.mode_label(season)}")]
-    blocks = [R.heading(head, size=2),
+    blocks = [R.paragraph(R.bold(head)),
               R.paragraph(f"Squads: {LS.mode_label(season)}")]
     if row is not None and not row["stage"]["done"]:
         lines.append(_e(_season_summary(row)))
@@ -246,17 +267,33 @@ def season_card(session, series, season):
     top = LS.season_top(session, season)
     bat, bowl = _top_rows(top["batters"], "bat"), _top_rows(top["bowlers"], "bowl")
     if bat:
-        lines.append("\n<b>🏏 Top batters</b>")
-        lines += [_e(f"{i}. {n}" + (f" ({t})" if t else "") + f" — {v} runs · {x}")
-                  for i, n, t, v, x in bat]
-        blocks.append(R.paragraph(R.bold("🏏 Top batters")))
-        blocks.append(_rank_table(bat, "RUNS"))
+        body = "\n".join(_e(f"{i}. {n}" + (f" ({t})" if t else "") + f" — {v} runs · {x}")
+                         for i,n,t,v,x in bat)
+        lines.append("<b>🏏 Top batters</b>\n<blockquote expandable>"+body+"</blockquote>")
+        blocks.append(R.details(R.bold("🏏 Top batters"),[_rank_table(bat,"RUNS")]))
     if bowl:
-        lines.append("\n<b>🎯 Top bowlers</b>")
-        lines += [_e(f"{i}. {n}" + (f" ({t})" if t else "") + f" — {v} wkts · {x}")
-                  for i, n, t, v, x in bowl]
-        blocks.append(R.paragraph(R.bold("🎯 Top bowlers")))
-        blocks.append(_rank_table(bowl, "WKTS"))
+        body = "\n".join(_e(f"{i}. {n}" + (f" ({t})" if t else "") + f" — {v} wkts · {x}")
+                         for i,n,t,v,x in bowl)
+        lines.append("<b>🎯 Top bowlers</b>\n<blockquote expandable>"+body+"</blockquote>")
+        blocks.append(R.details(R.bold("🎯 Top bowlers"),[_rank_table(bowl,"WKTS")]))
+    from services import league_records as LR
+    standings = LR.standings_view(session, season)
+    for start in range(0,len(standings),15):
+        entry=HC.detail("Points table" if start==0 else f"Points table · {start+1} onwards",
+            ("#","Team","P","Pts","NRR"),[(i,r.get("name"),r.get("played"),r.get("points"),
+             f"{r['nrr']:+.3f}" if isinstance(r.get("nrr"),(int,float)) else None)
+             for i,r in enumerate(standings[start:start+15],start+1)])
+        if entry:
+            blocks.append(entry[0]);lines.append(entry[1])
+    snap=history.snapshot(session, season)
+    playoffs=[(m.get("stage"),f"{m.get('team1')} vs {m.get('team2')}",
+               m.get("winner") or m.get("result")) for m in (snap or {}).get("matches",[])
+              if splits.key(m.get("stage")).replace("_"," ") in advanced._KNOCKOUT]
+    for start in range(0,len(playoffs),10):
+        entry=HC.detail("Playoff results" if start==0 else f"Playoffs · {start+1} onwards",
+                        ("Stage","Fixture","Result"),playoffs[start:start+10])
+        if entry:
+            blocks.append(entry[0]);lines.append(entry[1])
     if not award_lines and not bat and not bowl:
         lines.append("<i>No results or stats yet.</i>")
         blocks.append(R.paragraph(R.italic("No results or stats yet.")))
@@ -314,32 +351,28 @@ def alltime_card(session, series, category):
     return blocks, "\n".join(lines)
 
 
-def player_card(series, result, insights=None):
-    from handlers.tournament import _season_line, _stat_tables, _stats_html
+def player_card(series, result, insights=None, view="both"):
+    from handlers.tournament import _compact_stats, _group_details, _career_detail
     name, total = result["name"], result["total"]
-    head = f"👤 {name} — {series.name}"
-    seasons = int(total.seasons or 0)
-    lines = [f"<b>{_e(head)}</b>",
-             f"<b>📚 All {seasons} season{'' if seasons == 1 else 's'}</b>",
-             f"<blockquote expandable>{_stats_html(total)}</blockquote>"]
-    blocks = [R.heading(head, size=2),
-              R.details(R.bold(f"📚 All {seasons} season{'' if seasons == 1 else 's'}"),
-                        _stat_tables(total), is_open=True)]
-    if result["breakdown"]:
-        season_lines = [_season_line(label, s) for label, s in result["breakdown"]]
-        lines.append("<b>🗂 Season by season</b>")
-        lines.append("<blockquote expandable>" + "\n".join(_e(x) for x in season_lines)
-                     + "</blockquote>")
-        blocks.append(R.details(R.bold("🗂 Season by season"),
-                                [R.list_block([[x] for x in season_lines])],
-                                is_open=True))
+    head = f"{name} · {series.name}"
+    stats, body = _compact_stats(total, view)
+    blocks = [R.paragraph(R.bold(head)), R.paragraph(f"Career · {total.seasons or 0} seasons"), *stats]
+    lines = [f"<b>{_e(head)}</b>", f"Career · {total.seasons or 0} seasons", body]
+    cards=[]
+    for label, item in reversed(result["breakdown"]):
+        detail_blocks, detail_body = _compact_stats(item, view)
+        caption = f"{label} · {item.team_name or 'Team not recorded'}"
+        cards.append(_career_detail(caption,detail_blocks,detail_body))
+    if cards:
+        for extra, text in _group_details("Season by season",cards):
+            blocks.extend(extra);lines.append(text)
     if insights:
         recent=[f"Match #{p['source']['match_id'] or p['source']['fixture_id']}: {p['line'].get('bat_runs',0)} ({p['line'].get('bat_balls',0)}) · {p['line'].get('bowl_wickets',0)}/{p['line'].get('bowl_runs',0)}" for p in insights['recent']]
         records=[f"{r['label']}: {r['display']} {r['unit']}" for r in insights['records'][:6]]
         awards=[f"{a['season']}: {a['award']}" for a in insights['awards'][:5]]
         for label,items in [('Recent form',recent),('Current all-time records',records),('Awards',awards)]:
             if items:
-                blocks.append(R.details(R.bold(label),[R.list_block(items)],is_open=False))
+                blocks.append(R.details(R.bold(label),[R.list_block(items)]))
                 lines.append(f"<b>{_e(label)}</b>\n<blockquote expandable>"+'\n'.join(_e(x) for x in items)+"</blockquote>")
     return blocks, "\n".join(lines)
 
@@ -540,7 +573,7 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await query.answer()
     if view == "c":
-        await query.message.delete()
+        await query.edit_message_reply_markup(reply_markup=None)
         return
     try:
         response = await asyncio.to_thread(_prepare_callback, view, series_id, arg, opener)
