@@ -38,3 +38,8 @@ All newly started standalone Super Overs use the same V2 ball engine as
 interactive tournament ties, including shot suitability, repeated-length
 predictability, softened execution variance, reduced settling penalties and
 shot-aware commentary. No change to unranked status, selection or rewards.
+
+New Super Overs now pin V3, including league shortcuts and personal-roster
+practice. V3 retains V2 and adds a conditional 60% reference boundary target
+for suitable attacking shots. See docs/super-over-boundaries-v3.md. The target
+is not a guaranteed rate on every ball or a forced result.

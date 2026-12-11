@@ -185,7 +185,7 @@ def render_text(mid,kind,data):
     for inning in (data.get("card") or {}).get("innings",[]):
         if isinstance(inning,dict) and inning.get("super_over"):
             lines += ["",f"SUPER OVER ROUND {inning.get('round','?')} — {inning.get('bat_team','Unknown')}",
-                      *_rows(inning.get("deliveries"),("index","round","innings","ball","legal","legalBalls","runs","extra","wicket","wicketType","freeHit","symbol","scoreRuns","scoreWickets","batter","bowler","shot","variation","length","pitch","batterRating","bowlerRating","batterHand","bowlerHand","bowlerStyle","tacticalMatchup","commentary","text","eventKey"))]
+                      *_rows(inning.get("deliveries"),("index","round","innings","ball","legal","legalBalls","runs","extra","wicket","wicketType","freeHit","symbol","scoreRuns","scoreWickets","batter","bowler","shot","variation","length","pitch","batterRating","bowlerRating","batterHand","bowlerHand","bowlerStyle","tacticalMatchup","dramaHighlight","commentary","text","eventKey"))]
     lines += ["", "PLAYING XI (recorded names)"]
     for key in ("inn1_bat_xi","inn1_bowl_xi","bat_xi","bowl_xi"):
         players=state.get(key)

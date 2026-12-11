@@ -159,6 +159,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
     """
     from services.sim_match import _HOW_TO_EVENT, _RUNS_TO_EVENT, _normalize_outcome, _adapt_player
     from engine import super_over_balance as balance
+    from engine import super_over_drama
+    from engine.super_over_drama import VERSION as SO_VERSION
     from services.super_over_auto_choices import choose_delivery, choose_shot
     batsmen = super_over_batsmen(bat_xi, exclude=exclude_batsmen)
     bowler = super_over_bowler(bowl_xi, exclude=exclude_bowler)
@@ -171,7 +173,7 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
         return {"runs": 0, "wickets": 0, "balls": 0, "deliveries": 0,
                 "boundaries": 0, "sixes": 0, "fours": 0, "dismissed": [],
                 "batted": [], "bowler": bowler.get("name") if bowler else None,
-                "tactical_model": balance.VERSION, "delivery_log": []}
+                "tactical_model": SO_VERSION, "delivery_log": []}
     # batsmen[0] & [1] open, batsmen[2] is the reserve. ``next_i`` is the next
     # man in — never an index that has already been at the crease.
     striker_i = 0
@@ -223,6 +225,9 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
         shot = choose_shot(pitch, style, target=target, runs=runs, balls=balls)
         pattern = balance.pattern(history, variation, length)
         was_free_hit = free_hit
+        drama_context = super_over_drama.context(
+            history, legal=balls, runs=runs, wickets=wkts, target=target,
+            free_hit=free_hit, striker=striker.get("name"))
         bat_rating = int(bat["batting_rating"])
         bowl_rating = int(bowl["bowling_rating"])
         ctx = dict(over=super_over_engine.ENGINE_OVER,
@@ -240,7 +245,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
             bat_rating, bowl_rating,
             free_hit=free_hit, pressure=super_over_engine.chase_pressure(target, runs, balls, wkts),
             extras_mult=SO_EXTRAS_MULT, super_over=True,
-            tactical_super_over=balance.VERSION, so_pattern=pattern,
+            tactical_super_over=SO_VERSION, so_pattern=pattern,
+            so_drama_context=drama_context,
             balls_faced=stats[striker_i]["balls"], batter_runs=stats[striker_i]["runs"],
             striker_traits=striker.get("traits") or [], bowler_traits=bowler.get("traits") or [],
             trait_ctx=ctx, bat_hand=bat["batting_hand"], fielding_quality=bowl["fielding_rating"],
@@ -303,6 +309,10 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
                         wicketType=how if out else None,scoreRuns=runs,scoreWickets=wkts,
                         commentary=detail,tacticalMatchup=fit,selectionSource="auto")
         history.append(evidence)
+        moment=super_over_drama.highlight(history,target=target)
+        if moment:
+            evidence["dramaHighlight"]=moment
+            detail=f"{detail} {moment}"
         _emit(event, striker['name'], detail, evidence)
         if out:
             if wkts >= SO_WICKET_LIMIT or next_i >= len(batsmen):
@@ -321,7 +331,7 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
             "sixes": sixes, "fours": fours, "dismissed": dismissed,
             "batted": batted,
             "bowler": bowler.get("name") if bowler else None,
-            "tactical_model": balance.VERSION, "delivery_log": history}
+            "tactical_model": SO_VERSION, "delivery_log": history}
 
 
 def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
