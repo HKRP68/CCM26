@@ -761,7 +761,8 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                       pressure=0.0, balls_faced=None, batter_runs=None,
                       fielding_quality=None, bat_hand=None, chem_bond=0.0,
                       extras_mult=1.0, line=None, footwork=None,
-                      stroke=None, intent=None, super_over=False, tactical_super_over=False):
+                      stroke=None, intent=None, super_over=False, tactical_super_over=False,
+                      so_pattern=None):
     """Calculate one ball outcome.
 
     pitch_wear: 0-100 (deterioration). 0 fresh; 100 fully worn.
@@ -802,6 +803,11 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                    "runs": int, "how": str, "traits_activated": [..],
                    "free_hit": bool, "mystery": bool}
     """
+    # Versioned opt-in only for new natural tournament PvP SOs.
+    v2 = (super_over and tactical_super_over == "so-tactics-v2"
+          and not any((line, footwork, stroke, intent)))
+    if v2:
+        from engine import super_over_balance as so_balance
     # Start with base
     probs = dict(BASE)
 
@@ -854,7 +860,10 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     _apply_rating_diff(probs, bat_rating, bowl_rating)
 
     # Layer 8b: Batter innings context (new at crease / set batter)
-    _apply_batter_context(probs, balls_faced, batter_runs)
+    if v2:
+        so_balance.settling(probs, _apply_batter_context, balls_faced, batter_runs)
+    else:
+        _apply_batter_context(probs, balls_faced, batter_runs)
 
     # Layer 8c: Execution duel — this ball's explicit rating contest.
     # The bowler tries to execute, the batter tries to read; who wins the
@@ -866,6 +875,8 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
         from engine.rating_duel import resolve_duel, shot_risk_class
         duel_state, _dm = resolve_duel(bat_rating, bowl_rating,
                                        shot_risk_class(shot))
+        if v2:
+            _dm = so_balance.soften_duel(_dm)
         probs["dot"] *= _dm["dot"]
         probs["1"] *= _dm["one"]
         probs["2"] *= _dm["two"]
@@ -922,7 +933,7 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     _apply_dynamic_mods(
         probs, free_hit=free_hit, mystery=mystery,
         recent_runs=recent_runs, consec_wickets=consec_wickets,
-        delivery_repeat=delivery_repeat, pressure=pressure,
+        delivery_repeat=0 if v2 else delivery_repeat, pressure=pressure,
         chem_bond=chem_bond, extras_mult=extras_mult,
     )
 
@@ -948,6 +959,15 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
             probs, shot=shot, variation=variation, length=length, pitch=pitch,
             bowl_style=bowl_style, bowl_hand=bowl_hand, bat_hand=bat_hand,
             free_hit=free_hit)
+        if v2 and tactical is not None:
+            tactical["version"] = so_balance.VERSION
+            tactical["duelState"] = duel_state
+            tactical["duelStrength"] = so_balance.DUEL_STRENGTH
+            tactical["settlingStrength"] = so_balance.SETTLING_STRENGTH
+            tactical["postTactics"] = dict(tactical["post"])
+            tactical["predictability"] = so_balance.apply_predictability(
+                probs, so_pattern or {}, shot, tactical["score"], free_hit=free_hit)
+            tactical["post"] = {k:round(v,5) for k,v in probs.items()}
     # Shift dot mass only, after all probability floors and tactical layers.
     from engine import death_rotation
     if not super_over and death_rotation.active(over - 1, "T20", total_overs * 6):

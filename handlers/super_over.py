@@ -324,7 +324,7 @@ async def start_super_over(context, mid, state) -> bool:
             "chat_id": state["chat_id"],
             "pitch": _pitch_for_engine(state.get("pitch_type")),
             # Frozen at handoff; old resumed matches keep the old model.
-            "tactical_model": "so-tactics-v1" if _manual_tournament_tactics(state) else None,
+            "tactical_model": "so-tactics-v2" if _manual_tournament_tactics(state) else None,
             "is_letsplay": bool(state.get("is_letsplay")),
             "teams": teams,
             "main": main,
@@ -1036,7 +1036,7 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
-    if so.get("tactical_model") == "so-tactics-v1":
+    if so.get("tactical_model") in ("so-tactics-v1", "so-tactics-v2"):
         lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
                   f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
                   "🎮 Manual · Captains choose every delivery and shot"]
@@ -1402,7 +1402,7 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
                      bat_traits=None, bowl_traits=None, free_hit=False,
                      legal=0, target=None, runs=0, shot=None,
                      variation=None, length=None, delivery_repeat=0, wickets=0,
-                     tactical_model=False):
+                     tactical_model=False, so_pattern=None):
     """Resolve ONE Super Over delivery — a single ball of /playmatch.
 
     Pure (no Telegram, no state mutation) so the balance can be simulated and
@@ -1474,12 +1474,17 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
         delivery_repeat=delivery_repeat,
         extras_mult=SO_EXTRAS_MULT,
         super_over=True,
-        tactical_super_over=bool(tactical_model),
+        tactical_super_over=tactical_model,
+        so_pattern=so_pattern,
         pressure=super_over_engine.chase_pressure(target, runs, legal, wickets),
     )
     activated = oc.get("traits_activated") or []
     tactical = oc.get("tactical_matchup")
+    incidents = {k:oc[k] for k in ("dropped_catch","misfield","disallowed_wicket","duel")
+                 if k in oc}
     oc = _normalize_outcome(oc)
+    if tactical_model == "so-tactics-v2":
+        oc.update(incidents)
     oc["traits_activated"] = activated
     if tactical is not None:
         oc["tactical_matchup"] = tactical
@@ -1511,6 +1516,12 @@ async def _resolve_ball(context, mid, shot):
         inn["repeat"] = 1
     inn["last_ball"] = this_ball
 
+    model = so.get("tactical_model")
+    so_pattern = None
+    if model == "so-tactics-v2":
+        from engine.super_over_balance import pattern
+        so_pattern = pattern(inn.get("deliveries_log") or [], *this_ball)
+
     oc = _super_over_ball(
         batter, bowler, so["pitch"],
         batter_runs=inn["bat"][s_rid]["r"], balls_faced=inn["bat"][s_rid]["b"],
@@ -1519,7 +1530,8 @@ async def _resolve_ball(context, mid, shot):
         runs=inn["runs"], shot=shot,
         variation=inn["pending"]["delivery"], length=inn["pending"]["length"],
         delivery_repeat=inn["repeat"], wickets=inn['wickets'],
-        tactical_model=so.get("tactical_model")=="so-tactics-v1")
+        tactical_model=model if model in ("so-tactics-v1","so-tactics-v2") else False,
+        so_pattern=so_pattern)
 
     main_state = so.get('main_state') or {}
     planned_tie = (int(main_state.get('_planned_super_overs') or 0) >= 2
@@ -1641,9 +1653,14 @@ async def _resolve_ball(context, mid, shot):
         inn["free_hit"] = False   # a legal delivery consumes the free hit
     inn["deliveries"] += 1
     inn["recent"].append(sym)
-    commentary = _ball_commentary(
-        oc, _name(so, so["bat_uid"], s_rid),
-        _name(so, so["bowl_uid"], inn["bowler_rid"]))
+    if model == "so-tactics-v2":
+        from engine.super_over_balance import commentary as tactical_commentary
+        commentary = tactical_commentary(oc, _name(so, so["bat_uid"], s_rid),
+                                         _name(so, so["bowl_uid"], inn["bowler_rid"]), shot)
+    else:
+        commentary = _ball_commentary(
+            oc, _name(so, so["bat_uid"], s_rid),
+            _name(so, so["bowl_uid"], inn["bowler_rid"]))
     _record_turning_point(so, inn, oc, _name(so, so['bat_uid'], s_rid), free_hit, commentary)
     _record_delivery(
         so, inn, oc, s_rid=s_rid,
@@ -1676,6 +1693,10 @@ async def _resolve_ball(context, mid, shot):
         # Preserve on the next prompt too, rather than disappearing after
         # the ball animation; never claim it caused the sampled result.
         inn["hype"] += feedback
+        predict = fit.get("predictability") or {}
+        if predict.get("dot_shift",0) + predict.get("wicket_shift",0) > 0:
+            inn["hype"] += ("\n🔁 <i>Repeated " + html.escape(str(predict.get("value"))) +
+                            " — easier to anticipate, not a guaranteed scoring shot.</i>")
 
     # Batters cross on odd runs — off the bat, off byes/leg byes, and off a
     # no-ball alike.
