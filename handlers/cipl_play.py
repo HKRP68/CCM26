@@ -3417,7 +3417,7 @@ async def _resume_locked(context, mid, only_if_stalled=False, allow_quarantined=
     # regulation overs and overwrite the tie with a wrong result).
     if _super_over_active(context, mid):
         return False
-    if state.get("forfeit_super_over"):
+    if state.get("tournament_super_over") or state.get("forfeit_super_over"):
         from handlers.super_over import resume_forfeited_super_over
         return await resume_forfeited_super_over(context, mid, state)
     _rcl_stage(context, mid, "check resume pointer and match status")
@@ -6413,6 +6413,13 @@ async def _complete_match(context, mid, state, *, recovery=False):
         _schedule_cipl_recovery(context, mid, force=True)
         raise RuntimeError(f"Final tournament checkpoint not durable for match {mid}")
 
+    if state.get("tournament_super_over"):
+        from handlers.super_over import resume_forfeited_super_over, resume_super_over
+        if _super_over_active(context, mid):
+            await resume_super_over(context, mid)
+        else:
+            await resume_forfeited_super_over(context, mid, state)
+        return
     result = cipl_match.compute_result(state)
     # A tied match triggers a Super Over (interactive, user-vs-user, ball by
     # ball) for /cipl, /c[league] and /letsplay — they all reach here. The
@@ -6437,8 +6444,10 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 centre.schedule(context, state)
                 return
         except Exception:
-            logger.exception("Super Over kickoff failed for match %s — "
-                             "falling back to a tied result", mid)
+            logger.exception("Super Over kickoff failed for match %s", mid)
+            from handlers.super_over import tournament_ipl_rules
+            if tournament_ipl_rules(state):
+                raise  # do not settle an official tie on a technical failure
 
     if state.get("tournament_id") and not result["tie"]:
         _rcl_stage(context, mid, "preserve final checkpoint")

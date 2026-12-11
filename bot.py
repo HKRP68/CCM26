@@ -2187,6 +2187,8 @@ def main():
         app.add_handler(CallbackQueryHandler(so_deliv_callback, pattern=r"^so_dv_"))
         app.add_handler(CallbackQueryHandler(so_len_callback, pattern=r"^so_ln_"))
         app.add_handler(CallbackQueryHandler(so_shot_callback, pattern=r"^so_sh_"))
+        from services.live_match_centre import super_over_view_callback
+        app.add_handler(CallbackQueryHandler(super_over_view_callback, pattern=r"^so_view_"))
         # /letsplay — friendly head-to-head played with each user's own roster.
         # Reuses the Challenge League over-by-over engine; traits are active.
         from handlers.letsplay import (

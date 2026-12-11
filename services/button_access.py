@@ -183,6 +183,7 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "so_dv_",
     "so_ln_",
     "so_sh_",
+    "so_view_",
     # (/wsp's join/decision/cancel prefixes lived here; the mode is turned off
     # in bot.py, so nothing handles those callbacks any more.)
     "cm_accept_",
