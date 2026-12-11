@@ -111,6 +111,17 @@ def capture_over(session, mid, state, previous=None):
         logger.exception("Master recorder over enqueue failed match=%s", mid)
 
 
+def images_enabled():
+    return _flag("MATCH_RECORDER_IMAGES")
+
+
+def _queue_final(session, mid, state, extra):
+    """Final evidence and image are independent of gameplay Telegram sends."""
+    _insert(session, mid, state, "FINAL-TXT", "final", extra)
+    if images_enabled():
+        _insert(session, mid, state, "FINAL-IMAGE", "image", extra)
+
+
 def capture_final(session, mid, state, result, result_text, potm):
     """Called inside the ordinary official CIPL finalization transaction."""
     if not enabled():
@@ -120,9 +131,7 @@ def capture_final(session, mid, state, result, result_text, potm):
             return
         extra = dict(result=result,result_text=result_text,potm=potm)
         with session.begin_nested():
-            _insert(session,mid,state,"FINAL-TXT","final",extra)
-            if os.getenv("MATCH_RECORDER_IMAGES","1").lower() not in ("0","false","no","off"):
-                _insert(session,mid,state,"FINAL-IMAGE","image",extra)
+            _queue_final(session,mid,state,extra)
     except Exception:
         logger.exception("Master recorder final enqueue failed match=%s",mid)
 
@@ -214,6 +223,19 @@ def _health():
         session.close()
 
 
+def _image_health():
+    from database import get_session
+    from models import MatchRecorderJob as Job
+    from sqlalchemy import func
+    session = get_session()
+    try:
+        counts = dict(session.query(Job.status, func.count()).filter_by(kind="image")
+                      .group_by(Job.status).all())
+        return ", ".join(f"{key}={value}" for key,value in sorted(counts.items())) or "none queued"
+    finally:
+        session.close()
+
+
 async def health_handler(update,context):
     import asyncio
     from services.admin_ids import is_bot_admin
@@ -225,6 +247,7 @@ async def health_handler(update,context):
                "Queue: "+(", ".join(f"{k}={v}" for k,v in sorted(counts.items())) or "empty"),
                f"Latest mirrored event: {recent}"]
         lines += [f"#{m} {key}: {err}" for m,key,err in failed]
+        lines.append("Final images: " + await asyncio.to_thread(_image_health))
         lines += ["Worker runs as a separate service. Pending rows require a running worker."]
         await update.effective_message.reply_text("\n".join(lines))
     except Exception:
@@ -255,8 +278,8 @@ def capture_card(session,mid,state,innings,result_text,super_over=None,potm=None
             return
         state=dict(state,match_id=mid)
         with session.begin_nested():
-            _insert(session,mid,state,"FINAL-TXT","final",
-                    dict(card={"innings":innings,"super_over":super_over},result_text=result_text,potm=potm))
+            _queue_final(session,mid,state,
+                         dict(card={"innings":innings,"super_over":super_over},result_text=result_text,potm=potm))
     except Exception:
         logger.exception("Recorder final card failed match=%s",mid)
 
@@ -269,7 +292,7 @@ def capture_regular_result(session,mid,state,result_text,potm=None):
         if not eligible(state):
             return
         with session.begin_nested():
-            _insert(session,mid,state,"FINAL-TXT","final",dict(result_text=result_text,potm=potm))
+            _queue_final(session,mid,dict(state,match_id=mid),dict(result_text=result_text,potm=potm))
     except Exception:
         logger.exception("Recorder regular result failed match=%s",mid)
 
@@ -317,7 +340,7 @@ def capture_event(session,namespace,event_id,original_state,*,final=False,result
                     card=approach_scorecard(state)
                     extra["card"]=dict(innings=list(card.get("innings") or [])+list(super_over.get("innings") or []),
                                        super_over=super_over)
-                _insert(session,mid,state,"FINAL-TXT","final",extra)
+                _queue_final(session,mid,state,extra)
     except Exception:
         logger.exception("Event recorder enqueue failed namespace=%s id=%s",namespace,event_id)
 

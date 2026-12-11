@@ -6689,6 +6689,13 @@ async def _complete_match(context, mid, state, *, recovery=False):
             except Exception:
                 logger.exception("pitch stats recording failed for %s", mid)
 
+            if not state.get("tournament_id"):
+                from services.match_recorder import capture_final
+                archive_result = ("Match Tied" if result["tie"] else
+                                  f"{result['winner']} beat {result['loser']} by "
+                                  f"{result['margin']} {result['margin_type']}")
+                capture_final(session, mid, state, result, archive_result,
+                              state.get("_summary_potm"))
             if state.get("tournament_id"):
                 # Commit the immutable final Arena evidence with the official
                 # fixture and statistics. Telegram uploads happen afterwards.
