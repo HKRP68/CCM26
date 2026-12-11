@@ -5,7 +5,7 @@ against ATK (five risky strokes); 3/1 vs LNW 4/0. Previous exact-delivery
 spam logic increased wicket weight and could be bypassed by alternating
 variation. It also rewarded the bowler for predictability.
 
-## Changes (only new natural full-length manual tournament PvP tiebreakers)
+## Original V2 changes (scope expanded below)
 - V2 fixed at start. V1 and unversioned snapshots remain on original paths.
 - Pattern reads committed innings log; length families count across pace
   variation changes, spin counts named delivery, unknown Surprise neutral.
@@ -24,7 +24,7 @@ variation. It also rewarded the bowler for predictability.
   on a dot. Keep actual dismissal and extras, dropped catches and misfields.
 - Archive final weights after pattern, pre-pattern weights, fit, version,
   execution state, strength and actual shifts. No historical mutation.
-- No changes to normal /cipl innings, /sim, bots, standalone, free-hit laws,
+- No changes to normal /cipl innings or free-hit laws,
   manual ownership, selection, scoring, drama, rewards or fixture result.
 
 Run pytest tests/test_super_over_balance_v2.py tests/test_super_over_tactics.py

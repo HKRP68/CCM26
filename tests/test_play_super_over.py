@@ -135,6 +135,7 @@ class PracticeSuperOverTests(unittest.TestCase):
                 so = self.ctx.bot_data[f'so_{mid}']
                 self.assertEqual(so['bat_uid'], self.users[first].id)
                 self.assertTrue(so['main_state']['unranked'])
+                self.assertEqual(so["tactical_model"],"so-tactics-v2")
                 self.assertTrue(so['bat_confirmed'])
                 self.assertEqual(len(so['sel_batters']), 3)
                 for team in so['teams'].values():
