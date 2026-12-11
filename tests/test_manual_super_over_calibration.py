@@ -4,7 +4,7 @@ from tools.calibrate_manual_super_overs import run, half_settling, summary
 def test_manual_callback_calibration_small_smoke():
     report=asyncio.run(run(2,42,pitches=("Bouncy",),ratings=((95,94),),
                            styles=("Fast","Off Spinner"),plans=("rotation",)))
-    assert len(report["results"])==14
+    assert len(report["results"])==16
     for cell in report["results"]:
         assert cell["setting"]["n"]==2 and cell["chasing"]["n"]==2
         assert sum(cell["result_counts"].values())==2
@@ -33,3 +33,12 @@ def test_boundary_summary_counts_legal_not_no_ball_boundaries():
     assert out["legal_boundary_count"]==2
     assert out["legal_four_count"]==out["legal_six_count"]==1
     assert abs(out["legal_boundary_rate_pct"]-200/3)<1e-8
+
+
+def test_form_calibration_profiles():
+    from tools.calibrate_manual_super_overs import test_form
+    assert test_form("neutral")["1"]["bat"]=={}
+    assert test_form("hot-bat")["1"]["bat"]["r:1"]["score"]>90
+    assert test_form("hot-bowl")["2"]["bowl"]["r:9"]["score"]>90
+    assert test_form("cold-bat")["1"]["bat"]["r:1"]["score"]<60
+    assert test_form("cold-bowl")["2"]["bowl"]["r:9"]["score"]<60

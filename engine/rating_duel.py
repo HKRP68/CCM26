@@ -138,14 +138,16 @@ assert all(abs(sum(v) / 4.0 - 1.0) < 1e-9 for v in DUEL_MULTS.values()), \
 
 
 def resolve_duel(bat_rating: float, bowl_rating: float, shot_risk: int = 1,
-                 rng=random):
+                 rng=random, *, read_shift=0.0, execute_shift=0.0):
     """Roll one delivery's execution duel.
 
     Returns (state, mults) where state is one of DUEL_STATES and mults maps
     canonical outcome names → multiplier for this ball.
     """
-    executed = rng.random() < _p_execute(bowl_rating)
-    read = rng.random() < _p_read(bat_rating, shot_risk)
+    execute_p = max(.08,min(.88,_p_execute(bowl_rating)+max(-.12,min(.12,execute_shift))))
+    read_p = max(.05,min(.95,_p_read(bat_rating,shot_risk)+max(-.15,min(.15,read_shift))))
+    executed = rng.random() < execute_p
+    read = rng.random() < read_p
     if executed and not read:
         state = "beaten"
     elif executed:

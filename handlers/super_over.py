@@ -265,7 +265,7 @@ def _new_super_over_model():
     affect the six-ball contest. Resumed snapshots retain their pinned model.
     Existing admin outcome controls remain separate from this choice.
     """
-    from engine.super_over_drama import VERSION
+    from engine.super_over_confidence import VERSION
     return VERSION
 
 
@@ -340,6 +340,10 @@ async def start_super_over(context, mid, state) -> bool:
             # be re-rendered (tie now, winner after the Super Over).
             "main_state": state,
         }
+        from engine import super_over_confidence as form
+        so["confidence_form"] = form.from_state(state)
+        so["confidence_duels"] = [] if state.get("standalone_super_over") else [
+            dict(row) for row in (state.get("tournament_duels") or []) if isinstance(row,dict)]
         context.bot_data[_so_key(mid)] = so
 
         m = main
@@ -671,6 +675,28 @@ async def _send_selection(context, mid):
     so["sel_msg_id"] = getattr(sent, "message_id", None)
 
 
+def _confidence_profile(so,uid,role,player,include_current=False):
+    from engine import super_over_confidence as form
+    base=form.lookup((so.get("confidence_form") or {}).get(str(uid)),role,player)
+    side="team_uid" if role=="bat" else "opp_uid"
+    history=[row for detail in so.get("so_all_innings",[]) if str(detail.get(side))==str(uid)
+             for row in detail.get("deliveries_log",[])]
+    current_uid=so.get("bat_uid") if role=="bat" else so.get("bowl_uid")
+    if include_current and current_uid==uid:
+        history.extend((so.get("inn") or {}).get("deliveries_log") or [])
+    return form.effective(base,role,player,history,so.get("so_number",1))
+
+
+def _confidence_suffix(so,uid,role,player):
+    if so.get("tactical_model")!="so-tactics-v4":
+        return ""
+    from engine import super_over_confidence as form
+    p=_confidence_profile(so,uid,role,player)
+    score=round(p["score"])
+    line=p["line"] if p["source"]=="regulation" else "Fresh"
+    return f" · {line} · {form.label(p)} {score}"
+
+
 def _render_selection(so):
     bat = so["teams"][so["bat_uid"]]
     bowl = so["teams"][so["bowl_uid"]]
@@ -699,6 +725,8 @@ def _render_selection(so):
         "<i>Only the team owner can pick for their own team.</i>",
     ]
 
+    if so.get("tactical_model")=="so-tactics-v4":
+        lines.append("<i>Match form: score / spell · confidence /100. Fresh = neutral regulation evidence.</i>")
     kb = []
     # Batting buttons (toggle, up to 3)
     chosen_b = so["sel_batters"]
@@ -708,7 +736,7 @@ def _render_selection(so):
         rid = int(p["roster_id"])
         mark = "✅ " if rid in chosen_b else ""
         kb.append([InlineKeyboardButton(
-            f"{mark}🏏 {p['name']}", callback_data=f"so_bat_{so['mid']}_{rid}")])
+            f"{mark}🏏 {p['name']}{_confidence_suffix(so,so['bat_uid'],'bat',p)}", callback_data=f"so_bat_{so['mid']}_{rid}")])
     bat_done = "✅ Batters confirmed" if so["bat_confirmed"] else \
         f"Confirm Batters ({len(chosen_b)}/{SO_BATTERS})"
     if not squad_locked:
@@ -719,7 +747,7 @@ def _render_selection(so):
         rid = int(p["roster_id"])
         mark = "✅ " if so["sel_bowler"] == rid else ""
         kb.append([InlineKeyboardButton(
-            f"{mark}🎯 {p['name']}", callback_data=f"so_bowl_{so['mid']}_{rid}")])
+            f"{mark}🎯 {p['name']}{_confidence_suffix(so,so['bowl_uid'],'bowl',p)}", callback_data=f"so_bowl_{so['mid']}_{rid}")])
     bowl_done = "✅ Bowler confirmed" if so["bowl_confirmed"] else "Confirm Bowler"
     kb.append([InlineKeyboardButton(bowl_done, callback_data=f"so_bowlok_{so['mid']}")])
     return "\n".join(lines), kb
@@ -1034,11 +1062,11 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
-    if so.get("tactical_model") in ("so-tactics-v1", "so-tactics-v2", "so-tactics-v3", "so-tactics-v3-drama"):
+    if so.get("tactical_model") in ("so-tactics-v1", "so-tactics-v2", "so-tactics-v3", "so-tactics-v3-drama", "so-tactics-v4"):
         lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
                   f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
                   "🎮 Manual · Captains choose every delivery and shot"]
-    if so.get("tactical_model") == "so-tactics-v3-drama":
+    if so.get("tactical_model") in ("so-tactics-v3-drama","so-tactics-v4"):
         from engine import super_over_drama
         drama = super_over_drama.context(
             inn.get("deliveries_log") or [], legal=balls, runs=inn["runs"],
@@ -1048,6 +1076,11 @@ def _score_card(so, note=None):
         lines.append("⚡ <b>" + html.escape(super_over_drama.headline(drama)) + "</b>")
         if drama["momentum"] != "neutral":
             lines.append("Momentum: " + ("Batting flow" if drama["momentum"]=="batting" else "Bowling control"))
+    if so.get("tactical_model")=="so-tactics-v4":
+        from engine import super_over_confidence as form
+        bp=_confidence_profile(so,so["bat_uid"],"bat",_player_by_rid(so,so["bat_uid"],s_rid) or {},True)
+        wp=_confidence_profile(so,so["bowl_uid"],"bowl",_player_by_rid(so,so["bowl_uid"],inn["bowler_rid"]) or {},True)
+        lines.append(f"Confidence · Bat {form.label(bp)} {round(bp['score'])} | Bowl {form.label(wp)} {round(wp['score'])}")
     if inn["recent"]:
         lines.append("Recent: " + " ".join(_ball_symbol(s) for s in inn["recent"]))
     if inn.get("hype"):
@@ -1410,7 +1443,8 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
                      bat_traits=None, bowl_traits=None, free_hit=False,
                      legal=0, target=None, runs=0, shot=None,
                      variation=None, length=None, delivery_repeat=0, wickets=0,
-                     tactical_model=False, so_pattern=None, so_drama_context=None):
+                     tactical_model=False, so_pattern=None, so_drama_context=None,
+                     so_confidence=None):
     """Resolve ONE Super Over delivery — a single ball of /playmatch.
 
     Pure (no Telegram, no state mutation) so the balance can be simulated and
@@ -1485,6 +1519,7 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
         tactical_super_over=tactical_model,
         so_pattern=so_pattern,
         so_drama_context=so_drama_context,
+        so_confidence=so_confidence,
         pressure=super_over_engine.chase_pressure(target, runs, legal, wickets),
     )
     activated = oc.get("traits_activated") or []
@@ -1492,7 +1527,7 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
     incidents = {k:oc[k] for k in ("dropped_catch","misfield","disallowed_wicket","duel")
                  if k in oc}
     oc = _normalize_outcome(oc)
-    if tactical_model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama"):
+    if tactical_model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4"):
         oc.update(incidents)
     oc["traits_activated"] = activated
     if tactical is not None:
@@ -1527,18 +1562,26 @@ async def _resolve_ball(context, mid, shot):
 
     model = so.get("tactical_model")
     so_pattern = None
-    if model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama"):
+    if model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4"):
         from engine.super_over_balance import pattern
         so_pattern = pattern(inn.get("deliveries_log") or [], *this_ball)
 
     drama_context = None
-    if model == "so-tactics-v3-drama":
+    if model in ("so-tactics-v3-drama","so-tactics-v4"):
         from engine import super_over_drama
         drama_context = super_over_drama.context(
             inn.get("deliveries_log") or [], legal=inn["legal"], runs=inn["runs"],
             wickets=inn["wickets"], target=so.get("target"),
             free_hit=free_hit, striker=_name(so, so["bat_uid"], s_rid))
 
+    confidence=None
+    if model=="so-tactics-v4":
+        from engine import super_over_confidence as form
+        confidence=dict(
+            bat=_confidence_profile(so,so["bat_uid"],"bat",striker_raw,True),
+            bowl=_confidence_profile(so,so["bowl_uid"],"bowl",bowler_raw,True),
+            matchup=form.matchup(so.get("confidence_duels"),striker_raw,bowler_raw,
+                                 so["teams"][so["bat_uid"]]["name"],so["teams"][so["bowl_uid"]]["name"]))
     oc = _super_over_ball(
         batter, bowler, so["pitch"],
         batter_runs=inn["bat"][s_rid]["r"], balls_faced=inn["bat"][s_rid]["b"],
@@ -1547,8 +1590,8 @@ async def _resolve_ball(context, mid, shot):
         runs=inn["runs"], shot=shot,
         variation=inn["pending"]["delivery"], length=inn["pending"]["length"],
         delivery_repeat=inn["repeat"], wickets=inn['wickets'],
-        tactical_model=model if model in ("so-tactics-v1","so-tactics-v2","so-tactics-v3","so-tactics-v3-drama") else False,
-        so_pattern=so_pattern, so_drama_context=drama_context)
+        tactical_model=model if model in ("so-tactics-v1","so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4") else False,
+        so_pattern=so_pattern, so_drama_context=drama_context, so_confidence=confidence)
 
     main_state = so.get('main_state') or {}
     planned_tie = (int(main_state.get('_planned_super_overs') or 0) >= 2
@@ -1670,7 +1713,7 @@ async def _resolve_ball(context, mid, shot):
         inn["free_hit"] = False   # a legal delivery consumes the free hit
     inn["deliveries"] += 1
     inn["recent"].append(sym)
-    if model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama"):
+    if model in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4"):
         from engine.super_over_balance import commentary as tactical_commentary
         commentary = tactical_commentary(oc, _name(so, so["bat_uid"], s_rid),
                                          _name(so, so["bowl_uid"], inn["bowler_rid"]), shot)
@@ -1697,7 +1740,7 @@ async def _resolve_ball(context, mid, shot):
             f"<i>{html.escape(_name(so, so['bat_uid'], s_rid))} plays the {html.escape(shot)}</i>\n"
             f"{trait_tag}{html.escape(commentary)}{no_ball_tag}")
     inn["hype"] = _crowd_line(so, inn, otype, runs, out)
-    if model == "so-tactics-v3-drama":
+    if model in ("so-tactics-v3-drama","so-tactics-v4"):
         moment = super_over_drama.highlight(inn.get("deliveries_log") or [],
                                             target=so.get("target"))
         if moment:

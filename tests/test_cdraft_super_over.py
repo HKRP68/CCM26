@@ -189,7 +189,7 @@ class DraftedSquadSuperOverTests(unittest.TestCase):
         state = _tied_cdraft_state(seed=seed)
         started = asyncio.run(so_mod.start_super_over(ctx, MID, state))
         self.assertTrue(started, "a drafted tie must kick off a Super Over")
-        self.assertEqual(so_mod._get(ctx, MID)["tactical_model"],"so-tactics-v3-drama")
+        self.assertEqual(so_mod._get(ctx, MID)["tactical_model"],"so-tactics-v4")
         return ctx, so_mod._get(ctx, MID)
 
     def test_a_drafted_tie_plays_out_to_a_winner(self):

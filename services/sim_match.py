@@ -1035,10 +1035,12 @@ def simulate_match(home_xi, away_xi, overs, pitch_type,
         # first_bat="b" — the side that batted SECOND in the match bats first in
         # the super over, as the Laws have it (and as the interactive Super Over
         # in handlers/super_over.py already did).
+        from engine.super_over_confidence import from_sim
+        form_a,form_b=from_sim(inn1,inn2)
         super_over = resolve_super_over(
             first_bat, first_bowl, first_name, second_name, pitch_type,
             run_factor=run_factor, commentary=commentary, feed=so_feed,
-            first_bat="b")
+            first_bat="b",form_a=form_a,form_b=form_b)
         feed.extend(so_feed)
         if not super_over.get("shared"):
             result = {"winner": super_over["winner"], "loser": super_over["loser"],
