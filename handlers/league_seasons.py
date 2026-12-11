@@ -23,6 +23,7 @@ import html
 import io
 import logging
 import re
+from hashlib import sha256
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -91,7 +92,8 @@ def _overview_keyboard(series, rows, opener, page=0):
                [_btn("📊 All-time", "a", series.id, "runs", opener),
                 _btn("👑 Records", "r", series.id, "0-runs", opener)],
                [_btn("Hall of Fame", "l", series.id, 0, opener),
-                _btn("Awards", "w", series.id, 0, opener)],
+                _btn("Franchises", "g", series.id, 0, opener)],
+               [_btn("Awards", "w", series.id, 0, opener)],
                [_btn("Best XI", "x", series.id, 0, opener),
                 _btn("Fielding", "f", series.id, "0-hands", opener)],
                [_btn("Captains", "k", series.id, 0, opener),
@@ -392,7 +394,7 @@ def _records_document(session, series, season):
 
 _HISTORY_VIEWS = {"hall of fame":"l", "awards":"w", "best xi":"x",
                   "fielding":"f", "captains":"k", "owners":"u",
-                  "records centre":"r", "records center":"r", "all-time":"a"}
+                  "records centre":"r", "records center":"r", "records":"r", "all-time":"a", "franchises":"g"}
 
 
 def _season_keyboard(session,series,season,opener):
@@ -415,7 +417,34 @@ def _season_keyboard(session,series,season,opener):
 def _history_response(session,series,view,arg,opener):
     """Build new views inside the same worker/session as legacy navigation."""
     markup=_back_keyboard(series,opener)
-    if view=="l":
+    if view in ("g","j"):
+        manifest=LH.manifests(session,series)
+        names=sorted({t["name"] for entry in manifest for t in entry["teams"] if t.get("name")},key=str.casefold)
+        def token(name):
+            return sha256(splits.key(name).encode()).hexdigest()[:16]
+        if view=="j":
+            matches=[name for name in names if token(name)==arg]
+            if len(matches)!=1:
+                raise ValueError("Franchise selection changed; open Franchises again.")
+            blocks,text=HC.legacy_card(session,series,matches[0])
+            markup=_back_keyboard(series,opener,extra=[_btn("‹ Franchises","g",series.id,0,opener)])
+        else:
+            page=max(0,min(int(arg),(len(names)-1)//8)) if names else 0
+            visible=names[page*8:page*8+8]
+            blocks=[R.paragraph(R.bold(f"{series.name} · Franchise Legacy")),
+                    R.paragraph("Choose a franchise to see recorded history.")]
+            text=f"<b>{_e(series.name)} · Franchise Legacy</b>\nChoose a franchise to see recorded history."
+            buttons=[[_btn(name,"j",series.id,token(name),opener)] for name in visible]
+            nav=[]
+            if page:
+                nav.append(_btn("‹ Previous","g",series.id,page-1,opener))
+            if (page+1)*8<len(names):
+                nav.append(_btn("Next ›","g",series.id,page+1,opener))
+            if nav:
+                buttons.append(nav)
+            buttons.append([_btn("◀ Seasons","o",series.id,0,opener)])
+            markup=_close_markup(buttons,opener)
+    elif view=="l":
         blocks,text=HC.hall_card(session,series)
     elif view=="w":
         blocks,text=HC.awards_card(session,series)
@@ -498,6 +527,18 @@ def _history_selector(session,series,query,parts,opener):
     # A two-name request becomes a franchise comparison only if both names
     # resolve as franchises. Existing player filters keep their precedence.
     if len(parts)==1:
+        # Avoid scanning franchise manifests for ordinary player filters.
+        from handlers.tournament import _VIEW_ALIASES
+        token2=splits.key(parts[0])
+        extra, rest=advanced.parse(parts)
+        if extra.active or token2 in _VIEW_ALIASES or token2.startswith("vs "):
+            return None
+        try:
+            splits.parse_filters(rest)
+        except ValueError:
+            pass
+        else:
+            return None
         try:
             manifest=LH.manifests(session,series)
             LH.resolver(manifest,query);LH.resolver(manifest,parts[0])
@@ -563,7 +604,7 @@ def _prepare_seasons(raw, opener):
             response=_history_selector(session,series,query,parts,opener)
             if response:
                 return response
-        elif query and len(parts)==1 and len(active)==1:
+        elif query and len(parts)==1 and len(active)==1 and not export_records:
             response=_history_selector(session,active[0],query,parts,opener)
             if response:
                 return response
@@ -700,7 +741,7 @@ def _prepare_callback(view, series_id, arg, opener):
                 return dict(alert="That season is gone.")
             blocks, text = season_card(session, series, season)
             markup = _season_keyboard(session,series,season,opener)
-        elif view in ("l","w","x","k","u","m","f"):
+        elif view in ("l","w","x","k","u","m","f","g","j"):
             return _history_response(session,series,view,arg,opener)
         elif view in ("r", "h"):
             from services import league_records as records
@@ -753,7 +794,10 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await query.answer()
     if view == "c":
-        await query.edit_message_reply_markup(reply_markup=None)
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            logger.debug("Season keyboard removal failed",exc_info=True)
         return
     try:
         response = await asyncio.to_thread(_prepare_callback, view, series_id, arg, opener)
