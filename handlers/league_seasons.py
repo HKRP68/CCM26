@@ -281,6 +281,14 @@ def _value_for(category, s):
 
 
 def alltime_card(session, series, category):
+    if category == "potm":
+        from types import SimpleNamespace
+        from services.potm_leaderboards import series_board
+        from handlers.tournament import _potm_rows, _leaderboard_blocks, _render
+        subject = SimpleNamespace(name=series.name)
+        rows = _potm_rows(series_board(session, series))
+        return (_leaderboard_blocks(subject, "potmall", rows),
+                _render(subject, "potmall", rows))
     label = CATEGORY_LABELS.get(category, CATEGORY_LABELS["runs"])
     head = f"📊 {series.name} — all-time {label}"
     lines = [f"<b>{_e(head)}</b>"]

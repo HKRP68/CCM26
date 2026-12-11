@@ -222,7 +222,8 @@ All trait inventory commands answer in **DM**; `/traitlist` works anywhere.
 | `/handover @manager` | `/transfermatch` | Playing tournament owner/co-owner offers temporary team control to another registered owner/co-owner of that team. Also accepts a Telegram ID or reply. Receiver taps Accept within 60 seconds; Decline/Cancel leave control unchanged. Score, XI, stats and remaining turn time are preserved. Use in the live match chat; finish an active Super Over first |
 | `/cricinfo` | `/statsweb` `/recordsweb` | Open the cricket website: live scores, fixtures, news, team/player profiles, tables, records, Stats explorer and ground/pitch analysis |
 | `/seasons [competition] [\| player]` | — | 🏟 **League Seasons**: every season of a competition — champions, runners-up, Orange & Purple Caps, the running season's stage — with a card per season (its top batters and bowlers), **all-time** boards (runs, wickets, sixes, highest score, best figures, average, titles), and `/seasons <player>` for one player season by season |
-| `/tournamentstats` | — | Tournament stat leaderboards (top 25, ranks 11+ behind a tap) |
+| `/tournamentstats` | — | Tournament stat leaderboards (top 25, ranks 11+ behind a tap), including current and all-season POTM |
+| `/tpotm [#ID] [all or player name]` | — | POTM leaders for current or selected season; all linked seasons with `all`; individual season breakdown by name |
 | `/fieldingstats` | — | Six fielding leaderboards: Golden Hands, Butter Fingers, Luckiest Batter, Unluckiest Bowler, Safe Hands and Costliest Drop. Current season default; `\| Career` or `\| S6` selects history. Owner-only navigation and Close. |
 | `/cmuleaderboard` | `/leaderboard` `/lb` `/top` | The global leaderboard |
 | `/h2h` | `/headtohead` | Head-to-head record vs another player |
