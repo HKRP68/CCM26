@@ -82,18 +82,10 @@ def test_unknown_inputs_and_surprise_neutral():
     assert info["score"]==0 and weights==BASE
 
 
-def test_scope_uses_only_new_natural_tournament_pvp():
-    from handlers.super_over import _manual_tournament_tactics
-    base=dict(mode="cipl_approach",tournament_id=18,reserved_fixture_id=1856,
-              overs=20,ball_format="T20",bat_user_tg=101,bowl_user_tg=202,
-              _planned_super_overs=0)
-    assert _manual_tournament_tactics(base)
-    for change in (dict(tournament_id=None),dict(reserved_fixture_id=None),
-                   dict(overs=10),dict(ball_format="ODI"),dict(bowl_user_tg=101),
-                   dict(event_id=5),dict(standalone_super_over=True),
-                   dict(is_bot_match=True),dict(stats_disabled=True),
-                   dict(_planned_super_overs=2),dict(_planned_winner_user_id=1)):
-        assert not _manual_tournament_tactics(dict(base,**change))
+def test_all_new_interactive_super_overs_use_v2():
+    from handlers.super_over import _new_super_over_model
+    from engine.super_over_balance import VERSION
+    assert _new_super_over_model()==VERSION=="so-tactics-v2"
 
 
 def test_real_probability_engine_opt_in_is_exact_noop_for_other_calls(monkeypatch):

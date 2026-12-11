@@ -949,7 +949,7 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     # Final normalize
     _normalize(probs)
 
-    # Manual tournament Super Over only. Apply after normalization so this
+    # Explicit V2 Super Over paths only. Apply after normalization so this
     # conditional shot layer cannot alter wide/no-ball/leg-bye probability.
     # Do not stack with explicit precision controls.
     tactical = None

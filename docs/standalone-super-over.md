@@ -33,3 +33,8 @@ The result and its actual Super Over innings are saved as an unranked scorecard.
 expires after 20 minutes. Invitations and games use the normal per-chat and
 per-user busy guards. Only the invited captain can accept, and only participants
 can cancel. Results and scorecards retain the Unranked label.
+
+All newly started standalone Super Overs use the same V2 ball engine as
+interactive tournament ties, including shot suitability, repeated-length
+predictability, softened execution variance, reduced settling penalties and
+shot-aware commentary. No change to unranked status, selection or rewards.

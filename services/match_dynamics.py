@@ -157,30 +157,40 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
     still available). Reuses calculate_outcome so scoring matches the rest of
     the engine.
     """
-    from services.sim_match import _HOW_TO_EVENT, _RUNS_TO_EVENT, _ATTACK, _normalize_outcome
+    from services.sim_match import _HOW_TO_EVENT, _RUNS_TO_EVENT, _normalize_outcome, _adapt_player
+    from engine import super_over_balance as balance
+    from services.super_over_auto_choices import choose_delivery, choose_shot
     batsmen = super_over_batsmen(bat_xi, exclude=exclude_batsmen)
     bowler = super_over_bowler(bowl_xi, exclude=exclude_bowler)
 
     runs = wkts = balls = deliveries = 0
     sixes = fours = 0
     dismissed = []
+    history = []
     if not batsmen:
         return {"runs": 0, "wickets": 0, "balls": 0, "deliveries": 0,
                 "boundaries": 0, "sixes": 0, "fours": 0, "dismissed": [],
-                "batted": [], "bowler": bowler.get("name") if bowler else None}
+                "batted": [], "bowler": bowler.get("name") if bowler else None,
+                "tactical_model": balance.VERSION, "delivery_log": []}
     # batsmen[0] & [1] open, batsmen[2] is the reserve. ``next_i`` is the next
     # man in — never an index that has already been at the crease.
     striker_i = 0
     non_striker_i = 1 if len(batsmen) > 1 else 0
     next_i = 2
     free_hit = False
+    # Context is per individual, not total innings. Legal ball counts exclude
+    # wides and no-balls, just as the interactive Super Over does.
+    stats = [{"balls": 0, "runs": 0} for _ in batsmen]
+    bowl = _adapt_player(bowler)
+    style = bowler.get("bowl_style") or bowler.get("bowling_type") or "Medium Pacer"
+    hand = bowl["bowling_hand"]
     # Everyone who actually walked out. A reserve who is never needed did not
     # bat, so they stay available for a replay.
     batted = [batsmen[striker_i].get("name")]
     if non_striker_i != striker_i:
         batted.append(batsmen[non_striker_i].get("name"))
 
-    def _emit(event_key, batsman, detail=None):
+    def _emit(event_key, batsman, detail=None, evidence=None):
         if feed is None:
             return
         line = None
@@ -190,8 +200,11 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
                                   "the fielder", "the keeper", 0)
             except Exception:
                 line = None
-        feed.append({"phase": label, "ball": f"{balls}", "score": f"{runs}/{wkts}",
-                     "event": event_key, "text": detail or line or ""})
+        entry = {"phase": label, "ball": f"{balls}", "score": f"{runs}/{wkts}",
+                 "event": event_key, "text": detail or line or ""}
+        if evidence is not None:
+            entry["superOverDelivery"] = evidence
+        feed.append(entry)
 
     def _chased():
         """Has the target been passed? Checked after every delivery, extras
@@ -201,21 +214,48 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
     while (balls < SO_BALLS and wkts < SO_WICKET_LIMIT
            and deliveries < SO_MAX_DELIVERIES):
         striker = batsmen[striker_i]
-        shot = random.choice(_ATTACK)  # super over = all-out attack
+        bat = _adapt_player(striker)
+        # Auto-only policy chooses a legal bowling plan and an independent
+        # batting intent using the score equation, not the sampled outcome or
+        # the opponent's hidden delivery. Never used by manual callbacks.
+        variation, length = choose_delivery(style, hand, pitch, history,
+                                            target=target, runs=runs, balls=balls)
+        shot = choose_shot(pitch, style, target=target, runs=runs, balls=balls)
+        pattern = balance.pattern(history, variation, length)
+        was_free_hit = free_hit
+        bat_rating = int(bat["batting_rating"])
+        bowl_rating = int(bowl["bowling_rating"])
+        ctx = dict(over=super_over_engine.ENGINE_OVER,
+                   total_overs=super_over_engine.TOTAL_OVERS, innings=1,
+                   bat_balls_faced=stats[striker_i]["balls"],
+                   bat_runs=stats[striker_i]["runs"], bowler_balls=balls,
+                   balls_left=max(0,6-balls), runs_needed=max(0,target-runs) if target else 0,
+                   rrr=max(0,target-runs)*6/max(1,6-balls) if target else 0,
+                   is_spin=length is None, bat_rating=bat_rating, bowl_rating=bowl_rating,
+                   bat_hand=bat["batting_hand"], bowl_hand=hand, pitch=pitch,
+                   striker_id=striker.get("roster_id"), bowler_id=bowler.get("roster_id"))
         oc = calculate_outcome(
-            bowler.get("bowl_style"), bowler.get("bowl_hand"),
-            None, None, pitch, super_over_engine.ENGINE_OVER, super_over_engine.TOTAL_OVERS, shot,
-            striker.get("bat_rating", 0) or striker.get("rating", 0),
-            bowler.get("bowl_rating", 0),
+            style, hand, variation, length, pitch,
+            super_over_engine.ENGINE_OVER, super_over_engine.TOTAL_OVERS, shot,
+            bat_rating, bowl_rating,
             free_hit=free_hit, pressure=super_over_engine.chase_pressure(target, runs, balls, wkts),
             extras_mult=SO_EXTRAS_MULT, super_over=True,
-            fielding_quality=bowler.get('fielding_rating'),
+            tactical_super_over=balance.VERSION, so_pattern=pattern,
+            balls_faced=stats[striker_i]["balls"], batter_runs=stats[striker_i]["runs"],
+            striker_traits=striker.get("traits") or [], bowler_traits=bowler.get("traits") or [],
+            trait_ctx=ctx, bat_hand=bat["batting_hand"], fielding_quality=bowl["fielding_rating"],
         )
+        fit = oc.get("tactical_matchup")
+        incidents = {k:oc[k] for k in ("dropped_catch","misfield","disallowed_wicket","duel") if k in oc}
         oc = super_over_engine.protect_dismissal(_normalize_outcome(oc), free_hit=free_hit)
+        oc.update(incidents)
         deliveries += 1
         r = int(oc.get('runs') or 0)
         extra = oc.get('extra_type') if oc.get('type') == 'extra' else None
         free_ball = extra in ('Wide', 'No Ball')
+        stats[striker_i]["balls"] += int(not free_ball)
+        if not extra or extra == "No Ball":
+            stats[striker_i]["runs"] += r
         runs += r + int(free_ball)
         if not free_ball:
             balls += 1
@@ -248,7 +288,22 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
         if oc.get('disallowed_wicket'):
             reason = 'no-ball' if extra == 'No Ball' else 'free hit'
             detail = f"{oc['disallowed_wicket']} — but it is a {reason}! No wicket."
-        _emit(event, striker['name'], detail)
+        # No inferred line/length or generic defensive commentary for an
+        # attacking stroke. Evidence uses accepted simulated choices.
+        if not out and oc.get("wicket_type") == "Run Out":
+            oc = dict(oc,type="extra" if extra else "run",batter_out=False,wicket_type=None)
+        detail = balance.commentary(oc,striker["name"],bowler["name"],shot)
+        evidence = dict(index=deliveries,ball=f"0.{balls if not free_ball else balls+1}",
+                        legal=not free_ball,legalBalls=balls,freeHit=was_free_hit,
+                        batter=striker["name"],bowler=bowler["name"],shot=shot,
+                        variation=variation,length=length,pitch=pitch,
+                        batterRating=bat_rating,bowlerRating=bowl_rating,
+                        batterHand=bat["batting_hand"],bowlerHand=hand,bowlerStyle=style,
+                        runs=r+int(free_ball),extra=extra,wicket=out,
+                        wicketType=how if out else None,scoreRuns=runs,scoreWickets=wkts,
+                        commentary=detail,tacticalMatchup=fit,selectionSource="auto")
+        history.append(evidence)
+        _emit(event, striker['name'], detail, evidence)
         if out:
             if wkts >= SO_WICKET_LIMIT or next_i >= len(batsmen):
                 break                              # 2 down — the innings is over
@@ -265,7 +320,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
             "deliveries": deliveries, "boundaries": sixes + fours,
             "sixes": sixes, "fours": fours, "dismissed": dismissed,
             "batted": batted,
-            "bowler": bowler.get("name") if bowler else None}
+            "bowler": bowler.get("name") if bowler else None,
+            "tactical_model": balance.VERSION, "delivery_log": history}
 
 
 def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
