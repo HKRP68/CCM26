@@ -139,7 +139,9 @@ def super_over_bowler(xi, exclude=None):
 def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
                                 target=None, commentary=None, feed=None,
                                 label="Super Over", exclude_batsmen=None,
-                                exclude_bowler=None):
+                                exclude_bowler=None, bat_form=None, bowl_form=None,
+                                bat_history=(), bowl_history=(), round_no=1, duels=(),
+                                bat_team=None, bowl_team=None):
     """Auto-simulate one super-over innings (1 over, 2 wickets, 3 batsmen).
 
     Both ends of the crease are tracked. That is the whole point: a super over
@@ -160,7 +162,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
     from services.sim_match import _HOW_TO_EVENT, _RUNS_TO_EVENT, _normalize_outcome, _adapt_player
     from engine import super_over_balance as balance
     from engine import super_over_drama
-    from engine.super_over_drama import VERSION as SO_VERSION
+    from engine import super_over_confidence as form
+    from engine.super_over_confidence import VERSION as SO_VERSION
     from services.super_over_auto_choices import choose_delivery, choose_shot
     batsmen = super_over_batsmen(bat_xi, exclude=exclude_batsmen)
     bowler = super_over_bowler(bowl_xi, exclude=exclude_bowler)
@@ -239,6 +242,10 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
                    is_spin=length is None, bat_rating=bat_rating, bowl_rating=bowl_rating,
                    bat_hand=bat["batting_hand"], bowl_hand=hand, pitch=pitch,
                    striker_id=striker.get("roster_id"), bowler_id=bowler.get("roster_id"))
+        confidence=dict(
+            bat=form.effective(form.lookup(bat_form,"bat",striker),"bat",striker,list(bat_history)+history,round_no),
+            bowl=form.effective(form.lookup(bowl_form,"bowl",bowler),"bowl",bowler,list(bowl_history)+history,round_no),
+            matchup=form.matchup(duels,striker,bowler,bat_team,bowl_team))
         oc = calculate_outcome(
             style, hand, variation, length, pitch,
             super_over_engine.ENGINE_OVER, super_over_engine.TOTAL_OVERS, shot,
@@ -246,7 +253,7 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
             free_hit=free_hit, pressure=super_over_engine.chase_pressure(target, runs, balls, wkts),
             extras_mult=SO_EXTRAS_MULT, super_over=True,
             tactical_super_over=SO_VERSION, so_pattern=pattern,
-            so_drama_context=drama_context,
+            so_drama_context=drama_context, so_confidence=confidence,
             balls_faced=stats[striker_i]["balls"], batter_runs=stats[striker_i]["runs"],
             striker_traits=striker.get("traits") or [], bowler_traits=bowler.get("traits") or [],
             trait_ctx=ctx, bat_hand=bat["batting_hand"], fielding_quality=bowl["fielding_rating"],
@@ -302,6 +309,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
         evidence = dict(index=deliveries,ball=f"0.{balls if not free_ball else balls+1}",
                         legal=not free_ball,legalBalls=balls,freeHit=was_free_hit,
                         batter=striker["name"],bowler=bowler["name"],shot=shot,
+                        round=round_no,batterConfidenceKey=form.key(striker),
+                        bowlerConfidenceKey=form.key(bowler),
                         variation=variation,length=length,pitch=pitch,
                         batterRating=bat_rating,bowlerRating=bowl_rating,
                         batterHand=bat["batting_hand"],bowlerHand=hand,bowlerStyle=style,
@@ -336,7 +345,7 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
 
 def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
                        run_factor=1.0, commentary=None, feed=None,
-                       first_bat="a"):
+                       first_bat="a", form_a=None, form_b=None, duels=()):
     """Auto-resolve a tie via super over(s).
 
     Returns {winner, loser, text, innings: [..], shared: bool}. Level on runs
@@ -350,8 +359,10 @@ def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
     super over of the same tie. A reserve who was nominated but never needed was
     not used, so they stay available.
     """
-    a = {"xi": team_a_xi, "name": a_name, "out": [], "bowled": set()}
-    b = {"xi": team_b_xi, "name": b_name, "out": [], "bowled": set()}
+    a = {"xi": team_a_xi, "name": a_name, "out": [], "bowled": set(),
+         "form":form_a,"bat_history":[],"bowl_history":[]}
+    b = {"xi": team_b_xi, "name": b_name, "out": [], "bowled": set(),
+         "form":form_b,"bat_history":[],"bowl_history":[]}
     first, second = (a, b) if first_bat == "a" else (b, a)
 
     innings_log = []
@@ -360,7 +371,12 @@ def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
             first["xi"], second["xi"], pitch, run_factor, target=None,
             commentary=commentary, feed=feed,
             label=f"Super Over {first['name']}",
-            exclude_batsmen=first["out"], exclude_bowler=second["bowled"])
+            exclude_batsmen=first["out"], exclude_bowler=second["bowled"],
+            bat_form=first["form"],bowl_form=second["form"],
+            bat_history=first["bat_history"],bowl_history=second["bowl_history"],
+            round_no=_attempt+1,duels=duels,bat_team=first["name"],bowl_team=second["name"])
+        first["bat_history"].extend(i1.get("delivery_log") or [])
+        second["bowl_history"].extend(i1.get("delivery_log") or [])
         first["out"].extend(i1.get("batted") or [])
         second["bowled"].add(i1.get("bowler"))
 
@@ -368,7 +384,12 @@ def resolve_super_over(team_a_xi, team_b_xi, a_name, b_name, pitch,
             second["xi"], first["xi"], pitch, run_factor, target=i1["runs"] + 1,
             commentary=commentary, feed=feed,
             label=f"Super Over {second['name']}",
-            exclude_batsmen=second["out"], exclude_bowler=first["bowled"])
+            exclude_batsmen=second["out"], exclude_bowler=first["bowled"],
+            bat_form=second["form"],bowl_form=first["form"],
+            bat_history=second["bat_history"],bowl_history=first["bowl_history"],
+            round_no=_attempt+1,duels=duels,bat_team=second["name"],bowl_team=first["name"])
+        second["bat_history"].extend(i2.get("delivery_log") or [])
+        first["bowl_history"].extend(i2.get("delivery_log") or [])
         second["out"].extend(i2.get("batted") or [])
         first["bowled"].add(i2.get("bowler"))
 

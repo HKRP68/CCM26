@@ -3160,9 +3160,13 @@ def finalize_webapp_match(session, match_id):
             from services.match_dynamics import resolve_super_over
             bat_name = state.get("bat_team_name", "Team A")
             bowl_name = state.get("bowl_team_name", "Team B")
+            from engine.super_over_confidence import from_state
+            forms=from_state(state)
             so = resolve_super_over(
                 state.get("bat_xi") or [], state.get("bowl_xi") or [],
-                bat_name, bowl_name, state.get("pitch_type"))
+                bat_name, bowl_name, state.get("pitch_type"),
+                form_a=forms.get(str(state.get("bat_team_id"))),
+                form_b=forms.get(str(state.get("bowl_team_id"))),duels=state.get("tournament_duels") or [])
             if not so.get("shared") and so.get("winner"):
                 if so["winner"] == bat_name:
                     winner_uid = state.get("bat_team_id")

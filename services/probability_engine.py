@@ -762,7 +762,7 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                       fielding_quality=None, bat_hand=None, chem_bond=0.0,
                       extras_mult=1.0, line=None, footwork=None,
                       stroke=None, intent=None, super_over=False, tactical_super_over=False,
-                      so_pattern=None, so_drama_context=None):
+                      so_pattern=None, so_drama_context=None, so_confidence=None):
     """Calculate one ball outcome.
 
     pitch_wear: 0-100 (deterioration). 0 fresh; 100 fully worn.
@@ -804,10 +804,15 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                    "free_hit": bool, "mystery": bool}
     """
     # V3 inherits every V2 balance layer; older pinned snapshots keep V2.
-    v2 = (super_over and tactical_super_over in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama")
+    v2 = (super_over and tactical_super_over in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4")
           and not any((line, footwork, stroke, intent)))
-    v3 = v2 and tactical_super_over in ("so-tactics-v3","so-tactics-v3-drama")
-    so_drama = v3 and tactical_super_over == "so-tactics-v3-drama"
+    v3 = v2 and tactical_super_over in ("so-tactics-v3","so-tactics-v3-drama","so-tactics-v4")
+    so_drama = v3 and tactical_super_over in ("so-tactics-v3-drama","so-tactics-v4")
+    v4 = so_drama and tactical_super_over=="so-tactics-v4"
+    confidence=None
+    if v4:
+        from engine import super_over_confidence as form
+        confidence=form.execution(so_confidence)
     if v2:
         from engine import super_over_balance as so_balance
     # Start with base
@@ -862,7 +867,9 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     _apply_rating_diff(probs, bat_rating, bowl_rating)
 
     # Layer 8b: Batter innings context (new at crease / set batter)
-    if v2:
+    if v4:
+        form.settling(probs,_apply_batter_context,balls_faced,batter_runs,confidence["settlingScale"])
+    elif v2:
         so_balance.settling(probs, _apply_batter_context, balls_faced, batter_runs)
     else:
         _apply_batter_context(probs, balls_faced, batter_runs)
@@ -876,7 +883,9 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
     try:
         from engine.rating_duel import resolve_duel, shot_risk_class
         duel_state, _dm = resolve_duel(bat_rating, bowl_rating,
-                                       shot_risk_class(shot))
+                                       shot_risk_class(shot),
+                                       **({"read_shift":confidence["readShift"],
+                                           "execute_shift":confidence["executeShift"]} if v4 else {}))
         if v2:
             _dm = so_balance.soften_duel(_dm)
         probs["dot"] *= _dm["dot"]
@@ -965,7 +974,9 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
             tactical["version"] = tactical_super_over
             tactical["duelState"] = duel_state
             tactical["duelStrength"] = so_balance.DUEL_STRENGTH
-            tactical["settlingStrength"] = so_balance.SETTLING_STRENGTH
+            tactical["settlingStrength"] = confidence["settlingScale"] if v4 else so_balance.SETTLING_STRENGTH
+            if v4:
+                tactical["confidence"]=confidence
             tactical["postTactics"] = dict(tactical["post"])
             tactical["predictability"] = so_balance.apply_predictability(
                 probs, so_pattern or {}, shot, tactical["score"], free_hit=free_hit)

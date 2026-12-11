@@ -6755,10 +6755,13 @@ async def _end_innings(ctx, mid):
         # the webapp finalizer, not here.
         if chasing == target - 1:
             from services.match_dynamics import resolve_super_over
+            from engine.super_over_confidence import from_state
+            forms=from_state(s)
             so = resolve_super_over(
                 s["bat_xi"], s["bowl_xi"],
                 s["bat_team_name"], s["bowl_team_name"],
-                s.get("pitch_type"))
+                s.get("pitch_type"),form_a=forms.get(str(s.get("bat_team_id"))),
+                form_b=forms.get(str(s.get("bowl_team_id"))),duels=s.get("tournament_duels") or [])
             bat_side_won = (not so.get("shared")
                             and so.get("winner") == s["bat_team_name"])
             if bat_side_won:
