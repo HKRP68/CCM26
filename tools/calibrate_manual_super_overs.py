@@ -166,7 +166,23 @@ def summary(rows):
     logs=[b for r in rows for b in r["log"]]
     symbols=Counter(b["symbol"] for b in logs)
     scores=Counter(r["runs"] for r in complete)
+    legal=[b for b in logs if b["legal"]]
+    boundaries=[b for b in legal if not b.get("extra") and not b["wicket"]
+                and b["symbol"] in ("4","6")]
+    sampling=[b["tacticalMatchup"]["post"]["4"]+b["tacticalMatchup"]["post"]["6"]
+              for b in logs if (b.get("tacticalMatchup") or {}).get("post")]
+    suitable=[b for b in logs if (b.get("tacticalMatchup") or {}).get("score",-3)>=.75
+              and b.get("shot") in ("Drive","Pull","Loft","Slog")]
+    suitable_sampling=[b["tacticalMatchup"]["post"]["4"]+b["tacticalMatchup"]["post"]["6"]
+                       for b in suitable if b["tacticalMatchup"].get("post")]
     return dict(n=n,complete=len(complete),delivery_cap=sum(r["capped"] for r in rows),
+                legal_boundary_count=len(boundaries),
+                legal_boundary_rate_pct=100*len(boundaries)/len(legal) if legal else None,
+                legal_four_count=sum(b["symbol"]=="4" for b in boundaries),
+                legal_six_count=sum(b["symbol"]=="6" for b in boundaries),
+                average_boundary_sampling_pct=mean(sampling) if sampling else None,
+                suitable_attack_sample_count=len(suitable_sampling),
+                suitable_attack_sampling_pct=mean(suitable_sampling) if suitable_sampling else None,
                 mean=mean(r["runs"] for r in complete) if complete else None,
                 score_distribution=dict(sorted(scores.items())),
                 low_zero_wickets_full=sum(r["runs"]<=6 and r["wickets"]==0 and r["legal"]==6 and not r["chase_won"] for r in complete),
