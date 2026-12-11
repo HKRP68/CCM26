@@ -236,9 +236,12 @@ def boards(session, series, season=None, *, stage=None, team=None, exclude_match
             continue
         if evidence(session, s) or stage:
             continue
-        for r in LS._grouped(LS.season_rows(session, s)).values():
-            if team and team != r.team_name:
-                continue
+        # Filter the raw rows by team before grouping: the grouped label may
+        # join several team names ("A / B"), which would match neither filter.
+        season_rows = LS.season_rows(session, s)
+        if team:
+            season_rows = [r for r in season_rows if r.team_name == team]
+        for r in LS._grouped(season_rows).values():
             key = _name(r.name)
             p = players.setdefault(key, dict(name=r.name,team=r.team_name,matches=0,runs=0,balls=0,outs=0,fours=0,sixes=0,wkts=0,conceded=0,bowled=0,fifties=None,hundreds=None,three=None,five=None,last=None))
             for a,b in [('matches','matches'),('runs','bat_runs'),('balls','bat_balls'),('outs','bat_outs'),('fours','bat_fours'),('sixes','bat_sixes'),('wkts','bowl_wickets'),('conceded','bowl_runs'),('bowled','bowl_balls')]:

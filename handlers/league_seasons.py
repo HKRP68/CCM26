@@ -38,6 +38,12 @@ from handlers import season_history as HC
 
 logger = logging.getLogger(__name__)
 
+# Cards whose opener tapped Close. Close is non-destructive (it only strips the
+# keyboard), so a navigation that began before Close and finishes after it must
+# not redraw the card and restore its buttons. Bounded to avoid growth.
+_CLOSED_CARDS = set()
+_CLOSED_LIMIT = 4096
+
 CB = "ls_"
 NO_SERIES = ("🏟 No competitions yet — an admin sets them up on the website "
              "(Tournament Panel → League Seasons).")
@@ -296,7 +302,7 @@ def season_card(session, series, season):
                         ("Stage","Fixture","Result"),playoffs[start:start+10])
         if entry:
             blocks.append(entry[0]);lines.append(entry[1])
-    if not award_lines and not bat and not bowl:
+    if not (award_lines or bat or bowl or standings or playoffs or official_xi.get('players')):
         lines.append("<i>No results or stats yet.</i>")
         blocks.append(R.paragraph(R.italic("No results or stats yet.")))
     return blocks, "\n".join(lines)
@@ -419,7 +425,15 @@ def _history_response(session,series,view,arg,opener):
     markup=_back_keyboard(series,opener)
     if view in ("g","j"):
         manifest=LH.manifests(session,series)
-        names=sorted({t["name"] for entry in manifest for t in entry["teams"] if t.get("name")},key=str.casefold)
+        # Deduplicate by the same normalized key the resolver uses, so case
+        # variants (e.g. "Mumbai"/"MUMBAI") collapse to one button and token.
+        by_key={}
+        for entry in manifest:
+            for t in entry["teams"]:
+                name=t.get("name")
+                if name:
+                    by_key.setdefault(splits.key(name),name)
+        names=sorted(by_key.values(),key=str.casefold)
         def token(name):
             return sha256(splits.key(name).encode()).hexdigest()[:16]
         if view=="j":
@@ -459,8 +473,10 @@ def _history_response(session,series,view,arg,opener):
     elif view=="f":
         from services import statstour_fielding as F
         from handlers.tournament import _field_board_pages
-        number,category=arg.split("-",1)
-        number=int(number)
+        # arg is "<number>-<category>" and may carry a trailing "-<page>".
+        bits=arg.split("-")
+        number=int(bits[0]); category=bits[1]
+        page=int(bits[2]) if len(bits)>2 else 0
         if category not in F.BOARDS:
             raise ValueError("Unknown fielding category.")
         if number and not any(s.season_no==number for s in LS.seasons(session,series)):
@@ -468,17 +484,23 @@ def _history_response(session,series,view,arg,opener):
         boards,coverage=LH.fielding(session,series,number or None)
         scope=f"{series.name} · "+(f"S{number}" if number else "All seasons")
         pages=_field_board_pages(scope,category,boards[category],coverage)
-        blocks,text=pages[0]
+        page=max(0,min(page,len(pages)-1))
+        blocks,text=pages[page]
         buttons=[_btn(("● " if key==category else "")+label,"f",series.id,f"{number}-{key}",opener)
                  for key,(label,_,_) in F.BOARDS.items()]
-        markup=_close_markup([buttons[i:i+2] for i in range(0,len(buttons),2)]+[
-            [_btn("◀ Seasons","o",series.id,0,opener),
-             _btn("All seasons","f",series.id,f"0-{category}",opener)]],opener)
-        # Full fallback is sent in pages on the initial command; normal boards
-        # are limited by the existing fielding renderer.
-        if len(pages)>1:
-            blocks=[*blocks,R.footer("Additional ranks: use /fieldingstats for paginated boards.")]
-            text+="\nAdditional ranks: use /fieldingstats for paginated boards."
+        rows=[buttons[i:i+2] for i in range(0,len(buttons),2)]
+        # Keep every additional rank reachable within the selected competition,
+        # season and board, instead of sending users to /fieldingstats.
+        nav=[]
+        if page:
+            nav.append(_btn("‹ Prev ranks","f",series.id,f"{number}-{category}-{page-1}",opener))
+        if page+1<len(pages):
+            nav.append(_btn("More ranks ›","f",series.id,f"{number}-{category}-{page+1}",opener))
+        if nav:
+            rows.append(nav)
+        rows.append([_btn("◀ Seasons","o",series.id,0,opener),
+                     _btn("All seasons","f",series.id,f"0-{category}",opener)])
+        markup=_close_markup(rows,opener)
     else:
         raise ValueError("Unknown history view.")
     return dict(blocks=blocks,text=text,markup=markup)
@@ -553,7 +575,11 @@ def _history_selector(session,series,query,parts,opener):
 def _advanced_player_response(session,series,result,extra,filters,opponent,view,opener):
     from handlers.tournament import _advanced_pages
     from types import SimpleNamespace
-    candidates=[r for season in LS.seasons(session,series) for r in LS.season_rows(session,season)
+    # Resolve the player's identity and franchise aliases within the requested
+    # seasons only, so an ID or alias that exists solely in an unrequested season
+    # neither triggers a false ambiguity nor empties the aggregate query.
+    scoped=[s for s in LS.seasons(session,series) if not extra.seasons or s.season_no in extra.seasons]
+    candidates=[r for season in scoped for r in LS.season_rows(session,season)
                 if splits.key(r.name)==splits.key(result["name"])]
     ids={r.player_id for r in candidates if r.player_id is not None}
     if len(ids)>1:
@@ -561,7 +587,9 @@ def _advanced_player_response(session,series,result,extra,filters,opponent,view,
     row=next((r for r in candidates if r.player_id is not None),None)
     row=row or SimpleNamespace(name=result["name"],player_id=None)
     sources=LH.sources(session,series)
-    snapshots=[dict(snapshot={"teams":entry["teams"]}) for entry in LH.manifests(session,series)] if extra.team or opponent else []
+    manifest=[entry for entry in LH.manifests(session,series)
+              if not extra.seasons or entry["season"].season_no in extra.seasons]
+    snapshots=[dict(snapshot={"teams":entry["teams"]}) for entry in manifest] if extra.team or opponent else []
     selections=advanced.report(session,None,row,extra,filters,opponent,
                                source_override=sources,snapshot_override=snapshots)
     tags=[]
@@ -576,6 +604,18 @@ def _advanced_player_response(session,series,result,extra,filters,opponent,view,
     return dict(pages=pages,markup=_back_keyboard(series,opener))
 
 
+def _synced(session, series):
+    """Refresh a competition before a direct history view.
+
+    The ordinary overview runs ``sync_series`` before rendering; the direct
+    history commands return earlier, so they must sync too or a newly attached
+    tournament and refreshed honours would be missing from the card.
+    """
+    if LS.sync_series(session, series):
+        session.commit()
+    return series
+
+
 def _prepare_seasons(raw, opener):
     """Build a plain response in a worker, owning the session for its lifetime.
 
@@ -586,13 +626,19 @@ def _prepare_seasons(raw, opener):
     export_records = (lower not in ("records centre","records center") and
                       (lower in ("record","records","records file") or lower.startswith(("record ","records "))))
     if export_records:
-        raw = raw[12:].strip() if lower.startswith("records file") else raw.partition(" ")[2].strip()
+        raw = raw.partition(" ")[2].strip()
     session = get_session()
     try:
         active = LS.series_list(session, active_only=True)
         if not active:
             return dict(text=NO_SERIES)
         left, *parts = (part.strip() for part in raw.split("|"))
+        # Historical "records file" alias: only strip the "file" keyword when it
+        # is not itself the start of a real competition name (e.g. "File League").
+        if (export_records and left[:4].lower() == "file" and left[4:5] in ("", " ")
+                and LS.find_series(session, left) is None):
+            left = left[4:].strip()
+            raw = left
         series, result = LS.find_series(session, left), None
         query = left
         if series is not None:
@@ -604,17 +650,17 @@ def _prepare_seasons(raw, opener):
         if direct and not export_records:
             if series is None and len(active)!=1:
                 return dict(text="Choose a competition: /seasons <competition> | "+raw)
-            series=series or active[0]
+            series=_synced(session,series or active[0])
             response=_history_selector(session,series,query,parts,opener)
             if response:
                 return response
         # Explicit competition also permits a franchise-vs-franchise query.
         if series is not None and query and parts and not export_records:
-            response=_history_selector(session,series,query,parts,opener)
+            response=_history_selector(session,_synced(session,series),query,parts,opener)
             if response:
                 return response
         elif query and len(parts)==1 and len(active)==1 and not export_records:
-            response=_history_selector(session,active[0],query,parts,opener)
+            response=_history_selector(session,_synced(session,active[0]),query,parts,opener)
             if response:
                 return response
         from handlers.tournament import _parse_player_view
@@ -802,14 +848,24 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                            "buttons — send /seasons for your own.", show_alert=True)
         return
     await query.answer()
+    message = query.message
+    card_id = (message.chat_id, message.message_id) if message is not None else None
     if view == "c":
         try:
             await query.edit_message_reply_markup(reply_markup=None)
+            if card_id is not None:
+                if len(_CLOSED_CARDS) >= _CLOSED_LIMIT:
+                    _CLOSED_CARDS.clear()
+                _CLOSED_CARDS.add(card_id)
         except Exception:
             logger.debug("Season keyboard removal failed",exc_info=True)
         return
     try:
         response = await asyncio.to_thread(_prepare_callback, view, series_id, arg, opener)
+        if card_id in _CLOSED_CARDS:
+            # A Close won the race against this navigation: leave the closed card
+            # as it is rather than redrawing it and restoring its keyboard.
+            return
         if 'alert' in response:
             # The tap was already acknowledged before loading the data.
             await query.message.reply_text(response['alert'])

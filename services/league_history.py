@@ -42,22 +42,39 @@ def manifests(session, series):
     out = []
     for season in LS.seasons(session, series):
         snap = snapshot(session, season)
+        honour_names = {(LS.honours(season).get(award) or {}).get("team")
+                        for award in ("champion", "runner_up")}
+        honour_names.discard(None)
+        honour_names.discard("")
         if snap is None:
             # Standings can establish franchise participation, not individual results.
             teams = {r["name"] for r in LR.standings_view(session, season) if r.get("name")}
             teams.update(r.team_name for r in LS.season_rows(session, season) if r.team_name)
-            teams.update((LS.honours(season).get(award) or {}).get("team") for award in ("champion","runner_up"))
+            teams |= honour_names
             teams.discard(None)
             teams.discard("")
             aliases = [{"name": t} for t in sorted(teams)]
         else:
-            aliases = snap["teams"]
+            # Keep the fixture snapshot as the only fixture evidence, but still
+            # list a saved honour winner that the snapshot happens to omit.
+            aliases = list(snap["teams"])
+            present = {FR._key(t.get("name")) for t in aliases}
+            for name in sorted(honour_names):
+                if FR._key(name) not in present:
+                    aliases.append({"name": name})
+                    present.add(FR._key(name))
         out.append(dict(season=season, snapshot=snap, teams=aliases))
     return out
 
 
 def resolver(manifest, query):
     return FR._resolve([dict(snapshot={"teams": entry["teams"]}) for entry in manifest], query)
+
+
+def _final_honour(honour):
+    """A table-placement honour (league-only season) is not a final appearance."""
+    return bool(honour) and honour.get("value") not in (
+        "top of the table", "second in the table")
 
 
 def franchise_history(session, manifest, query):
@@ -72,18 +89,26 @@ def franchise_history(session, manifest, query):
         season, snap = entry["season"], entry["snapshot"]
         if not any(FR._key(t.get("name")) == key for t in entry["teams"]):
             continue
+        # A franchise that only appears via a saved honour (not in the fixture
+        # snapshot) is still listed, but carries no fixture-derived results.
+        in_snapshot = snap is not None and any(
+            FR._key(t.get("name")) == key for t in snap.get("teams", []))
         honours = LS.honours(season)
-        champion = FR._key((honours.get("champion") or {}).get("team"))
-        runner = FR._key((honours.get("runner_up") or {}).get("team"))
+        champ_h = honours.get("champion") or {}
+        runner_h = honours.get("runner_up") or {}
+        champion = FR._key(champ_h.get("team"))
+        runner = FR._key(runner_h.get("team"))
         titles += int(champion == key)
-        finals += int(key in (champion, runner))
+        final_here = ((champion == key and _final_honour(champ_h))
+                      or (runner == key and _final_honour(runner_h)))
+        finals += int(final_here)
         games = [m for m in (snap or {}).get("matches", []) if key in
                  (FR._key(m.get("team1")), FR._key(m.get("team2")))]
         w = sum(m.get("result") == "win" and FR._key(m.get("winner")) == key for m in games)
         l = sum(m.get("result") == "win" and FR._key(m.get("winner")) != key for m in games)
         t = sum(m.get("result") == "tie" for m in games)
         n = sum(m.get("result") == "no_result" for m in games)
-        if snap is not None:
+        if in_snapshot:
             results_covered += 1
             if games and all(m.get("when") for m in games):
                 streak_covered += 1
@@ -98,9 +123,14 @@ def franchise_history(session, manifest, query):
         stage = any(splits.key(m.get("stage")).replace("_", " ") in A._KNOCKOUT for m in games)
         any_playoffs = any(splits.key(m.get("stage")).replace("_", " ") in A._KNOCKOUT
                            for m in (snap or {}).get("matches", []))
-        if snap is not None and champion and any_playoffs:
+        # A recorded knockout appearance is positive evidence even before the
+        # champion is decided; a non-qualification is only known once the season
+        # has a champion and recorded playoffs.
+        if in_snapshot and stage:
             playoff_known += 1
-            qualified += int(stage)
+            qualified += 1
+        elif in_snapshot and champion and any_playoffs:
+            playoff_known += 1
         appearances=set()
         for row in LS.season_rows(session, season):
             if FR._key(row.team_name) == key:
@@ -113,10 +143,11 @@ def franchise_history(session, manifest, query):
         table = LR.standings_view(session, season)
         position = next((i for i, row in enumerate(table, 1) if FR._key(row.get("name")) == key), None)
         history.append(dict(season=season.season_no, title=champion == key,
-                            final=key in (champion, runner), rank=position,
-                            wins=w if snap is not None else None, losses=l if snap is not None else None,
-                            ties=t if snap is not None else None, nr=n if snap is not None else None,
-                            playoff=stage if any_playoffs and champion else None,
+                            final=final_here, rank=position,
+                            wins=w if in_snapshot else None, losses=l if in_snapshot else None,
+                            ties=t if in_snapshot else None, nr=n if in_snapshot else None,
+                            playoff=(True if (in_snapshot and stage) else
+                                     False if (in_snapshot and champion and any_playoffs) else None),
                             players=sorted(appearances,key=str.casefold)))
     played = wins + losses + ties + nr
     return dict(name=name, seasons=len(history), titles=titles, finals=finals,
@@ -131,9 +162,20 @@ def meetings(manifest, a, b):
     a, b = resolver(manifest, a), resolver(manifest, b)
     if a[0] == b[0]:
         raise ValueError("Choose two different franchises.")
+    # Two franchises could only have met where a fixture snapshot lists them
+    # both. Absent any such season, zero meetings is unknown, not confirmed.
+    covered = False
+    for entry in manifest:
+        snap = entry["snapshot"]
+        if snap is None:
+            continue
+        names = {FR._key(t.get("name")) for t in snap.get("teams", [])}
+        if a[0] in names and b[0] in names:
+            covered = True
+            break
     matches = [m for entry in manifest for m in (entry["snapshot"] or {}).get("matches", [])
                if {FR._key(m.get("team1")), FR._key(m.get("team2"))} == {a[0], b[0]}]
-    return FR._tally(matches, a[0], b[0])
+    return dict(FR._tally(matches, a[0], b[0]), covered=covered)
 
 
 def season_metrics(session, season):
@@ -174,12 +216,17 @@ def season_metrics(session, season):
             if all("dropped_catch" in e for e in balls):
                 drop_innings += 1
                 drops += sum(bool(e["dropped_catch"]) for e in balls)
-            if inn == "2" and game.get("winner") and balls[0].get("team") and isinstance(game.get("runs1"), int) and official != game["runs1"]:
-                chase_known += 1
-                chase_won += int(official > game["runs1"] and FR._key(game["winner"]) == FR._key(balls[0]["team"]))
         if set(observed_wickets) == {"1","2"}:
             complete_matches += 1
             complete_match_wickets += sum(observed_wickets.values())
+            # Only a game whose both innings reconciled can be classified as a
+            # chase; an unreconciled first innings must not count in the fraction.
+            r1, r2 = game.get("runs1"), game.get("runs2")
+            second = groups.get("2") or []
+            bat2 = second[0].get("team") if second else None
+            if game.get("winner") and bat2 and isinstance(r1, int) and isinstance(r2, int) and r2 != r1:
+                chase_known += 1
+                chase_won += int(r2 > r1 and FR._key(game["winner"]) == FR._key(bat2))
     return dict(teams=len(snap["teams"]) if snap is not None else len(LR.standings_view(session, season)) or None,
                 matches=len(matches) if snap is not None else None,
                 super_overs=sum(bool(m.get("super_over")) for m in matches) if snap is not None else None,
@@ -278,9 +325,18 @@ def captains(session, series, team=None):
 def fielding(session, series, number=None):
     from services import statstour_fielding as F
     records, covered, total, drops, missing = [], 0, 0, 0, 0
-    for kind, source, n in sources(session, series):
+    by_season = {n: (kind, source) for kind, source, n in sources(session, series)}
+    # Count every selected season, so an honours-only season with no projection
+    # at all is reported as missing rather than silently dropped.
+    for season in LS.seasons(session, series):
+        n = season.season_no
         if number is not None and n != number:
             continue
+        found = by_season.get(n)
+        if found is None:
+            missing += 1
+            continue
+        kind, source = found
         matches = (splits.live_matches(session, source.id, phases=False, fielding=True, fielding_only=True)
                    if kind == "t" else splits.saved_matches(session, source, phases=False, fielding=True, fielding_only=True))
         if matches is None or not any("fielding_players" in m for m in matches):

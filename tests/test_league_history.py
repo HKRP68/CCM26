@@ -27,6 +27,8 @@ def test_season_metrics_use_reconciled_main_innings_and_exclude_super_over_chase
     assert stats["innings"]==1
     assert stats["complete_matches"]==0
     assert stats["match_wickets"] is None
+    # An unreconciled first innings must not add to the successful-chase fraction.
+    assert stats["chase_known"]==0
 
 
 def test_missing_franchise_results_are_not_zero_match_evidence():
@@ -40,3 +42,49 @@ def test_missing_franchise_results_are_not_zero_match_evidence():
     assert result["results_covered"]==0
     assert result["history"][0]["wins"] is None
     assert result["win_rate"] is None
+
+
+def test_table_placement_champion_is_a_title_but_not_a_final():
+    season=SimpleNamespace(season_no=4)
+    manifest=[dict(season=season,snapshot=None,teams=[dict(name="A")])]
+    honours={"champion":{"team":"A","value":"top of the table"},
+             "runner_up":{"team":"B","value":"second in the table"}}
+    with patch.object(H.LS,"honours",return_value=honours), \
+         patch.object(H.LS,"season_rows",return_value=[]), \
+         patch.object(H.LR,"standings_view",return_value=[]):
+        result=H.franchise_history(None,manifest,"A")
+    assert result["titles"]==1
+    assert result["finals"]==0
+    assert result["history"][0]["final"] is False
+
+
+def test_recorded_qualifier_counts_before_champion_is_known():
+    season=SimpleNamespace(season_no=5)
+    snap=dict(teams=[{"name":"A"},{"name":"B"}],
+              matches=[dict(team1="A",team2="B",stage="qualifier1",result="win",
+                            winner="A",when="2026-02-01",fixture_id=1)])
+    manifest=[dict(season=season,snapshot=snap,teams=snap["teams"])]
+    with patch.object(H.LS,"honours",return_value={}), \
+         patch.object(H.LS,"season_rows",return_value=[]), \
+         patch.object(H.LR,"standings_view",return_value=[]):
+        result=H.franchise_history(None,manifest,"A")
+    # A completed qualifier is positive playoff evidence even with no champion.
+    assert result["qualified"]==1
+    assert result["playoff_known"]==1
+    assert result["history"][0]["playoff"] is True
+
+
+def test_honour_only_franchise_is_listed_without_fabricated_results():
+    season=SimpleNamespace(season_no=6)
+    # Snapshot lists only A and B; C is champion by saved honour alone.
+    snap=dict(teams=[{"name":"A"},{"name":"B"}],matches=[])
+    manifest=[dict(season=season,snapshot=snap,
+                   teams=[{"name":"A"},{"name":"B"},{"name":"C"}])]
+    with patch.object(H.LS,"honours",return_value={"champion":{"team":"C","value":"won the final"}}), \
+         patch.object(H.LS,"season_rows",return_value=[]), \
+         patch.object(H.LR,"standings_view",return_value=[]):
+        result=H.franchise_history(None,manifest,"C")
+    assert result["name"]=="C"
+    assert result["titles"]==1
+    assert result["results_covered"]==0  # not in the fixture snapshot
+    assert result["history"][0]["wins"] is None

@@ -1,3 +1,80 @@
+## 2026-12-11 — PR #626 History & Legacy Centre review fixes
+
+Addressed the Codex + CodeRabbit review findings on PR #626 (branch
+`enhance/seasons-history-legacy-centre`). Each finding was verified against the
+live code before fixing; duplicates across the two bots were fixed once.
+
+- **Completed work** (all findings valid on current head):
+  - `services/league_history.py`
+    - `manifests`: merge saved champion/runner-up honour names into the franchise
+      list even when a fixture snapshot exists, without treating them as fixture
+      evidence (CR #15).
+    - `franchise_history`: new `in_snapshot` gate so an honour-only franchise is
+      listed but carries no fabricated fixture results; count a recorded knockout
+      appearance as positive playoff evidence before the champion is known, and
+      leave non-qualification unknown until a champion+playoffs exist (CR #16);
+      require real-final evidence — table-placement honours (`"top of the table"`,
+      `"second in the table"`) are titles but not finals (Codex #3). New
+      `_final_honour` helper.
+    - `meetings`: return a `covered` flag (a snapshot listing both franchises);
+      used to show `—` vs a confirmed `0` (CR #13).
+    - `season_metrics`: classify the chase only after BOTH innings reconcile, so an
+      unreconciled first innings no longer inflates the successful-chase
+      denominator (CR #17).
+    - `fielding`: count missing projections across the full selected season list,
+      so an honours-only season with no source increments `missing_seasons` (CR #18).
+  - `services/league_records.py` `boards`: filter the aggregate-only rows by team
+    BEFORE grouping, so the joined `"A / B"` label no longer drops matching players
+    from a team filter (CR #19).
+  - `handlers/league_seasons.py`
+    - `_history_response` franchise picker: dedupe names/tokens by the resolver's
+      normalized key so case variants ("Mumbai"/"MUMBAI") make one button (Codex #4,
+      CR #7).
+    - `_history_response` fielding view: in-card Prev/More-ranks pagination that
+      keeps the selected competition/season/board, replacing the `/fieldingstats`
+      pointer (CR #8).
+    - `_prepare_seasons`: new `_synced` helper runs `sync_series`+commit before
+      building direct history/franchise views (Codex #1, CR #11); `records file`
+      parsing now tries the full competition name first so `File League` survives
+      (CR #10).
+    - `_advanced_player_response`: scope player-identity candidates AND alias
+      snapshots to the requested seasons (`extra.seasons`) (CR #9, CR #20).
+    - `seasons_callback`: record closed cards in `_CLOSED_CARDS` and suppress a
+      navigation that finishes after a successful Close from restoring the keyboard
+      (CR #12).
+    - `season_card`: empty-state note now also checks standings/playoffs/official XI
+      (CR #6).
+  - `handlers/season_history.py`: new `_quote_sections` packs long name lists into
+    bounded, self-contained `<blockquote>`s; all cards join sections with blank
+    lines so the HTML fallback (`rich_message.html_parts`) splits between whole
+    sections and never cuts a blockquote open (Codex #2, CR #14, CR #2); H2H rows
+    show `—` when coverage is unavailable (CR #13 display side).
+  - `BOT_COMMANDS.md`: document that franchise comparison needs
+    `/seasons <competition> | A | B` when several competitions are active (CR #5).
+- **Modified files**: `services/league_history.py`, `services/league_records.py`,
+  `handlers/league_seasons.py`, `handlers/season_history.py`, `BOT_COMMANDS.md`,
+  `tests/test_league_history.py` (new finals/playoff/honour-only cases + chase
+  denominator assertion), new `tests/test_season_history_fallback.py`.
+- **Known bugs / pre-existing failures (NOT this session's fault)**:
+  - `tests/test_league_seasons_command.py::OwnerReleaseTests` (4 tests) fail on the
+    merge-base `3c01955` too — verified by checking out the merge-base and running
+    them; unrelated to this work.
+  - `tests/test_player_stat_splits.py` (5 tests) fail only in a combined run and
+    pass in isolation (15/15); the same 5 fail identically on the merge-base in the
+    same combined run — this is the documented `tests/_module_swap.py` cross-suite
+    pollution, not a regression.
+- **Test results** (`pip install "pytest-asyncio<1"`, run with `--asyncio-mode=auto`):
+  - `tests/test_league_history.py tests/test_season_history_fallback.py` → 7 passed.
+  - `tests/test_league_seasons_command.py tests/test_league_history.py tests/test_season_history_fallback.py`
+    → 16 passed, 4 failed (the pre-existing OwnerReleaseTests only).
+  - Related regression set (`test_league_records`, `test_franchise_rivalry`,
+    `test_statstour_fielding`, `test_player_stat_splits`, `test_live_records`,
+    `test_record_telemetry`, `test_cricket_portal_records`) → 95 passed, 5 failed;
+    identical 5 on the merge-base (pollution). No new failures.
+- **Exact next step**: none outstanding for these findings. If driving the PR
+  further, resolve the review threads and re-run the broader tournament suites; do
+  not merge without the owner's go-ahead.
+
 ## 2026-12-11 — PR #622 deferred-render review correction
 
 - Verified the finding against the PR head: a simulation result removed/replaced during render could still send the stale card. Reuse the same fixture/attempt-key validation during claim and after rendering (including render failure/fallback), immediately before Telegram send. Cancel obsolete posts and clear media; an expired/reclaimed worker cannot cancel or finish a newer claim. No network calls while holding DB locks.

@@ -8,6 +8,33 @@ def e(value):
     return html.escape(str(value if value is not None else "—"))
 
 
+# Keep each expandable section comfortably inside one Telegram message so the
+# HTML fallback (rich_message.html_parts) can split between whole sections and
+# never has to cut a <blockquote> open — which would leave unbalanced tags.
+_SECTION_BUDGET = 3400
+
+
+def _quote_sections(label, items, *, sep=" · "):
+    """Pack ``items`` into one or more self-contained expandable blockquotes."""
+    chunks, current, size = [], [], 0
+    for item in items:
+        piece = e(item)
+        extra = len(piece) + (len(sep) if current else 0)
+        if current and size + extra > _SECTION_BUDGET:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(piece)
+        size += extra
+    if current:
+        chunks.append(current)
+    sections = []
+    for i, chunk in enumerate(chunks):
+        head = e(label) + ("" if i == 0 else f" (cont. {i + 1})")
+        sections.append(f"<b>{head}</b>\n<blockquote expandable>"
+                        + sep.join(chunk) + "</blockquote>")
+    return sections
+
+
 def table(head, rows):
     cells = [[R.cell(R.bold(str(h)), header=True) for h in head]]
     cells += [[R.cell(str(v if v is not None else "—")) for v in row] for row in rows]
@@ -40,7 +67,9 @@ def card(title, head, rows, note="", *, limit=10):
     if note:
         blocks.append(R.footer(note))
         lines.append(f"<i>{e(note)}</i>")
-    return blocks, "\n".join(lines)
+    # Blank lines between sections keep the HTML fallback splittable at whole
+    # sections rather than inside a blockquote.
+    return blocks, "\n\n".join(lines)
 
 
 def compare_card(session, series, numbers):
@@ -82,7 +111,12 @@ def legacy_card(session, series, name, other=None):
         b=H.franchise_history(session, manifest, other)
         rows=[(label,val(a,k),val(b,k)) for label,k in metrics]
         h2h=H.meetings(manifest,name,other)
-        rows.extend([("H2H wins",h2h["wins_a"],h2h["wins_b"]),("H2H meetings",h2h["played"],h2h["played"])])
+        # Show — when no season's fixture snapshot covers both franchises: zero
+        # recorded meetings there is unknown, not a confirmed "never met".
+        if h2h["covered"]:
+            rows.extend([("H2H wins",h2h["wins_a"],h2h["wins_b"]),("H2H meetings",h2h["played"],h2h["played"])])
+        else:
+            rows.extend([("H2H wins","—","—"),("H2H meetings","—","—")])
         return card(f"{series.name} · Franchise comparison",("Metric",a["name"],b["name"]),rows,
                     "Recorded results and honours only. Franchise names are not automatically merged across renames.",limit=14)
     blocks,body=card(f"{a['name']} · Franchise Legacy",("Metric","Value"),
@@ -96,22 +130,23 @@ def legacy_card(session, series, name, other=None):
         best=min(ranks,key=lambda h:h["rank"])
         worst=max(ranks,key=lambda h:h["rank"])
         note=f"Best recorded table finish: S{best['season']} #{best['rank']} · Lowest: S{worst['season']} #{worst['rank']}"
-        blocks.append(R.paragraph(note));body+="\n"+e(note)
+        blocks.append(R.paragraph(note));body+="\n\n"+e(note)
     for i in range(0,len(history),10):
         entry=detail("Season journey" if i==0 else f"Season journey · {i+1}–{min(i+10,len(history))}",
                      ("Season","Finish","W","L"),history[i:i+10])
         if entry:
-            blocks.append(entry[0]);body+="\n"+entry[1]
+            blocks.append(entry[0]);body+="\n\n"+entry[1]
     captain_rows=H.captains(session,series,a["name"])
     entry=detail("Recorded captains",("Captain","M","W"),captain_rows[:15])
     if entry:
-        blocks.append(entry[0]);body+="\n"+entry[1]
+        blocks.append(entry[0]);body+="\n\n"+entry[1]
     # Player participation is a recorded appearance list, not a complete auction squad.
     for h in reversed(a["history"]):
         if h["players"]:
             label=f"S{h['season']} · Recorded players ({len(h['players'])})"
             blocks.append(R.details(R.bold(label),[R.list_block(h["players"])]))
-            body+=f"\n<b>{e(label)}</b>\n<blockquote expandable>"+" · ".join(e(n) for n in h["players"])+"</blockquote>"
+            for section in _quote_sections(label,h["players"]):
+                body+="\n\n"+section
     return blocks,body
 
 
@@ -126,16 +161,17 @@ def xi_card(session,series):
     body=f"<b>{e(series.name)} · Official Best XI</b>"
     for label, names in rows:
         blocks.append(R.details(R.bold(label),[R.list_block(names)]))
-        body+=f"\n<b>{e(label)}</b>\n<blockquote expandable>"+"\n".join(e(n) for n in names)+"</blockquote>"
+        for section in _quote_sections(label,names,sep="\n"):
+            body+="\n\n"+section
     if rows:
         from collections import Counter
         appearances=Counter(n for _,names in rows for n in set(names))
         entry=detail("Most official XI selections",("Player","Selections"),appearances.most_common(15))
         if entry:
-            blocks.append(entry[0]);body+="\n"+entry[1]
+            blocks.append(entry[0]);body+="\n\n"+entry[1]
     if not rows:
         blocks.append(R.paragraph("No official Best XI has been recorded."))
-        body+="\nNo official Best XI has been recorded."
+        body+="\n\nNo official Best XI has been recorded."
     return blocks,body
 
 
@@ -147,7 +183,7 @@ def hall_card(session,series):
         leaders=LS.all_time_leaders(session,series,category,limit=5)
         entry=detail(label,("Player","Value"),[(p.name,p.bat_runs if category=="runs" else p.bowl_wickets) for p in leaders])
         if entry:
-            blocks.append(entry[0]);body+="\n"+entry[1]
+            blocks.append(entry[0]);body+="\n\n"+entry[1]
     return blocks,body
 
 
