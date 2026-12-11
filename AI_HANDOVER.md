@@ -71,9 +71,16 @@ live code before fixing; duplicates across the two bots were fixed once.
     `test_statstour_fielding`, `test_player_stat_splits`, `test_live_records`,
     `test_record_telemetry`, `test_cricket_portal_records`) → 95 passed, 5 failed;
     identical 5 on the merge-base (pollution). No new failures.
-- **Exact next step**: none outstanding for these findings. If driving the PR
-  further, resolve the review threads and re-run the broader tournament suites; do
-  not merge without the owner's go-ahead.
+- **Follow-up (Codex re-review of 3a26da6)**: Codex flagged the same HTML-fallback
+  section-boundary bug in `handlers/league_seasons.py::player_card`, which still
+  joined its bounded grouped-detail blockquotes (`_group_details`, ~1800 chars each)
+  with single newlines — `html_parts` could then split a blockquote. Fixed by
+  joining the card's sections with blank lines; added a `player_card` regression
+  case to `tests/test_season_history_fallback.py` (3 passed). CodeRabbit had marked
+  all 16 of its findings addressed and resolved its threads; this was a Codex-only
+  additional finding.
+- **Exact next step**: none outstanding. If driving the PR further, re-run the
+  broader tournament suites and do not merge without the owner's go-ahead.
 
 ## 2026-12-11 — PR #622 deferred-render review correction
 

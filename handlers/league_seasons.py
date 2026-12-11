@@ -382,7 +382,9 @@ def player_card(series, result, insights=None, view="both"):
             if items:
                 blocks.append(R.details(R.bold(label),[R.list_block(items)]))
                 lines.append(f"<b>{_e(label)}</b>\n<blockquote expandable>"+'\n'.join(_e(x) for x in items)+"</blockquote>")
-    return blocks, "\n".join(lines)
+    # Blank lines between sections keep each bounded detail group a whole unit,
+    # so the HTML fallback splitter never cuts a blockquote open.
+    return blocks, "\n\n".join(lines)
 
 
 # ── Commands ─────────────────────────────────────────────────────────

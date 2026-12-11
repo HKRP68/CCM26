@@ -1,4 +1,9 @@
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from handlers import season_history as HC
+from handlers import tournament as T
+from handlers import league_seasons as LSH
 from services import rich_message as R
 
 
@@ -21,5 +26,29 @@ def test_html_fallback_never_splits_a_blockquote():
     body = "\n\n".join(HC._quote_sections("S1 · Recorded players", names))
     parts = R.html_parts(body)
     assert len(parts) >= 2
+    for part in parts:
+        assert _balanced(part)
+
+
+def test_player_card_fallback_never_splits_a_blockquote():
+    series = SimpleNamespace(name="Comp", id=1)
+    total = SimpleNamespace(seasons=10)
+    breakdown = [(f"S{i}", SimpleNamespace(team_name=f"Team {i}")) for i in range(1, 11)]
+    result = {"name": "Player", "total": total, "breakdown": breakdown}
+
+    def fake_compact(_stats, _view):
+        return [R.paragraph("x")], "line\n" * 5
+
+    def fake_group(label, cards):
+        # One bounded, self-contained blockquote section per season group.
+        for i, _card in enumerate(cards, 1):
+            body = "name " * 300  # ~1500 chars, under the per-message budget
+            yield [R.paragraph("x")], f"<b>{label} {i}</b>\n<blockquote expandable>{body}</blockquote>"
+
+    with patch.object(T, "_compact_stats", fake_compact), \
+         patch.object(T, "_group_details", fake_group):
+        _blocks, text = LSH.player_card(series, result)
+    parts = R.html_parts(text)
+    assert len(parts) >= 2  # 10 bounded sections exceed one message
     for part in parts:
         assert _balanced(part)
