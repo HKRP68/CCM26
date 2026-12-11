@@ -196,7 +196,16 @@ def summary(rows):
               and b.get("shot") in ("Drive","Pull","Loft","Slog")]
     suitable_sampling=[b["tacticalMatchup"]["post"]["4"]+b["tacticalMatchup"]["post"]["6"]
                        for b in suitable if b["tacticalMatchup"].get("post")]
+    first=[r["log"][0] for r in rows if r["log"]]
+    first_legal=[next((b for b in r["log"] if b["legal"]),None) for r in rows]
+    first_legal=[b for b in first_legal if b is not None]
+    def first_rates(seq):
+        return dict(n=len(seq),boundary_pct=100*sum(
+            not b.get("extra") and not b["wicket"] and b["symbol"] in ("4","6") for b in seq)/len(seq) if seq else None,
+            wicket_pct=100*sum(bool(b["wicket"]) for b in seq)/len(seq) if seq else None)
     return dict(n=n,complete=len(complete),delivery_cap=sum(r["capped"] for r in rows),
+                opening_delivery=first_rates(first),
+                opening_legal_ball=first_rates(first_legal),
                 legal_boundary_count=len(boundaries),
                 legal_boundary_rate_pct=100*len(boundaries)/len(legal) if legal else None,
                 legal_four_count=sum(b["symbol"]=="4" for b in boundaries),
