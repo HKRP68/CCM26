@@ -254,11 +254,31 @@ async def publish_match(context, state, result, *, photo=None, super_over=None):
 
 async def dispatch(context, *, ids=None):
     from database import get_session
-    from models import Tournament, TournamentHonour, TournamentChannelPost as Post
+    from models import Tournament, TournamentHonour, TournamentMatch, TournamentChannelPost as Post
     from services.tournament_awards import CEREMONY_AWARDS
     from sqlalchemy import or_
     from telegram import InputMediaPhoto
     from telegram.error import BadRequest
+
+    def current_simulation(session, row, tour):
+        try:
+            fid = int(row.event_key.split(':', 2)[1])
+        except (ValueError, IndexError):
+            return None
+        fixture = session.get(TournamentMatch, fid)
+        if (tour is None or fixture is None or fixture.tournament_id != tour.id
+                or fixture.status != 'completed' or not fixture.is_simulated
+                or fixture.completed_at is None
+                or row.event_key != _simulation_event_key(fixture)):
+            return None
+        return fixture
+
+    def cancel(row):
+        row.status = 'cancelled'
+        row.photo = b''
+        row.extra_photo = None
+        row.media_ref = None
+
     def claim():
         session = get_session()
         try:
@@ -281,21 +301,13 @@ async def dispatch(context, *, ids=None):
                 if row.kind == 'match' and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
                     # Snapshot the committed fixture before releasing the claim
                     # transaction. A removed/replayed result must not publish.
-                    from models import TournamentMatch
-                    try:
-                        fid = int(row.event_key.split(':', 2)[1])
-                    except (ValueError, IndexError):
-                        fid = None
-                    fixture = session.get(TournamentMatch, fid) if fid else None
-                    if (not tour or fixture is None or fixture.tournament_id != tour.id
-                            or fixture.status != 'completed' or not fixture.is_simulated
-                            or fixture.completed_at is None
-                            or row.event_key != _simulation_event_key(fixture)):
+                    fixture = current_simulation(session, row, tour)
+                    if fixture is None:
                         obsolete = True
-                    elif tour:
+                    else:
                         summary_payload = _fixture_result_payload(session, tour, fixture)[2]
                 if not tour or row.chat_id not in channels(tour) or obsolete:
-                    row.status = 'cancelled'; row.photo = b''; row.extra_photo = None; row.media_ref = None
+                    cancel(row)
                     continue
                 if row.kind == 'ceremony' and session.query(Post.id).filter(Post.tournament_id == row.tournament_id,
                     Post.chat_id == row.chat_id, Post.kind == 'ceremony', Post.id < row.id, Post.status.in_(('pending','sending'))).first():
@@ -304,15 +316,39 @@ async def dispatch(context, *, ids=None):
                 if claimed:
                     items.append(dict(id=row.id, chat_id=row.chat_id, caption=row.caption, photo=row.photo,
                         extra=row.extra_photo, ref=row.media_ref, parse_mode=row.parse_mode,
-                        summary_payload=summary_payload))
+                        summary_payload=summary_payload, event_key=row.event_key,
+                        claimed_at=now))
             session.commit(); return items
         finally:
             session.close()
+
+    def revalidate_simulation(item):
+        """Re-read the committed attempt after slow rendering, before sending."""
+        session = get_session()
+        try:
+            row = session.get(Post, item['id'], with_for_update=True)
+            # Do not cancel or finish a different worker's newer claim.
+            if (row is None or row.status != 'sending'
+                    or row.claimed_at != item['claimed_at']
+                    or row.event_key != item['event_key']):
+                return False
+            tour = session.get(Tournament, row.tournament_id)
+            if (tour is None or row.chat_id not in channels(tour)
+                    or current_simulation(session, row, tour) is None):
+                cancel(row)
+                session.commit()
+                return False
+            return True
+        finally:
+            session.close()
+
     def finish(item, messages=None, error=None):
         session = get_session()
         try:
             row = session.get(Post, item['id'])
-            if row:
+            if row and (not item.get('summary_payload') or
+                        (row.status == 'sending' and row.claimed_at == item['claimed_at']
+                         and row.event_key == item['event_key'])):
                 row.attempts += 1
                 row.last_error = str(error)[:500] if error else None
                 if error:
@@ -342,6 +378,10 @@ async def dispatch(context, *, ids=None):
                         item['photo'] = rendered
                 except Exception:
                     logger.exception('Deferred simulated summary failed for post %s', item['id'])
+                # Even if rendering failed and we use the fallback, the
+                # fixture may have been removed or replaced while rendering.
+                if not await asyncio.to_thread(revalidate_simulation, item):
+                    continue
             if item['extra']:
                 messages = await context.bot.send_media_group(chat_id=chat_id, media=[
                     InputMediaPhoto(io.BytesIO(item['photo']), caption=item['caption'], parse_mode=item['parse_mode']),

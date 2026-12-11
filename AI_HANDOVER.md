@@ -1,3 +1,10 @@
+## 2026-12-11 — PR #622 deferred-render review correction
+
+- Verified the finding against the PR head: a simulation result removed/replaced during render could still send the stale card. Reuse the same fixture/attempt-key validation during claim and after rendering (including render failure/fallback), immediately before Telegram send. Cancel obsolete posts and clear media; an expired/reclaimed worker cannot cancel or finish a newer claim. No network calls while holding DB locks.
+- Added tests/test_tournament_channels.py regression cases for removal and replacement during rendering, checking the old card is never sent and the replacement remains independently deliverable. Existing unchanged-attempt test remains.
+- Limitation: Telegram delivery is not transactional with the database; a reset after the final check or during an already-started send cannot retract a message. The review's render-window race is addressed, not a distributed atomic-send guarantee.
+- Verification: full repository checkout/baseline and pytest unavailable in this environment (previous DNS failure documented below); test results not claimed. Next: run python -m pytest --asyncio-mode=auto tests/test_tournament_channels.py tests/test_tournament_rounds_and_sim.py, inspect review/CI, then deploy after approval. No production DB writes or main push.
+
 ## 2026-12-11 — Tournament simulation HTTP 502 mitigation
 
 - Read-only production CMU Neon check: tournament 18 (Season 6), fixture 1974 / Match 140 remains scheduled with no bound match or saved simulation; 142 completed scorecards total about 22.2 MB, contribution revision 142, and 125 sent season record summaries. No writes made. Render/Gunicorn logs unavailable, so exact 502 cause is not proven.
