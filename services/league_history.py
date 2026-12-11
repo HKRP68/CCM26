@@ -22,7 +22,7 @@ def sources(session, series):
         if identity in seen:
             continue
         seen.add(identity)
-        out.append((*identity[:1], source, season.season_no))
+        out.append((identity[0], source, season.season_no))
     return out
 
 
@@ -63,6 +63,8 @@ def franchise_history(session, manifest, query):
     titles = finals = qualified = playoff_known = 0
     results_covered = 0
     batting, bowling = Counter(), Counter()
+    streak, best_streak = 0, 0
+    streak_covered = 0
     for entry in manifest:
         season, snap = entry["season"], entry["snapshot"]
         if not any(FR._key(t.get("name")) == key for t in entry["teams"]):
@@ -80,6 +82,12 @@ def franchise_history(session, manifest, query):
         n = sum(m.get("result") == "no_result" for m in games)
         if snap is not None:
             results_covered += 1
+            if games and all(m.get("when") for m in games):
+                streak_covered += 1
+                streak = 0  # record a within-season streak, not cross-season guesses
+                for m in sorted(games,key=lambda m:(m["when"],m.get("fixture_id") or 0)):
+                    streak = streak+1 if m.get("result")=="win" and FR._key(m.get("winner"))==key else 0
+                    best_streak=max(best_streak,streak)
             wins += w
             losses += l
             ties += t
@@ -90,8 +98,11 @@ def franchise_history(session, manifest, query):
         if snap is not None and champion and any_playoffs:
             playoff_known += 1
             qualified += int(stage)
+        appearances=set()
         for row in LS.season_rows(session, season):
             if FR._key(row.team_name) == key:
+                if row.name:
+                    appearances.add(row.name)
                 if row.bat_runs:
                     batting[row.name] += row.bat_runs
                 if row.bowl_wickets:
@@ -102,12 +113,14 @@ def franchise_history(session, manifest, query):
                             final=key in (champion, runner), rank=position,
                             wins=w if snap is not None else None, losses=l if snap is not None else None,
                             ties=t if snap is not None else None, nr=n if snap is not None else None,
-                            playoff=stage if any_playoffs and champion else None))
+                            playoff=stage if any_playoffs and champion else None,
+                            players=sorted(appearances,key=str.casefold)))
     played = wins + losses + ties + nr
     return dict(name=name, seasons=len(history), titles=titles, finals=finals,
                 played=played, wins=wins, losses=losses, ties=ties, nr=nr,
                 win_rate=100*wins/played if played else None, results_covered=results_covered,
                 qualified=qualified, playoff_known=playoff_known, history=history,
+                streak=best_streak if streak_covered else None, streak_covered=streak_covered,
                 runs=batting.most_common(1), wickets=bowling.most_common(1))
 
 
