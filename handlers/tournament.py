@@ -296,11 +296,11 @@ def _leaders_for(session, tour, category, limit=BOARD_LIMIT):
 
 POTM_NOTE = ("Ranked by known awards; + means at least this many. "
              "Missing player records or match evidence may be excluded. "
-             "Season 1 historical awards include reconstructions.")
+             "Historical awards may include reconstructions.")
 
 
 def _potm_rows(entries, limit=BOARD_LIMIT):
-    return [_leader(s.name, next(iter(s.teams)) if len(s.teams) == 1 else "Multiple teams",
+    return [_leader(s.name, next(iter(s.teams)) if len(s.teams) == 1 else "Multiple teams" if s.teams else None,
                     s.display, extras=[s.rate + " award rate"], matches=s.matches,
                     cells=[("M", str(s.matches)), ("RATE", s.rate)])
             for s in [e for e in entries if e.awards > 0][:limit]]
@@ -437,6 +437,8 @@ def _leaderboard_tree(tour, category, rows):
               R.paragraph([R.bold(label), f" · {_board_caption(rows)}"])]
     if not rows:
         blocks.append(R.paragraph(R.italic("No qualifying players yet.")))
+        if category in ("potm", "potmall"):
+            blocks.append(R.footer(POTM_NOTE))
         return blocks
 
     blocks.append(R.table(_rank_cells(category, rows[:BOARD_OPEN]),
@@ -985,13 +987,15 @@ def _bowling_rows(r):
             for label, value in _stat_pairs(r)[1]]
 
 
-def _keyboard(active, opener_tg, tournament_id):
+def _keyboard(active, opener_tg, tournament_id, potm_only=False):
     """Build the category inline keyboard, marking the active one and binding the opener.
 
     The tournament id rides along so the buttons keep showing *this*
     tournament when several are running."""
     rows, row = [], []
     for key, label in _CATEGORIES:
+        if potm_only and key not in ("potm", "potmall"):
+            continue
         mark = "● " if key == active else ""
         row.append(InlineKeyboardButton(f"{mark}{label}",
                                         callback_data=f"tstat_{key}_{opener_tg}_{tournament_id}"))
@@ -1069,7 +1073,8 @@ async def tpotm_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         rows = _potm_rows(entries)
         await R.reply_rich(update.message, _leaderboard_blocks(tour, category, rows),
                            _render(tour, category, rows),
-                           reply_markup=_keyboard(category, update.effective_user.id, tour.id))
+                           reply_markup=_keyboard(category, update.effective_user.id, tour.id,
+                                                  potm_only=not tour.is_active))
     except Exception:
         logger.exception("/tpotm failed")
         await update.message.reply_text("Could not load POTM stats.")
@@ -1111,7 +1116,7 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         rows = _leaders_for(session, tour, cat)
         await R.edit_rich(q, _leaderboard_blocks(tour, cat, rows),
                           _render(tour, cat, rows),
-                          reply_markup=_keyboard(cat, opener, tour.id))
+                          reply_markup=_keyboard(cat, opener, tour.id, potm_only=not tour.is_active))
     except Exception:
         logger.exception("/tournamentstats callback failed")
     finally:
