@@ -564,7 +564,14 @@ def _advanced_player_response(session,series,result,extra,filters,opponent,view,
     snapshots=[dict(snapshot={"teams":entry["teams"]}) for entry in LH.manifests(session,series)] if extra.team or opponent else []
     selections=advanced.report(session,None,row,extra,filters,opponent,
                                source_override=sources,snapshot_override=snapshots)
-    scope=series.name+" · Historical player analysis"
+    tags=[]
+    if extra.seasons:
+        tags.append(" vs ".join(f"S{n}" for n in extra.seasons))
+    tags.extend(value for value in (extra.team and "For "+extra.team, opponent and "Vs "+opponent,
+        extra.family and "Vs "+extra.family.title(), extra.venue,extra.innings,
+        "Form" if extra.form else "", "Playoffs" if extra.playoffs else "", "Captain" if extra.captain else "") if value)
+    tags.extend(", ".join(sorted(values)) for values in filters if values)
+    scope=series.name+" · "+" | ".join(tags)
     pages=_advanced_pages(result["name"],scope,selections,view)
     return dict(pages=pages,markup=_back_keyboard(series,opener))
 
@@ -575,9 +582,11 @@ def _prepare_seasons(raw, opener):
     No ORM objects or open transactions cross back to Telegram's event loop.
     """
     # Preserve the existing /seasons record(s) download contract.
-    export_records = raw.lower() in ('record', 'records', 'records file') or raw.lower().startswith(('record ', 'records '))
+    lower=raw.lower()
+    export_records = (lower not in ("records centre","records center") and
+                      (lower in ("record","records","records file") or lower.startswith(("record ","records "))))
     if export_records:
-        raw = "" if raw.lower()=="records file" else raw.partition(' ')[2].strip()
+        raw = raw[12:].strip() if lower.startswith("records file") else raw.partition(" ")[2].strip()
     session = get_session()
     try:
         active = LS.series_list(session, active_only=True)
@@ -592,7 +601,7 @@ def _prepare_seasons(raw, opener):
             return dict(text="Usage: /seasons [competition |] <player> | filters\n" + splits.FILTER_HELP)
         # Resolve explicit history commands before treating terms as players.
         direct = bool(re.fullmatch(r"(?:s|season\s*)\d+(?:\s+vs\s+(?:s|season\s*)\d+)?",splits.key(query))) or splits.key(query) in _HISTORY_VIEWS or (len(parts)==1 and splits.key(parts[0])=="legacy")
-        if direct:
+        if direct and not export_records:
             if series is None and len(active)!=1:
                 return dict(text="Choose a competition: /seasons <competition> | "+raw)
             series=series or active[0]
@@ -600,7 +609,7 @@ def _prepare_seasons(raw, opener):
             if response:
                 return response
         # Explicit competition also permits a franchise-vs-franchise query.
-        if series is not None and query and parts:
+        if series is not None and query and parts and not export_records:
             response=_history_selector(session,series,query,parts,opener)
             if response:
                 return response
