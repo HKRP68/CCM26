@@ -2492,8 +2492,20 @@ class CareerStats:
         self.best_bowl_runs = -1
         self.seasons = 0
         self.breakdown = []
+        self.recorded_counts = {}
 
     def add(self, row):
+        # Keep confirmed awards even when another linked season has gaps.
+        # Nested CareerStats can themselves carry a lower bound.
+        potm = getattr(row, "potm", None)
+        known = (potm if potm is not None
+                 else getattr(row, "recorded_counts", {}).get("potm", 0))
+        known = int(known or 0)
+        previous = (self.potm if self.potm is not None
+                    else self.recorded_counts.get("potm", 0))
+        if self.potm is None or potm is None:
+            if previous + known:
+                self.recorded_counts["potm"] = previous + known
         for field in self._SUMMED:
             value = getattr(row, field, None)
             current = getattr(self, field)
