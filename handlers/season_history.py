@@ -54,11 +54,11 @@ def compare_card(session, series, numbers):
         ("Franchises","teams"),("Completed results","matches"),("Simulated results","simulated"),
         ("Super Overs","super_overs"),("Observed innings","innings"),("Avg innings score","avg"),
         ("Runs / 6 legal balls","rr"),("4/6 scoring balls %","boundary"),
-        ("Wickets / innings","wickets"),("Recorded drops","drops"),("Drop-covered innings","drop_innings")]]
+        ("Wickets / innings","wickets"),("Wickets / match","match_wickets"),("Full matches observed","complete_matches"),("Recorded drops","drops"),("Drop-covered innings","drop_innings")]]
     rows.append(("Successful chases", *(f"{v['chase_won']}/{v['chase_known']}" if v["chase_known"] else "—" for v in (a,b))))
     return card(f"{series.name} · S{numbers[0]} vs S{numbers[1]}",
                 ("Metric", f"S{numbers[0]}", f"S{numbers[1]}"), rows,
-                "Result counts may include simulated matches. Delivery metrics use reconciled, fully observed main innings from non-simulated scorecards; unequal coverage can affect comparison. — = unavailable.", limit=12)
+                "Result counts may include simulated matches. Delivery metrics use reconciled, fully observed main innings from non-simulated scorecards; unequal coverage can affect comparison. — = unavailable.", limit=14)
 
 
 def legacy_card(session, series, name, other=None):
