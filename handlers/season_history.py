@@ -1,0 +1,148 @@
+"""Compact presentation for the History & Legacy Centre."""
+import html
+from services import league_history as H, league_season_service as LS
+from services import rich_message as R
+
+
+def e(value):
+    return html.escape(str(value if value is not None else "—"))
+
+
+def table(head, rows):
+    cells = [[R.cell(R.bold(str(h)), header=True) for h in head]]
+    cells += [[R.cell(str(v if v is not None else "—")) for v in row] for row in rows]
+    body = "\n".join(" · ".join(e(v) for v in row) for row in rows)
+    return R.table(cells, bordered=True, compact=True), body
+
+
+def detail(label, head, rows):
+    if not rows:
+        return None
+    block, body = table(head, rows)
+    return R.details(R.bold(label), [block]), f"<b>{e(label)}</b>\n<blockquote expandable>{body}</blockquote>"
+
+
+def card(title, head, rows, note="", *, limit=10):
+    blocks = [R.paragraph(R.bold(title))]
+    lines = [f"<b>{e(title)}</b>"]
+    if not rows:
+        blocks.append(R.paragraph("No recorded evidence available."))
+        lines.append("No recorded evidence available.")
+    else:
+        block, body = table(head, rows[:limit])
+        blocks.append(block)
+        lines.append(body)
+        for start in range(limit, len(rows), 10):
+            entry = detail(f"More · {start+1}–{min(start+10,len(rows))}", head, rows[start:start+10])
+            if entry:
+                blocks.append(entry[0])
+                lines.append(entry[1])
+    if note:
+        blocks.append(R.footer(note))
+        lines.append(f"<i>{e(note)}</i>")
+    return blocks, "\n".join(lines)
+
+
+def compare_card(session, series, numbers):
+    by_no = {s.season_no:s for s in LS.seasons(session, series)}
+    if any(n not in by_no for n in numbers) or len(numbers) != 2 or numbers[0] == numbers[1]:
+        raise ValueError("Choose two different season numbers in this competition.")
+    a,b = [H.season_metrics(session, by_no[n]) for n in numbers]
+    def fmt(v):
+        return f"{v:.2f}" if isinstance(v,float) else str(v) if v is not None else "—"
+    rows = [(label, fmt(a[k]), fmt(b[k])) for label,k in [
+        ("Franchises","teams"),("Completed results","matches"),("Simulated results","simulated"),
+        ("Super Overs","super_overs"),("Observed innings","innings"),("Avg innings score","avg"),
+        ("Runs / 6 legal balls","rr"),("4/6 scoring balls %","boundary"),
+        ("Wickets / innings","wickets"),("Recorded drops","drops"),("Drop-covered innings","drop_innings")]]
+    rows.append(("Successful chases", *(f"{v['chase_won']}/{v['chase_known']}" if v["chase_known"] else "—" for v in (a,b))))
+    return card(f"{series.name} · S{numbers[0]} vs S{numbers[1]}",
+                ("Metric", f"S{numbers[0]}", f"S{numbers[1]}"), rows,
+                "Result counts may include simulated matches. Delivery metrics use reconciled, fully observed main innings from non-simulated scorecards; unequal coverage can affect comparison. — = unavailable.", limit=12)
+
+
+def legacy_card(session, series, name, other=None):
+    manifest = H.manifests(session, series)
+    a = H.franchise_history(session, manifest, name)
+    def val(v,k):
+        value=v[k]
+        if k == "win_rate":
+            return f"{value:.1f}%" if value is not None else "—"
+        if k in ("runs","wickets"):
+            return f"{value[0][0]} ({value[0][1]})" if value else "—"
+        if k == "qualified":
+            return f"{value}/{v['playoff_known']}" if v["playoff_known"] else "—"
+        if k in ("played","wins","losses","ties","nr") and not v["results_covered"]:
+            return "—"
+        return str(value)
+    metrics=[("Seasons","seasons"),("Titles","titles"),("Recorded finals","finals"),("Matches","played"),
+             ("Wins","wins"),("Losses","losses"),("Win %","win_rate"),("Playoff seasons / observed","qualified"),
+             ("Leading run scorer","runs"),("Leading wicket taker","wickets"),("Result-covered seasons","results_covered")]
+    if other:
+        b=H.franchise_history(session, manifest, other)
+        rows=[(label,val(a,k),val(b,k)) for label,k in metrics]
+        h2h=H.meetings(manifest,name,other)
+        rows.extend([("H2H wins",h2h["wins_a"],h2h["wins_b"]),("H2H meetings",h2h["played"],h2h["played"])])
+        return card(f"{series.name} · Franchise comparison",("Metric",a["name"],b["name"]),rows,
+                    "Recorded results and honours only. Franchise names are not automatically merged across renames.",limit=13)
+    blocks,body=card(f"{a['name']} · Franchise Legacy",("Metric","Value"),
+                     [(label,val(a,k)) for label,k in metrics],
+                     "Recorded results only; win rate includes ties/no results in the denominator. Missing archives may affect totals.",limit=11)
+    history=[(f"S{h['season']}", "Champion" if h["title"] else "Finalist" if h["final"] else h["rank"],
+              h["wins"],h["losses"]) for h in reversed(a["history"])]
+    # Add historical placements without treating missing ranks as last place.
+    ranks=[h for h in a["history"] if h["rank"] is not None]
+    if ranks:
+        best=min(ranks,key=lambda h:h["rank"])
+        worst=max(ranks,key=lambda h:h["rank"])
+        note=f"Best recorded table finish: S{best['season']} #{best['rank']} · Lowest: S{worst['season']} #{worst['rank']}"
+        blocks.append(R.paragraph(note));body+="\n"+e(note)
+    for i in range(0,len(history),10):
+        entry=detail("Season journey" if i==0 else f"Season journey · {i+1}–{min(i+10,len(history))}",
+                     ("Season","Finish","W","L"),history[i:i+10])
+        if entry:
+            blocks.append(entry[0]);body+="\n"+entry[1]
+    return blocks,body
+
+
+def awards_card(session,series):
+    return card(f"{series.name} · Season awards",("Season","Award","Winner","Value"),H.awards(session,series),
+                "Official saved honours; absent awards are not inferred.")
+
+
+def xi_card(session,series):
+    rows=H.best_xi(session,series)
+    blocks=[R.paragraph(R.bold(f"{series.name} · Official Best XI"))]
+    body=f"<b>{e(series.name)} · Official Best XI</b>"
+    for label, names in rows:
+        blocks.append(R.details(R.bold(label),[R.list_block(names)]))
+        body+=f"\n<b>{e(label)}</b>\n<blockquote expandable>"+"\n".join(e(n) for n in names)+"</blockquote>"
+    if not rows:
+        blocks.append(R.paragraph("No official Best XI has been recorded."))
+        body+="\nNo official Best XI has been recorded."
+    return blocks,body
+
+
+def hall_card(session,series):
+    titles=LS.titles(session,series)
+    blocks,body=card(f"{series.name} · Hall of Fame",("Franchise","Titles"),
+                     [(name,n) for name,n,_ in titles],"Official honours and recorded career leaders.")
+    for label, category in (("Career runs","runs"),("Career wickets","wkts")):
+        leaders=LS.all_time_leaders(session,series,category,limit=5)
+        entry=detail(label,("Player","Value"),[(p.name,p.bat_runs if category=="runs" else p.bowl_wickets) for p in leaders])
+        if entry:
+            blocks.append(entry[0]);body+="\n"+entry[1]
+    return blocks,body
+
+
+def captains_card(session,series):
+    rows=H.captains(session,series)
+    return card(f"{series.name} · Player captains",("Captain","M","W","Win %"),
+                [(n,p,w,f"{100*w/p:.1f}%") for n,p,w in rows],
+                "Recorded match captaincy only; excludes unknown captain evidence and does not infer a captain from today's squad.")
+
+
+def owners_card(session,series):
+    return card(f"{series.name} · Ownership register",("Season","Franchise","Owner","Source"),
+                H.ownership(session,series),
+                "Stored per-season owner display names, not an immutable transfer log. Missing historical assignments are omitted; Telegram IDs are not exposed.")
