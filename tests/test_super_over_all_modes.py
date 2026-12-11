@@ -40,10 +40,10 @@ def test_automatic_resolver_passes_real_choices_and_individual_context(monkeypat
              bat_hand="Right") for i in range(3)]
     result=md.simulate_super_over_innings(xi,xi,"Dry")
     assert result["runs"]==6 and result["balls"]==6 and result["wickets"]==0
-    assert result["tactical_model"]=="so-tactics-v3"
+    assert result["tactical_model"]=="so-tactics-v3-drama"
     assert len(result["delivery_log"])==6
     assert [kw["balls_faced"] for _,kw in seen]==[0,0,1,1,2,2]
     assert [kw["batter_runs"] for _,kw in seen]==[0,0,1,1,2,2]
-    assert all(kw["tactical_super_over"]=="so-tactics-v3" and args[2] and args[3]
+    assert all(kw["tactical_super_over"]=="so-tactics-v3-drama" and args[2] and args[3]
                for args,kw in seen)
     assert all(row["selectionSource"]=="auto" for row in result["delivery_log"])

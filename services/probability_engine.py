@@ -762,7 +762,7 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                       fielding_quality=None, bat_hand=None, chem_bond=0.0,
                       extras_mult=1.0, line=None, footwork=None,
                       stroke=None, intent=None, super_over=False, tactical_super_over=False,
-                      so_pattern=None):
+                      so_pattern=None, so_drama_context=None):
     """Calculate one ball outcome.
 
     pitch_wear: 0-100 (deterioration). 0 fresh; 100 fully worn.
@@ -804,9 +804,10 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                    "free_hit": bool, "mystery": bool}
     """
     # V3 inherits every V2 balance layer; older pinned snapshots keep V2.
-    v2 = (super_over and tactical_super_over in ("so-tactics-v2","so-tactics-v3")
+    v2 = (super_over and tactical_super_over in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama")
           and not any((line, footwork, stroke, intent)))
-    v3 = v2 and tactical_super_over == "so-tactics-v3"
+    v3 = v2 and tactical_super_over in ("so-tactics-v3","so-tactics-v3-drama")
+    so_drama = v3 and tactical_super_over == "so-tactics-v3-drama"
     if v2:
         from engine import super_over_balance as so_balance
     # Start with base
@@ -977,6 +978,13 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                     bat_rating=bat_rating, bowl_rating=bowl_rating,
                     duel_state=duel_state, free_hit=free_hit)
                 tactical["post"] = {k:round(v,5) for k,v in probs.items()}
+                if so_drama:
+                    from engine import super_over_drama
+                    tactical["postV3"] = dict(tactical["post"])
+                    tactical["drama"] = super_over_drama.apply(
+                        probs, so_drama_context, shot=shot,
+                        tactical_score=tactical["score"], duel_state=duel_state)
+                    tactical["post"] = {k:round(v,5) for k,v in probs.items()}
     # Shift dot mass only, after all probability floors and tactical layers.
     from engine import death_rotation
     if not super_over and death_rotation.active(over - 1, "T20", total_overs * 6):

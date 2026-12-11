@@ -84,8 +84,8 @@ def test_unknown_inputs_and_surprise_neutral():
 
 def test_all_new_interactive_super_overs_use_v2():
     from handlers.super_over import _new_super_over_model
-    from engine.super_over_boundaries import VERSION
-    assert _new_super_over_model()==VERSION=="so-tactics-v3"
+    from engine.super_over_drama import VERSION
+    assert _new_super_over_model()==VERSION=="so-tactics-v3-drama"
 
 
 def test_real_probability_engine_opt_in_is_exact_noop_for_other_calls(monkeypatch):

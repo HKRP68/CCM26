@@ -159,7 +159,8 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
     """
     from services.sim_match import _HOW_TO_EVENT, _RUNS_TO_EVENT, _normalize_outcome, _adapt_player
     from engine import super_over_balance as balance
-    from engine.super_over_boundaries import VERSION as SO_VERSION
+    from engine import super_over_drama
+    from engine.super_over_drama import VERSION as SO_VERSION
     from services.super_over_auto_choices import choose_delivery, choose_shot
     batsmen = super_over_batsmen(bat_xi, exclude=exclude_batsmen)
     bowler = super_over_bowler(bowl_xi, exclude=exclude_bowler)
@@ -224,6 +225,9 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
         shot = choose_shot(pitch, style, target=target, runs=runs, balls=balls)
         pattern = balance.pattern(history, variation, length)
         was_free_hit = free_hit
+        drama_context = super_over_drama.context(
+            history, legal=balls, runs=runs, wickets=wkts, target=target,
+            free_hit=free_hit, striker=striker.get("name"))
         bat_rating = int(bat["batting_rating"])
         bowl_rating = int(bowl["bowling_rating"])
         ctx = dict(over=super_over_engine.ENGINE_OVER,
@@ -242,6 +246,7 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
             free_hit=free_hit, pressure=super_over_engine.chase_pressure(target, runs, balls, wkts),
             extras_mult=SO_EXTRAS_MULT, super_over=True,
             tactical_super_over=SO_VERSION, so_pattern=pattern,
+            so_drama_context=drama_context,
             balls_faced=stats[striker_i]["balls"], batter_runs=stats[striker_i]["runs"],
             striker_traits=striker.get("traits") or [], bowler_traits=bowler.get("traits") or [],
             trait_ctx=ctx, bat_hand=bat["batting_hand"], fielding_quality=bowl["fielding_rating"],
@@ -304,6 +309,10 @@ def simulate_super_over_innings(bat_xi, bowl_xi, pitch, run_factor=1.0,
                         wicketType=how if out else None,scoreRuns=runs,scoreWickets=wkts,
                         commentary=detail,tacticalMatchup=fit,selectionSource="auto")
         history.append(evidence)
+        moment=super_over_drama.highlight(history,target=target)
+        if moment:
+            evidence["dramaHighlight"]=moment
+            detail=f"{detail} {moment}"
         _emit(event, striker['name'], detail, evidence)
         if out:
             if wkts >= SO_WICKET_LIMIT or next_i >= len(batsmen):

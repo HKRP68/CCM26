@@ -270,7 +270,7 @@ def test_super_over_full_flow_decides_a_winner():
     assert started is True
     so = _get(ctx, mid)
     assert so is not None
-    assert so["tactical_model"]=="so-tactics-v3"
+    assert so["tactical_model"]=="so-tactics-v3-drama"
     # Team that batted 2nd in the main match bats first in the Super Over.
     assert so["first_bat_uid"] == GUEST_UID
     assert so["bat_uid"] == GUEST_UID and so["bowl_uid"] == HOST_UID

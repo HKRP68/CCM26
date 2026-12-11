@@ -42,3 +42,8 @@ separately for batting first and target-censored chase; legal-ball boundary
 rate excludes wides/no-balls. Compare wicketless low scoring and two-wicket
 collapses, not just average. The 60% reference is a game design prior,
 not a claimed validated aggregate. Full suite and calibration before deploy.
+
+## Drama extension (so-tactics-v3-drama)
+The current model adds committed-momentum rotation and factual clutch
+presentation without changing the V3 boundary, wicket or extra weights
+for an identical ball state. See docs/super-over-drama.md.
