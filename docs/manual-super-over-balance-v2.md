@@ -34,3 +34,13 @@ The five-arm offline report isolates V1, V2, no tactical model and previous
 settling candidates. Compare batting-first vs chase separately, low wicketless
 vs one/two-wicket innings, boundaries, wickets and dot rates. No target score
 or forced winner. Tests and calibration required before deployment.
+
+## Expanded scope
+All new interactive Super Overs (ranked, unranked, tournament, league shortcuts,
+draft, personal roster, any regulation length) pin V2 at start. The shared
+automatic resolver also uses V2 with its own legal score-aware selection policy
+and per-batter context, not manual automation. Previous V1 and unversioned
+interactive snapshots retain their pinned behavior. Official Live Events'
+separate over-level Approach engine is not migrated by this patch; no change
+to its published seeded competition behavior. Existing tie rules and explicit
+admin settings are unchanged.

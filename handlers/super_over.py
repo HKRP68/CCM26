@@ -258,17 +258,15 @@ async def resume_super_over(context, mid):
 # Entry point — called from handlers.cipl_play._complete_match on a tie
 # ════════════════════════════════════════════════════════════════════
 
-def _manual_tournament_tactics(state):
-    """Full-length natural human-v-human Challenge League T20 only."""
-    a,b=state.get("bat_user_tg"),state.get("bowl_user_tg")
-    return bool(state.get("mode")=="cipl_approach" and state.get("tournament_id")
-                and state.get("reserved_fixture_id") and state.get("overs")==20
-                and str(state.get("ball_format") or "T20").upper()=="T20"
-                and a and b and a!=b
-                and not any(state.get(k) for k in (
-                    "is_bot_match","is_bot","official_event","event_id","is_event_match",
-                    "standalone_super_over","stats_disabled","dls_target","_planned_winner_user_id",
-                    "_planned_super_overs")))
+def _new_super_over_model():
+    """Every new interactive Super Over shares the same versioned ball engine.
+
+    Mode, league, season, regulation length and stats eligibility do not
+    affect the six-ball contest. Resumed snapshots retain their pinned model.
+    Existing admin outcome controls remain separate from this choice.
+    """
+    from engine.super_over_balance import VERSION
+    return VERSION
 
 
 async def start_super_over(context, mid, state) -> bool:
@@ -324,7 +322,7 @@ async def start_super_over(context, mid, state) -> bool:
             "chat_id": state["chat_id"],
             "pitch": _pitch_for_engine(state.get("pitch_type")),
             # Frozen at handoff; old resumed matches keep the old model.
-            "tactical_model": "so-tactics-v2" if _manual_tournament_tactics(state) else None,
+            "tactical_model": _new_super_over_model(),
             "is_letsplay": bool(state.get("is_letsplay")),
             "teams": teams,
             "main": main,
