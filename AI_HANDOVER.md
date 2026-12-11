@@ -1,3 +1,18 @@
+## 2026-12-11 — PR #613 conflict reconciliation and review fixes
+
+- Merged current main (7d3dacd) into the development branch preserving current controlled simulation and Super Over tactics. Reapplied reset patches over main in admin.py, tournament_service.py and super_over.py; retained both handover histories.
+- CIPL completion now checks reset evidence under the Match row lock, avoids official outbox for reset attempts, and reuses the already committed result in ordinary delivery without double finalization. Saved match revival locks the Match and does not reclaim a reset fixture; it detaches the resumed state after committing. Fixture release locks the row before checking reset evidence. Added paused-revival regression test.
+- Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/main failed with DNS error (exit 128). No checkout or pytest run. Next: run targeted reset/recovery/super-over tests and stage normal and reset completion, saved revival, stale release and replay. No production data changes or main push.
+
+## 2026-12-10 — Admin return live fixture to Scheduled
+
+- New services/tournament_live_reset.py and authenticated POST in admin.py, with explicit server confirmation and expected linked match ID. Keeps numbered schedule/stage/round/teams/pitch/venue, clears attempt fields, detaches the old Match from official tournament accounting without deleting evidence or stopping the separate Telegram game. Refuses completed fixtures, inactive Studio stages, changed attempts and finished linked results needing review.
+- Schedule and Overview show Return to Scheduled for live numbered fixtures; null live scores no longer render None/None. Existing fixture delete remains distinct.
+- Completion and release paths in tournament_service, league_schedule_service, CIPL, Lets Play, Super Over and result-only recovery consult reset evidence; older attempts are excluded. Audit markers are retained in AdminLog.
+- Added regression cases in tests/test_admin_fixture_delete_and_reset.py: linked and unbound live reset, schedule metadata, stale callbacks and completed protection; adjusted Super Over release mock for the match identity keyword.
+- Verification: git ls-remote https://github.com/HKRP68/CCM26.git refs/heads/main failed (Could not resolve host: github.com); no checkout/baseline or pytest run possible in this session. Next: run python -m pytest --asyncio-mode=auto tests/test_admin_fixture_delete_and_reset.py tests/test_tournament_table_admin.py tests/test_super_over.py tests/test_tournament_result_recovery.py tests/test_tournament_match_recovery.py on a checkout, then stage live and paused resets plus a new match and delayed callback. Inspect integration with any additional live match delivery paths before deployment.
+- No production data changed. The previous Telegram game is not forcibly terminated and may need to be ended by participants before replay; its ordinary non-tournament stats can still be recorded.
+
 ## 2026-12-10 — PR #615 review corrections (round 2: CodeRabbit + remaining)
 
 Addressed the review findings on `feature/tournament-controlled-simulation`. The

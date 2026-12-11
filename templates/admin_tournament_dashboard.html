@@ -109,6 +109,8 @@
   <div class="fixture-footer">
     {% if fx.status == 'scheduled' and fx.team1_id and fx.team2_id %}
       <details class="rr-toggle"><summary>✍️ Record result</summary>{{ result_form(fx) }}</details>
+    {% elif fx.status == 'live' and fx.match_no %}
+      <a class="action-btn danger-btn" href="{{ url_for('admin_tournament_fixture_confirm_delete', tournament_id=t.id, fixture_id=fx.id, via='reset_live', return_to='dashboard') }}"><i class="fas fa-rotate-left"></i> Return to Scheduled</a>
     {% elif fx.status == 'scheduled' %}
       <a class="action-btn outline-btn" href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}"><i class="fas fa-pen"></i> Set teams</a>
     {% endif %}

@@ -19998,7 +19998,9 @@ def admin_tournament_fixture_confirm_delete(tournament_id, fixture_id):
             return redirect(url_for("admin_tournament_schedule", tournament_id=t.id))
         names = {tt.id: tt.name for tt in
                  db.query(TournamentTeam).filter_by(tournament_id=t.id).all()}
-        via = "match" if request.args.get("via") == "match" else "fixture"
+        via = request.args.get("via") or "fixture"
+        if via not in ("match", "fixture", "reset_live"):
+            via = "fixture"
         return_to = request.args.get("return_to") or ""
         if return_to not in ("schedule", "dashboard"):
             return_to = "dashboard" if via == "match" else "schedule"
@@ -20012,6 +20014,42 @@ def admin_tournament_fixture_confirm_delete(tournament_id, fixture_id):
             cancel_url=url_for(back, tournament_id=t.id))
     finally:
         db.close()
+
+
+@app.route("/tournaments/<int:tournament_id>/fixtures/<int:fixture_id>/reset-live", methods=["POST"])
+@login_required
+def admin_tournament_fixture_reset_live(tournament_id, fixture_id):
+    """Cancel the official attempt, not the scheduled fixture."""
+    from services.tournament_live_reset import reset_live_fixture
+    return_to = request.form.get("return_to")
+    back = ("admin_tournament_dashboard" if return_to == "dashboard"
+            else "admin_tournament_schedule")
+    if request.form.get("confirmed") != "1":
+        return redirect(url_for("admin_tournament_fixture_confirm_delete",
+                                tournament_id=tournament_id, fixture_id=fixture_id,
+                                via="reset_live", return_to=return_to))
+    db = get_session()
+    try:
+        if "expected_match_id" not in request.form:
+            raise ValueError("Missing confirmation. Refresh the schedule.")
+        expected = request.form["expected_match_id"].strip()
+        fx = reset_live_fixture(db, tournament_id, fixture_id,
+                                int(expected) if expected else None)
+        log_admin(db, "tournament_fixture_reopened", "tournament", tournament_id,
+                  f"fixture {fx.id}, match {fx.match_no}")
+        number = fx.match_no
+        db.commit()
+        flash(f"Match {number} returned to Scheduled.", "info")
+    except ValueError as exc:
+        db.rollback()
+        flash(str(exc), "error")
+    except Exception:
+        db.rollback()
+        logger.exception("live fixture reset failed")
+        flash("Could not reset the fixture. No changes were saved.", "error")
+    finally:
+        db.close()
+    return redirect(url_for(back, tournament_id=tournament_id))
 
 
 @app.route("/tournaments/<int:tournament_id>/matches/<int:match_row_id>/delete", methods=["POST"])

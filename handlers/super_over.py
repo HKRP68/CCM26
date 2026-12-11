@@ -545,7 +545,7 @@ def _release_reserved_fixture(session, state, mid):
         return
     try:
         from services import league_schedule_service
-        league_schedule_service.release_fixture(session, fixture_id)
+        league_schedule_service.release_fixture(session, fixture_id, match_id=mid)
         logger.warning("Super Over %s recorded nothing; released fixture %s",
                        mid, fixture_id)
     except Exception:
@@ -2176,7 +2176,7 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
         injury_news = ""
         session = get_session()
         try:
-            m = session.get(Match, mid)
+            m = session.get(Match, mid, with_for_update=True)
             if m:
                 m.status = "completed"
                 m.completed_at = datetime.utcnow()
@@ -2222,7 +2222,9 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
             # forever, which is exactly what the tournament dashboard showed.
             try:
                 main_state = so.get("main_state") or {}
-                if main_state.get("tournament_id"):
+                from services.tournament_live_reset import was_reset_attempt
+                if main_state.get("tournament_id") and not was_reset_attempt(
+                        session, main_state.get("reserved_fixture_id"), mid):
                     from services import tournament_service
                     tm = tournament_service.record_tournament_match(
                         session, main_state, winner_user_id=winner_uid,
