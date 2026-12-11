@@ -87,8 +87,25 @@ def half_settling(original, scale):
     return candidate
 
 
+FORM_SCENARIOS=("neutral","hot-bat","hot-bowl","both-hot","cold-bat","cold-bowl")
+
+
+def test_form(scenario):
+    from engine import super_over_confidence as c
+    batting,bowling={},{}
+    if scenario in ("hot-bat","both-hot","cold-bat"):
+        stat=(dict(runs=2,balls=9,out=True) if scenario=="cold-bat" else
+              dict(runs=95,balls=48,fours=8,sixes=5))
+        batting={"r:1":c.profile(stat,"bat",1.5)}
+    if scenario in ("hot-bowl","both-hot","cold-bowl"):
+        stat=(dict(runs=52,balls=24,wickets=0) if scenario=="cold-bowl" else
+              dict(runs=19,balls=24,wickets=3,dots=12,last_over_wickets=1))
+        bowling={"r:9":c.profile(stat,"bowl",1.5)}
+    return {"1":{"bat":batting,"bowl":{}},"2":{"bat":{},"bowl":bowling}}
+
+
 async def innings(so_mod, *, pitch, bat, bowl, style, hand, plan, target=None,
-                  offset=0, verify_owners=False, tactical=False):
+                  offset=0, verify_owners=False, tactical=False, form_scenario="neutral"):
     """Drive real callback handlers through one innings, stop at real end seam."""
     batting = [player(i+1, f"Batter {i+1}", max(30,bat-i*2),35,
                       style, "Right" if i%2==0 else "Left") for i in range(3)]
@@ -102,6 +119,8 @@ async def innings(so_mod, *, pitch, bat, bowl, style, hand, plan, target=None,
                  sel_batters=[1,2,3],sel_bowler=9,sel_msg_id=None,
                  main_state=dict(mode="cipl_approach",tournament_id=1,
                                  reserved_fixture_id=1,overs=20),so_innings=[])
+    if tactical=="so-tactics-v4":
+        state["confidence_form"]=test_form(form_scenario)
     context=SimpleNamespace(bot=SinkBot(),bot_data={so_mod._so_key(1):state})
     # _prompt sends positional chat id/text in production.
     async def sink_send(*args, **kwargs):
@@ -144,6 +163,8 @@ async def innings(so_mod, *, pitch, bat, bowl, style, hand, plan, target=None,
         assert bool(log.get("tacticalMatchup"))==bool(tactical)
         if tactical in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4"):
             assert log["tacticalMatchup"]["version"]==tactical
+        if tactical=="so-tactics-v4":
+            assert log["tacticalMatchup"]["confidence"]["version"]=="so-confidence-v1"
         assert inn["legal"]<=6 and inn["wickets"]<=2
         if not state.get("_test_ended"):
             assert not inn["bat"][int(inn["striker"])]["out"]
@@ -223,7 +244,7 @@ def read_settings(live_config):
 
 
 async def run(n, seed, live_config=False, pitches=PITCHES, ratings=RATINGS,
-              styles=STYLES, plans=tuple(PLANS)):
+              styles=STYLES, plans=tuple(PLANS), form_scenarios=("neutral",)):
     from handlers import super_over as so
     from services import probability_engine as pe, config_service as cfg, live_match_centre
     config,mods,source=read_settings(live_config)
@@ -237,7 +258,12 @@ async def run(n, seed, live_config=False, pitches=PITCHES, ratings=RATINGS,
                 for style in styles:
                     for plan in plans:
                         cell=dict(pitch=pitch,bat=bat,bowl=bowl,style=style,plan=plan)
-                        for tactical,scale in ((False,1.0),(True,1.0),(False,.5),(True,.5),("so-tactics-v2",1.0),("so-tactics-v3",1.0),("so-tactics-v3-drama",1.0),("so-tactics-v4",1.0)):
+                        arms=[(False,1.0,"neutral"),(True,1.0,"neutral"),
+                              (False,.5,"neutral"),(True,.5,"neutral"),
+                              ("so-tactics-v2",1.0,"neutral"),("so-tactics-v3",1.0,"neutral"),
+                              ("so-tactics-v3-drama",1.0,"neutral")]
+                        arms.extend(("so-tactics-v4",1.0,scenario) for scenario in form_scenarios)
+                        for tactical,scale,form_scenario in arms:
                             first,second=[],[]
                             wins=Counter()
                             with patch.object(pe,"_apply_batter_context",half_settling(orig,scale)):
@@ -247,18 +273,19 @@ async def run(n, seed, live_config=False, pitches=PITCHES, ratings=RATINGS,
                                     random.seed(seed+i*1009)
                                     a=await innings(so,pitch=pitch,bat=bat,bowl=bowl,style=style,
                                                     hand="Right" if i%2==0 else "Left",
-                                                    plan=plan,offset=i,verify_owners=i==0,tactical=tactical)
+                                                    plan=plan,offset=i,verify_owners=i==0,tactical=tactical,form_scenario=form_scenario)
                                     first.append(a)
                                     random.seed(seed+i*1009+1)
                                     b=await innings(so,pitch=pitch,bat=bat,bowl=bowl,style=style,
                                                     hand="Right" if i%2==0 else "Left",
-                                                    plan=plan,target=a["runs"]+1,offset=i,tactical=tactical)
+                                                    plan=plan,target=a["runs"]+1,offset=i,tactical=tactical,form_scenario=form_scenario)
                                     second.append(b)
                                     wins["incomplete" if a["capped"] or b["capped"] else
                                          "chase" if b["runs"]>a["runs"] else
                                          "setting" if b["runs"]<a["runs"] else "level"]+=1
                             report.append(dict(**cell,tactical_model=("so-tactics-v1" if tactical is True else tactical or None),
                                                settling_scale=.5 if tactical in ("so-tactics-v2","so-tactics-v3","so-tactics-v3-drama","so-tactics-v4") else scale,
+                                               form_scenario=form_scenario,
                                                setting=summary(first),chasing=summary(second),
                                                result_counts=dict(wins)))
     return dict(settings_source=source,seed=seed,pairs_per_cell=n,
@@ -274,10 +301,11 @@ def main():
     parser.add_argument("--seed",type=int,default=42)
     parser.add_argument("--live-config",action="store_true")
     parser.add_argument("--pitch",choices=PITCHES,nargs="+",default=PITCHES)
+    parser.add_argument("--form",choices=FORM_SCENARIOS,nargs="+",default=["neutral"])
     args=parser.parse_args()
     if args.n<1:
         parser.error("--n must be positive")
-    print(json.dumps(asyncio.run(run(args.n,args.seed,args.live_config,pitches=args.pitch)),indent=2))
+    print(json.dumps(asyncio.run(run(args.n,args.seed,args.live_config,pitches=args.pitch,form_scenarios=args.form)),indent=2))
 
 
 if __name__=="__main__":

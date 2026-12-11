@@ -59,3 +59,36 @@ def test_duel_neutral_preserves_rng_and_favored_read():
     assert resolve_duel(90,90,rng=Rng())==resolve_duel(90,90,rng=Rng(),read_shift=0,execute_shift=0)
     assert resolve_duel(90,90,rng=Rng())[0]=="scrappy"
     assert resolve_duel(90,90,rng=Rng(),read_shift=.12)[0]=="punished"
+
+
+def test_real_probability_engine_neutral_v4_preserves_v3_weights(monkeypatch):
+    from services import probability_engine as pe, config_service as cfg
+    import random
+    monkeypatch.setitem(cfg._CACHE,"data",dict(cfg.DEFAULTS))
+    monkeypatch.setitem(pe._SHOT_MODS_CACHE,"data",{})
+    args=("Fast","Right","Seam Up","Full","Even",19,20,"Drive",95,95)
+    def draw(version,confidence=None):
+        random.seed(25192)
+        return pe.calculate_outcome(*args,bat_hand="Right",balls_faced=0,batter_runs=0,
+                                    super_over=True,tactical_super_over=version,
+                                    so_confidence=confidence)["tactical_matchup"]
+    old=draw("so-tactics-v3-drama")
+    new=draw(c.VERSION)
+    assert old["post"]==new["post"]
+    assert new["confidence"]["readShift"]==new["confidence"]["executeShift"]==0
+    hot=draw(c.VERSION,{"bat":c.profile(dict(runs=95,balls=48,fours=8,sixes=5),"bat",1.5)})
+    assert hot["confidence"]["readShift"]>0
+    assert hot["confidence"]["settlingScale"]<.1
+
+
+def test_sim_profiles_keep_both_sides_separate():
+    a,b=p(1,"A"),p(2,"B")
+    i1=dict(order=[a],bat_stats={id(a):dict(runs=95,balls=48)},
+            bowl_plan=[b,b],bowl_stats={id(b):dict(runs=19,balls=24,wickets=3)})
+    i2=dict(order=[b],bat_stats={id(b):dict(runs=2,balls=9)},
+            bowl_plan=[a],bowl_stats={id(a):dict(runs=52,balls=24,wickets=0)})
+    fa,fb=c.from_sim(i1,i2)
+    assert fa["bat"]["r:1"]["line"]=="95 (48)"
+    assert fa["bowl"]["r:1"]["line"]=="4.0-52-0"
+    assert fb["bat"]["r:2"]["line"]=="2 (9)"
+    assert fb["bowl"]["r:2"]["line"]=="4.0-19-3"

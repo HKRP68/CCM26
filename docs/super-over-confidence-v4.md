@@ -33,3 +33,13 @@ Test: pytest tests/test_super_over_confidence.py tests/test_super_over_all_modes
 tests/test_super_over_tactics.py tests/test_manual_super_over_calibration.py.
 Confidence values are design priors, not empirically calibrated. Full
 integration and paired match simulation required before deployment.
+
+Calibration with synthetic, explicitly labeled regulation performance inputs:
+`python -m tools.calibrate_manual_super_overs --pitch Even --n 100 --form neutral hot-bat hot-bowl both-hot cold-bat cold-bowl`.
+Only the V4 arms vary the confidence inputs; other models are controls.
+The first nominated batter and selected bowler carry the synthetic form;
+other batters begin neutral. Compare first-ball scoring/wickets as well as
+full innings distributions. These fixtures are synthetic, not historical
+evidence. Death-over economy by phase and quality-of-opposition-adjusted
+form are not derived when the necessary telemetry is absent. No fabricated
+recent-ball sequence or historical matchup is inferred.

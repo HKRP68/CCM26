@@ -181,7 +181,11 @@ def matchup(rows,bat,bowl,bat_team,bowl_team):
         return 0.0
     balls=runs=outs=0.0
     for row in rows or []:
+        if not isinstance(row,dict):
+            continue
         a,z=row.get("batter") or {},row.get("bowler") or {}
+        if not isinstance(a,dict) or not isinstance(z,dict):
+            continue
         if (str(a.get("roster_id"))==str(bat["roster_id"]) and
             str(z.get("roster_id"))==str(bowl["roster_id"]) and
             a.get("team")==bat_team and z.get("team")==bowl_team):
