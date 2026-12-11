@@ -6488,6 +6488,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
         prize = None
         # Injury news for the chat card, rendered while the session is open.
         injury_news = ""
+        reset_attempt = False
         session = get_session()
         try:
             if state.get("tournament_id"):
@@ -6495,6 +6496,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 current = session.get(Match, mid, with_for_update=True)
                 if current is None:
                     raise RuntimeError(f"Tournament match {mid} is missing")
+                from services.tournament_live_reset import was_reset_attempt
+                reset_attempt = was_reset_attempt(session, state.get("reserved_fixture_id"), mid)
                 if session.query(TournamentMatch).filter_by(
                         match_id=mid, status="completed").first() is not None:
                     from services.match_webapp_service import load_final_scorecard
@@ -6573,9 +6576,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
             # No-op for casual Challenge League matches (no tournament_id in state).
             # A tie reaching here did NOT go to a Super Over, so it is recorded as a tie.
             try:
-                from services.tournament_live_reset import was_reset_attempt
-                if state.get("tournament_id") and not was_reset_attempt(
-                        session, state.get("reserved_fixture_id"), mid):
+                if state.get("tournament_id") and not reset_attempt:
                     from services import tournament_service
                     tm = tournament_service.record_tournament_match(
                         session, state, defer_publications=not recovery)
@@ -6691,7 +6692,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
             except Exception:
                 logger.exception("pitch stats recording failed for %s", mid)
 
-            if state.get("tournament_id"):
+            if state.get("tournament_id") and not reset_attempt:
                 # Commit the immutable final Arena evidence with the official
                 # fixture and statistics. Telegram uploads happen afterwards.
                 from services.match_webapp_service import save_final_scorecard
@@ -6715,6 +6716,11 @@ async def _complete_match(context, mid, state, *, recovery=False):
                     live_row.next_action = A_COMPLETED
                     live_row.version = (live_row.version or 0) + 1
             session.commit()
+            if reset_attempt:
+                # The original game is now casual; never send it through the
+                # fixture-only delivery worker or attempt tournament recovery.
+                state.pop("tournament_id", None)
+                state.pop("reserved_fixture_id", None)
         except Exception:
             session.rollback()
             prize, injury_news = None, ""
@@ -6727,21 +6733,26 @@ async def _complete_match(context, mid, state, *, recovery=False):
 
     # Tournament delivery is a durable outbox, committed with the result.
     # No image or Telegram flood wait holds the live match lock.
+    finalize_task = None
     if state.get("tournament_id") and not recovery:
         import time as _time
         started = _time.monotonic()
         _rcl_stage(context, mid, "commit official tournament accounting")
-        await asyncio.to_thread(_finalize_match_db)
+        finalize_task = asyncio.create_task(asyncio.to_thread(_finalize_match_db))
+        await finalize_task
         logger.info("tournament finalization committed match=%s elapsed_ms=%.0f",
                     mid, (_time.monotonic() - started) * 1000)
-        from services import live_match_centre as centre
-        try:
-            await centre.stop(context, mid)
-        except Exception:
-            logger.debug("Final live centre stop failed %s", mid, exc_info=True)
-        cleanup_state(context, mid)
-        release_match_lock(mid)
-        return
+        if state.get("tournament_id"):
+            from services import live_match_centre as centre
+            try:
+                await centre.stop(context, mid)
+            except Exception:
+                logger.debug("Final live centre stop failed %s", mid, exc_info=True)
+            cleanup_state(context, mid)
+            release_match_lock(mid)
+            return
+        # A detached attempt was committed once above. Reuse its result and
+        # continue into ordinary result and scorecard delivery.
 
     # Render can run in parallel for non-tournament matches and explicit
     # admin recovery. Official tournament publication waits for the commit.
@@ -6756,7 +6767,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
     render_task = asyncio.create_task(asyncio.to_thread(
         _build_cipl_summary_image, render_state, result))
     _rcl_stage(context, mid, "commit result and prepare match summary")
-    finalize_task = asyncio.create_task(asyncio.to_thread(_finalize_match_db))
+    if finalize_task is None:
+        finalize_task = asyncio.create_task(asyncio.to_thread(_finalize_match_db))
     if state.get("tournament_id"):
         try:
             await finalize_task

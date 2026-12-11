@@ -1723,6 +1723,8 @@ def release_fixture(session, fixture_id, *, match_id=None):
         return
     if match_id is not None:
         from services.tournament_live_reset import was_reset_attempt
+        (session.query(TournamentMatch).filter_by(id=int(fixture_id))
+         .with_for_update().first())
         if was_reset_attempt(session, fixture_id, match_id):
             return
     (session.query(TournamentMatch)

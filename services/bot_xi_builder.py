@@ -463,6 +463,40 @@ def build_challenge_bot_xi(players, min_overseas=0, max_overseas=11,
         rating_of=_cp_rating)
 
 
+# A squad this small can be searched exhaustively for a legal XI in well under a
+# second (C(18, 11) = 31824 combinations); a larger squad keeps the greedy pick.
+_LEGAL_XI_SEARCH_CAP = 18
+
+
+def legal_challenge_xi(players, min_overseas=0, max_overseas=11,
+                       rating_rules=None, overseas_rule_mode="custom"):
+    """Highest-rated rule-valid XI found by exhaustive search, or ``[]``.
+
+    A constraint-aware fallback for the rare squad whose only legal XI needs two
+    coordinated swaps — which :func:`build_challenge_bot_xi`'s single-swap repair
+    cannot reach (e.g. the lone overseas player is one of exactly five bowlers and
+    the only sub-cap batter is overseas). Bounded to small squads so it stays
+    cheap; returns the chosen rows in batting order, like ``build_challenge_bot_xi``.
+    """
+    import itertools
+    squad = list(players or [])
+    if not 11 <= len(squad) <= _LEGAL_XI_SEARCH_CAP:
+        return []
+    args = (min_overseas, max_overseas, rating_rules, overseas_rule_mode)
+    best, best_score = None, None
+    for combo in itertools.combinations(squad, 11):
+        if not xi_rules.validate_challenge_xi(list(combo), *args)[0]:
+            continue
+        score = sum(_cp_rating(p) or 0 for p in combo)
+        if best_score is None or score > best_score:
+            best, best_score = combo, score
+    if best is None:
+        return []
+    return _batting_order(list(best),
+                          category_of=xi_rules.challenge_player_category,
+                          bat_rating_of=_cp_bat_rating, rating_of=_cp_rating)
+
+
 def pick_bot_team(team_names, taken, squad_size_of):
     """Choose the bot's league team: a random one the user didn't take that has
     a squad big enough to field an XI. Falls back to any free team when no squad

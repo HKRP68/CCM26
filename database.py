@@ -956,6 +956,9 @@ def _migrate_add_columns():
     # A /tsim (deadline) result the two teams may still replay for real.
     _try_add("tournament_matches", "is_simulated", "BOOLEAN DEFAULT FALSE")
     _try_add("tournament_matches", "replay_claimed_at", "TIMESTAMP")
+    # A simulated result may swap team1/team2 so the side batting first shows in
+    # slot 1; this marks that swap so removing the result restores schedule order.
+    _try_add("tournament_matches", "sim_teams_swapped", "BOOLEAN DEFAULT FALSE")
     # Preferred pitches (tournament-wide list or one list per team).
     _try_add("tournaments", "preferred_pitches_json", "TEXT")
     _try_add("tournaments", "preferred_pitch_pct", "INTEGER DEFAULT 80")
@@ -1552,6 +1555,7 @@ def _migrate_add_columns():
         "UPDATE tournament_matches SET is_simulated = TRUE WHERE status = 'completed' "
         "AND match_id IS NULL AND result_text LIKE '%(simulated)' "
         "AND is_simulated = FALSE",
+        "UPDATE tournament_matches SET sim_teams_swapped = FALSE WHERE sim_teams_swapped IS NULL",
         "UPDATE players SET non_tradable = FALSE WHERE non_tradable IS NULL",
         # ``is_active`` is nullable in the model with a default of True, so a row
         # inserted around the ORM holds NULL — and ``is_active == True`` does not

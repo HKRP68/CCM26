@@ -265,6 +265,34 @@ class AdminFixtureAndResetTests(unittest.TestCase):
         self.assertEqual("live", self.session.get(TournamentMatch, fid).status)
         self.assertEqual(new.id, self.session.get(TournamentMatch, fid).match_id)
 
+    def test_reset_saved_attempt_revives_without_reclaiming_fixture(self):
+        from models import Match, TournamentMatch, User
+        from services import saved_match_service
+        from services.tournament_live_reset import reset_live_fixture
+        u1 = User(telegram_id=660_000 + next(_PID), first_name="A")
+        u2 = User(telegram_id=660_000 + next(_PID), first_name="B")
+        self.session.add_all([u1, u2])
+        self.session.flush()
+        fx = self.fixture(status="live")
+        old = Match(user1_id=u1.id, user2_id=u2.id, status="paused",
+                    tournament_id=self.tour.id)
+        self.session.add(old)
+        self.session.flush()
+        fx.match_id = old.id
+        self.session.commit()
+        fid, mid, tid = fx.id, old.id, self.tour.id
+        reset_live_fixture(self.session, tid, fid, mid)
+        self.session.commit()
+        state = {"tournament_id": tid, "reserved_fixture_id": fid, "match_id": mid}
+        saved_match_service.revive_match(mid, None, state)
+        self.session.expire_all()
+        self.assertNotIn("tournament_id", state)
+        self.assertNotIn("reserved_fixture_id", state)
+        self.assertEqual("scheduled", self.session.get(TournamentMatch, fid).status)
+        self.assertIsNone(self.session.get(TournamentMatch, fid).match_id)
+        self.assertIsNone(self.session.get(Match, mid).tournament_id)
+        self.assertEqual("active", self.session.get(Match, mid).status)
+
     def test_unbound_live_fixture_reset(self):
         from models import TournamentMatch
         fx = self.fixture(status="live")

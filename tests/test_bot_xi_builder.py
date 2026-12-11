@@ -159,6 +159,55 @@ class TraitTests(unittest.TestCase):
             self.assertEqual(p["traits"][0]["level"], bx.LPBOT_TRAIT_LEVEL)
 
 
+class LegalXIFallbackTests(unittest.TestCase):
+    """The bounded exhaustive fallback for a squad the greedy builder can't fix."""
+
+    def _two_swap_squad(self):
+        F = FakeChallengePlayer
+        # Exactly one overseas and at least one player rated <=60 are required.
+        # The only sub-cap player is an overseas batter; the lone overseas in the
+        # greedy XI is one of exactly five bowlers. Satisfying the rating rule
+        # needs two coordinated swaps (drop the overseas bowler, add the local
+        # all-rounder and the overseas batter), which single-swap repair can't do.
+        return [
+            F(1, "K", "Wicket Keeper", 90),
+            F(2, "B2", "Batsman", 85), F(3, "B3", "Batsman", 84),
+            F(4, "B4", "Batsman", 83), F(5, "B5", "Batsman", 82),
+            F(6, "B6", "Batsman", 81),
+            F(7, "Bo7", "Bowler", 80), F(8, "Bo8", "Bowler", 79),
+            F(9, "Bo9", "Bowler", 78), F(10, "Bo10", "Bowler", 77),
+            F(11, "OvBo", "Bowler", 76, overseas=True),
+            F(12, "AR", "All-rounder", 70),
+            F(13, "OvBat", "Batsman", 55, overseas=True),
+        ]
+
+    def test_greedy_builder_cannot_satisfy_the_two_swap_squad(self):
+        squad = self._two_swap_squad()
+        rules = [{"max_rating": 60, "min_players": 1}]
+        greedy = bx.build_challenge_bot_xi(squad, 1, 1, rules, "custom")
+        ok, _ = xi_rules.validate_challenge_xi(greedy, 1, 1, rules, "custom")
+        self.assertFalse(ok)
+
+    def test_fallback_finds_the_legal_xi(self):
+        squad = self._two_swap_squad()
+        rules = [{"max_rating": 60, "min_players": 1}]
+        xi = bx.legal_challenge_xi(squad, 1, 1, rules, "custom")
+        self.assertEqual(11, len(xi))
+        ok, error = xi_rules.validate_challenge_xi(xi, 1, 1, rules, "custom")
+        self.assertTrue(ok, error)
+
+    def test_fallback_declines_squads_above_the_search_cap(self):
+        rules = [{"max_rating": 60, "min_players": 1}]
+        self.assertEqual([], bx.legal_challenge_xi(_squad(19), 1, 1, rules, "custom"))
+
+    def test_fallback_returns_empty_when_no_legal_xi_exists(self):
+        # Drop the local all-rounder: no legal XI can reach five bowling options
+        # without the overseas bowler, so even exhaustive search finds nothing.
+        squad = [p for p in self._two_swap_squad() if p.id != 12]
+        rules = [{"max_rating": 60, "min_players": 1}]
+        self.assertEqual([], bx.legal_challenge_xi(squad, 1, 1, rules, "custom"))
+
+
 class BotTeamPickTests(unittest.TestCase):
     def test_never_picks_the_team_the_user_took(self):
         teams = ["A", "B", "C"]

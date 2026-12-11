@@ -572,7 +572,7 @@ def revive_match(mid, chat_id, state):
     from models import Match, Tournament, TournamentMatch
     session = _session()
     try:
-        m = session.get(Match, int(mid))
+        m = session.get(Match, int(mid), with_for_update=True)
         if m is None:
             raise ReviveError("That match no longer exists.", permanent=True)
         if (m.status or "") in _LIVE_STATUSES:
@@ -597,16 +597,18 @@ def revive_match(mid, chat_id, state):
                 except t20_championship.FixtureUnavailable as exc:
                     raise ReviveError(str(exc)) from exc
 
-        tid = state.get("tournament_id")
+        from services.tournament_live_reset import was_reset_attempt
+        rfx = state.get("reserved_fixture_id")
+        detached = bool(rfx and was_reset_attempt(session, rfx, mid))
+        tid = None if detached else state.get("tournament_id")
         if tid:
             tour = session.get(Tournament, int(tid))
             if tour is None or (tour.status or "") in ("completed", "cancelled"):
                 raise ReviveError(
                     "That tournament is over — its matches can't be resumed.",
                     permanent=True)
-        rfx = state.get("reserved_fixture_id")
-        if rfx:
-            fx = session.get(TournamentMatch, int(rfx))
+        if rfx and not detached:
+            fx = session.get(TournamentMatch, int(rfx), with_for_update=True)
             if fx is None:
                 raise ReviveError("That fixture was removed from the schedule.",
                                   permanent=True)
@@ -652,7 +654,14 @@ def revive_match(mid, chat_id, state):
         m.ended_by_id = None
         if chat_id is not None:
             m.chat_id = chat_id
+        if detached:
+            m.tournament_id = None
         session.commit()
+        if detached:
+            # do_resume serializes this same state after revival. Persist the
+            # detachment there without deleting the original saved evidence.
+            state.pop("tournament_id", None)
+            state.pop("reserved_fixture_id", None)
     except ReviveError:
         session.rollback()
         raise

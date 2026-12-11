@@ -30,14 +30,16 @@ def advanced(games, team=None):
         for row in analytics.get('phases') or []:
             if team and row.get('team') != team:
                 continue
-            key = (row['side'],row['name'],row['phase'])
+            # Include the team: opposing players can share a display name, and
+            # merging them would attribute both players' figures to one side.
+            key = (row['side'],row['name'],row.get('team'),row['phase'])
             total = phases.setdefault(key,dict(row,runs=0,balls=0,wickets=0))
             for metric in ('runs','balls','wickets'):
                 total[metric] += row[metric]
         for row in analytics.get('fielding') or []:
             if team and row.get('team') != team:
                 continue
-            total = fielding.setdefault(row['name'],dict(row,**{k:0 for k in ('catches','keeper_catches','stumpings','direct_runouts','assisted_runouts','unclassified_runouts')}))
+            total = fielding.setdefault((row['name'],row.get('team')),dict(row,**{k:0 for k in ('catches','keeper_catches','stumpings','direct_runouts','assisted_runouts','unclassified_runouts')}))
             for metric in ('catches','keeper_catches','stumpings','direct_runouts','assisted_runouts','unclassified_runouts'):
                 total[metric] += row[metric]
     by_wicket={}

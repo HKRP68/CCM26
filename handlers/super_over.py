@@ -258,6 +258,19 @@ async def resume_super_over(context, mid):
 # Entry point — called from handlers.cipl_play._complete_match on a tie
 # ════════════════════════════════════════════════════════════════════
 
+def _manual_tournament_tactics(state):
+    """Full-length natural human-v-human Challenge League T20 only."""
+    a,b=state.get("bat_user_tg"),state.get("bowl_user_tg")
+    return bool(state.get("mode")=="cipl_approach" and state.get("tournament_id")
+                and state.get("reserved_fixture_id") and state.get("overs")==20
+                and str(state.get("ball_format") or "T20").upper()=="T20"
+                and a and b and a!=b
+                and not any(state.get(k) for k in (
+                    "is_bot_match","is_bot","official_event","event_id","is_event_match",
+                    "standalone_super_over","stats_disabled","dls_target","_planned_winner_user_id",
+                    "_planned_super_overs")))
+
+
 async def start_super_over(context, mid, state) -> bool:
     """Begin the Super Over for a tied match. Returns True if it started.
 
@@ -310,6 +323,8 @@ async def start_super_over(context, mid, state) -> bool:
             "mid": mid,
             "chat_id": state["chat_id"],
             "pitch": _pitch_for_engine(state.get("pitch_type")),
+            # Frozen at handoff; old resumed matches keep the old model.
+            "tactical_model": "so-tactics-v1" if _manual_tournament_tactics(state) else None,
             "is_letsplay": bool(state.get("is_letsplay")),
             "teams": teams,
             "main": main,
@@ -1021,6 +1036,10 @@ def _score_card(so, note=None):
         f"🎯 {html.escape(_name(so, so['bowl_uid'], inn['bowler_rid']))} "
         f"{inn['bowl_wkts']}-{inn['bowl_runs']}",
     ]
+    if so.get("tactical_model") == "so-tactics-v1":
+        lines += [f"🌱 Pitch: <b>{html.escape(str(so.get('pitch') or 'Unknown'))}</b> · "
+                  f"{max(0, SO_LEGAL_BALLS - balls)} legal balls left",
+                  "🎮 Manual · Captains choose every delivery and shot"]
     if inn["recent"]:
         lines.append("Recent: " + " ".join(_ball_symbol(s) for s in inn["recent"]))
     if inn.get("hype"):
@@ -1312,7 +1331,8 @@ def _turning_points(so):
 
 
 def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
-                     otype, extra_type, out, legal, sym, free_hit, commentary):
+                     otype, extra_type, out, legal, sym, free_hit, commentary,
+                     shot=None):
     """Append one resolved delivery to the innings' ball-by-ball log.
 
     Called immediately after the delivery has been scored (runs, wicket, extras
@@ -1328,6 +1348,8 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
     over_no = (legal_num - 1) // 6      # a Super Over is one 6-ball over
     ball_no = (legal_num - 1) % 6 + 1
     so["_delivery_seq"] = int(so.get("_delivery_seq", 0)) + 1
+    batter_profile = _player_by_rid(so, so["bat_uid"], s_rid) or {}
+    bowler_profile = _player_by_rid(so, so["bowl_uid"], inn.get("bowler_rid")) or {}
     inn.setdefault("deliveries_log", []).append({
         "index": so["_delivery_seq"],
         "round": so.get("so_number", 1),
@@ -1347,6 +1369,19 @@ def _record_delivery(so, inn, oc, *, s_rid, batter_name, bowler_name, runs,
         "scoreWickets": inn["wickets"],
         "symbol": sym,
         "commentary": commentary,
+        # Actual accepted inputs, never inferred from outcome or commentary.
+        "shot": shot,
+        "variation": (inn.get("pending") or {}).get("delivery"),
+        "length": (inn.get("pending") or {}).get("length"),
+        "pitch": so.get("pitch"),
+        "batterRosterId": s_rid,
+        "bowlerRosterId": inn.get("bowler_rid"),
+        "batterRating": batter_profile.get("bat_rating"),
+        "bowlerRating": bowler_profile.get("bowl_rating"),
+        "bowlerStyle": bowler_profile.get("bowl_style"),
+        "bowlerHand": bowler_profile.get("bowl_hand"),
+        "batterHand": batter_profile.get("bat_hand"),
+        "tacticalMatchup": oc.get("tactical_matchup"),
     })
 
 
@@ -1366,7 +1401,8 @@ def _required_rate(target, runs, legal):
 def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
                      bat_traits=None, bowl_traits=None, free_hit=False,
                      legal=0, target=None, runs=0, shot=None,
-                     variation=None, length=None, delivery_repeat=0, wickets=0):
+                     variation=None, length=None, delivery_repeat=0, wickets=0,
+                     tactical_model=False):
     """Resolve ONE Super Over delivery — a single ball of /playmatch.
 
     Pure (no Telegram, no state mutation) so the balance can be simulated and
@@ -1438,11 +1474,15 @@ def _super_over_ball(batter, bowler, pitch, *, batter_runs=0, balls_faced=0,
         delivery_repeat=delivery_repeat,
         extras_mult=SO_EXTRAS_MULT,
         super_over=True,
+        tactical_super_over=bool(tactical_model),
         pressure=super_over_engine.chase_pressure(target, runs, legal, wickets),
     )
     activated = oc.get("traits_activated") or []
+    tactical = oc.get("tactical_matchup")
     oc = _normalize_outcome(oc)
     oc["traits_activated"] = activated
+    if tactical is not None:
+        oc["tactical_matchup"] = tactical
     return oc
 
 
@@ -1478,7 +1518,8 @@ async def _resolve_ball(context, mid, shot):
         free_hit=free_hit, legal=inn["legal"], target=so.get("target"),
         runs=inn["runs"], shot=shot,
         variation=inn["pending"]["delivery"], length=inn["pending"]["length"],
-        delivery_repeat=inn["repeat"], wickets=inn['wickets'])
+        delivery_repeat=inn["repeat"], wickets=inn['wickets'],
+        tactical_model=so.get("tactical_model")=="so-tactics-v1")
 
     main_state = so.get('main_state') or {}
     planned_tie = (int(main_state.get('_planned_super_overs') or 0) >= 2
@@ -1609,7 +1650,7 @@ async def _resolve_ball(context, mid, shot):
         batter_name=_name(so, so['bat_uid'], s_rid),
         bowler_name=_name(so, so['bowl_uid'], inn['bowler_rid']),
         runs=runs, otype=otype, extra_type=extra_type, out=out,
-        legal=legal, sym=sym, free_hit=free_hit, commentary=commentary)
+        legal=legal, sym=sym, free_hit=free_hit, commentary=commentary, shot=shot)
     free_hit_tag = "🆓 <b>FREE HIT</b>\n" if free_hit else ""
     no_ball_tag = ("\n🆓 <i>Free hit coming up — only a run out can dismiss!</i>"
                    if (otype == "extra" and extra_type == "No Ball") else "")
@@ -1622,6 +1663,19 @@ async def _resolve_ball(context, mid, shot):
             f"<i>{html.escape(_name(so, so['bat_uid'], s_rid))} plays the {html.escape(shot)}</i>\n"
             f"{trait_tag}{html.escape(commentary)}{no_ball_tag}")
     inn["hype"] = _crowd_line(so, inn, otype, runs, out)
+    # Feedback is AFTER commitment/resolution, never an answer key on buttons.
+    # A good fit is not evidence that the ball was executed perfectly.
+    fit = oc.get("tactical_matchup")
+    if fit and extra_type not in ("Wide", "LegByes", "Leg Bye", "Byes"):
+        label = {"favourable":"Suitable fit", "risky":"Risky fit",
+                 "mixed":"Conditional fit"}.get(fit["quality"],"Conditional choice")
+        reasons = fit.get("reasons") or []
+        details = " ".join(reasons[-2:])
+        feedback = ("\n🧠 <b>Delivery × shot: " + label + "</b> · <i>" +
+                    html.escape(details) + "</i>")
+        # Preserve on the next prompt too, rather than disappearing after
+        # the ball animation; never claim it caused the sampled result.
+        inn["hype"] += feedback
 
     # Batters cross on odd runs — off the bat, off byes/leg byes, and off a
     # no-ball alike.
@@ -2490,7 +2544,7 @@ def _final_reward_text(so, win, lose, prize, margin_text):
     lines = [
         "🏆 <b>MATCH RESULT</b>",
         f"{_mention(win['tg'], win['name'])} (<b>{html.escape(win['name'])}</b>) "
-        f"won the match {html.escape(margin_text)} <i>(Super Over)</i>.",
+        f"{html.escape(margin_text)} <i>(Super Over)</i>.",
     ]
     # Player of the Match — taken from the MAIN match performance (like /cipl).
     try:

@@ -3793,6 +3793,11 @@ class TournamentMatch(Base):
     # replay is recorded or released; one older than
     # league_schedule_service.REPLAY_CLAIM_MINUTES counts as abandoned.
     replay_claimed_at = Column(DateTime, nullable=True)
+    # True while a simulated result has swapped team1_id/team2_id so the side
+    # that batted first (innings 1) is shown in slot 1. Removing the result swaps
+    # the slots back and clears this; a real replay resets the order and clears it.
+    sim_teams_swapped = Column(Boolean, default=False, nullable=False,
+                               server_default=text("false"))
     inn1_runs = Column(Integer, nullable=True)
     inn1_wickets = Column(Integer, nullable=True)
     inn1_balls = Column(Integer, nullable=True)

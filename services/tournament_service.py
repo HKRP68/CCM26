@@ -1498,6 +1498,12 @@ def delete_tournament_match(session, tournament_match_id):
     if tm.match_no and tm.match_no > 0:
         # A real scheduled/knockout fixture — revert it to a pending fixture so the
         # pair can replay it, rather than dropping it from the schedule entirely.
+        # A simulated result may have swapped the two slots so the side batting
+        # first showed in slot 1; undo that so the schedule's original order (and
+        # the Record result form) returns to how it was before the simulation.
+        if tm.sim_teams_swapped:
+            tm.team1_id, tm.team2_id = tm.team2_id, tm.team1_id
+            tm.sim_teams_swapped = False
         tm.status = "scheduled"
         tm.is_simulated = False
         tm.replay_claimed_at = None
@@ -1521,7 +1527,8 @@ def delete_tournament_match(session, tournament_match_id):
 def record_manual_result(session, fixture_id, *,
                           inn1_runs, inn1_wickets, inn1_overs,
                           inn2_runs, inn2_wickets, inn2_overs,
-                          winner_slot=None, simulated=False):
+                          winner_slot=None, simulated=False, simulation_lines=None,
+                          simulation_first_slot=None, simulation_result_text=None):
     """Manually record a scheduled fixture's result (no per-ball simulation).
 
     Lets an admin mark a scheduled fixture completed by typing the two innings
@@ -1543,6 +1550,14 @@ def record_manual_result(session, fixture_id, *,
         active = active_stage(session, tm.tournament_id)
         if active is None or active.id != tm.tournament_stage_id:
             raise ValueError("This fixture does not belong to the active stage.")
+    else:
+        # Non-Studio fixture: take the tournament lock and refresh the fixture
+        # before checking its status, so a manual submit and a full simulation
+        # (which also locks the tournament) can't both pass the "scheduled" gate
+        # and double-record — the second write would otherwise leave orphaned
+        # simulated player aggregates behind the later result.
+        session.query(Tournament).filter_by(id=tm.tournament_id).with_for_update().first()
+        session.refresh(tm)
     if tm.status == "completed":
         raise ValueError("This fixture is already completed — remove its result "
                          "first to re-enter it.")
@@ -1555,6 +1570,10 @@ def record_manual_result(session, fixture_id, *,
     if not tm.team1_id or not tm.team2_id:
         raise ValueError("Both teams must be set before recording a result.")
 
+    swapped = bool(simulated and simulation_first_slot == "2")
+    if swapped:
+        tm.team1_id, tm.team2_id = tm.team2_id, tm.team1_id
+    tm.sim_teams_swapped = swapped
     i1r = max(0, int(inn1_runs or 0))
     i2r = max(0, int(inn2_runs or 0))
     i1w = max(0, min(10, int(inn1_wickets or 0)))
@@ -1604,14 +1623,19 @@ def record_manual_result(session, fixture_id, *,
     tm.is_simulated = bool(simulated)  # simulate_fixture passes True
     tm.winner_team_id = win_id
     tm.result_type = "no_result" if ws == "no_result" else "tie" if win_id is None else "win"
-    tm.result_text = result_text[:300]
+    tm.result_text = (simulation_result_text if simulated and simulation_result_text else result_text)[:300]
     tm.inn1_runs, tm.inn1_wickets, tm.inn1_balls = i1r, i1w, i1b
     tm.inn2_runs, tm.inn2_wickets, tm.inn2_balls = i2r, i2w, i2b
-    tm.scorecard_json = None  # manual entry has no per-player lines
+    tm.scorecard_json = (json.dumps(simulation_lines, default=str)
+                         if simulated and simulation_lines else None)
     tm.completed_at = datetime.utcnow()
 
     session.flush()
-    recompute_standings(session, tm.tournament_id)
+    if simulated and simulation_lines:
+        recompute_tournament(session, tm.tournament_id, appended_match=tm,
+                             defer_publications=True)
+    else:
+        recompute_standings(session, tm.tournament_id)
 
     # Manual knockout results still need the bracket advanced (recompute_standings
     # ignores non-league stages, so the winner would otherwise never move on).
@@ -1812,22 +1836,25 @@ def simulated_scoreline(overs, chaser_wins, rng=None):
     return (r1, w1, b1), (r2, w2, b2)
 
 
-def simulate_fixture(session, fixture_id, outcome="random", rng=None):
-    """Settle an unplayed fixture without a match being played. Caller commits.
+def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
+                     margin_type=None, margin_value=None, full_scorecard=False):
+    """Settle an open fixture with an optional exact margin and simulated XI stats.
 
-    ``outcome`` is ``"1"`` (team 1 wins), ``"2"`` (team 2 wins) or ``"random"``.
-    A plausible score line is generated so NRR still moves, the result goes
-    through :func:`record_manual_result` (table, NRR, bracket advancement,
-    champion news) and is marked "(simulated)". Only a scheduled fixture in the
-    open round can be simulated. Returns the fixture; its ``_playoffs_created``
-    says whether this result seeded the playoffs.
+    Existing /tsim callers keep their score-only behavior. Full-scorecard mode
+    is explicitly selected in the admin UI and never silently falls back.
     """
     import random as _random
-    from services import league_schedule_service
+    from services import league_schedule_service, tournament_studio
+    from services import tournament_controlled_sim as controlled
     rng = rng or _random
     tm = session.get(TournamentMatch, int(fixture_id))
     if tm is None:
         raise ValueError("Fixture not found.")
+    # Same lock order as fixture reservation and Studio result recording.
+    session.query(Tournament).filter_by(id=tm.tournament_id).with_for_update().first()
+    if tm.tournament_stage_id is not None:
+        tournament_studio._lock(session, tm.tournament_id)
+    session.refresh(tm, with_for_update=True)
     if tm.status == "completed":
         raise ValueError("That fixture is already completed.")
     if tm.status != "scheduled":
@@ -1839,39 +1866,64 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None):
     if league_schedule_service.is_round_locked(tm, rnd):
         raise ValueError(f"That fixture is in Round {tm.round_no} — Round {rnd} "
                          "has to be finished first.")
-
     choice = str(outcome or "random").strip().lower()
     if choice not in SIM_OUTCOMES:
         raise ValueError("Outcome must be 1, 2 or random.")
     if choice == "random":
         choice = rng.choice(("1", "2"))
-
+    kind, number = controlled.margin_request(margin_type, margin_value)
     tour = session.get(Tournament, tm.tournament_id)
-    overs = (tour.overs if tour else None) or 20
-    # Team 1 bats first, so "team 2 wins" is a successful chase.
-    (r1, w1, b1), (r2, w2, b2) = simulated_scoreline(
-        overs, chaser_wins=(choice == "2"), rng=rng)
+    league = (session.get(ChallengeLeague, tour.league_id)
+              if tour and tour.league_id else None)
+    # Both score-only and full simulation use six-ball overs. Reject Hundred
+    # before generating any totals rather than storing incorrect NRR/evidence.
+    if league and (league.match_format or "").strip().casefold() == "the100":
+        raise ValueError("The Hundred requires 100-ball simulation, which is not supported yet.")
+    quota = tour.overs if tour else None
+    first_slot = "1"
+    if kind == "auto" and not full_scorecard:
+        # Legacy automatic score-only: a missing/zero quota still defaults to 20.
+        overs = quota or 20
+        totals1, totals2 = simulated_scoreline(overs, chaser_wins=(choice == "2"), rng=rng)
+        kind = "wickets" if choice == "2" else "runs"
+        number = 10 - totals2[1] if kind == "wickets" else totals1[0] - totals2[0]
+    else:
+        # Controlled path: default only a *missing* quota, so an explicit zero
+        # reaches score_plan and is rejected instead of silently becoming 20.
+        overs = quota if quota is not None else 20
+        first_slot, totals1, totals2, kind, number = controlled.score_plan(
+            overs, choice, kind, number, rng)
+    teams = {slot: session.get(TournamentTeam, team_id)
+             for slot, team_id in (("1", tm.team1_id), ("2", tm.team2_id))}
+    first, second = teams[first_slot], teams["2" if first_slot == "1" else "1"]
+    winner = teams[choice]
+    if not all((first, second, winner)):
+        raise ValueError("Fixture teams no longer exist.")
+    result_text = f"{winner.name} won by {number} {kind[:-1] if number == 1 else kind} (simulated)"
+    lines = None
+    if full_scorecard:
+        if tour is None:
+            raise ValueError("Tournament not found.")
+        uid1, xi1 = controlled.load_xi(session, tour, first)
+        uid2, xi2 = controlled.load_xi(session, tour, second)
+        pitch = tm.pitch_type or "flat"
+        lines = controlled.scorecard(first.name, second.name, xi1, xi2, uid1, uid2,
+                                     totals1, totals2, overs, pitch, winner.name, rng)
+    r1, w1, b1 = totals1
+    r2, w2, b2 = totals2
 
     def _ov(balls):
         return f"{balls // 6}.{balls % 6}"
 
     record_manual_result(
-        session, tm.id,
-        inn1_runs=r1, inn1_wickets=w1, inn1_overs=_ov(b1),
+        session, tm.id, inn1_runs=r1, inn1_wickets=w1, inn1_overs=_ov(b1),
         inn2_runs=r2, inn2_wickets=w2, inn2_overs=_ov(b2),
-        winner_slot=choice, simulated=True)
-    winner = session.get(TournamentTeam, tm.winner_team_id) if tm.winner_team_id else None
-    if winner is not None:
-        if choice == "2":
-            margin = f"by {10 - w2} wicket{'s' if 10 - w2 != 1 else ''}"
-        else:
-            margin = f"by {r1 - r2} run{'s' if r1 - r2 != 1 else ''}"
-        tm.result_text = f"{winner.name or 'Team'} won {margin} (simulated)"[:300]
-    # The two teams can still play it; the real result then replaces this one.
-    tm.is_simulated = True
+        winner_slot="1" if kind == "runs" else "2", simulated=True,
+        simulation_lines=lines, simulation_first_slot=first_slot,
+        simulation_result_text=result_text)
     tm.replay_claimed_at = None
     session.flush()
-    logger.info("Simulated tournament fixture %s → team %s", tm.id, choice)
+    logger.info("Simulated tournament fixture %s → %s (%s)", tm.id, winner.name, result_text)
     return tm
 
 
@@ -2039,6 +2091,9 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
             # set in motion before the real one is written over it.
             _retract_simulated(session, tm)
         tm.is_simulated = False
+        # The real match sets the batting order below, so drop any slot swap a
+        # simulated result left on the fixture.
+        tm.sim_teams_swapped = False
         tm.replay_claimed_at = None
         tm.match_id = match_id
         tm.team1_id = t_inn1.id if t_inn1 else None
