@@ -372,13 +372,14 @@ def _carry_nrr(session, stage, ids, quota):
 
 def stage_table(session, stage, *, through_round=None):
     from models import Tournament, TournamentMatch, TournamentTeam
+    from sqlalchemy.orm import defer
 
     if stage.final_table is not None and through_round is None:
         return stage.final_table
     members = _members(session, stage)
     teams = {team.id: team for team in session.query(TournamentTeam).filter_by(
         tournament_id=stage.tournament_id)}
-    query = match_query(session, stage).filter_by(status="completed").filter(
+    query = match_query(session, stage).options(defer(TournamentMatch.scorecard_json)).filter_by(status="completed").filter(
         TournamentMatch.stage.in_(scheduler.LEAGUE_STAGES))
     if through_round is not None:
         query = query.filter(TournamentMatch.round_no <= through_round)
@@ -858,8 +859,11 @@ def _announce_publication(session, tour, stage, ids, bonuses, pots, fixtures):
 
 def published_fairness(session, stage):
     """Report the saved fixture orientation, including matches played batting first away."""
+    from models import TournamentMatch
+    from sqlalchemy.orm import defer
     members = _members(session, stage)
-    fixtures = match_query(session, stage).order_by("round_no", "match_no").all()
+    fixtures = (match_query(session, stage).options(defer(TournamentMatch.scorecard_json))
+                .order_by("round_no", "match_no").all())
     pots = {}
     for member in members:
         if member.pot_no:

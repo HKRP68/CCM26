@@ -159,6 +159,43 @@ class ChannelTests(F.FourTeamCase):
         self.session.rollback()
         self.assertEqual(self.session.query(Post).filter_by(tournament_id=self.tour.id).count(), 0)
 
+    def test_simulation_queues_without_rendering_and_renders_after_commit(self):
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fx = self.fixtures(1)[0]
+        with patch('services.scorecard_delivery.render_card', return_value=self.image) as render:
+            self.ts.simulate_fixture(self.session, fx.id, '1', margin_type='runs', margin_value=35)
+            render.assert_not_called()
+            row = self.session.query(Post).filter_by(tournament_id=self.tour.id).one()
+            self.assertIn('SIMULATED RESULT', row.caption)
+            self.assertIn('35 RUNS', row.caption)
+            self.assertTrue(row.photo)
+            post_id = row.id
+            self.session.commit()
+            bot = self.bot()
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+            render.assert_called_once()
+            bot.send_photo.assert_awaited_once()
+        self.session.expire_all()
+        self.assertEqual('sent', self.session.get(Post, post_id).status)
+
+    def test_removed_simulation_is_not_published_by_deferred_worker(self):
+        from models import TournamentChannelPost as Post
+        self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
+        fx = self.fixtures(1)[0]
+        self.ts.simulate_fixture(self.session, fx.id, '1', margin_type='runs', margin_value=35)
+        post_id = self.session.query(Post).filter_by(tournament_id=self.tour.id).one().id
+        self.session.commit()
+        self.ts.delete_tournament_match(self.session, fx.id)
+        self.session.commit()
+        bot = self.bot()
+        with patch('services.scorecard_delivery.render_card') as render:
+            asyncio.run(self.C.dispatch(SimpleNamespace(bot=bot), ids=[post_id]))
+            render.assert_not_called()
+        bot.send_photo.assert_not_awaited()
+        self.session.expire_all()
+        self.assertEqual('cancelled', self.session.get(Post, post_id).status)
+
     def test_pending_removed_award_is_cancelled_instead_of_posted(self):
         from models import TournamentHonour, TournamentChannelPost as Post
         self.finish()

@@ -18293,6 +18293,7 @@ def admin_tournament_detail(tournament_id):
         studio_enabled = bool(stage_ui["stages"])
         if request.method == "POST":
             action = request.form.get("action", "")
+            simulation_recorded = False
 
             stage_action = ("publish" if studio_enabled and action == "generate_schedule"
                             else action.removeprefix("stage_") if action.startswith("stage_") else None)
@@ -19016,9 +19017,9 @@ def admin_tournament_detail(tournament_id):
                             margin_type=request.form.get("margin_type"),
                             margin_value=request.form.get("margin_value"),
                             full_scorecard=request.form.get("simulation_mode") == "full")
-                        _tournament_recompute_at.pop(t.id, None)
                         log_admin(db, "tournament_simulate_result", "tournament", t.id,
                                   f"fixture {fx.id}: {fx.result_text}")
+                        simulation_recorded = True
                         flash(f"🎲 Simulated — {fx.result_text}", "success")
                         if getattr(fx, "_playoffs_created", 0):
                             flash("🏆 League stage complete — the playoff bracket "
@@ -19192,6 +19193,10 @@ def admin_tournament_detail(tournament_id):
                 else:
                     flash("Unknown action.", "error")
                 db.commit()
+                if simulation_recorded:
+                    # The simulation has already updated the tournament stats.
+                    # Do not trigger a complete history rebuild on redirect.
+                    _tournament_recompute_at[t.id] = __import__("time").time()
             except Exception as e:
                 db.rollback()
                 logger.exception("tournament detail mutation failed")
@@ -19595,7 +19600,10 @@ def admin_tournament_dashboard(tournament_id):
         now = time.time()
         if now - _tournament_recompute_at.get(t.id, 0) > _TOURNAMENT_RECOMPUTE_TTL:
             try:
-                tournament_service.recompute_tournament(db, t.id)
+                # A read-page cache heal does not change match evidence. Record
+                # publications are reconciled on actual evidence mutations, not
+                # on every dashboard TTL expiry.
+                tournament_service.recompute_tournament(db, t.id, defer_publications=True)
                 # Also put back any fixture stuck on 'live' after its match ended
                 # without recording a result — otherwise this page reports a
                 # finished match as still in progress for the rest of the season.
@@ -19865,7 +19873,10 @@ def admin_tournament_schedule(tournament_id):
         active = stage_ui["active_stage"]
         report = None
         if stage:
-            fixtures = tournament_studio.match_query(db, stage).order_by(TournamentMatch.match_no).all()
+            from sqlalchemy.orm import defer
+            fixtures = (tournament_studio.match_query(db, stage)
+                        .options(defer(TournamentMatch.scorecard_json))
+                        .order_by(TournamentMatch.match_no).all())
             export = request.args.get("export")
             if export == "fairness" and not fixtures and stage_ui["can_preview_stage"]:
                 return redirect(url_for("admin_tournament_schedule_preview", tournament_id=t.id,

@@ -1252,7 +1252,9 @@ def round_summaries(session, tournament_id):
     """Admin progress cards include locked rounds and their shared pitch."""
     from models import TournamentMatch
     end = open_round(session, tournament_id)
-    rows = (session.query(TournamentMatch).filter_by(tournament_id=int(tournament_id))
+    from sqlalchemy.orm import defer
+    rows = (session.query(TournamentMatch).options(defer(TournamentMatch.scorecard_json))
+            .filter_by(tournament_id=int(tournament_id))
             .filter(_active_round_scope(session, tournament_id),
                     _round_fixture_type())
             .order_by(TournamentMatch.round_no, TournamentMatch.id).all())

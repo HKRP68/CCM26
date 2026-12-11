@@ -1651,8 +1651,13 @@ def record_manual_result(session, fixture_id, *,
 
     tm._playoffs_created = maybe_auto_knockout(session, tm.tournament_id)
 
-    from services.league_record_publications import reconcile
-    reconcile(session, tm.tournament_id)
+    # Simulated fixtures contribute to tournament stats, but are explicitly
+    # excluded from verified played-match record evidence. Rebuilding every
+    # historical record announcement here can exhaust an HTTP worker on a
+    # mature season. A new simulation cannot change those prior snapshots.
+    if not simulated:
+        from services.league_record_publications import reconcile
+        reconcile(session, tm.tournament_id, appended_match=tm)
     from services.tournament_channels import queue_fixture_result
     queue_fixture_result(session, tm)
 
