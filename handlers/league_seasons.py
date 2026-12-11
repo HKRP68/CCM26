@@ -32,7 +32,7 @@ from handlers import player_stat_splits as split_cards
 from services import league_season_service as LS
 from services import player_stat_splits as splits
 from services import rich_message as R
-from services import league_history as history, statstour_advanced as advanced
+from services import league_history as LH, statstour_advanced as advanced
 from handlers import season_history as HC
 
 logger = logging.getLogger(__name__)
@@ -285,7 +285,7 @@ def season_card(session, series, season):
              for i,r in enumerate(standings[start:start+15],start+1)])
         if entry:
             blocks.append(entry[0]);lines.append(entry[1])
-    snap=history.snapshot(session, season)
+    snap=LH.snapshot(session, season)
     playoffs=[(m.get("stage"),f"{m.get('team1')} vs {m.get('team2')}",
                m.get("winner") or m.get("result")) for m in (snap or {}).get("matches",[])
               if splits.key(m.get("stage")).replace("_"," ") in advanced._KNOCKOUT]
@@ -390,14 +390,153 @@ def _records_document(session, series, season):
                 caption=f"{series.name} — current record holders")
 
 
+_HISTORY_VIEWS = {"hall of fame":"l", "awards":"w", "best xi":"x",
+                  "fielding":"f", "captains":"k", "owners":"u",
+                  "records centre":"r", "records center":"r", "all-time":"a"}
+
+
+def _season_keyboard(session,series,season,opener):
+    seasons=LS.seasons(session,series)
+    pos=next(i for i,s in enumerate(seasons) if s.id==season.id)
+    rows=[[_btn("👑 Season records","r",series.id,f"{season.id}-runs",opener),
+           _btn("Fielding","f",series.id,f"{season.season_no}-hands",opener)]]
+    nav=[]
+    if pos:
+        nav.append(_btn("‹ Previous","s",series.id,seasons[pos-1].id,opener))
+    if pos+1<len(seasons):
+        nav.append(_btn("Next ›","s",series.id,seasons[pos+1].id,opener))
+    if nav:
+        rows.append(nav)
+    rows.append([_btn("◀ Seasons","o",series.id,0,opener),
+                 _btn("📄 Records file","d",series.id,season.id,opener)])
+    return _close_markup(rows,opener)
+
+
+def _history_response(session,series,view,arg,opener):
+    """Build new views inside the same worker/session as legacy navigation."""
+    markup=_back_keyboard(series,opener)
+    if view=="l":
+        blocks,text=HC.hall_card(session,series)
+    elif view=="w":
+        blocks,text=HC.awards_card(session,series)
+    elif view=="x":
+        blocks,text=HC.xi_card(session,series)
+    elif view=="k":
+        blocks,text=HC.captains_card(session,series)
+    elif view=="u":
+        blocks,text=HC.owners_card(session,series)
+    elif view=="m":
+        blocks,text=HC.compare_card(session,series,tuple(map(int,arg.split("-"))))
+    elif view=="f":
+        from services import statstour_fielding as F
+        from handlers.tournament import _field_board_pages
+        number,category=arg.split("-",1)
+        number=int(number)
+        if category not in F.BOARDS:
+            raise ValueError("Unknown fielding category.")
+        if number and not any(s.season_no==number for s in LS.seasons(session,series)):
+            raise ValueError("Season not found.")
+        boards,coverage=LH.fielding(session,series,number or None)
+        scope=f"{series.name} · "+(f"S{number}" if number else "All seasons")
+        pages=_field_board_pages(scope,category,boards[category],coverage)
+        blocks,text=pages[0]
+        buttons=[_btn(("● " if key==category else "")+label,"f",series.id,f"{number}-{key}",opener)
+                 for key,(label,_,_) in F.BOARDS.items()]
+        markup=_close_markup([buttons[i:i+2] for i in range(0,len(buttons),2)]+[
+            [_btn("◀ Seasons","o",series.id,0,opener),
+             _btn("All seasons","f",series.id,f"0-{category}",opener)]],opener)
+        # Full fallback is sent in pages on the initial command; normal boards
+        # are limited by the existing fielding renderer.
+        if len(pages)>1:
+            blocks=[*blocks,R.footer("Additional ranks: use /fieldingstats for paginated boards.")]
+            text+="\nAdditional ranks: use /fieldingstats for paginated boards."
+    else:
+        raise ValueError("Unknown history view.")
+    return dict(blocks=blocks,text=text,markup=markup)
+
+
+def _history_selector(session,series,query,parts,opener):
+    """Return a direct history view, or None to continue player lookup."""
+    token=splits.key(query)
+    season=re.fullmatch(r"(?:s|season\s*)(\d+)(?:\s+vs\s+(?:s|season\s*)(\d+))?",token)
+    if season and not parts:
+        first,second=season.groups()
+        if second:
+            return _history_response(session,series,"m",f"{first}-{second}",opener)
+        row=next((s for s in LS.seasons(session,series) if s.season_no==int(first)),None)
+        if not row:
+            raise ValueError("That season is not recorded in this competition.")
+        blocks,text=season_card(session,series,row)
+        return dict(blocks=blocks,text=text,markup=_season_keyboard(session,series,row,opener))
+    if token in _HISTORY_VIEWS and (not parts or token=="fielding"):
+        view=_HISTORY_VIEWS[token]
+        if view=="f":
+            from services import statstour_fielding as F
+            number,category=0,"hands"
+            for part in parts:
+                t=splits.key(part)
+                if re.fullmatch(r"s\d+",t):
+                    number=int(t[1:])
+                elif t in F.ALIASES or t in F.BOARDS:
+                    category=F.ALIASES.get(t,t)
+                else:
+                    raise ValueError("Fielding accepts a season number and board name.")
+            return _history_response(session,series,view,f"{number}-{category}",opener)
+        if view in ("r","a"):
+            if view=="a":
+                blocks,text=alltime_card(session,series,"runs")
+                return dict(blocks=blocks,text=text,markup=_alltime_keyboard(series,"runs",opener))
+            from services import league_records as records
+            data=records.boards(session,series)
+            board=next(b for b in data["boards"] if b["key"]=="runs")
+            blocks,text=record_card(series,None,board,data["config"])
+            return dict(blocks=blocks,text=text,markup=_records_keyboard(series,None,"runs",opener))
+        return _history_response(session,series,view,"0",opener)
+    if len(parts)==1 and splits.key(parts[0])=="legacy":
+        blocks,text=HC.legacy_card(session,series,query)
+        return dict(blocks=blocks,text=text,markup=_back_keyboard(series,opener))
+    # A two-name request becomes a franchise comparison only if both names
+    # resolve as franchises. Existing player filters keep their precedence.
+    if len(parts)==1:
+        try:
+            manifest=LH.manifests(session,series)
+            LH.resolver(manifest,query);LH.resolver(manifest,parts[0])
+        except ValueError:
+            pass
+        else:
+            blocks,text=HC.legacy_card(session,series,query,parts[0])
+            return dict(blocks=blocks,text=text,markup=_back_keyboard(series,opener))
+    return None
+
+
+def _advanced_player_response(session,series,result,extra,filters,opponent,view,opener):
+    from handlers.tournament import _advanced_pages
+    from types import SimpleNamespace
+    candidates=[r for season in LS.seasons(session,series) for r in LS.season_rows(session,season)
+                if splits.key(r.name)==splits.key(result["name"])]
+    ids={r.player_id for r in candidates if r.player_id is not None}
+    if len(ids)>1:
+        raise ValueError("Multiple player identities share this name; use a season-specific StatsTour query.")
+    row=next((r for r in candidates if r.player_id is not None),None)
+    row=row or SimpleNamespace(name=result["name"],player_id=None)
+    sources=LH.sources(session,series)
+    snapshots=[dict(snapshot={"teams":entry["teams"]}) for entry in LH.manifests(session,series)] if extra.team or opponent else []
+    selections=advanced.report(session,None,row,extra,filters,opponent,
+                               source_override=sources,snapshot_override=snapshots)
+    scope=series.name+" · Historical player analysis"
+    pages=_advanced_pages(result["name"],scope,selections,view)
+    return dict(pages=pages,markup=_back_keyboard(series,opener))
+
+
 def _prepare_seasons(raw, opener):
     """Build a plain response in a worker, owning the session for its lifetime.
 
     No ORM objects or open transactions cross back to Telegram's event loop.
     """
-    export_records = raw.lower() in ('record', 'records') or raw.lower().startswith(('record ', 'records '))
+    # Preserve the existing /seasons record(s) download contract.
+    export_records = raw.lower() in ('record', 'records', 'records file') or raw.lower().startswith(('record ', 'records '))
     if export_records:
-        raw = raw.partition(' ')[2].strip()
+        raw = "" if raw.lower()=="records file" else raw.partition(' ')[2].strip()
     session = get_session()
     try:
         active = LS.series_list(session, active_only=True)
@@ -410,10 +549,39 @@ def _prepare_seasons(raw, opener):
             query = parts.pop(0) if parts else ""
         if parts and (not query or export_records):
             return dict(text="Usage: /seasons [competition |] <player> | filters\n" + splits.FILTER_HELP)
-        try:
-            filters = splits.parse_filters(parts)
-        except ValueError as exc:
-            return dict(text=f"{exc}\n{splits.FILTER_HELP}")
+        # Resolve explicit history commands before treating terms as players.
+        direct = bool(re.fullmatch(r"(?:s|season\s*)\d+(?:\s+vs\s+(?:s|season\s*)\d+)?",splits.key(query))) or splits.key(query) in _HISTORY_VIEWS or (len(parts)==1 and splits.key(parts[0])=="legacy")
+        if direct:
+            if series is None and len(active)!=1:
+                return dict(text="Choose a competition: /seasons <competition> | "+raw)
+            series=series or active[0]
+            response=_history_selector(session,series,query,parts,opener)
+            if response:
+                return response
+        # Explicit competition also permits a franchise-vs-franchise query.
+        if series is not None and query and parts:
+            response=_history_selector(session,series,query,parts,opener)
+            if response:
+                return response
+        elif query and len(parts)==1 and len(active)==1:
+            response=_history_selector(session,active[0],query,parts,opener)
+            if response:
+                return response
+        from handlers.tournament import _parse_player_view
+        extra, ordinary=advanced.parse(parts)
+        opponent=None
+        remaining=[]
+        for part in ordinary:
+            if splits.key(part).startswith("vs "):
+                if opponent:
+                    raise ValueError("Choose only one opponent.")
+                opponent=part[3:].strip()
+            else:
+                remaining.append(part)
+        view, remaining=_parse_player_view(remaining)
+        if extra.family and view not in (None,"bat"):
+            raise ValueError("Pace/spin matchups are batting-only.")
+        filters=splits.parse_filters(remaining)
         if series is None and query:
             matches = []
             for candidate in active:
@@ -422,8 +590,7 @@ def _prepare_seasons(raw, opener):
                 history = LS.player_history(session, candidate, query)
                 if history:
                     matches.append((candidate, history))
-                    if not parts:
-                        break
+
             if not matches:
                 return dict(text=f"❌ No season stats for “{query}”.")
             if len(matches) > 1:
@@ -450,7 +617,15 @@ def _prepare_seasons(raw, opener):
             if "choices" in result:
                 return dict(text="🔎 Which one? " + ", ".join(result["choices"])
                             + f"\nUse the full name: /seasons {series.name} | <player>")
-            if parts:
+            from handlers.tournament import _player_role, _role_view
+            from types import SimpleNamespace
+            candidates=[r for season in LS.seasons(session,series) for r in LS.season_rows(session,season)
+                        if splits.key(r.name)==splits.key(result["name"])]
+            latest=candidates[-1] if candidates else SimpleNamespace()
+            view="bat" if extra.family else view or _role_view(_player_role(session,latest))
+            if extra.active or opponent:
+                return _advanced_player_response(session,series,result,extra,filters,opponent,view,opener)
+            if remaining:
                 name = splits.key(result["name"])
                 phases = bool(filters[2])
                 report, season_rows = splits.Report(), []
@@ -465,13 +640,15 @@ def _prepare_seasons(raw, opener):
                         continue
                     season_rows.append((LS.season_title(season), report.add_season(matches, name, filters)))
                 pages = split_cards.pages(series.name, result["name"], filters,
-                                          [("Total season stats", report, season_rows)])
+                                          [("Total season stats", report, season_rows)],view=view)
                 return dict(pages=pages, markup=_back_keyboard(series, opener))
             from services.league_record_insights import player_profile
-            blocks, text = player_card(series, result, player_profile(session,series,result['name']))
+            blocks, text = player_card(series, result, player_profile(session,series,result['name']),view=view)
             return dict(blocks=blocks, text=text, markup=_back_keyboard(series, opener))
         blocks, text, rows = overview_card(session, series)
         return dict(blocks=blocks, text=text, markup=_overview_keyboard(series, rows, opener))
+    except ValueError as exc:
+        return dict(text=str(exc))
     except Exception:
         session.rollback()
         raise
@@ -522,8 +699,9 @@ def _prepare_callback(view, series_id, arg, opener):
             if season is None:
                 return dict(alert="That season is gone.")
             blocks, text = season_card(session, series, season)
-            markup = _back_keyboard(series, opener, extra=[
-                _btn("👑 Season records", "r", series.id, f"{season.id}-runs", opener)])
+            markup = _season_keyboard(session,series,season,opener)
+        elif view in ("l","w","x","k","u","m","f"):
+            return _history_response(session,series,view,arg,opener)
         elif view in ("r", "h"):
             from services import league_records as records
             sid, category = arg.split("-", 1)
@@ -546,8 +724,10 @@ def _prepare_callback(view, series_id, arg, opener):
             blocks, text = alltime_card(session, series, category)
             markup = _alltime_keyboard(series, category, opener)
         else:
-            blocks, text, rows = overview_card(session, series)
-            markup = _overview_keyboard(series, rows, opener)
+            page=max(0,int(arg)) if str(arg).isdigit() else 0
+            blocks, text, rows = overview_card(session, series,page)
+            page=min(page,max(0,(len(rows)-1)//8))
+            markup = _overview_keyboard(series, rows, opener,page)
         return dict(blocks=blocks, text=text, markup=markup, media=media)
     except Exception:
         session.rollback()
