@@ -244,12 +244,12 @@ def _rollup(label, records, row, query, *, missing=0, missing_seasons=0):
                      tuple(sorted(teams, key=str.casefold)), missing, missing_seasons, tuple(recent), reconstructed)
 
 
-def report(session, tour, row, query, filters, opponent=None):
+def report(session, tour, row, query, filters, opponent=None, *, source_override=None, snapshot_override=None):
     """Return selected season(s) or one combined report with explicit coverage."""
     from services import franchise_rivalry
-    sources = _select_sources(_sources(session, tour), query)
+    sources = _select_sources(_sources(session, tour) if source_override is None else source_override, query)
     matchup_lookup = splits._catalogue_styles(session) if query.family else None
-    snapshots = franchise_rivalry._sources(session, tour) if (query.team or opponent) else []
+    snapshots = (list(snapshot_override) if snapshot_override is not None else franchise_rivalry._sources(session, tour)) if (query.team or opponent) else []
     if query.team:
         # Older archives can retain franchise names in player totals without a
         # complete fixture manifest. Those names still support "For TEAM".
