@@ -46,6 +46,9 @@ def manifests(session, series):
             # Standings can establish franchise participation, not individual results.
             teams = {r["name"] for r in LR.standings_view(session, season) if r.get("name")}
             teams.update(r.team_name for r in LS.season_rows(session, season) if r.team_name)
+            teams.update((LS.honours(season).get(award) or {}).get("team") for award in ("champion","runner_up"))
+            teams.discard(None)
+            teams.discard("")
             aliases = [{"name": t} for t in sorted(teams)]
         else:
             aliases = snap["teams"]
@@ -227,20 +230,22 @@ def ownership(session, series):
     return result
 
 
-def captains(session, series):
+def captains(session, series, team=None):
     """Rank recorded player captains, not franchise managers or current XI."""
     from models import CaptainMatchPerformance, TournamentMatch, TournamentTeam
     tally = defaultdict(lambda: [0, 0])
     for season in LS.seasons(session, series):
         tour = LS.season_tournament(session, season)
         if tour:
+            team_ids = ({row.id for row in session.query(TournamentTeam).filter_by(tournament_id=tour.id)
+                         if FR._key(row.name)==FR._key(team)} if team else None)
             fixtures = {m.match_id or -m.id: m for m in session.query(TournamentMatch)
                         .filter_by(tournament_id=tour.id, status="completed")}
             for cap in session.query(CaptainMatchPerformance).filter_by(tournament_id=tour.id):
                 fixture = fixtures.get(cap.source_match_id)
                 if not cap.evidence_available or not cap.captain_name or fixture is None:
                     continue
-                if cap.tournament_team_id not in (fixture.team1_id, fixture.team2_id):
+                if (team_ids is not None and cap.tournament_team_id not in team_ids) or cap.tournament_team_id not in (fixture.team1_id, fixture.team2_id):
                     continue
                 record = tally[(cap.captain_player_id, cap.captain_name)]
                 record[0] += 1
@@ -250,6 +255,8 @@ def captains(session, series):
                 seen = set()
                 for row in game.get("lines") or []:
                     if row.get("was_captain") is not True or not row.get("name") or not row.get("team_name"):
+                        continue
+                    if team and FR._key(row["team_name"])!=FR._key(team):
                         continue
                     ident = (row.get("player_id"), row["name"])
                     if ident in seen:
