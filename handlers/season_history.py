@@ -102,6 +102,10 @@ def legacy_card(session, series, name, other=None):
                      ("Season","Finish","W","L"),history[i:i+10])
         if entry:
             blocks.append(entry[0]);body+="\n"+entry[1]
+    captain_rows=H.captains(session,series,a["name"])
+    entry=detail("Recorded captains",("Captain","M","W"),captain_rows[:15])
+    if entry:
+        blocks.append(entry[0]);body+="\n"+entry[1]
     # Player participation is a recorded appearance list, not a complete auction squad.
     for h in reversed(a["history"]):
         if h["players"]:
