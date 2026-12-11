@@ -142,7 +142,7 @@ def season_metrics(session, season):
     games = LR.evidence(session, season)
     matches = (snap or {}).get("matches", [])
     innings = runs = legal = faced = boundaries = wickets = drops = 0
-    drop_innings = chase_known = chase_won = 0
+    drop_innings = chase_known = chase_won = complete_matches = complete_match_wickets = 0
     for game in games:
         analytics = game.get("analytics") or {}
         if analytics.get("invalid_reason"):
@@ -152,12 +152,12 @@ def season_metrics(session, season):
         for ball in events:
             if isinstance(ball, dict):
                 groups[str(ball.get("innings"))].append(ball)
-        coverage = analytics.get("coverage") or {}
         lines = game.get("lines") or []
         detail = next((r.get("record_detail") for r in lines if isinstance(r.get("record_detail"), dict)), {})
         starts = detail.get("innings_starts") or {}
         # Require the full innings total to agree with the official innings
         # score, so resumed/partial deliveries are not called full coverage.
+        observed_wickets = {}
         for inn, balls in groups.items():
             total = sum(int(e.get("team_runs") or 0) for e in balls)
             official = game.get("runs1" if inn == "1" else "runs2") if inn in ("1", "2") else None
@@ -167,14 +167,19 @@ def season_metrics(session, season):
             runs += total
             legal += sum(bool(e.get("legal")) for e in balls)
             faced += sum(int(e.get("faced") or 0) for e in balls)
-            boundaries += sum(e.get("bat_runs") in (4, 6) for e in balls)
-            wickets += sum(bool(e.get("wicket")) for e in balls)
+            boundaries += sum(e.get("bat_runs") in (4, 6) and bool(e.get("faced")) for e in balls)
+            inn_wickets = sum(bool(e.get("wicket")) for e in balls)
+            wickets += inn_wickets
+            observed_wickets[inn] = inn_wickets
             if all("dropped_catch" in e for e in balls):
                 drop_innings += 1
                 drops += sum(bool(e["dropped_catch"]) for e in balls)
-            if inn == "2" and game.get("winner") and balls[0].get("team"):
+            if inn == "2" and game.get("winner") and balls[0].get("team") and isinstance(game.get("runs1"), int) and official != game["runs1"]:
                 chase_known += 1
-                chase_won += int(FR._key(game["winner"]) == FR._key(balls[0]["team"]))
+                chase_won += int(official > game["runs1"] and FR._key(game["winner"]) == FR._key(balls[0]["team"]))
+        if set(observed_wickets) == {"1","2"}:
+            complete_matches += 1
+            complete_match_wickets += sum(observed_wickets.values())
     return dict(teams=len(snap["teams"]) if snap is not None else len(LR.standings_view(session, season)) or None,
                 matches=len(matches) if snap is not None else None,
                 super_overs=sum(bool(m.get("super_over")) for m in matches) if snap is not None else None,
@@ -183,6 +188,8 @@ def season_metrics(session, season):
                 rr=runs*6/legal if legal else None,
                 boundary=100*boundaries/faced if faced else None,
                 wickets=wickets/innings if innings else None,
+                match_wickets=complete_match_wickets/complete_matches if complete_matches else None,
+                complete_matches=complete_matches,
                 drops=drops if drop_innings else None, drop_innings=drop_innings,
                 chase_won=chase_won, chase_known=chase_known)
 
