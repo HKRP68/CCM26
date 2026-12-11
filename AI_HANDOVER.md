@@ -79,6 +79,13 @@ live code before fixing; duplicates across the two bots were fixed once.
   case to `tests/test_season_history_fallback.py` (3 passed). CodeRabbit had marked
   all 16 of its findings addressed and resolved its threads; this was a Codex-only
   additional finding.
+- **Follow-up 2 (Codex re-review of 91799a3)**: Codex found the same fallback
+  section-boundary pattern once more in `season_card`. Audited every fallback
+  text builder in `handlers/league_seasons.py`: fixed `season_card` and
+  `overview_card` (both carry expandable blockquotes) to join sections with blank
+  lines; `alltime_card` and `record_card` are plain text (no blockquotes) and were
+  left as-is. Added a `season_card` regression case to
+  `tests/test_season_history_fallback.py` (4 passed).
 - **Exact next step**: none outstanding. If driving the PR further, re-run the
   broader tournament suites and do not merge without the owner's go-ahead.
 

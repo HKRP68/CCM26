@@ -52,3 +52,30 @@ def test_player_card_fallback_never_splits_a_blockquote():
     assert len(parts) >= 2  # 10 bounded sections exceed one message
     for part in parts:
         assert _balanced(part)
+
+
+def test_season_card_fallback_never_splits_a_blockquote():
+    from services import league_season_service as LS
+    from services import league_records as LR
+    from services import league_history as LH
+    series = SimpleNamespace(name="Competition", id=1)
+    season = SimpleNamespace(id=7, season_no=1)
+    standings = [{"name": f"Franchise Number {i:02d} City Warriors", "played": 14,
+                  "points": 28 - i, "nrr": 0.123} for i in range(32)]
+    matches = [{"stage": "final",
+                "team1": f"Franchise Number {i:02d} City Warriors",
+                "team2": f"Franchise Number {i + 1:02d} City Warriors",
+                "winner": f"Franchise Number {i:02d} City Warriors",
+                "result": "win"} for i in range(31)]
+    with patch.object(LS, "overview", return_value=[]), \
+         patch.object(LS, "honours", return_value={}), \
+         patch.object(LS, "season_title", return_value="Season 1"), \
+         patch.object(LS, "mode_label", return_value="T20"), \
+         patch.object(LS, "season_top", return_value={"batters": [], "bowlers": []}), \
+         patch.object(LR, "standings_view", return_value=standings), \
+         patch.object(LH, "snapshot", return_value={"teams": [], "matches": matches}):
+        _blocks, text = LSH.season_card(None, series, season)
+    parts = R.html_parts(text)
+    assert len(parts) >= 2  # points table + 31 playoff results exceed one message
+    for part in parts:
+        assert _balanced(part)

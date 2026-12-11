@@ -214,7 +214,9 @@ def overview_card(session, series, page=0):
         blocks.append(entry[0]);html_lines.append(entry[1])
     note="Select a season. /seasons <team> | Legacy for franchise history."
     blocks.append(R.footer(note));html_lines.append(f"<i>{_e(note)}</i>")
-    return blocks, "\n".join(html_lines), rows
+    # Blank lines between sections keep the HTML fallback splittable at whole
+    # sections rather than inside a blockquote.
+    return blocks, "\n\n".join(html_lines), rows
 
 
 def _top_rows(stats, kind):
@@ -305,7 +307,9 @@ def season_card(session, series, season):
     if not (award_lines or bat or bowl or standings or playoffs or official_xi.get('players')):
         lines.append("<i>No results or stats yet.</i>")
         blocks.append(R.paragraph(R.italic("No results or stats yet.")))
-    return blocks, "\n".join(lines)
+    # Blank lines between the expandable sections keep the HTML fallback
+    # splittable at whole sections, never inside a blockquote.
+    return blocks, "\n\n".join(lines)
 
 
 def _value_for(category, s):
