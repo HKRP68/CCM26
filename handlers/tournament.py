@@ -84,6 +84,8 @@ BOARD_LIMIT = 25
 # (callback key, button label). "runs" is the default view.
 _CATEGORIES = [
     ("mvp", "🏅 MVP"),
+    ("potm", "🏆 Most POTM"),
+    ("potmall", "📚 All-season POTM"),
     ("runs", "🏏 Most Runs"),
     ("wkts", "🎯 Most Wickets"),
     ("sixes", "6️⃣ Most Sixes"),
@@ -99,6 +101,7 @@ _CAT_LABELS = dict(_CATEGORIES)
 # What the ranked number *is*, per category. The HTML board leaves it implicit
 # ("— 412"); a table has a column to name it in.
 _CAT_COLUMN = {
+    "potm": "POTM", "potmall": "POTM",
     "mvp": "PTS", "runs": "RUNS", "wkts": "WKTS", "sixes": "6s",
     "fours": "4s", "hs": "HS", "avg": "AVG", "fig": "BEST",
     "sr": "SR", "econ": "ECON",
@@ -108,12 +111,14 @@ _CAT_COLUMN = {
 # player is top of *something*; a board read on a phone should not need its own
 # header held in mind to be read.
 _CAT_ICON = {
+    "potm": "🏆", "potmall": "🏆",
     "mvp": "🏅", "runs": "🏃", "wkts": "🎯", "sixes": "6️⃣", "fours": "4️⃣",
     # ⚖️ rather than the 📊 the button wears, so the average does not collide
     # with the match count that closes the same line.
     "hs": "⭐", "avg": "⚖️", "fig": "💥", "sr": "⚡", "econ": "🛡️",
 }
 _CAT_UNIT = {
+    "potm": "POTM", "potmall": "POTM",
     "mvp": "pts", "runs": "runs", "wkts": "wkts", "sixes": "sixes",
     "fours": "fours", "hs": "", "avg": "avg", "fig": "", "sr": "SR",
     "econ": "econ",
@@ -191,6 +196,9 @@ def _leaders_for(session, tour, category, limit=BOARD_LIMIT):
     one. The figures are already loaded (``stat_leaders`` reads whole rows), so
     this costs nothing but the formatting.
     """
+    if category in ("potm", "potmall"):
+        from services.potm_leaderboards import tournament_board
+        return _potm_rows(tournament_board(session, tour, category == "potmall"), limit)
     leaders = tournament_service.stat_leaders(session, tour.id, limit=limit)
     out = []
     if category == "runs":
@@ -286,6 +294,18 @@ def _leaders_for(session, tour, category, limit=BOARD_LIMIT):
     return out
 
 
+POTM_NOTE = ("Ranked by known awards; + means at least this many. "
+             "Missing player records or match evidence may be excluded. "
+             "Historical awards may include reconstructions.")
+
+
+def _potm_rows(entries, limit=BOARD_LIMIT):
+    return [_leader(s.name, next(iter(s.teams)) if len(s.teams) == 1 else "Multiple teams" if s.teams else None,
+                    s.display, extras=[s.rate + " award rate"], matches=s.matches,
+                    cells=[("M", str(s.matches)), ("RATE", s.rate)])
+            for s in [e for e in entries if e.awards > 0][:limit]]
+
+
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
 
@@ -319,6 +339,8 @@ def _render(tour, category, rows):
             lines += expandable_quotes(
                 _rank_line(i, row, category)
                 for i, row in enumerate(rest, BOARD_OPEN + 1))
+    if category in ("potm", "potmall"):
+        lines += ["", f"<i>{html.escape(POTM_NOTE)}</i>"]
     if category == "mvp":
         lines += ["", "<i>Impact points across the whole tournament — "
                       "/mvp for the full card.</i>"]
@@ -415,6 +437,8 @@ def _leaderboard_tree(tour, category, rows):
               R.paragraph([R.bold(label), f" · {_board_caption(rows)}"])]
     if not rows:
         blocks.append(R.paragraph(R.italic("No qualifying players yet.")))
+        if category in ("potm", "potmall"):
+            blocks.append(R.footer(POTM_NOTE))
         return blocks
 
     blocks.append(R.table(_rank_cells(category, rows[:BOARD_OPEN]),
@@ -425,6 +449,8 @@ def _leaderboard_tree(tour, category, rows):
             R.bold(f"👇 Ranks {BOARD_OPEN + 1}–{len(rows)}"),
             [R.table(_rank_cells(category, rest, start=BOARD_OPEN + 1),
                      bordered=True, striped=True, compact=True)]))
+    if category in ("potm", "potmall"):
+        blocks.append(R.footer(POTM_NOTE))
     if category == "mvp":
         blocks.append(R.footer(["Impact points across the whole tournament — ",
                                 R.code("/mvp"), " for the full card."]))
@@ -961,13 +987,15 @@ def _bowling_rows(r):
             for label, value in _stat_pairs(r)[1]]
 
 
-def _keyboard(active, opener_tg, tournament_id):
+def _keyboard(active, opener_tg, tournament_id, potm_only=False):
     """Build the category inline keyboard, marking the active one and binding the opener.
 
     The tournament id rides along so the buttons keep showing *this*
     tournament when several are running."""
     rows, row = [], []
     for key, label in _CATEGORIES:
+        if potm_only and key not in ("potm", "potmall"):
+            continue
         mark = "● " if key == active else ""
         row.append(InlineKeyboardButton(f"{mark}{label}",
                                         callback_data=f"tstat_{key}_{opener_tg}_{tournament_id}"))
@@ -1000,6 +1028,60 @@ async def tournamentstats_handler(update: Update, context: ContextTypes.DEFAULT_
         session.close()
 
 
+async def tpotm_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Current, selected, linked-season or individual POTM board."""
+    from services.potm_leaderboards import tournament_board, key
+    args = list(context.args or [])
+    selector = args.pop(0)[1:] if args and args[0].startswith("#") else None
+    all_seasons = bool(args and args[0].casefold() == "all")
+    if all_seasons:
+        args.pop(0)
+    search = " ".join(args).strip()
+    session = get_session()
+    try:
+        if selector is not None:
+            tour = session.get(Tournament, int(selector)) if selector.isdigit() else None
+            if not tour:
+                await update.message.reply_text("Tournament not found. Use /tpotm #ID.")
+                return
+        else:
+            tour = await _pick_tournament(update, session)
+            if not tour:
+                return
+        category = "potmall" if all_seasons or search else "potm"
+        entries = tournament_board(session, tour, category == "potmall")
+        if search:
+            found = [e for e in entries if key(e.name) == key(search)]
+            if not found:
+                found = [e for e in entries if key(search) in key(e.name)]
+            if len(found) != 1:
+                await update.message.reply_text("No unique player found." if not found else
+                    "Choose a full name: " + ", ".join(e.name for e in found[:10]))
+                return
+            e = found[0]
+            title = f"🏆 {e.name} — POTM"
+            summary = f"{e.display} awards · {e.matches} matches · {e.rate} award rate"
+            details = [f"{label}: {count} POTM · {matches} M" for label, count, matches in e.breakdown]
+            blocks = [R.heading(title, size=2), R.paragraph(R.bold(summary)),
+                      R.details(R.bold("Season breakdown"), [R.list_block(details)], is_open=True),
+                      R.footer(POTM_NOTE)]
+            text = ("<b>" + html.escape(title) + "</b>\n" + html.escape(summary) +
+                    "\n<blockquote expandable>" + "\n".join(html.escape(x) for x in details) +
+                    "</blockquote>\n<i>" + html.escape(POTM_NOTE) + "</i>")
+            await R.reply_rich(update.message, blocks, text)
+            return
+        rows = _potm_rows(entries)
+        await R.reply_rich(update.message, _leaderboard_blocks(tour, category, rows),
+                           _render(tour, category, rows),
+                           reply_markup=_keyboard(category, update.effective_user.id, tour.id,
+                                                  potm_only=not tour.is_active))
+    except Exception:
+        logger.exception("/tpotm failed")
+        await update.message.reply_text("Could not load POTM stats.")
+    finally:
+        session.close()
+
+
 async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Switch the /tournamentstats view — restricted to the user who opened it."""
     q = update.callback_query
@@ -1024,7 +1106,7 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         if tid is not None:
             from models import Tournament
             tour = session.get(Tournament, tid)
-            if tour is not None and not tour.is_active:
+            if tour is not None and not tour.is_active and cat not in ("potm", "potmall"):
                 tour = None
         else:
             tour = tournament_service.get_active_tournament(session)
@@ -1034,7 +1116,7 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         rows = _leaders_for(session, tour, cat)
         await R.edit_rich(q, _leaderboard_blocks(tour, cat, rows),
                           _render(tour, cat, rows),
-                          reply_markup=_keyboard(cat, opener, tour.id))
+                          reply_markup=_keyboard(cat, opener, tour.id, potm_only=not tour.is_active))
     except Exception:
         logger.exception("/tournamentstats callback failed")
     finally:

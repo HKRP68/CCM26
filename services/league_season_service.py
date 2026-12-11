@@ -1446,7 +1446,7 @@ def all_time_table(session, series):
 ALL_TIME_CATEGORIES = (
     ("runs", "🏏 Runs"), ("wkts", "🎯 Wickets"), ("sixes", "6️⃣ Sixes"),
     ("hs", "⭐ Highest score"), ("fig", "💥 Best figures"), ("avg", "⚖️ Average"),
-    ("titles", "🏆 Titles"),
+    ("potm", "🏆 Most POTM"), ("titles", "🏆 Titles"),
 )
 
 

@@ -86,7 +86,7 @@ from handlers.buy import (
 from handlers.team import (teamname_handler, teamcolour_handler, purse_handler,
                            stats_handler, statscl_handler)
 from handlers.tournament import (
-    statstour_handler, statstour_callback, tournamentstats_handler, tournamentstats_callback, fieldingstats_handler,
+    statstour_handler, statstour_callback, tournamentstats_handler, tournamentstats_callback, fieldingstats_handler, tpotm_handler,
 )
 from handlers.tournament_duels import tvs_handler, svs_handler, th2h_handler
 from handlers.franchise_rivalry import frivalry_handler
@@ -1759,6 +1759,7 @@ def main():
         app.add_handler(CommandHandler("th2h", th2h_handler))
         app.add_handler(CommandHandler(["frivalry", "frh2h"], frivalry_handler))
         app.add_handler(CommandHandler("tournamentstats", tournamentstats_handler))
+        app.add_handler(CommandHandler("tpotm", tpotm_handler))
         app.add_handler(CommandHandler("fieldingstats", fieldingstats_handler))
         app.add_handler(CallbackQueryHandler(tournamentstats_callback, pattern=r"^tstat_"))
         # 🏟 League Seasons: every season of a competition, its champions and
