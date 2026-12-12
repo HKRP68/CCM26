@@ -70,7 +70,7 @@ def pick_batters(n, seed):
     92+ batters the database would need. Never raises on an empty pool.
     """
     pool = _pool(BAT_CATEGORIES)
-    picks = _draw(pool, n, (seed, "bat"))
+    picks = _draw(pool, n, f"{seed}:bat")
     shortfall = max(0, n - len(picks))
     if shortfall:
         logger.warning("HitFest batter pool short by %d (have %d of %d 92+)",
@@ -86,7 +86,7 @@ def pick_bowlers(n, seed):
     """
     pool = [c for c in _pool(BOWL_CATEGORIES) if c["bowl_rating"] >= MIN_OVR] \
         or _pool(BOWL_CATEGORIES)
-    picks = _draw(pool, n, (seed, "bowl"))
+    picks = _draw(pool, n, f"{seed}:bowl")
     shortfall = max(0, n - len(picks))
     if shortfall:
         logger.warning("HitFest bowler pool short by %d (have %d of %d 92+)",

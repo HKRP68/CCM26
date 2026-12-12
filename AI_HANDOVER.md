@@ -42,8 +42,24 @@ HitFest records and the preview flow preserved.
     `cancel` guard widened; `rules` text updated (two wickets, 92+, V4/70%).
     No new command handlers registered.
 
-- **Pending work (this pass)**: add/extend `tests/test_hitfest.py`; update
-  `docs/HITFEST.md`; full baseline-vs-after test run.
+- **Tests added (done)**: `tests/test_hitfest.py` +6 pure tests (transition
+  validity/idempotency, 2-wicket + 6-legal-ball limit, rating compression,
+  boundary reference default-preserved vs 70, legacy v1 record renders);
+  new `tests/test_hitfest_lifecycle.py` (DB `_module_swap` harness): player
+  selection filter/split/shortfall, full phase progression freeing
+  `active_slot` at `results` and reaching `completed`, invalid-transition
+  rejection, idempotent double-award (ledger unchanged), V4 resolver legality.
+  `docs/HITFEST.md` updated with the 2.0 lifecycle/engine section + deferrals.
+  Fixed `hitfest_players` seed (tuple → `f"{seed}:bat"`; `random.Random` rejects
+  tuples).
+
+- **Validation (done)**: `tests/test_hitfest.py tests/test_hitfest_lifecycle.py`
+  → 15 passed. Super Over regression (`-k "super_over or boundary or
+  probability or tactic"`) → 315 passed, same 6 pre-existing failures as
+  baseline, 0 new. `sim_match/cipl/community/probability` consumers →
+  pre-existing failures only (verified identical at the parent commit:
+  `test_cipl_no_rewind` + `test_match_stall_recovery` fail the same 13 with my
+  source reverted), 0 new from this change.
 
 - **Known bugs (pre-existing, NOT this session)** — baseline before any change:
   6 failures under `-k "super_over or boundary or probability or tactic"`:

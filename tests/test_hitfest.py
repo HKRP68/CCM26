@@ -32,3 +32,79 @@ def test_mode_over_schedule():
     assert E.over_kind(s) == "Swing Ball"
     s["round"]=4
     assert E.over_kind(s) == "Normal"
+
+
+# ── HitFest 2.0 ──────────────────────────────────────────────────────────────
+
+def test_transition_table_valid_invalid_and_idempotent():
+    # A declared move is allowed; an undeclared one is rejected; a self-stay is
+    # an idempotent success; terminal states accept nothing.
+    assert E.can_transition("setup", "registration")
+    assert E.can_transition("registration", "reg_closed")
+    assert E.can_transition("batting_order", "active")
+    assert E.can_transition("active", "results")
+    assert E.can_transition("results", "rewarding")
+    assert E.can_transition("rewarding", "awards")
+    assert E.can_transition("awards", "completed")
+    assert not E.can_transition("active", "setup")
+    assert not E.can_transition("setup", "active")
+    assert not E.can_transition("results", "active")
+    assert not E.can_transition("completed", "active")
+    for s in E.LIFECYCLE + E.TERMINAL:
+        assert E.can_transition(s, s)        # idempotent self-stay
+    # Every full lifecycle hop is declared.
+    for frm, to in zip(E.LIFECYCLE, E.LIFECYCLE[1:]):
+        assert E.can_transition(frm, to), (frm, to)
+
+
+def test_two_wickets_per_round_and_six_legal_balls():
+    assert E.WICKET_LIMIT == 2
+    s = dict(players=[E.participant(1, 1, "A")], index=0, over=[])
+    p = E.active(s)
+    assert not E.over_done(s)
+    p["wickets"] = 1
+    assert not E.over_done(s)                 # one wicket is not all out
+    p["wickets"] = 2
+    assert E.over_done(s)                     # two wickets ends the round
+    # Six legal balls also ends the round, independent of wickets.
+    s2 = dict(players=[E.participant(1, 1, "A")], index=0,
+              over=[dict(legal=True)] * 6)
+    assert E.over_done(s2)
+    s2["over"] = [dict(legal=True)] * 5 + [dict(legal=False)]
+    assert not E.over_done(s2)
+
+
+def test_rating_compression_is_minimal_and_monotonic():
+    from services import hitfest_ball as B
+    assert B.compress_rating(99) > B.compress_rating(92) > B.compress_rating(85)
+    # A 7-OVR gap (92→99) collapses to barely one effective point.
+    assert abs(B.compress_rating(99) - B.compress_rating(92)) < 1.0
+    assert B.compress_rating(85) == B.NEUTRAL_RATING
+
+
+def test_boundary_reference_default_preserved_and_raised():
+    from engine import super_over_boundaries as v3
+    base = {"dot": 20.0, "1": 30.0, "2": 10.0, "3": 1.0, "4": 20.0, "6": 10.0,
+            "W": 5.0, "wide": 2.0, "noball": 1.0, "legbye": 1.0}
+    args = dict(shot="Drive", pitch="Even", tactical_score=2,
+                bat_rating=90, bowl_rating=90, duel_state="contained")
+    default = v3.apply(dict(base), **args)
+    assert default["reference"] == v3.REFERENCE_BOUNDARY == 60.0
+    assert default["target"] == 60
+    explicit60 = v3.apply(dict(base), reference=None, **args)
+    assert explicit60["target"] == default["target"]      # None == shared default
+    hi = v3.apply(dict(base), reference=70.0, **args)
+    assert hi["reference"] == 70.0
+    assert hi["target"] == 70                              # anchor lifts the target
+
+
+def test_legacy_v1_record_still_renders_in_standings():
+    # A pre-2.0 (v1) completed battle had three-wicket participants and no
+    # schema version; standings/total must still read it unchanged.
+    a = E.participant(1, 1, "A"); a.update(runs=40, wickets=3, sixes=2)
+    b = E.participant(2, 2, "B"); b.update(runs=25, wickets=1, sixes=1)
+    a.pop("superstar")                        # v1 dicts had no superstar key
+    state = dict(players=[a, b])              # no "v", no "engine"
+    ranked = E.standings(state)
+    assert [p["name"] for _, p in ranked] == ["A", "B"]
+    assert E.total(a) == 40
