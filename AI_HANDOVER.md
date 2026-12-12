@@ -1,3 +1,62 @@
+## 2026-12-12 — HitFest 2.0 (topics 29–33): ranked, achievements, challenges, weekly championship, prediction stats
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 25–28 `6fbc5fc`). The manager
+**progression & competition** layer on the Topic-25 fact table. **No** change to
+the battle lifecycle transitions, the shared ball engine, the ~70% arcade
+calibration, scoring aggregation, reward amounts/caps, or CMU gameplay
+(`hitfest_engine.py`, `hitfest_ball.py`, `hitfest_arcade.py`,
+`super_over_boundaries.py`, `probability_engine.py` byte-unchanged this batch).
+Confirmed decisions: (1) build the prediction prerequisite — non-anonymous
+prediction poll + `poll_answer` in `allowed_updates` + scoped `PollAnswerHandler`
++ per-user `HitFestPrediction` resolved at battle completion; (2) ranked = Classic
+formats only (`super_over`/`power_bash`/`boundary_blitz`); Street Mayhem +
+experimental modes excluded from RP.
+
+Baseline before the batch: **104 passed** across the four HitFest suites.
+
+- **Foundation (done)** — `models_hitfest.py` + `models.py` import: six isolated
+  tables — `HitFestManagerProfile` (RP + equipped title), `HitFestRankedEvent`
+  (idempotent RP ledger), `HitFestAchievement`, `HitFestChallenge`,
+  `HitFestPrediction`, `HitFestChampionship`. No CMU table touched; all derived
+  from committed battles.
+
+- **Topic 29 — Ranked HitFest (done)**
+  - `services/hitfest_ranking.py` (new, pure): `DIVISIONS` (Bronze 0 … Immortal
+    3000+), `division()`/`division_index()`/`next_division_floor()`, and
+    `rank_deltas(entries)` — a multiplayer Elo (pairwise expected vs actual by
+    finishing position; shared = half), larger K while provisional, mild bounded
+    lobby-size scale, a `familiarity` damping factor, floor at 0.
+  - `services/hitfest_modes.py`: `RANKED_FORMATS` + `ranked_eligible()`.
+  - `services/hitfest_service.py`: `apply_ranked(battle)` at completion
+    (eligibility = completed + ranked flag + Classic format + ≥2 distinct
+    manual-qualified managers; idempotent on the `(battle,manager)` ledger; AFK /
+    auto managers earn nothing and are not counted as opponents; `_ranked_familiarity`
+    shrinks repeat-opponent gains). `ranked_profile()` + `ranked_leaderboard()`.
+    `_post_complete(battle)` guarded dispatcher wired into the `awards→completed`
+    hook (each step idempotent-by-battle; grows per topic via `globals().get`).
+  - `handlers/hitfest.py`: `/hitranked` + the `hfr:` `rk` screen (self card +
+    ladder, owner-locked, paginated).
+  - Tests: `tests/test_hitfest_progression.py` — 10 passing (division bands,
+    shared=half, solo/duplicate earns nothing, zero-sum, stronger converges
+    higher long-term, provisional faster, far-weaker farming ≈0, familiarity
+    damping; DB: `apply_ranked` rates + idempotent re-run, non-Classic/casual/
+    one-manual-manager earn no RP). Full HitFest run **114 passed** (104 + 10).
+
+- **Pending**: Topics 30 (achievements/titles), 31 (challenges), 32 (weekly
+  championship), 33 (prediction prerequisite + `/hitpredictstats`); docs; final
+  shared-consumer regression. Per topic: add the completion step to
+  `_post_complete`, a command + `hfr:` screen, tests, commit + push. No
+  PR/merge/deploy.
+
+- **Exact next step**: Topic 30 — `services/hitfest_achievements.py`
+  (declarative `ACHIEVEMENTS` registry + `evaluate(context)`),
+  `hitfest_service.unlock_achievements` (unique once-only), `/hittitles` equip
+  (writes `HitFestManagerProfile.equipped_title`), equipped title on `/hitstats`
+  + `/hitrecords`; add a derived `final_ball_win` measure to `hitfest_stats`
+  (SCHEMA bump → re-materialise in `backfill`) for the Ice Cold achievement.
+
+---
+
 ## 2026-12-12 — HitFest 2.0 (topics 25–28): manager stats, records, profile, rivalry
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 21–24 `480335f`). The manager

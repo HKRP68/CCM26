@@ -4,7 +4,10 @@ import logging
 import time
 from sqlalchemy.exc import IntegrityError
 from database import get_session
-from models_hitfest import HitFestBattle, HitFestManagerStat
+from models_hitfest import (
+    HitFestBattle, HitFestManagerStat, HitFestManagerProfile, HitFestRankedEvent,
+    HitFestAchievement, HitFestChallenge, HitFestPrediction, HitFestChampionship,
+)
 from services import hitfest_engine as E
 
 logger = logging.getLogger(__name__)
@@ -210,8 +213,31 @@ def next_phase(b, now):
                 materialise(load(battle_id=b["id"]))
             except Exception:
                 logger.exception("HitFest stat materialise failed for battle %s", b["id"])
+            _post_complete(load(battle_id=b["id"]))
         return ok
     return False
+
+
+def _post_complete(battle):
+    """Progression processing that attaches to the idempotent completion hook
+    (Topics 29–33), AFTER the fact rows are materialised. Each step is keyed by
+    battle (so a retry credits nothing new) and fully guarded (one failure must
+    never block another or the lifecycle). Order: ranked RP, achievement unlocks,
+    challenge progress, prediction resolution."""
+    if not battle:
+        return
+    # Each is added here as its topic lands; order: ranked RP, achievement
+    # unlocks, challenge progress, prediction resolution. All idempotent-by-battle.
+    steps = [apply_ranked]
+    for name in ("unlock_achievements", "advance_challenges", "resolve_predictions"):
+        fn = globals().get(name)
+        if fn is not None:
+            steps.append(fn)
+    for step in steps:
+        try:
+            step(battle)
+        except Exception:
+            logger.exception("HitFest %s failed for battle %s", step.__name__, battle.get("id"))
 
 
 def award(b):
@@ -620,5 +646,156 @@ def career(manager_id, chat):
             average=(round(raw_runs / outs, 1) if outs else (float(raw_runs) if raw_runs else None)),
             not_out_career=(outs == 0),
             recent=[dict(rank=r, medal=m, n=n) for r, m, n in recent])
+    finally:
+        s.close()
+
+
+# ── Ranked HitFest: RP + divisions (Topic 29) ─────────────────────────────────
+# RP is an independent HitFest-only rating, driven ONLY by the idempotent
+# HitFestRankedEvent ledger. Eligibility gates (standardized Classic format,
+# ranked flag, manual participation, ≥2 distinct managers, completed, not already
+# processed) and a familiarity damping prevent farming weak/repeat opponents,
+# AFK-opponent farming, self-matching and repeated reward processing. Validation
+# is long-term behavioural (see tests), not arbitrary fixed deltas.
+
+_RANKED_RECENT_WINDOW = 20          # ranked battles looked back on for familiarity
+_FAMILIARITY_WEIGHT = 0.15          # per prior encounter with a current opponent
+
+
+def _ranked_familiarity(session, manager_id, chat, opponent_ids):
+    """Anti-farming damping in (0, 1]: shrinks a manager's gain when their recent
+    ranked opponents are the same few people. 1.0 against all-fresh opponents;
+    smaller the more often the current opponents recur in the manager's recent
+    ranked history."""
+    if not opponent_ids:
+        return 1.0
+    recent = [bid for (bid,) in session.query(HitFestRankedEvent.battle_id)
+              .filter_by(manager_id=manager_id, chat_id=chat)
+              .order_by(HitFestRankedEvent.created_at.desc(),
+                        HitFestRankedEvent.battle_id.desc())
+              .limit(_RANKED_RECENT_WINDOW)]
+    if not recent:
+        return 1.0
+    opp = set(opponent_ids)
+    rows = (session.query(HitFestManagerStat.manager_id)
+            .filter(HitFestManagerStat.chat_id == chat,
+                    HitFestManagerStat.battle_id.in_(recent),
+                    HitFestManagerStat.manager_id.in_(list(opp))))
+    repeat = sum(1 for (_mid,) in rows)
+    return 1.0 / (1.0 + _FAMILIARITY_WEIGHT * repeat)
+
+
+def apply_ranked(battle):
+    """Apply ranked RP for one completed battle (idempotent). Returns the number
+    of managers rated, 0 if the battle is not ranked-eligible or already in the
+    ledger. A ranked battle is eligible only when it is completed, flagged
+    ``ranked``, in a standardized Classic format, and has ≥2 DISTINCT managers who
+    met the manual-participation bar (AFK / auto-only managers earn no RP and are
+    not counted as opponents, so an AFK alt cannot be farmed)."""
+    from services import hitfest_ranking as RK
+    from services import hitfest_modes as MO
+    if not battle or battle.get("status") != "completed":
+        return 0
+    state = battle.get("state") or {}
+    if not state.get("ranked") or not MO.ranked_eligible(state.get("format")):
+        return 0
+    standings = E.standings(state)
+    elig = [(rk, p) for rk, p in standings if E.manual_ok(p)]
+    ids = {p["user"] for _, p in elig}
+    if len(ids) < 2:
+        return 0
+    s = get_session()
+    try:
+        # Idempotency: any ledger row for this battle means it was already rated.
+        if s.query(HitFestRankedEvent.id).filter_by(battle_id=battle["id"]).first():
+            return 0
+        now = int(time.time())
+        profiles = {}
+        for mid in ids:
+            prof = (s.query(HitFestManagerProfile)
+                    .filter_by(manager_id=mid, chat_id=battle["chat"]).first())
+            if not prof:
+                prof = HitFestManagerProfile(
+                    manager_id=mid, chat_id=battle["chat"], rp=RK.START_RP,
+                    peak_rp=RK.START_RP, ranked_battles=0, provisional=1, updated_at=now)
+                s.add(prof)
+                s.flush()
+            profiles[mid] = prof
+        entries = []
+        for rk, p in elig:
+            mid = p["user"]
+            prof = profiles[mid]
+            fam = _ranked_familiarity(s, mid, battle["chat"],
+                                      [o for o in ids if o != mid])
+            entries.append(dict(manager_id=mid, rank=rk, rp=prof.rp,
+                                 provisional=bool(prof.provisional), familiarity=fam))
+        deltas = RK.rank_deltas(entries)
+        for mid, delta in deltas.items():
+            prof = profiles[mid]
+            new_rp = RK.apply_floor(prof.rp + delta)
+            prof.rp = new_rp
+            prof.peak_rp = max(int(prof.peak_rp or 0), new_rp)
+            prof.ranked_battles = int(prof.ranked_battles or 0) + 1
+            prof.provisional = 0 if prof.ranked_battles >= RK.PROVISIONAL_BATTLES else 1
+            prof.updated_at = now
+            s.add(HitFestRankedEvent(battle_id=battle["id"], manager_id=mid,
+                                     chat_id=battle["chat"], delta=delta,
+                                     rp_after=new_rp, created_at=now))
+        s.commit()
+        return len(deltas)
+    except IntegrityError:
+        s.rollback()           # a concurrent run won the race; it did the work
+        return 0
+    finally:
+        s.close()
+
+
+def ranked_profile(manager_id, chat):
+    """A manager's ranked account: rp, peak, division, provisional, ladder rank,
+    equipped title. ``None`` when the manager has no ranked profile yet."""
+    from services import hitfest_ranking as RK
+    from sqlalchemy import func
+    s = get_session()
+    try:
+        prof = (s.query(HitFestManagerProfile)
+                .filter_by(manager_id=manager_id, chat_id=chat).first())
+        if not prof:
+            return None
+        ahead = int(s.query(func.count()).filter(
+            HitFestManagerProfile.chat_id == chat,
+            HitFestManagerProfile.rp > prof.rp).scalar() or 0)
+        total = int(s.query(func.count()).filter(
+            HitFestManagerProfile.chat_id == chat).scalar() or 0)
+        return dict(manager_id=manager_id, rp=int(prof.rp), peak_rp=int(prof.peak_rp),
+                    ranked_battles=int(prof.ranked_battles),
+                    provisional=bool(prof.provisional),
+                    division=RK.division(prof.rp), rank=ahead + 1, total=total,
+                    next_floor=RK.next_division_floor(prof.rp),
+                    equipped_title=prof.equipped_title)
+    finally:
+        s.close()
+
+
+def ranked_leaderboard(chat, limit=10, offset=0):
+    """Top ranked managers by RP (established first within equal RP is not
+    needed — RP already encodes it). Returns ``(rows, has_more)`` with
+    ``{manager_id, name, tg_id, rp, division, provisional}``."""
+    from services import hitfest_ranking as RK
+    s = get_session()
+    try:
+        q = (s.query(HitFestManagerProfile)
+             .filter_by(chat_id=chat)
+             .order_by(HitFestManagerProfile.rp.desc(), HitFestManagerProfile.manager_id)
+             .limit(limit + 1).offset(offset))
+        page = q.all()
+        has_more = len(page) > limit
+        page = page[:limit]
+        names = _latest_names(s, chat, [p.manager_id for p in page])
+        rows = [dict(manager_id=p.manager_id,
+                     name=names.get(p.manager_id, ("?", 0))[0],
+                     tg_id=names.get(p.manager_id, ("?", 0))[1],
+                     rp=int(p.rp), division=RK.division(p.rp),
+                     provisional=bool(p.provisional)) for p in page]
+        return rows, has_more
     finally:
         s.close()

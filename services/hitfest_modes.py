@@ -59,6 +59,12 @@ MODES = {
 # Order of enabled built-ins in the /hitfest menu.
 MENU_ORDER = ("super_over", "power_bash", "boundary_blitz", "street_mayhem")
 
+# Formats that count toward ranked RP (Topic 29): the standardized Classic
+# formats only. Street Mayhem uses arcade power mechanics and every experimental
+# mode is disabled, so neither earns RP — they still play and count in general
+# records, just not on the ranked ladder (ranked needs standardized rules).
+RANKED_FORMATS = ("super_over", "power_bash", "boundary_blitz")
+
 
 def get(key):
     """The mode declaration for ``key``, or ``None``."""
@@ -80,3 +86,8 @@ def params(key):
     if not decl or not decl.get("enabled"):
         return None
     return decl["mode"], decl["overs"]
+
+
+def ranked_eligible(key):
+    """Whether a format counts toward ranked RP (standardized Classic only)."""
+    return key in RANKED_FORMATS

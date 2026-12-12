@@ -1772,6 +1772,67 @@ async def rivalry(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Ranked HitFest: RP + divisions (Topic 29) ────────────────────────────────
+
+_RANK_PAGE = 10
+_DIV_EMOJI = {"Bronze": "🥉", "Silver": "🥈", "Gold": "🥇", "Diamond": "💎",
+              "Master": "🔱", "Legend": "🌟", "Immortal": "👑"}
+
+
+def _self_manager(owner_tg):
+    """The internal manager id of the person who ran the command, or None."""
+    me = _lookup_user(telegram_id=owner_tg)
+    return me[0] if me else None
+
+
+def _ranked_view(chat, owner_tg, offset):
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🏆 HITFEST RANKED", head=3)
+    mid = _self_manager(owner_tg)
+    card = S.ranked_profile(mid, chat) if mid else None
+    if card:
+        emoji = _DIV_EMOJI.get(card["division"], "•")
+        state = "Provisional" if card["provisional"] else "Established"
+        _two_line(blocks, lines, _esc(
+            f'You: {emoji} {card["division"]} · {card["rp"]} RP · '
+            f'#{card["rank"]}/{card["total"]} · {state}'), head=4)
+        extra = f'Peak {card["peak_rp"]} RP · {card["ranked_battles"]} ranked battles'
+        if card["next_floor"] is not None:
+            extra += f' · {card["next_floor"] - card["rp"]} RP to next division'
+        _two_line(blocks, lines, _esc(extra))
+    else:
+        _two_line(blocks, lines, "Play a ranked Classic battle to earn RP.", head=4)
+    _two_line(blocks, lines, "LADDER", head=4)
+    rows, has_more = S.ranked_leaderboard(chat, limit=_RANK_PAGE, offset=offset)
+    if rows:
+        for i, r in enumerate(rows, offset + 1):
+            emoji = _DIV_EMOJI.get(r["division"], "•")
+            star = "✦" if r["provisional"] else ""
+            _two_line(blocks, lines, _esc(
+                f'{i}. {r["name"]} — {emoji} {r["division"]} {r["rp"]} RP{star}'))
+    else:
+        _two_line(blocks, lines, "No ranked managers yet.")
+    _two_line(blocks, lines, "✦ = provisional rating")
+    nav = []
+    if offset > 0:
+        nav.append(InlineKeyboardButton("‹ Prev",
+                   callback_data=_hfr(owner_tg, "rk", max(0, offset - _RANK_PAGE))))
+    if has_more:
+        nav.append(InlineKeyboardButton("Next ›",
+                   callback_data=_hfr(owner_tg, "rk", offset + _RANK_PAGE)))
+    markup = InlineKeyboardMarkup([nav]) if nav else InlineKeyboardMarkup([])
+    return blocks, "\n".join(lines), markup
+
+
+async def ranked(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    blocks, fallback, markup = _ranked_view(chat, update.effective_user.id, 0)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
 # ── Shared hfr: callback dispatcher (owner-locked) ───────────────────────────
 
 async def records_callback(update, context):
@@ -1794,6 +1855,8 @@ async def records_callback(update, context):
                 view = _filters_view(chat, owner, metric_idx, flags, offset)
         elif screen == "p":
             view = _profile_view(chat, owner, int(parts[1]), parts[2])
+        elif screen == "rk":
+            view = _ranked_view(chat, owner, int(parts[1]))
         else:
             await q.answer()
             return
@@ -1812,6 +1875,7 @@ def register(app):
     app.add_handler(CommandHandler(["hitrecords","hittop"],records))
     app.add_handler(CommandHandler("hitstats",profile))
     app.add_handler(CommandHandler("hitvs",rivalry))
+    app.add_handler(CommandHandler("hitranked",ranked))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     if app.job_queue:

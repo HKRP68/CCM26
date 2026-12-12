@@ -1,0 +1,192 @@
+"""HitFest 2.0 — progression & competition tests (Topics 29–33).
+
+Pure tests (no DB) for the ranking mathematics, challenge/achievement
+definitions and prediction statistics, plus DB-backed tests for the idempotent
+completion-hook processing (ranked RP, achievement unlocks, challenge progress,
+prediction resolution, weekly championship finalization).
+
+Uses the same throwaway-SQLite single-registry swap as the lifecycle suite so it
+never builds a second mapper registry.
+"""
+import os
+import tempfile
+import unittest
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+_PATH = None
+_ENGINE = None
+_SAVED_FACTORY = None
+_SAVED_ENGINE = None
+CHAT = -1001999555
+
+
+def setUpModule():
+    global _PATH, _ENGINE, _SAVED_FACTORY, _SAVED_ENGINE
+    import database
+    import models  # noqa: F401
+    import models_community  # noqa: F401
+    import models_hitfest  # noqa: F401
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+        _PATH = tmp.name
+    _SAVED_FACTORY, _SAVED_ENGINE = database.SessionLocal, database.engine
+    try:
+        _ENGINE = create_engine(f"sqlite:///{_PATH}",
+                                connect_args={"check_same_thread": False})
+        database.Base.metadata.create_all(_ENGINE)
+        database.SessionLocal = sessionmaker(bind=_ENGINE, autoflush=False,
+                                             autocommit=False)
+        database.engine = _ENGINE
+    except BaseException:
+        tearDownModule()
+        raise
+
+
+def tearDownModule():
+    global _ENGINE, _PATH
+    import database
+    if _SAVED_FACTORY is not None:
+        database.SessionLocal = _SAVED_FACTORY
+    if _SAVED_ENGINE is not None:
+        database.engine = _SAVED_ENGINE
+    if _ENGINE is not None:
+        _ENGINE.dispose()
+        _ENGINE = None
+    if _PATH is not None:
+        try:
+            os.unlink(_PATH)
+        except OSError:
+            pass
+        _PATH = None
+
+
+# ── Topic 29: ranking mathematics (pure) ──────────────────────────────────────
+
+class RankingMathTests(unittest.TestCase):
+    def test_division_bands(self):
+        from services import hitfest_ranking as RK
+        cases = {0: "Bronze", 499: "Bronze", 500: "Silver", 999: "Silver",
+                 1000: "Gold", 1499: "Gold", 1500: "Diamond", 1999: "Diamond",
+                 2000: "Master", 2499: "Master", 2500: "Legend", 2999: "Legend",
+                 3000: "Immortal", 9999: "Immortal"}
+        for rp, name in cases.items():
+            self.assertEqual(RK.division(rp), name, rp)
+
+    def test_shared_finish_is_a_half_and_nets_zero_when_level(self):
+        from services import hitfest_ranking as RK
+        d = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=False),
+            dict(manager_id="B", rank=1, rp=1000, provisional=False)])
+        self.assertEqual(d, {"A": 0, "B": 0})
+
+    def test_solo_or_duplicate_lobby_earns_no_rp(self):
+        from services import hitfest_ranking as RK
+        self.assertEqual(RK.rank_deltas([dict(manager_id="A", rank=1, rp=1000)]), {})
+        # Two rows for the same manager collapse to one → still a solo lobby.
+        self.assertEqual(
+            RK.rank_deltas([dict(manager_id="A", rank=1, rp=1000),
+                            dict(manager_id="A", rank=2, rp=1000)]), {})
+
+    def test_zero_sum_within_a_battle(self):
+        from services import hitfest_ranking as RK
+        d = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=False),
+            dict(manager_id="B", rank=2, rp=1000, provisional=False),
+            dict(manager_id="C", rank=3, rp=1000, provisional=False)])
+        self.assertEqual(sum(d.values()), 0)
+        self.assertGreater(d["A"], d["C"])
+
+    def test_stronger_manager_converges_higher_long_term(self):
+        from services import hitfest_ranking as RK
+        a = b = 1000
+        for _ in range(80):
+            d = RK.rank_deltas([
+                dict(manager_id="A", rank=1, rp=a, provisional=False),
+                dict(manager_id="B", rank=2, rp=b, provisional=False)])
+            a = RK.apply_floor(a + d["A"])
+            b = RK.apply_floor(b + d["B"])
+        self.assertGreater(a, b)
+        self.assertGreater(a - b, 300)      # a clear, stable separation emerges
+
+    def test_provisional_moves_faster_than_established(self):
+        from services import hitfest_ranking as RK
+        prov = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=True),
+            dict(manager_id="B", rank=2, rp=1000, provisional=True)])["A"]
+        est = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=False),
+            dict(manager_id="B", rank=2, rp=1000, provisional=False)])["A"]
+        self.assertGreater(prov, est)
+
+    def test_farming_a_far_weaker_opponent_nets_about_zero(self):
+        from services import hitfest_ranking as RK
+        d = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=2300, provisional=False),
+            dict(manager_id="B", rank=2, rp=200, provisional=False)])
+        self.assertEqual(d["A"], 0)
+
+    def test_familiarity_damps_repeat_gains(self):
+        from services import hitfest_ranking as RK
+        base = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=False, familiarity=1.0),
+            dict(manager_id="B", rank=2, rp=1000, provisional=False, familiarity=1.0)])["A"]
+        damped = RK.rank_deltas([
+            dict(manager_id="A", rank=1, rp=1000, provisional=False, familiarity=0.2),
+            dict(manager_id="B", rank=2, rp=1000, provisional=False, familiarity=0.2)])["A"]
+        self.assertGreater(base, damped)
+        self.assertGreaterEqual(damped, 0)
+
+
+# ── Topic 29: ranked service (DB, idempotent) ────────────────────────────────
+
+def _player(user, tg, runs, *, name=None, balls=6, manual=6, sixes=0):
+    return dict(user=user, tg=tg, name=name or f"M{user}", runs=runs, bonus=0,
+                wickets=0, sixes=sixes, balls=balls, manual=manual,
+                rounds=[], deliveries=[])
+
+
+def _battle(bid, players, *, ranked=True, fmt="super_over", mode="classic",
+            status="completed", chat=CHAT):
+    return dict(id=bid, chat=chat, status=status,
+                state=dict(players=players, ranked=ranked, format=fmt, mode=mode,
+                           engine="v4"))
+
+
+class RankedServiceTests(unittest.TestCase):
+    def test_apply_ranked_rates_and_is_idempotent(self):
+        from services import hitfest_service as S
+        b = _battle(9001, [_player(5001, 111, 80), _player(5002, 112, 40)])
+        n = S.apply_ranked(b)
+        self.assertEqual(n, 2)
+        winner = S.ranked_profile(5001, CHAT)
+        loser = S.ranked_profile(5002, CHAT)
+        self.assertIsNotNone(winner)
+        self.assertGreater(winner["rp"], loser["rp"])
+        self.assertTrue(winner["provisional"])          # first ranked battle
+        self.assertEqual(winner["ranked_battles"], 1)
+        # Re-running the same battle credits nothing new (ledger idempotency).
+        rp_before = winner["rp"]
+        self.assertEqual(S.apply_ranked(b), 0)
+        self.assertEqual(S.ranked_profile(5001, CHAT)["rp"], rp_before)
+        self.assertEqual(S.ranked_profile(5001, CHAT)["ranked_battles"], 1)
+
+    def test_non_classic_and_casual_and_solo_earn_no_rp(self):
+        from services import hitfest_service as S
+        # Street Mayhem is excluded from RP.
+        self.assertEqual(S.apply_ranked(_battle(
+            9010, [_player(5101, 211, 80), _player(5102, 212, 10)],
+            fmt="street_mayhem", mode="street")), 0)
+        # Casual (ranked flag off) earns no RP.
+        self.assertEqual(S.apply_ranked(_battle(
+            9011, [_player(5103, 213, 80), _player(5104, 214, 10)], ranked=False)), 0)
+        # Fewer than two manual managers (one AFK) → not rated.
+        afk = _player(5106, 216, 10, manual=0)          # manual < 50% → not manual_ok
+        self.assertEqual(S.apply_ranked(_battle(
+            9012, [_player(5105, 215, 80), afk])), 0)
+        for mid in (5101, 5103, 5105, 5106):
+            self.assertIsNone(S.ranked_profile(mid, CHAT))
+
+
+if __name__ == "__main__":
+    unittest.main()

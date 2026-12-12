@@ -6500,7 +6500,10 @@ class TournamentPlayerContributionRevision(Base):
     source_count = Column(Integer, nullable=False, default=0)
 
 # Isolated HitFest tables registered before database initialization.
-from models_hitfest import HitFestBattle, HitFestManagerStat  # noqa: E402,F401
+from models_hitfest import (  # noqa: E402,F401
+    HitFestBattle, HitFestManagerStat, HitFestManagerProfile, HitFestRankedEvent,
+    HitFestAchievement, HitFestChallenge, HitFestPrediction, HitFestChampionship,
+)
 
 
 class MatchBlackBoxCheckpoint(Base):

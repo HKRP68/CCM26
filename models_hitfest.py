@@ -1,5 +1,5 @@
 """Isolated HitFest persistence; nullable unique slot reserves one live game per chat."""
-from sqlalchemy import BigInteger, Column, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, Float, Index, Integer, String, Text, UniqueConstraint
 from database import Base
 
 
@@ -83,4 +83,150 @@ class HitFestManagerStat(Base):
         UniqueConstraint("battle_id", "manager_id", name="uq_hitfest_stat_battle_manager"),
         Index("ix_hitfest_stat_chat_time", "chat_id", "completed_at"),
         Index("ix_hitfest_stat_mgr_time", "manager_id", "completed_at"),
+    )
+
+
+# ── HitFest 2.0 progression & competition layer (Topics 29–33) ────────────────
+# Six isolated tables on top of the fact table. All records belong to the stable
+# internal MANAGER id (User.id) — never the randomly-allocated cricketers — and
+# everything is derived from committed battles so it can be rebuilt. No CMU table
+# is touched; HitFest's only sanctioned coupling remains global match protection
+# (and the idempotent, capped community_xp_service.award_xp reward path).
+
+
+class HitFestManagerProfile(Base):
+    """A manager's HitFest ranked account (Topic 29): ranking points, peak, and
+    the equipped cosmetic title (Topic 30). RP is independent of CMU ranking and
+    of career batting statistics; it is driven only by the idempotent
+    ``HitFestRankedEvent`` ledger, so re-processing a battle never double-counts.
+    Provisional until the manager has played enough ranked battles (larger rating
+    swings while provisional, then an established, steadier rating)."""
+    __tablename__ = "hitfest_manager_profiles"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    manager_id = Column(Integer, nullable=False, index=True)   # internal User.id
+    chat_id = Column(BigInteger, nullable=False)
+    rp = Column(Integer, nullable=False, default=0)            # ranking points (floored at 0)
+    peak_rp = Column(Integer, nullable=False, default=0)
+    ranked_battles = Column(Integer, nullable=False, default=0)
+    provisional = Column(Integer, nullable=False, default=1)   # 0/1
+    equipped_title = Column(String(48), nullable=True)         # a cosmetic achievement title
+    updated_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("manager_id", "chat_id", name="uq_hitfest_profile_mgr_chat"),
+    )
+
+
+class HitFestRankedEvent(Base):
+    """The idempotent RP ledger (Topic 29): one row per ranked battle × manager,
+    recording the RP delta applied and the resulting rating. The unique
+    ``(battle_id, manager_id)`` constraint makes ranked processing re-runnable
+    (a retry inserts nothing new) and gives an auditable RP history that
+    anti-exploit / long-term-behaviour checks read."""
+    __tablename__ = "hitfest_ranked_events"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    battle_id = Column(Integer, nullable=False, index=True)
+    manager_id = Column(Integer, nullable=False, index=True)   # internal User.id
+    chat_id = Column(BigInteger, nullable=False)
+    delta = Column(Integer, nullable=False, default=0)
+    rp_after = Column(Integer, nullable=False, default=0)
+    created_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("battle_id", "manager_id", name="uq_hitfest_ranked_battle_manager"),
+    )
+
+
+class HitFestAchievement(Base):
+    """A permanent cosmetic achievement unlock (Topic 30). Unlocks exactly once
+    per manager (unique ``(manager_id, key)``); titles grant NO gameplay
+    advantage and are purely for display/equipping. Derived from committed career
+    evidence only — never fabricated."""
+    __tablename__ = "hitfest_achievements"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    manager_id = Column(Integer, nullable=False, index=True)   # internal User.id
+    chat_id = Column(BigInteger, nullable=False)
+    key = Column(String(32), nullable=False)
+    unlocked_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("manager_id", "key", name="uq_hitfest_achievement_mgr_key"),
+    )
+
+
+class HitFestChallenge(Base):
+    """A manager's progress on one daily/weekly challenge for one period (Topic
+    31). Progress is driven only by committed battle events; ``applied_battles``
+    (a JSON id list) makes each battle contribute at most once, so re-running the
+    completion hook never double-counts. Rewards go through the capped, idempotent
+    CXP path; ``claimed`` guards manual-claim idempotency."""
+    __tablename__ = "hitfest_challenges"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    manager_id = Column(Integer, nullable=False, index=True)   # internal User.id
+    chat_id = Column(BigInteger, nullable=False)
+    period_key = Column(String(24), nullable=False)            # e.g. 'd:2026-12-12' / 'w:2026-W50'
+    kind = Column(String(8), nullable=False)                   # daily / weekly
+    challenge_key = Column(String(32), nullable=False)
+    progress = Column(Integer, nullable=False, default=0)
+    target = Column(Integer, nullable=False, default=1)
+    claimed = Column(Integer, nullable=False, default=0)       # 0/1 (reward credited)
+    applied_battles = Column(Text, nullable=False, default="[]")  # JSON battle-id list (idempotency)
+    updated_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("manager_id", "period_key", "challenge_key",
+                         name="uq_hitfest_challenge_mgr_period_key"),
+        Index("ix_hitfest_challenge_mgr_period", "manager_id", "period_key"),
+    )
+
+
+class HitFestPrediction(Base):
+    """One spectator's winner prediction for one battle (Topic 33). Recorded from
+    non-anonymous ``poll_answer`` updates on the HitFest prediction poll; the LAST
+    vote before the poll closes wins (multiple changes = one prediction). Resolved
+    at battle completion against the actual champion — cancelled/void battles
+    never reach completion, so their predictions stay unresolved and are excluded.
+    ``unpopular`` marks a battle whose real winner was NOT the crowd favourite
+    (for the correct-unpopular-winner statistic). No wagering/entry fee anywhere."""
+    __tablename__ = "hitfest_predictions"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    poll_id = Column(String(64), nullable=False, index=True)
+    voter_tg = Column(BigInteger, nullable=False)              # Telegram id of the spectator
+    predicted_tg = Column(BigInteger, nullable=False)          # manager Telegram id voted for
+    battle_id = Column(Integer, nullable=False, index=True)
+    chat_id = Column(BigInteger, nullable=False)
+    correct = Column(Integer, nullable=False, default=0)       # 0/1 (only meaningful when resolved)
+    resolved = Column(Integer, nullable=False, default=0)      # 0/1
+    unpopular = Column(Integer, nullable=False, default=0)     # winner ≠ crowd favourite
+    created_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("poll_id", "voter_tg", name="uq_hitfest_prediction_poll_voter"),
+        Index("ix_hitfest_prediction_voter", "voter_tg"),
+    )
+
+
+class HitFestChampionship(Base):
+    """A finalized weekly-championship placement (Topic 32): permanent history and
+    the Hall of Fame. Materialised lazily on the first access after a week
+    boundary from the fact table (a read-only pass — career statistics are never
+    erased), idempotent on ``(chat_id, week_key, manager_id)``. ``awards_json``
+    carries the week's category winners (champion, Six Machine, best over, best
+    predictor, People's Champion)."""
+    __tablename__ = "hitfest_championships"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(BigInteger, nullable=False, index=True)
+    week_key = Column(String(12), nullable=False)             # 'YYYY-Www'
+    manager_id = Column(Integer, nullable=False)              # internal User.id
+    tg_id = Column(BigInteger, nullable=False, default=0)
+    name = Column(String(64), nullable=False, default="")
+    score = Column(Float, nullable=False, default=0.0)        # normalized weekly score
+    rank = Column(Integer, nullable=False, default=0)
+    awards_json = Column(Text, nullable=False, default="{}")  # category winners for the week
+    finalized_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("chat_id", "week_key", "manager_id",
+                         name="uq_hitfest_champ_chat_week_mgr"),
+        Index("ix_hitfest_champ_chat_week", "chat_id", "week_key"),
     )
