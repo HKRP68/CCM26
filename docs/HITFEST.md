@@ -404,3 +404,76 @@ committed evidence.
   `button_access` before the handler and re-checked inside it. Navigation is
   stateless (no DB write, no duplicate processing) and never acquires a lock or
   touches the battle lifecycle.
+
+## HitFest 2.0 — ranked, achievements, challenges, weekly championship, predictions (topics 29–33)
+
+The manager **progression & competition** layer on top of the Topic-25 fact
+table. All records belong to the stable internal manager id; everything is
+derived from committed battles (so it can be rebuilt). Six isolated tables in
+`models_hitfest.py` — `HitFestManagerProfile`, `HitFestRankedEvent`,
+`HitFestAchievement`, `HitFestChallenge`, `HitFestPrediction`,
+`HitFestChampionship` — and **no** CMU table is touched. Processing attaches to
+the idempotent `awards→completed` hook via `hitfest_service._post_complete`
+(each step keyed by battle, fully guarded). The shared ball engine, the ~70%
+arcade calibration and scoring are **byte-unchanged** this batch; all CXP rewards
+still go through the capped, idempotent `community_xp_service.award_xp`.
+
+- *Ranked HitFest (29).* `services/hitfest_ranking.py` is a pure multiplayer-Elo:
+  each manager is scored pairwise vs every other by **finishing position**
+  (shared finish = half), with a larger `K` while **provisional**, a mild bounded
+  lobby-size scale and a **familiarity** damping factor; RP floored at 0.
+  Divisions: Bronze 0 · Silver 500 · Gold 1000 · Diamond 1500 · Master 2000 ·
+  Legend 2500 · Immortal 3000+. `apply_ranked` rates a battle only when it is
+  completed, flagged `ranked`, in a **standardized Classic format**
+  (`super_over`/`power_bash`/`boundary_blitz` — Street Mayhem and the disabled
+  experimental modes are excluded from RP) and has **≥2 distinct managers who met
+  the manual-participation bar** (AFK/auto managers earn nothing and are not
+  counted as opponents). The `HitFestRankedEvent` ledger (unique
+  `(battle,manager)`) makes it idempotent and gives an auditable RP history;
+  familiarity shrinks repeat gains vs the same recent opponents, and Elo already
+  drives beating a far-weaker opponent toward ≈0. `/hitranked` shows the
+  requester's RP/division/ladder rank and the ladder. Validation is long-term
+  **behavioural** (simulation), not fixed deltas.
+- *Achievements & titles (30).* `services/hitfest_achievements.py` is a
+  declarative registry (key → label, equippable title, predicate). Covers firsts,
+  power-hitting milestones (Power Hitter 100 / Six Machine 500 sixes, Boundary
+  Emperor 1000 boundaries), single-over feats (Perfect 36, Total Destruction),
+  competitive (HitFest GOAT 100 wins, Ice Cold 10 final-ball wins, Unstoppable 5
+  in a row, Veteran 500, Podium King 100, Rival Slayer), championship (Weekly /
+  Seasonal) and prediction (Master Predictor / Crowd Favourite). `Ice Cold` uses a
+  derived `final_ball_win` fact measure (`hitfest_stats` SCHEMA bumped to 2;
+  `backfill` re-materialises stale-schema rows). `unlock_achievements` inserts any
+  newly-met keys once (unique `(manager_id,key)`). Titles are **cosmetic only**
+  (no gameplay advantage); `/hittitles` equips one (owner-locked `hfr:` screen),
+  shown on `/hitstats` and `/hitrecords`.
+- *Daily & weekly challenges (31).* `services/hitfest_challenges.py` declares
+  daily/weekly challenges with a deterministic **rotating set per period**
+  (`current_keys`). Progress is driven **only by committed battle evidence**
+  (`metrics_from` a fact row + the fully-manual signal); `advance_challenges`
+  increments each manager's active challenges, counting each battle at most once
+  (`applied_battles` guard), and auto-credits the reward via `award_xp`
+  (`hitfest-chal:{period}:{key}:{mgr}`) under the existing caps — a capped reward
+  stays unclaimed to retry. `/hitchallenges` shows progress bars.
+- *Weekly championship (32).* `services/hitfest_championship.py` scores each
+  performance **normalized** (runs-per-ball rate + placement bonus, so a longer
+  format can't dominate on total runs) and takes each manager's **best 10**
+  eligible ranked performances per week. `finalize_week` is **lazy and
+  idempotent** (on first access after a week boundary it finalizes every finished,
+  not-yet-finalized week from the ranked fact rows into `HitFestChampionship`),
+  reads the fact table only — **weekly resets never erase career statistics** —
+  and records category winners (Six Machine, Best Over, Best Predictor, People's
+  Champion). Week boundaries use a configurable IANA tz (`hitfest.week_tz`,
+  default the shared IST week). `/hitchampions` (`/hitweekly`) shows the live
+  week, last week's champion + awards, and a permanent Hall of Fame.
+- *Spectator prediction statistics (33).* The winner-prediction poll is opened
+  **non-anonymous** so per-user votes arrive as `poll_answer` updates (`bot.py`
+  `allowed_updates` gains `"poll_answer"`). A scoped `PollAnswerHandler` records
+  only the HitFest prediction poll into `HitFestPrediction` (the **last vote
+  before close wins**; a retraction clears it) — every other poll is ignored.
+  `resolve_predictions` runs at completion, marking each vote correct/incorrect
+  vs the **actual champion** and flagging `unpopular` when the winner wasn't the
+  crowd favourite; **cancelled/void battles never reach completion**, so their
+  predictions stay unresolved and are excluded. `/hitpredictstats` (self,
+  `@username` or reply) shows total/correct/accuracy, current & best streak,
+  correct-against-the-crowd, most-backed manager and weekly/seasonal predictor
+  rank. **No wagering/entry fee** anywhere.

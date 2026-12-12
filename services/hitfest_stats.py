@@ -253,6 +253,51 @@ def _accumulate(bucket, key, d, is_boundary):
     t["outs"] += int(d.get("outcome") == "wicket")
 
 
+def prediction_stats(rows):
+    """Spectator prediction statistics (Topic 33) from a voter's RESOLVED
+    predictions. Pure. ``rows`` = list of dicts with ``predicted_tg``,
+    ``correct`` (0/1), ``unpopular`` (0/1), ``created_at``, ``battle_id``.
+
+    Only final, resolved predictions are passed in (cancelled/void polls never
+    resolve and are excluded upstream; multiple vote changes already collapsed to
+    one row per poll). Returns totals, accuracy, current & best correct streaks,
+    the most-supported manager tg, and correct unpopular-winner predictions.
+    There is no wagering — these are accuracy statistics only."""
+    ordered = sorted(rows or [], key=lambda r: (r.get("created_at") or 0,
+                                                 r.get("battle_id") or 0))
+    total = len(ordered)
+    correct = sum(1 for r in ordered if r.get("correct"))
+    unpopular_correct = sum(1 for r in ordered if r.get("correct") and r.get("unpopular"))
+    best_streak = cur = 0
+    for r in ordered:
+        if r.get("correct"):
+            cur += 1
+            best_streak = max(best_streak, cur)
+        else:
+            cur = 0
+    # current streak = trailing run of correct predictions (most recent first)
+    current_streak = 0
+    for r in reversed(ordered):
+        if r.get("correct"):
+            current_streak += 1
+        else:
+            break
+    supported = {}
+    for r in ordered:
+        tg = r.get("predicted_tg")
+        if tg is not None:
+            supported[tg] = supported.get(tg, 0) + 1
+    most_tg, most_n = (None, 0)
+    if supported:
+        most_tg, most_n = max(supported.items(), key=lambda kv: (kv[1], kv[0]))
+    return dict(
+        total=total, correct=correct, incorrect=total - correct,
+        accuracy=(round(100.0 * correct / total, 1) if total else 0.0),
+        current_streak=current_streak, best_streak=best_streak,
+        unpopular_correct=unpopular_correct,
+        most_supported_tg=most_tg, most_supported_count=most_n)
+
+
 def tactical_splits(states, manager_id):
     """Shot-wise, pace-vs-spin, per-AI-bowler and manual-vs-auto batting splits for
     one manager across the given battle states (Topic 25 tactical records, Topic

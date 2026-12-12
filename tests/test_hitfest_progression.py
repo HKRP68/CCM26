@@ -481,5 +481,112 @@ class ChampionshipServiceTests(unittest.TestCase):
         self.assertTrue(live)                          # the current-week row shows live
 
 
+# ── Topic 33: spectator predictions (pure + DB) ──────────────────────────────
+
+class PredictionStatsMathTests(unittest.TestCase):
+    def test_streaks_accuracy_and_unpopular(self):
+        from services import hitfest_stats as ST
+        rows = [
+            dict(predicted_tg=1, correct=1, unpopular=0, created_at=1, battle_id=1),
+            dict(predicted_tg=1, correct=0, unpopular=0, created_at=2, battle_id=2),
+            dict(predicted_tg=2, correct=1, unpopular=1, created_at=3, battle_id=3),
+            dict(predicted_tg=1, correct=1, unpopular=0, created_at=4, battle_id=4),
+        ]
+        d = ST.prediction_stats(rows)
+        self.assertEqual(d["total"], 4)
+        self.assertEqual(d["correct"], 3)
+        self.assertEqual(d["incorrect"], 1)
+        self.assertEqual(d["accuracy"], 75.0)
+        self.assertEqual(d["current_streak"], 2)       # last two correct
+        self.assertEqual(d["best_streak"], 2)
+        self.assertEqual(d["unpopular_correct"], 1)
+        self.assertEqual(d["most_supported_tg"], 1)     # picked thrice
+        self.assertEqual(d["most_supported_count"], 3)
+
+    def test_empty(self):
+        from services import hitfest_stats as ST
+        d = ST.prediction_stats([])
+        self.assertEqual((d["total"], d["accuracy"], d["current_streak"]), (0, 0.0, 0))
+
+
+def _live_poll_battle(bid, chat, poll_id, option_tgs):
+    from database import get_session
+    from models_hitfest import HitFestBattle
+    import json as _j
+    s = get_session()
+    try:
+        s.add(HitFestBattle(
+            id=bid, chat_id=chat, active_slot=chat, status="prediction", revision=0,
+            deadline=0, rendered_revision=-1,
+            state_json=_j.dumps(dict(players=[], prediction_poll=dict(
+                poll_id=poll_id, option_tgs=option_tgs, closed=False, result=None)))))
+        s.commit()
+    finally:
+        s.close()
+
+
+def _insert_prediction(**kw):
+    from database import get_session
+    from models_hitfest import HitFestPrediction
+    s = get_session()
+    try:
+        s.add(HitFestPrediction(**kw))
+        s.commit()
+    finally:
+        s.close()
+
+
+class PredictionServiceTests(unittest.TestCase):
+    def test_record_last_vote_wins_retract_and_scoping(self):
+        from services import hitfest_service as S
+        from database import get_session
+        from models_hitfest import HitFestPrediction
+        poll = "poll-abc"
+        _live_poll_battle(78001, -3003, poll, option_tgs=[111, 222])
+        self.assertTrue(S.record_prediction(poll, 900, [0]))       # votes for 111
+        self.assertTrue(S.record_prediction(poll, 900, [1]))       # changes to 222
+        s = get_session()
+        try:
+            row = s.query(HitFestPrediction).filter_by(poll_id=poll, voter_tg=900).one()
+            self.assertEqual(row.predicted_tg, 222)                 # last vote wins
+            self.assertEqual(row.battle_id, 78001)
+        finally:
+            s.close()
+        self.assertTrue(S.record_prediction(poll, 900, []))        # retraction clears
+        s = get_session()
+        try:
+            self.assertIsNone(s.query(HitFestPrediction)
+                              .filter_by(poll_id=poll, voter_tg=900).first())
+        finally:
+            s.close()
+        # A poll that isn't a known/open HitFest prediction poll is ignored.
+        self.assertFalse(S.record_prediction("not-a-hitfest-poll", 901, [0]))
+
+    def test_resolve_marks_correct_unpopular_and_is_idempotent(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        chat = -3004
+        win = E.participant(7001, 55, "Win"); win["runs"] = 50     # tg=7001
+        lose = E.participant(7002, 56, "Lose"); lose["runs"] = 10   # tg=7002
+        battle = dict(id=78100, chat=chat, status="completed",
+                      state=dict(players=[win, lose], v=4, mode="classic",
+                                 format="super_over", ranked=True,
+                                 # the crowd favourite was the LOSER → winner unpopular
+                                 prediction_poll=dict(result=dict(winner_tgs=[7002]))))
+        _insert_prediction(poll_id="pz", voter_tg=800, predicted_tg=7001,
+                           battle_id=78100, chat_id=chat, created_at=10)   # correct
+        _insert_prediction(poll_id="pz", voter_tg=801, predicted_tg=7002,
+                           battle_id=78100, chat_id=chat, created_at=11)   # wrong
+        n = S.resolve_predictions(battle)
+        self.assertEqual(n, 2)
+        self.assertEqual(S.resolve_predictions(battle), 0)          # idempotent
+        good = S.prediction_stats_for(800, chat)
+        self.assertEqual(good["total"], 1)
+        self.assertEqual(good["correct"], 1)
+        self.assertEqual(good["unpopular_correct"], 1)              # beat the crowd
+        bad = S.prediction_stats_for(801, chat)
+        self.assertEqual(bad["correct"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

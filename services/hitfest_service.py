@@ -1322,3 +1322,155 @@ def hall_of_fame(chat, limit=10):
         return [dict(week_key=wk, name=name, score=score) for wk, name, score, _ in rows]
     finally:
         s.close()
+
+
+# ── Spectator predictions (Topic 33) ──────────────────────────────────────────
+# Per-user winner predictions, recorded from non-anonymous poll_answer updates on
+# the HitFest prediction poll (the last vote before close wins; a retraction
+# clears it) and resolved at battle completion against the actual champion.
+# Cancelled/void battles never reach completion, so their predictions stay
+# unresolved and are excluded. No wagering/entry fee anywhere.
+
+def find_prediction_battle(poll_id):
+    """The live battle whose OPEN prediction poll is ``poll_id`` (scans the 0–1
+    battles holding a group slot), or ``None`` — so the poll-answer handler
+    ignores every non-HitFest poll. Returns ``{id, chat, option_tgs}``."""
+    if not poll_id:
+        return None
+    s = get_session()
+    try:
+        rows = s.query(HitFestBattle).filter(HitFestBattle.active_slot.isnot(None)).all()
+        for row in rows:
+            try:
+                state = json.loads(row.state_json)
+            except ValueError:
+                continue
+            pp = state.get("prediction_poll") or {}
+            if pp.get("poll_id") == poll_id and not pp.get("closed"):
+                return dict(id=row.id, chat=row.chat_id,
+                            option_tgs=pp.get("option_tgs") or [])
+        return None
+    finally:
+        s.close()
+
+
+def record_prediction(poll_id, voter_tg, option_ids):
+    """Record (or update/clear) one spectator's prediction from a poll_answer.
+    The last vote before close wins; an empty ``option_ids`` (retraction) clears
+    it. Returns True when the vote was for a known, open HitFest poll."""
+    info = find_prediction_battle(poll_id)
+    if not info:
+        return False
+    option_tgs = info["option_tgs"]
+    s = get_session()
+    try:
+        row = (s.query(HitFestPrediction)
+               .filter_by(poll_id=poll_id, voter_tg=voter_tg).first())
+        if not option_ids:
+            if row:
+                s.delete(row)
+                s.commit()
+            return True
+        try:
+            idx = int(option_ids[0])
+        except (TypeError, ValueError):
+            return False
+        if idx < 0 or idx >= len(option_tgs):
+            return False
+        predicted = option_tgs[idx]
+        now = int(time.time())
+        if row:
+            row.predicted_tg = predicted
+            row.resolved = 0
+            row.correct = 0
+            row.unpopular = 0
+        else:
+            s.add(HitFestPrediction(
+                poll_id=poll_id, voter_tg=voter_tg, predicted_tg=predicted,
+                battle_id=info["id"], chat_id=info["chat"], created_at=now))
+        s.commit()
+        return True
+    except IntegrityError:
+        s.rollback()
+        return False
+    finally:
+        s.close()
+
+
+def resolve_predictions(battle):
+    """At battle completion, mark each recorded prediction correct/incorrect vs
+    the actual champion and flag ``unpopular`` when the winner wasn't the crowd
+    favourite. Idempotent (only resolves unresolved rows). Returns the count
+    resolved."""
+    if not battle or battle.get("status") != "completed":
+        return 0
+    state = battle.get("state") or {}
+    winner_tgs = {p["tg"] for rank, p in E.standings(state) if rank == 1}
+    if not winner_tgs:
+        return 0
+    favourite = set((state.get("prediction_poll") or {}).get("result", {})
+                    .get("winner_tgs") or [])
+    unpopular = int(bool(favourite) and not (winner_tgs & favourite))
+    s = get_session()
+    try:
+        rows = (s.query(HitFestPrediction)
+                .filter_by(battle_id=battle["id"], resolved=0).all())
+        n = 0
+        for r in rows:
+            r.correct = int(r.predicted_tg in winner_tgs)
+            r.unpopular = unpopular
+            r.resolved = 1
+            n += 1
+        s.commit()
+        return n
+    finally:
+        s.close()
+
+
+def prediction_stats_for(voter_tg, chat):
+    """A spectator's prediction statistics (Topic 33), or ``None`` when they have
+    no resolved predictions. Adds the most-supported manager's name and the
+    voter's weekly/seasonal predictor rankings to the pure stats."""
+    from services import hitfest_stats as ST
+    s = get_session()
+    try:
+        rows = (s.query(HitFestPrediction)
+                .filter_by(chat_id=chat, voter_tg=voter_tg, resolved=1).all())
+        if not rows:
+            return None
+        data = ST.prediction_stats([
+            dict(predicted_tg=r.predicted_tg, correct=r.correct,
+                 unpopular=r.unpopular, created_at=r.created_at,
+                 battle_id=r.battle_id) for r in rows])
+        if data["most_supported_tg"] is not None:
+            data["most_supported_name"] = (
+                _name_for_tg(s, data["most_supported_tg"]) or
+                f'tg:{data["most_supported_tg"]}')
+        else:
+            data["most_supported_name"] = None
+        data["weekly"] = _predictor_rank(s, chat, voter_tg, "week")
+        data["seasonal"] = _predictor_rank(s, chat, voter_tg, "month")
+        return data
+    finally:
+        s.close()
+
+
+def _predictor_rank(session, chat, voter_tg, window):
+    """The voter's rank by CORRECT predictions among all predictors in the time
+    window (min 3 to be ranked), as ``{rank, total}`` or ``None``."""
+    floor = _window_floor(window)
+    q = session.query(HitFestPrediction.voter_tg, HitFestPrediction.correct).filter(
+        HitFestPrediction.chat_id == chat, HitFestPrediction.resolved == 1)
+    if floor is not None:
+        q = q.filter(HitFestPrediction.created_at >= floor)
+    tally = {}
+    for v, c in q:
+        t = tally.setdefault(v, [0, 0])
+        t[0] += 1
+        t[1] += int(bool(c))
+    ranked = {v: cor for v, (n, cor) in tally.items() if n >= 3}
+    if voter_tg not in ranked:
+        return None
+    mine = ranked[voter_tg]
+    ahead = sum(1 for cor in ranked.values() if cor > mine)
+    return dict(rank=ahead + 1, total=len(ranked))

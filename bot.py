@@ -3189,6 +3189,10 @@ def main():
             allowed_updates=[
                 "message", "callback_query", "chat_member", "my_chat_member",
                 "edited_message", "channel_post",
+                # HitFest spectator predictions (Topic 33): per-user votes on the
+                # non-anonymous winner poll arrive as poll_answer updates. The
+                # HitFest PollAnswerHandler records only its own prediction polls.
+                "poll_answer",
             ],
         )
 

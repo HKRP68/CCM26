@@ -6,7 +6,7 @@ import logging
 import time
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, TelegramError
-from telegram.ext import CommandHandler, CallbackQueryHandler
+from telegram.ext import CommandHandler, CallbackQueryHandler, PollAnswerHandler
 from services import hitfest_engine as E, hitfest_service as S, rich_message as R
 from services import hitfest_modes as M
 from services import hitfest_arena as A
@@ -895,8 +895,12 @@ async def _sync_polls(bot, b):
             s["prediction_poll"] = dict(skipped="lobby_size")
         else:
             try:
+                # Non-anonymous so poll_answer updates carry the voter, enabling
+                # per-user prediction statistics (Topic 33). The crowd pick is
+                # still read from aggregate counts at close; votes are final at
+                # close and resolved against the actual champion at completion.
                 msg = await bot.send_poll(b["chat"], spec["question"], spec["options"],
-                                          is_anonymous=True, allows_multiple_answers=False)
+                                          is_anonymous=False, allows_multiple_answers=False)
                 s["prediction_poll"] = dict(poll_id=msg.poll.id, msg=msg.message_id,
                                             option_tgs=spec["option_tgs"],
                                             closed=False, result=None)
@@ -1985,6 +1989,74 @@ async def champions(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Spectator prediction statistics (Topic 33) ───────────────────────────────
+
+async def poll_answer(update, context):
+    """Record a vote on the HitFest winner-prediction poll (Topic 33). Scoped:
+    ``record_prediction`` ignores every poll that isn't a known, open HitFest
+    prediction poll, so other polls in the group are unaffected. The last vote
+    before the poll closes wins; an empty answer (retraction) clears it."""
+    pa = getattr(update, "poll_answer", None)
+    if not pa or not getattr(pa, "user", None):
+        return
+    try:
+        S.record_prediction(pa.poll_id, pa.user.id, list(pa.option_ids or []))
+    except Exception:
+        logger.exception("HitFest poll_answer record failed")
+
+
+def _predict_stats_view(chat, target_tg, label):
+    data = S.prediction_stats_for(target_tg, chat)
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🔮 HITFEST PREDICTIONS", head=3)
+    _two_line(blocks, lines, _esc(label), head=4)
+    if not data:
+        _two_line(blocks, lines, "No resolved predictions yet. Vote in a battle poll!")
+        return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+    for row in [
+        f'Predictions: {data["total"]}  ·  Correct: {data["correct"]}  ·  '
+        f'Wrong: {data["incorrect"]}',
+        f'Accuracy: {data["accuracy"]}%',
+        f'Current streak: {data["current_streak"]}  ·  Best streak: {data["best_streak"]}',
+        f'Correct against the crowd: {data["unpopular_correct"]}',
+    ]:
+        _two_line(blocks, lines, _esc(row))
+    if data.get("most_supported_name"):
+        _two_line(blocks, lines, _esc(
+            f'Most backed: {data["most_supported_name"]} '
+            f'({data["most_supported_count"]} times)'))
+    wk, se = data.get("weekly"), data.get("seasonal")
+    if wk:
+        _two_line(blocks, lines, _esc(f'Weekly predictor rank: #{wk["rank"]}/{wk["total"]}'))
+    if se:
+        _two_line(blocks, lines, _esc(f'Seasonal predictor rank: #{se["rank"]}/{se["total"]}'))
+    _two_line(blocks, lines, "Final votes at poll close count — no wagering, ever.")
+    return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+
+
+async def predict_stats(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    # Self, an @username, or a replied-to user — resolve to their Telegram id.
+    msg = update.effective_message
+    args = (msg.text or "").split()[1:] if msg and msg.text else []
+    reply = getattr(msg, "reply_to_message", None)
+    target_tg, label = update.effective_user.id, "Your predictions"
+    if args and args[0].startswith("@"):
+        found = _lookup_user(username=args[0])
+        if not found:
+            await msg.reply_text("No such manager.")
+            return
+        target_tg, label = found[1], f'{args[0]}'
+    elif reply and getattr(reply, "from_user", None):
+        target_tg = reply.from_user.id
+        label = reply.from_user.first_name or "Their predictions"
+    blocks, fallback, markup = _predict_stats_view(chat, target_tg, label)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
 def _titles_equip(chat, owner_tg, action, idx):
     """Apply an equip/unequip action, then re-render. Returns (view, alert)."""
     mid = _self_manager(owner_tg)
@@ -2051,7 +2123,11 @@ def register(app):
     app.add_handler(CommandHandler("hittitles",titles))
     app.add_handler(CommandHandler("hitchallenges",challenges))
     app.add_handler(CommandHandler(["hitchampions","hitweekly"],champions))
+    app.add_handler(CommandHandler("hitpredictstats",predict_stats))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
+    # Records spectator predictions on the HitFest winner poll only (the handler
+    # ignores every other poll); needs "poll_answer" in the bot's allowed_updates.
+    app.add_handler(PollAnswerHandler(poll_answer))
     if app.job_queue:
         app.job_queue.run_repeating(sweep,interval=2,first=2,name="hitfest_sweep")

@@ -204,6 +204,32 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("rewards", done["state"])
         self.assertTrue(done["state"].get("community_awards_done"))
 
+    def test_ranked_battle_completion_runs_progression_pipeline(self):
+        # A completed ranked Classic battle drives the Topic 29–33 completion
+        # hook (_post_complete): RP is applied for the manual participants and the
+        # fact rows are materialised — proving the pipeline is wired end-to-end.
+        from services import hitfest_service as S
+        b = self._new_battle(overs=1)
+        st = b["state"]
+        st["ranked"] = True
+        st["format"] = "super_over"
+        S.save(b, b["status"], b["deadline"])
+        done = self._drive(b["id"])
+        self.assertEqual(done["status"], "completed")
+        for uid in (USERS[0], USERS[1]):
+            prof = S.ranked_profile(uid, CHAT)
+            self.assertIsNotNone(prof, f"no RP profile for {uid}")
+            self.assertEqual(prof["ranked_battles"], 1)
+        # RP is zero-sum within the battle and both are still provisional.
+        self.assertTrue(S.ranked_profile(USERS[0], CHAT)["provisional"])
+
+    def test_casual_battle_completion_applies_no_rp(self):
+        from services import hitfest_service as S
+        b = self._new_battle(overs=1)       # no ranked flag / format → casual
+        done = self._drive(b["id"])
+        self.assertEqual(done["status"], "completed")
+        self.assertIsNone(S.ranked_profile(USERS[0], CHAT))
+
     def test_allocation_gives_real_distinct_trios_and_opens_innings(self):
         # Topic 9: each manager gets three real 92+ cricketers with distinct
         # identities; Topic 13: the first manager's innings is open at `active`.

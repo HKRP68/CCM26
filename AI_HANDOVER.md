@@ -110,17 +110,60 @@ Baseline before the batch: **104 passed** across the four HitFest suites.
     current-week excluded from finalization, shown live). Full HitFest run
     **128 passed** (104 + 24).
 
-- **Pending**: Topic 33 (prediction prerequisite + `/hitpredictstats`); docs;
-  final shared-consumer regression.
+- **Topic 33 — Spectator prediction statistics (done)**
+  - **Prerequisite built.** `handlers/hitfest.py` `_sync_polls`: the winner-
+    prediction poll is opened `is_anonymous=False` (the post-battle poll stays
+    anonymous), so per-user votes arrive as `poll_answer` updates.
+    `bot.py` `allowed_updates` (~L3189) gains `"poll_answer"` (additive).
+  - `services/hitfest_service.py`: `find_prediction_battle(session, poll_id)`
+    (scoped lookup — the 0–1 live battles whose `prediction_poll.poll_id` matches,
+    ignores every non-HitFest poll), `record_prediction(...)` (upsert on unique
+    `(poll_id,voter_tg)`; last vote before close wins; an empty retraction clears
+    the row), `resolve_predictions(battle)` at completion (marks each vote
+    correct/incorrect vs the ACTUAL champion = standings rank-1 tgs, `resolved`,
+    `unpopular` when the winner wasn't the crowd favourite; cancelled/void battles
+    never reach completion so their predictions stay unresolved and are excluded),
+    `prediction_stats_for(manager_tg, chat)` + `_predictor_rank`. Wired into
+    `_post_complete`.
+  - `services/hitfest_stats.py`: `prediction_stats(rows)` (pure: total/correct/
+    incorrect/accuracy/current & best streak/unpopular-correct/most-backed manager;
+    ordered by `created_at,battle_id`).
+  - `handlers/hitfest.py`: scoped `PollAnswerHandler(poll_answer)` registered in
+    `register(app)` (records only the HitFest prediction poll); `/hitpredictstats`
+    (self, `@username` or reply) with weekly/seasonal predictor rank. **No
+    wagering / entry fees anywhere.**
+  - Tests: `tests/test_hitfest_progression.py` +6 (prediction_stats math: final-
+    vote-wins, streaks, unpopular-correct, cancelled excluded; DB:
+    `find_prediction_battle` scoping, `record_prediction` last-vote-wins +
+    retraction, `resolve_predictions` vs actual champion idempotent).
+    `tests/test_hitfest_lifecycle.py` +2 end-to-end hook proofs
+    (`test_ranked_battle_completion_runs_progression_pipeline`,
+    `test_casual_battle_completion_applies_no_rp`). Full HitFest run
+    **134 passed** (104 + 30).
 
-- **Exact next step**: Topic 33 — non-anonymous prediction poll
-  (`is_anonymous=False` in `_sync_polls`), add `"poll_answer"` to
-  `bot.py:3189` `allowed_updates`, a scoped `PollAnswerHandler` in
-  `handlers/hitfest.register` recording only HitFest prediction polls into
-  `HitFestPrediction` (last vote wins; retraction clears),
-  `hitfest_service.resolve_predictions` at completion (actual champion vs each
-  vote; `unpopular` when the winner wasn't the crowd favourite; cancelled/void
-  excluded), `hitfest_stats.prediction_stats(rows)`, `/hitpredictstats`.
+- **Validation (final, this batch)**
+  - HitFest suites: **134 passed** (`test_hitfest.py`, `test_hitfest_lifecycle.py`,
+    `test_hitfest_arcade.py`, `test_hitfest_stats.py`, `test_hitfest_progression.py`);
+    progression file alone = 28.
+  - Engine/arcade/probability byte-unchanged: `git diff --stat 6fbc5fc` on
+    `hitfest_ball.py`, `hitfest_arcade.py`, `probability_engine.py`,
+    `super_over_boundaries.py`, `hitfest_engine.py` → empty.
+  - Shared-consumer regression (`button_access` + `impact_button_ownership`):
+    **44 passed** (the `hfr:` consumer unaffected). A broad
+    `-k "super_over or button_access or probability or community_xp or season"`
+    run → 13 failed / 591 passed, **all pre-existing**: the 5 `test_super_over*`
+    failures are IDENTICAL with this batch `git stash`-ed at clean HEAD `9036080`,
+    and the 8 `test_league_seasons*`/`test_tournament_*` failures are the
+    documented `tests/_module_swap.py` cross-suite pollution (CLAUDE.md). **0 new.**
+  - No live Telegram client here — poll/handler/command behaviour is proven by
+    FakeBot/unit tests and labelled as such.
+
+- **Known limitation (documented in the plan)**: RP is a real rating with an
+  exploit surface; mitigated by eligibility gates + ledger idempotency +
+  familiarity-damped repeat gains, but it cannot fully defeat determined
+  alt-account collusion without identity signals the bot does not have.
+
+- **Pending**: nothing in topics 29–33. Next batch = topics 34+.
 
 ---
 
