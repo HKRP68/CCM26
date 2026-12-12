@@ -226,3 +226,50 @@ to rich HTML via `rich_message_html.render`, then to a compact always-valid HTML
 fallback carrying the same first-screen numbers; no second scoreboard is ever sent
 on an edit failure. Rendered examples are unit/snapshot tests, **not live-client
 screenshots** (no live Telegram client was available).
+
+**Auto-pinned centre, polls, spectators & drama (topics 16–20).** Presentation
+and engagement only — no probability, lifecycle or scoring change; the ball
+engine still gets `so_confidence=None` and empty trait lists.
+
+- *Rich text (16).* `publish` sends exactly ONE representation: a native rich
+  edit, which degrades to rich HTML inside `rich_message`, else a single compact
+  `edit_message_text(fallback)`; it re-posts only when the message is gone
+  (not-found / can't-be-edited) and swallows transient errors for the sweeper to
+  retry — it never emits two scorecards.
+- *Pinned Live Battle Centre (17).* The one canonical message is silently pinned
+  on first publish (`pin_chat_message(disable_notification=True)`), tracked in
+  `state["pin"]`; a reconstructed message re-pins (old one unpinned); pin
+  failures are logged and never block play, and pin attempts are bounded. On a
+  terminal status `hitfest_service.save` schedules cleanup by reusing the
+  `deadline` column (`hitfest.pin_retain_seconds`, default 300s; cancelled/
+  expired lobbies promptly), `due()` keeps terminal+deadline>0 battles sweepable,
+  and the sweeper's `_pin_cleanup` unpins ONLY the HitFest message (never a
+  blanket unpin, so unrelated pins are safe), marks it cleaned and clears the
+  deadline.
+- *Polls (18, `services/hitfest_polls.py`).* One winner-prediction poll opens at
+  the `prediction` phase (anonymous, single-choice, options = manager names) and
+  is stopped before the first competitive delivery; the crowd pick is resolved
+  from the aggregate per-option `voter_count` at close (`resolve`, ties → every
+  top manager, no votes → no pick). A void battle cancels scoring. One optional
+  post-battle community rematch poll is sent at completion
+  (`hitfest.post_poll`, default on). Lobbies outside Telegram's 2..10 option
+  range skip the poll with a reported reason. **Aggregate-at-close only** —
+  per-user prediction stats would need the bot to receive `poll_answer` updates
+  (`bot.py` `allowed_updates`), a bot-wide change left as a deferred prerequisite.
+  No betting/wagering. Every poll call is guarded so a poll failure never blocks
+  gameplay.
+- *Spectators (19).* The card invites **native** Telegram reactions (🔥 🚀 🐐 😂 💀);
+  the bot does not process or tally them — zero infra change, no gameplay effect,
+  no locks. Spectators follow the pinned centre, see provisional standings and
+  scorecards in the expandable sections, and predict/vote only through the native
+  polls. They never hit a `hf:` gameplay callback, so ownership and the global
+  match lock are untouched.
+- *Drama engine (20, `services/hitfest_drama.py`).* Pure, evidence-based
+  announcements + a displayed, bounded momentum badge (every manager starts
+  neutral). `over_achievements` reads committed deliveries (On Fire, Six
+  Hat-Trick, Total Destruction, Ice Cold); `round_achievements` reads completed
+  round summaries (Personal Best, Untouchable, Double Disaster, provisional New
+  Leader). Achievements needing information the committed record does not carry
+  unambiguously (Comeback King, Giant Slayer, Record Breaker) are omitted rather
+  than fabricated. Nothing is fed to the ball engine — no probability change —
+  and lead changes stay provisional until all managers finish.

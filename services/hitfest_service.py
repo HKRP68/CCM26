@@ -46,6 +46,19 @@ def save(b, status=None, deadline=None):
     try:
         status = status or b["status"]
         deadline = b["deadline"] if deadline is None else deadline
+        # Topic 17: when a battle first enters a terminal status while its
+        # canonical message is still pinned, schedule the pin cleanup by reusing
+        # the deadline column (no schema change). Completed battles keep the
+        # result pinned for the configured retain window; a cancelled/expired
+        # lobby is unpinned promptly. ``due()`` keeps terminal+deadline>0 battles
+        # sweepable; the handler's async sweep does the targeted unpin.
+        pin = (b["state"] or {}).get("pin")
+        if (status in E.TERMINAL and pin and pin.get("pinned")
+                and not pin.get("cleaned") and not pin.get("cleanup_at")):
+            now = int(time.time())
+            retain = 0 if status in ("cancelled", "expired") else int(pin.get("retain") or 0)
+            pin["cleanup_at"] = now + retain
+            deadline = pin["cleanup_at"] if retain > 0 else now + 1
         values = dict(status=status, revision=b["revision"]+1, deadline=deadline,
                       state_json=json.dumps(b["state"]))
         # Free the one-live-battle-per-group slot (which gates global match
@@ -82,13 +95,17 @@ def message_ids(b, **values):
 def due():
     s = get_session()
     try:
-        from sqlalchemy import or_
+        from sqlalchemy import or_, and_
         # The async reward/award tail (results → rewarding → awards) must keep
         # being swept after the slot is freed, so match on those statuses too.
+        # A terminal battle with a scheduled pin cleanup (deadline > 0, Topic 17)
+        # also stays sweepable until its pin is retired.
         return [r[0] for r in s.query(HitFestBattle.id).filter(or_(
             HitFestBattle.active_slot.isnot(None),
             HitFestBattle.rendered_revision < HitFestBattle.revision,
-            HitFestBattle.status.in_(E.ASYNC_TAIL))).all()]
+            HitFestBattle.status.in_(E.ASYNC_TAIL),
+            and_(HitFestBattle.status.in_(E.TERMINAL),
+                 HitFestBattle.deadline > 0))).all()]
     finally:
         s.close()
 

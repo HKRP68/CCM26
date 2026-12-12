@@ -10,6 +10,8 @@ from telegram.ext import CommandHandler, CallbackQueryHandler
 from services import hitfest_engine as E, hitfest_service as S, rich_message as R
 from services import hitfest_modes as M
 from services import hitfest_arena as A
+from services import hitfest_polls as P
+from services import hitfest_drama as D
 
 logger = logging.getLogger(__name__)
 _locks = {}
@@ -104,6 +106,41 @@ def afk_seconds():
         return max(1, int(_cfg("hitfest.afk_seconds", 2)))
     except (TypeError, ValueError):
         return 2
+
+
+def pin_retain_seconds():
+    """How long the result pin is retained after a battle completes before the
+    sweeper unpins ONLY the HitFest message (Topic 17; default 5 minutes)."""
+    try:
+        return max(0, int(_cfg("hitfest.pin_retain_seconds", 300)))
+    except (TypeError, ValueError):
+        return 300
+
+
+def post_poll_enabled():
+    """Whether the single optional post-battle community rematch poll is sent
+    (Topic 18; host/admin-configurable, on by default)."""
+    try:
+        return bool(_cfg("hitfest.post_poll", True))
+    except Exception:
+        return True
+
+
+# Pin attempts are bounded so a chat where the bot lacks pin permission is not
+# retried on every render (the pin failure never blocks gameplay either way).
+_PIN_MAX_TRIES = 3
+
+# Topic 19: spectators follow the pinned centre and react with NATIVE Telegram
+# reactions. The bot does not process or tally them (zero infra change, no
+# gameplay effect, no locks) — this line only invites them.
+SPECTATOR_LINE = "👀 Spectators — react: 🔥 On Fire · 🚀 Massive Hit · 🐐 GOAT · 😂 What a Shot · 💀 Destroyed"
+
+
+def _name_for_tg(s, tg):
+    for p in (s.get("players") or []):
+        if p.get("tg") == tg:
+            return p.get("name", "Manager")
+    return "Manager"
 
 
 def _delivery_deadline(state, now):
@@ -354,9 +391,37 @@ def _d_intel(s, status):
 
 
 def _d_predictions(s, status):
-    poll = ("open" if status == "prediction"
-            else "closed" if s.get("prediction_closed") else "not opened")
-    lines = [R.paragraph(f'Predictions: {poll}')]
+    lines = []
+    pp = s.get("prediction_poll")
+    if status == "prediction":
+        lines.append(R.paragraph("🔮 Winner-prediction poll is OPEN — cast your vote below!"))
+    elif pp and pp.get("closed") and isinstance(pp.get("result"), dict):
+        res = pp["result"]
+        if res.get("void"):
+            lines.append(R.paragraph("🔮 Prediction poll cancelled — battle void."))
+        elif res.get("winner_tgs"):
+            names = ", ".join(_name_for_tg(s, tg) for tg in res["winner_tgs"])
+            tie = " (tie)" if len(res["winner_tgs"]) > 1 else ""
+            votes = res.get("top", 0)
+            lines.append(R.paragraph(
+                f'🔮 Crowd pick{tie}: {names} — {votes} vote{"" if votes == 1 else "s"}'))
+        else:
+            lines.append(R.paragraph("🔮 Prediction poll closed — no votes cast."))
+    elif pp and pp.get("skipped"):
+        why = "lobby size" if pp["skipped"] == "lobby_size" else "unavailable"
+        lines.append(R.paragraph(f'🔮 Prediction poll skipped ({why}).'))
+    else:
+        poll = "closed" if s.get("prediction_closed") else "not opened"
+        lines.append(R.paragraph(f'Predictions: {poll}'))
+    # Evidence-based drama highlights (Topic 20) — provisional until all finish.
+    try:
+        drama = D.round_achievements(s)
+    except Exception:
+        drama = []
+    for a in drama[-6:]:
+        lines.append(R.paragraph("• " + a["label"]))
+    if s.get("post_poll") and not s["post_poll"].get("skipped"):
+        lines.append(R.paragraph("🔁 Community rematch poll is open below."))
     if s.get("last"):
         lines.append(R.paragraph("Latest: " + s["last"]))
     return R.details(R.bold("▸ Predictions & highlights"), lines)
@@ -528,6 +593,19 @@ def _render_active(b, blocks, lines):
             blocks.append(R.paragraph([R.bold(hl["text"])]))
         lines.append(hl["text"])
 
+    # ── Drama engine (Topic 20): evidence-based achievements + momentum badge.
+    # Announcements only — nothing here changes probabilities. Every manager
+    # starts neutral; the badge reads committed deliveries alone.
+    over = s.get("over") or []
+    ach = D.over_achievements(over)
+    if ach:
+        txt = "  ·  ".join(a["label"] for a in ach)
+        blocks.append(R.paragraph([R.bold(txt)]))
+        lines.append(txt)
+    mo = D.momentum(over)
+    blocks.append(R.paragraph(f'Momentum: {mo["label"]}'))
+    lines.append(f'Momentum: {mo["label"]}')
+
     # ── At the crease (two active batsmen, reserve noted) ──
     if inn is not None:
         trio = p.get("trio") or []
@@ -599,6 +677,8 @@ def _render_active(b, blocks, lines):
         dt = f'⚡ Double Trouble: {raw}/10 · projected {raw + E.double_adjustment(raw)}'
         blocks.append(R.paragraph(dt))
         lines.append(dt)
+    blocks.append(R.paragraph([R.italic(SPECTATOR_LINE)]))
+    lines.append(SPECTATOR_LINE)
 
 
 def _render_result(b, blocks, lines):
@@ -621,6 +701,137 @@ def _render_result(b, blocks, lines):
         row = f'{medals.get(rank, f"{rank}.")} {p["name"]} — {E.total(p)}/{p["wickets"]} ({A.over_notation(p["balls"])}){reward}'
         blocks.append(R.paragraph(row))
         lines.append(row)
+    if final:
+        blocks.append(R.paragraph([R.italic(SPECTATOR_LINE)]))
+        lines.append(SPECTATOR_LINE)
+
+
+async def _unpin(bot, chat, message_id):
+    """Unpin exactly ONE message (ours), never a blanket unpin, so unrelated
+    tournament / admin / community pins are untouched. Best-effort."""
+    if not message_id:
+        return
+    try:
+        await bot.unpin_chat_message(chat_id=chat, message_id=message_id)
+    except TelegramError:
+        logger.info("HitFest unpin failed for %s/%s", chat, message_id, exc_info=True)
+
+
+async def _sync_pins(bot, b):
+    """Auto-pin the one canonical battle message and track its id for cleanup
+    (Topic 17). Silent pin; a permission/HTTP failure is logged and never blocks
+    gameplay; a message reconstructed by ``publish`` is re-pinned (old one
+    unpinned). Mutates ``b["state"]`` in place; the caller persists it. Returns
+    True when the pin state changed and must be saved."""
+    s, mid = b["state"], b["score"]
+    if not mid:
+        return False
+    pin = s.get("pin")
+    if pin is None:
+        pin = s["pin"] = dict(msg=mid, pinned=False, retain=pin_retain_seconds(),
+                              cleanup_at=None, cleaned=False, tries=0)
+    if pin.get("cleaned"):
+        return False
+    changed = False
+    # The canonical message was reconstructed (deleted & re-posted): retire the
+    # obsolete pin and pin the new message.
+    if pin.get("msg") != mid:
+        if pin.get("pinned"):
+            await _unpin(bot, b["chat"], pin.get("msg"))
+        pin.update(msg=mid, pinned=False, tries=0)
+        changed = True
+    # Pin once; never re-pin an already-pinned message. Bounded retries so a
+    # chat without pin permission is not hammered on every render.
+    if not pin.get("pinned") and pin.get("tries", 0) < _PIN_MAX_TRIES:
+        pin["tries"] = pin.get("tries", 0) + 1
+        changed = True
+        try:
+            await bot.pin_chat_message(chat_id=b["chat"], message_id=mid,
+                                       disable_notification=True)
+            pin["pinned"] = True
+        except TelegramError:
+            logger.info("HitFest pin failed for %s/%s (permission?)",
+                        b["chat"], mid, exc_info=True)
+    return changed
+
+
+async def _stop_poll_safe(bot, chat, message_id):
+    try:
+        return await bot.stop_poll(chat_id=chat, message_id=message_id)
+    except TelegramError:
+        logger.info("HitFest stop_poll failed for %s/%s", chat, message_id, exc_info=True)
+        return None
+
+
+async def _sync_polls(bot, b):
+    """Open the winner-prediction poll at the ``prediction`` phase, close it (and
+    resolve the crowd pick from aggregate counts) before the first competitive
+    delivery, and send the single optional post-battle community poll at
+    completion (Topic 18). Aggregate-at-close only — no per-user tracking. Every
+    Telegram call is guarded so a poll failure never blocks gameplay. Mutates
+    ``b["state"]``; returns True when poll state changed and must be saved."""
+    s, status = b["state"], b["status"]
+    changed = False
+    pred = s.get("prediction_poll")
+    if status == "prediction" and pred is None and not s.get("prediction_closed"):
+        spec = P.prediction_spec(s, b["id"])
+        if not spec:
+            s["prediction_poll"] = dict(skipped="lobby_size")
+        else:
+            try:
+                msg = await bot.send_poll(b["chat"], spec["question"], spec["options"],
+                                          is_anonymous=True, allows_multiple_answers=False)
+                s["prediction_poll"] = dict(poll_id=msg.poll.id, msg=msg.message_id,
+                                            option_tgs=spec["option_tgs"],
+                                            closed=False, result=None)
+            except TelegramError:
+                logger.info("HitFest prediction poll open failed", exc_info=True)
+                s["prediction_poll"] = dict(skipped="error")
+        changed = True
+    elif pred and pred.get("poll_id") and not pred.get("closed"):
+        # Close before the first delivery. A void battle cancels scoring.
+        if status in ("cancelled", "expired"):
+            await _stop_poll_safe(bot, b["chat"], pred["msg"])
+            pred["closed"] = True
+            pred["result"] = dict(void=True)
+            changed = True
+        elif status != "prediction":
+            poll = await _stop_poll_safe(bot, b["chat"], pred["msg"])
+            counts = [o.voter_count for o in poll.options] if poll else []
+            pred["closed"] = True
+            pred["result"] = P.resolve(pred.get("option_tgs") or [], counts)
+            changed = True
+    # One optional post-battle community rematch poll, at completion.
+    if status == "completed" and post_poll_enabled() and s.get("post_poll") is None:
+        spec = P.post_battle_spec(s, b["id"])
+        try:
+            msg = await bot.send_poll(b["chat"], spec["question"], spec["options"],
+                                      is_anonymous=True, allows_multiple_answers=False)
+            s["post_poll"] = dict(poll_id=msg.poll.id, msg=msg.message_id)
+        except TelegramError:
+            logger.info("HitFest post-battle poll failed", exc_info=True)
+            s["post_poll"] = dict(skipped="error")
+        changed = True
+    return changed
+
+
+async def _pin_cleanup(bot, b):
+    """Retire the result pin once its retain window has elapsed (Topic 17): unpin
+    ONLY the HitFest message, mark it cleaned and clear the cleanup deadline so
+    the battle leaves the sweep set. Idempotent; a failure simply retries next
+    sweep. ``b`` is a terminal snapshot."""
+    s = b["state"]
+    pin = s.get("pin")
+    if not pin or not pin.get("pinned") or pin.get("cleaned"):
+        return
+    now = int(time.time())
+    if pin.get("cleanup_at") is None or now < pin["cleanup_at"]:
+        return
+    await _unpin(bot, b["chat"], pin.get("msg"))
+    pin["pinned"] = False
+    pin["cleaned"] = True
+    # Persist without bumping the revision (no re-render of the final card).
+    S.message_ids(b, deadline=0, state_json=json.dumps(s))
 
 
 async def publish(bot, b):
@@ -650,7 +861,16 @@ async def publish(bot, b):
         msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=markup)
         if not S.message_ids(b, score_message=msg.message_id):
             return
+        b["score"] = msg.message_id
+    # Auto-pin the canonical message and drive the prediction / post-battle polls.
+    # Both mutate state and both are fully guarded — a pin or poll failure here
+    # must never stop the battle.
+    state_dirty = False
+    state_dirty |= await _sync_pins(bot, b)
+    state_dirty |= await _sync_polls(bot, b)
     values = {"rendered_revision": b["revision"]}
+    if state_dirty:
+        values["state_json"] = json.dumps(b["state"])
     if b["status"] == "active" and not b["deadline"]:
         # Start the delivery timer only now that usable controls are published,
         # and commit the delivery's identity (battle/round/participant/sequence/
@@ -911,6 +1131,9 @@ async def sweep(context):
                 b = await asyncio.to_thread(_sweep_one, bid)
                 if b and b["rendered"] != b["revision"]:
                     await show(context.bot, b)
+                # Retire the result pin once the retain window elapses (Topic 17).
+                if b and b["status"] in E.TERMINAL:
+                    await _pin_cleanup(context.bot, b)
         except Exception:
             logger.exception("HitFest recovery failed for %s", bid)
 

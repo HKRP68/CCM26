@@ -439,3 +439,117 @@ def test_mode_registry_experimental_modes_disabled():
     # Standard HitFest defaults: six legal balls, two wickets, three batsmen.
     so = M.get("super_over")
     assert (so["legal_balls"], so["wickets"], so["batsmen"]) == (6, 2, 3)
+
+
+# ── Topics 18 & 20: polls (aggregate-at-close) and the drama engine ───────────
+
+def _six(batter=0):
+    return dict(outcome="6", runs=6, legal=True, batter=batter, auto=False)
+
+
+def _ball(outcome, runs, legal=True, batter=0):
+    return dict(outcome=outcome, runs=runs, legal=legal, batter=batter, auto=False)
+
+
+def test_drama_over_achievements_are_evidence_based():
+    from services import hitfest_drama as D
+    # Three consecutive boundaries (not all sixes) → On Fire, not a six hat-trick.
+    on_fire = [_ball("4", 4), _ball("6", 6), _ball("4", 4)]
+    kinds = {a["kind"] for a in D.over_achievements(on_fire)}
+    assert "on_fire" in kinds and "six_hat_trick" not in kinds
+    # Three consecutive sixes → Six Hat-Trick (supersedes the generic streak).
+    hat = [_ball("1", 1), _six(), _six(), _six()]
+    kinds = {a["kind"] for a in D.over_achievements(hat)}
+    assert "six_hat_trick" in kinds and "on_fire" not in kinds
+    # Six sixes in six legal balls → Total Destruction + Ice Cold (last-ball boundary).
+    allsix = [_six() for _ in range(6)]
+    kinds = {a["kind"] for a in D.over_achievements(allsix)}
+    assert {"six_hat_trick", "total_destruction", "ice_cold"} <= kinds
+    # No streak claimed without the evidence.
+    assert D.over_achievements([_ball("1", 1), _ball("0", 0)]) == []
+    # Extras never count toward a streak (wide between boundaries breaks it).
+    broken = [_six(), _ball("wide", 1, legal=False), _six()]
+    assert all(a["kind"] != "on_fire" for a in D.over_achievements(broken))
+
+
+def test_drama_momentum_starts_neutral_and_is_bounded():
+    from services import hitfest_drama as D
+    assert D.momentum([])["label"] == "▶ Neutral"           # every manager starts neutral
+    assert D.momentum([])["level"] == 0
+    hot = D.momentum([_six(), _six()])
+    assert hot["level"] == 2 and "On Fire" in hot["label"]
+    cold = D.momentum([_ball("wicket", 0), _ball("0", 0)])
+    assert cold["level"] <= -1
+    # Bounded regardless of how many boundaries pile up (display only).
+    assert D.momentum([_six() for _ in range(10)])["level"] == 2
+
+
+def test_drama_round_achievements_from_committed_summaries():
+    from services import hitfest_drama as D
+
+    def pl(tg, name, rounds):
+        p = E.participant(tg, tg, name)
+        p["rounds"] = [dict(round=r, runs=rn, wkts=w, extras=0, bat=[]) for r, rn, w in rounds]
+        return p
+
+    # A: R0 20/0, R1 10/2  · B: R0 15/0, R1 40/0
+    a = pl(1, "A", [(0, 20, 0), (1, 10, 2)])
+    b = pl(2, "B", [(0, 15, 0), (1, 40, 0)])
+    s = dict(players=[a, b], overs=2, round=1)
+    ach = D.round_achievements(s)
+    kinds = {(x["kind"], x["who"]) for x in ach}
+    assert ("untouchable", "A") in kinds            # A R0 no wicket
+    assert ("double_disaster", "A") in kinds        # A lost both wickets R1
+    assert ("personal_best", "B") in kinds          # B 40 > previous best 15
+    assert ("new_leader", "B") in kinds             # B (55) overtakes A (30) after R1
+    # First round can never be a personal best (no prior best to beat).
+    assert not any(x["kind"] == "personal_best" and x["round"] == 0 for x in ach)
+
+
+def test_prediction_poll_spec_maps_options_to_managers():
+    from services import hitfest_polls as P
+    s = dict(players=[dict(tg=11, name="Alice"), dict(tg=22, name="Bob")])
+    spec = P.prediction_spec(s, 108)
+    assert spec["options"] == ["Alice", "Bob"]
+    assert spec["option_tgs"] == [11, 22]
+    assert "108" in spec["question"]
+
+
+def test_prediction_poll_skipped_outside_two_to_ten():
+    from services import hitfest_polls as P
+    assert P.prediction_spec(dict(players=[dict(tg=1, name="Solo")]), 1) is None
+    big = dict(players=[dict(tg=i, name=f"M{i}") for i in range(11)])
+    assert P.prediction_spec(big, 1) is None
+
+
+def test_prediction_resolve_ties_and_no_votes():
+    from services import hitfest_polls as P
+    # Clear winner.
+    r = P.resolve([11, 22, 33], [1, 5, 2])
+    assert r["winner_tgs"] == [22] and r["top"] == 5
+    # Tie → every top manager.
+    r = P.resolve([11, 22, 33], [4, 4, 1])
+    assert set(r["winner_tgs"]) == {11, 22} and r["top"] == 4
+    # No votes → no fabricated pick.
+    r = P.resolve([11, 22], [0, 0])
+    assert r["winner_tgs"] == [] and r["top"] == 0
+
+
+def test_post_battle_spec_is_single_unmapped_poll():
+    from services import hitfest_polls as P
+    spec = P.post_battle_spec(dict(players=[]), 7)
+    assert "7" in spec["question"] and len(spec["options"]) == 2
+    assert spec["option_tgs"] == []        # community poll, not mapped to managers
+
+
+# ── Topic 16: one compact HTML fallback, never two representations ────────────
+
+def test_render_returns_single_compact_html_fallback():
+    import handlers.hitfest as H
+    b = dict(id=5, chat=-100, status="setup", revision=1, deadline=9999999999,
+             state=dict(owner=1, players=[], ranked=False, v=3), score=None, control=None,
+             rendered=0)
+    blocks, fallback = H.render(b)
+    assert isinstance(fallback, str) and fallback.count("<b>") >= 1
+    assert len(fallback) < 4096          # fits one Telegram message, compact
+    assert "<script" not in fallback.lower()

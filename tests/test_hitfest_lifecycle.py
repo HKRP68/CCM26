@@ -557,5 +557,236 @@ class RegistrationTests(unittest.TestCase):
         self.assertIsNone(S.load(chat=CHAT))              # slot freed
 
 
+class PresentationTests(unittest.TestCase):
+    """Topics 16–18: one compact representation, auto-pin + cleanup, polls."""
+
+    def tearDown(self):
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+
+    def _battle(self, status, extra=None):
+        """A real battle row carrying a crafted state at ``status`` (so
+        ``publish`` can persist via message_ids and exercise pin/poll sync)."""
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        st = b["state"]
+        st.update(mode="classic", overs=1, round=0, index=0, over=[], double=False,
+                  players=[E.participant(970_100_001, USERS[0], "Alice"),
+                           E.participant(970_100_002, USERS[1], "Bob")])
+        if extra:
+            st.update(extra)
+        S.save(b, status, int(time.time()) + 300)
+        return S.load(battle_id=b["id"])
+
+    def _run(self, coro):
+        import asyncio
+        return asyncio.run(coro)
+
+    def _no_rich(self):
+        """Force the compact-HTML transport so the FakeBot's send/edit methods are
+        the ones exercised (Topic 16's single-representation path)."""
+        import config
+        prev = getattr(config, "RICH_TEXT_ENABLED", True)
+        config.RICH_TEXT_ENABLED = False
+        return prev
+
+    def test_pins_canonical_message_once_and_sends_one_representation(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        prev = self._no_rich()
+        try:
+            b = self._battle("registration")
+            bot = _FakeBot()
+            self._run(H.publish(bot, b))
+            # Exactly one message, pinned exactly once (silent), no second card.
+            self.assertEqual(len(bot.sent), 1)
+            self.assertEqual(bot.edits, 0)
+            self.assertEqual(bot.pins, [bot.sent[0]["message_id"]])
+            self.assertTrue(bot.pins_silent[0])
+            after = S.load(battle_id=b["id"])
+            self.assertTrue(after["state"]["pin"]["pinned"])
+            # A second publish edits in place and does NOT re-pin.
+            self._run(H.publish(bot, after))
+            self.assertEqual(len(bot.sent), 1)          # still one message
+            self.assertEqual(len(bot.pins), 1)          # pinned once only
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+    def test_pin_failure_never_blocks_and_is_bounded(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        prev = self._no_rich()
+        try:
+            b = self._battle("registration")
+            bot = _FakeBot(fail_pin=True)
+            self._run(H.publish(bot, b))               # must not raise
+            self.assertEqual(len(bot.sent), 1)         # gameplay message still posted
+            after = S.load(battle_id=b["id"])
+            self.assertFalse(after["state"]["pin"]["pinned"])
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+    def test_prediction_poll_opens_and_closes_before_play(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        prev = self._no_rich()
+        try:
+            b = self._battle("prediction")
+            bot = _FakeBot()
+            self._run(H.publish(bot, b))
+            self.assertEqual(len(bot.polls), 1)                 # one prediction poll
+            poll = bot.polls[0]
+            self.assertIn("WIN HITFEST", poll["question"])
+            self.assertEqual(poll["options"], ["Alice", "Bob"])
+            saved = S.load(battle_id=b["id"])["state"]["prediction_poll"]
+            self.assertEqual(saved["option_tgs"], [970_100_001, 970_100_002])
+            self.assertFalse(saved["closed"])
+            # Crowd votes Bob 3, Alice 1 — resolved from aggregate counts at close.
+            bot.poll_counts[poll["mid"]] = [1, 3]
+            after = S.load(battle_id=b["id"])
+            S.save(after, "batting_order", 0)                   # play about to start
+            after = S.load(battle_id=after["id"])
+            self._run(H.publish(bot, after))
+            self.assertEqual(bot.stopped, [poll["mid"]])        # closed before first ball
+            res = S.load(battle_id=b["id"])["state"]["prediction_poll"]
+            self.assertTrue(res["closed"])
+            self.assertEqual(res["result"]["winner_tgs"], [970_100_002])  # Bob
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+    def test_oversized_lobby_skips_the_poll_with_a_reason(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        prev = self._no_rich()
+        try:
+            b = self._battle("prediction")
+            # 11 managers → outside Telegram's 2..10 option range.
+            b["state"]["players"] = [E.participant(1000 + i, 1000 + i, f"M{i}")
+                                     for i in range(11)]
+            S.save(b, "prediction", int(time.time()) + 300)
+            b = S.load(battle_id=b["id"])
+            bot = _FakeBot()
+            self._run(H.publish(bot, b))
+            self.assertEqual(bot.polls, [])                     # no poll sent
+            self.assertEqual(S.load(battle_id=b["id"])["state"]["prediction_poll"]["skipped"],
+                             "lobby_size")
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+    def test_completed_sends_one_post_battle_poll(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        prev = self._no_rich()
+        try:
+            b = self._battle("completed", dict(rewards={}))
+            bot = _FakeBot()
+            self._run(H.publish(bot, b))
+            self.assertEqual(len(bot.polls), 1)
+            self.assertIn("Rematch", bot.polls[0]["question"])
+            # Idempotent: a re-publish does not send a second post-battle poll.
+            after = S.load(battle_id=b["id"])
+            self._run(H.publish(bot, after))
+            self.assertEqual(len(bot.polls), 1)
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+    def test_pin_cleanup_unpins_only_the_hitfest_message_after_retain(self):
+        import config, json
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        prev = self._no_rich()
+        try:
+            b = self._battle("registration")
+            bot = _FakeBot()
+            self._run(H.publish(bot, b))               # pin it
+            mid = bot.sent[0]["message_id"]
+            b = S.load(battle_id=b["id"])
+            # Completing schedules the cleanup via the deadline column.
+            S.save(b, "completed", 0)
+            b = S.load(battle_id=b["id"])
+            self.assertEqual(b["state"]["pin"]["cleanup_at"], b["deadline"])
+            self.assertGreater(b["deadline"], 0)
+            # Before the retain window elapses: nothing is unpinned.
+            self._run(H._pin_cleanup(bot, b))
+            self.assertEqual(bot.unpins, [])
+            # Force the window to have elapsed, then clean up.
+            b["state"]["pin"]["cleanup_at"] = int(time.time()) - 1
+            S.message_ids(b, state_json=json.dumps(b["state"]))
+            b = S.load(battle_id=b["id"])
+            self._run(H._pin_cleanup(bot, b))
+            self.assertEqual(bot.unpins, [mid])        # only the HitFest message
+            self.assertTrue(S.load(battle_id=b["id"])["state"]["pin"]["cleaned"])
+            self.assertEqual(S.load(battle_id=b["id"])["deadline"], 0)   # leaves the sweep set
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+
+
+class _FakeBot:
+    """Minimal async bot capturing pin / poll / message calls (no network)."""
+
+    def __init__(self, fail_pin=False):
+        from telegram.error import BadRequest  # noqa: F401
+        self.fail_pin = fail_pin
+        self.sent = []
+        self.edits = 0
+        self.pins = []
+        self.pins_silent = []
+        self.unpins = []
+        self.polls = []
+        self.stopped = []
+        self.poll_counts = {}
+        self._next = 5000
+
+    def _mid(self):
+        self._next += 1
+        return self._next
+
+    async def send_message(self, chat_id, text, **kwargs):
+        from types import SimpleNamespace
+        mid = self._mid()
+        self.sent.append(dict(message_id=mid, text=text))
+        return SimpleNamespace(message_id=mid)
+
+    async def edit_message_text(self, text, chat_id=None, message_id=None, **kwargs):
+        from types import SimpleNamespace
+        self.edits += 1
+        return SimpleNamespace(message_id=message_id)
+
+    async def pin_chat_message(self, chat_id, message_id, disable_notification=False, **kwargs):
+        if self.fail_pin:
+            from telegram.error import BadRequest
+            raise BadRequest("not enough rights to pin")
+        self.pins.append(message_id)
+        self.pins_silent.append(bool(disable_notification))
+
+    async def unpin_chat_message(self, chat_id, message_id=None, **kwargs):
+        self.unpins.append(message_id)
+
+    async def send_poll(self, chat_id, question, options, **kwargs):
+        from types import SimpleNamespace
+        mid = self._mid()
+        pid = f"poll-{mid}"
+        self.polls.append(dict(mid=mid, question=question, options=list(options), poll_id=pid))
+        return SimpleNamespace(message_id=mid, poll=SimpleNamespace(id=pid))
+
+    async def stop_poll(self, chat_id, message_id, **kwargs):
+        from types import SimpleNamespace
+        self.stopped.append(message_id)
+        counts = self.poll_counts.get(message_id, [])
+        return SimpleNamespace(options=[SimpleNamespace(voter_count=c) for c in counts])
+
+
 if __name__ == "__main__":
     unittest.main()

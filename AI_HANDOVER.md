@@ -1,3 +1,69 @@
+## 2026-12-12 — HitFest 2.0 (topics 16–20): rich text, pinned centre, polls, spectators, drama
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topic 15 `a71d7e2`). Presentation +
+engagement only — **no** probability, lifecycle, scoring or minimal-rating /
+~70% arcade change. User decisions this batch: polls resolve from **aggregate
+counts at close** (no bot-wide `allowed_updates` change; per-user vote tracking
+deferred); spectator reactions are **native only** (bot does not tally them);
+drama is **announcements + momentum badge only** (no confidence to the engine).
+
+- **Completed work**
+  - **`services/hitfest_polls.py`** (new, pure) — `prediction_spec(state, id)`
+    (2..10 managers → option/tg map, else `None`), `resolve(option_tgs, counts)`
+    (ties → all top, no votes → none), `post_battle_spec` (single rematch poll).
+  - **`services/hitfest_drama.py`** (new, pure) — `over_achievements(over)`
+    (On Fire / Six Hat-Trick / Total Destruction / Ice Cold), `momentum(over)`
+    (bounded, neutral at start, display only), `round_achievements(state)`
+    (Personal Best / Untouchable / Double Disaster / provisional New Leader).
+    Comeback King / Giant Slayer / Record Breaker intentionally omitted (no
+    unambiguous committed evidence). Nothing fed to the ball engine.
+  - **`services/hitfest_service.py`** — `save()` schedules the pin cleanup on the
+    first terminal transition by reusing the `deadline` column (retain from
+    `state["pin"]["retain"]`; cancelled/expired → now+1); `due()` now also keeps
+    `status in TERMINAL and deadline > 0` battles sweepable.
+  - **`handlers/hitfest.py`** — new config helpers `pin_retain_seconds`,
+    `post_poll_enabled`; `_sync_pins` (auto-pin once, re-pin on reconstruct,
+    bounded retries, failure never blocks), `_sync_polls` (open prediction poll
+    at `prediction`, stop before first delivery + resolve from aggregate counts,
+    void→cancel, optional post-battle poll at `completed`), `_unpin`,
+    `_stop_poll_safe`, `_pin_cleanup` (targeted unpin of ONLY the HitFest
+    message after the retain window, persisted without a revision bump);
+    `publish` calls the two sync helpers and persists state when they change;
+    `sweep` runs `_pin_cleanup` for terminal battles. Renderer: drama
+    achievements + momentum badge and a spectator native-reaction invite line in
+    the active card (and on the final card), `_d_predictions` shows the poll
+    status / crowd pick / drama highlights.
+  - **`docs/HITFEST.md`** — topics 16–20 section.
+
+- **Modified files / why**: see above. No shared engine / probability file was
+  touched; `hitfest_ball`, `hitfest_arcade`, `probability_engine`,
+  `super_over_*` are byte-unchanged.
+
+- **Tests** (env per CLAUDE.md: `pip install "pytest-asyncio<1"`,
+  `--asyncio-mode=auto`):
+  - Baseline before changes: `tests/test_hitfest*.py` → **58 passed**.
+  - After: `tests/test_hitfest.py tests/test_hitfest_lifecycle.py
+    tests/test_hitfest_arcade.py` → **72 passed** (8 new pure tests in
+    `test_hitfest.py`: drama over/momentum/round achievements, poll spec/resolve/
+    skip, single compact fallback; 6 new FakeBot `PresentationTests` in
+    `test_hitfest_lifecycle.py`: pin once + one representation, pin failure safe,
+    prediction poll open+close+resolve, oversized skip, post-battle poll once,
+    targeted pin cleanup after retain).
+  - No live Telegram client here — pin/poll/reaction behaviour is proven by
+    unit + FakeBot tests, not live-client screenshots.
+
+- **Known bugs / pre-existing**: the repo's documented cross-suite pollution via
+  `tests/_module_swap.py` is unrelated to this work; HitFest suites pass in a
+  combined run. No new failures introduced.
+
+- **Deferred prerequisites (reported, not done)**: per-user poll analytics and
+  native-reaction tallies each need `poll_answer` / `message_reaction` added to
+  `bot.py` `allowed_updates` (a bot-wide change) + handlers — out of scope by the
+  confirmed decisions.
+
+- **Next step**: topic 21 (next spec topic). Nothing in 16–20 is merged or
+  deployed; no PR opened.
+
 ## 2026-12-12 — HitFest 2.0 (topics 1–4): lifecycle state machine + engine changes
 
 Branch `ccr-a2dc84c0-w782o7`. Scope confirmed with the user: **lifecycle state
