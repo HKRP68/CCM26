@@ -188,5 +188,110 @@ class RankedServiceTests(unittest.TestCase):
             self.assertIsNone(S.ranked_profile(mid, CHAT))
 
 
+# ── Topic 30: achievements (pure + DB) ───────────────────────────────────────
+
+class AchievementRegistryTests(unittest.TestCase):
+    def test_firsts_and_milestones(self):
+        from services import hitfest_achievements as ACH
+        self.assertEqual(ACH.evaluate({}), set())
+        self.assertIn("first_battle", ACH.evaluate(dict(played=1)))
+        self.assertIn("first_six", ACH.evaluate(dict(sixes=1)))
+        self.assertNotIn("power_hitter", ACH.evaluate(dict(sixes=99)))
+        self.assertIn("power_hitter", ACH.evaluate(dict(sixes=100)))
+        self.assertIn("six_machine", ACH.evaluate(dict(sixes=500)))
+        self.assertIn("boundary_emperor", ACH.evaluate(dict(boundaries=1000)))
+        self.assertIn("hitfest_goat", ACH.evaluate(dict(wins=100)))
+        self.assertIn("ice_cold", ACH.evaluate(dict(final_ball_wins=10)))
+        self.assertIn("unstoppable", ACH.evaluate(dict(win_streak=5)))
+        self.assertIn("total_destruction", ACH.evaluate(dict(six_sixes_overs=1)))
+        self.assertIn("master_predictor",
+                      ACH.evaluate(dict(predict_eligible=20, predict_accuracy=70.0)))
+        self.assertNotIn("master_predictor",
+                         ACH.evaluate(dict(predict_eligible=20, predict_accuracy=69.9)))
+
+    def test_title_round_trips_to_a_key(self):
+        from services import hitfest_achievements as ACH
+        for key in ACH.ORDER:
+            self.assertTrue(ACH.title(key))
+            self.assertTrue(ACH.description(key))
+
+
+def test_final_ball_win_extraction():
+    """A final-ball boundary that seals an outright win → final_ball_win=1."""
+    from services import hitfest_engine as E
+    from services import hitfest_stats as ST
+    a = E.participant(1, 10, "A"); a["runs"] = 24; a["sixes"] = 4
+    a["rounds"] = [dict(round=0, runs=24, wkts=0, extras=0,
+                        bat=[dict(name="P", version="Base", runs=24, balls=6,
+                                  fours=0, sixes=4, out=False, how=None)])]
+    a["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1),
+                       dict(legal=True, round=0, outcome="6", runs=6)]
+    b = E.participant(2, 20, "B"); b["runs"] = 10
+    b["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1)]
+    battle = dict(id=1, chat=-100, status="completed",
+                  state=dict(players=[a, b], v=4, mode="classic",
+                             format="super_over", ranked=True, engine="v4",
+                             completed_at=1_700_000_000))
+    rows = {r["manager_id"]: r for r in ST.extract(battle)}
+    assert rows[10]["final_ball_win"] == 1
+    assert rows[20]["final_ball_win"] == 0
+
+
+def _insert_stat(**kw):
+    from database import get_session
+    from models_hitfest import HitFestManagerStat
+    s = get_session()
+    try:
+        row = HitFestManagerStat(**kw)
+        s.add(row)
+        s.commit()
+    finally:
+        s.close()
+
+
+class AchievementServiceTests(unittest.TestCase):
+    def test_unlock_firsts_idempotent_and_equip(self):
+        from services import hitfest_service as S
+        mid, tg = 6001, 611
+        _insert_stat(battle_id=70001, manager_id=mid, tg_id=tg, name="Ace",
+                     chat_id=CHAT, completed_at=1_700_000_000, sixes=5,
+                     outright_win=1, podium=1, over30=1, v=2)
+        battle = dict(id=70001, chat=CHAT, status="completed",
+                      state=dict(players=[dict(user=mid, tg=tg, name="Ace")]))
+        n = S.unlock_achievements(battle)
+        self.assertGreaterEqual(n, 4)
+        have = S.unlocked_achievements(mid)
+        for key in ("first_battle", "first_six", "first_victory", "first_30over"):
+            self.assertIn(key, have)
+        self.assertNotIn("power_hitter", have)         # only 5 career sixes
+        # Idempotent: a re-run unlocks nothing new.
+        self.assertEqual(S.unlock_achievements(battle), 0)
+        # Equip an unlocked title; a locked one is refused. Cosmetic only.
+        from services import hitfest_achievements as ACH
+        self.assertTrue(S.equip_title(mid, CHAT, ACH.title("first_six")))
+        self.assertEqual(S.get_equipped_title(mid, CHAT), ACH.title("first_six"))
+        self.assertFalse(S.equip_title(mid, CHAT, ACH.title("hitfest_goat")))
+        self.assertTrue(S.equip_title(mid, CHAT, None))
+        self.assertIsNone(S.get_equipped_title(mid, CHAT))
+
+    def test_ice_cold_needs_ten_final_ball_wins(self):
+        from services import hitfest_service as S
+        mid, tg = 6002, 612
+        for i in range(9):
+            _insert_stat(battle_id=71000 + i, manager_id=mid, tg_id=tg, name="Cool",
+                         chat_id=CHAT, completed_at=1_700_000_000 + i,
+                         outright_win=1, final_ball_win=1, v=2)
+        battle = dict(id=71000, chat=CHAT, status="completed",
+                      state=dict(players=[dict(user=mid, tg=tg, name="Cool")]))
+        S.unlock_achievements(battle)
+        self.assertNotIn("ice_cold", S.unlocked_achievements(mid))   # only 9
+        _insert_stat(battle_id=71099, manager_id=mid, tg_id=tg, name="Cool",
+                     chat_id=CHAT, completed_at=1_700_000_099,
+                     outright_win=1, final_ball_win=1, v=2)
+        S.unlock_achievements(dict(id=71099, chat=CHAT, status="completed",
+                                   state=dict(players=[dict(user=mid, tg=tg, name="Cool")])))
+        self.assertIn("ice_cold", S.unlocked_achievements(mid))      # 10 now
+
+
 if __name__ == "__main__":
     unittest.main()

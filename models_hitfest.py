@@ -69,6 +69,7 @@ class HitFestManagerStat(Base):
     free_hit_balls = Column(Integer, nullable=False, default=0)
     free_hit_runs = Column(Integer, nullable=False, default=0)
     final_ball_runs = Column(Integer, nullable=False, default=0)
+    final_ball_win = Column(Integer, nullable=False, default=0)  # outright win sealed on the final ball (Ice Cold)
     # ── competitive measures ──
     rank = Column(Integer, nullable=False, default=0)
     medal = Column(Integer, nullable=False, default=0)         # 1 gold / 2 silver / 3 bronze / 0 none

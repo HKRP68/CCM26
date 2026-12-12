@@ -42,18 +42,40 @@ Baseline before the batch: **104 passed** across the four HitFest suites.
     damping; DB: `apply_ranked` rates + idempotent re-run, non-Classic/casual/
     one-manual-manager earn no RP). Full HitFest run **114 passed** (104 + 10).
 
-- **Pending**: Topics 30 (achievements/titles), 31 (challenges), 32 (weekly
-  championship), 33 (prediction prerequisite + `/hitpredictstats`); docs; final
-  shared-consumer regression. Per topic: add the completion step to
-  `_post_complete`, a command + `hfr:` screen, tests, commit + push. No
-  PR/merge/deploy.
+- **Topic 30 — Achievements & titles (done)**
+  - `services/hitfest_achievements.py` (new, pure): declarative `ACHIEVEMENTS`
+    registry (key → label, equippable title, description, predicate), `ORDER`,
+    `evaluate(context)`. Covers firsts, power-hitting milestones, single-over
+    feats, competitive (GOAT/Ice Cold/Unstoppable/Veteran/Podium King/Rival
+    Slayer), championships (weekly/seasonal from Topic 32) and prediction
+    (Master Predictor/Crowd Favourite from Topic 33) — the last groups unlock
+    once that evidence exists (honest, never fabricated).
+  - `hitfest_stats.py`: `SCHEMA=2` + derived `final_ball_win` measure
+    (`_final_ball_boundary` ∧ outright) for Ice Cold; `models_hitfest` fact table
+    gains `final_ball_win`; `_pending_backfill_ids` now also re-materialises rows
+    with `v < SCHEMA` (so the new measure fills history); `career()` returns
+    `over30` + `final_ball_wins`.
+  - `hitfest_service.py`: `unlock_achievements` (idempotent, once-only via unique
+    `(manager_id,key)`) + `_achievement_context` (career + win streak + rival
+    dominance + weekly titles + prediction signals), `unlocked_achievements`,
+    `get_equipped_title`/`equip_title` (validates the title is unlocked; cosmetic
+    only), `equipped_titles` (batched). Added to `_post_complete`.
+  - `handlers/hitfest.py`: `/hittitles` + the `hfr:` `ti` screen (equip/unequip,
+    owner-locked, with locked-goal hints); equipped title shown on `/hitstats`
+    header + real unlocked list in the profile Achievements section; equipped
+    titles decorate the `/hitrecords` leaderboard (one batched query).
+  - Tests: +5 (registry thresholds, title round-trip, `final_ball_win`
+    extraction, DB unlock idempotent + equip refusal for locked, Ice Cold needs
+    10). Full HitFest run **119 passed** (104 + 15).
 
-- **Exact next step**: Topic 30 — `services/hitfest_achievements.py`
-  (declarative `ACHIEVEMENTS` registry + `evaluate(context)`),
-  `hitfest_service.unlock_achievements` (unique once-only), `/hittitles` equip
-  (writes `HitFestManagerProfile.equipped_title`), equipped title on `/hitstats`
-  + `/hitrecords`; add a derived `final_ball_win` measure to `hitfest_stats`
-  (SCHEMA bump → re-materialise in `backfill`) for the Ice Cold achievement.
+- **Pending**: Topics 31 (challenges), 32 (weekly championship), 33 (prediction
+  prerequisite + `/hitpredictstats`); docs; final shared-consumer regression.
+
+- **Exact next step**: Topic 31 — `services/hitfest_challenges.py` (declarative
+  daily/weekly defs + `current_keys(kind, period_key)` rotating set + a measure
+  per challenge over a battle's fact row), `hitfest_service.advance_challenges`
+  (idempotent per battle via `applied_battles`; auto-credit via `award_xp` with
+  existing caps), `/hitchallenges` + `hfr:` screen with claim buttons.
 
 ---
 

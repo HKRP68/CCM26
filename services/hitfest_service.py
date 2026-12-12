@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from database import get_session
 from models_hitfest import (
@@ -293,14 +294,22 @@ def materialise(battle):
 
 
 def _pending_backfill_ids(chat):
-    """Completed battle ids for this chat that have no stat rows yet (cheap:
-    two indexed id-only selects, difference). Empty once the chat is caught up,
-    so the lazy backfill loads JSON only for genuinely new/legacy battles."""
+    """Completed battle ids for this chat that have no stat rows yet, OR whose
+    rows were written by an older extraction schema and must be re-materialised
+    (cheap indexed id-only selects). Empty once the chat is caught up, so the
+    lazy backfill loads JSON only for genuinely new/legacy/stale battles."""
+    from services import hitfest_stats as ST
     s = get_session()
     try:
         done = {bid for (bid,) in s.query(HitFestManagerStat.battle_id).filter_by(chat_id=chat).distinct()}
         completed = {bid for (bid,) in s.query(HitFestBattle.id).filter_by(chat_id=chat, status="completed")}
-        return sorted(completed - done)
+        # Rows written before the current extraction schema need re-materialising
+        # so a rules/measure change (e.g. a new derived measure) is applied to
+        # history without corrupting it (delete-then-insert in materialise).
+        stale = {bid for (bid,) in s.query(HitFestManagerStat.battle_id)
+                 .filter(HitFestManagerStat.chat_id == chat,
+                         HitFestManagerStat.v < ST.SCHEMA).distinct()}
+        return sorted((completed - done) | (completed & stale))
     finally:
         s.close()
 
@@ -612,7 +621,8 @@ def career(manager_id, chat):
             func.sum(M.boundaries), func.sum(M.dismissals), func.max(M.best_over),
             func.sum(M.cxp), func.max(M.victory_margin),
             func.sum(M.over36), func.sum(M.six_sixes_overs),
-            func.max(M.longest_six_streak), func.max(M.longest_boundary_streak))
+            func.max(M.longest_six_streak), func.max(M.longest_boundary_streak),
+            func.sum(M.over30), func.sum(M.final_ball_win))
             .filter(M.manager_id == manager_id, M.chat_id == chat)).one()
         played = int(agg[0] or 0)
         if not played:
@@ -641,6 +651,7 @@ def career(manager_id, chat):
             cxp=int(agg[13] or 0), biggest_margin=int(agg[14] or 0),
             over36=int(agg[15] or 0), six_sixes_overs=int(agg[16] or 0),
             longest_six_streak=int(agg[17] or 0), longest_boundary_streak=int(agg[18] or 0),
+            over30=int(agg[19] or 0), final_ball_wins=int(agg[20] or 0),
             golds=golds, silvers=silvers, bronzes=bronzes,
             strike_rate=(round(100.0 * raw_runs / balls, 1) if balls else None),
             average=(round(raw_runs / outs, 1) if outs else (float(raw_runs) if raw_runs else None)),
@@ -797,5 +808,183 @@ def ranked_leaderboard(chat, limit=10, offset=0):
                      rp=int(p.rp), division=RK.division(p.rp),
                      provisional=bool(p.provisional)) for p in page]
         return rows, has_more
+    finally:
+        s.close()
+
+
+# ── Achievements & career titles (Topic 30) ───────────────────────────────────
+# Permanent cosmetic unlocks derived from committed career evidence; each unlocks
+# exactly once (unique (manager_id, key)). Titles are display-only (no gameplay
+# advantage) and equipped on the manager's profile. Evaluated at completion AFTER
+# the fact rows are materialised, so the career aggregates include this battle.
+
+def _win_streak(session, manager_id, chat):
+    """Longest run of consecutive OUTRIGHT wins in chronological order."""
+    rows = (session.query(HitFestManagerStat.outright_win)
+            .filter(HitFestManagerStat.manager_id == manager_id,
+                    HitFestManagerStat.chat_id == chat)
+            .order_by(HitFestManagerStat.completed_at.asc(),
+                      HitFestManagerStat.battle_id.asc()))
+    best = cur = 0
+    for (w,) in rows:
+        cur = cur + 1 if w else 0
+        best = max(best, cur)
+    return best
+
+
+def _rival_above_max(manager_id, chat):
+    """Most times this manager has finished ABOVE a single rival (Rival Slayer)."""
+    return max((r["above"] for r in top_rivals(manager_id, chat, limit=50)), default=0)
+
+
+def _weekly_titles(session, manager_id, chat):
+    return int(session.query(func.count()).filter(
+        HitFestChampionship.chat_id == chat,
+        HitFestChampionship.manager_id == manager_id,
+        HitFestChampionship.rank == 1).scalar() or 0)
+
+
+def _predict_signals(session, tg, chat):
+    """As a predictor: resolved predictions, accuracy. As a subject: how often the
+    crowd predicted this manager to win (resolved polls only)."""
+    resolved = (session.query(HitFestPrediction.correct)
+                .filter(HitFestPrediction.chat_id == chat,
+                        HitFestPrediction.voter_tg == tg,
+                        HitFestPrediction.resolved == 1).all())
+    eligible = len(resolved)
+    correct = sum(1 for (c,) in resolved if c)
+    acc = (100.0 * correct / eligible) if eligible else 0.0
+    crowd = int(session.query(func.count()).filter(
+        HitFestPrediction.chat_id == chat,
+        HitFestPrediction.predicted_tg == tg,
+        HitFestPrediction.resolved == 1).scalar() or 0)
+    return eligible, acc, correct, crowd
+
+
+def _achievement_context(session, manager_id, tg, chat):
+    """Build the evidence context for one manager (career aggregates + derived
+    signals). ``None`` when the manager has no completed battles."""
+    card = career(manager_id, chat)
+    if not card:
+        return None
+    elig, acc, _correct, crowd = _predict_signals(session, tg, chat)
+    return dict(
+        played=card["played"], wins=card["wins"], sixes=card["sixes"],
+        fours=card["fours"], nines=card["nines"], boundaries=card["boundaries"],
+        podiums=card["podiums"], best_over=card["best_over"],
+        over36=card["over36"], over30=card.get("over30", 0),
+        six_sixes_overs=card["six_sixes_overs"],
+        final_ball_wins=card.get("final_ball_wins", 0),
+        win_streak=_win_streak(session, manager_id, chat),
+        rival_above_max=_rival_above_max(manager_id, chat),
+        weekly_titles=_weekly_titles(session, manager_id, chat),
+        predict_eligible=elig, predict_accuracy=acc, crowd_votes=crowd)
+
+
+def unlock_achievements(battle):
+    """Insert any newly-met achievement unlocks for each manager in a completed
+    battle (idempotent: unique ``(manager_id, key)``; existing keys are skipped).
+    Returns the number of NEW unlocks."""
+    from services import hitfest_achievements as ACH
+    if not battle or battle.get("status") != "completed":
+        return 0
+    players = (battle.get("state") or {}).get("players") or []
+    if not players:
+        return 0
+    chat = battle["chat"]
+    s = get_session()
+    try:
+        n = 0
+        now = int(time.time())
+        for p in players:
+            mid, tg = p.get("user"), p.get("tg")
+            if mid is None:
+                continue
+            ctx = _achievement_context(s, mid, tg, chat)
+            if not ctx:
+                continue
+            met = ACH.evaluate(ctx)
+            if not met:
+                continue
+            have = {k for (k,) in s.query(HitFestAchievement.key)
+                    .filter_by(manager_id=mid)}
+            for key in met - have:
+                s.add(HitFestAchievement(manager_id=mid, chat_id=chat, key=key,
+                                         unlocked_at=now))
+                n += 1
+        s.commit()
+        return n
+    except IntegrityError:
+        s.rollback()
+        return 0
+    finally:
+        s.close()
+
+
+def unlocked_achievements(manager_id, chat=None):
+    """The set of achievement keys a manager has unlocked (career-global)."""
+    s = get_session()
+    try:
+        return {k for (k,) in s.query(HitFestAchievement.key)
+                .filter_by(manager_id=manager_id)}
+    finally:
+        s.close()
+
+
+def get_equipped_title(manager_id, chat):
+    """The manager's equipped cosmetic title, or ``None``."""
+    s = get_session()
+    try:
+        prof = (s.query(HitFestManagerProfile)
+                .filter_by(manager_id=manager_id, chat_id=chat).first())
+        return prof.equipped_title if prof else None
+    finally:
+        s.close()
+
+
+def equipped_titles(chat, manager_ids):
+    """Equipped titles for several managers at once (one indexed query), for
+    decorating leaderboards. ``{manager_id: title}`` for those with one set."""
+    ids = [m for m in dict.fromkeys(manager_ids) if m is not None]
+    if not ids:
+        return {}
+    s = get_session()
+    try:
+        rows = (s.query(HitFestManagerProfile.manager_id,
+                        HitFestManagerProfile.equipped_title)
+                .filter(HitFestManagerProfile.chat_id == chat,
+                        HitFestManagerProfile.manager_id.in_(ids),
+                        HitFestManagerProfile.equipped_title.isnot(None)))
+        return {mid: t for mid, t in rows if t}
+    finally:
+        s.close()
+
+
+def equip_title(manager_id, chat, title):
+    """Equip (or clear, with ``title=None``) a cosmetic title. A non-None title
+    must correspond to an achievement the manager has unlocked. Creates a profile
+    for a manager who earned a title without ever playing ranked. Returns True on
+    success, False if the title isn't unlocked. Cosmetic only."""
+    from services import hitfest_ranking as RK
+    from services import hitfest_achievements as ACH
+    s = get_session()
+    try:
+        if title is not None:
+            have = {k for (k,) in s.query(HitFestAchievement.key)
+                    .filter_by(manager_id=manager_id)}
+            if title not in {ACH.title(k) for k in have}:
+                return False
+        prof = (s.query(HitFestManagerProfile)
+                .filter_by(manager_id=manager_id, chat_id=chat).first())
+        now = int(time.time())
+        if not prof:
+            prof = HitFestManagerProfile(
+                manager_id=manager_id, chat_id=chat, rp=RK.START_RP,
+                peak_rp=RK.START_RP, ranked_battles=0, provisional=1, updated_at=now)
+            s.add(prof)
+        prof.equipped_title = title
+        prof.updated_at = now
+        s.commit()
+        return True
     finally:
         s.close()

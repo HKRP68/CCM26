@@ -15,6 +15,7 @@ from services import hitfest_drama as D
 from services import hitfest_commentary as CM
 from services import hitfest_intel as I
 from services import hitfest_stats as ST
+from services import hitfest_achievements as ACH
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
@@ -1460,8 +1461,12 @@ def _records_view(chat, owner_tg, metric_idx, flags, offset):
     _two_line(blocks, lines, _esc(scope))
     _two_line(blocks, lines, _esc(label.upper()), head=4)
     if rows:
+        titles = S.equipped_titles(chat, [r["manager_id"] for r in rows])
         for i, r in enumerate(rows, offset + 1):
-            _two_line(blocks, lines, _esc(f'{i}. {r["name"]} — {_fmt_value(metric, r["value"])}'))
+            t = titles.get(r["manager_id"])
+            suffix = f'  🎖 {t}' if t else ""
+            _two_line(blocks, lines, _esc(
+                f'{i}. {r["name"]} — {_fmt_value(metric, r["value"])}{suffix}'))
     else:
         _two_line(blocks, lines, "No qualifying managers yet.")
 
@@ -1613,7 +1618,8 @@ def _profile_view(chat, owner_tg, mid, section):
     blocks, lines = [], []
     _two_line(blocks, lines, "👑 HITFEST CAREER", head=3)
     _two_line(blocks, lines, _esc(card["name"]), head=4)
-    _two_line(blocks, lines, _esc(_title(card)))
+    equipped = S.get_equipped_title(mid, chat)
+    _two_line(blocks, lines, _esc((f'🎖 {equipped}  ·  ' if equipped else "") + _title(card)))
     detail = _profile_detail(chat, mid, section, card)
     for row in detail:
         _two_line(blocks, lines, row if row.startswith("<") else _esc(row))
@@ -1675,11 +1681,16 @@ def _profile_detail(chat, mid, section, card):
         return [f'{rv["name"]}: {rv["shared"]} shared · finished above {rv["above"]}, '
                 f'level {rv["level"]}, below {rv["below"]}' for rv in rivals]
     if section == "a":
-        bits = [f'Best over: {card["best_over"]}',
-                f'Biggest win margin: {card["biggest_margin"]}',
-                f'Longest six streak: {card["longest_six_streak"]}',
-                f'36-run overs: {card["over36"]}  ·  Six-six overs: {card["six_sixes_overs"]}',
-                f'🥇 {card["golds"]}  🥈 {card["silvers"]}  🥉 {card["bronzes"]}']
+        unlocked = S.unlocked_achievements(mid)
+        bits = [f'Titles unlocked: {len(unlocked)}/{len(ACH.ACHIEVEMENTS)}']
+        if unlocked:
+            for key in ACH.ORDER:
+                if key in unlocked:
+                    bits.append(f'{ACH.label(key)} — “{ACH.title(key)}”')
+        else:
+            bits.append("No titles yet — see /hittitles for goals.")
+        bits += [f'🥇 {card["golds"]}  🥈 {card["silvers"]}  🥉 {card["bronzes"]}',
+                 '(Equip a title with /hittitles — cosmetic only.)']
         return bits
     if section == "h":
         ids = S.manager_battle_ids(mid, chat, limit=10)
@@ -1833,6 +1844,74 @@ async def ranked(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Achievements & career titles (Topic 30) ──────────────────────────────────
+
+def _titles_view(chat, owner_tg):
+    """The requester's unlocked achievements, with equip buttons (owner-locked).
+    Titles are cosmetic only — equipping one changes display, never gameplay."""
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🎖 HITFEST TITLES", head=3)
+    mid = _self_manager(owner_tg)
+    if mid is None:
+        _two_line(blocks, lines, "Play a HitFest battle to start earning titles.")
+        return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+    unlocked = S.unlocked_achievements(mid)
+    equipped = S.get_equipped_title(mid, chat)
+    _two_line(blocks, lines, _esc(f'Equipped: {equipped or "none"}'), head=4)
+    kb = []
+    if unlocked:
+        _two_line(blocks, lines, f'UNLOCKED ({len(unlocked)}/{len(ACH.ACHIEVEMENTS)})', head=4)
+        buf = []
+        for idx, key in enumerate(ACH.ORDER):
+            if key not in unlocked:
+                continue
+            t = ACH.title(key)
+            _two_line(blocks, lines, _esc(f'• {ACH.label(key)} — “{t}”'))
+            mark = "✓ " if equipped == t else ""
+            buf.append(InlineKeyboardButton(mark + t, callback_data=_hfr(owner_tg, "ti", "e", idx)))
+            if len(buf) == 2:
+                kb.append(buf); buf = []
+        if buf:
+            kb.append(buf)
+        if equipped:
+            kb.append([InlineKeyboardButton("✖ Unequip title", callback_data=_hfr(owner_tg, "ti", "x", 0))])
+    else:
+        _two_line(blocks, lines, "No titles unlocked yet. Keep batting!")
+    # A short "next to chase" hint from the locked set (honest, evidence-based).
+    locked = [k for k in ACH.ORDER if k not in unlocked]
+    if locked:
+        _two_line(blocks, lines, "TO UNLOCK", head=4)
+        for key in locked[:4]:
+            _two_line(blocks, lines, _esc(f'🔒 {ACH.label(key)} — {ACH.description(key)}'))
+    return blocks, "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+async def titles(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    blocks, fallback, markup = _titles_view(chat, update.effective_user.id)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
+def _titles_equip(chat, owner_tg, action, idx):
+    """Apply an equip/unequip action, then re-render. Returns (view, alert)."""
+    mid = _self_manager(owner_tg)
+    alert = None
+    if mid is not None:
+        if action == "x":
+            S.equip_title(mid, chat, None)
+            alert = "Title unequipped."
+        elif action == "e" and 0 <= idx < len(ACH.ORDER):
+            key = ACH.ORDER[idx]
+            if S.equip_title(mid, chat, ACH.title(key)):
+                alert = f'Equipped “{ACH.title(key)}”.'
+            else:
+                alert = "You haven't unlocked that title yet."
+    return _titles_view(chat, owner_tg), alert
+
+
 # ── Shared hfr: callback dispatcher (owner-locked) ───────────────────────────
 
 async def records_callback(update, context):
@@ -1844,6 +1923,7 @@ async def records_callback(update, context):
     chat = q.message.chat_id if q.message else None
     parts = rest.split(":") if rest else []
     screen = parts[0] if parts else "r"
+    alert = None
     try:
         if screen in ("r", "m", "f"):
             metric_idx, flags, offset = int(parts[1]), parts[2], int(parts[3])
@@ -1857,6 +1937,8 @@ async def records_callback(update, context):
             view = _profile_view(chat, owner, int(parts[1]), parts[2])
         elif screen == "rk":
             view = _ranked_view(chat, owner, int(parts[1]))
+        elif screen == "ti":
+            view, alert = _titles_equip(chat, owner, parts[1], int(parts[2]))
         else:
             await q.answer()
             return
@@ -1864,7 +1946,7 @@ async def records_callback(update, context):
         logger.exception("HitFest records callback failed: %r", q.data)
         await q.answer("Couldn't load that screen.")
         return
-    await q.answer()
+    await q.answer(alert, show_alert=bool(alert))
     await R.edit_rich(q, view[0], view[1], reply_markup=view[2])
 
 
@@ -1876,6 +1958,7 @@ def register(app):
     app.add_handler(CommandHandler("hitstats",profile))
     app.add_handler(CommandHandler("hitvs",rivalry))
     app.add_handler(CommandHandler("hitranked",ranked))
+    app.add_handler(CommandHandler("hittitles",titles))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     if app.job_queue:

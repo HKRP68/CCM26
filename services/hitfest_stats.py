@@ -28,7 +28,8 @@ Accuracy rules honoured (Topic 25):
 """
 from services import hitfest_engine as E
 
-SCHEMA = 1                      # extraction schema; bump to force re-materialise
+SCHEMA = 2                      # extraction schema; bump to force re-materialise
+#   v2: + final_ball_win (outright win sealed by a final-ball boundary — Ice Cold)
 
 
 def _is_boundary(outcome):
@@ -94,6 +95,19 @@ def _final_ball_runs(deliveries, rounds_count):
     return sum(last_by_round.values())
 
 
+def _final_ball_boundary(deliveries):
+    """True when the LAST legal ball of the manager's final (highest-numbered)
+    round was a boundary — the committed 'clutch finish' evidence the Ice Cold
+    achievement verifies. Reads only committed deliveries."""
+    last = {}
+    for d in deliveries:
+        if d.get("legal"):
+            last[d.get("round", 0)] = d.get("outcome")
+    if not last:
+        return False
+    return last[max(last)] in ("4", "6", "9")
+
+
 def _manager_row(battle, p, standings, rewards, completed_at):
     rounds = p.get("rounds") or []
     deliveries = p.get("deliveries") or []
@@ -122,6 +136,7 @@ def _manager_row(battle, p, standings, rewards, completed_at):
     longest_six, longest_bnd = _streaks(deliveries)
     fh_balls, fh_runs = _free_hit(deliveries)
     final_runs = _final_ball_runs(deliveries, len(rounds))
+    final_ball_bnd = _final_ball_boundary(deliveries)
 
     # ── competitive placement ──
     rank = next((rk for rk, q in standings if q is p), 0)
@@ -151,6 +166,7 @@ def _manager_row(battle, p, standings, rewards, completed_at):
         six_sixes_overs=six_sixes, wicketless_overs=wicketless,
         longest_six_streak=longest_six, longest_boundary_streak=longest_bnd,
         free_hit_balls=fh_balls, free_hit_runs=fh_runs, final_ball_runs=final_runs,
+        final_ball_win=int(bool(outright) and final_ball_bnd),
         rank=rank, medal=medal, outright_win=outright, shared_top=shared_top,
         podium=podium, cxp=cxp, victory_margin=margin, v=SCHEMA)
 
