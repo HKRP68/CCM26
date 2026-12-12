@@ -1,0 +1,111 @@
+"""Global one-game match protection for HitFest (Topic 8).
+
+HitFest and every CMU gameplay mode are mutually exclusive: **one manager, one
+active game**. HitFest keeps no separate reservation table — a manager is
+"locked" exactly while they are a participant of a battle that still holds its
+group slot (``HitFestBattle.active_slot`` is non-null from create through live
+play and is freed at ``results``, i.e. the moment competitive play ends, so the
+asynchronous reward/award tail holds no lock). Because HitFest runs in a single
+official group with a unique ``active_slot`` per chat, there are at most 0–1
+live battles at any time, so these scans are O(1) in practice.
+
+This module is the *only* sanctioned coupling between HitFest and the core match
+code. Every lookup **fails open**: an error reading HitFest state must never
+lock a manager out of normal CMU gameplay, so on any exception we behave as if
+no HitFest battle were live.
+"""
+import json
+import logging
+from types import SimpleNamespace
+
+logger = logging.getLogger(__name__)
+
+# Statuses that still hold the group slot (a manager in one of these is locked).
+# Kept in sync with hitfest_engine: everything from create up to — but not
+# including — results, which frees the slot. Terminal/async-tail states never
+# lock. We additionally require active_slot to be set, so this list is only a
+# clarity guard, not the source of truth.
+LOCKED_STATUSES = ("setup", "registration", "reg_closed", "allocation",
+                   "ready_check", "prediction", "batting_order", "active",
+                   "round_done", "interrupted", "recovery")
+
+
+def _live_battles(session):
+    """Rows still holding a group slot (0–1 in practice). Never raises."""
+    from models_hitfest import HitFestBattle
+    return (session.query(HitFestBattle)
+            .filter(HitFestBattle.active_slot.isnot(None))
+            .all())
+
+
+def _participant_ids(row):
+    try:
+        state = json.loads(row.state_json)
+    except (TypeError, ValueError):
+        return ()
+    return tuple(p.get("user") for p in state.get("players", []) if p.get("user"))
+
+
+def active_battle_for_user(session, user_id):
+    """The live HitFest battle this manager is a participant of, else ``None``.
+
+    Fails open (returns ``None``) on any error so a HitFest read problem can
+    never block normal CMU gameplay.
+    """
+    if not user_id:
+        return None
+    try:
+        for row in _live_battles(session):
+            if user_id in _participant_ids(row):
+                return row
+    except Exception:
+        logger.exception("hitfest lock: user lookup failed for %s", user_id)
+    return None
+
+
+def active_battle_in_chat(session, chat_id):
+    """The live HitFest battle hosted in ``chat_id``, else ``None``. Fails open."""
+    if not chat_id:
+        return None
+    try:
+        from models_hitfest import HitFestBattle
+        return (session.query(HitFestBattle)
+                .filter(HitFestBattle.active_slot == chat_id)
+                .first())
+    except Exception:
+        logger.exception("hitfest lock: chat lookup failed for %s", chat_id)
+        return None
+
+
+def busy_shim(row):
+    """A ``Match``-shaped stand-in so the core start-gates treat a HitFest
+    participant as busy. Mirrors ``handlers.match._event_busy_shim``: truthy,
+    with an ``id`` and ``status``; the ``hitfest`` attribute lets the busy
+    messages name it. Returns ``None`` for a falsy row."""
+    if not row:
+        return None
+    return SimpleNamespace(
+        id=f"HitFest #{row.id}", status=(row.status or "active"),
+        user1_id=None, user2_id=None, chat_id=row.chat_id,
+        tournament_id=None, live_event=None, hitfest=row.id)
+
+
+def diagnostics(session):
+    """Admin/diagnostic view of every live HitFest lock (for the deferred
+    ``/hitdebug``). Never raises."""
+    out = []
+    try:
+        for row in _live_battles(session):
+            try:
+                state = json.loads(row.state_json)
+            except (TypeError, ValueError):
+                state = {}
+            out.append(dict(
+                battle_id=row.id, chat_id=row.chat_id, status=row.status,
+                owner=state.get("owner"),
+                participants=[dict(user=p.get("user"), name=p.get("name"),
+                                   joined_at=p.get("joined_at"))
+                              for p in state.get("players", [])]))
+    except Exception:
+        logger.exception("hitfest lock: diagnostics failed")
+    return out

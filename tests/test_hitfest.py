@@ -108,3 +108,33 @@ def test_legacy_v1_record_still_renders_in_standings():
     ranked = E.standings(state)
     assert [p["name"] for _, p in ranked] == ["A", "B"]
     assert E.total(a) == 40
+
+
+# ── Topic 6: game-mode registry ───────────────────────────────────────────────
+
+def test_mode_registry_builtin_params_and_menu_order():
+    from services import hitfest_modes as M
+    # The four built-ins map to the engine params the spec calls for.
+    assert M.params("super_over") == ("classic", 1)
+    assert M.params("power_bash") == ("classic", 2)
+    assert M.params("boundary_blitz") == ("classic", 3)
+    assert M.params("street_mayhem") == ("street", 5)
+    # Menu shows exactly those four, in order, each with a branded button label.
+    keys = [k for k, _ in M.menu_modes()]
+    assert keys == ["super_over", "power_bash", "boundary_blitz", "street_mayhem"]
+    for key, decl in M.menu_modes():
+        assert decl["menu"] and decl["label"]
+
+
+def test_mode_registry_experimental_modes_disabled():
+    from services import hitfest_modes as M
+    for key in ("last_man_standing", "knockout", "king_of_the_hill", "duo",
+                "target_crusher", "rivalry", "six_or_nothing", "mega",
+                "solo_practice", "surprise"):
+        assert M.get(key) is not None            # declared …
+        assert not M.is_enabled(key)             # … but disabled
+        assert M.params(key) is None             # and never yields engine params
+    assert M.params("no_such_mode") is None
+    # Standard HitFest defaults: six legal balls, two wickets, three batsmen.
+    so = M.get("super_over")
+    assert (so["legal_balls"], so["wickets"], so["batsmen"]) == (6, 2, 3)

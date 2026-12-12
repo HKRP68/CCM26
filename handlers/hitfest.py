@@ -7,6 +7,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
 from services import hitfest_engine as E, hitfest_service as S, rich_message as R
+from services import hitfest_modes as M
 
 logger = logging.getLogger(__name__)
 _locks = {}
@@ -33,6 +34,21 @@ _POST_HEADLINE = {
 _STANDINGS_STATUSES = ("active", "round_done", "results", "rewarding", "awards",
                        "completed", "interrupted", "recovery")
 
+# Shown on the 📖 Rules button (Telegram callback alert, ≤200 chars).
+RULES_SHORT = ("HitFest: one explosive innings per manager.\n"
+               "• Six legal balls, two wickets per round.\n"
+               "• Elite 92+ stars bat; an AI bowler attacks.\n"
+               "• Pick a shot each ball — most runs wins.\n"
+               "• Finish your battle before any other CMU match.")
+
+
+def _busy_text(match):
+    """Forward-protection notice: this manager is already in a CMU match."""
+    ident = getattr(match, "id", None)
+    label = ident if isinstance(ident, str) else (f"match #{ident}" if ident else "a CMU match")
+    return ("🔒 You're already in " + label + ".\n"
+            "Finish your current match before starting a HitFest battle.")
+
 
 def lock(chat):
     return _locks.setdefault(chat, asyncio.Lock())
@@ -45,6 +61,50 @@ def registered(user):
     try:
         row = s.query(User).filter_by(telegram_id=user.id).first()
         return E.participant(user.id, row.id, ("@" + user.username) if user.username else user.full_name[:60]) if row else None
+    finally:
+        s.close()
+
+
+def _cfg(path, default):
+    try:
+        from services import community_config_service as C
+        return C.get(path, default)
+    except Exception:
+        return default
+
+
+def reg_seconds():
+    try:
+        return max(15, int(_cfg("hitfest.registration_seconds", 90)))
+    except (TypeError, ValueError):
+        return 90
+
+
+def max_participants():
+    try:
+        return max(2, int(_cfg("hitfest.max_participants", E.MAX_PARTICIPANTS)))
+    except (TypeError, ValueError):
+        return E.MAX_PARTICIPANTS
+
+
+def cmu_busy(user_db_id):
+    """A live CMU match this manager is in (HitFest excluded), or ``None``.
+
+    Global match protection: a manager already in any CMU gameplay mode cannot
+    join or create a HitFest battle. Fails open — a lookup error must not block
+    HitFest entry.
+    """
+    if not user_db_id:
+        return None
+    from database import get_session
+    s = get_session()
+    try:
+        from handlers.match import _active_match_for_user
+        return _active_match_for_user(s, user_db_id, include_events=True,
+                                      include_hitfest=False)
+    except Exception:
+        logger.exception("HitFest forward lock lookup failed for %s", user_db_id)
+        return None
     finally:
         s.close()
 
@@ -78,11 +138,15 @@ def keyboard(b):
     def btn(label, action, stable=False):
         return button(b,label,action,stable)
     if status == "setup":
-        rows = [[btn(f"Classic · {n} ov", f"c{n}"), btn(f"Street · {n} ov", f"s{n}")] for n in E.FORMATS]
-        rows.append([btn("Cancel","cancel")])
+        rows = [[btn(decl["menu"], f"fmt_{key}")] for key, decl in M.menu_modes()]
+        ranked = state.get("ranked", False)
+        rows.append([btn(("🏆 Ranked ✓" if ranked else "🏆 Ranked"), "ranked"),
+                     btn(("🎮 Casual ✓" if not ranked else "🎮 Casual"), "casual")])
+        rows.append([btn("📖 Rules", "rules"), btn("❌ Cancel", "cancel")])
     elif status == "registration":
-        rows = [[btn("Join","join",True),btn("Leave","leave",True)],
-                [btn("Start","start",True),btn("Cancel","cancel",True)]]
+        rows = [[btn("⚡ Join Battle","join",True),btn("Leave","leave",True)],
+                [btn("▶ Start Battle","start",True)],
+                [btn("📖 Rules","rules",True),btn("❌ Cancel","cancel",True)]]
     elif status == "active":
         rows = [[btn(shot, f"shot{i}") for i,shot in enumerate(E.SHOTS) if i in pair]
                 for pair in ((0,1),(2,3),(4,5),(6,))]
@@ -94,24 +158,42 @@ def keyboard(b):
     return InlineKeyboardMarkup(rows)
 
 
+def _clock(secs):
+    secs = max(0, int(secs))
+    return f'{secs//60:02d}:{secs%60:02d}'
+
+
 def render(b):
     s, status = b["state"], b["status"]
     title = f'🏏 CMU HITFEST #{b["id"]}'
     lines = []
     if status == "setup":
-        lines = ["Choose Classic or ISPL-inspired Street Cricket.", "1, 2, 3 or 5 overs • 30 seconds per turn"]
+        title = "🔥 CMU HITFEST"
+        lines = ["One over. Maximum destruction.",
+                 "Choose your battle format.",
+                 f'Mode: {"🏆 Ranked" if s.get("ranked") else "🎮 Casual"}']
     elif status == "cancelled":
         lines = ["Battle cancelled."]
     elif status == "expired":
         lines = ["Battle expired."]
     else:
-        lines = [f'{s["mode"].upper()} • {s["overs"]} overs • AI bowling']
+        mode_label = M.get(s.get("format", ""))
+        banner = (mode_label["label"].upper() + " EDITION") if mode_label else f'{s["mode"].upper()} • {s["overs"]} overs'
+        base = f'{s["mode"].upper()} • {s["overs"]} overs • AI bowling'
         if status == "registration":
-            lines += [f'Registration closes in {max(0,b["deadline"]-int(time.time()))}s',
-                      f'Joined: {len(s["players"])}/10']
-            lines += [p["name"] for p in s["players"]]
+            owner_name = next((p["name"] for p in s["players"] if p["tg"] == s.get("owner")), "Host")
+            lines = [banner,
+                     f'👑 Host: {owner_name}',
+                     f'👥 Participants: {len(s["players"])}/{max_participants()}',
+                     f'⏱ Registration: {_clock(b["deadline"]-int(time.time()))} remaining',
+                     'JOINED MANAGERS']
+            for i, p in enumerate(s["players"], 1):
+                tag = ' — Host' if p["tg"] == s.get("owner") else ''
+                lines.append(f'{i}. {p["name"]}{tag}')
+            lines.append('Six balls · Two wickets · Elite players'
+                         + (' · 🏆 Ranked' if s.get("ranked") else ''))
         elif status in _PRE_PLAY:
-            lines.append(_PHASE_HEADLINE[status])
+            lines = [base, _PHASE_HEADLINE[status]]
             if status in ("ready_check", "prediction", "batting_order") and b["deadline"]:
                 secs = max(0, b["deadline"] - int(time.time()))
                 if secs:
@@ -120,6 +202,7 @@ def render(b):
                 star = (p.get("superstar") or {}).get("name")
                 lines.append(f'{p["name"]}' + (f' — 🌟 {star}' if star else ''))
         elif status == "active":
+            lines = [base]
             p = E.active(s)
             legal = sum(d["legal"] for d in s["over"])
             variation, length = E.next_delivery(s)
@@ -138,7 +221,7 @@ def render(b):
                 lines.append("Last turn: " + s["last"])
             lines.append("PROVISIONAL STANDINGS")
         else:
-            lines.append(_POST_HEADLINE.get(status, "Finalizing rewards…"))
+            lines = [base, _POST_HEADLINE.get(status, "Finalizing rewards…")]
         if status in _STANDINGS_STATUSES:
             for rank,p in E.standings(s):
                 reward = f' • +{s.get("rewards",{}).get(str(p["user"]),0)} CXP' if status == "completed" else ""
@@ -152,45 +235,31 @@ def render(b):
 
 
 async def publish(bot, b):
+    # One canonical battle message: the rich card carries the native inline
+    # keyboard (buttons outside the text), edited in place — never re-posted
+    # per update, so there is a single source of truth and no duplicate lobbies.
     blocks, fallback = render(b)
     chat = b["chat"]
-    if b["score"]:
-        try:
-            if not await R.edit_rich_message(bot,chat,b["score"],blocks,fallback_text=fallback):
-                await bot.edit_message_text(fallback,chat_id=chat,message_id=b["score"],parse_mode="HTML")
-        except BadRequest as exc:
-            if "not modified" not in str(exc).lower():
-                if "not found" not in str(exc).lower() and "can't be edited" not in str(exc).lower():
-                    raise
-                msg = await R.send_rich_message(bot,chat,blocks,fallback)
-                if not S.message_ids(b,score_message=msg.message_id):
-                    return
-    else:
-        msg = await R.send_rich_message(bot,chat,blocks,fallback)
-        if not S.message_ids(b,score_message=msg.message_id):
-            return
     markup = keyboard(b)
-    label = "🎮 Controls"
-    if b["status"] == "active":
-        label += "\nOwner: " + E.active(b["state"])["name"]
-    elif b["status"] == "registration":
-        label += " • Join / leave open to everyone"
-    elif markup is None:
-        label = "Battle controls closed."
-    if b["control"]:
+    mid = b["score"]
+    if mid:
         try:
-            await bot.edit_message_text(label,chat_id=chat,message_id=b["control"],reply_markup=markup)
+            if not await R.edit_rich_message(bot, chat, mid, blocks,
+                                             reply_markup=markup, fallback_text=fallback):
+                await bot.edit_message_text(fallback, chat_id=chat, message_id=mid,
+                                            parse_mode="HTML", reply_markup=markup,
+                                            disable_web_page_preview=True)
         except BadRequest as exc:
-            if "not modified" not in str(exc).lower():
-                if "not found" not in str(exc).lower() and "can't be edited" not in str(exc).lower():
-                    raise
-                if markup is not None:
-                    msg = await bot.send_message(chat,label,reply_markup=markup)
-                    if not S.message_ids(b,control_message=msg.message_id):
-                        return
-    elif markup:
-        msg = await bot.send_message(chat,label,reply_markup=markup)
-        if not S.message_ids(b,control_message=msg.message_id):
+            low = str(exc).lower()
+            if "not modified" in low:
+                pass
+            elif "not found" in low or "can't be edited" in low:
+                mid = None   # message gone — re-post below
+            else:
+                raise
+    if not mid:
+        msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=markup)
+        if not S.message_ids(b, score_message=msg.message_id):
             return
     values = {"rendered_revision": b["revision"]}
     if b["status"] == "active" and not b["deadline"]:
@@ -214,12 +283,19 @@ async def command(update,context):
     async with lock(chat):
         b = S.load(chat=chat)
         if b:
+            # A battle is already live in this group — reopen/link it, never
+            # spawn a second lobby.
             await show(context.bot,b)
             return
-        if not registered(update.effective_user) or protected(chat):
+        creator = registered(update.effective_user)
+        if not creator or protected(chat):
             await update.effective_message.reply_text("Register first, and wait until the current protected game ends.")
             return
-        b = S.create(chat,update.effective_user.id)
+        busy = cmu_busy(creator["user"])
+        if busy is not None:
+            await update.effective_message.reply_text(_busy_text(busy))
+            return
+        b = S.create(chat,update.effective_user.id,creator)
         await show(context.bot,b or S.load(chat=chat))
 
 
@@ -238,10 +314,16 @@ async def callback(update,context):
         return
     async with lock(chat):
         b = S.load(battle_id=bid)
-        if not b or b["chat"] != chat or not q.message or q.message.message_id != b["control"]:
+        # The canonical message carries the buttons; accept a stale control
+        # message too so battles mid-flight across a deploy keep working.
+        valid = q.message and q.message.message_id in {b["score"], b.get("control")} if b else False
+        if not b or b["chat"] != chat or not valid:
             await q.answer("This control is no longer valid.",show_alert=True)
             return
         state,status = b["state"],b["status"]
+        if action == "rules":
+            await q.answer(RULES_SHORT, show_alert=True)
+            return
         if status == "active" and uid != E.active(state)["tg"]:
             await q.answer("🔒 These batting controls belong to "+E.active(state)["name"],show_alert=True)
             return
@@ -255,25 +337,64 @@ async def callback(update,context):
         if not b["deadline"] or now >= b["deadline"]:
             await q.answer("This turn or lobby has expired.",show_alert=True)
             return
-        if status == "setup" and action in [f"{m}{n}" for m in "cs" for n in E.FORMATS]:
+        if status == "setup" and action.startswith("fmt_"):
+            key = action[4:]
+            if not M.is_enabled(key):
+                await q.answer("That format isn't available.",show_alert=True)
+                return
             if protected(chat):
                 await q.answer("Another game is active.",show_alert=True)
                 return
-            state.update(mode="street" if action[0]=="s" else "classic",overs=int(action[1:]))
-            ok=S.save(b,"registration",now+30)
+            mode, overs = M.params(key)
+            state.update(format=key, mode=mode, overs=overs)
+            # Open registration for the configured window (admin-editable, 90s default).
+            ok=S.save(b,"registration",now+reg_seconds())
+        elif status == "setup" and action in ("ranked","casual"):
+            # Ranked/Casual is a config flag on the one battle, never a new lobby.
+            state["ranked"] = (action == "ranked")
+            ok=S.save(b)
         elif status in ("setup","registration") and action=="cancel":
             ok=S.save(b,"cancelled",0)
         elif status=="registration" and action=="join":
             p=registered(q.from_user)
-            if not p or len(state["players"])>=E.MAX_PARTICIPANTS or any(x["tg"]==uid for x in state["players"]):
-                await q.answer("Already joined, full, or not registered.",show_alert=True)
+            if not p:
+                await q.answer("Register as a CMU manager first.",show_alert=True)
                 return
+            if any(x["tg"]==uid for x in state["players"]):
+                await q.answer("You're already in this battle.",show_alert=True)
+                return
+            if len(state["players"])>=max_participants():
+                await q.answer("This battle is full.",show_alert=True)
+                return
+            busy = cmu_busy(p["user"])
+            if busy is not None:
+                await q.answer(_busy_text(busy),show_alert=True)
+                return
+            p["joined_at"]=now
             state["players"].append(p)
-            ok=S.save(b)
+            # Auto-start the moment the lobby fills, if play can run.
+            if len(state["players"])>=max_participants() and not protected(chat):
+                ok=S.begin(b,now)
+            else:
+                ok=S.save(b)
         elif status=="registration" and action=="leave":
+            leaving = next((p for p in state["players"] if p["tg"]==uid), None)
+            if not leaving:
+                await q.answer("You're not in this battle.",show_alert=True)
+                return
             state["players"]=[p for p in state["players"] if p["tg"]!=uid]
-            ok=S.save(b)
+            if not state["players"]:
+                # Host (and everyone) gone — close the lobby, free the slot.
+                ok=S.save(b,"cancelled",0)
+            else:
+                if uid==state.get("owner"):
+                    # Host left: hand the lobby to the next participant.
+                    state["owner"]=state["players"][0]["tg"]
+                ok=S.save(b)
         elif status=="registration" and action=="start":
+            if uid != state.get("owner"):
+                await q.answer("🔒 Only the host can start the battle.",show_alert=True)
+                return
             if len(state["players"])<2 or protected(chat):
                 await q.answer("Need two players and no protected game.",show_alert=True)
                 return

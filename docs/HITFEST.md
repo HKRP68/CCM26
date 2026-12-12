@@ -40,5 +40,61 @@ full command surface (`/hitlive`, `/hitstats @user`, `/hitrecords`, `/hitvs`,
 `/hithistory`, `/hitprofile`, `/hitachievements`, `/hitrank`, `/hitseason`,
 `/hitchallenges`, `/hitpredictstats`, `/hitreplay`, `/hitrank`, `/hitdebug`, …),
 spectator-prediction mechanics and stats, ready-check interaction, community
-awards content, batting-order tactics, single-canonical-message presentation and
-website admin configuration. No new commands are registered in this pass.
+awards content, batting-order tactics and website admin configuration. No new
+commands are registered in this pass.
+
+## HitFest 2.0 — menu, modes, registration, match protection (topics 5–8)
+
+**Main menu (topic 5).** `/hitfest` opens exactly one branded setup card — title
+`🔥 CMU HITFEST`, tagline *One over. Maximum destruction.*, four format buttons,
+a `🏆 Ranked` / `🎮 Casual` toggle and `📖 Rules` / `❌ Cancel` — with all buttons
+as **native inline keyboards outside the message text**. Ranked/Casual is a
+config flag (`state["ranked"]`) on the single battle, never a second lobby. If a
+battle is already live in the group, `/hitfest` reopens/links it instead of
+creating a duplicate.
+
+**Game modes (topic 6).** `services/hitfest_modes.py` is a declarative registry:
+each mode maps a stable key to the engine params (`mode` ∈ classic/street,
+`overs` = rounds) plus policy fields. The four built-ins are enabled —
+⚡ Super Over (classic/1), 💥 Power Bash (classic/2), 🔥 Boundary Blitz
+(classic/3, rotating order), 🛣 Street Mayhem (street/5, an inspired arcade
+adaptation). Ten experimental modes (Last Man Standing, Knockout, King of the
+Hill, Duo, Target Crusher, Rivalry, Six or Nothing, Mega, Solo Practice,
+Surprise) are **declared but disabled** until validated, so they never appear in
+the menu or start a battle.
+
+**Registration (topic 7).** The creator is **auto-enrolled** as the first
+participant (so the host holds the match-protection claim immediately). The
+lobby card updates **in place** on every join/leave — host, `Participants n/max`,
+a countdown (no per-second edits), and a numbered participant list. Window and
+cap are admin-editable via community config (`hitfest.registration_seconds`,
+default 90, min 15; `hitfest.max_participants`, default 10, min 2). Joins dedupe
+and validate a registered CMU user; the lobby **auto-starts** the moment it
+fills, the host may start early (min 2), and expiry auto-starts if ≥2 else
+cancels. If the host leaves, **ownership transfers** to the next participant;
+the last leaver cancels the lobby. Leaving releases the lock automatically
+(the participant is removed from the battle row).
+
+**Global match protection (topic 8) — mandatory one-game mutual exclusion.**
+The lock is **implicit in the battle row**, with no separate reservation table:
+a manager is locked exactly while they are a participant of a battle that still
+holds its group slot (`active_slot` non-null, freed at `results`).
+`services/hitfest_lock.py` is the sole sanctioned coupling and every lookup
+**fails open**. Two fail-open hooks in `handlers/match.py` enforce it:
+`_active_match_for_user(..., include_hitfest=follows include_events)` makes every
+gameplay start-gate (challenge, vsbot, wpm, lpmulti, cdraft, cipl, play-super-over,
+Live Events) treat a HitFest participant as busy, while `roster_lock` (which
+passes neither flag) stays free — HitFest bats with allocated superstars, not the
+user's squad, so roster/shop/trait edits remain available. `_active_match_in_chat`
+adds **group protection** (new group CMU matches are blocked while a HitFest
+battle runs in that chat). Forward protection in `handlers/hitfest.py` rejects a
+CMU-busy user at create/join. The saved-match **revive** bypass is patched to
+refuse a HitFest-locked captain. MiniApp matches launch through Telegram commands
+that already route via `_active_match_for_user`, so they need no separate patch.
+Presentation is now **one canonical message** carrying the rich card and its
+native keyboard, edited in place (a legacy `control_message` id is still
+tolerated for battles mid-flight across a deploy).
+
+Known limitation: without a unique DB lock row, two simultaneous starts could in
+theory both pass the busy check — a pre-existing property of the infer-from-rows
+design, mitigated by the per-chat asyncio lock and the optimistic revision lock.

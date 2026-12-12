@@ -2878,3 +2878,66 @@ list **every** match (not a per-stage summary), all with a clear lock vocabulary
   tests/test_tournament_rounds_and_sim.py -q --asyncio-mode=auto` → **150 passed**.
 - **Next step:** none required. The Studio overview/teams views still use plain
   HTML (simple lists); give them block twins too if full parity is wanted.
+
+---
+
+## HitFest 2.0 — topics 5–8 (menu, modes, registration, global match protection)
+
+**Status: complete, tested, ready to commit on `ccr-a2dc84c0-w782o7`.** Topics
+1–4 shipped earlier (commits 76912af, 8fc8612).
+
+### Completed work
+- **Topic 5 (menu):** branded single `/hitfest` setup card — title/tagline, four
+  native format buttons, Ranked/Casual toggle (a config flag on the one battle,
+  not a second lobby), Rules/Cancel. Live battle ⇒ reopen, never duplicate.
+- **Topic 6 (modes):** new `services/hitfest_modes.py` registry — 4 enabled
+  built-ins + 10 declared-but-disabled experimental modes; `params()`/`is_enabled()`/
+  `menu_modes()`/`get()`.
+- **Topic 7 (registration):** host auto-enrolled at create; in-place lobby
+  updates; config-driven window (`hitfest.registration_seconds`, 90s) and cap
+  (`hitfest.max_participants`, 10); join dedupe + CMU-user validation;
+  auto-start when full / host early start; ownership transfer when host leaves;
+  last-leaver cancels; `joined_at` stored on each participant.
+- **Topic 8 (global match protection):** reservation-free — lock implicit in the
+  battle row (participant while `active_slot` non-null, freed at `results`).
+  `services/hitfest_lock.py` (fail-open, sole coupling). Two fail-open hooks in
+  `handlers/match.py` (`_active_match_for_user(include_hitfest)` reverse +
+  gameplay gates; `_active_match_in_chat` group) + `hitfest` branches in
+  `_user_busy_message`/`_chat_busy_message`. Forward checks in `handlers/hitfest.py`
+  create/join. Saved-match revive bypass patched. Single-canonical-message
+  presentation (rich card + native keyboard, edited in place; legacy control id
+  tolerated).
+
+### Modified / new files
+- **NEW** `services/hitfest_lock.py` — busy lookups + `busy_shim` + diagnostics.
+- **NEW** `services/hitfest_modes.py` — mode registry.
+- `handlers/hitfest.py` — menu/render/publish (single message), callback
+  (fmt_/ranked/casual/rules/join auto-start/leave transfer), forward checks,
+  `_busy_text`, `RULES_SHORT`, config helpers.
+- `handlers/match.py` — two fail-open hooks + two busy-message branches.
+- `services/hitfest_service.py` — `create(chat, owner, creator=None)` auto-enrol.
+- `services/hitfest_engine.py` — `participant(..., joined_at=None)`.
+- `services/saved_match_service.py` — revive HitFest-lock check.
+- `tests/test_hitfest.py` — mode-registry tests.
+- `tests/test_hitfest_lifecycle.py` — MatchProtectionTests + RegistrationTests.
+- `docs/HITFEST.md` — topics 5–8 section.
+
+### Test results (env per CLAUDE.md: `pytest-asyncio<1`, `--asyncio-mode=auto`)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py` → **26 passed**.
+- Regression (shared consumers) — compared with the two shared-file edits
+  (`handlers/match.py`, `services/saved_match_service.py`) stashed vs applied:
+  `test_super_over test_play_super_over test_saved_matches test_match_outcome
+  test_match_controls test_match_resolver test_match_completion_logic
+  test_bot_match_flow` → **8 failed / 179 passed BOTH ways ⇒ 0 new failures.**
+  The 8 are pre-existing (RNG-flaky super_over reprieve tests + known
+  saved-match ODI pause + play-super-over expiry/cancel). One super_over RNG
+  test flips between runs regardless of the change.
+
+### Known / pre-existing
+- Simultaneous-start race (no unique lock row) — documented, mitigated by
+  chat/revision locks. Pre-existing infer-from-rows design property.
+- Pre-existing failures above are NOT from this session (verified by stash).
+
+### Next step
+Commit topics 5–8 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
+approval. Remaining HitFest topics (9+) are untouched.

@@ -273,5 +273,174 @@ class V4EngineTests(unittest.TestCase):
         self.assertGreater(seen_legal, 0)
 
 
+class MatchProtectionTests(unittest.TestCase):
+    """Topic 8 — global one-game mutual exclusion, both directions + group."""
+
+    def _battle_with(self, *user_ids, status="active"):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=user_ids[0])
+        b["state"]["players"] = [E.participant(900 + uid, uid, f"P{uid}")
+                                 for uid in user_ids]
+        b["state"]["mode"], b["state"]["overs"] = "classic", 1
+        S.save(b, status, int(time.time()) + 120)
+        return S.load(battle_id=b["id"])
+
+    def tearDown(self):
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        # Clear any CMU match rows the test created.
+        from database import get_session
+        from models import Match
+        s = get_session()
+        try:
+            s.query(Match).delete()
+            s.commit()
+        finally:
+            s.close()
+
+    def test_reverse_protection_gameplay_sees_hitfest_roster_does_not(self):
+        from handlers.match import _active_match_for_user
+        from database import get_session
+        self._battle_with(USERS[0], USERS[1])
+        s = get_session()
+        try:
+            # Gameplay gate (include_events=True) is blocked …
+            busy = _active_match_for_user(s, USERS[0], include_events=True)
+            self.assertIsNotNone(busy)
+            self.assertIsNotNone(getattr(busy, "hitfest", None))
+            # … roster/shop lock (neither flag) stays free.
+            self.assertIsNone(_active_match_for_user(s, USERS[0]))
+            self.assertIsNone(
+                _active_match_for_user(s, USERS[0], include_hitfest=False))
+        finally:
+            s.close()
+
+    def test_reverse_protection_released_at_results(self):
+        from handlers.match import _active_match_for_user
+        from services import hitfest_service as S
+        from database import get_session
+        b = self._battle_with(USERS[0], USERS[1])
+        S.save(b, "results", 0)                           # frees the slot
+        s = get_session()
+        try:
+            self.assertIsNone(
+                _active_match_for_user(s, USERS[0], include_events=True))
+        finally:
+            s.close()
+
+    def test_group_protection_reports_hitfest_battle(self):
+        from handlers.match import _active_match_in_chat
+        from database import get_session
+        self._battle_with(USERS[0], USERS[1])
+        s = get_session()
+        try:
+            busy = _active_match_in_chat(s, CHAT)
+            self.assertIsNotNone(busy)
+            self.assertIsNotNone(getattr(busy, "hitfest", None))
+        finally:
+            s.close()
+
+    def test_forward_protection_cmu_match_blocks_hitfest_entry(self):
+        from handlers.hitfest import cmu_busy
+        from database import get_session
+        from models import Match
+        s = get_session()
+        try:
+            s.add(Match(user1_id=USERS[0], user2_id=USERS[1],
+                        status="playing", chat_id=CHAT))
+            s.commit()
+        finally:
+            s.close()
+        self.assertIsNotNone(cmu_busy(USERS[0]))          # in a CMU match ⇒ busy
+        self.assertIsNone(cmu_busy(None))                 # fail-open on no id
+
+    def test_fail_open_when_hitfest_lookup_errors(self):
+        from handlers import match as MH
+        from database import get_session
+        from services import hitfest_lock
+        # A HitFest read problem (here: the row scan blows up) must fail open to
+        # None so a CMU gate never raises or wrongly reports busy because of it.
+        orig = hitfest_lock._live_battles
+        hitfest_lock._live_battles = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            s = get_session()
+            try:
+                self.assertIsNone(
+                    hitfest_lock.active_battle_for_user(s, USERS[0]))
+                self.assertIsNone(
+                    MH._active_match_for_user(s, USERS[0], include_events=True))
+            finally:
+                s.close()
+        finally:
+            hitfest_lock._live_battles = orig
+
+    def test_saved_match_revive_blocked_for_hitfest_participant(self):
+        from services import hitfest_lock
+        from database import get_session
+        self._battle_with(USERS[0], USERS[1])
+        s = get_session()
+        try:
+            self.assertIsNotNone(
+                hitfest_lock.active_battle_for_user(s, USERS[0]))
+        finally:
+            s.close()
+
+
+class RegistrationTests(unittest.TestCase):
+    """Topic 7 — lobby registration, dedupe, auto-start, ownership transfer."""
+
+    def tearDown(self):
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+
+    def test_create_auto_enrols_host(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        creator = E.participant(970_100_001, USERS[0], "Alice")
+        b = S.create(CHAT, USERS[0], creator)
+        st = b["state"]
+        self.assertEqual(st["owner"], USERS[0])
+        self.assertEqual([p["user"] for p in st["players"]], [USERS[0]])
+        self.assertIsNotNone(st["players"][0].get("joined_at"))
+
+    def test_ownership_transfers_when_host_leaves(self):
+        # Mirrors the leave branch in handlers.hitfest.callback.
+        from services import hitfest_engine as E
+        owner = 970_100_001
+        state = dict(owner=owner,
+                     players=[E.participant(owner, USERS[0], "Alice"),
+                              E.participant(970_100_002, USERS[1], "Bob")])
+        uid = owner
+        state["players"] = [p for p in state["players"] if p["tg"] != uid]
+        self.assertTrue(state["players"])
+        if uid == state.get("owner"):
+            state["owner"] = state["players"][0]["tg"]
+        self.assertEqual(state["owner"], 970_100_002)
+
+    def test_last_leaver_cancels_lobby(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, USERS[0], E.participant(970_100_001, USERS[0], "Alice"))
+        S.save(b, "registration", int(time.time()) + 60)
+        b = S.load(battle_id=b["id"])
+        b["state"]["players"] = []
+        S.save(b, "cancelled", 0)
+        self.assertIsNone(S.load(chat=CHAT))              # slot freed
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,12 +22,15 @@ def load(battle_id=None, chat=None):
         s.close()
 
 
-def create(chat, owner):
+def create(chat, owner, creator=None):
     s = get_session()
     try:
+        # Auto-enrol the creator as the first participant so the host holds the
+        # global match-protection claim from the moment the lobby exists.
+        players = [creator] if creator else []
         row = HitFestBattle(chat_id=chat, active_slot=chat, status="setup", revision=0,
                             deadline=int(time.time())+60,
-                            state_json=json.dumps(dict(owner=owner, players=[])))
+                            state_json=json.dumps(dict(owner=owner, players=players, v=2)))
         s.add(row)
         s.commit()
         return snapshot(row)

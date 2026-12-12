@@ -58,10 +58,12 @@ def can_transition(frm, to):
     return to in ALLOWED.get(frm, set())
 
 
-def participant(tg_id, user_id, name):
+def participant(tg_id, user_id, name, joined_at=None):
+    import time as _t
     return dict(tg=tg_id, user=user_id, name=name, runs=0, bonus=0,
                 balls=0, wickets=0, fours=0, sixes=0, nines=0, manual=0,
-                deliveries=[], double_used=False, best_over=0, superstar=None)
+                deliveries=[], double_used=False, best_over=0, superstar=None,
+                joined_at=int(joined_at if joined_at is not None else _t.time()))
 
 
 def total(p):

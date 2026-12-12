@@ -520,6 +520,11 @@ def restore_forfeited_match(mid):
         if (busy.filter(or_(Match.user1_id.in_(humans), Match.user2_id.in_(humans))).first()
                 or any(controlled_match(session, uid) for uid in humans)):
             raise ReviveError("One of the captains is already in another match.")
+        # Global HitFest match protection: a captain in a live HitFest battle
+        # cannot resume a saved CMU match (fails open — never blocks on error).
+        from services import hitfest_lock
+        if any(hitfest_lock.active_battle_for_user(session, uid) for uid in humans):
+            raise ReviveError("One of the captains is in an active HitFest battle.")
 
         restored = Match(
             user1_id=original.user1_id, user2_id=original.user2_id,
