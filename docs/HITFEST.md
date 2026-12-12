@@ -199,3 +199,30 @@ participation. Ranked rewards require sufficient manual participation
 (`E.manual_ok`, ≥ half of faced legal balls): a battle played entirely to the
 clock credits no one. Only the authorised manager can bat a delivery; spectators
 and administrators are rejected by the ownership guard (admins may only cancel).
+
+**LIVE BATTLE CENTRE renderer (topic 15).** `handlers/hitfest.render` emits a
+compact broadcast-style card — one canonical pinned, editable message from lobby
+through result, keyboard as native inline markup **below** the body (never in the
+rich body). Built from `services/rich_message.py` blocks (`heading`, compact
+`table`, `details`, `pullquote`, `divider`, `mention`), mirroring the CIPL play
+card. A pure view-model, `services/hitfest_arena.py`, computes every number from
+one authoritative state snapshot so the native blocks and the HTML fallback never
+disagree. The first screen shows event id, ruleset (Classic/Street), overs, round
+and round progress (`R1 ✓ | R2 LIVE | …`), the NOW BATTING line (round score
+`runs/wkts (o.b)`, cumulative TOTAL, previous rounds, round best, overall leader),
+the THIS OVER timeline (`6 · 6 · WD · 0 · ○ · ○` — legend `0/1/2/3/4/6/9/W`, `○`
+unplayed, WD/NB in chronological position without consuming a legal slot), a
+factual evidence-based headline (boundary streaks only when the deliveries show
+them; wicket/extra/free-hit/auto states), the at-the-crease table (two batsmen,
+reserve noted, striker `*`), the real AI bowler + committed next delivery with an
+accurate deadline, and distinct round-vs-overall lead intelligence. Five
+client-side expandable `details` sections (live standings, round-by-round, batting
+trio & bowling figures, battle intelligence, predictions & highlights) stay
+collapsed. One-over Classic hides round totals, progress and Street bonus. The
+final screen shows a podium pullquote (never a premature winner) and a Rules-only
+keyboard; records/replay live in the expandable sections. Presentation only — no
+simulation, probability, lifecycle or scoring change. The native blocks degrade
+to rich HTML via `rich_message_html.render`, then to a compact always-valid HTML
+fallback carrying the same first-screen numbers; no second scoreboard is ever sent
+on an edit failure. Rendered examples are unit/snapshot tests, **not live-client
+screenshots** (no live Telegram client was available).

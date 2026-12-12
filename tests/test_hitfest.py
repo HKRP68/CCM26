@@ -344,6 +344,89 @@ def test_ranked_reward_requires_manual_participation():
     assert not E.manual_ok(auto) and E.manual_ok(real)
 
 
+# ── Topic 15: LIVE BATTLE CENTRE view-model ──────────────────────────────────
+
+def _arena_player(tg, name, rounds, total, ovr=(97, 95, 94)):
+    p = E.participant(tg, tg, name)
+    p["trio"] = [dict(pid=tg * 10 + i, base_id=tg * 10 + i, name=f"{name[:3]}{i}",
+                      version="Base", rating=ovr[i], bat_rating=ovr[i], bowl_rating=40,
+                      bowl_style="Medium Pacer", bat_hand="Right", bowl_hand="Right",
+                      category="Batsman", country="IN") for i in range(3)]
+    p["order"] = [0, 1, 2]
+    p["rounds"] = [dict(round=r, runs=rn, wkts=0, extras=0, bat=[]) for r, rn in rounds]
+    p["runs"] = total
+    return p
+
+
+def _arena_state():
+    """The spec example: Round 3/5, Shanks (active) 24/0 (0.4), prev 62, total 86;
+    Himanshu has finished round 3 with 30 and leads overall on 94."""
+    shanks = _arena_player(201, "Shanks", [(0, 30), (1, 32)], 86)
+    himanshu = _arena_player(202, "Himanshu", [(0, 30), (1, 34), (2, 30)], 94)
+    s = dict(players=[shanks, himanshu], index=0, round=2, overs=5, over=[],
+             double=False, mode="classic", engine="v4")
+    inn = E._new_innings(shanks)
+    inn["legal"], inn["runs"] = 4, 24
+    inn["bat"][0].update(runs=24, balls=4, sixes=4)
+    s["innings"] = inn
+    for _ in range(4):
+        s["over"].append(dict(outcome="6", runs=6, legal=True, batter=0, auto=False,
+                              variation="Yorker", length="Yorker"))
+    return s, shanks
+
+
+def test_arena_round_total_and_previous_rounds_add_up():
+    from services import hitfest_arena as A
+    s, shanks = _arena_state()
+    rsc = A.round_scores(s)[201]
+    assert (rsc["prev"], rsc["round"], rsc["total"]) == (62, 24, 86)
+    assert rsc["prev"] + rsc["round"] == rsc["total"] == 86     # 62 + 24 = 86
+    assert A.round_best(s) == ("Himanshu", 30)
+    assert A.overall_leader(s) == ("Himanshu", 94)
+
+
+def test_arena_round_and_overall_lead_are_distinct():
+    from services import hitfest_arena as A
+    s, shanks = _arena_state()
+    intel = A.lead_intel(s, shanks)
+    assert intel["balls_left"] == 2
+    assert intel["round_to_overtake"] == 7       # 30 − 24 + 1
+    assert intel["overall_to_overtake"] == 9     # 94 − 86 + 1
+    assert A.lead_line(s, shanks) == "Round lead: 7 off 2 · Overall lead: 9 off 2"
+
+
+def test_arena_timeline_legend_extras_and_unplayed():
+    from services import hitfest_arena as A
+    s, _ = _arena_state()
+    assert A.timeline(s) == "6 · 6 · 6 · 6 · ○ · ○"            # four sixes, two unplayed
+    # A wide then a no-ball+4 do not consume a legal slot; the dot does.
+    s["over"] = [dict(outcome="wide", runs=1, legal=False),
+                 dict(outcome="dot", runs=0, legal=True, batter=0),
+                 dict(outcome="noball", runs=5, legal=False)]
+    parts = A.timeline_parts(s)
+    assert parts[0] == "WD" and parts[1] == "0" and parts[2] == "NB+4"
+    assert parts.count("○") == 5                                # only one legal ball played
+
+
+def test_arena_headline_is_evidence_based():
+    from services import hitfest_arena as A
+    s, _ = _arena_state()
+    hl = A.headline(s)                                          # four committed sixes
+    assert hl["milestone"] and "4 CONSECUTIVE SIXES" in hl["text"]
+    s["over"] = s["over"][:1]                                   # a single six — no streak claim
+    hl1 = A.headline(s)
+    assert "CONSECUTIVE" not in hl1["text"] and "SIX" in hl1["text"].upper()
+    assert A.headline(dict(players=[s["players"][0]], index=0, over=[])) is None
+
+
+def test_arena_one_over_classic_hides_round_scaffolding():
+    from services import hitfest_arena as A
+    assert A.is_one_over_classic(dict(overs=1, mode="classic"))
+    assert not A.is_one_over_classic(dict(overs=5, mode="classic"))
+    assert not A.is_one_over_classic(dict(overs=1, mode="street"))
+    assert A.over_notation(4) == "0.4" and A.over_notation(6) == "1.0"
+
+
 def test_mode_registry_experimental_modes_disabled():
     from services import hitfest_modes as M
     for key in ("last_man_standing", "knockout", "king_of_the_hill", "duo",

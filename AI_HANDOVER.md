@@ -3068,3 +3068,46 @@ timeout auto-play, AFK handling, manual/auto distinction, ranked manual gate.
 
 ### Next step
 Commit topic 14 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).
+
+## HitFest 2.0 — Topic 15 (LIVE BATTLE CENTRE renderer)
+
+### Completed
+Broadcast-style live renderer rewrite. Presentation only — no engine, probability,
+lifecycle or scoring change (verified: diff touches only the handler render path +
+a new pure view-model module; shared engine byte-unchanged).
+
+### New / modified files
+- NEW `services/hitfest_arena.py` — pure, Telegram-free view-model: `ruleset`,
+  `is_one_over_classic`, `over_notation`, `round_scores` (prev+round==total →
+  62+24=86), `round_best`, `overall_leader`, `lead_intel`/`lead_line` (distinct
+  round vs overall, "7 off 2 / 9 off 2", no win claim, no 36 cap), `timeline`
+  (legend + extras-in-place + `○`), `round_progress`, `headline` (evidence-based
+  boundary streaks / wicket / extra / free-hit / auto).
+- `handlers/hitfest.py` — `render` rewritten to native blocks + compact HTML
+  fallback (shared view-model); new `_render_lobby/_render_preplay/_render_active/
+  _render_result` and five `_d_*` expandable `details` builders; keyboard reflow
+  to two rows of four shots; final-state `[📖 Rules]` keyboard. Removed the
+  superseded `_striker_card_line`/`_ball_symbol`/`_scorecard_line` line helpers.
+  `publish`/transport/keyboard-below/lifecycle untouched; `render` keeps its
+  `(blocks, fallback)` contract.
+- `docs/HITFEST.md` — topic 15 section.
+
+### Test results (env per CLAUDE.md; baseline 52)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **58 passed** (+6: 5 pure arena view-model tests incl. 62+24=86, distinct
+  7-off-2 / 9-off-2, timeline legend/extras/unplayed, evidence-based headline,
+  1-over hides scaffolding; +1 DB-backed render smoke for 1- and 5-round at
+  active and completed asserting ARENA heading, timeline, tables + details, and
+  the compact fallback numbers).
+- Shared-consumer regression unchanged: **8 failed / 179 passed = 0 new**.
+
+### Decisions / limitations
+- Final controls = `[📖 Rules]` only (user-confirmed: no fake rematch/replay
+  buttons; records/replay live in expandable sections; rematch deferred).
+- Keyboard stays as native inline markup BELOW the body (no `native_buttons`), so
+  controls never enter the rich body.
+- No live Telegram client here → rendered examples are unit/snapshot mockups, not
+  screenshots; no cross-client parity claimed.
+
+### Next step
+Commit topic 15 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).

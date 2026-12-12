@@ -289,6 +289,36 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(p["manual"], 0)           # … but none played manually
             self.assertFalse(E.manual_ok(p))
 
+    def test_render_live_battle_centre_blocks_and_fallback(self):
+        # Topic 15: the live renderer emits native blocks (table + details) and a
+        # compact valid HTML fallback carrying the first-screen numbers, for both
+        # 1- and 5-round Classic, at active and at completed.
+        from handlers import hitfest as H
+        from services import rich_message_html as HT
+        from services import hitfest_engine as E
+        for overs in (1, 5):
+            bid = self._new_battle(overs=overs)["id"]
+            mid = self._drive(bid, stop_at="active")
+            blocks, fallback = H.render(mid)
+            self.assertTrue(blocks and isinstance(fallback, str) and fallback)
+            htmlout = HT.render(blocks)
+            self.assertIn("HITFEST ARENA", fallback)
+            self.assertIn(f'#{bid}', fallback)
+            self.assertIn("THIS OVER", fallback)
+            self.assertIn(E.active(mid["state"])["name"], fallback)
+            self.assertIn("<table", htmlout)       # at-the-crease / standings tables
+            self.assertIn("<details", htmlout)     # collapsed detail sections
+            if overs == 5:
+                self.assertIn("Round 1/5", fallback)
+                self.assertIn("Previous rounds", fallback)
+            else:
+                self.assertNotIn("Previous rounds", fallback)   # hidden in 1-over
+            done = self._drive(bid)
+            dblocks, dfallback = H.render(done)
+            self.assertEqual(done["status"], "completed")
+            self.assertTrue(dblocks and dfallback)
+            self.assertIsNotNone(H.keyboard(done))               # final Rules keyboard
+
     def test_invalid_transition_is_rejected(self):
         from services import hitfest_service as S
         b = self._new_battle()
