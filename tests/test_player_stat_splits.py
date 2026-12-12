@@ -485,6 +485,65 @@ def test_advanced_statstour_selectors_and_coverage(competition, monkeypatch):
     assert "Bowling" not in body
 
 
+def test_cross_season_comparison_credits_legacy_name_only_season(competition):
+    """A catalogue id in one season must not zero a legacy season in a compare.
+
+    When the live tournament carries a ``player_id`` but an older archived season
+    stored the same player name-only (no id — it predates identities), the
+    cross-season view must resolve identity per source: id where present, name
+    for the legacy rows. Otherwise the single id is applied to every source and
+    the name-only season silently reports zero.
+    """
+    from models import LeagueSeason, Player, StatsSeasonPlayer, Tournament, TournamentPlayerStats
+    from services import player_stat_splits as splits, statstour_advanced as advanced, season_archive
+
+    sessions, (tour_id, _, _) = competition
+    with sessions.begin() as session:
+        tour = session.get(Tournament, tour_id)
+        tour.name = "Season 1"
+        player = Player(name="Virat Kohli", rating=90, category="All-rounder", country="India",
+                        bat_hand="Right", bowl_hand="Right", bowl_style="Fast")
+        session.add(player)
+        session.flush()
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+        row.player_id = player.id
+        saved = season_archive.archive_tournament(session, tour)
+        saved.source_tournament_id = None
+        saved.name = "Season 2"
+        # Simulate a season archived before identities existed: the recorded
+        # totals and scorecards are name-only, with no catalogue id.
+        for legacy in session.query(StatsSeasonPlayer).filter_by(season_id=saved.id):
+            legacy.player_id = None
+        season = session.query(LeagueSeason).filter_by(tournament_id=tour_id).one()
+        session.add(LeagueSeason(series_id=season.series_id, season_no=2,
+                                 name="Season 2", stats_season_id=saved.id))
+        season_archive.set_linked_refs(session, tour, [season_archive.saved_ref(saved.id)])
+        session.flush()
+        row = session.query(TournamentPlayerStats).filter_by(tournament_id=tour_id).one()
+        assert row.player_id is not None
+
+        def run(*tokens):
+            query, old = advanced.parse(tokens)
+            return advanced.report(session, tour, row, query, splits.parse_filters(old))
+
+        # Aggregate path: the legacy season is still credited by name.
+        comparison = run("S1 vs S2")
+        assert [x.label for x in comparison] == ["Season 1", "Season 2"]
+        assert [x.figures.bat_runs for x in comparison] == [280, 280]
+
+        # Match-filter path: legacy scorecard entries (no id) are resolved by
+        # name rather than rejected as unknown identities, so the archived season
+        # reports the same split as its identified twin instead of zero.
+        green = run("S1 vs S2", "Green")
+        assert [x.label for x in green] == ["Season 1", "Season 2"]
+        assert green[1].figures.bat_runs == green[0].figures.bat_runs > 0
+
+        # season_archive's own per-season walk resolves identity the same way.
+        rows = season_archive.stat_rows_for(session, tour, row)
+        assert {label: stats.bat_runs for label, stats in rows} == {
+            "Season 1": 280, "Season 2": 280}
+
+
 def test_advanced_statstour_conflicting_filters():
     from services import statstour_advanced as advanced
     with pytest.raises(ValueError):

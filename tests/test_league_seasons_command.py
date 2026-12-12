@@ -140,11 +140,14 @@ class SeasonsCommandTests(HandlerCase):
         close = next(b.callback_data for b in self.buttons() if b.text == '✖ Close')
         removed = AsyncMock()
         update = self.update(ALICE, data=close)
-        update.callback_query.message.delete = removed
+        deleted = AsyncMock()
+        update.callback_query.message.delete = deleted
+        update.callback_query.edit_message_reply_markup = removed
         asyncio.run(H.seasons_callback(update, SimpleNamespace()))
-        removed.assert_awaited_once()
+        removed.assert_awaited_once_with(reply_markup=None)
+        deleted.assert_not_awaited()
         update = self.update(BOB, data=close)
-        update.callback_query.message.delete = removed
+        update.callback_query.edit_message_reply_markup = removed
         asyncio.run(H.seasons_callback(update, SimpleNamespace()))
         self.assertEqual(removed.await_count, 1)
         update = self.update(ALICE)
@@ -224,13 +227,14 @@ class SeasonsCommandTests(HandlerCase):
         # Older aggregates kept the stable roster id, even when counters were NULL.
         row.roster_id = 91
         self.session.commit()
-        args = [self.series.name, "|", row.name]
+        args = [self.series.name, "|", row.name, "|", "Both"]
 
         def assert_player_card():
             response = H._prepare_seasons(" ".join(args), ALICE)
             for label, count in (("50s", 1), ("100s", 1), ("3-Fers", 1),
-                                 ("5-Fers", 1), ("Hattricks", 1), ("POTM awards", 2)):
-                self.assertIn(f"{label}: {count}", response["text"])
+                                 ("5-Fers", 1), ("Hattricks", 1), ("POTM", 2)):
+                expected = f"{label}: {count}" if label=="POTM" else f"{label} <b>{count}</b>"
+                self.assertIn(expected, response["text"])
             self.assertNotIn("not recorded", response["text"])
             self.assertIn("Hattricks", str(response["blocks"]))
 
@@ -254,10 +258,36 @@ class SeasonsCommandTests(HandlerCase):
         self.LS.attach_season(self.session, self.series, saved=older)
         self.session.commit()
         response = H._prepare_seasons(" ".join(args), ALICE)
-        self.assertIn("50s: 1+", response["text"])
-        self.assertIn("POTM awards: 2+", response["text"])
-        self.assertIn("Ducks: —", response["text"])
+        self.assertIn("50s <b>1+</b>", response["text"])
+        self.assertIn("POTM: 2+", response["text"])
+        self.assertIn("Ducks <b>—</b>", response["text"])
         self.assertIn("+ = at least this many", response["text"])
+
+    def test_direct_history_views_and_season_pagination(self):
+        from handlers import league_seasons as H
+        from services import league_season_service as LS
+        from types import SimpleNamespace
+        self.call(H.seasons_handler, ALICE, args=["S1"])
+        self.assertIn("Top batters",self.replies[-1])
+        for command, label in [("Hall of Fame","Hall of Fame"),("Awards","Season awards"),
+                               ("Best XI","Official Best XI"),("Owners","Ownership register"),
+                               ("Captains","Player captains"),("Franchises","Franchise Legacy")]:
+            self.call(H.seasons_handler, ALICE,args=command.split())
+            self.assertIn(label,self.replies[-1])
+        rows=[{"season":SimpleNamespace(season_no=i,id=i)} for i in range(20,0,-1)]
+        markup=H._overview_keyboard(self.series,rows,ALICE,page=2)
+        buttons=[b for row in markup.inline_keyboard for b in row]
+        self.assertIn("S1",[b.text for b in buttons])
+        self.assertNotIn("S20",[b.text for b in buttons])
+        self.assertTrue(all(len(b.callback_data.encode())<=64 for b in buttons))
+
+    def test_history_franchise_and_compare_use_competition_scope(self):
+        from handlers import league_seasons as H
+        self.call(H.seasons_handler,ALICE,args=["Mumbai","|","Legacy"])
+        self.assertIn("Franchise Legacy",self.replies[-1])
+        self.assertIn("Mumbai",self.replies[-1])
+        self.call(H.seasons_handler,ALICE,args=["S1","vs","S999"])
+        self.assertIn("Choose two",self.replies[-1])
 
     def test_buttons_answer_only_the_opener(self):
         from handlers import league_seasons as H

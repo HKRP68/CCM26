@@ -19,7 +19,7 @@ import json
 import logging
 from datetime import datetime
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 
 from models import (StatsSeason, StatsSeasonPlayer, Tournament,
                     TournamentPlayerStats)
@@ -375,9 +375,16 @@ def delete_saved_season(session, season_id):
 # ── One player across seasons ────────────────────────────────────────
 
 def _player_filter(model, row):
-    if getattr(row, "player_id", None) is not None:
-        return model.player_id == row.player_id
-    return func.lower(model.name) == (row.name or "").strip().lower()
+    name = func.lower(model.name) == (row.name or "").strip().lower()
+    pid = getattr(row, "player_id", None)
+    if pid is None:
+        return name
+    # Resolve identity per source: match the catalogue id where a season stored
+    # one, and fall back to the name for legacy rows that predate identities, so
+    # carrying one season's id into a cross-season view never drops a name-only
+    # season. A different player sharing the name keeps a distinct (non-null) id
+    # and is excluded.
+    return or_(model.player_id == pid, and_(model.player_id.is_(None), name))
 
 
 def stat_rows_for(session, tour, row):

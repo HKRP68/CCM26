@@ -125,12 +125,18 @@ def _aggregate_rows(session, kind, source, row, own):
 
     model = TournamentPlayerStats if kind == "t" else StatsSeasonPlayer
     column = model.tournament_id if kind == "t" else model.season_id
+    from sqlalchemy import and_, func, or_
     pid = getattr(row, "player_id", None)
-    if pid is not None:
-        identity = model.player_id == pid
+    name = func.lower(model.name) == (row.name or "").strip().lower()
+    if pid is None:
+        identity = name
     else:
-        from sqlalchemy import func
-        identity = func.lower(model.name) == (row.name or "").strip().lower()
+        # Resolve identity per source: use the catalogue id where a source
+        # recorded one, falling back to the name for legacy rows that predate
+        # identities. Carrying one season's id across a comparison otherwise
+        # zeroes a name-only season. A different player with the same name keeps
+        # a distinct (non-null) id and stays excluded.
+        identity = or_(model.player_id == pid, and_(model.player_id.is_(None), name))
     rows = session.query(model).filter(column == source.id, identity).all()
     if own:
         rows = [r for r in rows if splits.key(r.team_name) == own]
@@ -151,9 +157,14 @@ def _player_matches(player, row):
     pid = getattr(row, "player_id", None)
     if pid is None:
         return True
-    if player.get("player_id") is None:
-        return None
-    return str(player["player_id"]) == str(pid)
+    other = player.get("player_id")
+    if other is None:
+        # Legacy scorecard entry without an id: the name already matched, so
+        # resolve it by name rather than as an unknown identity, mirroring the
+        # aggregate fallback so a name-only season is neither dropped nor counted
+        # as a coverage gap. A different same-named player keeps a distinct id.
+        return True
+    return str(other) == str(pid)
 
 
 def _select_player(player, match, query, filters, own, opponent):
@@ -244,12 +255,12 @@ def _rollup(label, records, row, query, *, missing=0, missing_seasons=0):
                      tuple(sorted(teams, key=str.casefold)), missing, missing_seasons, tuple(recent), reconstructed)
 
 
-def report(session, tour, row, query, filters, opponent=None):
+def report(session, tour, row, query, filters, opponent=None, *, source_override=None, snapshot_override=None):
     """Return selected season(s) or one combined report with explicit coverage."""
     from services import franchise_rivalry
-    sources = _select_sources(_sources(session, tour), query)
+    sources = _select_sources(_sources(session, tour) if source_override is None else source_override, query)
     matchup_lookup = splits._catalogue_styles(session) if query.family else None
-    snapshots = franchise_rivalry._sources(session, tour) if (query.team or opponent) else []
+    snapshots = (list(snapshot_override) if snapshot_override is not None else franchise_rivalry._sources(session, tour)) if (query.team or opponent) else []
     if query.team:
         # Older archives can retain franchise names in player totals without a
         # complete fixture manifest. Those names still support "For TEAM".

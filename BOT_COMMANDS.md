@@ -1563,3 +1563,16 @@ The Events Hub in the MiniApp uses the same official tournament data for sortabl
 ### Fielding leaderboards
 
 `/fieldingstats` opens Golden Hands; `/fieldingstats Butter Fingers | S6` selects dropped catches in Season 6. `/fieldingstats Safe Hands | Career` requires at least 10 fully observed catching chances. `/fieldingstats Costliest Drop | Death` ranks individual lives by final batter score minus score before the drop (including runs on the drop delivery). All boards show recorded evidence only and label historical coverage gaps. Switch categories via the external owner-only keyboard; Close keeps the selected statistics visible.
+
+
+### History & Legacy Centre — /seasons
+
+- `/seasons` or `/seasons <competition>`: compact champions/status overview; season pages, Hall of Fame, franchises, awards, Best XI, captains, owners and fielding.
+- `/seasons S5`, `/seasons S5 vs S6`: open a season or compare recorded gameplay metrics. Add `<competition> | ` when several competitions exist.
+- `/seasons ATK | Legacy`, `/seasons ATK | VIM`: recorded franchise history or head-to-head comparison. The short form needs exactly one active competition; with several active, name it first: `/seasons <competition> | ATK | VIM`.
+- `/seasons Hall of Fame`, `/seasons Awards`, `/seasons Best XI`, `/seasons Captains`, `/seasons Owners`, `/seasons Franchises`.
+- `/seasons Fielding | S6 | Butter Fingers`: choose one season and fielding board; omit season for all-time.
+- `/seasons Kohli | Bat`, `/seasons Kohli | S5 vs S6`, `/seasons Kohli | Vs Pace | PP`: role-aware player history and advanced StatsTour selectors; coverage depends on recorded evidence.
+- `/seasons Records Centre` opens interactive records, while `/seasons record`, `/seasons records` and `/seasons records file` preserve the existing Markdown export.
+- Close removes the external keyboard without deleting the message. Season buttons are paginated. Owners are displayed from stored names only, and the ownership register is not a transfer log. Official Best XI selections are preserved, not replaced by a synthetic lineup. Historical delivery metrics exclude simulated scorecards and incomplete innings; result counts can include simulated results.
+
