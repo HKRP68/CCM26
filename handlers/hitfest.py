@@ -14,6 +14,8 @@ from services import hitfest_polls as P
 from services import hitfest_drama as D
 from services import hitfest_commentary as CM
 from services import hitfest_intel as I
+from services import hitfest_stats as ST
+from services import button_access as BA
 
 logger = logging.getLogger(__name__)
 _locks = {}
@@ -686,6 +688,12 @@ def _render_active(b, blocks, lines):
     if intel_line:
         blocks.append(R.paragraph([R.bold("📡 "), intel_line]))
         lines.append(intel_line)
+    # Rivalry preview (Topic 28): a compact line when two established rivals are
+    # in this battle (snapshot at batting_order; read-only, no gameplay effect).
+    rivalry = s.get("rivalry_preview")
+    if rivalry:
+        blocks.append(R.paragraph(rivalry))
+        lines.append(rivalry)
 
     # ── At the crease (two active batsmen, reserve noted) ──
     if inn is not None:
@@ -1366,34 +1374,445 @@ async def rules(update,context):
     await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, 30s per over, two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
 
 
-async def stats(update,context):
-    chat=update.effective_chat.id
+# ── Records / career / rivalry screens (Topics 26–28) ────────────────────────
+# Read-only, owner-navigated screens served from the INDEXED manager-stat table
+# (never a history() scan). Ownership rides in the callback data via the shared
+# button_access owner tag ("hfr:u<tg>:…"), so only the command requester can
+# navigate — enforced by button_access before the handler and re-checked here.
+# Records belong to the stable internal manager id; unsupported figures show an
+# honest "not yet tracked" state rather than being fabricated.
+
+_esc = html.escape
+_METRIC_LIST = ST.PRIMARY_METRICS + ST.MORE_METRICS          # stable index order
+_WIN = [("a", "all", "All-time"), ("t", "today", "Today"), ("w", "week", "This week"),
+        ("m", "month", "This month"), ("s", "season", "This season"),
+        ("p", "prev_season", "Last season")]
+_MODEF = [("_", None, "All modes"), ("c", "classic", "Classic"), ("s", "street", "Street")]
+_RANKF = [("_", None, "Ranked + Casual"), ("r", 1, "Ranked"), ("c", 0, "Casual")]
+_PAGE = 5
+# Expandable career sections (Topic 27) → (code, label).
+_SECTIONS = [("o", "Overview"), ("b", "Batting"), ("f", "Formats"), ("t", "Shots"),
+             ("p", "Pace vs Spin"), ("r", "Rivalries"), ("a", "Achievements"),
+             ("h", "History"), ("k", "Ranked")]
+
+
+def _cycle(seq, code):
+    codes = [c for c, *_ in seq]
+    return codes[(codes.index(code) + 1) % len(codes)] if code in codes else codes[0]
+
+
+def _look(seq, code, idx):
+    for row in seq:
+        if row[0] == code:
+            return row[idx]
+    return seq[0][idx]
+
+
+def _flags_decode(flags):
+    flags = (flags or "a__x") + "a__x"
+    return flags[0], flags[1], flags[2], flags[3]
+
+
+def _flags_filters(flags):
+    w, mo, rk, mn = _flags_decode(flags)
+    return dict(window=_look(_WIN, w, 1), mode=_look(_MODEF, mo, 1),
+                ranked=_look(_RANKF, rk, 1), manual_only=(mn == "m"))
+
+
+def _scope_line(flags):
+    w, mo, rk, mn = _flags_decode(flags)
+    bits = [_look(_WIN, w, 2), _look(_MODEF, mo, 2), _look(_RANKF, rk, 2)]
+    if mn == "m":
+        bits.append("Manual only")
+    return " · ".join(b for b in bits if b)
+
+
+def _fmt_value(metric, value):
+    spec = ST.METRICS.get(metric, {})
+    if spec.get("agg") in ("rate", "avg_ratio"):
+        return (f'{value:.1f}%' if spec.get("pct") else f'{value:.1f}')
+    return f'{int(value):,}'
+
+
+def _hfr(owner_tg, *parts):
+    return BA.tag_owner("hfr:", owner_tg) + ":" + ":".join(str(p) for p in parts)
+
+
+def _two_line(blocks, lines, text, *, head=None):
+    if head:
+        blocks.append(R.heading(text, head))
+    else:
+        blocks.append(R.paragraph(text))
+    lines.append(text)
+
+
+# ── Records Centre (Topic 26) ────────────────────────────────────────────────
+
+def _records_view(chat, owner_tg, metric_idx, flags, offset):
+    metric_idx = max(0, min(metric_idx, len(_METRIC_LIST) - 1))
+    metric = _METRIC_LIST[metric_idx]
+    rows, has_more = S.leaderboard(metric, chat=chat, limit=_PAGE, offset=offset,
+                                   **_flags_filters(flags))
+    label = ST.metric_label(metric)
+    scope = _scope_line(flags)
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🔥 HITFEST RECORDS", head=3)
+    _two_line(blocks, lines, _esc(scope))
+    _two_line(blocks, lines, _esc(label.upper()), head=4)
+    if rows:
+        for i, r in enumerate(rows, offset + 1):
+            _two_line(blocks, lines, _esc(f'{i}. {r["name"]} — {_fmt_value(metric, r["value"])}'))
+    else:
+        _two_line(blocks, lines, "No qualifying managers yet.")
+
+    def mb(idx):
+        tick = " ✓" if idx == metric_idx else ""
+        return InlineKeyboardButton(ST.metric_label(_METRIC_LIST[idx]) + tick,
+                                    callback_data=_hfr(owner_tg, "r", idx, flags, 0))
+    kb = [[mb(0), mb(1), mb(2)], [mb(3), mb(4), mb(5)],
+          [InlineKeyboardButton("📑 More Records", callback_data=_hfr(owner_tg, "m", metric_idx, flags, 0))]]
+    nav = []
+    if offset > 0:
+        nav.append(InlineKeyboardButton("‹ Prev",
+                   callback_data=_hfr(owner_tg, "r", metric_idx, flags, max(0, offset - _PAGE))))
+    nav.append(InlineKeyboardButton("⚙ Filters", callback_data=_hfr(owner_tg, "f", metric_idx, flags, offset)))
+    if has_more:
+        nav.append(InlineKeyboardButton("Next ›", callback_data=_hfr(owner_tg, "r", metric_idx, flags, offset + _PAGE)))
+    kb.append(nav)
+    return blocks, "\n".join(lines), InlineKeyboardMarkup(kb)
+
+
+def _more_records_view(chat, owner_tg, metric_idx, flags):
+    blocks = [R.heading("📑 MORE RECORDS", 3), R.paragraph("Choose a record to rank by.")]
+    kb, buf = [], []
+    for i in range(len(ST.PRIMARY_METRICS), len(_METRIC_LIST)):
+        buf.append(InlineKeyboardButton(ST.metric_label(_METRIC_LIST[i]),
+                   callback_data=_hfr(owner_tg, "r", i, flags, 0)))
+        if len(buf) == 2:
+            kb.append(buf); buf = []
+    if buf:
+        kb.append(buf)
+    kb.append([InlineKeyboardButton("‹ Back", callback_data=_hfr(owner_tg, "r", metric_idx, flags, 0))])
+    return blocks, "📑 MORE RECORDS", InlineKeyboardMarkup(kb)
+
+
+def _filters_view(chat, owner_tg, metric_idx, flags, offset):
+    w, mo, rk, mn = _flags_decode(flags)
+    blocks = [R.heading("⚙ RECORD FILTERS", 3),
+              R.paragraph("Tap to change a filter; it re-ranks immediately.")]
+    kb = [
+        [InlineKeyboardButton("⏱ " + _look(_WIN, w, 2) + " ›",
+         callback_data=_hfr(owner_tg, "r", metric_idx, _cycle(_WIN, w) + mo + rk + mn, 0))],
+        [InlineKeyboardButton("🏟 " + _look(_MODEF, mo, 2) + " ›",
+         callback_data=_hfr(owner_tg, "r", metric_idx, w + _cycle(_MODEF, mo) + rk + mn, 0))],
+        [InlineKeyboardButton("🏆 " + _look(_RANKF, rk, 2) + " ›",
+         callback_data=_hfr(owner_tg, "r", metric_idx, w + mo + _cycle(_RANKF, rk) + mn, 0))],
+        [InlineKeyboardButton("🖐 Manual only: " + ("ON" if mn == "m" else "OFF"),
+         callback_data=_hfr(owner_tg, "r", metric_idx, w + mo + rk + ("x" if mn == "m" else "m"), 0))],
+        [InlineKeyboardButton("‹ Back to records",
+         callback_data=_hfr(owner_tg, "r", metric_idx, flags, offset))],
+    ]
+    return blocks, "⚙ RECORD FILTERS", InlineKeyboardMarkup(kb)
+
+
+async def records(update, context):
+    chat = update.effective_chat.id
     if not allowed(chat):
         return
-    uid=update.effective_user.id
-    totals={}
-    for b in S.history(chat):
-        for rank,p in E.standings(b["state"]):
-            t=totals.setdefault(p["tg"],dict(name=p["name"],played=0,wins=0,runs=0,sixes=0,nines=0,best=0))
-            t["played"]+=1
-            t["wins"]+=int(rank==1)
-            t["runs"]+=E.total(p)
-            t["sixes"]+=p["sixes"]
-            t["nines"]+=p["nines"]
-            t["best"]=max(t["best"],E.total(p))
-    if update.effective_message.text.split()[0].split("@")[0].lower()=="/hitstats":
-        t=totals.get(uid)
-        lines=[f'{t["name"]}: {t["played"]} played • {t["wins"]} wins • {t["runs"]} runs • {t["sixes"]} sixes • {t["nines"]} nines'] if t else ["No completed battles yet."]
-    else:
-        lines=[f'{i}. {t["name"]} — {t["wins"]} wins / {t["played"]} played' for i,t in enumerate(sorted(totals.values(),key=lambda x:(-x["wins"],-x["runs"]))[:10],1)] or ["No completed battles yet."]
-    await update.effective_message.reply_text("🏏 HITFEST STATS\n"+"\n".join(lines))
+    _catch_up(chat)
+    blocks, fallback, markup = _records_view(chat, update.effective_user.id, 0, "a__x", 0)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
+def _catch_up(chat):
+    """One-time lazy backfill of completed battles missing from the fact table;
+    cheap no-op once caught up. Never blocks the command."""
+    try:
+        S.backfill(chat)
+    except Exception:
+        logger.exception("HitFest stat backfill failed for chat %s", chat)
+
+
+# ── Manager resolution (stable internal id) ──────────────────────────────────
+
+def _lookup_user(telegram_id=None, username=None):
+    """Resolve a (manager_id=User.id, tg_id, label) from a Telegram id or an
+    @username, safely. Returns None when unknown."""
+    from database import get_session
+    from models import User
+    s = get_session()
+    try:
+        row = None
+        if telegram_id is not None:
+            row = s.query(User).filter_by(telegram_id=telegram_id).first()
+        elif username:
+            u = username.lstrip("@").strip()
+            if u:
+                from sqlalchemy import func as _f
+                row = s.query(User).filter(_f.lower(User.username) == u.lower()).first()
+        if not row:
+            return None
+        label = ("@" + row.username) if row.username else (row.first_name or f"Manager {row.id}")
+        return row.id, row.telegram_id, label
+    finally:
+        s.close()
+
+
+def _resolve_manager(update):
+    """Who the /hitstats or /hitvs target is: an @username arg, a replied-to user,
+    or the requester themselves. Returns (manager_id, tg_id, label) or None."""
+    msg = update.effective_message
+    args = (msg.text or "").split()[1:] if msg and msg.text else []
+    reply = getattr(msg, "reply_to_message", None)
+    if args and args[0].startswith("@"):
+        return _lookup_user(username=args[0])
+    if reply and getattr(reply, "from_user", None):
+        return _lookup_user(telegram_id=reply.from_user.id)
+    return _lookup_user(telegram_id=update.effective_user.id)
+
+
+# ── Career profile (Topic 27) ────────────────────────────────────────────────
+
+def _medal_emoji(rank):
+    return {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, (f"{rank}th" if rank else "—"))
+
+
+def _rate(num, den):
+    return f'{(num / den):.1f}' if den else "—"
+
+
+def _title(card):
+    if card["played"] >= 50 and card["win_rate"] >= 30:
+        return "LEGEND · Boundary Emperor"
+    if card["played"] >= 20:
+        return "VETERAN"
+    if card["played"] >= 5:
+        return "CHALLENGER"
+    return "ROOKIE"
+
+
+def _profile_sections_kb(owner_tg, mid, active):
+    kb, buf = [], []
+    for code, lbl in _SECTIONS:
+        mark = "• " if code == active else ""
+        buf.append(InlineKeyboardButton(mark + lbl, callback_data=_hfr(owner_tg, "p", mid, code)))
+        if len(buf) == 3:
+            kb.append(buf); buf = []
+    if buf:
+        kb.append(buf)
+    return InlineKeyboardMarkup(kb)
+
+
+def _profile_view(chat, owner_tg, mid, section):
+    card = S.career(mid, chat)
+    if not card:
+        blocks = [R.heading("👑 HITFEST CAREER", 3),
+                  R.paragraph("No HitFest record for that manager yet.")]
+        return blocks, "👑 HITFEST CAREER\nNo HitFest record for that manager yet.", \
+            InlineKeyboardMarkup([])
+    blocks, lines = [], []
+    _two_line(blocks, lines, "👑 HITFEST CAREER", head=3)
+    _two_line(blocks, lines, _esc(card["name"]), head=4)
+    _two_line(blocks, lines, _esc(_title(card)))
+    detail = _profile_detail(chat, mid, section, card)
+    for row in detail:
+        _two_line(blocks, lines, row if row.startswith("<") else _esc(row))
+    return blocks, "\n".join(lines), _profile_sections_kb(owner_tg, mid, section)
+
+
+def _profile_detail(chat, mid, section, card):
+    """Lines for one expandable section. Everything is read from stored evidence;
+    unsupported competitive records are shown as an honest 'not yet tracked'."""
+    if section == "o":
+        form = " ".join(_medal_emoji(r["rank"]) for r in card["recent"]) or "—"
+        return [f'Battles: {card["played"]}', f'Wins: {card["wins"]}  ·  Win rate: {card["win_rate"]}%',
+                f'Podiums: {card["podiums"]} ({card["podium_rate"]}%)',
+                f'Career runs: {card["credited_runs"]:,}',
+                f'Sixes: {card["sixes"]:,}  ·  Fours: {card["fours"]:,}  ·  Nines: {card["nines"]:,}',
+                f'Best over: {card["best_over"]}  ·  CXP earned: {card["cxp"]:,}',
+                f'RECENT FORM: {form}']
+    if section == "b":
+        sr = card["strike_rate"]
+        avg = card["average"]
+        return [f'Raw batting runs: {card["raw_runs"]:,}',
+                f'Credited runs: {card["credited_runs"]:,}',
+                f'Balls faced: {card["balls_faced"]:,}  (wides excluded)',
+                f'Strike rate: {sr if sr is not None else "—"}'
+                + ("  (needs 60+ balls)" if card["balls_faced"] < 60 else ""),
+                f'Average: {avg if avg is not None else "—"}'
+                + ("  ·  not out" if card["not_out_career"] else ""),
+                f'Boundaries: {card["boundaries"]:,}  ·  Best over: {card["best_over"]}',
+                f'36-run overs: {card["over36"]}  ·  Six-six overs: {card["six_sixes_overs"]}',
+                f'Longest six streak: {card["longest_six_streak"]}  ·  '
+                f'boundary streak: {card["longest_boundary_streak"]}']
+    if section == "f":
+        fb = S.format_breakdown(mid, chat)
+        if not fb:
+            return ["No format data yet."]
+        lbl = {k: M.get(k)["label"] if M.get(k) else k for k in {r["format"] for r in fb}}
+        return [f'{lbl.get(r["format"], r["format"])}: {r["played"]} played · '
+                f'{r["wins"]} wins · {r["runs"]:,} runs' for r in fb]
+    if section in ("t", "p"):
+        states = [b["state"] for b in (S.load(battle_id=bid) for bid in
+                  S.manager_battle_ids(mid, chat, limit=50)) if b]
+        sp = ST.tactical_splits(states, mid)
+        if section == "t":
+            if not sp["shots"]:
+                return ["No shot data yet."]
+            rows = sorted(sp["shots"].items(), key=lambda kv: -kv[1]["runs"])
+            return [f'{name}: {v["runs"]} runs off {v["balls"]} balls · '
+                    f'{v["boundaries"]} boundaries · {v["outs"]} out' for name, v in rows[:8]]
+        pace, spin = sp["pace"], sp["spin"]
+        man, auto = sp["manual"], sp["auto"]
+        return [f'vs Pace: {pace["runs"]} runs / {pace["balls"]} balls (SR {_rate(pace["runs"]*100, pace["balls"])})',
+                f'vs Spin: {spin["runs"]} runs / {spin["balls"]} balls (SR {_rate(spin["runs"]*100, spin["balls"])})',
+                f'Manual: {man["runs"]} runs / {man["balls"]} balls',
+                f'Auto-play: {auto["runs"]} runs / {auto["balls"]} balls']
+    if section == "r":
+        rivals = S.top_rivals(mid, chat, limit=6)
+        if not rivals:
+            return ["No rivalries yet — play some shared battles."]
+        return [f'{rv["name"]}: {rv["shared"]} shared · finished above {rv["above"]}, '
+                f'level {rv["level"]}, below {rv["below"]}' for rv in rivals]
+    if section == "a":
+        bits = [f'Best over: {card["best_over"]}',
+                f'Biggest win margin: {card["biggest_margin"]}',
+                f'Longest six streak: {card["longest_six_streak"]}',
+                f'36-run overs: {card["over36"]}  ·  Six-six overs: {card["six_sixes_overs"]}',
+                f'🥇 {card["golds"]}  🥈 {card["silvers"]}  🥉 {card["bronzes"]}']
+        return bits
+    if section == "h":
+        ids = S.manager_battle_ids(mid, chat, limit=10)
+        if not ids:
+            return ["No battles yet."]
+        out = []
+        for r in S._battle_rows(chat, ids):
+            if r["manager_id"] != mid:
+                continue
+            out.append((r["completed_at"], f'{_medal_emoji(r["rank"])} #{r["battle_id"]} — '
+                        f'{r["credited_runs"]} runs'))
+        out.sort(key=lambda x: -x[0])
+        return [t for _, t in out[:10]] or ["No battles yet."]
+    if section == "k":
+        return ['Ranked battles are tracked in the records filters.',
+                '— Ranked points: not yet tracked',
+                '— Career rank: not yet tracked',
+                '— Weekly / seasonal championships: not yet tracked',
+                '— Successful title defenses: not yet tracked',
+                '(These need a ranked-points ledger; shown honestly as unavailable.)']
+    return ["—"]
+
+
+async def profile(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    tgt = _resolve_manager(update)
+    if not tgt:
+        await update.effective_message.reply_text("No HitFest record for that manager yet.")
+        return
+    mid, _tg, _label = tgt
+    blocks, fallback, markup = _profile_view(chat, update.effective_user.id, mid, "o")
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
+# ── Rivalry (Topic 28) ───────────────────────────────────────────────────────
+
+def _rivalry_view(chat, owner_tg, a_id, b_id):
+    h = S.head_to_head(a_id, b_id, chat)
+    an = h.get("a_name") or f"Manager {a_id}"
+    bn = h.get("b_name") or f"Manager {b_id}"
+    blocks, lines = [], []
+    _two_line(blocks, lines, "⚔️ HITFEST RIVALRY", head=3)
+    _two_line(blocks, lines, _esc(f'{an}  vs  {bn}'), head=4)
+    if not h.get("shared"):
+        _two_line(blocks, lines, "No shared battles yet.")
+        return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+    form = " ".join({"a": "🔵", "b": "🔴", "=": "⚪"}.get(x, "·") for x in h["recent"])
+    for row in [
+        f'Shared battles: {h["shared"]}',
+        f'Finished above: {an} {h["a_above"]} — {h["b_above"]} {bn}  (level {h["level"]})',
+        f'Outright battle wins: {an} {h["a_wins"]} — {h["b_wins"]} {bn}',
+        f'Runs: {h["a_runs"]:,} — {h["b_runs"]:,}',
+        f'Sixes: {h["a_sixes"]} — {h["b_sixes"]}  ·  Fours: {h["a_fours"]} — {h["b_fours"]}',
+        f'Best score: {h["a_best"]} — {h["b_best"]}',
+        f'Podiums: {h["a_podiums"]} — {h["b_podiums"]}',
+        f'Avg finish: {h["a_avg_pos"]} — {h["b_avg_pos"]}  (lower is better)',
+        f'Recent H2H: {form}  ({an} 🔵 · {bn} 🔴)',
+    ]:
+        _two_line(blocks, lines, _esc(row))
+    return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+
+
+async def rivalry(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    me = _lookup_user(telegram_id=update.effective_user.id)
+    if not me:
+        await update.effective_message.reply_text("Register first to compare rivalries.")
+        return
+    msg = update.effective_message
+    args = (msg.text or "").split()[1:]
+    reply = getattr(msg, "reply_to_message", None)
+    other = None
+    if args and args[0].startswith("@"):
+        other = _lookup_user(username=args[0])
+    elif reply and getattr(reply, "from_user", None):
+        other = _lookup_user(telegram_id=reply.from_user.id)
+    if not other:
+        await msg.reply_text("Usage: /hitvs @username  (or reply to their message).")
+        return
+    if other[0] == me[0]:
+        await msg.reply_text("Pick a different manager to compare against.")
+        return
+    blocks, fallback, markup = _rivalry_view(chat, update.effective_user.id, me[0], other[0])
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
+# ── Shared hfr: callback dispatcher (owner-locked) ───────────────────────────
+
+async def records_callback(update, context):
+    q = update.callback_query
+    owner, rest = BA.split_owner("hfr:", q.data, separator=":")
+    if owner is not None and q.from_user.id != owner:
+        await q.answer("That screen isn't yours — run the command for your own.", show_alert=True)
+        return
+    chat = q.message.chat_id if q.message else None
+    parts = rest.split(":") if rest else []
+    screen = parts[0] if parts else "r"
+    try:
+        if screen in ("r", "m", "f"):
+            metric_idx, flags, offset = int(parts[1]), parts[2], int(parts[3])
+            if screen == "r":
+                view = _records_view(chat, owner, metric_idx, flags, offset)
+            elif screen == "m":
+                view = _more_records_view(chat, owner, metric_idx, flags)
+            else:
+                view = _filters_view(chat, owner, metric_idx, flags, offset)
+        elif screen == "p":
+            view = _profile_view(chat, owner, int(parts[1]), parts[2])
+        else:
+            await q.answer()
+            return
+    except Exception:
+        logger.exception("HitFest records callback failed: %r", q.data)
+        await q.answer("Couldn't load that screen.")
+        return
+    await q.answer()
+    await R.edit_rich(q, view[0], view[1], reply_markup=view[2])
 
 
 def register(app):
     app.add_handler(CommandHandler(["hitfest","batbattle"],command))
     app.add_handler(CommandHandler("hitcancel",cancel))
     app.add_handler(CommandHandler("hitrules",rules))
-    app.add_handler(CommandHandler(["hitstats","hittop"],stats))
+    app.add_handler(CommandHandler(["hitrecords","hittop"],records))
+    app.add_handler(CommandHandler("hitstats",profile))
+    app.add_handler(CommandHandler("hitvs",rivalry))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
+    app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     if app.job_queue:
         app.job_queue.run_repeating(sweep,interval=2,first=2,name="hitfest_sweep")

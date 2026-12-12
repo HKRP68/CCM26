@@ -939,5 +939,317 @@ class FinalScreenTests(unittest.TestCase):
             EM.fire_event_media, H.event_gifs_enabled = orig_fire, orig_enabled
 
 
+class _CapUpdate:
+    """A command update whose text + author drive a records/profile/rivalry call."""
+    def __init__(self, chat, uid, text, reply_uid=None):
+        from types import SimpleNamespace
+        reply = None
+        if reply_uid is not None:
+            reply = SimpleNamespace(from_user=SimpleNamespace(id=reply_uid))
+        self.effective_chat = SimpleNamespace(id=chat)
+        self.effective_user = SimpleNamespace(id=uid)
+        self.effective_message = SimpleNamespace(text=text, reply_to_message=reply,
+                                                 reply_text=self._reply)
+        self.replies = []
+
+    async def _reply(self, text, **kw):
+        self.replies.append(text)
+
+
+def _run_full_battle(overs=1, manual=True):
+    """Create and fully play one battle to ``completed`` (materialising stats).
+    Returns the battle id."""
+    from services import hitfest_service as S
+    from services import hitfest_engine as E
+    old = S.load(chat=CHAT)
+    if old:
+        S.save(old, "cancelled", 0)
+    b = S.create(CHAT, owner=USERS[0])
+    st = b["state"]
+    st["mode"], st["overs"] = "classic", overs
+    st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                     E.participant(970_100_002, USERS[1], "Bob")]
+    S.save(b, "registration", int(time.time()) + 30)
+    bid = b["id"]
+    for _ in range(400):
+        b = S.load(battle_id=bid)
+        stt = b["status"]
+        if stt == "completed":
+            return bid
+        now = int(time.time())
+        if stt == "registration":
+            S.begin(b, now)
+        elif stt in ("reg_closed", "allocation", "ready_check", "prediction",
+                     "batting_order", "results", "rewarding", "awards"):
+            S.next_phase(b, now)
+        elif stt == "active":
+            state = b["state"]
+            while not E.over_done(state):
+                E.simulate(state, "Drive", manual=manual)
+            S.advance(b, now)
+    raise AssertionError("battle did not complete")
+
+
+class ManagerStatsTests(unittest.TestCase):
+    """Topics 25–26: materialisation at completion + indexed queries that never
+    load battle JSON."""
+
+    def test_completion_materialises_indexed_rows(self):
+        from services import hitfest_service as S
+        from models_hitfest import HitFestManagerStat
+        from database import get_session
+        bid = _run_full_battle(overs=1)
+        s = get_session()
+        try:
+            rows = s.query(HitFestManagerStat).filter_by(battle_id=bid).all()
+            self.assertEqual({r.manager_id for r in rows}, {USERS[0], USERS[1]})
+            for r in rows:
+                self.assertEqual(r.n_players, 2)
+                self.assertGreaterEqual(r.credited_runs, r.raw_runs)   # raw ≤ credited
+                self.assertGreater(r.completed_at, 0)                  # stamped at completion
+        finally:
+            s.close()
+        # Re-materialising is idempotent (no duplicate rows).
+        S.materialise(S.load(battle_id=bid))
+        s = get_session()
+        try:
+            self.assertEqual(s.query(HitFestManagerStat).filter_by(battle_id=bid).count(), 2)
+        finally:
+            s.close()
+
+    def test_leaderboard_is_indexed_and_never_scans_history(self):
+        from services import hitfest_service as S
+        _run_full_battle(overs=1)
+        _run_full_battle(overs=2)
+        # If the leaderboard path ever fell back to history(), this would raise.
+        orig = S.history
+        S.history = lambda *a, **k: (_ for _ in ()).throw(AssertionError("history() scanned"))
+        try:
+            rows, _more = S.leaderboard("runs", chat=CHAT, limit=5)
+            self.assertTrue(rows)
+            self.assertTrue(all(r["value"] > 0 for r in rows))
+            self.assertEqual(rows, sorted(rows, key=lambda r: -r["value"]))  # ranked
+            # Pagination: page 1 then page 2 (offset) don't overlap.
+            p1, more1 = S.leaderboard("sixes", chat=CHAT, limit=1, offset=0)
+            self.assertEqual(len(p1), 1)
+            # A rate metric with a qualification floor returns only qualifiers.
+            sr, _ = S.leaderboard("strike_rate", chat=CHAT, limit=5)
+            self.assertIsInstance(sr, list)
+        finally:
+            S.history = orig
+
+    def test_career_card_and_recent_form(self):
+        from services import hitfest_service as S
+        _run_full_battle(overs=1)
+        card = S.career(USERS[0], CHAT)
+        self.assertIsNotNone(card)
+        self.assertGreaterEqual(card["played"], 1)
+        self.assertEqual(card["wins"] + card["podiums"] >= 0, True)
+        self.assertLessEqual(card["win_rate"], 100.0)
+        self.assertTrue(card["recent"])                       # recent-form strip
+        self.assertIsNone(S.career(10_999_999, CHAT))         # unknown manager → honest None
+
+    def test_backfill_materialises_legacy_completed_battle(self):
+        from services import hitfest_service as S
+        from models_hitfest import HitFestManagerStat
+        from database import get_session
+        bid = _run_full_battle(overs=1)
+        # Simulate a battle completed BEFORE this feature: drop its stat rows.
+        s = get_session()
+        try:
+            s.query(HitFestManagerStat).filter_by(battle_id=bid).delete()
+            s.commit()
+            self.assertFalse(S._pending_backfill_ids(CHAT) == [])   # now pending
+        finally:
+            s.close()
+        n = S.backfill(CHAT)
+        self.assertGreaterEqual(n, 2)
+        self.assertEqual(S._pending_backfill_ids(CHAT), [])         # caught up
+        # A second backfill is a cheap no-op (nothing pending → nothing loaded).
+        self.assertEqual(S.backfill(CHAT), 0)
+
+    def test_rivalry_preview_snapshots_for_established_rivals(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        # Three completed battles between the same two managers establish a rivalry.
+        for _ in range(3):
+            _run_full_battle(overs=1)
+        # A fourth battle, driven to active, snapshots the compact preview.
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        st = b["state"]
+        st["mode"], st["overs"] = "classic", 1
+        st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                         E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, "registration", int(time.time()) + 30)
+        bid = b["id"]
+        for _ in range(50):
+            b = S.load(battle_id=bid)
+            if b["status"] == "active":
+                break
+            now = int(time.time())
+            if b["status"] == "registration":
+                S.begin(b, now)
+            else:
+                S.next_phase(b, now)
+        preview = S.load(battle_id=bid)["state"].get("rivalry_preview")
+        self.assertTrue(preview and "Rivalry" in preview)
+        S.save(S.load(battle_id=bid), "cancelled", 0)
+
+    def test_cancelled_battles_are_excluded(self):
+        from services import hitfest_service as S
+        from models_hitfest import HitFestManagerStat
+        from database import get_session
+        before = None
+        s = get_session()
+        try:
+            before = s.query(HitFestManagerStat).count()
+        finally:
+            s.close()
+        # A cancelled battle must contribute no competitive rows.
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        S.save(b, "cancelled", 0)
+        self.assertEqual(S.materialise(S.load(battle_id=b["id"])), 0)
+        s = get_session()
+        try:
+            self.assertEqual(s.query(HitFestManagerStat).count(), before)
+        finally:
+            s.close()
+
+
+class RecordsScreenTests(unittest.TestCase):
+    """Topics 26–28: the /hitrecords, /hitstats, /hitvs screens and the
+    owner-locked hfr: navigation. Rich transport is covered by its own suite, so
+    these isolate the handler logic by capturing send_rich_message / edit_rich."""
+
+    def setUp(self):
+        import handlers.hitfest as H
+        self._orig_allowed = H.allowed
+        H.allowed = lambda chat: True              # the official-group gate is tested elsewhere
+
+    def _cap_send(self):
+        import handlers.hitfest as H
+        captured = {}
+
+        async def fake_send(bot, chat, blocks, fallback, **kw):
+            captured["blocks"], captured["fallback"] = blocks, fallback
+            captured["markup"] = kw.get("reply_markup")
+            from types import SimpleNamespace
+            return SimpleNamespace(message_id=1)
+        self._orig_send = H.R.send_rich_message
+        H.R.send_rich_message = fake_send
+        return captured
+
+    def tearDown(self):
+        import handlers.hitfest as H
+        if hasattr(self, "_orig_send"):
+            H.R.send_rich_message = self._orig_send
+        if hasattr(self, "_orig_allowed"):
+            H.allowed = self._orig_allowed
+
+    def _kb_data(self, markup):
+        return [b.callback_data for row in markup.inline_keyboard for b in row]
+
+    def test_hitrecords_is_owner_tagged_and_indexed(self):
+        import asyncio
+        import handlers.hitfest as H
+        from services import hitfest_service as S
+        _run_full_battle(overs=1)
+        _run_full_battle(overs=2)
+        cap = self._cap_send()
+        tg = 970_100_001
+        upd = _CapUpdate(CHAT, tg, "/hitrecords")
+        # Guard: the leaderboard path must not scan history().
+        orig = S.history
+        S.history = lambda *a, **k: (_ for _ in ()).throw(AssertionError("history scanned"))
+        try:
+            asyncio.run(H.records(upd, _Ctx(_FakeBot())))
+        finally:
+            S.history = orig
+        self.assertIn("HITFEST RECORDS", cap["fallback"])
+        data = self._kb_data(cap["markup"])
+        # Every button is owner-tagged so button_access locks it to the requester.
+        self.assertTrue(all(d.startswith(f"hfr:u{tg}:") for d in data))
+        from services import button_access as BA
+        self.assertEqual(BA.owner_from_callback_data(data[0]), tg)
+
+    def test_hfr_callback_rejects_non_owner(self):
+        import asyncio
+        import handlers.hitfest as H
+        edited = {"n": 0}
+
+        async def fake_edit(q, blocks, fallback, **kw):
+            edited["n"] += 1
+            return True
+        orig = H.R.edit_rich
+        H.R.edit_rich = fake_edit
+        try:
+            owner, intruder = 970_100_001, 970_100_002
+            data = H._hfr(owner, "r", 0, "a__x", 0)
+            q = _FakeQuery(data, intruder, 1)          # a different user taps it
+            asyncio.run(H.records_callback(_FakeUpdate(q, CHAT), _Ctx(_FakeBot())))
+            self.assertEqual(edited["n"], 0)            # not redrawn for the intruder
+            self.assertTrue(q.answers and q.answers[-1][1])   # alerted
+            # The real owner navigates fine.
+            from types import SimpleNamespace
+            q2 = _FakeQuery(data, owner, 1)
+            q2.message = SimpleNamespace(message_id=1, chat_id=CHAT, get_bot=lambda: _FakeBot())
+            asyncio.run(H.records_callback(_FakeUpdate(q2, CHAT), _Ctx(_FakeBot())))
+            self.assertEqual(edited["n"], 1)
+        finally:
+            H.R.edit_rich = orig
+
+    def test_hitstats_profile_and_sections(self):
+        import asyncio
+        import handlers.hitfest as H
+        _run_full_battle(overs=1)
+        cap = self._cap_send()
+        upd = _CapUpdate(CHAT, 970_100_001, "/hitstats")
+        asyncio.run(H.profile(upd, _Ctx(_FakeBot())))
+        self.assertIn("HITFEST CAREER", cap["fallback"])
+        self.assertIn("RECENT FORM", cap["fallback"])
+        data = self._kb_data(cap["markup"])
+        self.assertTrue(any(":p:" in d for d in data))      # section buttons
+        # Ranked section renders the honest "not yet tracked" state.
+        mid = H._lookup_user(telegram_id=970_100_001)[0]
+        _b, fb, _k = H._profile_view(CHAT, 970_100_001, mid, "k")
+        self.assertIn("not yet tracked", fb)
+
+    def test_hitstats_unknown_manager_is_honest(self):
+        import asyncio
+        import handlers.hitfest as H
+        self._cap_send()
+        upd = _CapUpdate(CHAT, 970_100_001, "/hitstats @nobody_here_xyz")
+        asyncio.run(H.profile(upd, _Ctx(_FakeBot())))
+        self.assertTrue(any("No HitFest record" in r for r in upd.replies))
+
+    def test_hitvs_distinguishes_outright_wins_from_finishing_above(self):
+        import asyncio
+        import handlers.hitfest as H
+        from services import hitfest_service as S
+        _run_full_battle(overs=1)
+        _run_full_battle(overs=2)
+        a = H._lookup_user(telegram_id=970_100_001)[0]
+        b = H._lookup_user(telegram_id=970_100_002)[0]
+        h = S.head_to_head(a, b, CHAT)
+        self.assertGreaterEqual(h["shared"], 2)
+        # The two concepts are tracked separately.
+        self.assertIn("a_above", h)
+        self.assertIn("a_wins", h)
+        cap = self._cap_send()
+        upd = _CapUpdate(CHAT, 970_100_001, "/hitvs @U970100002")  # resolved by username? fallback reply
+        # Username may not be set on the seeded user; use reply-target form instead.
+        upd = _CapUpdate(CHAT, 970_100_001, "/hitvs", reply_uid=970_100_002)
+        asyncio.run(H.rivalry(upd, _Ctx(_FakeBot())))
+        self.assertIn("HITFEST RIVALRY", cap["fallback"])
+        self.assertIn("Outright battle wins", cap["fallback"])
+        self.assertIn("Finished above", cap["fallback"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,59 @@
+## 2026-12-12 — HitFest 2.0 (topics 25–28): manager stats, records, profile, rivalry
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 21–24 `480335f`). The manager
+statistics & records layer: a persistent INDEXED stats store + three read-only
+query commands. **No** change to the battle lifecycle, the shared ball engine,
+the ~70% arcade calibration, scoring aggregation, reward amounts, or CMU
+gameplay (`hitfest_engine.py`, `hitfest_ball.py`, `hitfest_arcade.py`,
+`super_over_boundaries.py`, `probability_engine.py` are byte-unchanged this
+batch). User decisions: a new indexed fact table (not recompute-from-history);
+derive only what stored evidence supports, show unsupported competitive records
+as an honest "not yet tracked".
+
+- **Completed work**
+  - **`models_hitfest.py`** — new `HitFestManagerStat` table (one row per
+    battle×manager, keyed by internal `User.id`), unique `(battle_id,
+    manager_id)` + indexes on `manager_id`/`(chat_id,completed_at)`/
+    `(manager_id,completed_at)`. Registered in `models.py` import line.
+  - **`services/hitfest_stats.py`** (new, pure) — `extract(battle)` honouring
+    every Topic-25 accuracy rule (completed-only; wides≠balls-faced; extras vs
+    raw vs Street bonus separated; 36-run over vs six-sixes; outright vs shared
+    top; zero-dismissal average; streaks/free-hit/final-ball from the delivery
+    log). `METRICS` registry (agg + qualification thresholds). `tactical_splits`
+    (shots / pace-vs-spin / per-bowler / manual-vs-auto).
+  - **`services/hitfest_service.py`** — stamp `completed_at` + `materialise` at
+    `awards→completed` (idempotent; never blocks the lifecycle); lazy
+    `backfill(chat)`; indexed `leaderboard`/`career`/`format_breakdown`/
+    `manager_battle_ids`/`_battle_rows`/`top_rivals`/`head_to_head`/
+    `rivalry_preview`; time windows via community_xp IST helpers + season_service.
+  - **`handlers/hitfest.py`** — `/hitrecords` (+`/hittop` alias), reworked
+    `/hitstats` profile, `/hitvs` rivalry; the owner-locked `hfr:` callback
+    dispatcher (records/filters/more/profile sections); rivalry-preview line on
+    the live card. Old scan-based `stats()` removed.
+  - **`services/button_access.py`** — `hfr:` added to `OWNER_RULES` so screens
+    stay owner-locked across restarts.
+  - **`docs/HITFEST.md`** — topics 25–28 section.
+
+- **Tests** — `tests/test_hitfest_stats.py` (+9 pure extraction/accuracy-rule
+  tests). `tests/test_hitfest_lifecycle.py` `ManagerStatsTests` (+6: materialise,
+  indexed-leaderboard-never-scans-history, career, backfill, cancelled excluded,
+  rivalry preview) and `RecordsScreenTests` (+5: owner-tagged indexed records,
+  `hfr:` non-owner rejection, profile + honest "not yet tracked", unknown
+  manager, `/hitvs` outright-vs-finish-above). **104 passed** across the four
+  HitFest suites (baseline 84, +20).
+
+- **Known limitations (honest)**: pre-Topic-25 completed battles have no stored
+  `completed_at`, so time-window leaderboards use an approximate `joined_at`/id
+  fallback for them (all-time, the default, is exact). Ranked points / career
+  rank / championships / title defenses are shown as "not yet tracked" (need a
+  ranked-points ledger — a later topic). No live Telegram client here: command /
+  navigation behaviour is proven by FakeBot/unit tests.
+
+- **Next step**: shared-consumer regression vs the measured baseline (0 new),
+  then commit + push to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy).
+
+---
+
 ## 2026-12-12 — HitFest 2.0 (topics 21–24): commentary, live intel, fair order, final podium
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 16–20 `50dfe3c`). Presentation +

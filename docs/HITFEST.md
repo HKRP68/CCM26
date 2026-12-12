@@ -342,3 +342,65 @@ in this batch); topic 24 only DISPLAYS the already-credited `state["rewards"]`.
   without destroying the record message. An optional podium IMAGE is gated behind
   `hitfest.podium_image` (**default off**) and reported as a safe follow-up — the
   text podium is always shown and never blocks commit.
+
+## HitFest 2.0 — manager statistics & records (topics 25–28)
+
+Records belong to the **manager** — the stable internal `User.id` (`p["user"]`),
+never the randomly-allocated cricketers — so cricketer allocation never affects
+career continuity. The shared ball engine, the ~70% arcade calibration, scoring
+aggregation and reward amounts are **byte-unchanged** (`hitfest_engine.py`,
+`hitfest_ball.py`, `hitfest_arcade.py`, `super_over_boundaries.py`,
+`probability_engine.py` have no diff in this batch); the stats layer only READS
+committed evidence.
+
+- *Fact table (25, `HitFestManagerStat` in `models_hitfest.py`).* One row per
+  `(battle_id, manager_id)`, materialised idempotently at the `awards→completed`
+  transition (delete-then-insert, so a rules/schema change re-materialises
+  cleanly) and derived purely from the battle's committed `state_json`. Unique
+  `(battle_id, manager_id)`; indexes on `manager_id`, `(chat_id, completed_at)`
+  and `(manager_id, completed_at)`. A one-time lazy `backfill(chat)` catches up
+  battles completed before the feature (cheap no-op once caught up).
+- *Pure extraction (25, `services/hitfest_stats.py`).* `extract(battle)` returns
+  the per-manager rows, honouring every accuracy rule: only `completed` battles;
+  wides never count as balls faced; team extras (`extras_team`) separate from
+  batter runs (`raw_runs`); Street multiplier (`street_bonus`) separate from raw;
+  a **36-run over** (`over36`) distinct from **six actual sixes**
+  (`six_sixes_overs`); **outright wins** (`outright_win`, sole rank 1) distinct
+  from **shared top** (`shared_top`); zero-dismissal averages handled by the
+  aggregation layer; longest six/boundary streaks, free-hit balls/runs (the legal
+  ball after a no-ball) and final-ball runs reconstructed from the ordered
+  delivery log. A `METRICS` registry declares each leaderboard metric's
+  aggregation + qualification threshold (SR ≥ 60 balls, average ≥ 10 innings,
+  win-rate ≥ 10 battles). `tactical_splits` gives shot / pace-vs-spin /
+  per-AI-bowler / manual-vs-auto splits from a manager's loaded battles.
+- *Indexed query layer (`hitfest_service`).* `leaderboard(metric, …)` is an
+  indexed `GROUP BY manager_id` aggregate with SQL `LIMIT`/`OFFSET` (sum/max) or a
+  qualify-then-slice over the small grouped result (rate/average) — it **never
+  loads battle JSON**. `career(manager_id, chat)` returns the headline card +
+  recent-form strip; `manager_battle_ids` bounds any per-manager detail to that
+  manager's own battles; `format_breakdown`, `top_rivals`, `head_to_head` and
+  `rivalry_preview` power the profile and rivalry screens. Time windows reuse the
+  shared IST `day/week/month_start_utc`; seasons reuse `season_service`.
+- *`/hitrecords` (26).* A compact leaderboard screen with a metric-button grid
+  (`[Runs][Sixes][Fours]` / `[Wins][Best Over][Strike Rate]` / `[More Records]`)
+  and a `[‹ Prev][⚙ Filters][Next ›]` nav row — native buttons outside the text.
+  Filters: today/week/month/season/prev-season/all-time, Ranked/Casual, per-format,
+  Street/Classic, manual-only — each a cheap indexed `WHERE`. `/hittop` aliases it.
+- *`/hitstats` (27).* A manager career profile (requester, an `@username`, or a
+  replied-to user): headline card + RECENT FORM medal strip, with expandable
+  sections (Overview, Batting, Formats, Shots, Pace vs Spin, Rivalries,
+  Achievements, History, Ranked). Figures the fact table does not support
+  (ranked points, career rank, weekly/seasonal championships, title defenses) are
+  shown as an honest **"not yet tracked"** state — never fabricated.
+- *`/hitvs @username` (28).* Head-to-head over battles **both** managers played:
+  shared battles, finishing above/level/below, **outright battle wins kept
+  distinct from finishing above the rival**, runs, sixes, fours, best scores,
+  podiums, average finishing position and recent H2H form. A compact rivalry
+  preview is also snapshotted at `batting_order` (`state["rivalry_preview"]`) and
+  shown on the live card when two established rivals meet (read-only).
+- *Ownership (26–28).* All three screens use a dedicated `hfr:` callback
+  namespace with the requester's Telegram id in a `button_access` owner tag
+  (`hfr:u<tg>:…`), so only the command requester can navigate — enforced by
+  `button_access` before the handler and re-checked inside it. Navigation is
+  stateless (no DB write, no duplicate processing) and never acquires a lock or
+  touches the battle lifecycle.

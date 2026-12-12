@@ -1,10 +1,13 @@
 """Durable optimistic transitions; no network I/O inside database transactions."""
 import json
+import logging
 import time
 from sqlalchemy.exc import IntegrityError
 from database import get_session
-from models_hitfest import HitFestBattle
+from models_hitfest import HitFestBattle, HitFestManagerStat
 from services import hitfest_engine as E
+
+logger = logging.getLogger(__name__)
 
 
 def snapshot(row):
@@ -176,6 +179,15 @@ def next_phase(b, now):
         # all-time best total) ONCE, before play, for the live-intelligence lines.
         # HitFest history only — HitFest stays isolated from CMU career data.
         state["career"] = _career_context(b["chat"])
+        # Topic 28: snapshot the most-established rivalry among these managers so
+        # the live card can show a compact preview. Read-only HitFest history;
+        # best-effort (a stats failure must not block the battle starting).
+        try:
+            state["rivalry_preview"] = rivalry_preview(
+                b["chat"], [p["user"] for p in state["players"]])
+        except Exception:
+            logger.exception("HitFest rivalry preview failed for battle %s", b["id"])
+            state["rivalry_preview"] = None
         E.start(state, now)
         return transition(b, "active", 0)
     if st == "results":
@@ -186,7 +198,19 @@ def next_phase(b, now):
         return transition(b, "awards", 0)
     if st == "awards":
         E.community_awards(state)
-        return transition(b, "completed", 0)
+        # Topic 25: stamp the completion time (persisted with the final state) so
+        # time-window leaderboards have an exact timestamp going forward, then
+        # materialise this battle's per-manager stat rows. Materialisation is
+        # derived + idempotent and MUST NOT block the lifecycle: a failure here is
+        # logged and the lazy backfill catches the battle on the next records view.
+        state["completed_at"] = int(time.time())
+        ok = transition(b, "completed", 0)
+        if ok:
+            try:
+                materialise(load(battle_id=b["id"]))
+            except Exception:
+                logger.exception("HitFest stat materialise failed for battle %s", b["id"])
+        return ok
     return False
 
 
@@ -214,3 +238,387 @@ def award(b):
             rewards[str(user)] = result["credited"]
     b["state"]["rewards"] = rewards
     return True
+
+
+# ── Manager statistics: materialisation + indexed queries (Topics 25–28) ──────
+# The fact table (one row per battle×manager) is derived from completed battles.
+# Leaderboards are indexed GROUP BY aggregates with LIMIT/OFFSET — they NEVER
+# load battle JSON. Per-manager detail uses the manager_id index to find only
+# that manager's battle ids, then loads just those battles.
+
+def materialise(battle):
+    """Upsert one completed battle's per-manager stat rows (idempotent). Returns
+    the number of rows written, 0 if the battle is not completed/has no players.
+    Delete-then-insert so a re-run after a rules/schema change replaces cleanly."""
+    from services import hitfest_stats as ST
+    if not battle:
+        return 0
+    rows = ST.extract(battle)
+    if not rows:
+        return 0
+    s = get_session()
+    try:
+        s.query(HitFestManagerStat).filter_by(battle_id=battle["id"]).delete(synchronize_session=False)
+        s.bulk_save_objects([HitFestManagerStat(**r) for r in rows])
+        s.commit()
+        return len(rows)
+    finally:
+        s.close()
+
+
+def _pending_backfill_ids(chat):
+    """Completed battle ids for this chat that have no stat rows yet (cheap:
+    two indexed id-only selects, difference). Empty once the chat is caught up,
+    so the lazy backfill loads JSON only for genuinely new/legacy battles."""
+    s = get_session()
+    try:
+        done = {bid for (bid,) in s.query(HitFestManagerStat.battle_id).filter_by(chat_id=chat).distinct()}
+        completed = {bid for (bid,) in s.query(HitFestBattle.id).filter_by(chat_id=chat, status="completed")}
+        return sorted(completed - done)
+    finally:
+        s.close()
+
+
+def backfill(chat, limit=None):
+    """Materialise completed battles for this chat not yet in the fact table.
+    A one-time O(pending) pass (normally zero after the first call, since
+    completion materialises going forward); afterwards every query is indexed."""
+    ids = _pending_backfill_ids(chat)
+    if limit is not None:
+        ids = ids[:limit]
+    n = 0
+    for bid in ids:
+        try:
+            n += materialise(load(battle_id=bid))
+        except Exception:
+            logger.exception("HitFest stat backfill failed for battle %s", bid)
+    return n
+
+
+def _window_floor(window, now=None):
+    """Epoch floor for a time window, or None for all-time. Reuses the shared
+    IST-based day/week/month boundaries so HitFest periods match the rest of the
+    bot."""
+    if not window or window == "all":
+        return None
+    import calendar
+    from services import community_xp_service as CX
+    fn = {"today": CX.day_start_utc, "week": CX.week_start_utc,
+          "month": CX.month_start_utc}.get(window)
+    if not fn:
+        return None
+    try:
+        # The helpers return NAIVE UTC datetimes; timegm reads them as UTC (a
+        # plain .timestamp() would mis-assume local time).
+        return int(calendar.timegm(fn(now).utctimetuple()))
+    except Exception:
+        return None
+
+
+def _season_keys(now=None):
+    """(current, previous) 'YYYY-MM' season keys."""
+    from services import season_service as SS
+    cur = SS.current_season_key()
+    y, m = int(cur[:4]), int(cur[5:7])
+    pm, py = (12, y - 1) if m == 1 else (m - 1, y)
+    return cur, f"{py:04d}-{pm:02d}"
+
+
+def _apply_filters(q, *, chat, window=None, mode=None, format=None,
+                   ranked=None, manual_only=False, now=None):
+    q = q.filter(HitFestManagerStat.chat_id == chat)
+    if window in ("season", "prev_season"):
+        cur, prev = _season_keys(now)
+        q = q.filter(HitFestManagerStat.season_key == (cur if window == "season" else prev))
+    else:
+        floor = _window_floor(window, now)
+        if floor is not None:
+            q = q.filter(HitFestManagerStat.completed_at >= floor)
+    if mode:
+        q = q.filter(HitFestManagerStat.mode == mode)
+    if format:
+        q = q.filter(HitFestManagerStat.format == format)
+    if ranked is not None:
+        q = q.filter(HitFestManagerStat.ranked == int(ranked))
+    if manual_only:
+        q = q.filter(HitFestManagerStat.manual_ok == 1)
+    return q
+
+
+def _latest_names(session, chat, manager_ids):
+    """Most-recent display name per manager (names are stored per battle)."""
+    if not manager_ids:
+        return {}
+    rows = (session.query(HitFestManagerStat.manager_id, HitFestManagerStat.tg_id,
+                          HitFestManagerStat.name, HitFestManagerStat.completed_at)
+            .filter(HitFestManagerStat.chat_id == chat,
+                    HitFestManagerStat.manager_id.in_(list(manager_ids)))
+            .order_by(HitFestManagerStat.completed_at.desc(), HitFestManagerStat.battle_id.desc()))
+    out = {}
+    for mid, tg, name, _ in rows:
+        out.setdefault(mid, (name, tg))
+    return out
+
+
+def leaderboard(metric, *, chat, limit=5, offset=0, **filters):
+    """Indexed manager leaderboard for a metric. Returns
+    ``(rows, has_more)`` where each row is
+    ``{manager_id, name, tg_id, value, played}``. Sum/Max metrics paginate in
+    SQL; rate/average metrics group then qualify + slice over the (small)
+    per-manager result. Never loads battle JSON."""
+    from sqlalchemy import func
+    from services import hitfest_stats as ST
+    spec = ST.METRICS.get(metric)
+    if not spec:
+        return [], False
+    s = get_session()
+    try:
+        M = HitFestManagerStat
+        if spec["agg"] in ("sum", "max"):
+            aggf = func.sum if spec["agg"] == "sum" else func.max
+            val = aggf(getattr(M, spec["col"])).label("value")
+            q = _apply_filters(s.query(M.manager_id, val, func.count().label("played")),
+                               chat=chat, **filters)
+            q = q.group_by(M.manager_id).having(val > 0).order_by(val.desc(), M.manager_id)
+            page = q.limit(limit + 1).offset(offset).all()
+            has_more = len(page) > limit
+            page = page[:limit]
+            names = _latest_names(s, chat, [r[0] for r in page])
+            rows = [dict(manager_id=mid, name=names.get(mid, ("?", 0))[0],
+                         tg_id=names.get(mid, ("?", 0))[1], value=int(value or 0),
+                         played=int(played)) for mid, value, played in page]
+            return rows, has_more
+        # rate / avg_ratio: group sums, qualify, compute ratio, sort, slice.
+        num = func.sum(getattr(M, spec["num"])).label("num")
+        den = (func.count() if spec["den"] == "_played"
+               else func.sum(getattr(M, spec["den"]))).label("den")
+        q = _apply_filters(s.query(M.manager_id, num, den, func.count().label("played")),
+                           chat=chat, **filters).group_by(M.manager_id)
+        grouped = q.all()
+        scale = spec.get("scale", 1.0)
+        out = []
+        for mid, n, d, played in grouped:
+            n, d, played = int(n or 0), int(d or 0), int(played)
+            if spec.get("min_den") and d < spec["min_den"]:
+                continue
+            if spec.get("min_battles") and played < spec["min_battles"]:
+                continue
+            if spec.get("min_innings") and played < spec["min_innings"]:
+                continue
+            if spec["agg"] == "avg_ratio":
+                value = (n / d) if d else float(n)   # zero dismissals → average = runs
+            else:
+                value = (n * scale / d) if d else 0.0
+            out.append((mid, round(value, 1), played))
+        out.sort(key=lambda r: (-r[1], r[0]))
+        total = len(out)
+        page = out[offset:offset + limit]
+        names = _latest_names(s, chat, [r[0] for r in page])
+        rows = [dict(manager_id=mid, name=names.get(mid, ("?", 0))[0],
+                     tg_id=names.get(mid, ("?", 0))[1], value=value, played=played)
+                for mid, value, played in page]
+        return rows, (offset + limit) < total
+    finally:
+        s.close()
+
+
+def manager_battle_ids(manager_id, chat, limit=None):
+    """Battle ids this manager played, newest first (indexed by manager_id).
+    Bounds any per-manager detail load to that manager's own battles."""
+    s = get_session()
+    try:
+        q = (s.query(HitFestManagerStat.battle_id)
+             .filter_by(manager_id=manager_id, chat_id=chat)
+             .order_by(HitFestManagerStat.completed_at.desc(), HitFestManagerStat.battle_id.desc()))
+        if limit:
+            q = q.limit(limit)
+        return [bid for (bid,) in q]
+    finally:
+        s.close()
+
+
+def format_breakdown(manager_id, chat):
+    """Per-format career line for one manager (indexed, no JSON)."""
+    from sqlalchemy import func
+    M = HitFestManagerStat
+    s = get_session()
+    try:
+        rows = (s.query(M.format, func.count().label("played"),
+                        func.sum(M.outright_win), func.sum(M.credited_runs),
+                        func.sum(M.podium))
+                .filter(M.manager_id == manager_id, M.chat_id == chat)
+                .group_by(M.format).order_by(func.count().desc()).all())
+        return [dict(format=f or "—", played=int(pl), wins=int(w or 0),
+                     runs=int(r or 0), podiums=int(pod or 0))
+                for f, pl, w, r, pod in rows]
+    finally:
+        s.close()
+
+
+def _battle_rows(chat, battle_ids):
+    """All stat rows (any manager) for the given battles — used for rivalry /
+    rival comparison. Bounded to a manager's own battles by the caller."""
+    if not battle_ids:
+        return []
+    M = HitFestManagerStat
+    s = get_session()
+    try:
+        return [dict(battle_id=r.battle_id, manager_id=r.manager_id, tg_id=r.tg_id,
+                     name=r.name, rank=r.rank, credited_runs=r.credited_runs,
+                     sixes=r.sixes, fours=r.fours, podium=r.podium,
+                     outright_win=r.outright_win, completed_at=r.completed_at)
+                for r in s.query(M).filter(M.chat_id == chat,
+                                           M.battle_id.in_(list(battle_ids)))]
+    finally:
+        s.close()
+
+
+def top_rivals(manager_id, chat, limit=5):
+    """Opponents this manager has shared the most battles with, and how often the
+    manager finished above / level / below them (finishing position, NOT outright
+    battle wins — those are distinct)."""
+    mine = manager_battle_ids(manager_id, chat)
+    rows = _battle_rows(chat, mine)
+    by_battle = {}
+    for r in rows:
+        by_battle.setdefault(r["battle_id"], []).append(r)
+    tally = {}
+    for bid, players in by_battle.items():
+        me = next((p for p in players if p["manager_id"] == manager_id), None)
+        if not me:
+            continue
+        for p in players:
+            if p["manager_id"] == manager_id:
+                continue
+            t = tally.setdefault(p["manager_id"], dict(manager_id=p["manager_id"],
+                     name=p["name"], tg_id=p["tg_id"], shared=0, above=0, level=0, below=0))
+            t["name"], t["tg_id"] = p["name"], p["tg_id"]
+            t["shared"] += 1
+            if me["rank"] < p["rank"]:
+                t["above"] += 1
+            elif me["rank"] == p["rank"]:
+                t["level"] += 1
+            else:
+                t["below"] += 1
+    return sorted(tally.values(), key=lambda t: (-t["shared"], -t["above"]))[:limit]
+
+
+def head_to_head(a_id, b_id, chat):
+    """Rivalry comparison over battles BOTH managers played (Topic 28). Distinguishes
+    finishing above the rival from winning the whole battle outright."""
+    a_ids = set(manager_battle_ids(a_id, chat))
+    b_ids = set(manager_battle_ids(b_id, chat))
+    shared = sorted(a_ids & b_ids)
+    if not shared:
+        return dict(shared=0)
+    rows = _battle_rows(chat, shared)
+    by_battle = {}
+    for r in rows:
+        by_battle.setdefault(r["battle_id"], {})[r["manager_id"]] = r
+    out = dict(shared=0, a_above=0, b_above=0, level=0, a_wins=0, b_wins=0,
+               a_runs=0, b_runs=0, a_sixes=0, b_sixes=0, a_fours=0, b_fours=0,
+               a_best=0, b_best=0, a_podiums=0, b_podiums=0, a_pos=0, b_pos=0,
+               recent=[], a_name=None, b_name=None, a_tg=None, b_tg=None)
+    for bid in shared:
+        pair = by_battle.get(bid, {})
+        ra, rb = pair.get(a_id), pair.get(b_id)
+        if not ra or not rb:
+            continue
+        out["shared"] += 1
+        out["a_name"], out["a_tg"] = ra["name"], ra["tg_id"]
+        out["b_name"], out["b_tg"] = rb["name"], rb["tg_id"]
+        if ra["rank"] < rb["rank"]:
+            out["a_above"] += 1; winner = "a"
+        elif rb["rank"] < ra["rank"]:
+            out["b_above"] += 1; winner = "b"
+        else:
+            out["level"] += 1; winner = "="
+        out["a_wins"] += int(ra["outright_win"]); out["b_wins"] += int(rb["outright_win"])
+        out["a_runs"] += ra["credited_runs"]; out["b_runs"] += rb["credited_runs"]
+        out["a_sixes"] += ra["sixes"]; out["b_sixes"] += rb["sixes"]
+        out["a_fours"] += ra["fours"]; out["b_fours"] += rb["fours"]
+        out["a_best"] = max(out["a_best"], ra["credited_runs"])
+        out["b_best"] = max(out["b_best"], rb["credited_runs"])
+        out["a_podiums"] += ra["podium"]; out["b_podiums"] += rb["podium"]
+        out["a_pos"] += ra["rank"]; out["b_pos"] += rb["rank"]
+        out["recent"].append(winner)
+    n = out["shared"] or 1
+    out["a_avg_pos"] = round(out["a_pos"] / n, 1)
+    out["b_avg_pos"] = round(out["b_pos"] / n, 1)
+    out["recent"] = out["recent"][-6:]
+    return out
+
+
+def rivalry_preview(chat, manager_ids, min_shared=3):
+    """A compact one-line preview for the most-established rivalry among the
+    managers entering a battle (Topic 28), or None. Computed ONCE at
+    batting_order; read-only, isolated to HitFest, never affects gameplay.
+    'Finishes' are finishing-above counts, distinct from outright battle wins."""
+    ids = [m for m in dict.fromkeys(manager_ids) if m]
+    if len(ids) < 2 or len(ids) > 10:
+        return None
+    best = None
+    for i in range(len(ids)):
+        for j in range(i + 1, len(ids)):
+            h = head_to_head(ids[i], ids[j], chat)
+            if h.get("shared", 0) >= min_shared and (best is None or h["shared"] > best["shared"]):
+                best = h
+    if not best:
+        return None
+    return (f'⚔️ Rivalry: {best.get("a_name")} vs {best.get("b_name")} — '
+            f'finishes {best["a_above"]}–{best["b_above"]} (level {best["level"]}) '
+            f'across {best["shared"]} battles')
+
+
+def career(manager_id, chat):
+    """Aggregate career card for one manager from the indexed fact table (no JSON
+    load): headline totals, medals, rates, bests and the recent-form list. Returns
+    ``None`` when the manager has no completed battles here."""
+    from sqlalchemy import func
+    M = HitFestManagerStat
+    s = get_session()
+    try:
+        agg = (s.query(
+            func.count().label("played"),
+            func.sum(M.outright_win), func.sum(M.shared_top), func.sum(M.podium),
+            func.sum(M.credited_runs), func.sum(M.raw_runs), func.sum(M.balls_faced),
+            func.sum(M.sixes), func.sum(M.fours), func.sum(M.nines),
+            func.sum(M.boundaries), func.sum(M.dismissals), func.max(M.best_over),
+            func.sum(M.cxp), func.max(M.victory_margin),
+            func.sum(M.over36), func.sum(M.six_sixes_overs),
+            func.max(M.longest_six_streak), func.max(M.longest_boundary_streak))
+            .filter(M.manager_id == manager_id, M.chat_id == chat)).one()
+        played = int(agg[0] or 0)
+        if not played:
+            return None
+        golds = int(s.query(func.count()).filter(M.manager_id == manager_id,
+                    M.chat_id == chat, M.medal == 1).scalar() or 0)
+        silvers = int(s.query(func.count()).filter(M.manager_id == manager_id,
+                      M.chat_id == chat, M.medal == 2).scalar() or 0)
+        bronzes = int(s.query(func.count()).filter(M.manager_id == manager_id,
+                      M.chat_id == chat, M.medal == 3).scalar() or 0)
+        # Recent form: last N placements, newest first.
+        recent = (s.query(M.rank, M.medal, M.n_players)
+                  .filter(M.manager_id == manager_id, M.chat_id == chat)
+                  .order_by(M.completed_at.desc(), M.battle_id.desc()).limit(8).all())
+        name_tg = _latest_names(s, chat, [manager_id]).get(manager_id, ("?", 0))
+        wins = int(agg[1] or 0)
+        raw_runs, balls, outs = int(agg[5] or 0), int(agg[6] or 0), int(agg[11] or 0)
+        return dict(
+            manager_id=manager_id, name=name_tg[0], tg_id=name_tg[1],
+            played=played, wins=wins, shared_tops=int(agg[2] or 0),
+            podiums=int(agg[3] or 0), win_rate=round(100.0 * wins / played, 1),
+            podium_rate=round(100.0 * int(agg[3] or 0) / played, 1),
+            credited_runs=int(agg[4] or 0), raw_runs=raw_runs, balls_faced=balls,
+            sixes=int(agg[7] or 0), fours=int(agg[8] or 0), nines=int(agg[9] or 0),
+            boundaries=int(agg[10] or 0), dismissals=outs, best_over=int(agg[12] or 0),
+            cxp=int(agg[13] or 0), biggest_margin=int(agg[14] or 0),
+            over36=int(agg[15] or 0), six_sixes_overs=int(agg[16] or 0),
+            longest_six_streak=int(agg[17] or 0), longest_boundary_streak=int(agg[18] or 0),
+            golds=golds, silvers=silvers, bronzes=bronzes,
+            strike_rate=(round(100.0 * raw_runs / balls, 1) if balls else None),
+            average=(round(raw_runs / outs, 1) if outs else (float(raw_runs) if raw_runs else None)),
+            not_out_career=(outs == 0),
+            recent=[dict(rank=r, medal=m, n=n) for r, m, n in recent])
+    finally:
+        s.close()
