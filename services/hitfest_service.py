@@ -45,13 +45,25 @@ def save(b, status=None, deadline=None):
         deadline = b["deadline"] if deadline is None else deadline
         values = dict(status=status, revision=b["revision"]+1, deadline=deadline,
                       state_json=json.dumps(b["state"]))
-        if status in ("completed", "cancelled"):
+        # Free the one-live-battle-per-group slot (which gates global match
+        # protection) once competitive play is over, so normal CMU / Community
+        # Arena can resume while the async reward/award tail still runs by id.
+        if status in E.COMPETITIVE_DONE or status in ("cancelled", "expired"):
             values["active_slot"] = None
         count = s.query(HitFestBattle).filter_by(id=b["id"], revision=b["revision"]).update(values, synchronize_session=False)
         s.commit()
         return bool(count)
     finally:
         s.close()
+
+
+def transition(b, to, deadline=None):
+    """Validated, persistent, idempotent lifecycle move. Rejects undeclared
+    transitions (returns False without writing); an idempotent self-stay and any
+    declared move go through the optimistic revision lock in ``save``."""
+    if not E.can_transition(b["status"], to):
+        return False
+    return save(b, to, deadline)
 
 
 def message_ids(b, **values):
@@ -68,10 +80,12 @@ def due():
     s = get_session()
     try:
         from sqlalchemy import or_
+        # The async reward/award tail (results → rewarding → awards) must keep
+        # being swept after the slot is freed, so match on those statuses too.
         return [r[0] for r in s.query(HitFestBattle.id).filter(or_(
             HitFestBattle.active_slot.isnot(None),
             HitFestBattle.rendered_revision < HitFestBattle.revision,
-            HitFestBattle.status == "rewarding")).all()]
+            HitFestBattle.status.in_(E.ASYNC_TAIL))).all()]
     finally:
         s.close()
 
@@ -84,13 +98,59 @@ def history(chat):
         s.close()
 
 
+def begin(b, now):
+    """Close registration and enter the lifecycle (REGISTRATION → REGISTRATION
+    CLOSED). The sweeper then drives allocation, ready check, prediction and
+    batting order before live play."""
+    return transition(b, "reg_closed", now)
+
+
 def advance(b, now):
+    """One live turn resolved. Stay in LIVE BATTLE while turns remain; otherwise
+    reach competitive completion (FINAL RESULTS), which frees the global slot."""
     if E.finish_turn(b["state"]):
         return save(b, "active", 0)
-    return save(b, "rewarding", 0)
+    return transition(b, "results", 0)
+
+
+def next_phase(b, now):
+    """Advance one lifecycle phase. Each step does the minimal safe work and
+    records it in state; richer behaviour arrives with each phase's own topic.
+    Returns True when the phase moved on."""
+    st, state = b["status"], b["state"]
+    if st == "reg_closed":
+        return transition(b, "allocation", now)
+    if st == "allocation":
+        E.allocate(state, seed=b["id"])            # real 92+ players (or fallback)
+        return transition(b, "ready_check", now + E.PHASE_SECONDS["ready_check"])
+    if st == "ready_check":
+        state["ready"] = True                      # PLACEHOLDER (ready-check topic)
+        return transition(b, "prediction", now + E.PHASE_SECONDS["prediction"])
+    if st == "prediction":
+        state["prediction_closed"] = True          # close voting before play
+        return transition(b, "batting_order", now)
+    if st == "batting_order":
+        E.set_batting_order(state)
+        E.freeze(state)                            # freeze participants + ruleset
+        E.start(state, now)
+        return transition(b, "active", 0)
+    if st == "results":
+        return transition(b, "rewarding", 0)
+    if st == "rewarding":
+        if not award(b):
+            return False
+        return transition(b, "awards", 0)
+    if st == "awards":
+        E.community_awards(state)
+        return transition(b, "completed", 0)
+    return False
 
 
 def award(b):
+    """Idempotent CXP distribution. Credits each eligible manager once via the
+    ledger event key and records the credited amounts in state; does not write
+    the battle row itself, so a retry after a revision conflict re-credits
+    nothing (the ledger dedupes) and the caller persists the state."""
     from services.community_xp_service import award_xp
     from models import CommunityXPLedger
     rewards = {}
@@ -109,4 +169,4 @@ def award(b):
         else:
             rewards[str(user)] = result["credited"]
     b["state"]["rewards"] = rewards
-    return save(b, "completed", 0)
+    return True

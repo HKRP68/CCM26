@@ -11,6 +11,28 @@ from services import hitfest_engine as E, hitfest_service as S, rich_message as 
 logger = logging.getLogger(__name__)
 _locks = {}
 
+# Lifecycle phases the compact scorecard renders between registration and play.
+_PRE_PLAY = ("reg_closed", "allocation", "ready_check", "prediction", "batting_order")
+_PHASE_HEADLINE = {
+    "reg_closed": "Registration closed — preparing the arena…",
+    "allocation": "🌟 Allocating superstar batters and elite AI bowlers…",
+    "ready_check": "✅ Ready check — battle starts shortly.",
+    "prediction": "🔮 Spectator predictions open — closing soon.",
+    "batting_order": "📋 Locking the batting order…",
+}
+_POST_HEADLINE = {
+    "round_done": "Round complete…",
+    "results": "🏁 FINAL RESULTS",
+    "rewarding": "Finalizing rewards…",
+    "awards": "🎖 Community awards…",
+    "completed": "🏆 FINAL STANDINGS",
+    "interrupted": "⚠️ Battle interrupted — recovering…",
+    "recovery": "⚠️ Recovering battle…",
+}
+# Standings are meaningful once play has begun and through the async tail.
+_STANDINGS_STATUSES = ("active", "round_done", "results", "rewarding", "awards",
+                       "completed", "interrupted", "recovery")
+
 
 def lock(chat):
     return _locks.setdefault(chat, asyncio.Lock())
@@ -80,12 +102,23 @@ def render(b):
         lines = ["Choose Classic or ISPL-inspired Street Cricket.", "1, 2, 3 or 5 overs • 30 seconds per turn"]
     elif status == "cancelled":
         lines = ["Battle cancelled."]
+    elif status == "expired":
+        lines = ["Battle expired."]
     else:
         lines = [f'{s["mode"].upper()} • {s["overs"]} overs • AI bowling']
         if status == "registration":
             lines += [f'Registration closes in {max(0,b["deadline"]-int(time.time()))}s',
                       f'Joined: {len(s["players"])}/10']
             lines += [p["name"] for p in s["players"]]
+        elif status in _PRE_PLAY:
+            lines.append(_PHASE_HEADLINE[status])
+            if status in ("ready_check", "prediction", "batting_order") and b["deadline"]:
+                secs = max(0, b["deadline"] - int(time.time()))
+                if secs:
+                    lines.append(f'Starts in ~{secs}s')
+            for p in s["players"]:
+                star = (p.get("superstar") or {}).get("name")
+                lines.append(f'{p["name"]}' + (f' — 🌟 {star}' if star else ''))
         elif status == "active":
             p = E.active(s)
             legal = sum(d["legal"] for d in s["over"])
@@ -105,8 +138,8 @@ def render(b):
                 lines.append("Last turn: " + s["last"])
             lines.append("PROVISIONAL STANDINGS")
         else:
-            lines.append("🏆 FINAL STANDINGS" if status == "completed" else "Finalizing rewards…")
-        if status != "registration":
+            lines.append(_POST_HEADLINE.get(status, "Finalizing rewards…"))
+        if status in _STANDINGS_STATUSES:
             for rank,p in E.standings(s):
                 reward = f' • +{s.get("rewards",{}).get(str(p["user"]),0)} CXP' if status == "completed" else ""
                 lines.append(f'{rank}. {p["name"]} — {E.total(p)}/{p["wickets"]} ({p["balls"]//6}.{p["balls"]%6}){reward}')
@@ -244,8 +277,7 @@ async def callback(update,context):
             if len(state["players"])<2 or protected(chat):
                 await q.answer("Need two players and no protected game.",show_alert=True)
                 return
-            E.start(state,now)
-            ok=S.save(b,"active",0)
+            ok=S.begin(b,now)
         elif status=="active" and action=="double" and E.double_available(state):
             state["double"]=True
             E.active(state)["double_used"]=True
@@ -263,24 +295,46 @@ async def callback(update,context):
         await show(context.bot,S.load(battle_id=bid))
 
 
+# Phases the sweeper owns while the group still hosts a live battle.
+_LIVE = ("setup", "registration", "reg_closed", "allocation", "ready_check",
+         "prediction", "batting_order", "active", "round_done",
+         "interrupted", "recovery")
+
+
 def _sweep_one(bid):
     b = S.load(battle_id=bid)
     if not b:
         return None
     now = int(time.time())
-    if b["status"] in ("setup", "registration", "active") and not allowed(b["chat"]):
+    st = b["status"]
+    if st in _LIVE and not allowed(b["chat"]):
         S.save(b, "cancelled", 0)
-    elif b["status"] in ("setup", "registration") and now >= b["deadline"]:
-        if b["status"] == "registration" and len(b["state"]["players"]) >= 2 and not protected(b["chat"]):
-            E.start(b["state"], now)
-            S.save(b, "active", 0)
+    elif st in ("setup", "registration") and now >= b["deadline"]:
+        # Registration timed out: auto-start into the lifecycle if it can, else close.
+        if st == "registration" and len(b["state"]["players"]) >= 2 and not protected(b["chat"]):
+            S.begin(b, now)
         else:
             S.save(b, "cancelled", 0)
-    elif b["status"] == "active" and b["deadline"] and now >= b["deadline"]:
-        E.auto_over(b["state"])
+    elif st in ("reg_closed", "allocation"):
+        S.next_phase(b, now)                       # instant preparation phases
+    elif st == "batting_order":
+        if not protected(b["chat"]):               # hold live play off a protected game
+            S.next_phase(b, now)
+    elif st in ("ready_check", "prediction") and now >= b["deadline"]:
+        S.next_phase(b, now)                       # timed holding windows elapsed
+    elif st == "active" and b["deadline"] and now >= b["deadline"]:
+        E.auto_over(b["state"])                    # turn timed out — auto-play the over
         S.advance(b, now)
-    elif b["status"] == "rewarding":
-        S.award(b)
+    elif st in ("results", "rewarding", "awards"):
+        S.next_phase(b, now)                       # async reward/award tail
+    elif st == "interrupted":
+        S.transition(b, "recovery", 0)
+    elif st == "recovery":
+        # Resume live play if it had already started; otherwise close safely.
+        if b["state"].get("started"):
+            S.transition(b, "active", now + E.TURN_SECONDS)
+        else:
+            S.save(b, "cancelled", 0)
     return S.load(battle_id=bid)
 
 
@@ -311,7 +365,7 @@ async def cancel(update,context):
     chat=update.effective_chat.id
     async with lock(chat):
         b=S.load(chat=chat)
-        if not b or b["status"]=="rewarding":
+        if not b or b["status"] in E.COMPETITIVE_DONE or b["status"] in ("cancelled","expired"):
             await update.effective_message.reply_text("No cancellable HitFest battle.")
             return
         uid=update.effective_user.id
@@ -324,7 +378,7 @@ async def cancel(update,context):
 
 
 async def rules(update,context):
-    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, 30s per over, three wickets. Highest credited runs wins. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Equal ratings. Top three CXP subject to caps and at least half the legal balls played manually.")
+    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, 30s per over, two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
 
 
 async def stats(update,context):

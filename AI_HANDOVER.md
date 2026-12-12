@@ -1,3 +1,71 @@
+## 2026-12-12 — HitFest 2.0 (topics 1–4): lifecycle state machine + engine changes
+
+Branch `ccr-a2dc84c0-w782o7`. Scope confirmed with the user: **lifecycle state
+machine + four engine changes only**, new phases as **minimal safe
+placeholders**; no new commands exposed (later topics own them); existing
+HitFest records and the preview flow preserved.
+
+- **Completed work**
+  - **`engine/super_over_boundaries.py`** — `apply()` gains an optional
+    `reference` kwarg (default `None` → shared 60.0). Additive; Super Over
+    output unchanged when omitted. HitFest passes 70.
+  - **`services/probability_engine.py`** — `calculate_outcome()` gains
+    `boundary_reference=None`, forwarded to `super_over_boundaries.apply`.
+    Default-preserving (regression: 37 boundary/tactics/confidence/drama tests
+    still pass).
+  - **`services/hitfest_players.py`** (new) — real 92+ OVR selection
+    (`rating>=92, is_career==False, is_active==True`), `pick_batters`/
+    `pick_bowlers` deterministic per seed, each returns `(players, shortfall)`;
+    reports shortfall instead of raising.
+  - **`services/hitfest_ball.py`** (new) — pure tactical **Super Over V4**
+    per-ball resolver (`so-tactics-v4`, `boundary_reference=70`), ratings
+    **compressed** toward a neutral band (`compress_rating`, 99→86.7, 92→85.8)
+    for minimal influence. Reuses `services.sim_match._adapt_player/
+    _normalize_outcome`, `super_over_engine`, `super_over_balance.pattern`,
+    `super_over_drama.context`; `so_confidence=None` → neutral form.
+  - **`services/hitfest_engine.py`** — `WICKET_LIMIT 3→2`; lifecycle
+    `LIFECYCLE`/`ALLOWED`/`can_transition`; `allocate()` (superstars + AI
+    bowlers, sets `engine=v4|legacy`); `set_batting_order`/`freeze`/
+    `community_awards` placeholders; `PHASE_SECONDS`; `simulate()` dispatches
+    v4 (`_resolve_v4`) vs legacy (`_simulate_legacy`) via shared
+    `_apply_delivery`; `state["v"]=SCHEMA_VERSION=2`; `start()` keeps frozen
+    order (no reshuffle) when the lifecycle set it.
+  - **`services/hitfest_service.py`** — `transition()` (validated, idempotent,
+    revision-locked); `save()` frees `active_slot` at `COMPETITIVE_DONE`;
+    `due()` sweeps the async tail; `begin()`, `next_phase()` (drives
+    reg_closed→…→active and results→rewarding→awards→completed); `advance()`
+    → `results` at competitive completion; `award()` no longer writes the
+    battle row (idempotent CXP + rewards into state, caller persists).
+  - **`handlers/hitfest.py`** — "start" → `S.begin`; `_sweep_one` drives every
+    phase incl. interrupted/recovery; `render` shows the new phases;
+    `_PRE_PLAY`/`_PHASE_HEADLINE`/`_POST_HEADLINE`/`_STANDINGS_STATUSES`;
+    `cancel` guard widened; `rules` text updated (two wickets, 92+, V4/70%).
+    No new command handlers registered.
+
+- **Pending work (this pass)**: add/extend `tests/test_hitfest.py`; update
+  `docs/HITFEST.md`; full baseline-vs-after test run.
+
+- **Known bugs (pre-existing, NOT this session)** — baseline before any change:
+  6 failures under `-k "super_over or boundary or probability or tactic"`:
+  `test_super_over.py` (4: no-ball reprieve, turning-point recap, records
+  result, frees fixture), `test_super_over_latency.py` (1), and
+  `test_tournament_channels.py::...deciding_super_over_card_uses_the_last_round`
+  (1). Boundary-math suites (`test_super_over_boundaries_v3`, `_tactics`,
+  `_confidence`, `_drama`, `_balance_v2`) all pass at baseline and after.
+
+- **Test results so far**: `pytest tests/test_hitfest.py --asyncio-mode=auto` →
+  4 passed; the 37 boundary-math tests → 37 passed after the shared-code touch.
+  Env: `pip install -r requirements.txt --ignore-installed blinker`,
+  `pip install "pytest-asyncio<1"`, run with `--asyncio-mode=auto`.
+
+- **Exact next step**: write lifecycle/engine tests (transition validity +
+  idempotency; 2-wicket limit; player selection filter + shortfall; boundary
+  reference default-preserved vs 70; v4 resolver determinism/free-hit;
+  end-to-end phase progression freeing `active_slot` at results + idempotent
+  double-award; legacy v1 record still renders) using the `_module_swap`
+  temp-SQLite harness (see `tests/test_community_arena.py` setUpModule), then
+  update `docs/HITFEST.md`, run baseline-vs-after, commit.
+
 ## 2026-12-11 — PR #626 History & Legacy Centre review fixes
 
 Addressed the Codex + CodeRabbit review findings on PR #626 (branch
