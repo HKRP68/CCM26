@@ -260,6 +260,35 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(len(p["rounds"]), 2)         # every manager bats every round
             self.assertEqual(E.total(p), sum(r["runs"] for r in p["rounds"]))
 
+    def test_timeout_auto_plays_a_single_delivery_in_a_live_battle(self):
+        # Topic 14: in a real allocated V4 battle, a missed delivery resolves
+        # exactly one ball (marked auto-played), not the whole over.
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        mid = self._drive(self._new_battle()["id"], stop_at="active")
+        state = mid["state"]
+        p = E.active(state)
+        self.assertEqual(len(state["over"]), 0)
+        E.auto_delivery(state, source="timeout")
+        self.assertEqual(len(state["over"]), 1)        # one ball only
+        self.assertTrue(state["over"][-1]["auto"])
+        self.assertEqual(state["over"][-1]["source"], "timeout")
+        self.assertEqual(p["missed"], 1)
+        self.assertFalse(E.over_done(state))           # over continues
+        S.save(mid, "cancelled", 0)
+
+    def test_auto_only_battle_completes_without_ranked_rewards(self):
+        # Topic 14: a battle played entirely to the clock (no manual shots)
+        # completes but credits no one — ranked rewards require manual play.
+        from services import hitfest_engine as E
+        done = self._drive(self._new_battle()["id"], manual=False)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["state"]["rewards"], {})
+        for p in done["state"]["players"]:
+            self.assertTrue(p["balls"])                # balls were faced …
+            self.assertEqual(p["manual"], 0)           # … but none played manually
+            self.assertFalse(E.manual_ok(p))
+
     def test_invalid_transition_is_rejected(self):
         from services import hitfest_service as S
         b = self._new_battle()

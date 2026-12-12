@@ -169,3 +169,33 @@ every manager bats every round and nobody is stopped for overtaking the leader
 (highest-score competition). State is schema `v=3`; the manager aggregate
 (`total`/`standings`/`reward_plan`/stats) is unchanged, and v1/v2 records still
 render through the legacy fields.
+
+**Ball-by-ball turn system (topic 14).** Timing is per DELIVERY, never per over:
+a ready check of 30s, a turn-preparation window of 20s for the first ball of a
+manager's over, and a 15s manual shot clock for every subsequent delivery
+(`E.READY_SECONDS`/`PREP_SECONDS`/`SHOT_SECONDS`). The delivery timer starts only
+when usable controls are published — the committed deadline and the delivery's
+identity are stamped together in `publish`. Every delivery carries a committed
+ticket (`E.delivery_ticket` → `state["delivery"]`): battle id, round id,
+participant (manager DB id), battle-wide delivery sequence, the state revision
+the controls were published at, the committed deadline and the authorised
+manager (Telegram id). A valid shot is processed in order — validate ownership,
+battle + revision, deadline; then calculate, persist the delivery, update the
+score, confidence and striker, update provisional standings, and publish the
+next delivery's controls.
+
+On timeout the sweeper auto-plays **only the missed delivery** (a sensible
+suitable shot via `E.auto_delivery`), marks it auto-played (`source="timeout"`,
+`auto=True`) and continues ball-by-ball — it never auto-plays the rest of the
+over for a single miss. Each ball records its source (`manual` / `auto` /
+`timeout`) and sequence, so manual and automatic performance stay
+distinguishable (the over strip tags auto balls). Consecutive timeout misses are
+counted per manager (`missed`, reset by any manual shot); after a configurable
+threshold (`hitfest.afk_misses`, default 3) the manager is AFK and the sweeper
+fast-forwards their remaining balls on a short clock (`hitfest.afk_seconds`),
+still one ball at a time and each marked auto-played. The voluntary *Auto play
+over* button is the manager's own choice — it is neither a miss nor manual
+participation. Ranked rewards require sufficient manual participation
+(`E.manual_ok`, ≥ half of faced legal balls): a battle played entirely to the
+clock credits no one. Only the authorised manager can bat a delivery; spectators
+and administrators are rejected by the ownership guard (admins may only cancel).

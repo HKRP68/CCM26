@@ -3015,3 +3015,56 @@ This batch **rebuilt the HitFest batting/scoring core.**
 ### Next step
 Commit topics 9–13 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
 approval. Remaining HitFest topics (14+) untouched.
+
+## HitFest 2.0 — Topic 14 (ball-by-ball turn system)
+
+### Completed
+Per-delivery turn system: timing, committed delivery tickets, single-miss
+timeout auto-play, AFK handling, manual/auto distinction, ranked manual gate.
+
+### Modified files
+- `services/hitfest_engine.py` — `READY_SECONDS=30`/`PREP_SECONDS=20`/
+  `SHOT_SECONDS=15`/`AFK_MISSES=3`; `PHASE_SECONDS["ready_check"]=30`;
+  `participant()` adds `missed`/`timeouts`; `delivery_ticket()` + `is_afk()`;
+  `_apply_delivery(source=...)` records `seq`/`source`/`auto` + miss streak;
+  `simulate(source=...)`, `_simulate_legacy`/`_resolve_v4` thread it;
+  `auto_delivery()` (one ball) + `_auto_shot()`; `auto_over()` marks source;
+  `reward_plan(min_manual_fraction)` + `manual_ok()` (ranked manual gate).
+- `handlers/hitfest.py` — `import json`; `afk_misses()`/`afk_seconds()`/
+  `_delivery_deadline()`; `publish` stamps the per-delivery deadline AND commits
+  `state["delivery"]` (the 7-field ticket) at publish; shot callback resets the
+  clock to 0 so the next ball gets a fresh timer; sweeper timeout now
+  `auto_delivery(source="timeout")` for ONE ball + AFK fast-forward (short
+  clock) instead of auto-playing the whole over; recovery resume re-stamps;
+  render shows auto-ball markers (`_ball_symbol`) + an AFK line.
+- Tests: `tests/test_hitfest.py` (+7: timing constants, ticket fields, one-ball
+  timeout, miss-streak reset/participation, auto-button-not-a-miss, unique
+  sequence, ranked manual gate); `tests/test_hitfest_lifecycle.py` (+2:
+  single-delivery timeout in a live V4 battle, auto-only battle completes with
+  no rewards).
+- `docs/HITFEST.md` — topic 14 section.
+
+### Test results (env per CLAUDE.md)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **52 passed** (was 43; +9 new).
+- Shared-consumer regression (`test_super_over test_play_super_over
+  test_saved_matches test_match_outcome test_match_controls test_match_resolver
+  test_match_completion_logic test_bot_match_flow`) → **8 failed / 179 passed =
+  0 new** (same pre-existing failures; this batch touched only HitFest-local
+  modules + the isolated handler).
+- App/handler import OK; render smoke across active/AFK/auto renders correctly;
+  delivery ticket carries all 7 identity fields.
+
+### Decisions
+- Timeout = exactly ONE auto-played ball, then a fresh full shot clock — a single
+  miss never auto-plays the over. AFK (≥ configurable consecutive misses) is the
+  only path that fast-forwards, still one ball at a time, each marked auto.
+- `manual`/`auto`/`timeout` source on every delivery; `missed` resets on any
+  manual shot; the voluntary Auto-play button is neither a miss nor manual.
+- Ranked rewards keep the existing ≥50% manual-participation gate (now explicit
+  via `manual_ok`), so an all-auto / AFK innings earns nothing.
+- Ownership guard already blocks spectators/admins from batting; admins keep only
+  `/hitcancel`.
+
+### Next step
+Commit topic 14 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).

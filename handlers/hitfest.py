@@ -1,6 +1,7 @@
 """Telegram group-only HitFest. Public views; controls enforce actual Telegram IDs."""
 import asyncio
 import html
+import json
 import logging
 import time
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -85,6 +86,30 @@ def max_participants():
         return max(2, int(_cfg("hitfest.max_participants", E.MAX_PARTICIPANTS)))
     except (TypeError, ValueError):
         return E.MAX_PARTICIPANTS
+
+
+def afk_misses():
+    """Consecutive timeout misses before a manager is treated as AFK (Topic 14)."""
+    try:
+        return max(1, int(_cfg("hitfest.afk_misses", E.AFK_MISSES)))
+    except (TypeError, ValueError):
+        return E.AFK_MISSES
+
+
+def afk_seconds():
+    """Short shot clock used to fast-forward an AFK manager's remaining balls,
+    one ball at a time — never a whole over on a single miss."""
+    try:
+        return max(1, int(_cfg("hitfest.afk_seconds", 2)))
+    except (TypeError, ValueError):
+        return 2
+
+
+def _delivery_deadline(state, now):
+    """Per-delivery committed deadline: a longer preparation window for the first
+    ball of a manager's over, the shot clock for every subsequent delivery."""
+    first = not (state.get("over") or [])
+    return now + (E.PREP_SECONDS if first else E.SHOT_SECONDS)
 
 
 def cmu_busy(user_db_id):
@@ -224,6 +249,14 @@ def _striker_card_line(s, p, inn):
     return out
 
 
+def _ball_symbol(d):
+    """Compact per-ball glyph for the over strip; an auto-played (timed-out or
+    skipped) ball is tagged so manual and automatic play are distinguishable."""
+    base = {"dot": "•", "wide": "WD", "noball": "NB", "wicket": "W",
+            "lb": "LB"}.get(d["outcome"], d["outcome"])
+    return base + ("ᵃ" if d.get("auto") else "")
+
+
 def _scorecard_line(p):
     """`Alice 42 — Gayle 24(12), Devine 15(9)` from per-batsman round totals."""
     bats = E.batter_totals(p)
@@ -293,9 +326,10 @@ def render(b):
             else:   # v1/v2 record fallback
                 lines.append(f'{E.total(p)}/{p["wickets"]} ({p["balls"]//6}.{p["balls"]%6})')
             lines.append("This over: " + (" · ".join(
-                {"dot":"•","wide":"WD","noball":"NB","wicket":"W","lb":"LB"}.get(d["outcome"],d["outcome"])
-                for d in s["over"]) or "—"))
-            lines.append(f'⏱ {max(0,b["deadline"]-int(time.time())) if b["deadline"] else E.TURN_SECONDS}s remaining')
+                _ball_symbol(d) for d in s["over"]) or "—"))
+            lines.append(f'⏱ {max(0,b["deadline"]-int(time.time())) if b["deadline"] else E.SHOT_SECONDS}s remaining')
+            if E.is_afk(p, afk_misses()):
+                lines.append('⏳ Auto-playing — manager away (missed deliveries).')
             if s["double"]:
                 raw = sum(d["runs"] for d in s["over"])
                 lines.append(f'⚡ Double Trouble: {raw}/10 • projected {raw+E.double_adjustment(raw)}')
@@ -355,7 +389,15 @@ async def publish(bot, b):
             return
     values = {"rendered_revision": b["revision"]}
     if b["status"] == "active" and not b["deadline"]:
-        values["deadline"] = int(time.time()) + E.TURN_SECONDS
+        # Start the delivery timer only now that usable controls are published,
+        # and commit the delivery's identity (battle/round/participant/sequence/
+        # revision/deadline/authorized manager) alongside it (Topic 14).
+        now = int(time.time())
+        deadline = _delivery_deadline(b["state"], now)
+        b["state"]["delivery"] = E.delivery_ticket(
+            b["state"], b["id"], b["revision"], deadline)
+        values["deadline"] = deadline
+        values["state_json"] = json.dumps(b["state"])
     S.message_ids(b, **values)
 
 
@@ -513,11 +555,18 @@ async def callback(update,context):
             E.active(state)["double_used"]=True
             ok=S.save(b)
         elif status=="active" and (action=="auto" or action in [f"shot{i}" for i in range(len(E.SHOTS))]):
+            # Steps 1–3 (ownership, battle+revision, deadline) are validated
+            # above. Spectators and admins are rejected by the ownership guard —
+            # only the authorised manager reaches here. Resolve + persist exactly
+            # this one delivery (steps 4–9); publish commits the next (step 10).
             if action=="auto":
-                E.auto_over(state)
+                E.auto_over(state)              # the manager's own choice to skip ahead
             else:
-                E.simulate(state,E.SHOTS[int(action[4:])])
-            ok=S.advance(b,now) if E.over_done(state) else S.save(b)
+                E.simulate(state,E.SHOTS[int(action[4:])], source="manual")
+            # Over complete → next manager. Otherwise reset the clock to 0 so the
+            # NEXT delivery gets a fresh per-ball timer stamped at publish — a
+            # played ball never leaves a whole-over timer running.
+            ok=S.advance(b,now) if E.over_done(state) else S.save(b,"active",0)
         else:
             await q.answer("Control no longer available.",show_alert=True)
             return
@@ -553,16 +602,28 @@ def _sweep_one(bid):
     elif st in ("ready_check", "prediction") and now >= b["deadline"]:
         S.next_phase(b, now)                       # timed holding windows elapsed
     elif st == "active" and b["deadline"] and now >= b["deadline"]:
-        E.auto_over(b["state"])                    # turn timed out — auto-play the over
-        S.advance(b, now)
+        # A missed delivery: auto-play ONLY this ball (marked auto-played) and
+        # continue — never auto-play the rest of the over for one miss.
+        state = b["state"]
+        E.auto_delivery(state, source="timeout")
+        if E.over_done(state):
+            S.advance(b, now)
+        else:
+            # Configurable AFK handling: after repeated misses fast-forward the
+            # manager's remaining balls on a short clock, still one at a time and
+            # each marked auto-played; otherwise give a fresh full shot clock so a
+            # returning manager keeps control of the next delivery.
+            afk = E.is_afk(E.active(state), afk_misses())
+            S.save(b, "active", (now + afk_seconds()) if afk else 0)
     elif st in ("results", "rewarding", "awards"):
         S.next_phase(b, now)                       # async reward/award tail
     elif st == "interrupted":
         S.transition(b, "recovery", 0)
     elif st == "recovery":
-        # Resume live play if it had already started; otherwise close safely.
+        # Resume live play if it had already started; otherwise close safely. A
+        # fresh per-delivery timer is stamped at publish (deadline 0 → re-stamp).
         if b["state"].get("started"):
-            S.transition(b, "active", now + E.TURN_SECONDS)
+            S.transition(b, "active", 0)
         else:
             S.save(b, "cancelled", 0)
     return S.load(battle_id=bid)

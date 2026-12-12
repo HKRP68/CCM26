@@ -7,7 +7,17 @@ FORMATS = (1, 2, 3, 5)
 # bowling_service.AVAILABLE_SHOTS. Flick is included (Topic 12) so a Yorker has a
 # cricketingly suitable answer.
 SHOTS = ("Defend", "Drive", "Cut", "Pull", "Flick", "Sweep", "Loft", "Slog")
-TURN_SECONDS = 30
+# ── Ball-by-ball turn timing (Topic 14) ──────────────────────────────────────
+# Each committed deadline is a per-DELIVERY clock, never a whole-over one: a
+# single missed ball auto-plays only that ball, not the rest of the over.
+READY_SECONDS = 30      # ready check
+PREP_SECONDS = 20       # turn preparation — the first ball of a manager's over
+SHOT_SECONDS = 15       # manual shot selection, every subsequent delivery
+TURN_SECONDS = 30       # legacy per-over fallback for v1/v2 records (no innings)
+# After this many CONSECUTIVE timeout misses a manager is AFK; the sweeper may
+# fast-forward their remaining deliveries (still one ball at a time, each marked
+# auto-played) instead of waiting a full shot clock. Configurable by the caller.
+AFK_MISSES = 3
 MAX_PARTICIPANTS = 10
 # HitFest 2.0: two wickets per round (was three in the preview).
 WICKET_LIMIT = 2
@@ -67,8 +77,13 @@ def participant(tg_id, user_id, name, joined_at=None):
     # rounds (what standings, rewards and stats read). trio/order/rounds and the
     # transient state["innings"] carry the per-batsman Super Over detail (Topic
     # 13); superstar mirrors trio[0] for back-compat and the compact header.
+    # manual = legal balls the manager played by choosing a shot themselves
+    # (ranked rewards require enough of these); missed = CONSECUTIVE timeout
+    # misses (drives AFK handling, reset by any manual shot); timeouts = the
+    # cumulative count, so manual and automatic performance stay distinguishable.
     return dict(tg=tg_id, user=user_id, name=name, runs=0, bonus=0,
                 balls=0, wickets=0, fours=0, sixes=0, nines=0, manual=0,
+                missed=0, timeouts=0,
                 deliveries=[], double_used=False, best_over=0, superstar=None,
                 trio=None, order=None, rounds=[],
                 joined_at=int(joined_at if joined_at is not None else _t.time()))
@@ -171,8 +186,31 @@ def shortfall_report(state):
             + ". Add eligible 92+ OVR players, then start a new battle.")
 
 
-# Short, entertainment-first holding windows for the placeholder phases.
-PHASE_SECONDS = {"ready_check": 15, "prediction": 20}
+# Holding windows for the pre-play phases (Topic 14 default ready check 30s).
+PHASE_SECONDS = {"ready_check": READY_SECONDS, "prediction": 20}
+
+
+def delivery_ticket(state, battle_id, revision, deadline):
+    """Build the committed identity of the next delivery (Topic 14).
+
+    Every delivery is uniquely identified by: battle id, round id, participant
+    (the manager's DB user id), delivery sequence (battle-wide monotonic),
+    state revision the controls were published at, the committed deadline, and
+    the authorised manager (their Telegram id — the only id allowed to bat this
+    delivery). Persisted in ``state["delivery"]`` when the controls go live so a
+    shot can be validated against exactly the delivery it answered.
+    """
+    p = active(state)
+    return dict(battle=battle_id, round=state.get("round", 0),
+                participant=p.get("user"), manager=p.get("tg"),
+                seq=state.get("delivery_seq", 0) + 1,
+                revision=revision, deadline=deadline)
+
+
+def is_afk(p, limit=AFK_MISSES):
+    """True when a manager has missed ``limit`` consecutive deliveries to the
+    clock (any manual shot resets the streak)."""
+    return p.get("missed", 0) >= max(1, int(limit))
 
 
 def set_batting_order(state):
@@ -329,7 +367,7 @@ def _maybe_nine(state, outcome, runs):
 def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
                     is_wicket=None, is_four=None, is_six=None, is_nine=None,
                     variation=None, length=None, off_bat=True, batter=None,
-                    how=None):
+                    how=None, source=None):
     """Commit one resolved delivery to the over, the manager aggregate and — when
     a Super Over innings is live (Topic 13) — the striker's scorecard, extras,
     strike rotation and dismissal/replacement.
@@ -343,16 +381,32 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
     is_four = (outcome == "4") if is_four is None else is_four
     is_six = (outcome == "6") if is_six is None else is_six
     is_nine = (outcome == "9") if is_nine is None else is_nine
+    # source: "manual" (the manager chose), "auto" (they pressed Auto play) or
+    # "timeout" (the shot clock expired — a missed delivery). Only "manual"
+    # counts as participation; only "timeout" is a miss for AFK purposes.
+    if source is None:
+        source = "manual" if manual else "auto"
+    manual = (source == "manual")
     inn = state.get("innings")
     if batter is None:
         batter = (inn["bat"][inn["strike"]]["i"] if inn else p["wickets"])
+    state["delivery_seq"] = state.get("delivery_seq", 0) + 1
     delivery = dict(outcome=outcome, runs=runs, legal=legal, manual=manual,
-                    shot=shot, batter=batter, round=state["round"])
+                    shot=shot, batter=batter, round=state["round"],
+                    seq=state["delivery_seq"], source=source,
+                    auto=(source != "manual"))
     if variation is not None:
         delivery["variation"] = variation
     if length is not None:
         delivery["length"] = length
     p["deliveries"].append(delivery)
+    # Miss streak: a timeout extends it, a manual shot clears it. The Auto-play
+    # button (a deliberate choice) leaves the streak untouched.
+    if source == "timeout":
+        p["missed"] = p.get("missed", 0) + 1
+        p["timeouts"] = p.get("timeouts", 0) + 1
+    elif source == "manual":
+        p["missed"] = 0
     state["over"].append(delivery)
     # Manager aggregate (across every round + batsman) — unchanged contract.
     p["runs"] += runs
@@ -434,17 +488,23 @@ def bowling_figures(state):
     return [figs[k] for k in sorted(figs)]
 
 
-def simulate(state, shot, manual=True):
+def simulate(state, shot, manual=True, source=None):
     """Resolve one HitFest delivery. Routes real deliveries through the Super
     Over V4 ball engine when the battle was allocated real 92+ players; otherwise
-    uses the synthetic preview engine. Both share ``_apply_delivery``."""
+    uses the synthetic preview engine. Both share ``_apply_delivery``.
+
+    ``source`` records how the shot was chosen ("manual", "auto" or "timeout");
+    it defaults from ``manual`` so existing callers keep working."""
+    if source is None:
+        source = "manual" if manual else "auto"
+    manual = (source == "manual")
     if (state.get("engine") == "v4" and state.get("bowlers")
             and active(state).get("trio") and state.get("innings")):
-        return _resolve_v4(state, shot, manual)
-    return _simulate_legacy(state, shot, manual)
+        return _resolve_v4(state, shot, manual, source)
+    return _simulate_legacy(state, shot, manual, source)
 
 
-def _simulate_legacy(state, shot, manual=True):
+def _simulate_legacy(state, shot, manual=True, source="manual"):
     from cricket_simulation_engine import (Batsman, Bowler, BowlingType, CricketSimulationEngine,
                                            MatchState, PitchType, ShotType)
     p = active(state)
@@ -476,10 +536,10 @@ def _simulate_legacy(state, shot, manual=True):
             outcome, runs = "9", 9
     legal = outcome not in ("wide", "noball")
     return _apply_delivery(state, p, outcome=outcome, runs=runs, legal=legal,
-                           manual=manual, shot=shot)
+                           manual=manual, shot=shot, source=source)
 
 
-def _resolve_v4(state, shot, manual=True):
+def _resolve_v4(state, shot, manual=True, source="manual"):
     """Resolve one delivery for the current STRIKER through tactical Super Over
     V4 with the conditional 70% attacking-shot boundary reference and real 92+
     players (compressed ratings → minimal influence). The bowling challenge is
@@ -501,7 +561,7 @@ def _resolve_v4(state, shot, manual=True):
     if _extra_streak(state) >= MAX_EXTRA_DELIVERIES:
         return _apply_delivery(state, p, outcome="dot", runs=0, legal=True,
                                off_bat=True, manual=manual, shot=shot,
-                               variation=variation, length=length)
+                               variation=variation, length=length, source=source)
     # Striker's own balls/runs this innings drive confidence (a new batter does
     # not inherit a hot hand): use the per-batter scorecard, not the manager total.
     repeat = 1
@@ -539,7 +599,7 @@ def _resolve_v4(state, shot, manual=True):
         state, p, outcome=outcome, runs=runs, legal=legal, manual=manual, shot=shot,
         is_wicket=is_wicket, is_four=(outcome == "4"), is_six=(outcome == "6"),
         is_nine=(outcome == "9"), variation=variation, length=length,
-        off_bat=off_bat, batter=se["i"], how=how)
+        off_bat=off_bat, batter=se["i"], how=how, source=source)
 
 
 def over_done(state):
@@ -581,13 +641,51 @@ def finish_turn(state):
     return True
 
 
-def auto_over(state):
+def _auto_shot(state):
+    """Pick a cricketingly suitable attacking shot for the prepared delivery so an
+    auto-played ball is sensible, not random. Falls back safely."""
+    try:
+        variation, length = next_delivery(state)
+        from services import hitfest_tactics as T
+        style = (round_bowler(state) or {}).get("bowl_style")
+        for s in T.suitable_shots(variation, length, style):
+            if s in SHOTS:
+                return s
+    except Exception:
+        pass
+    return random.choice(("Drive", "Cut", "Pull"))
+
+
+def auto_delivery(state, source="timeout"):
+    """Resolve exactly ONE delivery for the active manager without them choosing
+    a shot (Topic 14). Used when the shot clock expires: auto-play only the
+    missed ball, mark it auto-played, and let the over continue ball-by-ball —
+    never auto-play the whole over for a single miss."""
+    return simulate(state, _auto_shot(state), manual=False, source=source)
+
+
+def auto_over(state, source="auto"):
+    """Voluntary 'Auto play over' — the active manager's own choice to let the
+    rest of their over resolve automatically. Marked source="auto" (not a miss,
+    not manual participation), so it never counts toward AFK or ranked credit."""
     while not over_done(state):
-        simulate(state, random.choice(("Drive", "Cut", "Pull")), manual=False)
+        simulate(state, _auto_shot(state), manual=False, source=source)
 
 
-def reward_plan(state):
-    # Shared ranks split occupied podium slots. Participation is >= half of legal balls.
+# Ranked rewards require at least this fraction of a manager's faced legal balls
+# to have been played manually (Topic 14): a battle auto-played to the clock or by
+# an AFK manager earns nothing, so leaderboards reward real participation.
+MANUAL_FRACTION = 0.5
+
+
+def manual_ok(p, min_manual_fraction=MANUAL_FRACTION):
+    """True when the manager played enough of their legal balls themselves."""
+    return bool(p["balls"]) and p.get("manual", 0) >= min_manual_fraction * p["balls"]
+
+
+def reward_plan(state, min_manual_fraction=MANUAL_FRACTION):
+    # Shared ranks split occupied podium slots. Ranked credit requires sufficient
+    # MANUAL participation — an all-auto / timed-out innings is not rewarded.
     ordered = standings(state)
     result = {}
     awards = {1: 100, 2: 60, 3: 30}
@@ -595,6 +693,6 @@ def reward_plan(state):
         group = [p for r, p in ordered if r == rank]
         amount = sum(awards.get(i, 0) for i in range(rank, rank + len(group))) // len(group)
         for p in group:
-            if amount and p["balls"] and p["manual"] * 2 >= p["balls"]:
+            if amount and manual_ok(p, min_manual_fraction):
                 result[p["user"]] = amount
     return result

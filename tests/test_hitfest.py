@@ -257,6 +257,93 @@ def test_arcade_preset_reference_table():
     assert A.flags()["tactical_super_over"] == "so-tactics-v4"
 
 
+# ── Topic 14: ball-by-ball turn system ───────────────────────────────────────
+
+def test_turn_timing_constants():
+    # Ready check 30s, turn preparation 20s, manual shot selection 15s/delivery.
+    assert E.READY_SECONDS == 30
+    assert E.PREP_SECONDS == 20
+    assert E.SHOT_SECONDS == 15
+    assert E.PHASE_SECONDS["ready_check"] == 30
+
+
+def test_delivery_ticket_carries_required_identity_fields():
+    s, p = _trio_state()
+    s["round"] = 0
+    s["delivery_seq"] = 4
+    s["players"][0]["tg"], s["players"][0]["user"] = 555, 77
+    t = E.delivery_ticket(s, battle_id=9, revision=12, deadline=1000)
+    assert t["battle"] == 9                       # unique battle id
+    assert t["round"] == 0                        # round id
+    assert t["participant"] == 77                 # participant (manager db id)
+    assert t["manager"] == 555                    # authorised manager (telegram id)
+    assert t["seq"] == 5                           # next delivery sequence
+    assert t["revision"] == 12                     # state revision controls published at
+    assert t["deadline"] == 1000                   # committed deadline
+
+
+def test_timeout_auto_plays_only_the_missed_delivery():
+    # A single timeout must resolve exactly ONE ball, not the whole over.
+    s, p = _trio_state()
+    s.update(engine="v4", round=0)
+    s["bowlers"] = [p["trio"][0]]
+    s["schedule"] = [dict(kind="FAST_RIGHT", name="AI", style="Medium Pacer",
+                          hand="Right", bowler=p["trio"][0],
+                          balls=[["Good Length", "Good Length"]] * 18)]
+    before = len(s["over"])
+    E.auto_delivery(s, source="timeout")
+    assert len(s["over"]) == before + 1            # exactly one ball
+    last = s["over"][-1]
+    assert last["auto"] is True and last["source"] == "timeout"
+    assert last["manual"] is False
+    assert p["missed"] == 1 and p["timeouts"] == 1
+    assert not E.over_done(s)                      # over continues ball-by-ball
+
+
+def test_manual_shot_resets_miss_streak_and_counts_participation():
+    s, p = _trio_state()
+    # Two timed-out balls, then a manual one.
+    E._apply_delivery(s, p, outcome="dot", runs=0, legal=True, manual=False,
+                      shot="Drive", source="timeout")
+    E._apply_delivery(s, p, outcome="dot", runs=0, legal=True, manual=False,
+                      shot="Drive", source="timeout")
+    assert p["missed"] == 2 and p["timeouts"] == 2
+    assert E.is_afk(p, limit=2) and not E.is_afk(p, limit=3)
+    E._apply_delivery(s, p, outcome="4", runs=4, legal=True, manual=True,
+                      shot="Drive", source="manual")
+    assert p["missed"] == 0                        # a manual shot clears the streak
+    assert p["manual"] == 1                        # only the manual legal ball counts
+    assert not E.is_afk(p, limit=2)
+
+
+def test_auto_play_button_is_not_a_miss_and_not_manual():
+    s, p = _trio_state()
+    E._apply_delivery(s, p, outcome="6", runs=6, legal=True, manual=False,
+                      shot="Loft", source="auto")
+    assert p["missed"] == 0 and p["timeouts"] == 0   # voluntary skip, not a miss
+    assert p["manual"] == 0                           # not manual participation
+    assert s["over"][-1]["auto"] is True and s["over"][-1]["source"] == "auto"
+
+
+def test_every_delivery_has_a_unique_sequence():
+    s, p = _trio_state()
+    for _ in range(4):
+        E._apply_delivery(s, p, outcome="1", runs=1, legal=True, manual=True,
+                          shot="Drive")
+    seqs = [d["seq"] for d in s["over"]]
+    assert seqs == [1, 2, 3, 4]                     # battle-wide monotonic, unique
+
+
+def test_ranked_reward_requires_manual_participation():
+    # A top-scoring manager who never played a shot manually earns nothing.
+    auto = E.participant(1, 1, "AutoPilot"); auto.update(runs=90, balls=6, manual=0)
+    real = E.participant(2, 2, "Player"); real.update(runs=40, balls=6, manual=5)
+    plan = E.reward_plan(dict(players=[auto, real]))
+    assert 1 not in plan                            # all-auto innings → no reward
+    assert plan.get(2)                              # the manual player is rewarded
+    assert not E.manual_ok(auto) and E.manual_ok(real)
+
+
 def test_mode_registry_experimental_modes_disabled():
     from services import hitfest_modes as M
     for key in ("last_man_standing", "knockout", "king_of_the_hill", "duo",
