@@ -553,3 +553,146 @@ def test_render_returns_single_compact_html_fallback():
     assert isinstance(fallback, str) and fallback.count("<b>") >= 1
     assert len(fallback) < 4096          # fits one Telegram message, compact
     assert "<script" not in fallback.lower()
+
+
+# ── Topics 21–24: commentary, live intel, fair order, awards ──────────────────
+
+def test_commentary_is_deterministic_per_seq_and_covers_every_kind():
+    from services import hitfest_commentary as CM
+    for kind in CM.kinds():
+        assert CM.line(kind, seq=0)                       # non-empty for every kind
+    # Deterministic in seq (stable across re-renders of the same committed ball).
+    assert CM.line("six", seq=3) == CM.line("six", seq=3)
+    # Rotates with seq across the bank.
+    assert CM.line("six", seq=0) != CM.line("six", seq=1) or len(CM.COMMENTARY["six"]) == 1
+    assert CM.line("no_such_kind", seq=0) == ""           # unknown kind → empty
+    # Placeholders fill and missing ones degrade (no crash, no leftover braces).
+    out = CM.line("new_leader", seq=0, manager="SHANKS")
+    assert "SHANKS" in out and "{" not in out
+
+
+def test_intel_ceiling_is_conditional_never_guaranteed():
+    from services import hitfest_intel as I
+    p = E.participant(1, 1, "A")
+    s = dict(players=[p], index=0, round=0, overs=1, mode="classic",
+             innings=dict(legal=4, runs=10, wkts=0, bat=[], strike=0, non_strike=0))
+    lines = I.intel_lines(s, p)
+    ceiling = [l for l in lines if l.startswith("📈")]
+    assert ceiling and "if every ball" in ceiling[0]
+    assert "guaranteed" not in ceiling[0].lower() and "maximum" not in ceiling[0].lower()
+    assert "12 more off 2" in ceiling[0]                   # 2 balls left × six
+    # Street uses nine for the ceiling.
+    s["mode"] = "street"
+    sline = [l for l in I.intel_lines(s, p) if l.startswith("📈")][0]
+    assert "nine" in sline and "18 more off 2" in sline
+
+
+def test_intel_personal_best_and_final_ball_and_career():
+    from services import hitfest_intel as I
+    # Personal best within a six; final ball; career-six + record lines. A rival
+    # is ahead so the (final-ball) lead line actually shows.
+    p = E.participant(7, 7, "Star")
+    p["rounds"] = [dict(round=0, runs=30, wkts=0, extras=0, bat=[])]
+    p["sixes"] = 4
+    p["runs"] = 25
+    rival = E.participant(8, 8, "Rival")
+    rival["runs"] = 40
+    s = dict(players=[p, rival], index=0, round=1, overs=2, mode="classic",
+             innings=dict(legal=5, runs=25, wkts=0, bat=[], strike=0, non_strike=0))
+    career = {"sixes": {"7": 95}, "best": {"7": 30}, "record": 26}
+    lines = I.intel_lines(s, p, career)
+    joined = " | ".join(lines)
+    assert "Final ball" in joined                          # balls_left == 1, behind
+    assert "personal best (30)" in joined                  # 25 + 6 == 31 > 30
+    assert "100 career sixes" in joined                    # 95 + 4 == 99, one away
+    assert "all-time record (26)" in joined                # total 25, need 2
+
+
+def test_intel_provisional_top_three():
+    from services import hitfest_intel as I
+    def mk(tg, total):
+        q = E.participant(tg, tg, f"M{tg}")
+        q["runs"] = total
+        return q
+    a, b, c, d = mk(1, 40), mk(2, 38), mk(3, 36), mk(4, 32)
+    s = dict(players=[a, b, c, d], index=3, round=0, overs=1, mode="classic",
+             innings=dict(legal=3, runs=32, wkts=0, bat=[], strike=0, non_strike=0))
+    lines = I.intel_lines(s, d)
+    assert any("provisional top three" in l for l in lines)   # 32 + 6 >= 36 (3rd)
+
+
+def test_fair_order_extras_do_not_shift_legal_pointer():
+    sched = [dict(balls=[["Yorker", "Full"], ["Bouncer", "Short"], ["Slower", "Good"]])]
+    s = dict(v=4, round=0, overs=1, over=[], schedule=sched)
+    assert E.next_delivery(s) == ["Yorker", "Full"]
+    s["over"] = [dict(legal=False, outcome="wide")]           # an extra …
+    assert E.next_delivery(s) == ["Yorker", "Full"]           # … does not advance
+    s["over"] = [dict(legal=True, outcome="dot")]             # one legal ball …
+    assert E.next_delivery(s) == ["Bouncer", "Short"]         # … advances the pointer
+    # Legacy (<v4) records keep the total-delivery pointer.
+    s_old = dict(round=0, over=[dict(legal=False)], schedule=sched)
+    assert E.next_delivery(s_old) == ["Bouncer", "Short"]
+
+
+def test_fair_order_rotates_across_rounds():
+    players = [E.participant(i, i, f"M{i}") for i in (1, 2, 3)]
+    s = dict(players=players, index=2, round=0, overs=3, over=[], double=False,
+             innings=None, engine="legacy", v=E.SCHEMA_VERSION)
+    base = [p["tg"] for p in s["players"]]
+    assert E.finish_turn(s) is True                           # wraps into round 1
+    assert s["round"] == 1
+    rotated = [p["tg"] for p in s["players"]]
+    assert rotated == base[1:] + base[:1]                     # order rotated by one
+    assert E.active(s)["tg"] == base[1]                       # a new manager bats first
+
+
+def test_match_awards_from_committed_data():
+    from services import hitfest_drama as D
+
+    def mk(tg, name, sixes, runs, balls, rounds, deliveries=None):
+        p = E.participant(tg, tg, name)
+        p["sixes"], p["runs"], p["balls"] = sixes, runs, balls
+        p["rounds"] = [dict(round=r, runs=rn, wkts=0, extras=0, bat=[]) for r, rn in rounds]
+        p["deliveries"] = deliveries or []
+        return p
+
+    a = mk(1, "A", 5, 40, 6, [(0, 40)],
+           deliveries=[dict(round=0, legal=True, outcome="6")])
+    b = mk(2, "B", 2, 20, 6, [(0, 20)])
+    aw = D.match_awards(dict(players=[a, b]))
+    assert aw["six_machine"]["who"] == ["A"] and "5" in aw["six_machine"]["detail"]
+    assert aw["best_over"]["who"] == ["A"] and "40" in aw["best_over"]["detail"]
+    assert aw["best_strike_rate"]["who"] == ["A"]
+    assert aw["clutch"]["who"] == ["A"]                       # last legal ball a six
+    # No sixes / no runs → awards omitted, not fabricated.
+    z = mk(3, "Z", 0, 0, 6, [(0, 0)])
+    aw2 = D.match_awards(dict(players=[z]))
+    assert aw2["six_machine"] is None and aw2["best_over"] is None and aw2["clutch"] is None
+
+
+def test_final_card_displays_only_actually_credited_rewards():
+    """Topic 24: the FINAL card shows the ALREADY-credited CXP from
+    ``state['rewards']`` and nothing else — a credited manager shows ``+N CXP``,
+    an uncredited one shows no reward suffix (amounts/caps/eligibility are set by
+    the idempotent ledger elsewhere; this only displays them)."""
+    import handlers.hitfest as H
+
+    def mk(tg, name, runs):
+        p = E.participant(tg, tg, name)
+        p["runs"], p["balls"], p["wickets"] = runs, 6, 0
+        p["rounds"] = [dict(round=0, runs=runs, wkts=0, extras=0, bat=[])]
+        return p
+
+    alice, bob = mk(1, "Alice", 24), mk(2, "Bob", 18)
+    # Only Alice was credited (e.g. Bob hit his daily CXP cap) — display must match.
+    state = dict(owner=1, players=[alice, bob], ranked=True, v=4,
+                 rewards={"1": 100}, mode="classic", overs=1)
+    b = dict(id=24, chat=-100, status="completed", revision=9, deadline=0,
+             state=state, score=999, control=None, rendered=0)
+    _, fallback = H.render(b)
+    assert "FINAL RESULTS" in fallback
+    assert "+100 CXP" in fallback                 # Alice — actually credited
+    assert "Bob" in fallback and "Bob — 18" in fallback
+    # Bob was not credited → no fabricated reward figure against his row.
+    bob_row = next(ln for ln in fallback.split("\n") if "Bob — 18" in ln)
+    assert "CXP" not in bob_row

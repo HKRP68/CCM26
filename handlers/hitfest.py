@@ -12,6 +12,8 @@ from services import hitfest_modes as M
 from services import hitfest_arena as A
 from services import hitfest_polls as P
 from services import hitfest_drama as D
+from services import hitfest_commentary as CM
+from services import hitfest_intel as I
 
 logger = logging.getLogger(__name__)
 _locks = {}
@@ -30,7 +32,7 @@ _POST_HEADLINE = {
     "results": "🏁 FINAL RESULTS",
     "rewarding": "Finalizing rewards…",
     "awards": "🎖 Community awards…",
-    "completed": "🏆 FINAL STANDINGS",
+    "completed": "🏆 FINAL RESULTS",
     "interrupted": "⚠️ Battle interrupted — recovering…",
     "recovery": "⚠️ Recovering battle…",
 }
@@ -124,6 +126,47 @@ def post_poll_enabled():
         return bool(_cfg("hitfest.post_poll", True))
     except Exception:
         return True
+
+
+def event_gifs_enabled():
+    """Whether HitFest reuses CMU event GIFs on MAJOR events (Topic 21). Off by
+    default and config-gated so it never hijacks admins' normal-match GIF config
+    or floods Telegram; the shared sender adds an 8s per-event cooldown."""
+    try:
+        return bool(_cfg("hitfest.event_gifs", False))
+    except Exception:
+        return False
+
+
+def podium_image_enabled():
+    """Whether an optional podium image is attached to the final card (Topic 24).
+    Off by default; the image is sent AFTER the result is committed and never
+    blocks it."""
+    try:
+        return bool(_cfg("hitfest.podium_image", False))
+    except Exception:
+        return False
+
+
+# Major HitFest events that may trigger ONE reused CMU GIF (config-gated). Maps a
+# detected event to the shared event_media_service key.
+_MAJOR_GIF = {"six_hat_trick": "six", "total_destruction": "six",
+              "wicket": "wicket", "champion": "match_won"}
+
+
+async def _fire_major_gif(context, chat, event_kind):
+    """Optionally reuse a CMU GIF for a MAJOR HitFest event. No-op unless enabled
+    and an admin configured a clip; silent on any error; cooldown-protected."""
+    if not event_gifs_enabled():
+        return
+    key = _MAJOR_GIF.get(event_kind)
+    if not key:
+        return
+    try:
+        from services import event_media_service as EM
+        await EM.fire_event_media(context, chat, key)
+    except Exception:
+        logger.info("HitFest event GIF failed for %s", event_kind, exc_info=True)
 
 
 # Pin attempts are bounded so a chat where the bot lacks pin permission is not
@@ -223,9 +266,15 @@ def keyboard(b):
         if E.double_available(state):
             rows.append([btn("⚡ Double Trouble","double")])
         rows.append([btn("Auto play over","auto")])
+    elif status == "completed" and not state.get("closed"):
+        # Final screen (Topic 24): real engagement buttons, native inline markup
+        # outside the text. Rematch is the post-battle poll, not a button.
+        rows = [[btn("📊 Records", "records", True), btn("🎬 Replay", "replay", True)],
+                [btn("Share Result", "share", True), btn("Close", "close", True)],
+                [btn("📖 Rules", "rules", True)]]
     elif status in ("results", "rewarding", "awards", "completed"):
-        # Final: gameplay controls are gone; records/replay live in the card's
-        # expandable sections. Only a stable Rules alert remains.
+        # Async reward/award tail, or a closed final card: only a stable Rules
+        # alert remains; records/replay/highlights live in the expandables.
         rows = [[btn("📖 Rules", "rules", True)]]
     else:
         return None
@@ -377,6 +426,8 @@ def _d_intel(s, status):
     if status == "active" and s.get("players"):
         p = E.active(s)
         lines.append(R.paragraph([R.bold(f'{p["name"]}: '), A.lead_line(s, p)]))
+        for il in I.intel_lines(s, p, s.get("career")):     # Topic 22 full set
+            lines.append(R.paragraph("• " + il))
     name, score = A.overall_leader(s)
     rb_name, rb = A.round_best(s)
     lines.append(R.paragraph(f'Overall leader: {name} {score}'))
@@ -475,10 +526,11 @@ def render(b):
     overs = int(s.get("overs", 1))
 
     # ── Heading: event id · ruleset · overs · round ──
+    phase = "FINAL" if status in ("results", "rewarding", "awards", "completed") else "LIVE"
     if one_over:
-        title = f'⚡ HITFEST ARENA · LIVE #{b["id"]} · {rs} · {overs} over'
+        title = f'⚡ HITFEST ARENA · {phase} #{b["id"]} · {rs} · {overs} over'
     else:
-        title = f'⚡ HITFEST ARENA · LIVE #{b["id"]} · {rs} · {overs} overs · Round {s.get("round",0)+1}/{overs}'
+        title = f'⚡ HITFEST ARENA · {phase} #{b["id"]} · {rs} · {overs} overs · Round {s.get("round",0)+1}/{overs}'
     blocks.append(R.heading(title, 3))
     lines.append(title)
     if not one_over:
@@ -606,6 +658,35 @@ def _render_active(b, blocks, lines):
     blocks.append(R.paragraph(f'Momentum: {mo["label"]}'))
     lines.append(f'Momentum: {mo["label"]}')
 
+    # ── Commentary flavour (Topic 21): one deterministic, factual, non-abusive
+    # line for the last committed delivery (stable per committed seq — no thrash).
+    if over:
+        last = over[-1]
+        o = last.get("outcome")
+        kind = {"6": "six", "4": "four", "9": "nine", "wicket": "wicket",
+                "dot": "dot", "wide": "extra", "noball": "extra", "lb": "extra"}.get(o, "dot")
+        if kind in ("six", "four", "nine") and any(
+                a["kind"] in ("on_fire", "six_hat_trick") for a in ach):
+            kind = "boundary_streak"
+        elif A.free_hit_now(s):
+            kind = "free_hit"
+        trio = p.get("trio") or []
+        bi = last.get("batter")
+        scorer = trio[bi]["name"] if (isinstance(bi, int) and 0 <= bi < len(trio)) else p["name"]
+        bowler = (E.round_bowler(s) or {}).get("name", "the bowler")
+        flavour = CM.line(kind, seq=last.get("seq", len(over)),
+                          scorer=scorer, bowler=bowler, manager=p["name"])
+        if flavour:
+            blocks.append(R.paragraph([R.italic(flavour)]))
+            lines.append(flavour)
+
+    # ── Live battle intelligence (Topic 22): the single most-relevant line on the
+    # first screen (full set in the Battle-intelligence expandable). Display only.
+    intel_line = I.headline_intel(s, p, s.get("career"))
+    if intel_line:
+        blocks.append(R.paragraph([R.bold("📡 "), intel_line]))
+        lines.append(intel_line)
+
     # ── At the crease (two active batsmen, reserve noted) ──
     if inn is not None:
         trio = p.get("trio") or []
@@ -695,13 +776,39 @@ def _render_result(b, blocks, lines):
     blocks.append(R.paragraph([R.bold(head)]))
     lines.append(head)
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    rewards = s.get("rewards", {}) or {}
     for rank, p in ordered:
-        reward = (f'  ·  +{s.get("rewards", {}).get(str(p["user"]), 0)} CXP'
-                  if final else "")
+        # Show ACTUAL credited CXP only (idempotent ledger values already in
+        # state); amounts/caps/eligibility are unchanged — this only displays them.
+        credited = rewards.get(str(p["user"]))
+        reward = f'  ·  +{credited} CXP' if (final and credited) else ""
         row = f'{medals.get(rank, f"{rank}.")} {p["name"]} — {E.total(p)}/{p["wickets"]} ({A.over_notation(p["balls"])}){reward}'
         blocks.append(R.paragraph(row))
         lines.append(row)
+    # ── MATCH AWARDS (Topic 24): evidence-based, omitted when no basis. ──
+    if final or status in ("results", "rewarding", "awards"):
+        awards = D.match_awards(s)
+        aw_rows = []
+
+        def _award(emoji, label, a):
+            if a and a.get("who"):
+                aw_rows.append(f'{emoji} {label} — {", ".join(a["who"])} ({a["detail"]})')
+        _award("🚀", "Six Machine", awards["six_machine"])
+        _award("🔥", "Best Strike Rate", awards["best_strike_rate"])
+        _award("🧊", "Clutch Moment", awards["clutch"])
+        _award("💥", "Best Over", awards["best_over"])
+        if aw_rows:
+            blocks.append(R.paragraph([R.bold("🏅 MATCH AWARDS")]))
+            lines.append("MATCH AWARDS")
+            for a in aw_rows:
+                blocks.append(R.paragraph(a))
+                lines.append(a)
     if final:
+        # Rematch is the post-battle community poll (no fake button) — point to it.
+        if s.get("post_poll") and not s["post_poll"].get("skipped"):
+            note = "🔁 Vote in the rematch poll below."
+            blocks.append(R.paragraph(note))
+            lines.append(note)
         blocks.append(R.paragraph([R.italic(SPECTATOR_LINE)]))
         lines.append(SPECTATOR_LINE)
 
@@ -916,6 +1023,47 @@ async def command(update,context):
         await show(context.bot,b or S.load(chat=chat))
 
 
+def _records_text(chat):
+    """Compact HitFest records board for the Records button (alert ≤200 chars)."""
+    totals = {}
+    for hb in S.history(chat):
+        for rank, p in E.standings(hb["state"]):
+            t = totals.setdefault(p["tg"], dict(name=p["name"], wins=0, played=0, best=0))
+            t["played"] += 1
+            t["wins"] += int(rank == 1)
+            t["best"] = max(t["best"], E.total(p))
+    if not totals:
+        return "No completed HitFest battles yet."
+    top = sorted(totals.values(), key=lambda x: (-x["wins"], -x["best"]))[:3]
+    rows = [f'{i}. {t["name"]} — {t["wins"]}W/{t["played"]} (best {t["best"]})'
+            for i, t in enumerate(top, 1)]
+    return ("🏏 HITFEST RECORDS\n" + "\n".join(rows))[:200]
+
+
+def _replay_text(b):
+    """Highlights recap for the Replay button (alert ≤200 chars)."""
+    s = b["state"]
+    head = f'🎬 HITFEST #{b["id"]} REPLAY'
+    ordered = E.standings(s)
+    if ordered:
+        champ = ordered[0][1]
+        head += f'\n🏆 {champ["name"]} — {E.total(champ)}'
+    bits = [a["label"] for a in D.round_achievements(s)[-4:]]
+    if s.get("last"):
+        bits.append(s["last"])
+    body = "\n".join(bits) if bits else "No highlights recorded."
+    return (head + "\n" + body)[:200]
+
+
+def _share_text(b):
+    """A compact, forwardable final-result summary for the Share button."""
+    s = b["state"]
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    rows = [f'{medals.get(r, f"{r}.")} {html.escape(p["name"])} — {E.total(p)}/{p["wickets"]}'
+            for r, p in E.standings(s)[:5]]
+    return f'<b>🏆 HITFEST #{b["id"]} — FINAL</b>\n' + "\n".join(rows)
+
+
 async def callback(update,context):
     q = update.callback_query
     try:
@@ -941,6 +1089,47 @@ async def callback(update,context):
         if action == "rules":
             await q.answer(RULES_SHORT, show_alert=True)
             return
+        # ── Final-screen actions (Topic 24). Public reads (records/replay) and
+        # share/close are handled here, before the turn gates, so they work on
+        # the deadline-0 completed message. Rematch is the post-battle poll.
+        if action == "records":
+            await q.answer(_records_text(chat), show_alert=True)
+            return
+        if action == "replay":
+            await q.answer(_replay_text(b), show_alert=True)
+            return
+        if action == "share":
+            if state.get("shared"):
+                await q.answer("Already shared above.")
+                return
+            state["shared"] = True
+            S.message_ids(b, state_json=json.dumps(state))   # once-only; no revision bump
+            try:
+                await context.bot.send_message(chat, _share_text(b), parse_mode="HTML",
+                                               disable_web_page_preview=True)
+            except TelegramError:
+                logger.info("HitFest share failed", exc_info=True)
+            await q.answer("Shared.")
+            return
+        if action == "close":
+            is_admin = False
+            try:
+                member = await context.bot.get_chat_member(chat, uid)
+                is_admin = member.status in ("administrator", "creator")
+            except TelegramError:
+                pass
+            if uid != state.get("owner") and not is_admin:
+                await q.answer("🔒 Only the host or an admin can close this.", show_alert=True)
+                return
+            state["closed"] = True
+            pin = state.get("pin")
+            if pin and pin.get("pinned") and not pin.get("cleaned"):
+                pin["cleanup_at"] = int(time.time())          # retire the pin now
+            S.save(b)                                         # hides buttons on re-render
+            await _pin_cleanup(context.bot, S.load(battle_id=bid))
+            await q.answer("Closed.")
+            await show(context.bot, S.load(battle_id=bid))
+            return
         if status == "active" and uid != E.active(state)["tg"]:
             await q.answer("🔒 These batting controls belong to "+E.active(state)["name"],show_alert=True)
             return
@@ -954,6 +1143,7 @@ async def callback(update,context):
         if not b["deadline"] or now >= b["deadline"]:
             await q.answer("This turn or lobby has expired.",show_alert=True)
             return
+        _major_gif = None
         if status == "setup" and action.startswith("fmt_"):
             key = action[4:]
             if not M.is_enabled(key):
@@ -1046,6 +1236,15 @@ async def callback(update,context):
                 E.auto_over(state)              # the manager's own choice to skip ahead
             else:
                 E.simulate(state,E.SHOTS[int(action[4:])], source="manual")
+            # Major-event GIF (Topic 21, config-gated): detect from the over
+            # BEFORE advance clears it; fired after the canonical card updates.
+            _achs = D.over_achievements(state["over"])
+            if any(a["kind"] == "total_destruction" for a in _achs):
+                _major_gif = "total_destruction"
+            elif any(a["kind"] == "six_hat_trick" for a in _achs):
+                _major_gif = "six_hat_trick"
+            elif state["over"] and state["over"][-1].get("outcome") == "wicket":
+                _major_gif = "wicket"
             # Over complete → next manager. Otherwise reset the clock to 0 so the
             # NEXT delivery gets a fresh per-ball timer stamped at publish — a
             # played ball never leaves a whole-over timer running.
@@ -1055,6 +1254,8 @@ async def callback(update,context):
             return
         await q.answer("Updated" if ok else "State changed; use latest controls.")
         await show(context.bot,S.load(battle_id=bid))
+        if _major_gif:
+            await _fire_major_gif(context, chat, _major_gif)
 
 
 # Phases the sweeper owns while the group still hosts a live battle.
@@ -1131,6 +1332,13 @@ async def sweep(context):
                 b = await asyncio.to_thread(_sweep_one, bid)
                 if b and b["rendered"] != b["revision"]:
                     await show(context.bot, b)
+                # Champion GIF (Topic 21, config-gated): fire ONCE at completion.
+                if (b and b["status"] == "completed" and event_gifs_enabled()
+                        and not b["state"].get("champ_gif")):
+                    await _fire_major_gif(context, b["chat"], "champion")
+                    b["state"]["champ_gif"] = True
+                    await asyncio.to_thread(S.message_ids, b,
+                                            state_json=json.dumps(b["state"]))
                 # Retire the result pin once the retain window elapses (Topic 17).
                 if b and b["status"] in E.TERMINAL:
                     await _pin_cleanup(context.bot, b)

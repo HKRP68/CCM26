@@ -273,3 +273,72 @@ engine still gets `so_confidence=None` and empty trait lists.
   unambiguously (Comeback King, Giant Slayer, Record Breaker) are omitted rather
   than fabricated. Nothing is fed to the ball engine — no probability change —
   and lead changes stay provisional until all managers finish.
+
+## HitFest 2.0 — commentary, live intel, fair order, final podium (topics 21–24)
+
+Presentation + fairness around the one canonical pinned message. The shared ball
+engine, the ~70% arcade calibration, scoring aggregation and reward amounts/caps
+are **byte-unchanged** (`services/hitfest_ball.py`, `services/hitfest_arcade.py`,
+`engine/super_over_boundaries.py`, `services/probability_engine.py` have no diff
+in this batch); topic 24 only DISPLAYS the already-credited `state["rewards"]`.
+
+- *Commentary (21, `services/hitfest_commentary.py`).* A pure, offline library
+  `COMMENTARY = {kind: [phrases…]}` for every event kind (six, four, nine,
+  wicket, dot, extra, free_hit, boundary_streak, personal_best, rivalry, record,
+  final_ball, new_leader, perfect_over) — factual, entertaining, non-abusive, no
+  external AI API. `line(kind, *, seq, **fields)` picks **deterministically** by
+  the committed delivery `seq` (`bank[seq % len]`) so a given committed ball
+  always renders the same line (no edit thrash, no duplicate processing), then
+  `.format_map` with a missing-key-safe dict. An unknown kind → "". The active
+  card shows one flavour line keyed by the last delivery; highlights reuse the
+  same banks + the drama log.
+- *Optional event GIFs (21).* `_fire_major_gif` reuses the shared, admin-
+  configured `event_media_service.fire_event_media` and fires ONLY when
+  `hitfest.event_gifs` is enabled (**default off**) AND the event is **major**
+  (six hat-trick / total destruction → `six`; decisive wicket → `wicket`;
+  champion at completion → `match_won`). The existing 8s cooldown + admin-row
+  requirement prevent flooding; it is a silent no-op on error and is fired from
+  `callback`/`sweep` (which hold `context`), never from `publish`. The champion
+  GIF fires once, tracked by `state["champ_gif"]`.
+- *Live battle intelligence (22, `services/hitfest_intel.py`).* Pure,
+  display-only (never fed to the engine). `intel_lines(s, p, career)` emits only
+  the applicable lines: lead-to-overtake overall (final-ball phrasing only when
+  `balls_left == 1`, skipped when already leading); personal-best proximity;
+  provisional top-three move; career-six milestone and all-time record (from the
+  `career` context); and an explicitly **conditional** ceiling — "up to X more
+  off K balls if every ball is a six/nine (extras could extend the innings)",
+  **never** a "guaranteed"/"maximum". `headline_intel` is the single most
+  relevant line for the live card; the full set is in the Battle-intelligence
+  expandable. Career/record context is HitFest-history only (no CMU-career
+  coupling), computed once at `batting_order` by `hitfest_service._career_context`
+  (which may read the DB) into `state["career"]` and read purely thereafter.
+- *Fair batting order (23, `services/hitfest_engine.py`, schema `v=4`).* Round 1
+  is shuffled with a battle-seeded RNG (`alloc_seed`, reproducible/persistent);
+  `finish_turn` rotates the manager order each round (`players[1:]+players[:1]`)
+  so batting-last is shared and no one always knows the live target last
+  (`order_rotated` gates this on `v>=SCHEMA_VERSION`, so in-flight pre-21 battles
+  keep their recorded order). The prepared bowling schedule is now indexed by
+  **legal balls bowled** (`sum(d["legal"] …)`) rather than total over length, so
+  a wide/no-ball no longer shifts every subsequent legal-ball challenge — each
+  manager's Nth legal ball faces the same prepared delivery regardless of extras,
+  and a re-bowl re-faces the same prepared ball. Scoring/`standings`/rewards are
+  keyed by identity and unaffected; the arcade calibration was re-run and the
+  ~70% reference is unchanged.
+- *Final results & podium (24).* `_render_result` renders the spec FINAL RESULTS
+  layout: a champion pullquote, a medal/rank list (🥇🥈🥉 then `4.`…) with
+  `runs/wkts (overs)`, **MATCH AWARDS** from the pure
+  `hitfest_drama.match_awards` (Six Machine = most sixes; Best Strike Rate over a
+  min-ball floor; Clutch Moment = a boundary off the last legal ball; Best Over =
+  highest single-round score — ties list every winner, an award with no basis is
+  omitted), and the **actually credited** CXP from `state["rewards"]` (idempotent
+  ledger values; an uncredited manager shows no reward suffix). The final-screen
+  keyboard carries real engagement buttons `[📊 Records][🎬 Replay]` /
+  `[Share Result][Close]` (+`[📖 Rules]`); **Rematch stays the topic-18 post-battle
+  poll** (no fake new-lobby button — keeps the topic-15 rule). In `callback` these
+  actions are handled **before** the owner/revision/deadline gates (as `rules` is)
+  so they work on the deadline-0 final message: `records`/`replay` answer public
+  alerts, `share` posts ONE forwardable summary once (`state["shared"]`), and
+  `close` (owner/admin) retires the pin immediately and marks `state["closed"]`
+  without destroying the record message. An optional podium IMAGE is gated behind
+  `hitfest.podium_image` (**default off**) and reported as a safe follow-up — the
+  text podium is always shown and never blocks commit.

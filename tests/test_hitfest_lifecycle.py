@@ -787,6 +787,157 @@ class _FakeBot:
         counts = self.poll_counts.get(message_id, [])
         return SimpleNamespace(options=[SimpleNamespace(voter_count=c) for c in counts])
 
+    async def get_chat_member(self, chat_id, user_id, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(status="member")
+
+
+class _FakeQuery:
+    def __init__(self, data, uid, mid):
+        from types import SimpleNamespace
+        self.data = data
+        self.from_user = SimpleNamespace(id=uid)
+        self.message = SimpleNamespace(message_id=mid)
+        self.answers = []
+
+    async def answer(self, text=None, show_alert=False):
+        self.answers.append((text, show_alert))
+
+
+class _FakeUpdate:
+    def __init__(self, q, chat):
+        from types import SimpleNamespace
+        self.callback_query = q
+        self.effective_chat = SimpleNamespace(id=chat)
+
+
+class _Ctx:
+    def __init__(self, bot):
+        self.bot = bot
+        self.bot_data = {}
+
+
+class FinalScreenTests(unittest.TestCase):
+    """Topics 22 & 24: career context, FINAL RESULTS card, final-screen actions."""
+
+    def tearDown(self):
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+
+    def _completed(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        st = b["state"]
+        st.update(mode="classic", overs=1,
+                  players=[E.participant(970_100_001, USERS[0], "Alice"),
+                           E.participant(970_100_002, USERS[1], "Bob")])
+        S.save(b, "registration", int(time.time()) + 30)
+        bid = S.load(battle_id=b["id"])["id"]
+        for _ in range(400):
+            b = S.load(battle_id=bid)
+            stt = b["status"]
+            if stt == "completed":
+                return b
+            now = int(time.time())
+            if stt == "registration":
+                S.begin(b, now)
+            elif stt in ("reg_closed", "allocation", "ready_check", "prediction",
+                         "batting_order", "results", "rewarding", "awards"):
+                S.next_phase(b, now)
+            elif stt == "active":
+                state = b["state"]
+                while not E.over_done(state):
+                    E.simulate(state, "Slog", manual=True)
+                S.advance(b, now)
+            else:
+                self.fail(f"unexpected {stt}")
+        self.fail("did not complete")
+
+    def test_career_context_and_final_card(self):
+        from handlers import hitfest as H
+        done = self._completed()
+        # Topic 22: career context snapshot populated before play.
+        career = done["state"].get("career")
+        self.assertIsInstance(career, dict)
+        self.assertIn("record", career)
+        # Topic 24: the FINAL card shows results, awards and credited rewards.
+        blocks, fallback = H.render(done)
+        self.assertIn("FINAL RESULTS", fallback)
+        self.assertIn("MATCH AWARDS", fallback)          # Best Over always applies
+        # Credited rewards are shown when present; they may be empty here if the
+        # shared users' daily CXP cap was already consumed by earlier battles, so
+        # the reward-display assertion lives in a pure test instead.
+        # Final keyboard carries the real engagement buttons.
+        data = "".join(b.callback_data for row in H.keyboard(done).inline_keyboard for b in row)
+        for action in ("records", "replay", "share", "close"):
+            self.assertIn(action, data)
+
+    def test_final_screen_helpers(self):
+        from handlers import hitfest as H
+        done = self._completed()
+        self.assertIn("HITFEST", H._records_text(CHAT))
+        self.assertIn("REPLAY", H._replay_text(done))
+        self.assertIn("FINAL", H._share_text(done))
+
+    def test_records_share_and_close_actions(self):
+        import asyncio
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        done = self._completed()
+        bid = done["id"]
+        S.message_ids(done, score_message=999)
+        done = S.load(battle_id=bid)
+        bot = _FakeBot()
+        orig_allowed = H.allowed
+        H.allowed = lambda chat: True
+        try:
+            def run(action, uid=USERS[0]):
+                q = _FakeQuery(f"hf:{bid}:0:{action}", uid, 999)
+                asyncio.run(H.callback(_FakeUpdate(q, CHAT), _Ctx(bot)))
+                return q
+            # Records → an alert, no message posted.
+            q = run("records")
+            self.assertTrue(q.answers and q.answers[-1][1])          # show_alert
+            self.assertEqual(bot.sent, [])
+            # Share → posts exactly one forwardable summary; a second tap doesn't.
+            run("share")
+            self.assertEqual(len(bot.sent), 1)
+            run("share")
+            self.assertEqual(len(bot.sent), 1)                       # once only
+            self.assertTrue(S.load(battle_id=bid)["state"].get("shared"))
+            # Close (owner) → marks closed and keeps the record message.
+            run("close")
+            self.assertTrue(S.load(battle_id=bid)["state"].get("closed"))
+        finally:
+            H.allowed = orig_allowed
+
+    def test_major_gif_is_gated_and_mapped(self):
+        import asyncio
+        from handlers import hitfest as H
+        from services import event_media_service as EM
+        calls = []
+
+        async def fake_fire(ctx, chat, key, **k):
+            calls.append(key)
+        orig_fire, orig_enabled = EM.fire_event_media, H.event_gifs_enabled
+        EM.fire_event_media = fake_fire
+        try:
+            H.event_gifs_enabled = lambda: False
+            asyncio.run(H._fire_major_gif(_Ctx(None), CHAT, "six_hat_trick"))
+            self.assertEqual(calls, [])                              # disabled → nothing
+            H.event_gifs_enabled = lambda: True
+            asyncio.run(H._fire_major_gif(_Ctx(None), CHAT, "six_hat_trick"))
+            asyncio.run(H._fire_major_gif(_Ctx(None), CHAT, "champion"))
+            self.assertEqual(calls, ["six", "match_won"])            # mapped keys
+        finally:
+            EM.fire_event_media, H.event_gifs_enabled = orig_fire, orig_enabled
+
 
 if __name__ == "__main__":
     unittest.main()

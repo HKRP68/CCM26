@@ -89,6 +89,72 @@ def momentum(over):
     return dict(level=0, label="▶ Neutral")
 
 
+def _strike_rate(p):
+    balls = int(p.get("balls") or 0)
+    return (p["runs"] / balls * 100.0) if balls else 0.0
+
+
+def _last_legal_boundary_round(p):
+    """True when the manager hit a boundary off the LAST legal ball of any round
+    — a committed, evidence-backed clutch moment (reads the full delivery log)."""
+    by_round = {}
+    for d in (p.get("deliveries") or []):
+        if d.get("legal"):
+            by_round.setdefault(d.get("round", 0), []).append(d)
+    for deliveries in by_round.values():
+        last = deliveries[-1]
+        if last.get("outcome") in BOUNDARIES:
+            return True
+    return False
+
+
+def match_awards(state):
+    """Evidence-based end-of-battle awards (Topic 24), from committed data only.
+
+    Returns ``{six_machine, best_strike_rate, clutch, best_over}`` where each is
+    ``None`` (no basis — never fabricated) or ``{who, detail}`` with ``who`` a
+    list of tied names. Reads the manager aggregates / round summaries / delivery
+    log; computes nothing that influences play.
+    """
+    players = [p for p in (state.get("players") or [])]
+    out = {"six_machine": None, "best_strike_rate": None,
+           "clutch": None, "best_over": None}
+    if not players:
+        return out
+
+    # Six Machine — most sixes (must be > 0).
+    top_sixes = max((int(p.get("sixes") or 0) for p in players), default=0)
+    if top_sixes > 0:
+        who = [p["name"] for p in players if int(p.get("sixes") or 0) == top_sixes]
+        out["six_machine"] = dict(who=who, detail=f"{top_sixes} six{'es' if top_sixes != 1 else ''}")
+
+    # Best Strike Rate — over a small minimum-ball floor so one ball can't win it.
+    rated = [p for p in players if int(p.get("balls") or 0) >= 3]
+    if rated:
+        best_sr = max(_strike_rate(p) for p in rated)
+        if best_sr > 0:
+            who = [p["name"] for p in rated if abs(_strike_rate(p) - best_sr) < 1e-6]
+            out["best_strike_rate"] = dict(who=who, detail=f"SR {best_sr:.0f}")
+
+    # Clutch Moment — a boundary off the last legal ball of a round.
+    clutch_names = [p["name"] for p in players if _last_legal_boundary_round(p)]
+    if clutch_names:
+        out["clutch"] = dict(who=clutch_names, detail="decisive final-ball boundary")
+
+    # Best Over — highest single round score.
+    best_runs, best_names = 0, []
+    for p in players:
+        for r in (p.get("rounds") or []):
+            runs = r.get("runs", 0)
+            if runs > best_runs:
+                best_runs, best_names = runs, [p["name"]]
+            elif runs == best_runs and best_runs > 0 and p["name"] not in best_names:
+                best_names.append(p["name"])
+    if best_runs > 0:
+        out["best_over"] = dict(who=best_names, detail=f"{best_runs} runs")
+    return out
+
+
 def round_achievements(state):
     """Evidence-backed achievements across every COMPLETED round summary.
 

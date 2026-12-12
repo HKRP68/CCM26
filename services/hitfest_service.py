@@ -110,6 +110,21 @@ def due():
         s.close()
 
 
+def _career_context(chat):
+    """HitFest-career tallies from completed battles in this chat: per-manager
+    cumulative sixes and personal-best total (keyed by str(tg) for JSON), plus
+    the all-time best total. Pure read; isolated to HitFest records."""
+    sixes, best, record = {}, {}, 0
+    for hb in history(chat):
+        for _, p in E.standings(hb["state"]):
+            tg = str(p["tg"])
+            sixes[tg] = sixes.get(tg, 0) + int(p.get("sixes") or 0)
+            tot = E.total(p)
+            best[tg] = max(best.get(tg, 0), tot)
+            record = max(record, tot)
+    return dict(sixes=sixes, best=best, record=record)
+
+
 def history(chat):
     s = get_session()
     try:
@@ -157,6 +172,10 @@ def next_phase(b, now):
     if st == "batting_order":
         E.set_batting_order(state)
         E.freeze(state)                            # freeze participants + ruleset
+        # Topic 22: snapshot HitFest-career tallies (per-manager sixes/best + the
+        # all-time best total) ONCE, before play, for the live-intelligence lines.
+        # HitFest history only — HitFest stays isolated from CMU career data.
+        state["career"] = _career_context(b["chat"])
         E.start(state, now)
         return transition(b, "active", 0)
     if st == "results":

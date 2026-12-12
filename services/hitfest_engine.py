@@ -23,7 +23,10 @@ MAX_PARTICIPANTS = 10
 WICKET_LIMIT = 2
 MAX_EXTRA_DELIVERIES = 12
 LEGAL_BALLS = 6
-SCHEMA_VERSION = 3
+# v4 (Topic 23) adds per-round batting-order rotation and a legal-ball-indexed
+# bowling-challenge pointer; readers tolerate older records (<4 keep their
+# recorded order and total-delivery pointer).
+SCHEMA_VERSION = 4
 DEFAULT_PITCH = "Flat"
 
 # ── HitFest 2.0 lifecycle state machine ──────────────────────────────────────
@@ -214,10 +217,20 @@ def is_afk(p, limit=AFK_MISSES):
 
 
 def set_batting_order(state):
-    """BATTING ORDER — PLACEHOLDER (ordering topic): a fair random order gives
-    every manager an equal shot. Returns the ordered names."""
-    random.shuffle(state["players"])
+    """Fair, randomised round-1 manager order (Topic 23). Seeded from the battle's
+    allocation seed so Ranked is reproducible and auditable, and the order is
+    persisted in state. Subsequent rounds rotate this base order (``finish_turn``)
+    so batting-last — and knowing the live target last — is shared equally and no
+    paid boost or reroll can bias it. Returns the ordered names."""
+    seed = state.get("alloc_seed")
+    rng = random.Random(seed) if seed is not None else random
+    rng.shuffle(state["players"])
     return [p["name"] for p in state["players"]]
+
+
+def order_rotated(state):
+    """True when per-round batting-order rotation applies (v4+ records only)."""
+    return int(state.get("v", 1)) >= SCHEMA_VERSION
 
 
 def freeze(state):
@@ -327,7 +340,16 @@ def round_bowler(state):
 
 def next_delivery(state):
     schedule = state["schedule"][state["round"]]
-    return schedule["balls"][min(len(state["over"]), len(schedule["balls"])-1)]
+    balls = schedule["balls"]
+    # Topic 23 (v4): index the prepared challenge by LEGAL balls bowled, so an
+    # extra (wide/no-ball) never shifts the subsequent legal-ball challenge and a
+    # re-bowl re-faces the same prepared delivery — each manager's Nth legal ball
+    # faces the same prepared ball. Older records keep the total-delivery pointer.
+    if int(state.get("v", 1)) >= SCHEMA_VERSION:
+        idx = sum(1 for d in state["over"] if d.get("legal"))
+    else:
+        idx = len(state["over"])
+    return balls[min(idx, len(balls) - 1)]
 
 
 def _extra_streak(state):
@@ -633,6 +655,12 @@ def finish_turn(state):
     if state["index"] >= len(state["players"]):
         state["index"] = 0
         state["round"] += 1
+        # Topic 23: rotate the play order each round (v4+) so batting-last — and
+        # batting with the most information — is shared equally across rounds.
+        # Per-manager data lives on the player dict and scoring is keyed by
+        # identity, so rotating the play order changes nothing but who bats when.
+        if order_rotated(state) and len(state["players"]) > 1:
+            state["players"] = state["players"][1:] + state["players"][:1]
     if state["round"] >= state["overs"]:
         return False
     # Open the next manager's fresh innings for this round.

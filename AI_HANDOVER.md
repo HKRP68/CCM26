@@ -1,3 +1,66 @@
+## 2026-12-12 — HitFest 2.0 (topics 21–24): commentary, live intel, fair order, final podium
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 16–20 `50dfe3c`). Presentation +
+fairness around the one canonical pinned message — **no** probability, lifecycle,
+scoring-aggregation or reward-amount change. User decisions this batch: final
+buttons are **real** (Records/Replay/Share/Close) with **Rematch via the existing
+post-battle poll** (no fake new-lobby button); event GIFs are **off by default**,
+config-gated (`hitfest.event_gifs`), major events only, 8s cooldown.
+
+- **Completed work**
+  - **`services/hitfest_commentary.py`** (new, pure) — offline `COMMENTARY`
+    library for every event kind; deterministic `line(kind, *, seq, **fields)`
+    (`bank[seq % len]`, missing-key-safe format); no external AI. Unknown kind → "".
+  - **`services/hitfest_intel.py`** (new, pure, display-only) — `intel_lines`
+    (lead-to-overtake with final-ball phrasing only at `balls_left==1`;
+    personal-best proximity; provisional top-three; career-six milestone;
+    all-time record; an explicitly **conditional** ceiling, never "guaranteed",
+    extras-aware) + `headline_intel`. Reads `state["career"]`; never fed to the
+    engine.
+  - **`services/hitfest_drama.py`** (modified) — added `match_awards(state)`
+    (Six Machine / Best Strike Rate over a min-ball floor / Clutch = last-legal
+    boundary / Best Over), `_strike_rate`, `_last_legal_boundary_round`. Ties
+    list every winner; an award with no basis is omitted.
+  - **`services/hitfest_engine.py`** (modified) — `SCHEMA_VERSION = 4`.
+    `set_batting_order` shuffles round 1 from `alloc_seed`; `order_rotated(state)`
+    gates per-round rotation on `v>=4`; `finish_turn` rotates the manager order
+    each round; `next_delivery` indexes the prepared schedule by **legal-ball
+    count** when `v>=4` (extras-fair), else legacy total-length.
+  - **`services/hitfest_service.py`** (modified) — `_career_context(chat)`
+    aggregates HitFest history into `{sixes, best, record}`; set into
+    `state["career"]` at the `batting_order` transition.
+  - **`handlers/hitfest.py`** (modified) — commentary flavour line + intel
+    headline on the active card; full intel in the Battle-intelligence expandable;
+    FINAL RESULTS layout (champion pullquote, medal/rank list, MATCH AWARDS,
+    actually-credited CXP); real `records`/`replay`/`share`/`close` callbacks
+    handled before the turn gates (work on the deadline-0 message); config-gated
+    major-event + champion GIFs (`event_gifs_enabled`, `_fire_major_gif`, once via
+    `state["champ_gif"]`); `podium_image_enabled` flag (default off, deferred);
+    heading uses a `FINAL` phase word for results/rewarding/awards/completed.
+  - **`docs/HITFEST.md`** — topics 21–24 section.
+
+- **Tests** — `tests/test_hitfest.py` +8 pure (commentary determinism/coverage;
+  conditional-never-guaranteed ceiling; PB/final-ball/career; provisional top-3;
+  extras don't shift the legal pointer; per-round rotation; `match_awards`;
+  credited-reward display). `tests/test_hitfest_lifecycle.py` +4 (`FinalScreenTests`:
+  career context + FINAL card; final-screen helpers; records/share/close actions;
+  config-gated major GIF). **84 passed** across the three HitFest suites
+  (baseline 72, +12), arcade calibration 5/5 unchanged.
+
+- **Known bugs / notes**: the lifecycle `test_career_context_and_final_card` no
+  longer asserts a literal "CXP" string — in a combined run the shared users'
+  daily CXP cap is consumed by earlier battles so `state["rewards"]` is
+  legitimately empty; the credited-reward DISPLAY is proven by the DB-free pure
+  test `test_final_card_displays_only_actually_credited_rewards` instead. The
+  repo's pre-existing cross-suite pollution (via `tests/_module_swap.py`) is
+  unchanged by this batch.
+
+- **Next step**: run the shared-consumer regression and compare to the measured
+  baseline (parent `50dfe3c`: 30 pre-existing cross-suite failures / 1545 passed)
+  → expect 0 new; then commit + push to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy).
+
+---
+
 ## 2026-12-12 — HitFest 2.0 (topics 16–20): rich text, pinned centre, polls, spectators, drama
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topic 15 `a71d7e2`). Presentation +
