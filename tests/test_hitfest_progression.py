@@ -293,5 +293,109 @@ class AchievementServiceTests(unittest.TestCase):
         self.assertIn("ice_cold", S.unlocked_achievements(mid))      # 10 now
 
 
+# ── Topic 31: challenges (pure + DB) ─────────────────────────────────────────
+
+class ChallengeMathTests(unittest.TestCase):
+    def test_current_keys_deterministic_and_rotating(self):
+        from services import hitfest_challenges as CH
+        a = CH.current_keys("daily", "d:2026-12-12")
+        self.assertEqual(a, CH.current_keys("daily", "d:2026-12-12"))   # stable
+        self.assertEqual(len(a), CH.ACTIVE_DAILY)
+        self.assertTrue(set(a) <= set(CH.DAILY_ORDER))
+        # A different period generally rotates the set.
+        diff = any(CH.current_keys("daily", f"d:2026-12-{d:02d}") != a
+                   for d in range(1, 20))
+        self.assertTrue(diff)
+
+    def test_measure_reads_committed_metrics(self):
+        from services import hitfest_challenges as CH
+        m = dict(sixes=15, wins=1, podium=1, over30=1, over36=0, boundaries=4,
+                 boundary_streak=5, six_streak=3, no_auto=1, balls=6, fours=0, nines=0)
+        self.assertEqual(CH.measure("d_sixes", m), 15)
+        self.assertEqual(CH.measure("d_wins", m), 1)
+        self.assertEqual(CH.measure("d_streak", m), 1)       # streak>=5
+        self.assertEqual(CH.measure("d_no_auto", m), 1)
+        self.assertEqual(CH.measure("d_big_over", m), 1)
+        self.assertEqual(CH.measure("unknown", m), 0)
+
+    def test_metrics_from_fully_manual_flag(self):
+        from services import hitfest_challenges as CH
+        fr = dict(sixes=2, fours=1, nines=0, boundaries=3, outright_win=1, podium=1,
+                  over30=1, over36=0, best_over=30, longest_boundary_streak=3,
+                  longest_six_streak=2, balls_faced=6)
+        self.assertEqual(CH.metrics_from(fr, dict(balls=6, manual=6))["no_auto"], 1)
+        self.assertEqual(CH.metrics_from(fr, dict(balls=6, manual=3))["no_auto"], 0)
+
+
+def _mk_user(tg):
+    from database import get_session
+    from models import User
+    s = get_session()
+    try:
+        u = User(telegram_id=tg, first_name=f"U{tg}")
+        s.add(u)
+        s.flush()
+        uid = u.id
+        s.commit()
+        return uid
+    finally:
+        s.close()
+
+
+def _rich_winner(user, tg):
+    """A participant who satisfies every challenge metric (so whichever set is
+    active this period advances): a 36-run six-sixes over played fully manually,
+    winning outright."""
+    from services import hitfest_engine as E
+    p = E.participant(tg, user, f"W{user}")
+    p["runs"], p["sixes"], p["balls"], p["manual"], p["best_over"] = 36, 6, 6, 6, 36
+    p["rounds"] = [dict(round=0, runs=36, wkts=0, extras=0,
+                        bat=[dict(name="P", version="Base", runs=36, balls=6,
+                                  fours=0, sixes=6, out=False, how=None)])]
+    p["deliveries"] = [dict(legal=True, round=0, outcome="6", runs=6) for _ in range(6)]
+    return p
+
+
+class ChallengeServiceTests(unittest.TestCase):
+    def test_advance_is_committed_driven_idempotent_and_rewards(self):
+        from services import hitfest_service as S
+        from services import hitfest_challenges as CH
+        from services import hitfest_stats as ST
+        win_id = _mk_user(975_200_001)
+        lose_id = _mk_user(975_200_002)
+        a = _rich_winner(win_id, 975_200_001)
+        b = E_participant_loser(lose_id, 975_200_002)
+        battle = dict(id=73001, chat=CHAT, status="completed",
+                      state=dict(players=[a, b], v=4, mode="classic",
+                                 format="super_over", ranked=True, engine="v4",
+                                 completed_at=1_700_000_000))
+        adv = S.advance_challenges(battle)
+        self.assertGreater(adv, 0)
+        board = S.challenge_board(win_id, CHAT)
+        fr = [r for r in ST.extract(battle) if r["manager_id"] == win_id][0]
+        metrics = CH.metrics_from(fr, a)
+        self.assertTrue(any(c["progress"] > 0 for c in board))
+        for c in board:
+            self.assertEqual(c["progress"], min(c["target"], CH.measure(c["key"], metrics)))
+        # A target-1 challenge that completed with an eligible user is claimed.
+        completed = [c for c in board if c["progress"] >= c["target"]]
+        self.assertTrue(completed)
+        self.assertTrue(all(c["claimed"] for c in completed))
+        # Idempotent: a re-run of the same battle changes nothing.
+        before = [(c["key"], c["progress"], c["claimed"]) for c in board]
+        S.advance_challenges(battle)
+        after = [(c["key"], c["progress"], c["claimed"])
+                 for c in S.challenge_board(win_id, CHAT)]
+        self.assertEqual(before, after)
+
+
+def E_participant_loser(user, tg):
+    from services import hitfest_engine as E
+    p = E.participant(tg, user, f"L{user}")
+    p["runs"], p["balls"], p["manual"] = 4, 6, 6
+    p["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1)]
+    return p
+
+
 if __name__ == "__main__":
     unittest.main()

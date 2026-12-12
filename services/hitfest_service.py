@@ -988,3 +988,122 @@ def equip_title(manager_id, chat, title):
         return True
     finally:
         s.close()
+
+
+# ── Daily & weekly challenges (Topic 31) ──────────────────────────────────────
+# Progress is driven ONLY by committed battle evidence (the fact row + player
+# state); each battle contributes at most once per challenge (the row's
+# ``applied_battles`` guard), so re-running the completion hook never
+# double-counts. Rewards auto-credit through the capped, idempotent CXP path,
+# keyed per (period, challenge, manager); if the daily cap blocks a credit the
+# challenge is left unclaimed so it retries later.
+
+_CHALLENGE_XP_DAILY_LIMIT = 10          # per-activity event cap for challenge CXP
+
+
+def challenge_period_key(kind, now=None):
+    from services import community_xp_service as CX
+    if kind == "daily":
+        return "d:" + CX.ist_today_str(now)
+    return "w:" + CX.week_start_utc(now).strftime("%Y-%m-%d")
+
+
+def active_challenge_keys(kind, now=None):
+    from services import hitfest_challenges as CH
+    return CH.current_keys(kind, challenge_period_key(kind, now))
+
+
+def advance_challenges(battle, now=None):
+    """Advance each participant's active daily/weekly challenges from one
+    completed battle (idempotent per battle). Auto-credits the reward when a
+    target is first met. Returns the number of challenge rows advanced."""
+    from services import hitfest_challenges as CH
+    from services import hitfest_stats as ST
+    from services import community_xp_service as CX
+    if not battle or battle.get("status") != "completed":
+        return 0
+    state = battle.get("state") or {}
+    players = state.get("players") or []
+    if not players:
+        return 0
+    chat = battle["chat"]
+    bid = battle["id"]
+    ts = int(now if now is not None else time.time())
+    fact = {r["manager_id"]: r for r in ST.extract(battle)}
+    periods = []
+    for kind in ("daily", "weekly"):
+        pk = challenge_period_key(kind, now)
+        periods.append((kind, pk, CH.current_keys(kind, pk)))
+    s = get_session()
+    try:
+        advanced = 0
+        for p in players:
+            mid, tg = p.get("user"), p.get("tg")
+            fr = fact.get(mid)
+            if mid is None or not fr:
+                continue
+            metrics = CH.metrics_from(fr, p)
+            for kind, pk, keys in periods:
+                for ckey in keys:
+                    contrib = CH.measure(ckey, metrics)
+                    if contrib <= 0:
+                        continue
+                    row = (s.query(HitFestChallenge)
+                           .filter_by(manager_id=mid, period_key=pk,
+                                      challenge_key=ckey).first())
+                    if row is None:
+                        row = HitFestChallenge(
+                            manager_id=mid, chat_id=chat, period_key=pk, kind=kind,
+                            challenge_key=ckey, progress=0, target=CH.target(ckey),
+                            claimed=0, applied_battles="[]", updated_at=ts)
+                        s.add(row)
+                        s.flush()
+                    applied = json.loads(row.applied_battles or "[]")
+                    if bid in applied:
+                        continue                       # this battle already counted
+                    row.progress = min(int(row.target), int(row.progress) + contrib)
+                    applied.append(bid)
+                    row.applied_battles = json.dumps(applied)
+                    row.updated_at = ts
+                    advanced += 1
+                    if row.progress >= int(row.target) and not row.claimed:
+                        ek = f"hitfest-chal:{pk}:{ckey}:{mid}"
+                        res = CX.award_xp(mid, "hitfest_challenge", CH.reward(ckey), ek,
+                                          chat_id=chat,
+                                          activity_daily_limit=_CHALLENGE_XP_DAILY_LIMIT,
+                                          session=s)
+                        if res.get("credited", 0) > 0 or res.get("duplicate"):
+                            row.claimed = 1
+        s.commit()
+        return advanced
+    except IntegrityError:
+        s.rollback()
+        return 0
+    finally:
+        s.close()
+
+
+def challenge_board(manager_id, chat, now=None):
+    """The requester's active daily + weekly challenges with progress (for
+    ``/hitchallenges``). Reads only committed progress rows; shows the active set
+    even where the manager has no row yet (progress 0). Returns
+    ``[{key, label, kind, progress, target, claimed, reward}]``."""
+    from services import hitfest_challenges as CH
+    board = []
+    s = get_session()
+    try:
+        for kind in ("daily", "weekly"):
+            pk = challenge_period_key(kind, now)
+            for ckey in CH.current_keys(kind, pk):
+                row = (s.query(HitFestChallenge)
+                       .filter_by(manager_id=manager_id, period_key=pk,
+                                  challenge_key=ckey).first())
+                board.append(dict(
+                    key=ckey, label=CH.label(ckey), kind=kind,
+                    progress=int(row.progress) if row else 0,
+                    target=CH.target(ckey),
+                    claimed=bool(row.claimed) if row else False,
+                    reward=CH.reward(ckey)))
+        return board
+    finally:
+        s.close()

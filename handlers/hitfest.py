@@ -1895,6 +1895,46 @@ async def titles(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Daily & weekly challenges (Topic 31) ─────────────────────────────────────
+
+def _bar(progress, target):
+    target = max(1, int(target))
+    filled = max(0, min(10, round(10 * progress / target)))
+    return "█" * filled + "░" * (10 - filled)
+
+
+def _challenges_view(chat, owner_tg):
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🎯 HITFEST CHALLENGES", head=3)
+    mid = _self_manager(owner_tg)
+    if mid is None:
+        _two_line(blocks, lines, "Play a HitFest battle to start challenges.")
+        return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+    board = S.challenge_board(mid, chat)
+    for kind, head in (("daily", "☀️ DAILY"), ("weekly", "📆 WEEKLY")):
+        rows = [c for c in board if c["kind"] == kind]
+        if not rows:
+            continue
+        _two_line(blocks, lines, head, head=4)
+        for c in rows:
+            done = "✅" if c["claimed"] else ("✔" if c["progress"] >= c["target"] else "")
+            _two_line(blocks, lines, _esc(
+                f'{c["label"]}  {done}'))
+            _two_line(blocks, lines, _esc(
+                f'  {_bar(c["progress"], c["target"])} {min(c["progress"], c["target"])}/{c["target"]} · +{c["reward"]} CXP'))
+    _two_line(blocks, lines, "Rewards credit automatically (daily CXP caps apply).")
+    return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+
+
+async def challenges(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    blocks, fallback, markup = _challenges_view(chat, update.effective_user.id)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
 def _titles_equip(chat, owner_tg, action, idx):
     """Apply an equip/unequip action, then re-render. Returns (view, alert)."""
     mid = _self_manager(owner_tg)
@@ -1959,6 +1999,7 @@ def register(app):
     app.add_handler(CommandHandler("hitvs",rivalry))
     app.add_handler(CommandHandler("hitranked",ranked))
     app.add_handler(CommandHandler("hittitles",titles))
+    app.add_handler(CommandHandler("hitchallenges",challenges))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     if app.job_queue:

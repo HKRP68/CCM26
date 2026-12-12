@@ -68,14 +68,36 @@ Baseline before the batch: **104 passed** across the four HitFest suites.
     extraction, DB unlock idempotent + equip refusal for locked, Ice Cold needs
     10). Full HitFest run **119 passed** (104 + 15).
 
-- **Pending**: Topics 31 (challenges), 32 (weekly championship), 33 (prediction
-  prerequisite + `/hitpredictstats`); docs; final shared-consumer regression.
+- **Topic 31 — Daily & weekly challenges (done)**
+  - `services/hitfest_challenges.py` (new, pure): declarative `CHALLENGES`
+    (daily + weekly: sixes, wins, 30+ over, 5-in-a-row, podiums, no-auto-play,
+    etc.), `current_keys(kind, period_key)` (deterministic rotating subset per
+    period), `measure(key, metrics)` and `metrics_from(fact_row, player)` —
+    progress is driven ONLY by committed evidence.
+  - `hitfest_service.py`: `challenge_period_key`/`active_challenge_keys`,
+    `advance_challenges(battle)` (per-battle idempotent via each row's
+    `applied_battles` guard; auto-credits the reward through `award_xp`
+    `activity="hitfest_challenge"` keyed `hitfest-chal:{period}:{key}:{mgr}` with
+    a per-activity daily cap + the overall daily CXP cap; leaves a capped reward
+    unclaimed to retry). `challenge_board(manager_id, chat)` for display. Wired
+    into `_post_complete`.
+  - `handlers/hitfest.py`: `/hitchallenges` (read-only progress bars; rewards are
+    automatic, so no claim-button write surface). 
+  - Tests: +4 (rotating `current_keys` determinism, `measure`, fully-manual
+    `metrics_from`; DB: committed-driven advance, progress == measure, completed
+    challenge is claimed for an eligible user, idempotent re-run). Full HitFest
+    run **123 passed** (104 + 19).
 
-- **Exact next step**: Topic 31 — `services/hitfest_challenges.py` (declarative
-  daily/weekly defs + `current_keys(kind, period_key)` rotating set + a measure
-  per challenge over a battle's fact row), `hitfest_service.advance_challenges`
-  (idempotent per battle via `applied_battles`; auto-credit via `award_xp` with
-  existing caps), `/hitchallenges` + `hfr:` screen with claim buttons.
+- **Pending**: Topics 32 (weekly championship), 33 (prediction prerequisite +
+  `/hitpredictstats`); docs; final shared-consumer regression.
+
+- **Exact next step**: Topic 32 — `services/hitfest_championship.py`
+  (`normalized_score(fact_row)` so long formats don't dominate; `standings(rows,
+  max_counted=10)` best-N per manager; IANA week tz config),
+  `hitfest_service.finalize_week` (lazy, idempotent on `(chat, week_key)`,
+  reads the fact table only — career stats untouched), `/hitchampions` (live
+  week + last finished week + Hall of Fame). Weekly Champion achievement then
+  unlocks from a rank-1 `HitFestChampionship` row.
 
 ---
 
