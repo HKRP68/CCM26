@@ -3,14 +3,17 @@ import math
 import random
 
 FORMATS = (1, 2, 3, 5)
-SHOTS = ("Defend", "Drive", "Pull", "Loft", "Sweep", "Slog", "Cut")
+# Supported HitFest controls — every one maps to a real engine ShotType /
+# bowling_service.AVAILABLE_SHOTS. Flick is included (Topic 12) so a Yorker has a
+# cricketingly suitable answer.
+SHOTS = ("Defend", "Drive", "Cut", "Pull", "Flick", "Sweep", "Loft", "Slog")
 TURN_SECONDS = 30
 MAX_PARTICIPANTS = 10
 # HitFest 2.0: two wickets per round (was three in the preview).
 WICKET_LIMIT = 2
 MAX_EXTRA_DELIVERIES = 12
 LEGAL_BALLS = 6
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_PITCH = "Flat"
 
 # ── HitFest 2.0 lifecycle state machine ──────────────────────────────────────
@@ -60,9 +63,14 @@ def can_transition(frm, to):
 
 def participant(tg_id, user_id, name, joined_at=None):
     import time as _t
+    # runs/balls/wickets/fours/sixes/nines are the manager's AGGREGATE across all
+    # rounds (what standings, rewards and stats read). trio/order/rounds and the
+    # transient state["innings"] carry the per-batsman Super Over detail (Topic
+    # 13); superstar mirrors trio[0] for back-compat and the compact header.
     return dict(tg=tg_id, user=user_id, name=name, runs=0, bonus=0,
                 balls=0, wickets=0, fours=0, sixes=0, nines=0, manual=0,
                 deliveries=[], double_used=False, best_over=0, superstar=None,
+                trio=None, order=None, rounds=[],
                 joined_at=int(joined_at if joined_at is not None else _t.time()))
 
 
@@ -112,25 +120,55 @@ def double_adjustment(runs):
 
 
 def allocate(state, seed):
-    """SUPERSTAR ALLOCATION — give each manager a real 92+ OVR batting superstar
+    """SUPERSTAR ALLOCATION (Topics 9 + 13) — give each manager a real 92+ OVR
+    batting **trio** (striker, non-striker, reserve; distinct real cricketers)
     and prepare the round's real 92+ AI bowlers. Deterministic for ``seed`` so
-    recovery/re-render never reshuffle. Falls back to the synthetic engine (and
-    records the shortfall for reporting) when the database cannot supply enough
-    92+ players — HitFest still runs rather than failing. Idempotent.
+    recovery/re-render never reshuffle; the card snapshots persist in state so a
+    later database rating edit cannot change a historical record.
+
+    Real players only: if the 92+ pool cannot supply a valid trio-per-manager or
+    the round bowlers, allocation is **blocked** (engine ``"blocked"`` + a
+    shortfall report) and the lifecycle surfaces the configuration problem rather
+    than ever allocating below 92. Idempotent.
     """
     from services import hitfest_players as P
     n_players = len(state["players"])
     n_rounds = state.get("overs", 1)
-    batters, bat_short = P.pick_batters(n_players, seed)
+    trios, trio_short = P.pick_trios(n_players, seed)
     bowlers, bowl_short = P.pick_bowlers(max(1, n_rounds), seed)
+    shortfall = {"trio": trio_short, "bowl": bowl_short}
+    state["alloc_shortfall"] = shortfall
+    state["alloc_seed"] = seed
+    if trio_short or bowl_short or len(trios) < n_players or not bowlers:
+        state["engine"] = "blocked"
+        return "blocked", shortfall
     for i, p in enumerate(state["players"]):
-        p["superstar"] = batters[i] if i < len(batters) else None
+        p["trio"] = trios[i]
+        p["order"] = [0, 1, 2]           # striker, non-striker, reserve (reorderable)
+        p["superstar"] = trios[i][0]     # display / back-compat
     state["bowlers"] = bowlers
-    state["alloc_shortfall"] = {"bat": bat_short, "bowl": bowl_short}
-    engine = ("v4" if not bat_short and not bowl_short and batters and bowlers
-              else "legacy")
-    state["engine"] = engine
-    return engine, state["alloc_shortfall"]
+    state["engine"] = "v4"
+    return "v4", shortfall
+
+
+def alloc_blocked(state):
+    """True when the elite-pool allocation could not be satisfied (real players
+    only). The caller cancels the battle and reports the configuration problem."""
+    return state.get("engine") == "blocked"
+
+
+def shortfall_report(state):
+    """Admin-facing one-liner describing the 92+ pool shortfall, or ``None``."""
+    sf = state.get("alloc_shortfall") or {}
+    needs = []
+    if sf.get("trio"):
+        needs.append(f'{sf["trio"]} more distinct 92+ batting cricketer(s)')
+    if sf.get("bowl"):
+        needs.append(f'{sf["bowl"]} more 92+ bowler(s)')
+    if not needs:
+        return None
+    return ("HitFest needs a larger elite pool: " + ", ".join(needs)
+            + ". Add eligible 92+ OVR players, then start a new battle.")
 
 
 # Short, entertainment-first holding windows for the placeholder phases.
@@ -161,25 +199,92 @@ def community_awards(state):
     return state
 
 
+# ── Per-round innings (Topic 13: proper Super Over, 3 batsmen) ────────────────
+
+def _new_innings(p):
+    """A fresh Super Over innings for one manager's trio: three batsmen, strike
+    and non-strike set, the reserve waiting. Each round is a fresh innings."""
+    order = p.get("order") or [0, 1, 2]
+    bat = [dict(i=idx, runs=0, balls=0, fours=0, sixes=0, out=False, how=None)
+           for idx in order]
+    return dict(strike=0, non_strike=(1 if len(bat) > 1 else 0), next_in=2,
+                bat=bat, legal=0, extras=0, runs=0, wkts=0)
+
+
+def _striker_entry(state):
+    inn = state.get("innings")
+    return inn["bat"][inn["strike"]] if inn else None
+
+
+def striker_card(state):
+    """The live striker's real card for the active manager, or ``None``."""
+    p = active(state)
+    inn = state.get("innings")
+    trio = p.get("trio")
+    if not inn or not trio:
+        return p.get("superstar")
+    return trio[inn["bat"][inn["strike"]]["i"]]
+
+
+def nonstriker_card(state):
+    p = active(state)
+    inn = state.get("innings")
+    trio = p.get("trio")
+    if not inn or not trio or inn["strike"] == inn["non_strike"]:
+        return None
+    return trio[inn["bat"][inn["non_strike"]]["i"]]
+
+
+def _bowling_kind(style):
+    """A BowlingType name for the prepared schedule (legacy-compatible); derived
+    from the real bowler's style, never a fictional bowler."""
+    from services.bowling_service import is_spinner
+    return "LEG_SPIN" if is_spinner(style) else "FAST_RIGHT"
+
+
 def start(state, now):
-    # Preserve the preview's shuffle for direct starts; when the lifecycle has
-    # already fixed (and frozen) the batting order, keep it as the play order.
+    # Keep the frozen batting (manager) order as the play order; only a direct
+    # preview start (no lifecycle) shuffles.
     if not state.get("frozen"):
         random.shuffle(state["players"])
     state.update(round=0, index=0, over=[], double=False, started=now,
                  v=SCHEMA_VERSION)
     state.setdefault("engine", "legacy")
     state.setdefault("pitch", DEFAULT_PITCH)
-    # Same prepared bowling variation/length for each participant, independent outcomes.
-    from cricket_simulation_engine import Bowler, BowlingType
+    pitch = state.get("pitch", DEFAULT_PITCH)
+    bowlers = state.get("bowlers") or []
+    # One prepared bowling challenge per round, built from the REAL 92+ bowler for
+    # that round. Every manager in the round faces the same prepared sequence
+    # (equivalent challenge); outcomes stay independent. Persisted, so a later DB
+    # edit cannot change the record.
+    from services import super_over_auto_choices as C
     schedule = []
     for i in range(state["overs"]):
-        kind = BowlingType.FAST_RIGHT if i % 2 == 0 or i == 1 else BowlingType.LEG_SPIN
-        bowler = Bowler("AI Pace" if kind == BowlingType.FAST_RIGHT else "AI Spin", 90, "Bowler", bowling_type=kind)
-        schedule.append(dict(kind=kind.name, name=bowler.name, balls=[
-            [bowler.get_random_variation(), random.choice(("Good Length", "Full Length", "Yorker", "Bouncer", "Hard Length")) if kind == BowlingType.FAST_RIGHT else None]
-            for _ in range(6 + MAX_EXTRA_DELIVERIES)]))
+        bowler = bowlers[i % len(bowlers)] if bowlers else None
+        style = (bowler or {}).get("bowl_style", "Medium Pacer")
+        hand = (bowler or {}).get("bowl_hand", "Right")
+        name = (bowler or {}).get("name", "AI Bowler")
+        balls, hist = [], []
+        for _ in range(6 + MAX_EXTRA_DELIVERIES):
+            v, l = C.choose_delivery(style, hand, pitch, hist)
+            balls.append([v, l])
+            hist.append(dict(legal=True, runs=0, variation=v, length=l))
+        schedule.append(dict(kind=_bowling_kind(style), name=name, style=style,
+                             hand=hand, bowler=bowler, balls=balls))
     state["schedule"] = schedule
+    # Open the first manager's innings for round 0.
+    if state.get("engine") == "v4" and active(state).get("trio"):
+        state["innings"] = _new_innings(active(state))
+    else:
+        state["innings"] = None
+
+
+def round_bowler(state):
+    """The real bowler card prepared for the current round, or ``None``."""
+    sched = state.get("schedule") or []
+    if not sched:
+        return (state.get("bowlers") or [None])[0]
+    return sched[state["round"] % len(sched)].get("bowler")
 
 
 def next_delivery(state):
@@ -201,6 +306,18 @@ def _free_hit(p):
     return free_hit
 
 
+def _free_hit_over(over):
+    """Free-hit status within the CURRENT innings only (a no-ball at the end of
+    one round must not leak a free hit into the next round's first ball)."""
+    free_hit = False
+    for d in over:
+        if d["outcome"] == "noball":
+            free_hit = True
+        elif d["legal"]:
+            free_hit = False
+    return free_hit
+
+
 def _maybe_nine(state, outcome, runs):
     """Street flavour: a slice of sixes become nines (shared by both engines)."""
     if outcome == "6" and state.get("mode") == "street":
@@ -211,24 +328,33 @@ def _maybe_nine(state, outcome, runs):
 
 def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
                     is_wicket=None, is_four=None, is_six=None, is_nine=None,
-                    variation=None, length=None):
-    """Commit one resolved delivery to the over and the batter's aggregates.
+                    variation=None, length=None, off_bat=True, batter=None,
+                    how=None):
+    """Commit one resolved delivery to the over, the manager aggregate and — when
+    a Super Over innings is live (Topic 13) — the striker's scorecard, extras,
+    strike rotation and dismissal/replacement.
 
     Flags default to the outcome-string reading used by the legacy preview, so
     both engines share one scoring tail and interoperate on the same records.
+    The manager aggregates (``runs``/``balls``/``wickets``/…) are kept so
+    standings, rewards and stats are unchanged.
     """
     is_wicket = (outcome == "wicket") if is_wicket is None else is_wicket
     is_four = (outcome == "4") if is_four is None else is_four
     is_six = (outcome == "6") if is_six is None else is_six
     is_nine = (outcome == "9") if is_nine is None else is_nine
+    inn = state.get("innings")
+    if batter is None:
+        batter = (inn["bat"][inn["strike"]]["i"] if inn else p["wickets"])
     delivery = dict(outcome=outcome, runs=runs, legal=legal, manual=manual,
-                    shot=shot, batter=p["wickets"], round=state["round"])
+                    shot=shot, batter=batter, round=state["round"])
     if variation is not None:
         delivery["variation"] = variation
     if length is not None:
         delivery["length"] = length
     p["deliveries"].append(delivery)
     state["over"].append(delivery)
+    # Manager aggregate (across every round + batsman) — unchanged contract.
     p["runs"] += runs
     p["balls"] += int(legal)
     p["manual"] += int(manual and legal)
@@ -236,14 +362,84 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
     p["fours"] += int(is_four)
     p["sixes"] += int(is_six)
     p["nines"] += int(is_nine)
+    # Per-innings Super Over bookkeeping.
+    if inn is not None:
+        inn["runs"] += runs
+        inn["legal"] += int(legal)
+        se = inn["bat"][inn["strike"]]
+        if legal:
+            se["balls"] += 1
+            if off_bat:
+                se["runs"] += runs
+                se["fours"] += int(is_four)
+                se["sixes"] += int(is_six)
+            else:
+                inn["extras"] += runs
+        else:
+            inn["extras"] += runs            # wide / no-ball
+        if is_wicket:
+            se["out"] = True
+            se["how"] = how or "out"
+            inn["wkts"] += 1
+            nxt = inn["next_in"]
+            if nxt < len(inn["bat"]):         # reserve replaces the striker
+                inn["strike"] = nxt
+                inn["next_in"] = nxt + 1
+        elif legal and runs % 2 == 1:         # odd runs rotate strike
+            inn["strike"], inn["non_strike"] = inn["non_strike"], inn["strike"]
     return delivery
+
+
+def _round_summary(p, inn, rnd):
+    trio = p.get("trio") or []
+    return dict(round=rnd, runs=inn["runs"], wkts=inn["wkts"], extras=inn["extras"],
+                bat=[dict(name=(trio[e["i"]]["name"] if e["i"] < len(trio) else "—"),
+                          version=(trio[e["i"]].get("version") if e["i"] < len(trio) else None),
+                          runs=e["runs"], balls=e["balls"], fours=e["fours"],
+                          sixes=e["sixes"], out=e["out"], how=e["how"])
+                     for e in inn["bat"]])
+
+
+def batter_totals(p):
+    """A manager's per-batsman totals aggregated across every round-innings
+    (Topic 13 individual scorecards), best score first. Empty for v1/v2 records
+    that kept no per-batsman detail."""
+    agg = {}
+    for r in (p.get("rounds") or []):
+        for e in r["bat"]:
+            t = agg.setdefault(e["name"], dict(name=e["name"], version=e.get("version"),
+                                               runs=0, balls=0, fours=0, sixes=0, out=False))
+            t["runs"] += e["runs"]
+            t["balls"] += e["balls"]
+            t["fours"] += e["fours"]
+            t["sixes"] += e["sixes"]
+            t["out"] = t["out"] or e["out"]
+    return sorted(agg.values(), key=lambda t: (-t["runs"], t["balls"]))
+
+
+def bowling_figures(state):
+    """Per-round AI bowling figures aggregated across every manager who faced the
+    same prepared challenge that round: ``[{round, name, balls, runs, wkts}]``."""
+    sched = state.get("schedule") or []
+    figs = {}
+    for p in state["players"]:
+        for r in (p.get("rounds") or []):
+            f = figs.setdefault(r["round"], dict(round=r["round"], balls=0, runs=0, wkts=0))
+            # legal balls bowled to this manager that round + runs conceded + wkts
+            f["runs"] += r["runs"]
+            f["wkts"] += r["wkts"]
+            f["balls"] += sum(e["balls"] for e in r["bat"])
+    for rnd, f in figs.items():
+        f["name"] = (sched[rnd % len(sched)].get("name") if sched else "AI Bowler")
+    return [figs[k] for k in sorted(figs)]
 
 
 def simulate(state, shot, manual=True):
     """Resolve one HitFest delivery. Routes real deliveries through the Super
     Over V4 ball engine when the battle was allocated real 92+ players; otherwise
     uses the synthetic preview engine. Both share ``_apply_delivery``."""
-    if state.get("engine") == "v4" and state.get("bowlers") and active(state).get("superstar"):
+    if (state.get("engine") == "v4" and state.get("bowlers")
+            and active(state).get("trio") and state.get("innings")):
         return _resolve_v4(state, shot, manual)
     return _simulate_legacy(state, shot, manual)
 
@@ -284,30 +480,30 @@ def _simulate_legacy(state, shot, manual=True):
 
 
 def _resolve_v4(state, shot, manual=True):
-    """Resolve one delivery through tactical Super Over V4 with the conditional
-    70% attacking-shot boundary reference and real 92+ players (compressed
-    ratings → minimal influence)."""
+    """Resolve one delivery for the current STRIKER through tactical Super Over
+    V4 with the conditional 70% attacking-shot boundary reference and real 92+
+    players (compressed ratings → minimal influence). The bowling challenge is
+    the round's prepared, shared sequence, so every manager faces an equivalent
+    delivery with an independent outcome."""
     from services import hitfest_ball as B
-    from services import super_over_auto_choices as C
     p = active(state)
-    bowlers = state["bowlers"]
-    bowler_card = bowlers[state["round"] % len(bowlers)]
-    batter_card = p["superstar"]
+    inn = state["innings"]
+    se = inn["bat"][inn["strike"]]
+    batter_card = p["trio"][se["i"]]
+    bowler_card = round_bowler(state) or (state["bowlers"] or [{}])[0]
     pitch = state.get("pitch", DEFAULT_PITCH)
     over = state["over"]
-    legal = sum(d["legal"] for d in over)
-    runs_over = sum(d["runs"] for d in over)
     history = [dict(legal=d["legal"], runs=d["runs"], batter=d.get("batter"),
                     variation=d.get("variation"), length=d.get("length")) for d in over]
-    # Independent, observable AI delivery choice (no outcome peeking).
-    variation, length = C.choose_delivery(
-        bowler_card.get("bowl_style"), bowler_card.get("bowl_hand"), pitch, history)
+    # Prepared, shared delivery for this round (identical challenge per manager).
+    variation, length = next_delivery(state)
     # Bound pathological extra streaks: force a legal dot after twelve extras.
     if _extra_streak(state) >= MAX_EXTRA_DELIVERIES:
         return _apply_delivery(state, p, outcome="dot", runs=0, legal=True,
-                               manual=manual, shot=shot,
+                               off_bat=True, manual=manual, shot=shot,
                                variation=variation, length=length)
-    recent = [d for d in p["deliveries"] if d["batter"] == p["wickets"] and d["legal"]]
+    # Striker's own balls/runs this innings drive confidence (a new batter does
+    # not inherit a hot hand): use the per-batter scorecard, not the manager total.
     repeat = 1
     for d in reversed(over):
         if (d.get("variation"), d.get("length")) == (variation, length):
@@ -316,21 +512,23 @@ def _resolve_v4(state, shot, manual=True):
             break
     oc = B.resolve(
         batter_card, bowler_card, pitch, shot=shot, variation=variation, length=length,
-        legal=legal, runs=runs_over, wickets=p["wickets"],
-        balls_faced=len(recent), batter_runs=sum(d["runs"] for d in recent),
-        free_hit=_free_hit(p), delivery_repeat=repeat,
-        history=history, striker_key=p["wickets"])
+        legal=inn["legal"], runs=inn["runs"], wickets=inn["wkts"],
+        balls_faced=se["balls"], batter_runs=se["runs"],
+        free_hit=_free_hit_over(over), delivery_repeat=repeat,
+        history=history, striker_key=se["i"])
     t = oc.get("type")
     runs = int(oc.get("runs") or 0)
     is_wicket = bool(oc.get("batter_out")) or t == "wicket"
+    how = oc.get("wicket_type") or oc.get("how")
+    off_bat = True
     if t == "extra":
         et = (oc.get("extra_type") or "").lower()
         if "wide" in et:
-            outcome, legal = "wide", False
+            outcome, legal, off_bat = "wide", False, False
         elif "no" in et and "ball" in et:
-            outcome, legal = "noball", False
+            outcome, legal, off_bat = "noball", False, False
         else:  # leg bye / bye: a legal delivery, runs not off the bat
-            outcome, legal = "lb", True
+            outcome, legal, off_bat = "lb", True, False
     elif t == "wicket":
         outcome, legal, runs = "wicket", True, runs
     else:  # run
@@ -340,31 +538,47 @@ def _resolve_v4(state, shot, manual=True):
     return _apply_delivery(
         state, p, outcome=outcome, runs=runs, legal=legal, manual=manual, shot=shot,
         is_wicket=is_wicket, is_four=(outcome == "4"), is_six=(outcome == "6"),
-        is_nine=(outcome == "9"), variation=variation, length=length)
+        is_nine=(outcome == "9"), variation=variation, length=length,
+        off_bat=off_bat, batter=se["i"], how=how)
 
 
 def over_done(state):
+    inn = state.get("innings")
+    if inn is not None:
+        return inn["legal"] >= LEGAL_BALLS or inn["wkts"] >= WICKET_LIMIT
+    # v1/v2 records (no innings): the original single-over reading.
     return sum(d["legal"] for d in state["over"]) >= 6 or active(state)["wickets"] >= WICKET_LIMIT
 
 
 def finish_turn(state):
+    """Close the active manager's round-innings and move to the next batter.
+
+    Each round is a fresh Super Over innings; every manager bats every round, and
+    nobody is stopped for overtaking the leader (highest-score competition). The
+    manager aggregate already holds the folded runs/wickets; here we snapshot the
+    round scorecard and open the next innings."""
     p = active(state)
-    runs = sum(d["runs"] for d in state["over"])
+    inn = state.get("innings")
+    runs = inn["runs"] if inn is not None else sum(d["runs"] for d in state["over"])
     p["best_over"] = max(p["best_over"], runs)
     if state["double"]:
         p["bonus"] += double_adjustment(runs)
     state["last"] = f'{p["name"]}: {runs} runs' + (f' ({double_adjustment(runs):+d} Double Trouble)' if state["double"] else "")
+    if inn is not None:
+        p.setdefault("rounds", []).append(_round_summary(p, inn, state["round"]))
     state["over"] = []
     state["double"] = False
-    while True:
-        state["index"] += 1
-        if state["index"] >= len(state["players"]):
-            state["index"] = 0
-            state["round"] += 1
-        if state["round"] >= state["overs"] or all(p["wickets"] >= WICKET_LIMIT for p in state["players"]):
-            return False
-        if active(state)["wickets"] < WICKET_LIMIT:
-            return True
+    state["innings"] = None
+    state["index"] += 1
+    if state["index"] >= len(state["players"]):
+        state["index"] = 0
+        state["round"] += 1
+    if state["round"] >= state["overs"]:
+        return False
+    # Open the next manager's fresh innings for this round.
+    if state.get("engine") == "v4" and active(state).get("trio"):
+        state["innings"] = _new_innings(active(state))
+    return True
 
 
 def auto_over(state):

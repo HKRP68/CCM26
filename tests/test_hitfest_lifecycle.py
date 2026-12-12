@@ -144,7 +144,7 @@ class PlayerSelectionTests(unittest.TestCase):
 
 
 class LifecycleTests(unittest.TestCase):
-    def _new_battle(self):
+    def _new_battle(self, overs=1):
         from services import hitfest_service as S
         from services import hitfest_engine as E
         b = S.load(chat=CHAT)
@@ -153,7 +153,7 @@ class LifecycleTests(unittest.TestCase):
         b = S.create(CHAT, owner=USERS[0])
         st = b["state"]
         st["mode"] = "classic"
-        st["overs"] = 1
+        st["overs"] = overs
         st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
                          E.participant(970_100_002, USERS[1], "Bob")]
         S.save(b, "registration", int(time.time()) + 30)
@@ -203,6 +203,62 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
         self.assertIn("rewards", done["state"])
         self.assertTrue(done["state"].get("community_awards_done"))
+
+    def test_allocation_gives_real_distinct_trios_and_opens_innings(self):
+        # Topic 9: each manager gets three real 92+ cricketers with distinct
+        # identities; Topic 13: the first manager's innings is open at `active`.
+        from services import hitfest_service as S
+        b = self._new_battle()
+        mid = self._drive(b["id"], stop_at="active")
+        st = mid["state"]
+        self.assertEqual(st.get("engine"), "v4")
+        for p in st["players"]:
+            self.assertEqual(len(p["trio"]), 3)
+            self.assertEqual(len({c["base_id"] for c in p["trio"]}), 3)   # distinct cricketers
+            for c in p["trio"]:
+                self.assertGreaterEqual(c["rating"], 92)                  # always 92+
+            self.assertEqual(p["superstar"], p["trio"][0])
+        self.assertIsNotNone(st.get("innings"))
+        self.assertTrue(st.get("bowlers") and st["bowlers"][0]["rating"] >= 92)
+        S.save(mid, "cancelled", 0)
+
+    def test_allocation_blocks_and_reports_when_pool_insufficient(self):
+        # Topic 9 (user-confirmed): never allocate below 92 — report and stop.
+        from services import hitfest_service as S
+        from services import hitfest_players as P
+        b = self._new_battle()
+        now = int(time.time())
+        S.begin(b, now)                                   # → reg_closed
+        b = S.load(battle_id=b["id"]); S.next_phase(b, now)   # → allocation
+        b = S.load(battle_id=b["id"])
+        orig = P.pick_trios
+        P.pick_trios = lambda n, seed: ([], 2)            # force a shortfall
+        try:
+            S.next_phase(b, now)                          # allocate → blocked → cancelled
+        finally:
+            P.pick_trios = orig
+        after = S.load(battle_id=b["id"])
+        self.assertEqual(after["status"], "cancelled")
+        self.assertIn("elite pool", (after["state"].get("blocked_reason") or "").lower())
+        self.assertIsNone(S.load(chat=CHAT))              # slot freed
+
+    def test_full_battle_records_individual_scorecards_and_bowling_figures(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        done = self._drive(self._new_battle()["id"])
+        self.assertEqual(done["status"], "completed")
+        for p in done["state"]["players"]:
+            self.assertTrue(p["rounds"])                  # round-innings recorded
+            self.assertTrue(E.batter_totals(p))           # per-batsman scorecard
+        self.assertTrue(E.bowling_figures(done["state"]))  # AI bowling figures
+
+    def test_multi_over_scores_aggregate_across_rounds(self):
+        from services import hitfest_engine as E
+        done = self._drive(self._new_battle(overs=2)["id"])
+        self.assertEqual(done["status"], "completed")
+        for p in done["state"]["players"]:
+            self.assertEqual(len(p["rounds"]), 2)         # every manager bats every round
+            self.assertEqual(E.total(p), sum(r["runs"] for r in p["rounds"]))
 
     def test_invalid_transition_is_rejected(self):
         from services import hitfest_service as S

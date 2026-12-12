@@ -147,9 +147,14 @@ def keyboard(b):
         rows = [[btn("⚡ Join Battle","join",True),btn("Leave","leave",True)],
                 [btn("▶ Start Battle","start",True)],
                 [btn("📖 Rules","rules",True),btn("❌ Cancel","cancel",True)]]
+    elif status in ("ready_check", "prediction"):
+        # Before the first delivery each manager may reorder their own trio
+        # (striker/non-striker/reserve) — a reorder, not a reroll — and mark ready.
+        rows = [[btn("🔀 Batting Order","order",True),btn("✅ Ready","ready",True)],
+                [btn("📖 Rules","rules",True)]]
     elif status == "active":
         rows = [[btn(shot, f"shot{i}") for i,shot in enumerate(E.SHOTS) if i in pair]
-                for pair in ((0,1),(2,3),(4,5),(6,))]
+                for pair in ((0,1),(2,3),(4,5),(6,7))]
         if E.double_available(state):
             rows.append([btn("⚡ Double Trouble","double")])
         rows.append([btn("Auto play over","auto")])
@@ -163,6 +168,72 @@ def _clock(secs):
     return f'{secs//60:02d}:{secs%60:02d}'
 
 
+def _ovr(card):
+    return int((card or {}).get("rating") or 0)
+
+
+def _trio_label(p):
+    """`Gayle 97 · de Villiers 98 · Devine 96` in the manager's batting order."""
+    trio = p.get("trio")
+    order = p.get("order") or [0, 1, 2]
+    if not trio:
+        star = (p.get("superstar") or {}).get("name")
+        return f'🌟 {star}' if star else "trio pending"
+    names = []
+    for pos in order:
+        if pos < len(trio):
+            c = trio[pos]
+            names.append(f'{c["name"]} {_ovr(c)}')
+    return " · ".join(names)
+
+
+def _bowler_label(s, rnd):
+    """Real AI bowler name (+ style) prepared for a round, or ``''``."""
+    sched = s.get("schedule") or []
+    if sched:
+        entry = sched[rnd % len(sched)]
+        name, style = entry.get("name"), entry.get("style")
+        return f'{name} ({style})' if style else (name or "")
+    bowlers = s.get("bowlers") or []
+    if bowlers:
+        c = bowlers[rnd % len(bowlers)]
+        return f'{c.get("name")} ({c.get("bowl_style")})'
+    return ""
+
+
+def _shot_hint(s, variation, length):
+    """Suitability hint for the upcoming delivery (advisory, never a guarantee)."""
+    try:
+        from services import hitfest_tactics as T
+        style = (E.round_bowler(s) or {}).get("bowl_style")
+        return T.hint(variation, length, style)
+    except Exception:
+        return ""
+
+
+def _striker_card_line(s, p, inn):
+    """Compact striker/non-striker line: `🔴 Gayle* 24(12) · Devine 8(5)`."""
+    trio = p.get("trio") or []
+    def one(slot, mark):
+        e = inn["bat"][slot]
+        name = trio[e["i"]]["name"] if e["i"] < len(trio) else "—"
+        return f'{name}{mark} {e["runs"]}({e["balls"]})'
+    out = [f'🔴 {one(inn["strike"], "*")}']
+    if inn["non_strike"] != inn["strike"] and not inn["bat"][inn["non_strike"]]["out"]:
+        out[0] += f' · {one(inn["non_strike"], "")}'
+    return out
+
+
+def _scorecard_line(p):
+    """`Alice 42 — Gayle 24(12), Devine 15(9)` from per-batsman round totals."""
+    bats = E.batter_totals(p)
+    if not bats:
+        return ""
+    detail = ", ".join(f'{t["name"]} {t["runs"]}({t["balls"]})'
+                       for t in bats if t["balls"] or t["runs"])
+    return f'   • {p["name"]} {E.total(p)} — {detail}' if detail else ""
+
+
 def render(b):
     s, status = b["state"], b["status"]
     title = f'🏏 CMU HITFEST #{b["id"]}'
@@ -173,7 +244,7 @@ def render(b):
                  "Choose your battle format.",
                  f'Mode: {"🏆 Ranked" if s.get("ranked") else "🎮 Casual"}']
     elif status == "cancelled":
-        lines = ["Battle cancelled."]
+        lines = [s.get("blocked_reason") or "Battle cancelled."]
     elif status == "expired":
         lines = ["Battle expired."]
     else:
@@ -198,22 +269,33 @@ def render(b):
                 secs = max(0, b["deadline"] - int(time.time()))
                 if secs:
                     lines.append(f'Starts in ~{secs}s')
+            opp = _bowler_label(s, 0)
+            if opp:
+                lines.append(f'🎯 Round 1 bowler: {opp}')
+            # Each manager's real 92+ power trio (striker · non-striker · reserve).
             for p in s["players"]:
-                star = (p.get("superstar") or {}).get("name")
-                lines.append(f'{p["name"]}' + (f' — 🌟 {star}' if star else ''))
+                lines.append(f'👤 {p["name"]} — {_trio_label(p)}')
         elif status == "active":
             lines = [base]
             p = E.active(s)
-            legal = sum(d["legal"] for d in s["over"])
+            inn = s.get("innings")
             variation, length = E.next_delivery(s)
-            lines += [f'Round {s["round"]+1}/{s["overs"]} • Turn {s["index"]+1}/{len(s["players"])}',
-                      f'🔴 {p["name"]} IS BATTING',
-                      f'{E.total(p)}/{p["wickets"]} ({p["balls"]//6}.{p["balls"]%6})',
-                      f'{E.over_kind(s)} • {variation} • {length or "Spin"}',
-                      "This over: " + " · ".join({"dot":"•","wide":"WD","noball":"NB","wicket":"W"}.get(d["outcome"],d["outcome"]) for d in s["over"]),
-                      f'Legal balls: {legal}/6 • Raw runs: {p["runs"]} • Adjustments: {p["bonus"]:+d}',
-                      f'Fours {p["fours"]} | Sixes {p["sixes"]} | Nines {p["nines"]}',
-                      f'⏱ {max(0,b["deadline"]-int(time.time())) if b["deadline"] else E.TURN_SECONDS}s remaining']
+            bowler = _bowler_label(s, s["round"])
+            hint = _shot_hint(s, variation, length)
+            lines.append(f'Round {s["round"]+1}/{s["overs"]} • {p["name"]} batting')
+            lines.append(f'🎯 {bowler} • {variation}' + (f' · {length}' if length else '')
+                         + (f'  ({hint})' if hint else ''))
+            if inn is not None:
+                sc = _striker_card_line(s, p, inn)
+                lines.extend(sc)
+                lines.append(f'Innings: {inn["runs"]}/{inn["wkts"]} '
+                             f'({inn["legal"]}/6 balls · extras {inn["extras"]})')
+            else:   # v1/v2 record fallback
+                lines.append(f'{E.total(p)}/{p["wickets"]} ({p["balls"]//6}.{p["balls"]%6})')
+            lines.append("This over: " + (" · ".join(
+                {"dot":"•","wide":"WD","noball":"NB","wicket":"W","lb":"LB"}.get(d["outcome"],d["outcome"])
+                for d in s["over"]) or "—"))
+            lines.append(f'⏱ {max(0,b["deadline"]-int(time.time())) if b["deadline"] else E.TURN_SECONDS}s remaining')
             if s["double"]:
                 raw = sum(d["runs"] for d in s["over"])
                 lines.append(f'⚡ Double Trouble: {raw}/10 • projected {raw+E.double_adjustment(raw)}')
@@ -226,6 +308,16 @@ def render(b):
             for rank,p in E.standings(s):
                 reward = f' • +{s.get("rewards",{}).get(str(p["user"]),0)} CXP' if status == "completed" else ""
                 lines.append(f'{rank}. {p["name"]} — {E.total(p)}/{p["wickets"]} ({p["balls"]//6}.{p["balls"]%6}){reward}')
+            # Individual batter scorecards + AI bowling figures (Topic 13).
+            if status in ("results", "completed"):
+                for p in s["players"]:
+                    card = _scorecard_line(p)
+                    if card:
+                        lines.append(card)
+                figs = E.bowling_figures(s)
+                if figs:
+                    lines.append("🎯 AI bowling: " + " · ".join(
+                        f'{f["name"]} {f["wkts"]}/{f["runs"]}' for f in figs))
     fallback = "<b>" + html.escape(title) + "</b>\n" + "\n".join(html.escape(line) for line in lines)
     try:
         blocks = [R.heading(title,3)] + [R.paragraph(line) for line in lines]
@@ -330,7 +422,7 @@ async def callback(update,context):
         if status in ("setup","registration") and action not in ("join","leave") and uid != state["owner"]:
             await q.answer("🔒 Only the battle creator can do this.",show_alert=True)
             return
-        if status != "registration" and revision != b["revision"]:
+        if status not in ("registration","ready_check","prediction") and revision != b["revision"]:
             await q.answer("Old control. Use the latest buttons.",show_alert=True)
             return
         now = int(time.time())
@@ -352,6 +444,23 @@ async def callback(update,context):
         elif status == "setup" and action in ("ranked","casual"):
             # Ranked/Casual is a config flag on the one battle, never a new lobby.
             state["ranked"] = (action == "ranked")
+            ok=S.save(b)
+        elif status in ("ready_check","prediction") and action=="order":
+            # Reorder your OWN trio before the first delivery (cycle, not reroll).
+            p = next((x for x in state["players"] if x["tg"]==uid), None)
+            if not p or not p.get("trio"):
+                await q.answer("You're not batting in this battle.",show_alert=True)
+                return
+            order = p.get("order") or [0,1,2]
+            p["order"] = order[1:]+order[:1]
+            p["superstar"] = p["trio"][p["order"][0]]
+            ok=S.save(b)
+        elif status in ("ready_check","prediction") and action=="ready":
+            p = next((x for x in state["players"] if x["tg"]==uid), None)
+            if not p:
+                await q.answer("You're not in this battle.",show_alert=True)
+                return
+            p["ready_set"]=True
             ok=S.save(b)
         elif status in ("setup","registration") and action=="cancel":
             ok=S.save(b,"cancelled",0)

@@ -2941,3 +2941,77 @@ list **every** match (not a per-stage summary), all with a clear lock vocabulary
 ### Next step
 Commit topics 5–8 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
 approval. Remaining HitFest topics (9+) are untouched.
+
+---
+
+## HitFest 2.0 — topics 9–13 (elite pool, minimal ratings, arcade engine, tactics, Super Over rules)
+
+**Status: complete, tested, ready to commit on `ccr-a2dc84c0-w782o7`.**
+This batch **rebuilt the HitFest batting/scoring core.**
+
+### Completed work
+- **Topic 9 (elite pool):** `hitfest_players.pick_trios` — per-manager trio of 3
+  distinct real 92+ cricketers (deduped by `base_id = parent_player_id or id`);
+  `_card` now carries base_id/gender/version/attrs. `allocate` builds trios +
+  real bowlers and **blocks on shortfall** (`engine="blocked"` → service cancels
+  with `shortfall_report`). Fictional `Batter N`/`AI Pace`/`AI Spin` removed from
+  the live path; `start()` builds the prepared schedule from real bowler cards.
+  Handler: `🔀 Batting Order` (reorder, not reroll) + `✅ Ready` in ready_check/
+  prediction.
+- **Topic 10 (ratings minimal):** `compress_rating` kept; added `_clamp_gap`
+  (`MAX_RATING_GAP=2.0`) so the net bat–bowl tilt is bounded; no traits/confidence
+  passed (no stacking); no DB rating writes. Validated by a 92-vs-99 simulation.
+- **Topic 11 (Arcade preset):** new `services/hitfest_arcade.py` (reference table,
+  `BOUNDARY_REFERENCE=70`, `RUN_TARGET`, `ALPHA=0.65`, `flags()`). `hitfest_ball`
+  adds `_arcade_boost`: for a suitable attacking shot it mixes the engine run
+  distribution toward the arcade target (never touches wickets/extras/free-hit,
+  no forced six). Calibration test measures both denominators (~67–68% per legal
+  ball).
+- **Topic 12 (tactics):** new `services/hitfest_tactics.py` delivery→suitable-shot
+  map; `Flick` added to `E.SHOTS`; keyboard pairing updated; suitability hint in
+  the active render. Advisory only — wrong shots keep full engine risk.
+- **Topic 13 (Super Over rules):** `hitfest_engine` innings rework — 3-batsman
+  innings with strike rotation (odd runs rotate; wides/no-balls don't consume a
+  legal ball), 2 wickets end the innings, reserve replacement, per-batsman
+  scorecards (`_round_summary`/`batter_totals`), per-round AI bowling figures
+  (`bowling_figures`), multi-over aggregation, nobody stopped for overtaking.
+  Schema `v=3`; `total`/`standings`/`reward_plan` unchanged; v1/v2 still render.
+
+### Modified / new files
+- **NEW** `services/hitfest_arcade.py`, `services/hitfest_tactics.py`.
+- `services/hitfest_players.py` — `_card` fields + `pick_trios`.
+- `services/hitfest_engine.py` — trio allocate + block, innings model (strike
+  rotation/scorecards/bowling figures), real-bowler schedule, `Flick`, schema v3.
+- `services/hitfest_ball.py` — arcade preset import, gap clamp, arcade run-reshape.
+- `services/hitfest_service.py` — allocation blocks → cancel with report.
+- `handlers/hitfest.py` — trio reveal, striker line + suitability hint, individual
+  scorecards + bowling figures, `🔀 Batting Order`/`✅ Ready`, blocked reason,
+  keyboard/callback for order/ready.
+- `tests/test_hitfest.py` (+strike rotation, extras, multi-over, tactics, clamp,
+  arcade constants), `tests/test_hitfest_lifecycle.py` (+trio allocation, block,
+  scorecards, multi-over aggregate), **NEW** `tests/test_hitfest_arcade.py`.
+- `docs/HITFEST.md` — topics 9–13 section.
+
+### Test results (env per CLAUDE.md)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **43 passed**. Calibration prints per-delivery/per-legal boundary ≈67–68%
+  (target ~70%, conditional) and 92-vs-99 parity.
+- Regression (shared consumers) unchanged vs baseline: `test_super_over
+  test_play_super_over test_saved_matches test_match_outcome test_match_controls
+  test_match_resolver test_match_completion_logic test_bot_match_flow` →
+  **8 failed / 179 passed = 0 new** (same pre-existing RNG-flaky super_over +
+  known saved-match/play-super-over failures). This batch touched only
+  HitFest-local modules + the handler, so the shared engine is byte-unchanged.
+
+### Decisions / limitations
+- **User-confirmed:** pool shortfall → block + report (synthetic fallback removed
+  from live play). HitFest will not start on a DB without enough 92+ players.
+- Bare Player cards carry **no owned traits** (traits are a roster concept), so
+  HitFest uses real style/category/attribute specialization, not the trait
+  inventory, and passes no traits to the engine (also prevents stacking).
+- 70% boundary is a **conditional** target; measured ≈67–68% per legal ball,
+  reported both ways, tuned via `ALPHA`, never forced.
+
+### Next step
+Commit topics 9–13 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
+approval. Remaining HitFest topics (14+) untouched.

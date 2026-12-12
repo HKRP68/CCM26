@@ -22,11 +22,22 @@ logger = logging.getLogger(__name__)
 
 
 def _card(row):
-    """A plain, JSON-safe snapshot of a Player for HitFest state and the engine."""
+    """A plain, JSON-safe snapshot of a Player for HitFest state and the engine.
+
+    This snapshot is persisted in the battle's ``state_json`` at allocation, so a
+    later database rating/attribute edit can never change a historical record.
+    ``base_id`` is the canonical real-cricketer identity (``parent_player_id`` of
+    a version card, else the card's own id — the convention used by
+    ``auction_intel._identity_from_card``), used to forbid two versions of the
+    same cricketer inside one trio. No invented names/ratings/styles/traits — all
+    fields are copied straight from the real card.
+    """
     return dict(
         pid=row.id,
+        base_id=(row.parent_player_id or row.id),
         name=row.name,
-        version=row.version,
+        version=row.version or "Base",
+        gender=row.gender or "",
         rating=int(row.rating or 0),
         bat_rating=int(row.bat_rating or 0),
         bowl_rating=int(row.bowl_rating or 0),
@@ -35,6 +46,13 @@ def _card(row):
         bowl_hand=row.bowl_hand or "Right",
         category=row.category or "Batsman",
         country=row.country or "",
+        # Real attributes (for specialization/commentary only — never a fabricated
+        # permanent trait, which in CMU belongs to an owned roster card, not a
+        # bare Player).
+        attrs=dict(power=int(row.attr_power or 0), technique=int(row.attr_technique or 0),
+                   timing=int(row.attr_timing or 0), composure=int(row.attr_composure or 0),
+                   pace=int(row.attr_pace or 0), accuracy=int(row.attr_accuracy or 0),
+                   swing=int(row.attr_swing or 0), variation=int(row.attr_variation or 0)),
     )
 
 
@@ -61,6 +79,53 @@ def _draw(pool, n, seed):
     ordered = sorted(pool, key=lambda c: c["pid"])
     rng.shuffle(ordered)
     return ordered[:max(0, n)]
+
+
+def _draw_distinct_identity(pool, n, seed):
+    """Pick up to ``n`` cards with **distinct ``base_id``** deterministically.
+
+    No two versions of the same real cricketer (same ``base_id``) can appear
+    together — used for a manager's batting trio.
+    """
+    rng = random.Random(seed)
+    ordered = sorted(pool, key=lambda c: c["pid"])
+    rng.shuffle(ordered)
+    picks, seen = [], set()
+    for c in ordered:
+        if c["base_id"] in seen:
+            continue
+        seen.add(c["base_id"])
+        picks.append(c)
+        if len(picks) >= n:
+            break
+    return picks
+
+
+TRIO_SIZE = 3
+
+
+def pick_trios(n_managers, seed):
+    """``(trios, shortfall)`` — a batting trio of three real 92+ cricketers for
+    each manager (striker, non-striker, reserve).
+
+    Within one trio the three cards have **distinct ``base_id``** (never two
+    versions of the same cricketer); different managers may draw the same
+    cricketer. ``shortfall`` is 0 when every manager got a full trio, else how
+    many more *distinct* 92+ batting cricketers the database needs — the binding
+    constraint is the number of distinct identities in the pool, since trios may
+    reuse cricketers across managers. Never raises on an empty pool; the caller
+    blocks and reports rather than allocating below 92.
+    """
+    pool = _pool(BAT_CATEGORIES)
+    distinct = len({c["base_id"] for c in pool})
+    shortfall = max(0, TRIO_SIZE - distinct)
+    if shortfall:
+        logger.warning("HitFest trio pool short: %d distinct 92+ batting "
+                       "cricketers, need %d", distinct, TRIO_SIZE)
+        return [], shortfall
+    trios = [_draw_distinct_identity(pool, TRIO_SIZE, f"{seed}:trio:{i}")
+             for i in range(max(0, n_managers))]
+    return trios, 0
 
 
 def pick_batters(n, seed):

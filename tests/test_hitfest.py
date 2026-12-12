@@ -7,14 +7,20 @@ def test_double_trouble_threshold():
     assert E.double_adjustment(0) == 0
 
 
-def test_round_rotation_and_skip():
-    s = dict(players=[E.participant(i,i,str(i)) for i in range(3)], index=0,
-             round=0, overs=2, over=[], double=False)
-    assert E.finish_turn(s) and s["index"] == 1
-    s["players"][2]["wickets"] = 3
-    assert E.finish_turn(s) and (s["round"],s["index"]) == (1,0)
-    assert E.finish_turn(s) and s["index"] == 1
-    assert not E.finish_turn(s)
+def test_round_rotation_every_manager_bats_each_round():
+    # HitFest 2.0 (Topic 13): each round is a fresh Super Over innings and every
+    # manager bats every round — nobody is skipped for having lost wickets or for
+    # overtaking the leader. finish_turn cycles managers, then increments the
+    # round, and ends only when all rounds are played.
+    s = dict(players=[E.participant(i, i, str(i)) for i in range(3)], index=0,
+             round=0, overs=2, over=[], double=False, innings=None)
+    s["players"][2]["wickets"] = 2            # already "out" last round — still bats
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (0, 1)
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (0, 2)
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (1, 0)
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (1, 1)
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (1, 2)
+    assert not E.finish_turn(s)               # round 2 == overs → innings complete
 
 
 def test_tied_rewards_and_manual_threshold():
@@ -124,6 +130,131 @@ def test_mode_registry_builtin_params_and_menu_order():
     assert keys == ["super_over", "power_bash", "boundary_blitz", "street_mayhem"]
     for key, decl in M.menu_modes():
         assert decl["menu"] and decl["label"]
+
+
+def _trio_state(overs=1):
+    p = E.participant(1, 1, "A")
+    p["trio"] = [dict(pid=10, base_id=10, name="X", version="Base", rating=96,
+                      bat_rating=96, bowl_rating=40, bowl_style="Medium Pacer",
+                      bat_hand="Right", bowl_hand="Right", category="Batsman", country="IN"),
+                 dict(pid=11, base_id=11, name="Y", version="Base", rating=95,
+                      bat_rating=95, bowl_rating=40, bowl_style="Medium Pacer",
+                      bat_hand="Right", bowl_hand="Right", category="Batsman", country="IN"),
+                 dict(pid=12, base_id=12, name="Z", version="Base", rating=94,
+                      bat_rating=94, bowl_rating=40, bowl_style="Medium Pacer",
+                      bat_hand="Right", bowl_hand="Right", category="Batsman", country="IN")]
+    p["order"] = [0, 1, 2]
+    s = dict(players=[p], index=0, round=0, overs=overs, over=[], double=False,
+             mode="classic")
+    s["innings"] = E._new_innings(p)
+    return s, p
+
+
+# ── Topic 13: proper Super Over rules (strike rotation + scorecards) ──────────
+
+def test_odd_runs_rotate_strike_and_score_the_right_batsman():
+    s, p = _trio_state()
+    inn = s["innings"]
+    assert inn["strike"] == 0 and inn["non_strike"] == 1
+    E._apply_delivery(s, p, outcome="1", runs=1, legal=True, manual=True, shot="Drive")
+    assert inn["strike"] == 1                       # odd run rotates strike
+    E._apply_delivery(s, p, outcome="2", runs=2, legal=True, manual=True, shot="Drive")
+    assert inn["strike"] == 1                       # even run keeps strike
+    E._apply_delivery(s, p, outcome="4", runs=4, legal=True, manual=True, shot="Drive")
+    assert inn["bat"][0]["runs"] == 1               # first striker
+    assert inn["bat"][1]["runs"] == 6               # 2 + 4 to the batsman on strike
+    assert inn["bat"][0]["balls"] == 1 and inn["bat"][1]["balls"] == 2
+    assert inn["runs"] == 7 and inn["legal"] == 3
+
+
+def test_two_wickets_end_the_innings_with_reserve_replacement():
+    s, p = _trio_state()
+    inn = s["innings"]
+    E._apply_delivery(s, p, outcome="wicket", runs=0, legal=True, manual=True,
+                      shot="Loft", is_wicket=True, how="Bowled")
+    assert inn["bat"][0]["out"] and inn["bat"][0]["how"] == "Bowled"
+    assert inn["wkts"] == 1 and inn["strike"] == 2  # reserve comes in on strike
+    assert not E.over_done(s)
+    E._apply_delivery(s, p, outcome="wicket", runs=0, legal=True, manual=True,
+                      shot="Slog", is_wicket=True, how="LBW")
+    assert inn["wkts"] == 2
+    assert E.over_done(s)                           # two wickets end the innings
+    assert p["wickets"] == 2                        # folded into the manager aggregate
+
+
+def test_extras_do_not_consume_a_legal_ball_or_face():
+    s, p = _trio_state()
+    inn = s["innings"]
+    E._apply_delivery(s, p, outcome="wide", runs=1, legal=False, manual=True,
+                      shot="Drive", off_bat=False)
+    assert inn["legal"] == 0 and inn["extras"] == 1 and inn["runs"] == 1
+    assert inn["bat"][0]["balls"] == 0              # the striker faced no legal ball
+    assert not E.over_done(s)
+
+
+def test_multi_over_rounds_aggregate_and_everyone_bats():
+    # Two managers, two rounds: finish_turn folds each innings and opens the next.
+    s, _ = _trio_state(overs=2)
+    p2 = E.participant(2, 2, "B")
+    p2["trio"] = [dict(s["players"][0]["trio"][i]) for i in range(3)]
+    p2["order"] = [0, 1, 2]
+    s["players"].append(p2)
+    s["innings"] = E._new_innings(s["players"][0])
+    s["engine"] = "v4"                              # so finish_turn opens innings
+    # Hand-score a couple of balls for the first manager, then rotate turns.
+    E._apply_delivery(s, s["players"][0], outcome="6", runs=6, legal=True,
+                      manual=True, shot="Loft")
+    assert E.finish_turn(s) and s["index"] == 1     # manager B, round 0
+    assert len(s["players"][0]["rounds"]) == 1
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (1, 0)
+    assert E.finish_turn(s) and (s["round"], s["index"]) == (1, 1)
+    assert not E.finish_turn(s)                     # both rounds done
+    assert len(s["players"][0]["rounds"]) == 2      # every manager bats every round
+
+
+# ── Topic 12: tactical cricket intelligence ──────────────────────────────────
+
+def test_flick_is_a_supported_control():
+    assert "Flick" in E.SHOTS
+    from services.bowling_service import AVAILABLE_SHOTS
+    for shot in E.SHOTS:
+        assert shot in AVAILABLE_SHOTS              # every control maps to a real shot
+
+
+def test_delivery_to_suitable_shot_map():
+    from services import hitfest_tactics as T
+    assert "Flick" in T.suitable_shots("Seam Up", "Yorker")
+    assert "Pull" in T.suitable_shots("Seam Up", "Bouncer")
+    assert "Cut" in T.suitable_shots("Seam Up", "Short of Length")  # short → cut/pull
+    assert set(T.suitable_shots("Off Break", None, "Off Spinner")) >= {"Sweep"}
+    assert set(T.suitable_shots("Leg Break", None, "Leg Spinner")) >= {"Sweep"}
+    assert T.is_suitable("Flick", "Seam Up", "Yorker")
+    assert not T.is_suitable("Cut", "Seam Up", "Yorker")            # advisory, not a boundary promise
+    assert T.hint("Seam Up", "Yorker").startswith("Suited:")
+
+
+# ── Topic 10: minimal ratings — anti-stacking clamp ──────────────────────────
+
+def test_rating_compression_and_gap_clamp_keep_influence_minimal():
+    from services import hitfest_ball as B
+    # Compression squeezes 92..100 into a ~1-point band around neutral.
+    assert abs(B.compress_rating(100) - B.compress_rating(92)) < 1.5
+    # The gap clamp bounds even an extreme raw differential to MAX_RATING_GAP.
+    lo, hi = B._clamp_gap(60.0, 95.0)
+    assert abs(hi - lo) <= B.MAX_RATING_GAP + 1e-9
+
+
+# ── Topic 11: Arcade preset constants ────────────────────────────────────────
+
+def test_arcade_preset_reference_table():
+    from services import hitfest_arcade as A
+    assert A.BOUNDARY_REFERENCE == 70.0
+    assert A.REFERENCE_BOUNDARY_PCT == 70.0         # Six 40 + Four 30
+    assert A.REFERENCE_DISTRIBUTION["6"] == 40.0 and A.REFERENCE_DISTRIBUTION["4"] == 30.0
+    assert 0.0 <= A.ALPHA <= 1.0
+    assert all(w >= 0 for w in A.RUN_TARGET.values())
+    assert A.flags()["boundary_reference"] == 70.0
+    assert A.flags()["tactical_super_over"] == "so-tactics-v4"
 
 
 def test_mode_registry_experimental_modes_disabled():

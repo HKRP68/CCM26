@@ -124,7 +124,12 @@ def next_phase(b, now):
     if st == "reg_closed":
         return transition(b, "allocation", now)
     if st == "allocation":
-        E.allocate(state, seed=b["id"])            # real 92+ players (or fallback)
+        E.allocate(state, seed=b["id"])            # real 92+ players only
+        if E.alloc_blocked(state):
+            # Elite pool can't supply a valid trio-per-manager + bowlers — report
+            # the configuration problem and stop, never run below-92 players.
+            state["blocked_reason"] = E.shortfall_report(state)
+            return transition(b, "cancelled", 0)
         return transition(b, "ready_check", now + E.PHASE_SECONDS["ready_check"])
     if st == "ready_check":
         state["ready"] = True                      # PLACEHOLDER (ready-check topic)

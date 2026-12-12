@@ -98,3 +98,74 @@ tolerated for battles mid-flight across a deploy).
 Known limitation: without a unique DB lock row, two simultaneous starts could in
 theory both pass the busy check — a pre-existing property of the infer-from-rows
 design, mitigated by the per-chat asyncio lock and the optimistic revision lock.
+
+## HitFest 2.0 — elite pool, ratings, arcade engine, tactics, Super Over rules (topics 9–13)
+
+**Elite player pool — always 92+ (topic 9).** Allocation draws only real, active,
+non-career CMU cricketers rated 92+ (`services/hitfest_players.py`), male and
+female, every edition (`version`), across batting/keeper/all-rounder/bowling
+roles. Each manager gets a **trio** — striker, non-striker, reserve — of three
+*distinct real cricketers* (`pick_trios`, deduped by canonical identity
+`parent_player_id or id`; different managers may share a cricketer). The AI
+bowler for each round is a real 92+ card. Card snapshots are persisted in
+`state_json` at allocation, so a later database rating edit can never change a
+historical record. No fictional players remain on the live path (the old
+`"Batter N"`/`"AI Pace"`/`"AI Spin"` generators are gone). **If the pool can't
+supply a valid trio-per-manager + round bowlers, allocation is blocked and the
+battle is cancelled with an admin configuration message — HitFest never
+allocates below 92** (the synthetic fallback from the preview is removed from
+live play; the legacy resolver is retained only to read pre-2.0 records). Before
+the first delivery a manager may reorder their own trio (`🔀 Batting Order`,
+a reorder — not an unlimited reroll) and mark `✅ Ready`.
+
+**Ratings matter very little (topic 10).** Real OVRs stay visible, but the value
+handed to the ball engine is compressed toward a neutral band
+(`hitfest_ball.compress_rating`, 92–100 → ~1-point spread) and the bat–bowl
+differential is clamped to a ceiling (`MAX_RATING_GAP`), so a 92 batsman beats a
+99 bowler through shot selection. HitFest passes **no traits and no confidence
+object** to the engine (both would stack a second rating-like bonus; bare Player
+cards carry no owned traits anyway), so the compressed, gap-clamped rating is the
+only identity tilt. Original database ratings are never modified. A calibration
+simulation confirms a 92-vs-99 matchup scores boundaries at essentially the same
+rate as 96-vs-96.
+
+**Super Over V4 Arcade preset (topic 11).** A named preset
+(`services/hitfest_arcade.py`) layers the reusable V4 components (V3 boundary
+boost at reference 70, V4 confidence, tactical effectiveness, delivery/length
+matching, pitch mods, execution, free-hit, momentum/pressure, real styles,
+commentary) via `probability_engine.calculate_outcome` — the official Super Over
+handlers are never invoked, so no match record is written. For a *suitable
+attacking shot in favourable conditions* a HitFest-local run-reshape mixes the
+engine's run distribution toward the arcade reference (Six 40 / Four 30 / Single
+10 / Double 6 / Dot 6, with Wicket 5 / Wide 2 / No Ball 1 in the full reference),
+lifting the **combined boundary rate toward the 70% conditional target** without
+ever forcing an outcome — it only reshapes which run a *scoring* ball is, never a
+wicket, extra or free-hit result, and a wrong/defensive shot gets no lift (full
+engine risk). The denominator is defined explicitly and measured **both** ways by
+`tests/test_hitfest_arcade.py`: per sampled delivery and per legal ball (the 70%
+target describes the per-legal-ball rate; measured ≈67–68%). Distributions are
+normalised with no negative weights and no guaranteed six; wides/no-balls do not
+consume a legal ball; free hits allow only a run out.
+
+**Tactical cricket intelligence (topic 12).** Controls map to real engine shots
+(`Flick` added for the Yorker). `services/hitfest_tactics.py` maps a delivery
+(length/variation + bowler style) to its cricketingly suitable shots (Yorker →
+Flick/Drive, Bouncer → Pull, Full toss → Loft/Slog, Short & wide → Cut, Full →
+Drive/Loft, Leg spin → Sweep/Loft, Off spin → Sweep/Slog, Slower → Drive, Good →
+Drive/Defend/Loft). This drives the control suitability hint and the arcade lift
+condition only — it never forces a boundary, and the shared engine's shot/length
+mods, shot-matchup and rating-duel risk classes still penalise a wrong shot. All
+managers in a round face the same prepared challenge (one real bowler + one
+prepared variation/length sequence) with independent outcomes.
+
+**Proper Super Over cricket rules (topic 13).** Each round is a fresh Super Over
+innings per manager: three nominated batsmen, **two wickets end the innings**,
+six legal deliveries. Strike rotates on odd runs; wides/no-balls extend the over
+(no legal ball consumed, no rotation); a dismissed striker is replaced by the
+reserve; free-hit protection holds. Individual batter scorecards (runs, balls,
+4s/6s, dismissal), per-round AI bowling figures and accurate legal-ball counts
+are tracked and shown. Multi-over modes aggregate each manager's round scores;
+every manager bats every round and nobody is stopped for overtaking the leader
+(highest-score competition). State is schema `v=3`; the manager aggregate
+(`total`/`standings`/`reward_plan`/stats) is unchanged, and v1/v2 records still
+render through the legacy fields.
