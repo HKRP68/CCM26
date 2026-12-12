@@ -881,11 +881,30 @@ def _achievement_context(session, manager_id, tg, chat):
         predict_eligible=elig, predict_accuracy=acc, crowd_votes=crowd)
 
 
+def _unlock_for_manager(session, manager_id, tg, chat, now):
+    """Insert any newly-met achievements for one manager (caller commits).
+    Returns the number of NEW unlocks."""
+    from services import hitfest_achievements as ACH
+    ctx = _achievement_context(session, manager_id, tg, chat)
+    if not ctx:
+        return 0
+    met = ACH.evaluate(ctx)
+    if not met:
+        return 0
+    have = {k for (k,) in session.query(HitFestAchievement.key)
+            .filter_by(manager_id=manager_id)}
+    n = 0
+    for key in met - have:
+        session.add(HitFestAchievement(manager_id=manager_id, chat_id=chat,
+                                       key=key, unlocked_at=now))
+        n += 1
+    return n
+
+
 def unlock_achievements(battle):
     """Insert any newly-met achievement unlocks for each manager in a completed
     battle (idempotent: unique ``(manager_id, key)``; existing keys are skipped).
     Returns the number of NEW unlocks."""
-    from services import hitfest_achievements as ACH
     if not battle or battle.get("status") != "completed":
         return 0
     players = (battle.get("state") or {}).get("players") or []
@@ -900,18 +919,7 @@ def unlock_achievements(battle):
             mid, tg = p.get("user"), p.get("tg")
             if mid is None:
                 continue
-            ctx = _achievement_context(s, mid, tg, chat)
-            if not ctx:
-                continue
-            met = ACH.evaluate(ctx)
-            if not met:
-                continue
-            have = {k for (k,) in s.query(HitFestAchievement.key)
-                    .filter_by(manager_id=mid)}
-            for key in met - have:
-                s.add(HitFestAchievement(manager_id=mid, chat_id=chat, key=key,
-                                         unlocked_at=now))
-                n += 1
+            n += _unlock_for_manager(s, mid, tg, chat, now)
         s.commit()
         return n
     except IntegrityError:
@@ -1105,5 +1113,212 @@ def challenge_board(manager_id, chat, now=None):
                     claimed=bool(row.claimed) if row else False,
                     reward=CH.reward(ckey)))
         return board
+    finally:
+        s.close()
+
+
+# ── Weekly championship (Topic 32) ────────────────────────────────────────────
+# Lazy, idempotent finalization from the fact table (a read-only pass — career
+# statistics are never erased by a weekly reset). Week boundaries use a
+# configurable IANA timezone (``hitfest.week_tz``), defaulting to the existing
+# IST week. Normalized scoring (hitfest_championship) keeps a longer format from
+# dominating; each manager's best N (default 10) performances count.
+
+_IST_OFFSET_SECS = 19800        # +05:30, matching the rest of the bot's IST weeks
+
+
+def _week_tz():
+    from services import community_config_service as C
+    try:
+        return C.get("hitfest.week_tz", None)
+    except Exception:
+        return None
+
+
+def _week_bounds(now_epoch, tz_name):
+    """``(start_epoch, week_key, monday_date_str)`` for the week containing
+    ``now_epoch``. A configured IANA tz uses local Mondays; otherwise the shared
+    IST week (so championship weeks line up with CXP/leaderboard weeks)."""
+    import datetime as dt
+    if tz_name:
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(tz_name)
+            local = dt.datetime.fromtimestamp(now_epoch, tz)
+            monday = (local - dt.timedelta(days=local.weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0)
+            iso = monday.isocalendar()
+            return (int(monday.timestamp()), f"{iso[0]:04d}-W{iso[1]:02d}",
+                    monday.strftime("%Y-%m-%d"))
+        except Exception:
+            pass
+    import calendar
+    from services import community_xp_service as CX
+    nowdt = dt.datetime.utcfromtimestamp(now_epoch)
+    start_epoch = int(calendar.timegm(CX.week_start_utc(nowdt).utctimetuple()))
+    monday_ist = dt.datetime.utcfromtimestamp(start_epoch + _IST_OFFSET_SECS)
+    iso = monday_ist.isocalendar()
+    return start_epoch, f"{iso[0]:04d}-W{iso[1]:02d}", monday_ist.strftime("%Y-%m-%d")
+
+
+def _stat_row_dict(r):
+    return dict(manager_id=r.manager_id, tg_id=r.tg_id, name=r.name,
+                credited_runs=r.credited_runs, balls_faced=r.balls_faced,
+                outright_win=r.outright_win, shared_top=r.shared_top,
+                podium=r.podium, sixes=r.sixes, best_over=r.best_over,
+                completed_at=r.completed_at, battle_id=r.battle_id)
+
+
+def _name_for_tg(session, tg):
+    from models import User
+    row = session.query(User.username, User.first_name).filter_by(telegram_id=tg).first()
+    if not row:
+        return None
+    return ("@" + row[0]) if row[0] else (row[1] or None)
+
+
+def _week_prediction_awards(session, chat, battle_ids, name_by_tg):
+    """(best_predictor, peoples_champion) for a week, from resolved predictions on
+    its battles. Both are ``None`` when there's no supporting evidence."""
+    if not battle_ids:
+        return None, None
+    rows = (session.query(HitFestPrediction.voter_tg, HitFestPrediction.predicted_tg,
+                          HitFestPrediction.correct)
+            .filter(HitFestPrediction.chat_id == chat,
+                    HitFestPrediction.resolved == 1,
+                    HitFestPrediction.battle_id.in_(list(battle_ids))).all())
+    if not rows:
+        return None, None
+    by_voter, by_pick = {}, {}
+    for voter, pick, correct in rows:
+        v = by_voter.setdefault(voter, [0, 0])
+        v[0] += 1
+        v[1] += int(bool(correct))
+        by_pick[pick] = by_pick.get(pick, 0) + 1
+    best_predictor = None
+    rated = [(v, n, c) for v, (n, c) in by_voter.items() if n >= 3]
+    if rated:
+        v, n, c = max(rated, key=lambda t: (t[2] / t[1], t[1]))
+        name = name_by_tg.get(v) or _name_for_tg(session, v) or f"tg:{v}"
+        best_predictor = dict(name=name, detail=f'{c}/{n} correct')
+    if by_pick:
+        pick, votes = max(by_pick.items(), key=lambda kv: kv[1])
+        name = name_by_tg.get(pick) or _name_for_tg(session, pick) or f"tg:{pick}"
+        peoples_champion = dict(name=name, detail=f'{votes} backers')
+        return best_predictor, peoples_champion
+    return best_predictor, None
+
+
+def finalize_week(chat, now=None):
+    """Finalize every finished, not-yet-finalized week for this chat from the
+    ranked fact rows (idempotent on ``(chat, week_key, manager_id)``). Reads only;
+    never touches career statistics. Returns the number of placement rows written."""
+    from services import hitfest_championship as CP
+    now_epoch = int(now if now is not None else time.time())
+    tz = _week_tz()
+    cur_start, _cur_key, _cur_mon = _week_bounds(now_epoch, tz)
+    s = get_session()
+    try:
+        rows = (s.query(HitFestManagerStat).filter(
+            HitFestManagerStat.chat_id == chat, HitFestManagerStat.ranked == 1,
+            HitFestManagerStat.completed_at > 0,
+            HitFestManagerStat.completed_at < cur_start).all())
+        if not rows:
+            return 0
+        existing = {wk for (wk,) in s.query(HitFestChampionship.week_key)
+                    .filter_by(chat_id=chat).distinct()}
+        groups = {}
+        for r in rows:
+            _st, wk, _mon = _week_bounds(r.completed_at, tz)
+            groups.setdefault(wk, []).append(r)
+        written = 0
+        for wk, grp in groups.items():
+            if wk in existing:
+                continue
+            dicts = [_stat_row_dict(r) for r in grp]
+            table = CP.standings(dicts)
+            name_by_tg = {d["tg_id"]: d["name"] for d in dicts}
+            bp, pc = _week_prediction_awards(
+                s, chat, {d["battle_id"] for d in dicts}, name_by_tg)
+            awards = CP.category_awards(dicts, best_predictor=bp, peoples_champion=pc)
+            for rank, d in enumerate(table, 1):
+                s.add(HitFestChampionship(
+                    chat_id=chat, week_key=wk, manager_id=d["manager_id"],
+                    tg_id=d["tg_id"], name=(d["name"] or "")[:64], score=d["score"],
+                    rank=rank, awards_json=(json.dumps(awards) if rank == 1 else "{}"),
+                    finalized_at=now_epoch))
+                written += 1
+            if table:
+                s.flush()        # make this week's placements visible to the unlock
+                champ = table[0]
+                _unlock_for_manager(s, champ["manager_id"], champ["tg_id"], chat, now_epoch)
+        s.commit()
+        return written
+    except IntegrityError:
+        s.rollback()
+        return 0
+    finally:
+        s.close()
+
+
+def current_week_standings(chat, now=None, limit=10):
+    """Live standings for the in-progress week (not persisted). Returns
+    ``(rows, week_label)``."""
+    from services import hitfest_championship as CP
+    now_epoch = int(now if now is not None else time.time())
+    tz = _week_tz()
+    cur_start, _wk, monday = _week_bounds(now_epoch, tz)
+    s = get_session()
+    try:
+        rows = (s.query(HitFestManagerStat).filter(
+            HitFestManagerStat.chat_id == chat, HitFestManagerStat.ranked == 1,
+            HitFestManagerStat.completed_at >= cur_start).all())
+        table = CP.standings([_stat_row_dict(r) for r in rows])[:limit]
+        return table, monday
+    finally:
+        s.close()
+
+
+def latest_championship(chat):
+    """The most recently finalized week: ``(week_key, rows, awards)`` or
+    ``(None, [], {})``. ``rows`` are ``{rank, manager_id, name, score}``."""
+    s = get_session()
+    try:
+        latest = (s.query(HitFestChampionship.week_key, HitFestChampionship.finalized_at)
+                  .filter_by(chat_id=chat)
+                  .order_by(HitFestChampionship.finalized_at.desc(),
+                            HitFestChampionship.week_key.desc()).first())
+        if not latest:
+            return None, [], {}
+        wk = latest[0]
+        rows = (s.query(HitFestChampionship)
+                .filter_by(chat_id=chat, week_key=wk)
+                .order_by(HitFestChampionship.rank.asc()).all())
+        awards = {}
+        for r in rows:
+            if r.rank == 1 and r.awards_json:
+                try:
+                    awards = json.loads(r.awards_json)
+                except ValueError:
+                    awards = {}
+                break
+        out = [dict(rank=r.rank, manager_id=r.manager_id, name=r.name,
+                    score=r.score) for r in rows]
+        return wk, out, awards
+    finally:
+        s.close()
+
+
+def hall_of_fame(chat, limit=10):
+    """Champions (rank 1) across finalized weeks, newest first:
+    ``[{week_key, name, score}]``."""
+    s = get_session()
+    try:
+        rows = (s.query(HitFestChampionship.week_key, HitFestChampionship.name,
+                        HitFestChampionship.score, HitFestChampionship.finalized_at)
+                .filter_by(chat_id=chat, rank=1)
+                .order_by(HitFestChampionship.finalized_at.desc(),
+                          HitFestChampionship.week_key.desc()).limit(limit).all())
+        return [dict(week_key=wk, name=name, score=score) for wk, name, score, _ in rows]
     finally:
         s.close()

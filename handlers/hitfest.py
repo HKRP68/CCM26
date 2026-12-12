@@ -1935,6 +1935,56 @@ async def challenges(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Weekly championship (Topic 32) ───────────────────────────────────────────
+
+_AWARD_LABEL = {"six_machine": "🚀 Six Machine", "best_over": "🎯 Best Over",
+                "best_predictor": "🔮 Best Predictor", "peoples_champion": "🎉 People's Champion"}
+
+
+def _champions_view(chat, owner_tg):
+    # Lazily finalize any finished weeks (idempotent, read-only over the fact
+    # table — weekly resets never erase career statistics).
+    try:
+        S.finalize_week(chat)
+    except Exception:
+        logger.exception("HitFest finalize_week failed for chat %s", chat)
+    blocks, lines = [], []
+    _two_line(blocks, lines, "🏆 HITFEST WEEKLY CHAMPIONSHIP", head=3)
+    live, monday = S.current_week_standings(chat)
+    _two_line(blocks, lines, _esc(f'This week (from {monday})'), head=4)
+    if live:
+        for i, r in enumerate(live, 1):
+            _two_line(blocks, lines, _esc(f'{i}. {r["name"]} — {r["score"]:.1f} pts'))
+    else:
+        _two_line(blocks, lines, "No ranked performances yet this week.")
+    wk, rows, awards = S.latest_championship(chat)
+    if wk:
+        _two_line(blocks, lines, _esc(f'Last week ({wk}) champion'), head=4)
+        champ = next((r for r in rows if r["rank"] == 1), None)
+        if champ:
+            _two_line(blocks, lines, _esc(f'👑 {champ["name"]} — {champ["score"]:.1f} pts'))
+        for key, a in awards.items():
+            lbl = _AWARD_LABEL.get(key)
+            if lbl and isinstance(a, dict):
+                _two_line(blocks, lines, _esc(f'{lbl}: {a.get("name")} ({a.get("detail")})'))
+    hof = S.hall_of_fame(chat, limit=8)
+    if hof:
+        _two_line(blocks, lines, "HALL OF FAME", head=4)
+        for h in hof:
+            _two_line(blocks, lines, _esc(f'{h["week_key"]} — 👑 {h["name"]} ({h["score"]:.1f})'))
+    _two_line(blocks, lines, "Best 10 ranked performances per week · career stats never reset.")
+    return blocks, "\n".join(lines), InlineKeyboardMarkup([])
+
+
+async def champions(update, context):
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    _catch_up(chat)
+    blocks, fallback, markup = _champions_view(chat, update.effective_user.id)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
 def _titles_equip(chat, owner_tg, action, idx):
     """Apply an equip/unequip action, then re-render. Returns (view, alert)."""
     mid = _self_manager(owner_tg)
@@ -2000,6 +2050,7 @@ def register(app):
     app.add_handler(CommandHandler("hitranked",ranked))
     app.add_handler(CommandHandler("hittitles",titles))
     app.add_handler(CommandHandler("hitchallenges",challenges))
+    app.add_handler(CommandHandler(["hitchampions","hitweekly"],champions))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     if app.job_queue:

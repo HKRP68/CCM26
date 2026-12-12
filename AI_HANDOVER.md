@@ -88,16 +88,39 @@ Baseline before the batch: **104 passed** across the four HitFest suites.
     challenge is claimed for an eligible user, idempotent re-run). Full HitFest
     run **123 passed** (104 + 19).
 
-- **Pending**: Topics 32 (weekly championship), 33 (prediction prerequisite +
-  `/hitpredictstats`); docs; final shared-consumer regression.
+- **Topic 32 — Weekly championship (done)**
+  - `services/hitfest_championship.py` (new, pure): `normalized_score(row)`
+    (runs-per-ball rate + placement bonus, so a longer format can't dominate on
+    total runs), `standings(rows, max_counted=10)` (each manager's best N),
+    `category_awards(rows, best_predictor=, peoples_champion=)` (omit when no
+    evidence).
+  - `hitfest_service.py`: `_week_bounds` (configurable `hitfest.week_tz` IANA,
+    default IST week), `finalize_week(chat)` (lazy; finalizes every finished,
+    not-yet-finalized week from ranked fact rows; idempotent on
+    `(chat,week_key,manager_id)`; reads only — career stats untouched; unlocks
+    Weekly/Seasonal Champion for the champ via `_unlock_for_manager`),
+    `current_week_standings`, `latest_championship`, `hall_of_fame`; weekly
+    prediction awards (best predictor / People's Champion) from resolved
+    predictions.
+  - `handlers/hitfest.py`: `/hitchampions` (+`/hitweekly`) — lazy-finalizes, then
+    shows the live week, last week's champion + category awards, and the Hall of
+    Fame.
+  - Tests: +5 (normalized score: blitz > grind; best-N cap; awards omitted with
+    no evidence; DB finalize idempotent + Weekly Champion unlock; casual +
+    current-week excluded from finalization, shown live). Full HitFest run
+    **128 passed** (104 + 24).
 
-- **Exact next step**: Topic 32 — `services/hitfest_championship.py`
-  (`normalized_score(fact_row)` so long formats don't dominate; `standings(rows,
-  max_counted=10)` best-N per manager; IANA week tz config),
-  `hitfest_service.finalize_week` (lazy, idempotent on `(chat, week_key)`,
-  reads the fact table only — career stats untouched), `/hitchampions` (live
-  week + last finished week + Hall of Fame). Weekly Champion achievement then
-  unlocks from a rank-1 `HitFestChampionship` row.
+- **Pending**: Topic 33 (prediction prerequisite + `/hitpredictstats`); docs;
+  final shared-consumer regression.
+
+- **Exact next step**: Topic 33 — non-anonymous prediction poll
+  (`is_anonymous=False` in `_sync_polls`), add `"poll_answer"` to
+  `bot.py:3189` `allowed_updates`, a scoped `PollAnswerHandler` in
+  `handlers/hitfest.register` recording only HitFest prediction polls into
+  `HitFestPrediction` (last vote wins; retraction clears),
+  `hitfest_service.resolve_predictions` at completion (actual champion vs each
+  vote; `unpopular` when the winner wasn't the crowd favourite; cancelled/void
+  excluded), `hitfest_stats.prediction_stats(rows)`, `/hitpredictstats`.
 
 ---
 

@@ -397,5 +397,89 @@ def E_participant_loser(user, tg):
     return p
 
 
+# ── Topic 32: weekly championship (pure + DB) ────────────────────────────────
+
+class ChampionshipMathTests(unittest.TestCase):
+    def test_longer_format_does_not_dominate(self):
+        from services import hitfest_championship as CP
+        # A 1-over blitz: 24 off 6 (rate 4.0) winning outright.
+        blitz = dict(credited_runs=24, balls_faced=6, outright_win=1,
+                     shared_top=0, podium=1)
+        # A 3-over grind: 50 off 18 (rate ~2.8), also a win — more TOTAL runs.
+        grind = dict(credited_runs=50, balls_faced=18, outright_win=1,
+                     shared_top=0, podium=1)
+        self.assertGreater(CP.normalized_score(blitz), CP.normalized_score(grind))
+
+    def test_standings_counts_best_n(self):
+        from services import hitfest_championship as CP
+        rows = []
+        # Manager A: 12 performances; only the best 10 should count.
+        for i in range(12):
+            rows.append(dict(manager_id=1, tg_id=11, name="A", credited_runs=30,
+                             balls_faced=6, outright_win=1, shared_top=0, podium=1,
+                             sixes=3, best_over=30, completed_at=1000 + i, battle_id=i))
+        rows.append(dict(manager_id=2, tg_id=22, name="B", credited_runs=6,
+                         balls_faced=6, outright_win=0, shared_top=0, podium=0,
+                         sixes=0, best_over=6, completed_at=2000, battle_id=99))
+        table = CP.standings(rows, max_counted=10)
+        a = next(r for r in table if r["manager_id"] == 1)
+        self.assertEqual(a["counted"], 10)             # capped
+        self.assertEqual(a["played"], 12)
+        self.assertEqual(table[0]["manager_id"], 1)    # A leads
+
+    def test_category_awards_omit_when_no_evidence(self):
+        from services import hitfest_championship as CP
+        self.assertEqual(CP.category_awards([]), {})
+        rows = [dict(name="A", sixes=0, best_over=0, credited_runs=0)]
+        self.assertEqual(CP.category_awards(rows), {})  # nothing > 0
+
+
+class ChampionshipServiceTests(unittest.TestCase):
+    PAST = 1_700_000_000       # a long-finished week relative to "now"
+
+    def test_finalize_is_idempotent_and_unlocks_weekly_champion(self):
+        from services import hitfest_service as S
+        champ = _mk_user(976_300_001)
+        runner = _mk_user(976_300_002)
+        _insert_stat(battle_id=74001, manager_id=champ, tg_id=976_300_001, name="Champ",
+                     chat_id=CHAT, completed_at=self.PAST, ranked=1,
+                     credited_runs=30, balls_faced=6, outright_win=1, podium=1,
+                     sixes=6, best_over=30, v=2)
+        _insert_stat(battle_id=74001, manager_id=runner, tg_id=976_300_002, name="Run",
+                     chat_id=CHAT, completed_at=self.PAST, ranked=1,
+                     credited_runs=10, balls_faced=6, outright_win=0, podium=1,
+                     rank=2, v=2)
+        written = S.finalize_week(CHAT)
+        self.assertGreaterEqual(written, 2)
+        wk, rows, awards = S.latest_championship(CHAT)
+        self.assertIsNotNone(wk)
+        self.assertEqual(rows[0]["name"], "Champ")
+        self.assertIn("six_machine", awards)           # champion hit 6 sixes
+        self.assertIn("weekly_champion", S.unlocked_achievements(champ))
+        self.assertNotIn("weekly_champion", S.unlocked_achievements(runner))
+        # Idempotent: re-finalizing writes nothing new.
+        self.assertEqual(S.finalize_week(CHAT), 0)
+        hof = S.hall_of_fame(CHAT)
+        self.assertTrue(any(h["name"] == "Champ" for h in hof))
+
+    def test_finalize_ignores_casual_and_current_week(self):
+        from services import hitfest_service as S
+        import time as _t
+        mid = _mk_user(976_300_003)
+        # Casual (ranked=0) in a past week → excluded from the championship.
+        _insert_stat(battle_id=74100, manager_id=mid, tg_id=976_300_003, name="Cas",
+                     chat_id=-2002, completed_at=self.PAST, ranked=0,
+                     credited_runs=50, balls_faced=6, outright_win=1, v=2)
+        # A ranked row in the CURRENT week → live only, not finalized.
+        _insert_stat(battle_id=74101, manager_id=mid, tg_id=976_300_003, name="Cas",
+                     chat_id=-2002, completed_at=int(_t.time()), ranked=1,
+                     credited_runs=40, balls_faced=6, outright_win=1, v=2)
+        self.assertEqual(S.finalize_week(-2002), 0)
+        wk, rows, _awards = S.latest_championship(-2002)
+        self.assertIsNone(wk)
+        live, _monday = S.current_week_standings(-2002)
+        self.assertTrue(live)                          # the current-week row shows live
+
+
 if __name__ == "__main__":
     unittest.main()
