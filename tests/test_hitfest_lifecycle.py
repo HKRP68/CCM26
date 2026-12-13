@@ -277,6 +277,91 @@ class LifecycleTests(unittest.TestCase):
             self.assertGreaterEqual(bl["rating"], 92)        # 92+ preserved
         S.save(mid, "cancelled", 0)
 
+    def test_power_card_battle_is_quarantined_from_standard_records(self):
+        # Topic 35: a power-card (MODIFIED) battle flags its fact rows modified=1
+        # and is excluded from the standard leaderboard, career and ranked RP.
+        # Built in a DEDICATED chat so the assertions are isolation-proof (no
+        # other test's standard rows live there).
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from services import hitfest_powercards as PC
+        from database import get_session
+        from models_hitfest import HitFestManagerStat
+        pchat = CHAT - 7
+        b = S.create(pchat, owner=USERS[0])
+        st = b["state"]
+        st.update(mode="classic", overs=1, power_cards=True, ranked=True,
+                  format="super_over")
+        st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                         E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, "registration", int(time.time()) + 30)
+        bid = b["id"]
+        # Drive to active, then arm + use a card so the battle is modified.
+        for _ in range(60):
+            cur = S.load(battle_id=bid)
+            if cur["status"] == "active":
+                break
+            now = int(time.time())
+            S.begin(cur, now) if cur["status"] == "registration" else S.next_phase(cur, now)
+        mid = S.load(battle_id=bid)
+        self.assertTrue(mid["state"].get("power_cards"))
+        PC.activate(E.active(mid["state"]).setdefault("cards", PC.new_state()),
+                    "double_impact", round_idx=0)
+        S.save(mid, "active", mid["deadline"])
+        # Finish the battle.
+        for _ in range(60):
+            cur = S.load(battle_id=bid)
+            if cur["status"] == "completed":
+                break
+            now = int(time.time())
+            if cur["status"] == "active":
+                stt = cur["state"]
+                while not E.over_done(stt):
+                    E.simulate(stt, "Drive", manual=True)
+                S.advance(cur, now)
+            else:
+                S.next_phase(cur, now)
+        self.assertEqual(S.load(battle_id=bid)["status"], "completed")
+        s = get_session()
+        try:
+            rows = s.query(HitFestManagerStat).filter_by(battle_id=bid).all()
+            self.assertTrue(rows)
+            self.assertTrue(all(r.modified == 1 for r in rows))     # quarantined
+        finally:
+            s.close()
+        # … excluded from the standard leaderboard and career, and never rated.
+        board = S.leaderboard("credited_runs", chat=pchat)
+        self.assertEqual(board[0] if isinstance(board, tuple) else board, [])
+        self.assertIsNone(S.career(USERS[0], pchat))
+        self.assertIsNone(S.ranked_profile(USERS[0], pchat))
+
+    def test_power_cards_never_enabled_in_ranked(self):
+        # Topic 35: even with the admin flag on, a Ranked battle gets no cards.
+        from services import hitfest_service as S
+        from services import community_config_service as CC
+        from database import get_session
+        s = get_session()
+        try:
+            CC.save(s, settings_updates={"hitfest": {"power_cards_enabled": True}})
+        finally:
+            s.close()
+        CC.invalidate()
+        try:
+            b = self._new_battle(overs=1)
+            b["state"]["ranked"] = True
+            b["state"]["format"] = "super_over"
+            S.save(b, b["status"], b["deadline"])
+            mid = self._drive(b["id"], stop_at="active")
+            self.assertFalse(mid["state"].get("power_cards"))   # off in ranked
+            S.save(mid, "cancelled", 0)
+        finally:
+            s = get_session()
+            try:
+                CC.save(s, settings_updates={"hitfest": {"power_cards_enabled": False}})
+            finally:
+                s.close()
+            CC.invalidate()
+
     def test_allocation_gives_real_distinct_trios_and_opens_innings(self):
         # Topic 9: each manager gets three real 92+ cricketers with distinct
         # identities; Topic 13: the first manager's innings is open at `active`.

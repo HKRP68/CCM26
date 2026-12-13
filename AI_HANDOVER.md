@@ -37,8 +37,38 @@ gain only additive, default-preserving HitFest-local wiring.
     schedule). Full HitFest run **152 passed** (134 + 18). Arcade calibration
     unaffected; shared engine/arcade byte-unchanged.
 
-- **Pending**: topics 35 (power cards), 36 (highlights/replay), 37 (rematch),
-  38 (admin dashboard).
+- **Topic 35 — Arcade power cards (done, disabled by default)**
+  - `services/hitfest_powercards.py` (new, pure): six cards (Double Impact, Extra
+    Life, Perfect Read, Power Surge, Wild Card, Ice Man), each bounded + one-shot.
+    `new_state`/`activate` (equal `ALLOWANCE_DEFAULT=3`, one-shot ledger → no
+    duplicate activation)/`apply(cs, oc, round_idx, rng)` applies effects to the
+    ALREADY-sampled outcome (never re-samples the engine): Double Impact doubles
+    runs capped at 12; Extra Life / Ice Man negate a wicket once (global-armed vs
+    this-over); Perfect Read / Wild Card bump a scoring ball within bounds; Power
+    Surge may lift a 1/2 to a four. `battle_used_any(state)` flags a modified
+    battle.
+  - `models_hitfest.HitFestManagerStat`: + `modified` column; `hitfest_stats`
+    `SCHEMA=3` sets `modified=int(battle_used_any)` (backfill re-materialises old
+    rows → modified=0).
+  - **Records quarantine:** `_apply_filters` adds `modified==0` (leaderboards);
+    `career()` adds `modified==0` to all five sub-queries; `apply_ranked` returns
+    0 for a modified battle (defence in depth — cards are never ranked anyway).
+  - `hitfest_engine`: `start()` inits `p["cards"]` when `state["power_cards"]`;
+    `_resolve_v4` applies the pending card post-sample and records `card`/`raw_runs`
+    on the delivery; `_apply_delivery` stores them. Standard play (flag off) is
+    byte-identical.
+  - `hitfest_service`: at allocation sets `state["power_cards"] = config
+    hitfest.power_cards_enabled (default False) AND not ranked` — never in Ranked.
+  - `handlers/hitfest.py`: card row in the active keyboard (active-batter-locked,
+    revision-guarded → no double activation); `card_<key>` action arms a card for
+    the next ball (does not play it).
+  - Tests: `tests/test_hitfest_powercards.py` (13 pure) + 2 DB lifecycle
+    (modified battle quarantined from leaderboard/career/RP in a dedicated chat;
+    power cards never enabled in ranked even with the config flag on). Full
+    HitFest run **167 passed** (152 + 15). Standard resolution byte-identical;
+    arcade calibration unaffected; shared engine byte-unchanged.
+
+- **Pending**: topics 36 (highlights/replay), 37 (rematch), 38 (admin dashboard).
 
 ---
 

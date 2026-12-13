@@ -17,6 +17,7 @@ from services import hitfest_intel as I
 from services import hitfest_stats as ST
 from services import hitfest_achievements as ACH
 from services import hitfest_conditions as COND
+from services import hitfest_powercards as PWR
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,16 @@ def keyboard(b):
                 for grp in ((0, 1, 2, 3), (4, 5, 6, 7))]
         if E.double_available(state):
             rows.append([btn("⚡ Double Trouble","double")])
+        # Topic 35: Arcade power-card row (only when the ruleset is active for this
+        # battle). Shown to all, but only the active batter can activate (the
+        # ownership gate rejects everyone else); each card one-shot, within the
+        # equal allowance. A card arms for the next ball — it does not play it.
+        if state.get("power_cards"):
+            cs = E.active(state).get("cards") or {}
+            if PWR.remaining(cs) > 0:
+                avail = [k for k in PWR.ORDER if k not in (cs.get("used") or [])]
+                for i in range(0, len(avail), 2):
+                    rows.append([btn(PWR.label(k), f"card_{k}") for k in avail[i:i+2]])
         rows.append([btn("Auto play over","auto")])
     elif status == "completed" and not state.get("closed"):
         # Final screen (Topic 24): real engagement buttons, native inline markup
@@ -1273,6 +1284,24 @@ async def callback(update,context):
             state["double"]=True
             E.active(state)["double_used"]=True
             ok=S.save(b)
+        elif status=="active" and action.startswith("card_"):
+            # Topic 35: arm a power card for this manager's NEXT ball (does not
+            # play the ball). Ownership/revision/deadline validated above, so only
+            # the active batter reaches here and a stale button is rejected — that,
+            # plus the one-shot ledger in activate(), prevents duplicate activation.
+            if not state.get("power_cards"):
+                await q.answer("Power cards aren't enabled here.",show_alert=True)
+                return
+            key=action[5:]
+            cs=E.active(state).setdefault("cards", PWR.new_state())
+            if not PWR.activate(cs, key, round_idx=state["round"]):
+                await q.answer("Can't activate that card now.",show_alert=True)
+                return
+            ok=S.save(b)
+            await q.answer(f"{PWR.label(key)} armed — {PWR.description(key)}",show_alert=True)
+            if ok and S.load(battle_id=bid):
+                await show(context.bot, S.load(battle_id=bid))
+            return
         elif status=="active" and (action=="auto" or action in [f"shot{i}" for i in range(len(E.SHOTS))]):
             # Steps 1–3 (ownership, battle+revision, deadline) are validated
             # above. Spectators and admins are rejected by the ownership guard —

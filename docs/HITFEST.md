@@ -514,3 +514,35 @@ than ever blocking allocation.
   value, so no one can select a favourable ranked condition. **Casual** supports
   all eight (a host menu pick that cycles 🎲 Random → the eight, or a seeded random
   draw). The committed condition shows on the lobby and the live card.
+
+## HitFest 2.0 — optional Arcade power cards (topic 35)
+
+An **isolated, experimental** ruleset (`services/hitfest_powercards.py`),
+**disabled by default** (config `hitfest.power_cards_enabled`, admin-enablable
+after validation) and **never active in Ranked**. Six cards, an equal allowance
+per participant (`ALLOWANCE_DEFAULT`), no paid advantages:
+
+- *💥 Double Impact* — the next scoring ball's runs are doubled (capped at 12).
+- *❤️ Extra Life* — survive the next wicket, once.
+- *👁 Perfect Read* — read the ball; the next scoring shot bumps up one bucket.
+- *⚡ Power Surge* — for this over, a 1 or 2 may be promoted to a four.
+- *🎲 Wild Card* — a random *beneficial* bounded effect on the next ball.
+- *🧊 Ice Man* — survive the first wicket of this over, once.
+
+Every effect is **bounded** and **one-shot**, and is applied to the
+**already-sampled** delivery outcome — the shared ball engine is never asked to
+re-sample, so standard (cards-off) resolution is **byte-identical**. Activation
+has clear timing (a pre-ball card arms for the very next ball; a pre-over card
+covers the current over) and is tracked persistently per manager in
+`state["players"][i]["cards"]`. Duplicate activation is prevented twice over: the
+one-shot `used` ledger in the model, and the revision-guarded, active-batter-only
+button in the handler.
+
+- *Separate records (no contamination).* Because a card can alter a wicket or the
+  runs — and so the battle result — any battle in which a card was used is flagged
+  `modified` on every one of its `HitFestManagerStat` rows (`hitfest_stats`
+  `SCHEMA` bump + re-materialise). **Standard leaderboards, career, ranked RP and
+  the weekly championship all exclude `modified` rows** (`_apply_filters` and
+  `career()` add `modified == 0`; `apply_ranked` refuses a modified battle). So a
+  power-card game never contaminates standard Super Over records; a future opt-in
+  Arcade view can surface the modified rows on their own.

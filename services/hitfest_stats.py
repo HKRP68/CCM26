@@ -27,9 +27,11 @@ Accuracy rules honoured (Topic 25):
     when there are no dismissals).
 """
 from services import hitfest_engine as E
+from services import hitfest_powercards as _PC
 
-SCHEMA = 2                      # extraction schema; bump to force re-materialise
+SCHEMA = 3                      # extraction schema; bump to force re-materialise
 #   v2: + final_ball_win (outright win sealed by a final-ball boundary — Ice Cold)
+#   v3: + modified (Topic 35 — a power-card battle; quarantined from standard records)
 
 
 def _is_boundary(outcome):
@@ -168,7 +170,10 @@ def _manager_row(battle, p, standings, rewards, completed_at):
         free_hit_balls=fh_balls, free_hit_runs=fh_runs, final_ball_runs=final_runs,
         final_ball_win=int(bool(outright) and final_ball_bnd),
         rank=rank, medal=medal, outright_win=outright, shared_top=shared_top,
-        podium=podium, cxp=cxp, victory_margin=margin, v=SCHEMA)
+        podium=podium, cxp=cxp, victory_margin=margin,
+        # Topic 35: a battle in which any power card was used is MODIFIED — every
+        # row of it is flagged so standard/ranked/championship queries exclude it.
+        modified=int(_PC.battle_used_any(state)), v=SCHEMA)
 
 
 def extract(battle):

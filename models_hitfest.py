@@ -78,6 +78,9 @@ class HitFestManagerStat(Base):
     podium = Column(Integer, nullable=False, default=0)        # rank ≤ 3
     cxp = Column(Integer, nullable=False, default=0)           # actually-credited CXP
     victory_margin = Column(Integer, nullable=False, default=0)  # outright winner only
+    # Topic 35: 1 when any Arcade power card was used in the battle — these rows
+    # are MODIFIED gameplay and are quarantined from every standard/ranked record.
+    modified = Column(Integer, nullable=False, default=0)
     v = Column(Integer, nullable=False, default=1)             # extraction schema version
 
     __table_args__ = (

@@ -350,6 +350,14 @@ def start(state, now):
         schedule.append(dict(kind=_bowling_kind(style), name=name, style=style,
                              hand=hand, bowler=bowler, balls=balls))
     state["schedule"] = schedule
+    # Topic 35: when the isolated Arcade power-card ruleset is active for this
+    # battle (config-enabled + Casual — the service set state["power_cards"]),
+    # give every manager the equal card hand. Standard battles never set the flag
+    # and so never enter the card path.
+    if state.get("power_cards"):
+        from services import hitfest_powercards as PC
+        for p in state["players"]:
+            p.setdefault("cards", PC.new_state())
     # Open the first manager's innings for round 0.
     if state.get("engine") == "v4" and active(state).get("trio"):
         state["innings"] = _new_innings(active(state))
@@ -416,7 +424,7 @@ def _maybe_nine(state, outcome, runs):
 def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
                     is_wicket=None, is_four=None, is_six=None, is_nine=None,
                     variation=None, length=None, off_bat=True, batter=None,
-                    how=None, source=None):
+                    how=None, source=None, card=None, raw_runs=None):
     """Commit one resolved delivery to the over, the manager aggregate and — when
     a Super Over innings is live (Topic 13) — the striker's scorecard, extras,
     strike rotation and dismissal/replacement.
@@ -448,6 +456,12 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
         delivery["variation"] = variation
     if length is not None:
         delivery["length"] = length
+    # Topic 35: record which power card(s) fired and the pre-card run value, so
+    # modified scoring is separable from the raw outcome in records and replay.
+    if card:
+        delivery["card"] = list(card)
+    if raw_runs is not None and raw_runs != runs:
+        delivery["raw_runs"] = int(raw_runs)
     p["deliveries"].append(delivery)
     # Miss streak: a timeout extends it, a manual shot clears it. The Auto-play
     # button (a deliberate choice) leaves the streak untouched.
@@ -627,6 +641,15 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
         free_hit=_free_hit_over(over), delivery_repeat=repeat,
         history=history, striker_key=se["i"],
         boundary_reference=COND.boundary_reference(state.get("condition")))
+    # Topic 35: apply any armed/pending power card to the ALREADY-sampled outcome
+    # (never re-sampling the engine). Records the pre-card value as raw_runs and
+    # which card fired, so modified scoring is separable from raw.
+    card_fired, raw_runs = [], int(oc.get("runs") or 0)
+    if state.get("power_cards"):
+        from services import hitfest_powercards as PC
+        cs = p.setdefault("cards", PC.new_state())
+        crng = random.Random(f"{state.get('alloc_seed')}:card:{state.get('delivery_seq', 0)}")
+        oc, card_fired, raw_runs = PC.apply(cs, oc, round_idx=state["round"], rng=crng)
     t = oc.get("type")
     runs = int(oc.get("runs") or 0)
     is_wicket = bool(oc.get("batter_out")) or t == "wicket"
@@ -650,7 +673,8 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
         state, p, outcome=outcome, runs=runs, legal=legal, manual=manual, shot=shot,
         is_wicket=is_wicket, is_four=(outcome == "4"), is_six=(outcome == "6"),
         is_nine=(outcome == "9"), variation=variation, length=length,
-        off_bat=off_bat, batter=se["i"], how=how, source=source)
+        off_bat=off_bat, batter=se["i"], how=how, source=source,
+        card=card_fired, raw_runs=raw_runs)
 
 
 def over_done(state):

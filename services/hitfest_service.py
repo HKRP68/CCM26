@@ -177,6 +177,16 @@ def next_phase(b, now):
             eff = COND.effects(key)
             if eff.get("pitch"):
                 state["pitch"] = eff["pitch"]      # one source of truth for pitch
+        # Topic 35: the isolated Arcade power-card ruleset is active only when
+        # admin-enabled in config AND the battle is Casual — NEVER in Ranked.
+        # Decided once here and frozen on the battle; the engine reads the flag.
+        if "power_cards" not in state:
+            try:
+                from services import community_config_service as _CC
+                enabled = bool(_CC.get("hitfest.power_cards_enabled", False))
+            except Exception:
+                enabled = False
+            state["power_cards"] = bool(enabled and not state.get("ranked"))
         E.allocate(state, seed=b["id"])            # real 92+ players only
         if E.alloc_blocked(state):
             # Elite pool can't supply a valid trio-per-manager + bowlers — report
@@ -374,8 +384,12 @@ def _season_keys(now=None):
 
 
 def _apply_filters(q, *, chat, window=None, mode=None, format=None,
-                   ranked=None, manual_only=False, now=None):
+                   ranked=None, manual_only=False, now=None, include_modified=False):
     q = q.filter(HitFestManagerStat.chat_id == chat)
+    # Topic 35: power-card (MODIFIED) battles are quarantined from standard
+    # leaderboards unless a caller explicitly opts into an Arcade view.
+    if not include_modified:
+        q = q.filter(HitFestManagerStat.modified == 0)
     if window in ("season", "prev_season"):
         cur, prev = _season_keys(now)
         q = q.filter(HitFestManagerStat.season_key == (cur if window == "season" else prev))
@@ -637,19 +651,20 @@ def career(manager_id, chat):
             func.sum(M.over36), func.sum(M.six_sixes_overs),
             func.max(M.longest_six_streak), func.max(M.longest_boundary_streak),
             func.sum(M.over30), func.sum(M.final_ball_win))
-            .filter(M.manager_id == manager_id, M.chat_id == chat)).one()
+            # Topic 35: career is a STANDARD record — exclude power-card battles.
+            .filter(M.manager_id == manager_id, M.chat_id == chat, M.modified == 0)).one()
         played = int(agg[0] or 0)
         if not played:
             return None
         golds = int(s.query(func.count()).filter(M.manager_id == manager_id,
-                    M.chat_id == chat, M.medal == 1).scalar() or 0)
+                    M.chat_id == chat, M.modified == 0, M.medal == 1).scalar() or 0)
         silvers = int(s.query(func.count()).filter(M.manager_id == manager_id,
-                      M.chat_id == chat, M.medal == 2).scalar() or 0)
+                      M.chat_id == chat, M.modified == 0, M.medal == 2).scalar() or 0)
         bronzes = int(s.query(func.count()).filter(M.manager_id == manager_id,
-                      M.chat_id == chat, M.medal == 3).scalar() or 0)
+                      M.chat_id == chat, M.modified == 0, M.medal == 3).scalar() or 0)
         # Recent form: last N placements, newest first.
         recent = (s.query(M.rank, M.medal, M.n_players)
-                  .filter(M.manager_id == manager_id, M.chat_id == chat)
+                  .filter(M.manager_id == manager_id, M.chat_id == chat, M.modified == 0)
                   .order_by(M.completed_at.desc(), M.battle_id.desc()).limit(8).all())
         name_tg = _latest_names(s, chat, [manager_id]).get(manager_id, ("?", 0))
         wins = int(agg[1] or 0)
@@ -723,6 +738,11 @@ def apply_ranked(battle):
         return 0
     state = battle.get("state") or {}
     if not state.get("ranked") or not MO.ranked_eligible(state.get("format")):
+        return 0
+    # Topic 35 defence in depth: a power-card (MODIFIED) battle never earns RP,
+    # even if some future path left the ranked flag set.
+    from services import hitfest_powercards as _PC
+    if _PC.battle_used_any(state):
         return 0
     standings = E.standings(state)
     elig = [(rk, p) for rk, p in standings if E.manual_ok(p)]
