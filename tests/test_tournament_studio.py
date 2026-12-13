@@ -435,6 +435,48 @@ def test_stage_publication_outbox_is_deduplicated(database, monkeypatch):
         assert session.get(Tournament, tid).schedule_generated is False
 
 
+@pytest.mark.parametrize("automatic", [False, True])
+def test_later_stage_publication_with_channels(database, monkeypatch, automatic):
+    from models import TournamentChannelPost
+    from services import tournament_channels as channels
+
+    monkeypatch.setattr(channels, "fallback_card", lambda caption: b"card")
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="Initial League", teams=4, format="single", qualification={"overall": 3}),
+            dict(name="Next League", teams=3, format="single", automatic=automatic,
+                 carry={"mode": "rank", "bonuses": [2, 1, 0]}),
+        ])
+        tid = tour.id
+        assert studio.publish(session, tid, 1) == 6
+        # Enable channels for the transition, which exercises the code path
+        # skipped by earlier tests without configured publication channels.
+        channels.set_channels(tour, "@studio_test")
+        finish_stage(session, studio.active_stage(session, tid))
+        first, following = studio.stages(session, tid)
+        assert first.state == "completed"
+        if not automatic:
+            assert following.state == "ready"
+            assert studio.publish(session, tid, 2) == 3
+        assert following.state == "active"
+        assert studio.match_query(session, following).count() == 3
+        session.commit()
+
+    with Session(database, autoflush=False) as session:
+        first, following = studio.stages(session, tid)
+        posts = session.query(TournamentChannelPost).filter_by(
+            tournament_id=tid, kind="stage", chat_id="@studio_test").filter(
+            TournamentChannelPost.event_key.like(f"studio:{following.id}:%")).all()
+        by_kind = {post.event_key.rsplit(":", 1)[-1]: post.caption for post in posts}
+        assert len(posts) == 3
+        assert set(by_kind) == {"qualified", "eliminated", "fixtures"}
+        assert "starting points" in by_kind["qualified"]
+        assert "3 fixtures" in by_kind["fixtures"]
+        assert studio.publish(session, tid, 2) == 0
+        assert session.query(TournamentChannelPost).filter_by(
+            tournament_id=tid, kind="stage").count() == 3
+
+
 def test_create_studio_tournament_from_admin_team_selection(database, monkeypatch):
     from admin import app
     import admin

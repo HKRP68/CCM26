@@ -818,7 +818,7 @@ def set_adjustment(session, tid, stage_id, team_id, adjustment, *, reason, actor
 
 
 def _announce_publication(session, tour, stage, ids, bonuses, pots, fixtures):
-    from models import TournamentTeam
+    from models import TournamentStage, TournamentTeam
     from services import tournament_channels as channels
 
     if not channels.channels(tour):
