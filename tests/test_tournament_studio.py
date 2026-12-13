@@ -647,3 +647,65 @@ def test_new_stage_inherits_preferred_pitch_policy(database):
         stage = studio.active_stage(session, tour.id)
         assert tour.pitch_mode == "tour_preferred"
         assert {f.pitch_type for f in studio.match_query(session, stage).all()} <= {"Green", "Dry"}
+
+
+def test_super8_round_pitch_regeneration_preserves_schedule(database):
+    from random import Random
+    from models import TournamentMatch
+    from services.league_schedule_service import FIXTURE_PITCHES
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 8, plan=[dict(name="Super 8", teams=8,
+            format="single", pitch="Flat", pitch_mode="fixture")])
+        assert studio.publish(session, tour.id, 1) == 28
+        stage = studio.active_stage(session, tour.id)
+        rows = studio.match_query(session, stage).order_by(TournamentMatch.match_no).all()
+        def snapshot(f):
+            return (f.match_no, f.round_no, f.team1_id, f.team2_id, f.home_team_id,
+                    f.venue, f.status, f.winner_team_id, f.inn1_runs, f.inn2_runs)
+        before = {f.id: snapshot(f) for f in rows}
+        revision = stage.source_revision
+        plan = studio.regenerate_round_pitches(session, tour.id, 1,
+                                             expected_revision=revision, rng=Random(7))
+        assert plan["fixtures"] == 28
+        assert set(plan["pitches"].values()) == set(FIXTURE_PITCHES)
+        assert len(plan["pitches"]) == 7
+        assert tour.pitch_mode == stage.config["pitch_mode"] == "round"
+        assert "pitch" not in stage.config
+        assert {f.id: snapshot(f) for f in rows} == before
+        assert all(f.pitch_type == plan["pitches"][f.round_no] for f in rows)
+        with pytest.raises(ValueError, match="stage has changed"):
+            studio.regenerate_round_pitches(session, tour.id, 1, expected_revision=revision)
+        result(session, rows[0])
+        frozen = {f.id: f.pitch_type for f in rows if f.round_no == 1}
+        before = {f.id: snapshot(f) for f in rows}
+        next_plan = studio.regenerate_round_pitches(session, tour.id, 1,
+            expected_revision=stage.source_revision, rng=Random(17))
+        assert next_plan["fixtures"] == 24
+        assert set(next_plan["locked_rounds"]) == {1}
+        assert all(f.pitch_type == frozen[f.id] for f in rows if f.id in frozen)
+        assert {f.id: snapshot(f) for f in rows} == before
+        session.commit()
+
+
+def test_upcoming_stage_round_pitch_policy_does_not_change_active_stage(database):
+    from random import Random
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="Initial League", teams=4, format="single", qualification={"overall": 3},
+                 pitch="Flat"),
+            dict(name="Super stage", teams=3, format="single", pitch="Green"),
+        ])
+        studio.publish(session, tour.id, 1)
+        first, following = studio.stages(session, tour.id)
+        assert studio.regenerate_round_pitches(session, tour.id, 2,
+            expected_revision=following.source_revision, rng=Random(7)) is None
+        assert following.config["pitch_mode"] == "round"
+        assert "pitch" not in following.config
+        assert tour.pitch_mode == "fixture"
+        assert all(f.pitch_type == "Flat" for f in studio.match_query(session, first))
+        finish_stage(session, first)
+        assert studio.publish(session, tour.id, 2) == 3
+        assert len({f.pitch_type for f in studio.match_query(session, following)}) == 3
+        assert all(f.pitch_type == "Flat" for f in studio.match_query(session, first))

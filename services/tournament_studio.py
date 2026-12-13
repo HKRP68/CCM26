@@ -626,7 +626,7 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
     from services.tournament_match_settings import playoff_settings, is_playoff
 
     config = stage.config
-    rng = Random(f"{config.get('seed', 0)}:{fixtures[0].match_no if fixtures else 0}")
+    rng = Random(f"{config.get('pitch_seed', config.get('seed', 0))}:{fixtures[0].match_no if fixtures else 0}")
     mode = config.get("pitch_mode") or ("fixture" if config.get("pitch") else
                                         tour.pitch_mode or scheduler.PITCH_MODE_HOST)
     if not extending:
@@ -643,6 +643,8 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
     round_usage = Counter()
     seen_rounds = set()
     for f in history:
+        if f.tournament_stage_id != stage.id:
+            continue
         key = (f.tournament_stage_id, f.round_no)
         if f.pitch_type in scheduler.FIXTURE_PITCHES and key not in seen_rounds:
             seen_rounds.add(key)
@@ -683,6 +685,94 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
         pitches = scheduler.plan_preferred_pitches(slots, scheduler.preferred_pct(tour), rng=rng)
         for f in preferred:
             f.pitch_type = pitches[id(f)]
+
+
+def regenerate_round_pitches(session, tid, position, *, expected_revision, actor=None, rng=None):
+    """Randomize one surface per unstarted round in the selected league stage.
+
+    A started round retains its historical surface. No fixture is deleted,
+    rescheduled, or re-qualified; membership and release state stay intact.
+    """
+    from random import SystemRandom
+    from models import TournamentMatch
+    from sqlalchemy.orm import defer
+
+    tour = _lock(session, tid)
+    stage = next((s for s in stages(session, tid) if s.position == position), None)
+    if (not stage or stage.config.get("format") not in LEAGUE_FORMATS
+            or tour.status in {"completed", "cancelled"}):
+        raise ValueError("Choose a league stage in an ongoing tournament.")
+    if stage.source_revision != expected_revision:
+        raise ValueError("The stage has changed. Reload before regenerating pitches.")
+    config = dict(stage.config)
+    previous_mode = config.get("pitch_mode") or tour.pitch_mode
+    previous_pitch = config.pop("pitch", None)
+    config["pitch_mode"] = scheduler.PITCH_MODE_ROUND
+    rng = rng or SystemRandom()
+    config["pitch_seed"] = rng.randrange(2**63)
+    if stage.state in {"draft", "locked", "ready", "awaiting qualification"}:
+        # Upcoming stages have no fixtures yet; publication will use this mode.
+        stage.config = config
+        stage.source_revision += 1
+        _event(session, stage, "round pitch policy configured", actor=actor,
+               previous_mode=previous_mode, previous_pitch=previous_pitch)
+        session.flush()
+        return None
+    if stage.state != "active":
+        raise ValueError("Completed or archived stages cannot be changed.")
+    rows = (match_query(session, stage).options(defer(TournamentMatch.scorecard_json))
+            .order_by(TournamentMatch.round_no, TournamentMatch.match_no, TournamentMatch.id)
+            .populate_existing().with_for_update().all())
+    rounds = {}
+    for fx in rows:
+        if fx.stage not in scheduler.LEAGUE_STAGES or not fx.round_no:
+            raise ValueError("Every fixture must belong to a numbered league round.")
+        rounds.setdefault(fx.round_no, []).append(fx)
+    if not rounds:
+        raise ValueError("No published fixtures to regenerate.")
+    usage = Counter()
+    frozen, todo = {}, []
+    for no, fixtures in rounds.items():
+        started = [f for f in fixtures if f.status != "scheduled" or f.match_id is not None]
+        if started:
+            pitches = {f.pitch_type for f in fixtures}
+            if len(pitches) != 1 or not pitches.issubset(scheduler.FIXTURE_PITCHES):
+                raise ValueError(f"Round {no} has started without a shared valid pitch. "
+                                 "Cannot change its historical conditions.")
+            pitch = next(iter(pitches))
+            frozen[no] = pitch
+            usage[pitch] += 1
+        else:
+            todo.append(no)
+    if not todo:
+        raise ValueError("Every round has started; there are no pitches to regenerate.")
+    plan = {}
+    for no in todo:
+        least = min(usage[p] for p in scheduler.FIXTURE_PITCHES)
+        pitch = rng.choice([p for p in scheduler.FIXTURE_PITCHES if usage[p] == least])
+        plan[no] = pitch
+        usage[pitch] += 1
+    # Ensure a complete reroll is visibly new when possible, while keeping
+    # the balanced pitch counts unchanged.
+    if len(todo) > 1 and all(all(f.pitch_type == plan[no] for f in rounds[no]) for no in todo):
+        first = todo[0]
+        other = next((no for no in todo[1:] if plan[no] != plan[first]), None)
+        if other is not None:
+            plan[first], plan[other] = plan[other], plan[first]
+    old = {str(no): sorted({f.pitch_type or "Unassigned" for f in rounds[no]}) for no in todo}
+    for no, pitch in plan.items():
+        for fx in rounds[no]:
+            fx.pitch_type = pitch
+    stage.config = config
+    tour.pitch_mode = scheduler.PITCH_MODE_ROUND
+    stage.source_revision += 1
+    _event(session, stage, "round pitches regenerated", actor=actor,
+           previous_mode=previous_mode, previous_pitch=previous_pitch,
+           previous=old, pitches={str(no): p for no, p in plan.items()},
+           locked_rounds={str(no): p for no, p in frozen.items()})
+    session.flush()
+    return dict(pitches=plan, locked_rounds=frozen,
+                fixtures=sum(len(rounds[no]) for no in plan))
 
 
 def advance(session, tid):

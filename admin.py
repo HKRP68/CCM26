@@ -19715,6 +19715,16 @@ def _save_tournament_stage(db, t, action):
         count = studio.publish(db, t.id, position, actor=session.get("admin_user", "admin"), manual_ids=ids,
                        expected_revision=int(request.form["revision"]))
         flash(f"Generated {count} fixtures." if count else "Stage fixtures are already saved.", "success")
+    elif action == "regenerate_round_pitches":
+        plan = studio.regenerate_round_pitches(
+            db, t.id, position, expected_revision=int(request.form["revision"]),
+            actor=session.get("admin_user", "admin"))
+        if plan is None:
+            flash("Random shared round pitches will be assigned when this stage is published.", "success")
+        else:
+            flash(f"Regenerated {len(plan['pitches'])} rounds ({plan['fixtures']} fixtures); "
+                  f"{len(plan['locked_rounds'])} started rounds protected. " +
+                  " · ".join(f"R{no}: {pitch}" for no, pitch in plan["pitches"].items()), "success")
     elif action == "extend_league":
         from services import tournament_league_extension
         count = tournament_league_extension.extend(
