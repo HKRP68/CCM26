@@ -106,6 +106,7 @@ DEFAULTS = {
         "registration_seconds": 90,
         "max_participants": 10,
         "shot_seconds": 40,
+        "message_mode": "live",
         "afk_misses": 3,
         "afk_seconds": 2,
         "pin_retain_seconds": 300,

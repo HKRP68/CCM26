@@ -387,7 +387,7 @@ def _d_standings(s, status):
     overs = int(s.get("overs", 1))
     for rank, p in E.standings(s):
         done = len(p.get("rounds") or [])
-        st = ("Finished" if final or done >= overs
+        st = ("Forfeited" if p.get("forfeited") else "Finished" if final or done >= overs
               else "Batting" if p["tg"] == active_tg else "Waiting")
         rows.append([R.cell(str(rank)), R.cell(R.mention(p["name"], p["tg"])),
                      R.cell(R.bold(str(E.total(p))), align="right"),
@@ -660,7 +660,7 @@ def _render_preplay(b, blocks, lines):
     blocks.append(R.table(rows, bordered=True, compact=True))
 
 
-def _render_active(b, blocks, lines):
+def _render_active(b, blocks, lines, *, ping=False):
     s = b["state"]
     p = E.active(s)
     inn = s.get("innings")
@@ -673,7 +673,7 @@ def _render_active(b, blocks, lines):
         score_txt = f'{inn["runs"]}/{inn["wkts"]} ({A.over_notation(inn["legal"])})'
     else:   # v1/v2 record fallback
         score_txt = f'{E.total(p)}/{p["wickets"]} ({A.over_notation(p["balls"])})'
-    blocks.append(R.paragraph([R.bold("🏏 NOW BATTING: "), R.mention(R.bold(p["name"]), p["tg"]),
+    blocks.append(R.paragraph([R.bold("🏏 NOW BATTING: "), (R.mention(R.bold(p["name"]), p["tg"]) if ping else R.bold(p["name"])),
                                f'  ·  Manager {idx}/{n}']))
     lines.append(f'NOW BATTING: {p["name"]} · Manager {idx}/{n}')
     totline = [R.bold(score_txt)]
@@ -834,7 +834,7 @@ def _render_result(b, blocks, lines):
     head = _POST_HEADLINE.get(status, "Finalizing rewards…")
     # Podium only once results are in; never announce a winner before then.
     ordered = E.standings(s)
-    if ordered:
+    if ordered and ordered[0][0] == 1:
         champ, cp = ordered[0]
         if final or status in ("results", "rewarding", "awards"):
             blocks.append(R.pullquote([f'🏆 {cp["name"]} — {E.total(cp)}'],
@@ -1037,6 +1037,136 @@ async def _pin_cleanup(bot, b):
     S.message_ids(b, deadline=0, state_json=json.dumps(s))
 
 
+def _live_mode(state):
+    # Pre-2.1 in-flight battles retain the original presentation.
+    mode = state.get("message_mode", "minimal")
+    return mode if mode in ("live", "compact", "minimal") else "minimal"
+
+
+def _live_identity(state):
+    turn = f'{state.get("round", 0)}:{E.active(state)["tg"]}'
+    key = turn if _live_mode(state) == "compact" else f'{turn}:{state.get("delivery_seq", 0)}'
+    return turn, key
+
+
+async def _retire_live_keyboard(bot, chat, mid, centre):
+    if mid and mid != centre:
+        try:
+            await bot.edit_message_reply_markup(chat_id=chat, message_id=mid, reply_markup=None)
+        except TelegramError:
+            logger.info("HitFest old keyboard retirement failed for %s/%s", chat, mid)
+            # Revision and message-id checks still reject the old buttons.
+
+
+def _live_card_view(b, new_turn):
+    s = b["state"]
+    p = E.active(s)
+    title = f'⚡ HITFEST #{b["id"]} · ROUND {s["round"]+1}/{s["overs"]}'
+    blocks = [R.heading(title, 3)]
+    lines = []
+    if new_turn:
+        last = s.get("last_turn") or {}
+        if last:
+            summary = (f'🏁 OVER COMPLETE — {last["name"]}: {last["runs"]}/{last["wickets"]}'
+                       f' ({A.over_notation(last["balls"])}) · {last["total"]} total')
+            if last.get("forfeited"):
+                summary += " · Forfeited"
+            balls = last.get("timeline")
+            if balls:
+                summary += " · " + balls
+            blocks.append(R.paragraph([R.bold(summary)]))
+            lines.append(summary)
+            if last.get("round") != s.get("round"):
+                standings = " | ".join(f'{r}. {m["name"]} {E.total(m)}' for r,m in E.standings(s))
+                roundline = f'🏆 ROUND {last["round"]+1} COMPLETE · ' + standings
+                blocks.append(R.paragraph([R.bold(roundline)]))
+                lines.append(roundline)
+        blocks.append(R.paragraph([R.bold("🔔 YOU'RE UP, "), R.mention(R.bold(p["name"]), p["tg"])]))
+        trio = "⚔️ Power trio: " + _trio_label(p)
+        blocks.append(R.paragraph(trio))
+        lines.append(trio)
+    _render_active(b, blocks, lines)
+    fallback = _fallback_html(title, lines)
+    if new_turn:
+        fallback = (f'<b>🔔 YOU\'RE UP, <a href="tg://user?id={int(p["tg"])}">'
+                    f'{html.escape(p["name"])}</a>!</b>\n' + fallback)
+    return blocks, fallback
+
+
+async def _edit_live_card(bot, chat, mid, blocks, fallback, markup):
+    try:
+        if not await R.edit_rich_message(bot, chat, mid, blocks, reply_markup=markup,
+                                         fallback_text=fallback):
+            await bot.edit_message_text(fallback, chat_id=chat, message_id=mid,
+                                        parse_mode="HTML", reply_markup=markup,
+                                        disable_web_page_preview=True)
+    except BadRequest as exc:
+        if "not modified" not in str(exc).lower():
+            raise
+
+
+async def _publish_live_card(bot, b, markup):
+    """One new card per delivery (or turn in compact mode). An intent is
+    persisted before sending: after an ambiguous failure/restart, use the
+    known pinned message rather than send the same delivery twice."""
+    s = b["state"]
+    turn, key = _live_identity(s)
+    old = s.get("live_card") or {}
+    same = old.get("key") == key
+    new_turn = old.get("turn") != turn
+    chat = b["chat"]
+    if same:
+        mid = old.get("msg") or b["score"]
+        blocks, fallback = _live_card_view(b, False)
+        try:
+            await _edit_live_card(bot, chat, mid, blocks, fallback, markup)
+        except BadRequest as exc:
+            if not any(x in str(exc).lower() for x in ("not found", "can't be edited", "message_id_invalid")):
+                raise
+            mid = b["score"]
+            await _edit_live_card(bot, chat, mid, blocks, fallback, markup)
+        s["live_card"] = dict(key=key, turn=turn, msg=mid)
+        return mid
+    await _retire_live_keyboard(bot, chat, old.get("msg") or b.get("control"), b["score"])
+    # Persist the send intent before calling Telegram. A transport failure may
+    # still have delivered the card; never blindly repeat the send.
+    s["live_card"] = dict(key=key, turn=turn, msg=None)
+    if not S.message_ids(b, state_json=json.dumps(s)):
+        return None
+    blocks, fallback = _live_card_view(b, new_turn)
+    reply = E.active(s).get("join_reply_id") if new_turn else None
+    msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=markup,
+                                    reply_to_message_id=reply, strict_transport=True)
+    mid = msg.message_id
+    s["live_card"]["msg"] = mid
+    if not S.message_ids(b, state_json=json.dumps(s), control_message=mid):
+        return None
+    return mid
+
+
+async def _publish_final_notice(bot, b):
+    # The canonical final card is authoritative. One additional result notice
+    # brings it back to the bottom of the conversation; no duplicate buttons.
+    s = b["state"]
+    if s.get("final_notice_attempted"):
+        return
+    s["final_notice_attempted"] = True
+    if not S.message_ids(b, state_json=json.dumps(s)):
+        return
+    title = f'🏆 HITFEST #{b["id"]} — FINAL RESULTS'
+    lines = [f'{r}. {p["name"]} — {E.total(p)}' + (" · Forfeited" if p.get("forfeited") else "")
+             for r,p in E.standings(s)]
+    last = s.get("last_turn") or {}
+    if last:
+        lines.insert(0, f'🏁 Final over — {last["name"]}: {last["runs"]}/{last["wickets"]}')
+    blocks = [R.heading(title, 3)] + [R.paragraph(line) for line in lines]
+    try:
+        await R.send_rich_message(bot, b["chat"], blocks, _fallback_html(title, lines),
+                                  strict_transport=True)
+    except (TelegramError, asyncio.TimeoutError):
+        logger.info("HitFest final notice unavailable; canonical result remains", exc_info=True)
+
+
 async def publish(bot, b):
     # One canonical battle message: the rich card carries the native inline
     # keyboard (buttons outside the text), edited in place — never re-posted
@@ -1044,13 +1174,15 @@ async def publish(bot, b):
     blocks, fallback = render(b)
     chat = b["chat"]
     markup = keyboard(b)
+    dual = b["status"] == "active" and _live_mode(b["state"]) != "minimal"
+    centre_markup = None if dual else markup
     mid = b["score"]
     if mid:
         try:
             if not await R.edit_rich_message(bot, chat, mid, blocks,
-                                             reply_markup=markup, fallback_text=fallback):
+                                             reply_markup=centre_markup, fallback_text=fallback):
                 await bot.edit_message_text(fallback, chat_id=chat, message_id=mid,
-                                            parse_mode="HTML", reply_markup=markup,
+                                            parse_mode="HTML", reply_markup=centre_markup,
                                             disable_web_page_preview=True)
         except BadRequest as exc:
             low = str(exc).lower()
@@ -1061,7 +1193,7 @@ async def publish(bot, b):
             else:
                 raise
     if not mid:
-        msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=markup)
+        msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=centre_markup)
         if not S.message_ids(b, score_message=msg.message_id):
             return
         b["score"] = msg.message_id
@@ -1072,6 +1204,19 @@ async def publish(bot, b):
     state_dirty |= await _sync_pins(bot, b)
     state_dirty |= await _sync_polls(bot, b)
     values = {"rendered_revision": b["revision"]}
+    if dual:
+        current = await _publish_live_card(bot, b, markup)
+        if current is None:
+            return  # optimistic revision lost; never start an unpublished timer
+        values["control_message"] = current
+        b["control"] = current
+    elif b["status"] != "active" and b["state"].get("message_mode"):
+        await _retire_live_keyboard(bot, b["chat"], b.get("control"), b["score"])
+        values["control_message"] = None
+        b["control"] = None
+        if b["status"] == "completed" and _live_mode(b["state"]) != "minimal":
+            await _publish_final_notice(bot, b)
+            state_dirty = True
     pred = b["state"].get("prediction_poll") or {}
     if b["status"] in E.TERMINAL and pred.get("poll_id") and not pred.get("closed"):
         values["rendered_revision"] = -1  # retry even after the slot is released
@@ -1118,6 +1263,7 @@ async def command(update,context):
         if busy is not None:
             await update.effective_message.reply_text(_busy_text(busy))
             return
+        creator["join_reply_id"] = getattr(update.effective_message, "message_id", None)
         b = S.create(chat,update.effective_user.id,creator) or S.load(chat=chat)
         if not b:
             await update.effective_message.reply_text("Finish your current match before starting HitFest.")
@@ -1141,7 +1287,7 @@ def _replay_text(b):
     s = b["state"]
     head = f'🎬 HITFEST #{b["id"]} REPLAY'
     ordered = E.standings(s)
-    if ordered:
+    if ordered and ordered[0][0] == 1:
         champ = ordered[0][1]
         head += f'\n🏆 {champ["name"]} — {E.total(champ)}'
     bits = [a["label"] for a in D.round_achievements(s)[-4:]]
@@ -1268,6 +1414,10 @@ async def callback(update,context):
             await q.answer("This control is no longer valid.",show_alert=True)
             return
         state,status = b["state"],b["status"]
+        if status == "active" and _live_mode(state) != "minimal":
+            if not b.get("control") or q.message.message_id != b["control"]:
+                await q.answer("Old control. Use the latest delivery message.", show_alert=True)
+                return
         if action == "rules":
             await q.answer(RULES_SHORT, show_alert=True)
             return
@@ -1556,6 +1706,8 @@ def _sweep_one(bid):
             default = E.shot_seconds({"shot_seconds": _cfg("hitfest.shot_seconds", E.SHOT_SECONDS)})
             if state.get("ranked") or "shot_seconds" not in state:
                 state["shot_seconds"] = default
+            mode = _cfg("hitfest.message_mode", "live")
+            state.setdefault("message_mode", mode if mode in ("live", "compact", "minimal") else "live")
         S.next_phase(b, now)                       # instant preparation phases
     elif st == "batting_order":
         if not protected(b["chat"]):               # hold live play off a protected game

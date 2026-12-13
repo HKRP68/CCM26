@@ -112,3 +112,5 @@ Have fun, and swing big. 🏏💥
 ## HitFest 2.1 shot clock
 
 New battles use a 40-second per-delivery clock and a 40-second first-ball window. Hosts/admins can use `/hittime 10` through `/hittime 60` or `/hittime reset` during Casual setup/registration; Ranked uses the admin default. Five automatic delivery attempts maximum per manager across the battle (extras count). The sixth timeout forfeits remaining turns; committed runs remain, but no podium rewards or positive RP. No whole-over autoplay. Existing completed records are unchanged.
+
+New battles default to `live` presentation: one pinned centre plus one fresh delivery card at the bottom of chat. `compact` sends one card per turn and edits that card; `minimal` keeps only the pinned centre. Configure `message_mode` on the HitFest admin page. Old controls are retired; a failed/ambiguous delivery-card send falls back to the known pinned message instead of resending blindly. New-turn cards mention the manager and combine the preceding over/round summary. The host can be replied to using their original command message.

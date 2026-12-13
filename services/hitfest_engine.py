@@ -778,6 +778,11 @@ def finish_turn(state):
         if p.get("forfeited"):
             summary["forfeited"] = True
         p.setdefault("rounds", []).append(summary)
+    state["last_turn"] = dict(name=p["name"], round=state["round"], runs=runs,
+                              wickets=inn["wkts"] if inn is not None else sum(d.get("outcome") == "wicket" for d in state["over"]),
+                              balls=sum(bool(d.get("legal")) for d in state["over"]),
+                              total=total(p), forfeited=bool(p.get("forfeited")),
+                              timeline=" · ".join({"dot":"•", "wicket":"W", "wide":"WD", "noball":"NB"}.get(d.get("outcome"), str(d.get("outcome", ""))) for d in state["over"]))
     state["over"] = []
     state["double"] = False
     state["innings"] = None
