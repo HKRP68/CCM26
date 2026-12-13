@@ -206,7 +206,7 @@ def _delivery_deadline(state, now):
     """Per-delivery committed deadline: a longer preparation window for the first
     ball of a manager's over, the shot clock for every subsequent delivery."""
     first = not (state.get("over") or [])
-    return now + (E.PREP_SECONDS if first else E.SHOT_SECONDS)
+    return now + (E.PREP_SECONDS if first else E.shot_seconds(state))
 
 
 def cmu_busy(user_db_id):
@@ -302,7 +302,7 @@ def keyboard(b):
                 avail = [k for k in PWR.ORDER if k not in (cs.get("used") or [])]
                 for i in range(0, len(avail), 2):
                     rows.append([btn(PWR.label(k), f"card_{k}") for k in avail[i:i+2]])
-        rows.append([btn("Auto play over","auto")])
+        # No whole-over autoplay: every timeout consumes one of five attempts.
     elif status == "completed" and not state.get("closed"):
         # Final screen (Topic 37): the confirmed keyboard — every button
         # functional, native inline markup outside the text. Rematch opens a fresh
@@ -799,7 +799,7 @@ def _render_active(b, blocks, lines):
     hint = _shot_hint(s, variation, length)
     free = " · 🆓 FREE HIT" if A.free_hit_now(s) else ""
     nextball = f'{variation}' + (f' · {length}' if length else '')
-    remaining = (max(0, b["deadline"] - int(time.time())) if b["deadline"] else E.SHOT_SECONDS)
+    remaining = (max(0, b["deadline"] - int(time.time())) if b["deadline"] else (E.PREP_SECONDS if not s.get("over") else E.shot_seconds(s)))
     blocks.append(R.paragraph([R.bold("🎯 "), f'{bowler}{fig_txt}']))
     blocks.append(R.paragraph([R.bold("NEXT BALL: "), f'{nextball} · ⏱ {remaining}s{free}']
                               + ([f'  ({hint})'] if hint else [])))
@@ -811,9 +811,14 @@ def _render_active(b, blocks, lines):
         lead = A.lead_line(s, p)
         blocks.append(R.paragraph(lead))
         lines.append(lead)
-    if E.is_afk(p, s.get("afk_misses", E.AFK_MISSES)):
-        blocks.append(R.paragraph([R.bold("⏳ Auto-playing — manager away (missed deliveries).")]))
-        lines.append("⏳ Auto-playing — manager away.")
+    left = E.autoplay_left(p)
+    notice = f"⏱ AutoPlay remaining: {left}/{E.MAX_AUTOPLAY}"
+    if left == 0:
+        notice += " · FINAL CHANCE — next timeout forfeits remaining turns"
+    elif left <= 2:
+        notice += " · Please play manually"
+    blocks.append(R.paragraph([R.bold(notice)]))
+    lines.append(notice)
     if s.get("double"):
         raw = sum(d["runs"] for d in s["over"])
         dt = f'⚡ Double Trouble: {raw}/10 · projected {raw + E.double_adjustment(raw)}'
@@ -844,6 +849,8 @@ def _render_result(b, blocks, lines):
         credited = rewards.get(str(p["user"]))
         reward = f'  ·  +{credited} CXP' if (final and credited) else ""
         row = f'{medals.get(rank, f"{rank}.")} {p["name"]} — {E.total(p)}/{p["wickets"]} ({A.over_notation(p["balls"])}){reward}'
+        if p.get("forfeited"):
+            row += " · Forfeited"
         blocks.append(R.paragraph(row))
         lines.append(row)
     # ── MATCH AWARDS (Topic 24): evidence-based, omitted when no basis. ──
@@ -1351,6 +1358,8 @@ async def callback(update,context):
         elif status == "setup" and action in ("ranked","casual"):
             # Ranked/Casual is a config flag on the one battle, never a new lobby.
             state["ranked"] = (action == "ranked")
+            if state["ranked"]:
+                state.pop("shot_seconds", None)
             ok=S.save(b)
         elif status == "setup" and action == "cond":
             # Topic 34: Casual only — cycle the optional battle condition
@@ -1447,15 +1456,12 @@ async def callback(update,context):
             if ok and S.load(battle_id=bid):
                 await show(context.bot, S.load(battle_id=bid))
             return
-        elif status=="active" and (action=="auto" or action in [f"shot{i}" for i in range(len(E.SHOTS))]):
+        elif status=="active" and action in [f"shot{i}" for i in range(len(E.SHOTS))]:
             # Steps 1–3 (ownership, battle+revision, deadline) are validated
             # above. Spectators and admins are rejected by the ownership guard —
             # only the authorised manager reaches here. Resolve + persist exactly
             # this one delivery (steps 4–9); publish commits the next (step 10).
-            if action=="auto":
-                E.auto_over(state)              # the manager's own choice to skip ahead
-            else:
-                E.simulate(state,E.SHOTS[int(action[4:])], source="manual")
+            E.simulate(state,E.SHOTS[int(action[4:])], source="manual")
             # Major-event GIF (Topic 21, config-gated): detect from the over
             # BEFORE advance clears it; fired after the canonical card updates.
             _achs = D.over_achievements(state["over"])
@@ -1546,7 +1552,10 @@ def _sweep_one(bid):
             S.save(b, "cancelled", 0)
     elif st in ("reg_closed", "allocation"):
         if st == "allocation":
-            b["state"].update(afk_misses=afk_misses(), afk_seconds=afk_seconds())
+            state = b["state"]
+            default = E.shot_seconds({"shot_seconds": _cfg("hitfest.shot_seconds", E.SHOT_SECONDS)})
+            if state.get("ranked") or "shot_seconds" not in state:
+                state["shot_seconds"] = default
         S.next_phase(b, now)                       # instant preparation phases
     elif st == "batting_order":
         if not protected(b["chat"]):               # hold live play off a protected game
@@ -1577,16 +1586,17 @@ def _sweep_one(bid):
             # A missed delivery during live play: auto-play ONLY this ball
             # (marked auto-played) and continue — never auto-play the rest of the
             # over for one miss.
-            E.auto_delivery(state, source="timeout")
-            if E.over_done(state):
+            p = E.active(state)
+            if E.autoplay_left(p) == 0:
+                p["forfeited"] = True
+                p["forfeit_reason"] = "autoplay_limit"
                 S.advance(b, now)
             else:
-                # Configurable AFK handling: after repeated misses fast-forward
-                # the manager's remaining balls on a short clock, still one at a
-                # time and each marked auto-played; otherwise give a fresh full
-                # shot clock so a returning manager keeps control of the next ball.
-                afk = E.is_afk(E.active(state), state.get("afk_misses", E.AFK_MISSES))
-                S.save(b, "active", (now + state.get("afk_seconds", 2)) if afk else 0)
+                E.auto_delivery(state, source="timeout")
+                if E.over_done(state):
+                    S.advance(b, now)
+                else:
+                    S.save(b, "active", 0)
     elif st in ("results", "rewarding", "awards"):
         S.next_phase(b, now)                       # async reward/award tail
     elif st == "completed" and b["progression_pending"]:
@@ -1695,8 +1705,46 @@ async def cancel(update,context):
         await show(context.bot,S.load(battle_id=b["id"]))
 
 
+async def hittime(update, context):
+    chat = update.effective_chat.id
+    msg = update.effective_message
+    if not allowed(chat):
+        return
+    async with lock(chat):
+        b = S.load(chat=chat)
+        default = E.shot_seconds({"shot_seconds": _cfg("hitfest.shot_seconds", E.SHOT_SECONDS)})
+        if not context.args:
+            current = E.shot_seconds(b["state"]) if b and "shot_seconds" in b["state"] else default
+            await msg.reply_text(f"⏱ HitFest shot clock: {current}s · /hittime 10–60 or /hittime reset")
+            return
+        if not b or b["status"] not in ("setup", "registration") or b["state"].get("ranked"):
+            await msg.reply_text("Timer changes are allowed only before a Casual battle starts.")
+            return
+        uid = update.effective_user.id
+        if uid != b["state"]["owner"]:
+            member = await context.bot.get_chat_member(chat, uid)
+            if member.status not in ("administrator", "creator"):
+                await msg.reply_text("Only the host or an admin can change the timer.")
+                return
+        try:
+            if len(context.args) != 1:
+                raise ValueError()
+            value = default if context.args[0].lower() == "reset" else int(context.args[0])
+            if not 10 <= value <= 60:
+                raise ValueError()
+        except ValueError:
+            await msg.reply_text("Use /hittime 10–60 or /hittime reset.")
+            return
+        b["state"]["shot_seconds"] = value
+        if S.save(b):
+            await show(context.bot, S.load(battle_id=b["id"]))
+            await msg.reply_text(f"✅ HitFest shot clock set to {value}s.")
+        else:
+            await msg.reply_text("Lobby changed; try again.")
+
+
 async def rules(update,context):
-    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, a preparation timer then 15s per delivery, two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
+    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, a preparation timer then 40s per delivery (Casual configurable; five automatic attempts maximum), two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
 
 
 # ── Records / career / rivalry screens (Topics 26–28) ────────────────────────
@@ -2509,6 +2557,7 @@ def register(app):
     app.add_handler(CommandHandler(["hitfest","batbattle","hitlive"],command))
     app.add_handler(CommandHandler("hitcancel",cancel))
     app.add_handler(CommandHandler("hitrules",rules))
+    app.add_handler(CommandHandler("hittime",hittime))
     app.add_handler(CommandHandler(["hitrecords","hittop"],records))
     app.add_handler(CommandHandler("hitstats",profile))
     app.add_handler(CommandHandler("hitvs",rivalry))

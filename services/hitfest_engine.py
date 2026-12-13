@@ -11,13 +11,32 @@ SHOTS = ("Defend", "Drive", "Cut", "Pull", "Flick", "Sweep", "Loft", "Slog")
 # Each committed deadline is a per-DELIVERY clock, never a whole-over one: a
 # single missed ball auto-plays only that ball, not the rest of the over.
 READY_SECONDS = 30      # ready check
-PREP_SECONDS = 20       # turn preparation — the first ball of a manager's over
-SHOT_SECONDS = 15       # manual shot selection, every subsequent delivery
+PREP_SECONDS = 40       # turn preparation — the first ball of a manager's over
+SHOT_SECONDS = 40       # manual shot selection, every subsequent delivery
 TURN_SECONDS = 30       # legacy per-over fallback for v1/v2 records (no innings)
 # After this many CONSECUTIVE timeout misses a manager is AFK; the sweeper may
 # fast-forward their remaining deliveries (still one ball at a time, each marked
 # auto-played) instead of waiting a full shot clock. Configurable by the caller.
 AFK_MISSES = 3
+MAX_AUTOPLAY = 5
+
+
+def shot_seconds(state):
+    try:
+        return max(10, min(60, int(state.get("shot_seconds", SHOT_SECONDS))))
+    except (TypeError, ValueError):
+        return SHOT_SECONDS
+
+
+def autoplay_used(p):
+    # Count attempts, including extras and historical voluntary auto-play.
+    return max(int(p.get("timeouts", 0)), sum(1 for d in p.get("deliveries", [])
+               if d.get("auto") or d.get("source") in ("auto", "timeout") or d.get("manual") is False))
+
+
+def autoplay_left(p):
+    return max(0, MAX_AUTOPLAY - autoplay_used(p))
+
 MAX_PARTICIPANTS = 10
 # HitFest 2.0: two wickets per round (was three in the preview).
 WICKET_LIMIT = 2
@@ -103,7 +122,7 @@ def total(p):
 
 
 def ranking_key(p):
-    return (-total(p), p["wickets"], -p["sixes"])
+    return (bool(p.get("forfeited")), -total(p), p["wickets"], -p["sixes"])
 
 
 def standings(state):
@@ -113,7 +132,7 @@ def standings(state):
     for i, p in enumerate(sorted(state["players"], key=ranking_key), 1):
         key = ranking_key(p)
         if key != previous:
-            rank = i
+            rank = max(4, i) if p.get("forfeited") else i
         result.append((rank, p))
         previous = key
     return result
@@ -750,28 +769,31 @@ def finish_turn(state):
     inn = state.get("innings")
     runs = inn["runs"] if inn is not None else sum(d["runs"] for d in state["over"])
     p["best_over"] = max(p["best_over"], runs)
-    if state["double"]:
+    if state["double"] and not p.get("forfeited"):
         p["bonus"] += double_adjustment(runs)
-    state["last"] = f'{p["name"]}: {runs} runs' + (f' ({double_adjustment(runs):+d} Double Trouble)' if state["double"] else "")
+    state["last"] = f'{p["name"]}: {runs} runs' + (" · Forfeited" if p.get("forfeited") else (f' ({double_adjustment(runs):+d} Double Trouble)' if state["double"] else ""))
     if inn is not None:
         summary = _round_summary(p, inn, state["round"])
-        summary["adjustment"] = double_adjustment(runs) if state["double"] else 0
+        summary["adjustment"] = double_adjustment(runs) if state["double"] and not p.get("forfeited") else 0
+        if p.get("forfeited"):
+            summary["forfeited"] = True
         p.setdefault("rounds", []).append(summary)
     state["over"] = []
     state["double"] = False
     state["innings"] = None
-    state["index"] += 1
-    if state["index"] >= len(state["players"]):
-        state["index"] = 0
-        state["round"] += 1
-        # Topic 23: rotate the play order each round (v4+) so batting-last — and
-        # batting with the most information — is shared equally across rounds.
-        # Per-manager data lives on the player dict and scoring is keyed by
-        # identity, so rotating the play order changes nothing but who bats when.
-        if order_rotated(state) and len(state["players"]) > 1:
-            state["players"] = state["players"][1:] + state["players"][:1]
-    if state["round"] >= state["overs"]:
-        return False
+    # Skip forfeited managers in all future rounds without adding fake balls,
+    # wickets or round summaries. The current partial innings stays recorded.
+    while True:
+        state["index"] += 1
+        if state["index"] >= len(state["players"]):
+            state["index"] = 0
+            state["round"] += 1
+            if order_rotated(state) and len(state["players"]) > 1:
+                state["players"] = state["players"][1:] + state["players"][:1]
+        if state["round"] >= state["overs"]:
+            return False
+        if not active(state).get("forfeited"):
+            break
     # Open the next manager's fresh innings for this round.
     if state.get("engine") == "v4" and active(state).get("trio"):
         state["innings"] = _new_innings(active(state))
@@ -817,7 +839,7 @@ MANUAL_FRACTION = 0.5
 
 def manual_ok(p, min_manual_fraction=MANUAL_FRACTION):
     """True when the manager played enough of their legal balls themselves."""
-    return bool(p["balls"]) and p.get("manual", 0) >= min_manual_fraction * p["balls"]
+    return not p.get("forfeited") and bool(p["balls"]) and p.get("manual", 0) >= min_manual_fraction * p["balls"]
 
 
 def reward_plan(state, min_manual_fraction=MANUAL_FRACTION):

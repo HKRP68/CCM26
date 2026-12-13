@@ -108,3 +108,7 @@ Rate, Best Over, clutch moments) and your **rewards**. From there you can:
   stats.
 
 Have fun, and swing big. 🏏💥
+
+## HitFest 2.1 shot clock
+
+New battles use a 40-second per-delivery clock and a 40-second first-ball window. Hosts/admins can use `/hittime 10` through `/hittime 60` or `/hittime reset` during Casual setup/registration; Ranked uses the admin default. Five automatic delivery attempts maximum per manager across the battle (extras count). The sixth timeout forfeits remaining turns; committed runs remain, but no podium rewards or positive RP. No whole-over autoplay. Existing completed records are unchanged.

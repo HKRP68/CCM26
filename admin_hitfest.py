@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _CONFIG_FIELDS = (
     ("registration_seconds", int), ("max_participants", int),
+    ("shot_seconds", int),
     ("afk_misses", int), ("afk_seconds", int), ("pin_retain_seconds", int),
     ("week_tz", str),
 )
@@ -123,6 +124,8 @@ def register_hitfest_admin(app, *, login_required, get_session, webapp_auth=None
                 continue
             try:
                 updates[field] = cast(raw)
+                if field == "shot_seconds" and not 10 <= updates[field] <= 60:
+                    raise ValueError("shot_seconds must be 10–60")
             except (TypeError, ValueError):
                 flash(f"Invalid value for {field}.", "error")
                 return redirect(url_for("admin_hitfest"))
