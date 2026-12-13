@@ -762,7 +762,8 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                       fielding_quality=None, bat_hand=None, chem_bond=0.0,
                       extras_mult=1.0, line=None, footwork=None,
                       stroke=None, intent=None, super_over=False, tactical_super_over=False,
-                      so_pattern=None, so_drama_context=None, so_confidence=None):
+                      so_pattern=None, so_drama_context=None, so_confidence=None,
+                      boundary_reference=None):
     """Calculate one ball outcome.
 
     pitch_wear: 0-100 (deterioration). 0 fresh; 100 fully worn.
@@ -987,7 +988,8 @@ def calculate_outcome(bowl_style, bowl_hand, variation, length, pitch_type,
                 tactical["boundaryBoost"] = super_over_boundaries.apply(
                     probs, shot=shot, pitch=pitch, tactical_score=tactical["score"],
                     bat_rating=bat_rating, bowl_rating=bowl_rating,
-                    duel_state=duel_state, free_hit=free_hit)
+                    duel_state=duel_state, free_hit=free_hit,
+                    reference=boundary_reference)
                 tactical["post"] = {k:round(v,5) for k,v in probs.items()}
                 if so_drama:
                     from engine import super_over_drama

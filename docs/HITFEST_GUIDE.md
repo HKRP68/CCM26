@@ -1,0 +1,110 @@
+# HitFest 2.0 — Player Guide
+
+**Unleash the madness.** HitFest is a fast, turn-based batting shoot-out played
+right in the group chat. You manage a trio of **real 92+ superstar** batsmen,
+pick your shots ball by ball, and chase the highest score. It's all for fun —
+HitFest has its own records and never touches your normal CMU team, matches or
+stats.
+
+> HitFest runs only in the official group (never in DMs), and only when an admin
+> has switched it on.
+
+---
+
+## Quick start
+
+1. Type **`/hitfest`** (or **`/batbattle`**) in the group.
+2. A lobby opens. Tap **Join** to get in. The host picks the **format** and
+   taps **Start** (a full lobby auto-starts).
+3. Everyone is dealt three random 92+ batsmen. On your turn, tap a **shot
+   button** for each ball.
+4. Six legal balls or two wickets end your over. Highest total wins. 🏆
+
+Each turn has a shot clock — if it runs out, the ball is auto-played for you, so
+keep an eye on your turn.
+
+---
+
+## The formats
+
+| Format | Overs | Notes |
+|--------|:-----:|-------|
+| ⚡ **Super Over** | 1 | One over, maximum destruction. |
+| 💥 **Power Bash** | 2 | Two overs, bigger totals. |
+| 🔥 **Boundary Blitz** | 3 | Three overs; batting order rotates each round. |
+| 🛣 **Street Mayhem** | 5 | Arcade ruleset — some sixes become **nines**, plus Double Trouble / Swing Ball / Powerplay twists. |
+
+Pick **Ranked** to put your rating on the line, or **Casual** for a relaxed game.
+(Street Mayhem and experimental twists don't count toward Ranked.)
+
+---
+
+## How a ball works
+
+- Each ball shows the real bowler and the delivery coming at you. Choose a shot
+  that **suits** the delivery (e.g. Loft a full ball, Sweep a leg-spinner) for
+  the best chance of a boundary — a wrong or defensive shot is far riskier.
+- **Ratings barely matter.** A 92 can out-hit a 100: it's about shot choice,
+  timing and a bit of luck, not who's got the bigger card.
+- **Two wickets** end your over early. **Wides and no-balls** don't use up a
+  legal ball, and a **free hit** can't get you out (except a run-out).
+
+---
+
+## Your commands
+
+| Command | What it does |
+|---------|--------------|
+| `/hitfest`, `/batbattle` | Open or create a battle lobby |
+| `/hitcancel` | Cancel the current lobby/battle (host or group admin) |
+| `/hitrules` | How scoring works |
+| `/hitrecords`, `/hittop` | 🏅 Records Centre — leaderboards (runs, sixes, wins, best over, strike rate, and more) with filters |
+| `/hitstats` | 📊 Your career profile (or `@someone`'s) — totals, form, batting, rivalries, achievements |
+| `/hitvs @user` | ⚔️ Head-to-head rivalry with another manager |
+| `/hitranked` | 🏆 Your Ranked points, division and the ranked leaderboard |
+| `/hittitles` | 🎖 Equip a title you've unlocked |
+| `/hitchallenges` | 🎯 Your daily & weekly challenges and progress |
+| `/hitchampions`, `/hitweekly` | 👑 This week's championship + Hall of Fame |
+| `/hitpredictstats` | 🔮 Your winner-prediction accuracy |
+| `/hitreplay` | 🎬 Replay the last battle's highlights, ball by ball |
+
+Navigation buttons on records/profile/replay screens belong to **you** — only the
+person who opened a screen can page through it.
+
+---
+
+## For spectators
+
+Not batting? You can still join the fun:
+
+- **Vote** in the winner-prediction poll before the first ball (your prediction
+  stats are tracked — see `/hitpredictstats`).
+- **React** with Telegram reactions (🔥 🚀 🐐 😂 💀) on the live battle message.
+- Watch the **Live Battle Centre** — it pins itself, updates every ball, and has
+  tap-to-expand scorecards, standings and highlights.
+
+---
+
+## After the battle
+
+The final card shows the **podium**, **match awards** (Six Machine, Best Strike
+Rate, Best Over, clutch moments) and your **rewards**. From there you can:
+
+- 🔁 **Rematch** — start a fresh lobby (everyone re-joins; nobody is auto-added).
+- 🗳️ **Vote Format** — the community poll picks the next format.
+- 📊 **Records** · 🎬 **Replay** · 📤 **Share** · ❌ **Close**.
+
+---
+
+## Good to know
+
+- **One battle per group at a time**, and you can't be in a HitFest battle and a
+  normal CMU match at once — finish one first.
+- **Your HitFest records are separate** from your cricket career and are never
+  affected by it (and vice-versa).
+- **Rewards** (CXP) are capped and credited once per battle; playing your own
+  shots (not timing out) is what qualifies you.
+- **No gambling, no entry fees** — predictions and votes are just for fun and
+  stats.
+
+Have fun, and swing big. 🏏💥

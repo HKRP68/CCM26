@@ -408,6 +408,12 @@ OWNER_RULES: dict[str, str] = {
     # finish it — not whoever's thumb reaches the button first in a busy room.
     "au_wd_": ("🚫 Those buttons belong to whoever sent /awithdraw. "
                "Send /awithdraw <player> yourself to choose."),
+    # HitFest records / career / rivalry screens (Topics 26–28). Read-only,
+    # per-person navigation that re-filters and paginates IN PLACE, so a second
+    # pair of hands fights the first. Owner-tagged rather than left to the
+    # registry so they stay owner-locked across a restart; the commands are free.
+    "hfr:": ("📊 Those record buttons belong to whoever ran the command. "
+             "Send /hitrecords, /hitstats or /hitvs for your own copy."),
 }
 
 

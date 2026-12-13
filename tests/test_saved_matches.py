@@ -129,6 +129,22 @@ class SaveAndReviveTests(_DB):
         blocker.status = "completed"
         self.session.commit()
 
+        from models_hitfest import HitFestBattle
+        from handlers.cipl_pause import _chat_busy
+        # The module fixture rebinds Base. Register the separately declared
+        # HitFest table on the same throwaway engine as the saved match.
+        HitFestBattle.__table__.create(self.session.get_bind(), checkfirst=True)
+        other_chat = -990000 - self.mid
+        battle = HitFestBattle(chat_id=other_chat, active_slot=other_chat, status="active",
+                               state_json=json.dumps({"players": [{"user": self.u1.id}]}))
+        self.session.add(battle)
+        self.session.commit()
+        self.assertIn("HitFest", _chat_busy(self.match.chat_id, [self.u1.id, self.u2.id]))
+        with self.assertRaisesRegex(svc.ReviveError, "HitFest"):
+            svc.restore_forfeited_match(self.mid)
+        self.assertEqual(svc.get_saved(self.mid)["status"], svc.ST_SAVED)
+        battle.status, battle.active_slot = "cancelled", None
+        self.session.commit()
         new_mid, _, _ = svc.restore_forfeited_match(self.mid)
         self.assertNotEqual(new_mid, self.mid)
         live = self.session.query(MatchState).filter_by(match_id=new_mid).one()
@@ -281,9 +297,14 @@ class _ChatHarness(_DB):
         import handlers.cipl_pause as pause
         self.pause = pause
         self._saved = {n: getattr(cp, n) for n in
-                       ("_gs", "_ss", "_get_next_action", "_cancel_timer",
+                       ("get_session", "Match", "_gs", "_ss", "_get_next_action", "_cancel_timer",
                         "_super_over_active", "_resume_locked", "_miniapp_row",
                         "_find_cipl_match_in_chat")}
+        # cipl_play was imported before the database swap. Its status
+        # lookup must read the live row created by this fixture.
+        from database import get_session
+        from models import Match
+        cp.get_session, cp.Match = get_session, Match
         self._pause_saved = {n: getattr(pause, n) for n in
                              ("cleanup_state", "write_state_guarded", "_chat_busy")}
         self.store = {"state": self.state, "next": A_PICK_BAT_APPROACH}

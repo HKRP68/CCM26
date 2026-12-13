@@ -307,15 +307,25 @@ def _expire_stale_pending_matches(session, *, commit=True):
 
 
 def _active_match_in_chat(session, chat_id):
-    """Return the newest unfinished match in a chat, if one exists."""
+    """Return the newest unfinished match in a chat, if one exists.
+
+    A live HitFest battle in the chat also counts: while HitFest is running,
+    new CMU matches must not start in the hosting group (Topic 8 group
+    protection). The HitFest check fails open — it can never block a CMU match.
+    """
     if not chat_id:
         return None
     _expire_stale_pending_matches(session)
-    return (session.query(Match)
+    match = (session.query(Match)
             .filter(Match.chat_id == chat_id,
                     Match.status.in_(ACTIVE_MATCH_STATUSES))
             .order_by(Match.id.desc())
             .first())
+    if match is not None:
+        return match
+    from services import hitfest_lock
+    return hitfest_lock.busy_shim(
+        hitfest_lock.active_battle_in_chat(session, chat_id))
 
 
 def _event_busy_shim(ref):
@@ -331,7 +341,8 @@ def _event_busy_shim(ref):
                            live_event=ref)
 
 
-def _active_match_for_user(session, user_id, *, commit_expiry=True, include_events=False):
+def _active_match_for_user(session, user_id, *, commit_expiry=True,
+                           include_events=False, include_hitfest=None):
     """Return an unfinished match involving ``user_id``, if one exists.
 
     ``include_events`` also counts a live Live Event fixture, and is **off by
@@ -340,7 +351,16 @@ def _active_match_for_user(session, user_id, *, commit_expiry=True, include_even
     Event fixture does not freeze the Playing XI, batting order, traits or the
     squad market — the event pinned its own squad snapshot, XI and bench when it
     launched, so there is nothing left for an edit to invalidate.
+
+    ``include_hitfest`` (default: follow ``include_events``) also counts an
+    active HitFest battle this user is in. HitFest enforces global one-game
+    mutual exclusion, so the gameplay gates (which pass ``include_events=True``)
+    must see it; ``roster_lock`` passes neither, so roster/shop/trait edits stay
+    available during HitFest (it bats with allocated superstars, not the user's
+    squad). The HitFest check fails open — it can never block a CMU match.
     """
+    if include_hitfest is None:
+        include_hitfest = include_events
     _expire_stale_pending_matches(session, commit=commit_expiry)
     match = (session.query(Match)
             .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id),
@@ -351,13 +371,22 @@ def _active_match_for_user(session, user_id, *, commit_expiry=True, include_even
         return match
     from services.match_handover import controlled_match
     match = controlled_match(session, user_id)
-    if match is not None or not include_events:
+    if match is not None:
         return match
-    # Same shape as the controlled_match fallback above: a second, non-Match
-    # source for the one question "is this player already in a match?".
-    from services import match_resolver
-    ref = match_resolver.active_event_match_for_user_id(session, user_id)
-    return _event_busy_shim(ref) if ref else None
+    if include_events:
+        # Same shape as the controlled_match fallback above: a second, non-Match
+        # source for the one question "is this player already in a match?".
+        from services import match_resolver
+        ref = match_resolver.active_event_match_for_user_id(session, user_id)
+        if ref:
+            return _event_busy_shim(ref)
+    if include_hitfest:
+        from services import hitfest_lock
+        shim = hitfest_lock.busy_shim(
+            hitfest_lock.active_battle_for_user(session, user_id))
+        if shim is not None:
+            return shim
+    return None
 
 
 def _cric_lobby_key(chat_id):
@@ -412,6 +441,15 @@ def _team_label(user):
 def _chat_busy_message(match):
     """Friendly 'a match is already running here' message with what-you-can-do
     suggestions, plus a peek at who the current match is between."""
+    if getattr(match, "hitfest", None) is not None:
+        return (
+            "🔥 <b>A HitFest battle is running in this group.</b>\n"
+            f"<i>{match.id}</i>\n\n"
+            "New CMU matches can't start here until it finishes. "
+            "You can play in a different chat, or join the battle with "
+            "/hitfest.\n\n"
+            "Spectate with /hitlive."
+        )
     p1 = p2 = None
     try:
         ses = get_session()
@@ -471,6 +509,13 @@ def _stuck_guidance():
 
 def _user_busy_message(match):
     """'You already have a match running' message with stuck guidance."""
+    if getattr(match, "hitfest", None) is not None:
+        return (
+            "🔒 <b>ACTIVE HITFEST BATTLE</b>\n"
+            f"You are currently participating in {match.id}.\n"
+            "Complete the battle before starting another CMU match.\n\n"
+            "<i>Use /hitlive or /hitfest to return to it.</i>"
+        )
     event = getattr(match, "live_event", None)
     if event is not None:
         # "Match #competition-7 — status: in_progress" tells a player nothing.

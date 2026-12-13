@@ -10364,6 +10364,23 @@ def webapp_match_init():
         if user.id not in (m.user1_id, m.user2_id):
             return {"ok": False, "error": "not_participant",
                     "message": "You're not in this match."}, 403
+        # Global HitFest match protection (Topic 41): the Mini-App is the one CMU
+        # match-start surface outside the Telegram command gates, so enforce the
+        # shared one-game rule here too. Only on a genuine first start (no live
+        # state yet) — a resume/no-op init must never be blocked — and only
+        # against a live HitFest battle (the shared _active_match_for_user gate
+        # would match THIS match, which is itself pre-play). Fails open: a lookup
+        # error never blocks normal play.
+        try:
+            from services import match_webapp_access as _mwa
+            from services import hitfest_lock
+            if not _mwa.get_state(match_id) and hitfest_lock.active_battle_for_user(db, user.id):
+                return {"ok": False, "error": "hitfest_busy",
+                        "message": "You're in an active HitFest battle. "
+                                   "Finish it before starting this match."}, 409
+        except Exception:
+            logger.info("webapp_match_init HitFest check failed (fail-open)",
+                        exc_info=True)
         ok, msg = init_match_for_webapp(db, match_id)
         if not ok:
             return {"ok": False, "message": msg}, 400
@@ -29395,6 +29412,16 @@ try:
                         webapp_auth=_webapp_auth, csrf_exempt=csrf_exempt)
 except Exception:
     logger.exception("Community Arena admin routes failed to register")
+
+
+# HitFest 2.0 — admin dashboard + bot-executed admin-action queue (Topic 38).
+try:
+    from admin_hitfest import register_hitfest_admin as _register_hitfest
+    _register_hitfest(app, login_required=login_required, get_session=get_session,
+                      webapp_auth=_webapp_auth, csrf_exempt=csrf_exempt,
+                      log_admin=log_admin)
+except Exception:
+    logger.exception("HitFest admin routes failed to register")
 
 
 if __name__ == "__main__":

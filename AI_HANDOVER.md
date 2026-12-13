@@ -1,3 +1,984 @@
+## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
+
+Branch `ccr-a2dc84c0-w782o7`. Documentation + delivery only; no code change.
+
+- **Phasing report (topic 46)** added to `docs/HITFEST.md` top matter: the five
+  phases (core engine/lifecycle 1–13; live presentation 14–24; stats/records
+  25–28; progression 29–33; advanced/operational 34–45), all shipped and
+  independently reviewable. **Still DISABLED and explicitly named:** Arcade power
+  cards (topic 35, `hitfest.power_cards_enabled` default False, force-off in
+  Ranked, `modified=1` records quarantined) and the ten experimental modes
+  (topic 6, `enabled=False`): last_man_standing, knockout, king_of_the_hill, duo,
+  target_crusher, rivalry, six_or_nothing, mega, solo_practice, surprise. Only
+  the four built-ins are selectable.
+- **`docs/HITFEST.md` rewritten preamble (topic 47)** — replaced the stale
+  "preview" header (which still described synthetic players / three wickets / a
+  separate control message) with a comprehensive 2.0 overview: design contract,
+  phasing, command surface, deployment & configuration, rollback pointer, and
+  known limitations/risks. The detailed per-topic sections below are kept as the
+  reference (and flagged as superseded where they describe preview behaviour).
+- **Separate user-facing command guide (topic 47):** `docs/HITFEST_GUIDE.md`
+  (new) — player-facing quick start, formats, per-ball guidance, the full command
+  table, spectator actions, the final-screen buttons and "good to know". Verified
+  against the code (final keyboard rows and the spectator reaction line match
+  `handlers/hitfest.py`).
+- **No undocumented env vars (topic 47):** confirmed the ONLY env var HitFest
+  reads is `HITFEST_ENABLED` (grep of `handlers/hitfest.py` + `services/hitfest_*`
+  + `admin_hitfest.py`); `official_group_id()` reads bot config, not an env var.
+  Documented explicitly, with the `allowed()` gate and the `hitfest.*` config
+  block (admin-editable; 92+ read-only).
+- **Calibration results** cross-linked to `docs/HITFEST_CALIBRATION.md`.
+- **PR:** opened from `ccr-a2dc84c0-w782o7` (see the PR body for the full
+  implementation summary, files, migrations, commands, calibration, protection
+  coverage, test results, deployment, rollback, limitations). **Not merged, not
+  deployed** — awaiting approval, per the contract.
+
+**Files:** `docs/HITFEST.md` (preamble rewrite + phasing/deployment/env/rollback/
+limitations), `docs/HITFEST_GUIDE.md` (new).
+
+**Status:** Topics 44–47 complete. Nothing is merged or deployed. The only open
+decision for the user is whether to merge the PR and enable in production.
+
+---
+
+## 2026-12-13 — HitFest 2.0 (topic 45): comprehensive testing + simulation calibration
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topic 44). No production code changed —
+this step adds the calibration harness, a smoke test, the measured report, and
+records the full regression run. Shared ball engine still byte-unchanged.
+
+- **Calibration harness (new, `tools/hitfest_calibration.py`).** Pure, large,
+  deterministic sims (seed 20260420) driving `services.hitfest_ball.resolve`
+  (Arcade preset → shared Super Over V4 engine) — no DB, no probability-code
+  change, only measurement. Run: `python -m tools.hitfest_calibration`
+  (`--fast` for a quick look). Measures, across pitches × {pace, spin} ×
+  {suitable, unsuitable} shots × {92v92, 92v100, 100v92} × {neutral, in-form}:
+  boundary/four/six/wicket/dot/extra rates (per delivery and per legal ball),
+  average runs, full outcome distribution; over-level (6 legal / 2-wkt cap):
+  perfect-over %, two-wkt-collapse %, avg over runs; the 70% conditional
+  reference at a 16k final sampling; and a first/last fairness symmetry check.
+- **Measured results (recorded in `docs/HITFEST_CALIBRATION.md`).** ACTUAL, from
+  the full run — a few highlights (per legal ball unless stated):
+  - Suitable attack, favourable deck, ≈equal ratings (n=16000): per-delivery
+    **65.5%**, per-legal **66.8%** boundary (conditional ~70% target — reported,
+    not forced). Distribution sums to 1.000, six-share 0.37 → **no forced six**.
+  - Suitable vs unsuitable shot (Flat): **67.7% → 28.8%** (pace), **69.2% →
+    26.6%** (spin); dots ~5% → ~26% — wrong shots carry real risk.
+  - Rating swing 92→100: boundary moves ~2 pts (68.2% / 69.0% / 70.2%) — a 92
+    beats a 100; ratings matter very little.
+  - Over-level: perfect overs ~6–11%, two-wkt collapses ~3–8% — both happen,
+    neither scripted; avg over ~20–23.
+  - Fairness: two managers on the same prepared ball differ by |Δavg| ≈ 0.10
+    runs; per-round rotation unit-tested (Topic 23).
+- **Smoke test** added to `tests/test_hitfest_arcade.py`
+  (`test_calibration_harness_runs`) so the harness functions can't bitrot
+  (tiny n; the full report comes from running the module).
+
+**Test commands & ACTUAL results (this step):**
+- `pytest <8 HitFest suites> --asyncio-mode=auto` → **239 passed** (238 + the
+  new calibration smoke), 0 failed.
+- `pytest tests/test_super_over*.py tests/test_roster_lock.py` → **5 failed /
+  144 passed**. The 5 `test_super_over.py`/`test_super_over_latency.py` failures
+  are **pre-existing** (same on base `a017604`, verified earlier this session via
+  a worktree; the shared Super Over path is byte-unchanged this work), roster_lock
+  (match-protection consumer) 26/26 green → **0 new**.
+- `pytest tests/test_match_outcome.py tests/test_match_completion_logic.py
+  tests/test_bot_match_flow.py tests/test_match_resolver.py` → **80 passed**,
+  0 failed — normal CMU match gameplay unaffected.
+- `python -m tools.hitfest_calibration` → produced the measured report above.
+
+**Skipped / not run here (honest):** the full `tests/` tree was not run end to
+end (it carries documented pre-existing failures + cross-suite pollution via
+`tests/_module_swap.py`); a representative CMU-match + Super-Over + match-
+protection subset was run instead. No **live** Telegram client / MiniApp / admin
+browser is available in this environment, so poll/pin/button/web and live
+cross-client visuals are proven by FakeBot/unit/route tests and labelled as such,
+not live-client screenshots.
+
+**Unresolved risks:** the 5 pre-existing Super Over failures are unrelated to
+HitFest (tournament-result recording / finalization latency) and predate this
+work. 70% is a conditional reference, measured ~66–70% on the favourable cell and
+lower on bowler-friendly decks (by design). Determined alt-account collusion in
+Ranked cannot be fully defeated without identity signals the bot lacks
+(documented limitation, Topic 29).
+
+**Files:** `tools/hitfest_calibration.py` (new), `docs/HITFEST_CALIBRATION.md`
+(new), `tests/test_hitfest_arcade.py` (+1 smoke).
+
+**Next step:** Topic 46/47 — phasing report (phases 1–5 shipped; advanced modes
+not fully tested stay DISABLED and are named), comprehensive `docs/HITFEST.md`
+rewrite + a SEPARATE user-facing command guide, document the `HITFEST_ENABLED`
+env var (no undocumented env vars), deployment config + rollback, known
+limitations/risks, then open the PR (no merge/deploy without approval).
+
+---
+
+## 2026-12-13 — HitFest 2.0 (topic 44): migration & backward compatibility
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 40–43). Baseline before this
+step: **229 passed** across the eight HitFest suites; after: **238 passed**
+(2 new pure + 7 new DB-backed). No change to the shared ball engine
+(`hitfest_ball`/`hitfest_arcade`/`probability_engine`/`super_over_boundaries`),
+`handlers/match.py` or `hitfest_lock.py` (confirmed byte-unchanged via
+`git diff --stat HEAD`), so the ~70% arcade calibration is unaffected. Super
+Over consumer glob still **5 failed / 118 passed** (pre-existing, 0 new).
+
+**The migration problem.** HitFest shipped a *preview* before 2.0. The preview
+modelled each manager as a single-aggregate batter (no per-batsman `innings`)
+and ran a THREE-wicket round; 2.0 uses a three-batsman innings with strike
+rotation and a TWO-wicket round. The models are structurally incompatible — a
+preview battle cannot be "continued" under the 2.0 engine without
+reinterpreting its ruleset, which the contract forbids. The persistent
+discriminator is the schema version pinned in `state_json`: **`v` missing or
+`v < 2` = LEGACY (preview); `v >= 2` = 2.0** (`create` sets v=2, `engine.start`
+sets v=SCHEMA_VERSION=4).
+
+- **Self-documenting ruleset pin (`services/hitfest_engine.py`).** `start()` now
+  stamps `state["wicket_limit"] = WICKET_LIMIT`, `state["legal_balls"] =
+  LEGAL_BALLS`, `state["ruleset_v"] = SCHEMA_VERSION`, so a 2.0 record carries
+  the exact ruleset it ran under. `over_done(state)` honours an explicit
+  `state.get("wicket_limit")`/`legal_balls` when present and **keeps the 2.0
+  default (2 wickets / 6 balls) unchanged** for a bare/pre-pin state — so
+  `tests/test_hitfest.py::test_two_wickets_per_round_and_six_legal_balls`
+  (a bare no-`v` state) still asserts 2-wicket behaviour. New constant
+  `LEGACY_WICKET_LIMIT = 3` documents the preview round for migration code.
+  **Never reinterprets** a three-wicket round as two-wicket: a pinned legacy
+  ruleset is read back exactly, and legacy in-flight battles are never driven
+  at all (they are cancelled).
+- **Migration policy = cancel legacy in-flight battles.** `handlers/hitfest._sweep_one`
+  gains a FIRST guard (ahead of the disabled-chat branch): a battle whose status
+  is a live-play status (`_LIVE`) and whose `state["v"] < 2` is safely
+  `S.save(b,"cancelled",0)` (frees the match slot + schedules pin cleanup) and a
+  `cancelled_stale` `HitFestRecoveryEvent` is recorded. Completed legacy records
+  are terminal (not in `_LIVE`) and are left untouched. All current battles are
+  v≥2, so no existing test battle is affected.
+- **`services/hitfest_migration.py` (new).** The same policy as an explicit,
+  dry-runnable operation for an operator / the admin dashboard:
+  - `is_legacy(state)` — `v < 2` (unparseable → legacy, never driven).
+  - `legacy_inflight(chat=None)` — snapshots of v<2 battles still in live play.
+  - `cancel_legacy_inflight(chat=None, dry_run=False)` — safe-cancels each with a
+    `cancelled_stale` audit row; `dry_run` lists candidates only. Returns
+    `{dry_run, candidates, cancelled, failed}`.
+  - `import_completed(chat)` — wraps `hitfest_service.backfill` (imports
+    trustworthy totals for completed battles; idempotent).
+  - `classify(chat=None)` — Classic / Street / experimental(`modified`) / legacy
+    (`has_rounds=0`) record counts.
+  - `report(chat=None)` — read-only overview (`legacy_inflight` ids + `classify`).
+  - It only READS evidence or performs the lifecycle-safe terminal cancel;
+    writes no battle state and fabricates nothing.
+- **Import trustworthy totals; mark advanced stats unavailable (never estimate).**
+  New fact column `has_rounds` (`models_hitfest.HitFestManagerStat`), set in
+  `hitfest_stats._manager_row` to `int(bool(rounds))` — 1 for a 2.0 battle (per-
+  round/ball evidence present), 0 for a legacy completed record (aggregate totals
+  only). `hitfest_stats.SCHEMA` bumped **3 → 4** so `backfill` re-materialises
+  existing rows with the new column. A legacy completed record imports its
+  trustworthy aggregates (credited runs, sixes/fours/nines, boundaries, wins,
+  podiums, best over), while the three ball-evidence metrics (`raw_runs`,
+  `strike_rate`, `boundary_pct`, and `average` which reads `raw_runs`) carry a
+  new `requires_rounds=True` flag and **exclude `has_rounds = 0` rows** at the
+  query layer (`hitfest_service._apply_filters` gains a `requires_rounds` filter;
+  `leaderboard` passes it from the metric spec) — so a legacy manager is ranked
+  on its real sixes but never on a fabricated raw-runs 0. Missing shots, player
+  identities and deliveries are never invented.
+- **Existing-DB migration (`database.py`).** HitFest tables are otherwise created
+  only by `create_all` (fresh DBs), so a production DB predating these columns
+  never got them. `_migrate_add_columns()` now ALTER-adds
+  `hitfest_manager_stats.modified` (the Topic-35 column, latent gap) and
+  `hitfest_manager_stats.has_rounds` (both additive, safe defaults). The fact
+  table is re-materialised from committed evidence regardless.
+- **Classic / Street / experimental distinction** already lives in the fact
+  table (`mode`, `modified`); `migration.classify` surfaces the split for
+  verification, with legacy (`has_rounds=0`) called out separately.
+
+**Rollback (safe).** Legacy completed `state_json` is never modified and the
+fact table is DERIVED and rebuildable, so rollback is low-risk: (1) to revert
+the code, check out the pre-Topic-44 commit — the extra `has_rounds`/`modified`
+columns are harmless to older code (defaulted, additive) and can be left in
+place; (2) the fact table can be fully rebuilt from committed battle evidence at
+any time by deleting its rows and calling `hitfest_service.backfill(chat)` (or
+`migration.import_completed(chat)`), which is idempotent; (3) a battle wrongly
+cancelled by the migration leaves an auditable `cancelled_stale`
+`HitFestRecoveryEvent` row and its committed `state_json` intact. No destructive
+or irreversible step is taken. (Documented in full in `docs/HITFEST.md`.)
+
+**Files:** `services/hitfest_engine.py` (ruleset pin + `over_done` honours it +
+`LEGACY_WICKET_LIMIT`), `handlers/hitfest.py` (legacy-cancel sweeper guard),
+`services/hitfest_migration.py` (new), `models_hitfest.py` (`has_rounds`),
+`database.py` (ALTER `modified`+`has_rounds`), `services/hitfest_stats.py`
+(`SCHEMA=4`, `has_rounds` row, `requires_rounds` metrics),
+`services/hitfest_service.py` (`requires_rounds` query filter),
+`tests/test_hitfest.py` (+2 pure), `tests/test_hitfest_lifecycle.py`
+(+`MigrationTests`, 7 DB-backed; isolated on `CHAT - 313`).
+
+**Tests run:** `python -m pytest <8 HitFest suites> --asyncio-mode=auto` →
+**238 passed**. `tests/test_super_over*.py` → **5 failed / 118 passed**
+(pre-existing baseline, 0 new). Import smoke of `handlers.hitfest`,
+`services.hitfest_migration`, `admin` → OK.
+
+**Next step:** Topic 45 — comprehensive testing + simulation calibration
+(run the arcade calibration and report ACTUAL measured boundary/four/six/
+wicket/dot rates + extras + averages + two-wicket-collapse + 92-vs-100 + first/
+last fairness at the final sampling, validating the 70% conditional reference;
+do not claim measured results without running). Then Topic 46/47 (phasing
+report, docs/HITFEST.md rewrite + separate user command guide, document
+`HITFEST_ENABLED`, deployment/rollback, open the PR — no merge/deploy).
+
+---
+
+## 2026-12-13 — HitFest 2.0 (topics 40–43): ownership, persistence, restart/recovery, CMU-bot isolation
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 34–38 `a017604`). Baseline before
+the batch: **198 passed** across the eight HitFest suites. Hardening/verification
+batch — no change to the lifecycle semantics, the shared ball engine, the ~70%
+arcade calibration, scoring, rewards or existing records.
+
+- **Topic 42 — Restart & recovery (DONE; committed)** — the one real code change
+  of the batch so far.
+  - **Verified-downtime grace, deduplicated per incident.** `handlers/hitfest.py`
+    gains a module boot marker `_BOOT_AT = int(time.time())` (the incident id for
+    this process lifetime) and a pure helper `_downtime_grace(b)`: returns True
+    only when the battle's elapsed `deadline` **predates `_BOOT_AT`** (it lapsed
+    while the bot was DOWN, not during live play) **and** the state has not already
+    been graced this boot — it then stamps `state["recovered_for_boot"] = _BOOT_AT`
+    (persistent per-incident dedup; re-granted only on a genuinely new boot).
+  - **Wired into `_sweep_one`:**
+    - `active` timeout branch: if `_downtime_grace(b)` → `S.save(b,"active",0)`
+      (deadline 0 → a fresh FULL shot clock is re-stamped at the next `publish`,
+      i.e. only once usable controls are restored) and record a `boot_grace`
+      recovery event — **no timeout miss charged**; a returning manager keeps
+      control. Otherwise the existing live-play path auto-plays exactly one missed
+      ball (resume is always from the last committed delivery; nothing committed is
+      replayed).
+    - `ready_check`/`prediction`: a window that elapsed entirely during downtime
+      gets ONE fresh full window (`now + E.PHASE_SECONDS[st]`) instead of being
+      skipped; else it advances as before.
+    - **Structural guard:** a new branch routes an `active`/`round_done` battle
+      whose committed state fails `E.active_state_ok(state)` to `interrupted`
+      (surfaced for admin recovery via the Topic-38 queue) instead of crashing or
+      inventing a result — records an `interrupted` event. (`round_done →
+      interrupted` added to `ALLOWED` in `hitfest_engine.py`.)
+    - `recovery` → `active` (started) records `recovered`; `recovery` →
+      `cancelled` (never started) records `cancelled_stale`.
+  - `services/hitfest_engine.py`: `active_state_ok(state)` — cheap, tolerant
+    structural check (players list, in-range index, non-negative int round, list
+    over, `started` set); never raises; v1/v2-legacy tolerant.
+  - **Recovery-evidence table (new, isolated):** `models_hitfest.HitFestRecoveryEvent`
+    (`id, chat_id, battle_id, kind, detail, revision, created_at`; indexed on
+    `battle_id`; `kind` ∈ boot_grace/interrupted/recovered/cancelled_stale/
+    auto_timeout). Added to the `models.py` import line. `ActivityLog` (a user
+    coins/gems ledger) and `HitFestAdminAction` (admin-initiated ops) were
+    unsuitable, so a dedicated append-only table was justified.
+  - `services/hitfest_recovery.py` (new): `record(kind, battle, detail="")` /
+    `recent(battle_id)`. Best-effort — a DB error is logged and swallowed so
+    recording evidence can never block the sweeper; unknown kinds rejected.
+  - Tests: `tests/test_hitfest.py` +2 pure (`active_state_ok` guard; `_downtime_grace`
+    dedup / live-play / new-boot re-grant); `tests/test_hitfest_lifecycle.py`
+    `RecoveryTests` +7 DB (grace restores clock with NO miss; live-play timeout
+    auto-plays exactly one ball; grace never replays a committed delivery;
+    incomplete active → interrupted; recovery resumes started / cancels unstarted;
+    record/recent queryable + unknown kind rejected). Full 8-suite run **207
+    passed** (198 + 9). Shared engine/arcade byte-unchanged.
+  - **Modified files:** `handlers/hitfest.py` (`_BOOT_AT`, `_downtime_grace`,
+    `_sweep_one` grace+guard+events, RECV import), `services/hitfest_engine.py`
+    (`active_state_ok`, `round_done→interrupted` in `ALLOWED`),
+    `services/hitfest_recovery.py` (new), `models_hitfest.py`
+    (`HitFestRecoveryEvent`), `models.py` (import line).
+
+- **Topic 41 — Database & persistence / reservation gate (DONE; committed)**
+  - **Audit finding (reuse, no new table).** CMU has no reservation table; global
+    one-game protection is the inference-based shared gate
+    `handlers.match._active_match_for_user(session, uid, *, include_events=True)`
+    — **user-scoped** (so it spans DMs, other groups and every mode) and already
+    HitFest-aware (`include_hitfest` defaults to `include_events`; folds in
+    `hitfest_lock.busy_shim(active_battle_for_user(...))`). Every Telegram
+    match-start gate passes `include_events=True` (match, challenge, vsbot,
+    wpmbot, lpmulti/lpbot, cdraft, cipl_play, play_super_over, letsplay, tours,
+    botmatch/botvsbot via `_active_match_in_chat`); `saved_match_service.restore`
+    already blocks a HitFest-locked captain. So Option 2's "appropriate shared
+    reservation service" **already exists** — reused, not duplicated (matches the
+    user's "avoid redundant database architecture").
+  - **One bypass patched (MiniApp).** `admin.webapp_match_init`
+    (`/api/webapp/match/init`) is the only CMU match-start surface outside the
+    Telegram command gates. Added a **minimal, fail-open** HitFest guard there:
+    only on a genuine first start (`match_webapp_access.get_state(mid) is None`)
+    and only against a live HitFest battle
+    (`hitfest_lock.active_battle_for_user` — the full `_active_match_for_user`
+    gate would match the match being inited, which is itself pre-play), refuse
+    with a 409 `hitfest_busy`. No change to match mechanics/standings/records; a
+    lookup error never blocks play. (A dual HitFest+CMU state is already prevented
+    upstream by the creation gates; this is defence-in-depth on the MiniApp
+    surface.)
+  - **Recovery evidence**: the dedicated `HitFestRecoveryEvent` table + service
+    landed in Topic 42 (append-only; `ActivityLog`/`HitFestAdminAction` were
+    unsuitable).
+  - Tests (`tests/test_hitfest_lifecycle.py`): existing `MatchProtectionTests`
+    already prove reverse/forward/group protection, release-at-results and
+    fail-open. New `PersistenceTests` (delivery_seq globally unique + per-manager
+    monotonic + counter == high-water; a cosmetic `message_ids` write keeps the
+    revision) and `WebappReservationTests` (real Flask test-client calls to
+    `/api/webapp/match/init`: a HitFest-locked manager gets 409 `hitfest_busy`; a
+    free manager is not blocked by the guard). Full 8-suite run **211 passed**
+    (207 + 4); `test_roster_lock` 26 passed.
+  - **Modified files:** `admin.py` (webapp_match_init HitFest guard),
+    `tests/test_hitfest_lifecycle.py` (+2 test classes), docs.
+
+- **Topic 40 — Callback ownership (DONE; tests-only, committed)**
+  - **Audit: no genuine gaps.** `handlers.hitfest.callback` already enforces the
+    full authority table against the real `q.from_user.id` (never usernames):
+    parse guard → `allowed(chat)` → canonical-message `valid` check (covers wrong
+    message id + cross-group `b["chat"] != chat`) → public reads
+    (rules/records/replay/vote_format) → owner/admin `close` → active-batter gate
+    for shot/`card_`/`double`/`auto` → host-only gate for setup/registration
+    config → stale-`revision` gate → deadline gate → per-action eligibility
+    (`order`/`ready` resolve the tapper's OWN player; join dedupe/full/busy; start
+    host+2). The optimistic revision lock in `save` makes a duplicate/stale tap a
+    no-op. `hfr:` screens are owner-locked by tg id (`records_callback`). No code
+    change — only `round_done→interrupted` (Topic 42) and the MiniApp guard (Topic
+    41) touched prod this batch.
+  - Tests (`tests/test_hitfest_lifecycle.py` `OwnershipTests`, 14 new, FakeBot):
+    host-only config rejects a non-host / host can configure; only the active
+    batter can play (other manager + spectator rejected, exactly one delivery
+    committed); batting order is individual (non-participant rejected; a manager
+    rotates only their own trio, the other untouched); ready requires
+    participation; spectators may use public reads; close requires host **or**
+    admin (admin `_AdminBot` allowed); stale revision / invalid message id /
+    cross-group / duplicate processing / disabled chat / malformed callback data
+    all rejected as PRIVATE alerts with no public message; the `hfr:` records
+    screen is owner-locked. Full 8-suite run **225 passed**.
+
+- **Topic 43 — Protect the main CMU bot (DONE; tests-only, committed)**
+  - **Audit.** HitFest is isolated behind the `allowed(chat)` feature flag
+    (`HITFEST_ENABLED` env + official-group + `community_config_service.is_enabled`);
+    `command` and `callback` both refuse when it is off, and `_sweep_one` cancels
+    a live battle in a now-disabled chat (frees the global slot). The only
+    cross-mode coupling is global match protection via the two **fail-open**
+    `handlers/match.py` hooks + `hitfest_lock` (byte-unchanged this batch). The
+    shared ball engine / arcade preset / probability engine are **byte-unchanged
+    this batch** — `git diff --stat a017604..HEAD` touches none of
+    `services/probability_engine.py`, `engine/super_over_boundaries.py`,
+    `services/hitfest_arcade.py`, `services/hitfest_ball.py`, `handlers/match.py`,
+    `services/hitfest_lock.py`.
+  - Tests (`tests/test_hitfest_lifecycle.py` `IsolationTests`, 4 new): command
+    refused when disabled (no lobby spawned); sweep cancels a live battle in a
+    disabled chat and frees the slot; the match-protection hooks fail open when a
+    HitFest read raises; the CMU Super Over boundary reference (60.0) is untouched
+    while HitFest's ~70% reference stays isolated to its arcade preset.
+  - **Regression / isolation confirmed:** full 8-suite HitFest run **229 passed**
+    (0 new vs the 198 baseline). The Super Over shared-consumer glob
+    (`tests/test_super_over*.py`) is **5 failed / 118 passed on BOTH this branch
+    and the batch base `a017604`** — i.e. the 5 are pre-existing and this batch
+    introduces **0 new** failures. `test_roster_lock` 26 passed.
+
+**Batch 40–43 complete.** Commits on `ccr-a2dc84c0-w782o7`: Topic 42 `829edd5`,
+Topic 41 `1d04065`, Topic 40 `5acae46`, Topic 43 (this). No PR/merge/deploy.
+
+---
+
+## 2026-12-13 — HitFest 2.0 (topics 34–38): conditions, power cards, highlights/replay, rematch, admin dashboard
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 29–33 `9e6f497`). Baseline before
+the batch: **134 passed** across the five HitFest suites. Shared CMU engine
+(`probability_engine.py`, `engine/super_over_boundaries.py`) and the arcade preset
+(`services/hitfest_arcade.py`) stay **byte-unchanged**; `hitfest_ball`/`hitfest_engine`
+gain only additive, default-preserving HitFest-local wiring.
+
+- **Topic 34 — Random battle conditions (done)**
+  - `services/hitfest_conditions.py` (new, pure): versioned registry
+    (`CONDITIONS_VERSION=1`) of the eight conditions (highway, pocket_stadium,
+    under_the_lights, pace_assault, spin_attack, yorker_challenge,
+    full_toss_festival, nightmare_over). Each declares bounded levers only — a
+    `pitch` surface (reuses `PITCH_MODS`), optional `bowler_bias`
+    (pace/spin/death), optional pace-`lengths` bias, and a `boundary_reference`
+    clamped to `[60,80]`. `RANKED_SAFE` excludes `nightmare_over` +
+    `full_toss_festival`. `choose(chosen, *, ranked, seed)`: Ranked = deterministic
+    seeded draw from `RANKED_SAFE` (ignores menu picks → controlled); Casual =
+    explicit pick else seeded random over all 8. `effects()`/`boundary_reference()`.
+  - `services/hitfest_players.py`: `pick_bowlers(n, seed, role_bias=None)` +
+    `_bias_pool` — biases *which* 92+ bowlers are picked, never relaxes 92+, tops
+    up from the full pool so a bias never blocks allocation.
+  - `services/hitfest_engine.py`: `allocate` passes the condition's bowler bias;
+    `start()` sets the effective pitch (one source of truth) + applies a bounded,
+    deterministic pace-length bias to the shared schedule; `_resolve_v4` passes the
+    condition's clamped `boundary_reference` into `hitfest_ball.resolve`.
+  - `services/hitfest_ball.py`: `resolve(..., boundary_reference=None)` — additive,
+    default = the arcade 70 (standard play byte-identical).
+  - `services/hitfest_service.py`: at the `allocation` step, choose + persist the
+    condition (`state["condition"]`, `state["cond_v"]`) and set `state["pitch"]`
+    before `E.allocate`; guarded by `cond_v` so it is never re-rolled.
+  - `handlers/hitfest.py`: condition line on the live card + lobby; Casual
+    condition picker (`cond` action cycles 🎲 Random → the 8, owner-locked);
+    Ranked shows "controlled".
+  - Tests: `tests/test_hitfest_conditions.py` (new, 15 pure) + 3 DB lifecycle
+    tests (persist/no-reroll, ranked-safe, 92+ preserved under bias + one shared
+    schedule). Full HitFest run **152 passed** (134 + 18). Arcade calibration
+    unaffected; shared engine/arcade byte-unchanged.
+
+- **Topic 35 — Arcade power cards (done, disabled by default)**
+  - `services/hitfest_powercards.py` (new, pure): six cards (Double Impact, Extra
+    Life, Perfect Read, Power Surge, Wild Card, Ice Man), each bounded + one-shot.
+    `new_state`/`activate` (equal `ALLOWANCE_DEFAULT=3`, one-shot ledger → no
+    duplicate activation)/`apply(cs, oc, round_idx, rng)` applies effects to the
+    ALREADY-sampled outcome (never re-samples the engine): Double Impact doubles
+    runs capped at 12; Extra Life / Ice Man negate a wicket once (global-armed vs
+    this-over); Perfect Read / Wild Card bump a scoring ball within bounds; Power
+    Surge may lift a 1/2 to a four. `battle_used_any(state)` flags a modified
+    battle.
+  - `models_hitfest.HitFestManagerStat`: + `modified` column; `hitfest_stats`
+    `SCHEMA=3` sets `modified=int(battle_used_any)` (backfill re-materialises old
+    rows → modified=0).
+  - **Records quarantine:** `_apply_filters` adds `modified==0` (leaderboards);
+    `career()` adds `modified==0` to all five sub-queries; `apply_ranked` returns
+    0 for a modified battle (defence in depth — cards are never ranked anyway).
+  - `hitfest_engine`: `start()` inits `p["cards"]` when `state["power_cards"]`;
+    `_resolve_v4` applies the pending card post-sample and records `card`/`raw_runs`
+    on the delivery; `_apply_delivery` stores them. Standard play (flag off) is
+    byte-identical.
+  - `hitfest_service`: at allocation sets `state["power_cards"] = config
+    hitfest.power_cards_enabled (default False) AND not ranked` — never in Ranked.
+  - `handlers/hitfest.py`: card row in the active keyboard (active-batter-locked,
+    revision-guarded → no double activation); `card_<key>` action arms a card for
+    the next ball (does not play it).
+  - Tests: `tests/test_hitfest_powercards.py` (13 pure) + 2 DB lifecycle
+    (modified battle quarantined from leaderboard/career/RP in a dedicated chat;
+    power cards never enabled in ranked even with the config flag on). Full
+    HitFest run **167 passed** (152 + 15). Standard resolution byte-identical;
+    arcade calibration unaffected; shared engine byte-unchanged.
+
+- **Topic 36 — Highlights & replay (done)**
+  - `services/hitfest_highlights.py` (new, pure): `highlights(state)` builds an
+    ordered, evidence-gated reel from committed data only — consecutive-six bursts
+    (`SIX_BURST_MIN=3`), both-wickets-lost overs (bowler named from the schedule),
+    Perfect 36 / six-sixes overs, a decisive final-ball boundary + biggest over
+    (via `hitfest_drama.match_awards`), and the champion + victory margin from
+    `E.standings` — capped at `MAX_HIGHLIGHTS=8`, ties shown as "Honours shared".
+    `replay_balls(state)` returns every committed delivery as ordered display rows
+    (round/seq/batter/bowler/shot/variation/length/outcome/runs/raw_runs/source/
+    card/conf); `ball_line(row)` renders one compact line. Nothing recomputed.
+  - Replay evidence (additive, default-preserving): `hitfest_engine.start()` stamps
+    `state["model"] = hitfest_arcade.TACTICAL_MODEL`; `_apply_delivery` stores
+    `delivery["conf"]` (striker runs/balls before the ball); `_resolve_v4` passes
+    `conf=f'{se["runs"]}/{se["balls"]}'`. Bowler identity recovered from
+    `state["schedule"][round]`. Older records read fine (`.get`).
+  - `services/hitfest_service.py`: `latest_completed(chat)` — one-row load of the
+    chat's most recent completed battle (never a `history()` scan).
+  - `handlers/hitfest.py`: `_replay_view(chat, owner_tg, bid, page)` + `hfr:` screen
+    `rp` (page 0 = numbered highlights, later pages = ball-by-ball, `_REPLAY_PAGE=10`,
+    owner-locked, stateless); the final card's `hf:` `replay` action opens it as a
+    fresh owner-locked message (no per-ball flooding); `/hitreplay [id]` command.
+    `_replay_text` kept (still used by one test).
+  - Tests: `tests/test_hitfest_highlights.py` (new, 12 pure — bursts, Perfect 36,
+    champion margin singular/plural, tie, cap, replay ordering/identity,
+    **replay never re-simulates** via a `hitfest_ball.resolve` that raises) + 2 DB
+    lifecycle (completed battle carries model+conf evidence, highlights end on the
+    champion line, `latest_completed` loads it, `_replay_view` renders pages 0/1
+    with the engine patched to explode; foreign/missing battle rejected). Full
+    HitFest run **181 passed** (167 + 14). Shared engine/arcade byte-unchanged;
+    standard resolution byte-identical.
+
+- **Topic 37 — Rematch system (done)**
+  - Final keyboard = the confirmed layout (`handlers/hitfest.keyboard`, completed
+    branch): `[🔁 Rematch][🗳️ Vote Format]` / `[📊 Records][🎬 Replay]` /
+    `[📤 Share][❌ Close]` (+ a Rules row) — every button functional, native inline
+    markup, handled before the turn gates so they work on the deadline-0 message.
+  - `services/hitfest_polls.py`: `format_vote_spec(battle_id, formats)` — the
+    community "which format next?" poll; options map 1:1 to `option_keys` (falls
+    back to None below MIN_OPTIONS).
+  - `services/hitfest_service.py`: `rematch(old, owner_tg, *, deadline, format_key,
+    mode, overs, condition, ranked)` — inserts ONE new battle in `registration`
+    with **no players** and `active_slot=chat` (atomic single-lobby via the unique
+    slot → IntegrityError = "busy"); sets `state["rematch_of"]` on the child and
+    best-effort `state["rematch_child"]` on the parent (revision-guarded).
+  - `handlers/hitfest.py`: `_open_format_vote` (one poll only, message_ids persist,
+    no revision bump), `_resolve_format_vote` (stop_poll → winning key from
+    aggregate counts, idempotent), `_do_rematch` (refuses when a live battle holds
+    the slot or `protected`; seeds format from the resolved vote else the prior
+    format; carries `ranked`; carries `condition` for Casual only; shows the new
+    lobby). `vote_format`/`rematch` actions wired in `callback`. Nobody is
+    auto-joined and no lock is auto-acquired — everyone re-registers via Join.
+  - Tests: `tests/test_hitfest.py` (format_vote_spec option↔key mapping + too-few)
+    + 5 DB FakeBot tests (confirmed keyboard layout; one fresh no-autojoin lobby +
+    duplicate guard; blocked while protected; one poll only; a resolved vote seeds
+    the format). Full HitFest run **187 passed** (181 + 6). Shared engine/arcade
+    byte-unchanged.
+
+- **Topic 38 — Admin dashboard + bot-executed action queue (done)**
+  - `models_hitfest.HitFestAdminAction` (new isolated table; `models.py` import +1):
+    chat/battle, action (cancel/recover/rebuild/close_poll/reconcile_lock), params,
+    status (queued/claimed/done/failed), request-time `revision`, `attempts`/
+    `max_attempts`, timestamps, `result`, `requested_by`.
+  - `services/hitfest_admin.py` (new): `enqueue` (rejects unknown actions),
+    `claim_next` (atomic queued→claimed conditional UPDATE → one executor only;
+    exhausted rows auto-failed), `record`, `requeue` (bounded retries → failed),
+    `pending`/`recent`, and `apply(action)` → DB-only mutation returning Telegram
+    side-effects (stop_poll/unpin/reshow). Idempotent (end-state-already-holds =
+    no-op done) and revision-validated (stale state-changing action = failed).
+  - `services/hitfest_service.py`: `release_slot(battle_id)` — nulls `active_slot`
+    ONLY for terminal/competitive-done battles (reconcile_lock never frees a live
+    lock).
+  - `handlers/hitfest.py`: `_drain_admin_actions` at the top of the 2s `sweep` —
+    claims, applies under the per-chat lock, performs the Telegram side-effect,
+    records status; transient failures re-queue within budget. `ADM` imported.
+  - Web: `admin_hitfest.py` (`register_hitfest_admin`) wired in `admin.py` (try/
+    except, next to Community Arena), nav link in `templates/base.html`, template
+    `templates/admin_hitfest.html`. Config/Monitoring/Admin-actions; actions are
+    **enqueue-only + login_required + audited (log_admin)**; 92+ shown read-only;
+    config edits never touch a frozen live ruleset. Canonical `hitfest` defaults
+    added to `community_config_service.DEFAULTS` (match the handler's per-key
+    fallbacks — no behaviour change).
+  - Tests: 11 DB tests (`AdminQueueTests` + `AdminRegistrationSmokeTests` in
+    `tests/test_hitfest_lifecycle.py`): unknown-action reject, atomic single
+    executor, bounded-retry→failed, cancel idempotent+frees slot, cancel stale-rev
+    fails, reconcile refuses active / releases orphaned terminal slot, rebuild
+    reshow, close_poll targets open poll, sweeper drains+records, route
+    registration smoke. Full HitFest run **198 passed** (187 + 11). Community
+    config suite green (31 passed). Shared `probability_engine`/
+    `super_over_boundaries`/`hitfest_arcade` byte-unchanged this batch;
+    `hitfest_ball` only the additive Topic-34 boundary_reference (default 70).
+
+**Topics 34–38 complete.** No PR/merge/deploy (awaiting approval). Validation is
+by unit/FakeBot/route tests — no live Telegram client or admin browser here, so
+poll/pin/button/web behaviour is proven by those and labelled as such.
+
+---
+
+## 2026-12-12 — HitFest 2.0 (topics 29–33): ranked, achievements, challenges, weekly championship, prediction stats
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 25–28 `6fbc5fc`). The manager
+**progression & competition** layer on the Topic-25 fact table. **No** change to
+the battle lifecycle transitions, the shared ball engine, the ~70% arcade
+calibration, scoring aggregation, reward amounts/caps, or CMU gameplay
+(`hitfest_engine.py`, `hitfest_ball.py`, `hitfest_arcade.py`,
+`super_over_boundaries.py`, `probability_engine.py` byte-unchanged this batch).
+Confirmed decisions: (1) build the prediction prerequisite — non-anonymous
+prediction poll + `poll_answer` in `allowed_updates` + scoped `PollAnswerHandler`
++ per-user `HitFestPrediction` resolved at battle completion; (2) ranked = Classic
+formats only (`super_over`/`power_bash`/`boundary_blitz`); Street Mayhem +
+experimental modes excluded from RP.
+
+Baseline before the batch: **104 passed** across the four HitFest suites.
+
+- **Foundation (done)** — `models_hitfest.py` + `models.py` import: six isolated
+  tables — `HitFestManagerProfile` (RP + equipped title), `HitFestRankedEvent`
+  (idempotent RP ledger), `HitFestAchievement`, `HitFestChallenge`,
+  `HitFestPrediction`, `HitFestChampionship`. No CMU table touched; all derived
+  from committed battles.
+
+- **Topic 29 — Ranked HitFest (done)**
+  - `services/hitfest_ranking.py` (new, pure): `DIVISIONS` (Bronze 0 … Immortal
+    3000+), `division()`/`division_index()`/`next_division_floor()`, and
+    `rank_deltas(entries)` — a multiplayer Elo (pairwise expected vs actual by
+    finishing position; shared = half), larger K while provisional, mild bounded
+    lobby-size scale, a `familiarity` damping factor, floor at 0.
+  - `services/hitfest_modes.py`: `RANKED_FORMATS` + `ranked_eligible()`.
+  - `services/hitfest_service.py`: `apply_ranked(battle)` at completion
+    (eligibility = completed + ranked flag + Classic format + ≥2 distinct
+    manual-qualified managers; idempotent on the `(battle,manager)` ledger; AFK /
+    auto managers earn nothing and are not counted as opponents; `_ranked_familiarity`
+    shrinks repeat-opponent gains). `ranked_profile()` + `ranked_leaderboard()`.
+    `_post_complete(battle)` guarded dispatcher wired into the `awards→completed`
+    hook (each step idempotent-by-battle; grows per topic via `globals().get`).
+  - `handlers/hitfest.py`: `/hitranked` + the `hfr:` `rk` screen (self card +
+    ladder, owner-locked, paginated).
+  - Tests: `tests/test_hitfest_progression.py` — 10 passing (division bands,
+    shared=half, solo/duplicate earns nothing, zero-sum, stronger converges
+    higher long-term, provisional faster, far-weaker farming ≈0, familiarity
+    damping; DB: `apply_ranked` rates + idempotent re-run, non-Classic/casual/
+    one-manual-manager earn no RP). Full HitFest run **114 passed** (104 + 10).
+
+- **Topic 30 — Achievements & titles (done)**
+  - `services/hitfest_achievements.py` (new, pure): declarative `ACHIEVEMENTS`
+    registry (key → label, equippable title, description, predicate), `ORDER`,
+    `evaluate(context)`. Covers firsts, power-hitting milestones, single-over
+    feats, competitive (GOAT/Ice Cold/Unstoppable/Veteran/Podium King/Rival
+    Slayer), championships (weekly/seasonal from Topic 32) and prediction
+    (Master Predictor/Crowd Favourite from Topic 33) — the last groups unlock
+    once that evidence exists (honest, never fabricated).
+  - `hitfest_stats.py`: `SCHEMA=2` + derived `final_ball_win` measure
+    (`_final_ball_boundary` ∧ outright) for Ice Cold; `models_hitfest` fact table
+    gains `final_ball_win`; `_pending_backfill_ids` now also re-materialises rows
+    with `v < SCHEMA` (so the new measure fills history); `career()` returns
+    `over30` + `final_ball_wins`.
+  - `hitfest_service.py`: `unlock_achievements` (idempotent, once-only via unique
+    `(manager_id,key)`) + `_achievement_context` (career + win streak + rival
+    dominance + weekly titles + prediction signals), `unlocked_achievements`,
+    `get_equipped_title`/`equip_title` (validates the title is unlocked; cosmetic
+    only), `equipped_titles` (batched). Added to `_post_complete`.
+  - `handlers/hitfest.py`: `/hittitles` + the `hfr:` `ti` screen (equip/unequip,
+    owner-locked, with locked-goal hints); equipped title shown on `/hitstats`
+    header + real unlocked list in the profile Achievements section; equipped
+    titles decorate the `/hitrecords` leaderboard (one batched query).
+  - Tests: +5 (registry thresholds, title round-trip, `final_ball_win`
+    extraction, DB unlock idempotent + equip refusal for locked, Ice Cold needs
+    10). Full HitFest run **119 passed** (104 + 15).
+
+- **Topic 31 — Daily & weekly challenges (done)**
+  - `services/hitfest_challenges.py` (new, pure): declarative `CHALLENGES`
+    (daily + weekly: sixes, wins, 30+ over, 5-in-a-row, podiums, no-auto-play,
+    etc.), `current_keys(kind, period_key)` (deterministic rotating subset per
+    period), `measure(key, metrics)` and `metrics_from(fact_row, player)` —
+    progress is driven ONLY by committed evidence.
+  - `hitfest_service.py`: `challenge_period_key`/`active_challenge_keys`,
+    `advance_challenges(battle)` (per-battle idempotent via each row's
+    `applied_battles` guard; auto-credits the reward through `award_xp`
+    `activity="hitfest_challenge"` keyed `hitfest-chal:{period}:{key}:{mgr}` with
+    a per-activity daily cap + the overall daily CXP cap; leaves a capped reward
+    unclaimed to retry). `challenge_board(manager_id, chat)` for display. Wired
+    into `_post_complete`.
+  - `handlers/hitfest.py`: `/hitchallenges` (read-only progress bars; rewards are
+    automatic, so no claim-button write surface). 
+  - Tests: +4 (rotating `current_keys` determinism, `measure`, fully-manual
+    `metrics_from`; DB: committed-driven advance, progress == measure, completed
+    challenge is claimed for an eligible user, idempotent re-run). Full HitFest
+    run **123 passed** (104 + 19).
+
+- **Topic 32 — Weekly championship (done)**
+  - `services/hitfest_championship.py` (new, pure): `normalized_score(row)`
+    (runs-per-ball rate + placement bonus, so a longer format can't dominate on
+    total runs), `standings(rows, max_counted=10)` (each manager's best N),
+    `category_awards(rows, best_predictor=, peoples_champion=)` (omit when no
+    evidence).
+  - `hitfest_service.py`: `_week_bounds` (configurable `hitfest.week_tz` IANA,
+    default IST week), `finalize_week(chat)` (lazy; finalizes every finished,
+    not-yet-finalized week from ranked fact rows; idempotent on
+    `(chat,week_key,manager_id)`; reads only — career stats untouched; unlocks
+    Weekly/Seasonal Champion for the champ via `_unlock_for_manager`),
+    `current_week_standings`, `latest_championship`, `hall_of_fame`; weekly
+    prediction awards (best predictor / People's Champion) from resolved
+    predictions.
+  - `handlers/hitfest.py`: `/hitchampions` (+`/hitweekly`) — lazy-finalizes, then
+    shows the live week, last week's champion + category awards, and the Hall of
+    Fame.
+  - Tests: +5 (normalized score: blitz > grind; best-N cap; awards omitted with
+    no evidence; DB finalize idempotent + Weekly Champion unlock; casual +
+    current-week excluded from finalization, shown live). Full HitFest run
+    **128 passed** (104 + 24).
+
+- **Topic 33 — Spectator prediction statistics (done)**
+  - **Prerequisite built.** `handlers/hitfest.py` `_sync_polls`: the winner-
+    prediction poll is opened `is_anonymous=False` (the post-battle poll stays
+    anonymous), so per-user votes arrive as `poll_answer` updates.
+    `bot.py` `allowed_updates` (~L3189) gains `"poll_answer"` (additive).
+  - `services/hitfest_service.py`: `find_prediction_battle(session, poll_id)`
+    (scoped lookup — the 0–1 live battles whose `prediction_poll.poll_id` matches,
+    ignores every non-HitFest poll), `record_prediction(...)` (upsert on unique
+    `(poll_id,voter_tg)`; last vote before close wins; an empty retraction clears
+    the row), `resolve_predictions(battle)` at completion (marks each vote
+    correct/incorrect vs the ACTUAL champion = standings rank-1 tgs, `resolved`,
+    `unpopular` when the winner wasn't the crowd favourite; cancelled/void battles
+    never reach completion so their predictions stay unresolved and are excluded),
+    `prediction_stats_for(manager_tg, chat)` + `_predictor_rank`. Wired into
+    `_post_complete`.
+  - `services/hitfest_stats.py`: `prediction_stats(rows)` (pure: total/correct/
+    incorrect/accuracy/current & best streak/unpopular-correct/most-backed manager;
+    ordered by `created_at,battle_id`).
+  - `handlers/hitfest.py`: scoped `PollAnswerHandler(poll_answer)` registered in
+    `register(app)` (records only the HitFest prediction poll); `/hitpredictstats`
+    (self, `@username` or reply) with weekly/seasonal predictor rank. **No
+    wagering / entry fees anywhere.**
+  - Tests: `tests/test_hitfest_progression.py` +6 (prediction_stats math: final-
+    vote-wins, streaks, unpopular-correct, cancelled excluded; DB:
+    `find_prediction_battle` scoping, `record_prediction` last-vote-wins +
+    retraction, `resolve_predictions` vs actual champion idempotent).
+    `tests/test_hitfest_lifecycle.py` +2 end-to-end hook proofs
+    (`test_ranked_battle_completion_runs_progression_pipeline`,
+    `test_casual_battle_completion_applies_no_rp`). Full HitFest run
+    **134 passed** (104 + 30).
+
+- **Validation (final, this batch)**
+  - HitFest suites: **134 passed** (`test_hitfest.py`, `test_hitfest_lifecycle.py`,
+    `test_hitfest_arcade.py`, `test_hitfest_stats.py`, `test_hitfest_progression.py`);
+    progression file alone = 28.
+  - Engine/arcade/probability byte-unchanged: `git diff --stat 6fbc5fc` on
+    `hitfest_ball.py`, `hitfest_arcade.py`, `probability_engine.py`,
+    `super_over_boundaries.py`, `hitfest_engine.py` → empty.
+  - Shared-consumer regression (`button_access` + `impact_button_ownership`):
+    **44 passed** (the `hfr:` consumer unaffected). A broad
+    `-k "super_over or button_access or probability or community_xp or season"`
+    run → 13 failed / 591 passed, **all pre-existing**: the 5 `test_super_over*`
+    failures are IDENTICAL with this batch `git stash`-ed at clean HEAD `9036080`,
+    and the 8 `test_league_seasons*`/`test_tournament_*` failures are the
+    documented `tests/_module_swap.py` cross-suite pollution (CLAUDE.md). **0 new.**
+  - No live Telegram client here — poll/handler/command behaviour is proven by
+    FakeBot/unit tests and labelled as such.
+
+- **Known limitation (documented in the plan)**: RP is a real rating with an
+  exploit surface; mitigated by eligibility gates + ledger idempotency +
+  familiarity-damped repeat gains, but it cannot fully defeat determined
+  alt-account collusion without identity signals the bot does not have.
+
+- **Pending**: nothing in topics 29–33. Next batch = topics 34+.
+
+---
+
+## 2026-12-12 — HitFest 2.0 (topics 25–28): manager stats, records, profile, rivalry
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 21–24 `480335f`). The manager
+statistics & records layer: a persistent INDEXED stats store + three read-only
+query commands. **No** change to the battle lifecycle, the shared ball engine,
+the ~70% arcade calibration, scoring aggregation, reward amounts, or CMU
+gameplay (`hitfest_engine.py`, `hitfest_ball.py`, `hitfest_arcade.py`,
+`super_over_boundaries.py`, `probability_engine.py` are byte-unchanged this
+batch). User decisions: a new indexed fact table (not recompute-from-history);
+derive only what stored evidence supports, show unsupported competitive records
+as an honest "not yet tracked".
+
+- **Completed work**
+  - **`models_hitfest.py`** — new `HitFestManagerStat` table (one row per
+    battle×manager, keyed by internal `User.id`), unique `(battle_id,
+    manager_id)` + indexes on `manager_id`/`(chat_id,completed_at)`/
+    `(manager_id,completed_at)`. Registered in `models.py` import line.
+  - **`services/hitfest_stats.py`** (new, pure) — `extract(battle)` honouring
+    every Topic-25 accuracy rule (completed-only; wides≠balls-faced; extras vs
+    raw vs Street bonus separated; 36-run over vs six-sixes; outright vs shared
+    top; zero-dismissal average; streaks/free-hit/final-ball from the delivery
+    log). `METRICS` registry (agg + qualification thresholds). `tactical_splits`
+    (shots / pace-vs-spin / per-bowler / manual-vs-auto).
+  - **`services/hitfest_service.py`** — stamp `completed_at` + `materialise` at
+    `awards→completed` (idempotent; never blocks the lifecycle); lazy
+    `backfill(chat)`; indexed `leaderboard`/`career`/`format_breakdown`/
+    `manager_battle_ids`/`_battle_rows`/`top_rivals`/`head_to_head`/
+    `rivalry_preview`; time windows via community_xp IST helpers + season_service.
+  - **`handlers/hitfest.py`** — `/hitrecords` (+`/hittop` alias), reworked
+    `/hitstats` profile, `/hitvs` rivalry; the owner-locked `hfr:` callback
+    dispatcher (records/filters/more/profile sections); rivalry-preview line on
+    the live card. Old scan-based `stats()` removed.
+  - **`services/button_access.py`** — `hfr:` added to `OWNER_RULES` so screens
+    stay owner-locked across restarts.
+  - **`docs/HITFEST.md`** — topics 25–28 section.
+
+- **Tests** — `tests/test_hitfest_stats.py` (+9 pure extraction/accuracy-rule
+  tests). `tests/test_hitfest_lifecycle.py` `ManagerStatsTests` (+6: materialise,
+  indexed-leaderboard-never-scans-history, career, backfill, cancelled excluded,
+  rivalry preview) and `RecordsScreenTests` (+5: owner-tagged indexed records,
+  `hfr:` non-owner rejection, profile + honest "not yet tracked", unknown
+  manager, `/hitvs` outright-vs-finish-above). **104 passed** across the four
+  HitFest suites (baseline 84, +20).
+
+- **Known limitations (honest)**: pre-Topic-25 completed battles have no stored
+  `completed_at`, so time-window leaderboards use an approximate `joined_at`/id
+  fallback for them (all-time, the default, is exact). Ranked points / career
+  rank / championships / title defenses are shown as "not yet tracked" (need a
+  ranked-points ledger — a later topic). No live Telegram client here: command /
+  navigation behaviour is proven by FakeBot/unit tests.
+
+- **Next step**: shared-consumer regression vs the measured baseline (0 new),
+  then commit + push to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy).
+
+---
+
+## 2026-12-12 — HitFest 2.0 (topics 21–24): commentary, live intel, fair order, final podium
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 16–20 `50dfe3c`). Presentation +
+fairness around the one canonical pinned message — **no** probability, lifecycle,
+scoring-aggregation or reward-amount change. User decisions this batch: final
+buttons are **real** (Records/Replay/Share/Close) with **Rematch via the existing
+post-battle poll** (no fake new-lobby button); event GIFs are **off by default**,
+config-gated (`hitfest.event_gifs`), major events only, 8s cooldown.
+
+- **Completed work**
+  - **`services/hitfest_commentary.py`** (new, pure) — offline `COMMENTARY`
+    library for every event kind; deterministic `line(kind, *, seq, **fields)`
+    (`bank[seq % len]`, missing-key-safe format); no external AI. Unknown kind → "".
+  - **`services/hitfest_intel.py`** (new, pure, display-only) — `intel_lines`
+    (lead-to-overtake with final-ball phrasing only at `balls_left==1`;
+    personal-best proximity; provisional top-three; career-six milestone;
+    all-time record; an explicitly **conditional** ceiling, never "guaranteed",
+    extras-aware) + `headline_intel`. Reads `state["career"]`; never fed to the
+    engine.
+  - **`services/hitfest_drama.py`** (modified) — added `match_awards(state)`
+    (Six Machine / Best Strike Rate over a min-ball floor / Clutch = last-legal
+    boundary / Best Over), `_strike_rate`, `_last_legal_boundary_round`. Ties
+    list every winner; an award with no basis is omitted.
+  - **`services/hitfest_engine.py`** (modified) — `SCHEMA_VERSION = 4`.
+    `set_batting_order` shuffles round 1 from `alloc_seed`; `order_rotated(state)`
+    gates per-round rotation on `v>=4`; `finish_turn` rotates the manager order
+    each round; `next_delivery` indexes the prepared schedule by **legal-ball
+    count** when `v>=4` (extras-fair), else legacy total-length.
+  - **`services/hitfest_service.py`** (modified) — `_career_context(chat)`
+    aggregates HitFest history into `{sixes, best, record}`; set into
+    `state["career"]` at the `batting_order` transition.
+  - **`handlers/hitfest.py`** (modified) — commentary flavour line + intel
+    headline on the active card; full intel in the Battle-intelligence expandable;
+    FINAL RESULTS layout (champion pullquote, medal/rank list, MATCH AWARDS,
+    actually-credited CXP); real `records`/`replay`/`share`/`close` callbacks
+    handled before the turn gates (work on the deadline-0 message); config-gated
+    major-event + champion GIFs (`event_gifs_enabled`, `_fire_major_gif`, once via
+    `state["champ_gif"]`); `podium_image_enabled` flag (default off, deferred);
+    heading uses a `FINAL` phase word for results/rewarding/awards/completed.
+  - **`docs/HITFEST.md`** — topics 21–24 section.
+
+- **Tests** — `tests/test_hitfest.py` +8 pure (commentary determinism/coverage;
+  conditional-never-guaranteed ceiling; PB/final-ball/career; provisional top-3;
+  extras don't shift the legal pointer; per-round rotation; `match_awards`;
+  credited-reward display). `tests/test_hitfest_lifecycle.py` +4 (`FinalScreenTests`:
+  career context + FINAL card; final-screen helpers; records/share/close actions;
+  config-gated major GIF). **84 passed** across the three HitFest suites
+  (baseline 72, +12), arcade calibration 5/5 unchanged.
+
+- **Known bugs / notes**: the lifecycle `test_career_context_and_final_card` no
+  longer asserts a literal "CXP" string — in a combined run the shared users'
+  daily CXP cap is consumed by earlier battles so `state["rewards"]` is
+  legitimately empty; the credited-reward DISPLAY is proven by the DB-free pure
+  test `test_final_card_displays_only_actually_credited_rewards` instead. The
+  repo's pre-existing cross-suite pollution (via `tests/_module_swap.py`) is
+  unchanged by this batch.
+
+- **Next step**: run the shared-consumer regression and compare to the measured
+  baseline (parent `50dfe3c`: 30 pre-existing cross-suite failures / 1545 passed)
+  → expect 0 new; then commit + push to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy).
+
+---
+
+## 2026-12-12 — HitFest 2.0 (topics 16–20): rich text, pinned centre, polls, spectators, drama
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topic 15 `a71d7e2`). Presentation +
+engagement only — **no** probability, lifecycle, scoring or minimal-rating /
+~70% arcade change. User decisions this batch: polls resolve from **aggregate
+counts at close** (no bot-wide `allowed_updates` change; per-user vote tracking
+deferred); spectator reactions are **native only** (bot does not tally them);
+drama is **announcements + momentum badge only** (no confidence to the engine).
+
+- **Completed work**
+  - **`services/hitfest_polls.py`** (new, pure) — `prediction_spec(state, id)`
+    (2..10 managers → option/tg map, else `None`), `resolve(option_tgs, counts)`
+    (ties → all top, no votes → none), `post_battle_spec` (single rematch poll).
+  - **`services/hitfest_drama.py`** (new, pure) — `over_achievements(over)`
+    (On Fire / Six Hat-Trick / Total Destruction / Ice Cold), `momentum(over)`
+    (bounded, neutral at start, display only), `round_achievements(state)`
+    (Personal Best / Untouchable / Double Disaster / provisional New Leader).
+    Comeback King / Giant Slayer / Record Breaker intentionally omitted (no
+    unambiguous committed evidence). Nothing fed to the ball engine.
+  - **`services/hitfest_service.py`** — `save()` schedules the pin cleanup on the
+    first terminal transition by reusing the `deadline` column (retain from
+    `state["pin"]["retain"]`; cancelled/expired → now+1); `due()` now also keeps
+    `status in TERMINAL and deadline > 0` battles sweepable.
+  - **`handlers/hitfest.py`** — new config helpers `pin_retain_seconds`,
+    `post_poll_enabled`; `_sync_pins` (auto-pin once, re-pin on reconstruct,
+    bounded retries, failure never blocks), `_sync_polls` (open prediction poll
+    at `prediction`, stop before first delivery + resolve from aggregate counts,
+    void→cancel, optional post-battle poll at `completed`), `_unpin`,
+    `_stop_poll_safe`, `_pin_cleanup` (targeted unpin of ONLY the HitFest
+    message after the retain window, persisted without a revision bump);
+    `publish` calls the two sync helpers and persists state when they change;
+    `sweep` runs `_pin_cleanup` for terminal battles. Renderer: drama
+    achievements + momentum badge and a spectator native-reaction invite line in
+    the active card (and on the final card), `_d_predictions` shows the poll
+    status / crowd pick / drama highlights.
+  - **`docs/HITFEST.md`** — topics 16–20 section.
+
+- **Modified files / why**: see above. No shared engine / probability file was
+  touched; `hitfest_ball`, `hitfest_arcade`, `probability_engine`,
+  `super_over_*` are byte-unchanged.
+
+- **Tests** (env per CLAUDE.md: `pip install "pytest-asyncio<1"`,
+  `--asyncio-mode=auto`):
+  - Baseline before changes: `tests/test_hitfest*.py` → **58 passed**.
+  - After: `tests/test_hitfest.py tests/test_hitfest_lifecycle.py
+    tests/test_hitfest_arcade.py` → **72 passed** (8 new pure tests in
+    `test_hitfest.py`: drama over/momentum/round achievements, poll spec/resolve/
+    skip, single compact fallback; 6 new FakeBot `PresentationTests` in
+    `test_hitfest_lifecycle.py`: pin once + one representation, pin failure safe,
+    prediction poll open+close+resolve, oversized skip, post-battle poll once,
+    targeted pin cleanup after retain).
+  - No live Telegram client here — pin/poll/reaction behaviour is proven by
+    unit + FakeBot tests, not live-client screenshots.
+
+- **Known bugs / pre-existing**: the repo's documented cross-suite pollution via
+  `tests/_module_swap.py` is unrelated to this work; HitFest suites pass in a
+  combined run. No new failures introduced.
+
+- **Deferred prerequisites (reported, not done)**: per-user poll analytics and
+  native-reaction tallies each need `poll_answer` / `message_reaction` added to
+  `bot.py` `allowed_updates` (a bot-wide change) + handlers — out of scope by the
+  confirmed decisions.
+
+- **Next step**: topic 21 (next spec topic). Nothing in 16–20 is merged or
+  deployed; no PR opened.
+
+## 2026-12-12 — HitFest 2.0 (topics 1–4): lifecycle state machine + engine changes
+
+Branch `ccr-a2dc84c0-w782o7`. Scope confirmed with the user: **lifecycle state
+machine + four engine changes only**, new phases as **minimal safe
+placeholders**; no new commands exposed (later topics own them); existing
+HitFest records and the preview flow preserved.
+
+- **Completed work**
+  - **`engine/super_over_boundaries.py`** — `apply()` gains an optional
+    `reference` kwarg (default `None` → shared 60.0). Additive; Super Over
+    output unchanged when omitted. HitFest passes 70.
+  - **`services/probability_engine.py`** — `calculate_outcome()` gains
+    `boundary_reference=None`, forwarded to `super_over_boundaries.apply`.
+    Default-preserving (regression: 37 boundary/tactics/confidence/drama tests
+    still pass).
+  - **`services/hitfest_players.py`** (new) — real 92+ OVR selection
+    (`rating>=92, is_career==False, is_active==True`), `pick_batters`/
+    `pick_bowlers` deterministic per seed, each returns `(players, shortfall)`;
+    reports shortfall instead of raising.
+  - **`services/hitfest_ball.py`** (new) — pure tactical **Super Over V4**
+    per-ball resolver (`so-tactics-v4`, `boundary_reference=70`), ratings
+    **compressed** toward a neutral band (`compress_rating`, 99→86.7, 92→85.8)
+    for minimal influence. Reuses `services.sim_match._adapt_player/
+    _normalize_outcome`, `super_over_engine`, `super_over_balance.pattern`,
+    `super_over_drama.context`; `so_confidence=None` → neutral form.
+  - **`services/hitfest_engine.py`** — `WICKET_LIMIT 3→2`; lifecycle
+    `LIFECYCLE`/`ALLOWED`/`can_transition`; `allocate()` (superstars + AI
+    bowlers, sets `engine=v4|legacy`); `set_batting_order`/`freeze`/
+    `community_awards` placeholders; `PHASE_SECONDS`; `simulate()` dispatches
+    v4 (`_resolve_v4`) vs legacy (`_simulate_legacy`) via shared
+    `_apply_delivery`; `state["v"]=SCHEMA_VERSION=2`; `start()` keeps frozen
+    order (no reshuffle) when the lifecycle set it.
+  - **`services/hitfest_service.py`** — `transition()` (validated, idempotent,
+    revision-locked); `save()` frees `active_slot` at `COMPETITIVE_DONE`;
+    `due()` sweeps the async tail; `begin()`, `next_phase()` (drives
+    reg_closed→…→active and results→rewarding→awards→completed); `advance()`
+    → `results` at competitive completion; `award()` no longer writes the
+    battle row (idempotent CXP + rewards into state, caller persists).
+  - **`handlers/hitfest.py`** — "start" → `S.begin`; `_sweep_one` drives every
+    phase incl. interrupted/recovery; `render` shows the new phases;
+    `_PRE_PLAY`/`_PHASE_HEADLINE`/`_POST_HEADLINE`/`_STANDINGS_STATUSES`;
+    `cancel` guard widened; `rules` text updated (two wickets, 92+, V4/70%).
+    No new command handlers registered.
+
+- **Tests added (done)**: `tests/test_hitfest.py` +6 pure tests (transition
+  validity/idempotency, 2-wicket + 6-legal-ball limit, rating compression,
+  boundary reference default-preserved vs 70, legacy v1 record renders);
+  new `tests/test_hitfest_lifecycle.py` (DB `_module_swap` harness): player
+  selection filter/split/shortfall, full phase progression freeing
+  `active_slot` at `results` and reaching `completed`, invalid-transition
+  rejection, idempotent double-award (ledger unchanged), V4 resolver legality.
+  `docs/HITFEST.md` updated with the 2.0 lifecycle/engine section + deferrals.
+  Fixed `hitfest_players` seed (tuple → `f"{seed}:bat"`; `random.Random` rejects
+  tuples).
+
+- **Validation (done)**: `tests/test_hitfest.py tests/test_hitfest_lifecycle.py`
+  → 15 passed. Super Over regression (`-k "super_over or boundary or
+  probability or tactic"`) → 315 passed, same 6 pre-existing failures as
+  baseline, 0 new. `sim_match/cipl/community/probability` consumers →
+  pre-existing failures only (verified identical at the parent commit:
+  `test_cipl_no_rewind` + `test_match_stall_recovery` fail the same 13 with my
+  source reverted), 0 new from this change.
+
+- **Known bugs (pre-existing, NOT this session)** — baseline before any change:
+  6 failures under `-k "super_over or boundary or probability or tactic"`:
+  `test_super_over.py` (4: no-ball reprieve, turning-point recap, records
+  result, frees fixture), `test_super_over_latency.py` (1), and
+  `test_tournament_channels.py::...deciding_super_over_card_uses_the_last_round`
+  (1). Boundary-math suites (`test_super_over_boundaries_v3`, `_tactics`,
+  `_confidence`, `_drama`, `_balance_v2`) all pass at baseline and after.
+
+- **Test results so far**: `pytest tests/test_hitfest.py --asyncio-mode=auto` →
+  4 passed; the 37 boundary-math tests → 37 passed after the shared-code touch.
+  Env: `pip install -r requirements.txt --ignore-installed blinker`,
+  `pip install "pytest-asyncio<1"`, run with `--asyncio-mode=auto`.
+
+- **Exact next step**: write lifecycle/engine tests (transition validity +
+  idempotency; 2-wicket limit; player selection filter + shortfall; boundary
+  reference default-preserved vs 70; v4 resolver determinism/free-hit;
+  end-to-end phase progression freeing `active_slot` at results + idempotent
+  double-award; legacy v1 record still renders) using the `_module_swap`
+  temp-SQLite harness (see `tests/test_community_arena.py` setUpModule), then
+  update `docs/HITFEST.md`, run baseline-vs-after, commit.
+
 ## 2026-12-11 — PR #626 History & Legacy Centre review fixes
 
 Addressed the Codex + CodeRabbit review findings on PR #626 (branch
@@ -2794,3 +3775,268 @@ list **every** match (not a per-stage summary), all with a clear lock vocabulary
   tests/test_tournament_rounds_and_sim.py -q --asyncio-mode=auto` → **150 passed**.
 - **Next step:** none required. The Studio overview/teams views still use plain
   HTML (simple lists); give them block twins too if full parity is wanted.
+
+---
+
+## HitFest 2.0 — topics 5–8 (menu, modes, registration, global match protection)
+
+**Status: complete, tested, ready to commit on `ccr-a2dc84c0-w782o7`.** Topics
+1–4 shipped earlier (commits 76912af, 8fc8612).
+
+### Completed work
+- **Topic 5 (menu):** branded single `/hitfest` setup card — title/tagline, four
+  native format buttons, Ranked/Casual toggle (a config flag on the one battle,
+  not a second lobby), Rules/Cancel. Live battle ⇒ reopen, never duplicate.
+- **Topic 6 (modes):** new `services/hitfest_modes.py` registry — 4 enabled
+  built-ins + 10 declared-but-disabled experimental modes; `params()`/`is_enabled()`/
+  `menu_modes()`/`get()`.
+- **Topic 7 (registration):** host auto-enrolled at create; in-place lobby
+  updates; config-driven window (`hitfest.registration_seconds`, 90s) and cap
+  (`hitfest.max_participants`, 10); join dedupe + CMU-user validation;
+  auto-start when full / host early start; ownership transfer when host leaves;
+  last-leaver cancels; `joined_at` stored on each participant.
+- **Topic 8 (global match protection):** reservation-free — lock implicit in the
+  battle row (participant while `active_slot` non-null, freed at `results`).
+  `services/hitfest_lock.py` (fail-open, sole coupling). Two fail-open hooks in
+  `handlers/match.py` (`_active_match_for_user(include_hitfest)` reverse +
+  gameplay gates; `_active_match_in_chat` group) + `hitfest` branches in
+  `_user_busy_message`/`_chat_busy_message`. Forward checks in `handlers/hitfest.py`
+  create/join. Saved-match revive bypass patched. Single-canonical-message
+  presentation (rich card + native keyboard, edited in place; legacy control id
+  tolerated).
+
+### Modified / new files
+- **NEW** `services/hitfest_lock.py` — busy lookups + `busy_shim` + diagnostics.
+- **NEW** `services/hitfest_modes.py` — mode registry.
+- `handlers/hitfest.py` — menu/render/publish (single message), callback
+  (fmt_/ranked/casual/rules/join auto-start/leave transfer), forward checks,
+  `_busy_text`, `RULES_SHORT`, config helpers.
+- `handlers/match.py` — two fail-open hooks + two busy-message branches.
+- `services/hitfest_service.py` — `create(chat, owner, creator=None)` auto-enrol.
+- `services/hitfest_engine.py` — `participant(..., joined_at=None)`.
+- `services/saved_match_service.py` — revive HitFest-lock check.
+- `tests/test_hitfest.py` — mode-registry tests.
+- `tests/test_hitfest_lifecycle.py` — MatchProtectionTests + RegistrationTests.
+- `docs/HITFEST.md` — topics 5–8 section.
+
+### Test results (env per CLAUDE.md: `pytest-asyncio<1`, `--asyncio-mode=auto`)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py` → **26 passed**.
+- Regression (shared consumers) — compared with the two shared-file edits
+  (`handlers/match.py`, `services/saved_match_service.py`) stashed vs applied:
+  `test_super_over test_play_super_over test_saved_matches test_match_outcome
+  test_match_controls test_match_resolver test_match_completion_logic
+  test_bot_match_flow` → **8 failed / 179 passed BOTH ways ⇒ 0 new failures.**
+  The 8 are pre-existing (RNG-flaky super_over reprieve tests + known
+  saved-match ODI pause + play-super-over expiry/cancel). One super_over RNG
+  test flips between runs regardless of the change.
+
+### Known / pre-existing
+- Simultaneous-start race (no unique lock row) — documented, mitigated by
+  chat/revision locks. Pre-existing infer-from-rows design property.
+- Pre-existing failures above are NOT from this session (verified by stash).
+
+### Next step
+Commit topics 5–8 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
+approval. Remaining HitFest topics (9+) are untouched.
+
+---
+
+## HitFest 2.0 — topics 9–13 (elite pool, minimal ratings, arcade engine, tactics, Super Over rules)
+
+**Status: complete, tested, ready to commit on `ccr-a2dc84c0-w782o7`.**
+This batch **rebuilt the HitFest batting/scoring core.**
+
+### Completed work
+- **Topic 9 (elite pool):** `hitfest_players.pick_trios` — per-manager trio of 3
+  distinct real 92+ cricketers (deduped by `base_id = parent_player_id or id`);
+  `_card` now carries base_id/gender/version/attrs. `allocate` builds trios +
+  real bowlers and **blocks on shortfall** (`engine="blocked"` → service cancels
+  with `shortfall_report`). Fictional `Batter N`/`AI Pace`/`AI Spin` removed from
+  the live path; `start()` builds the prepared schedule from real bowler cards.
+  Handler: `🔀 Batting Order` (reorder, not reroll) + `✅ Ready` in ready_check/
+  prediction.
+- **Topic 10 (ratings minimal):** `compress_rating` kept; added `_clamp_gap`
+  (`MAX_RATING_GAP=2.0`) so the net bat–bowl tilt is bounded; no traits/confidence
+  passed (no stacking); no DB rating writes. Validated by a 92-vs-99 simulation.
+- **Topic 11 (Arcade preset):** new `services/hitfest_arcade.py` (reference table,
+  `BOUNDARY_REFERENCE=70`, `RUN_TARGET`, `ALPHA=0.65`, `flags()`). `hitfest_ball`
+  adds `_arcade_boost`: for a suitable attacking shot it mixes the engine run
+  distribution toward the arcade target (never touches wickets/extras/free-hit,
+  no forced six). Calibration test measures both denominators (~67–68% per legal
+  ball).
+- **Topic 12 (tactics):** new `services/hitfest_tactics.py` delivery→suitable-shot
+  map; `Flick` added to `E.SHOTS`; keyboard pairing updated; suitability hint in
+  the active render. Advisory only — wrong shots keep full engine risk.
+- **Topic 13 (Super Over rules):** `hitfest_engine` innings rework — 3-batsman
+  innings with strike rotation (odd runs rotate; wides/no-balls don't consume a
+  legal ball), 2 wickets end the innings, reserve replacement, per-batsman
+  scorecards (`_round_summary`/`batter_totals`), per-round AI bowling figures
+  (`bowling_figures`), multi-over aggregation, nobody stopped for overtaking.
+  Schema `v=3`; `total`/`standings`/`reward_plan` unchanged; v1/v2 still render.
+
+### Modified / new files
+- **NEW** `services/hitfest_arcade.py`, `services/hitfest_tactics.py`.
+- `services/hitfest_players.py` — `_card` fields + `pick_trios`.
+- `services/hitfest_engine.py` — trio allocate + block, innings model (strike
+  rotation/scorecards/bowling figures), real-bowler schedule, `Flick`, schema v3.
+- `services/hitfest_ball.py` — arcade preset import, gap clamp, arcade run-reshape.
+- `services/hitfest_service.py` — allocation blocks → cancel with report.
+- `handlers/hitfest.py` — trio reveal, striker line + suitability hint, individual
+  scorecards + bowling figures, `🔀 Batting Order`/`✅ Ready`, blocked reason,
+  keyboard/callback for order/ready.
+- `tests/test_hitfest.py` (+strike rotation, extras, multi-over, tactics, clamp,
+  arcade constants), `tests/test_hitfest_lifecycle.py` (+trio allocation, block,
+  scorecards, multi-over aggregate), **NEW** `tests/test_hitfest_arcade.py`.
+- `docs/HITFEST.md` — topics 9–13 section.
+
+### Test results (env per CLAUDE.md)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **43 passed**. Calibration prints per-delivery/per-legal boundary ≈67–68%
+  (target ~70%, conditional) and 92-vs-99 parity.
+- Regression (shared consumers) unchanged vs baseline: `test_super_over
+  test_play_super_over test_saved_matches test_match_outcome test_match_controls
+  test_match_resolver test_match_completion_logic test_bot_match_flow` →
+  **8 failed / 179 passed = 0 new** (same pre-existing RNG-flaky super_over +
+  known saved-match/play-super-over failures). This batch touched only
+  HitFest-local modules + the handler, so the shared engine is byte-unchanged.
+
+### Decisions / limitations
+- **User-confirmed:** pool shortfall → block + report (synthetic fallback removed
+  from live play). HitFest will not start on a DB without enough 92+ players.
+- Bare Player cards carry **no owned traits** (traits are a roster concept), so
+  HitFest uses real style/category/attribute specialization, not the trait
+  inventory, and passes no traits to the engine (also prevents stacking).
+- 70% boundary is a **conditional** target; measured ≈67–68% per legal ball,
+  reported both ways, tuned via `ALPHA`, never forced.
+
+### Next step
+Commit topics 9–13 and push to `ccr-a2dc84c0-w782o7`. No PR/merge/deploy without
+approval. Remaining HitFest topics (14+) untouched.
+
+## HitFest 2.0 — Topic 14 (ball-by-ball turn system)
+
+### Completed
+Per-delivery turn system: timing, committed delivery tickets, single-miss
+timeout auto-play, AFK handling, manual/auto distinction, ranked manual gate.
+
+### Modified files
+- `services/hitfest_engine.py` — `READY_SECONDS=30`/`PREP_SECONDS=20`/
+  `SHOT_SECONDS=15`/`AFK_MISSES=3`; `PHASE_SECONDS["ready_check"]=30`;
+  `participant()` adds `missed`/`timeouts`; `delivery_ticket()` + `is_afk()`;
+  `_apply_delivery(source=...)` records `seq`/`source`/`auto` + miss streak;
+  `simulate(source=...)`, `_simulate_legacy`/`_resolve_v4` thread it;
+  `auto_delivery()` (one ball) + `_auto_shot()`; `auto_over()` marks source;
+  `reward_plan(min_manual_fraction)` + `manual_ok()` (ranked manual gate).
+- `handlers/hitfest.py` — `import json`; `afk_misses()`/`afk_seconds()`/
+  `_delivery_deadline()`; `publish` stamps the per-delivery deadline AND commits
+  `state["delivery"]` (the 7-field ticket) at publish; shot callback resets the
+  clock to 0 so the next ball gets a fresh timer; sweeper timeout now
+  `auto_delivery(source="timeout")` for ONE ball + AFK fast-forward (short
+  clock) instead of auto-playing the whole over; recovery resume re-stamps;
+  render shows auto-ball markers (`_ball_symbol`) + an AFK line.
+- Tests: `tests/test_hitfest.py` (+7: timing constants, ticket fields, one-ball
+  timeout, miss-streak reset/participation, auto-button-not-a-miss, unique
+  sequence, ranked manual gate); `tests/test_hitfest_lifecycle.py` (+2:
+  single-delivery timeout in a live V4 battle, auto-only battle completes with
+  no rewards).
+- `docs/HITFEST.md` — topic 14 section.
+
+### Test results (env per CLAUDE.md)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **52 passed** (was 43; +9 new).
+- Shared-consumer regression (`test_super_over test_play_super_over
+  test_saved_matches test_match_outcome test_match_controls test_match_resolver
+  test_match_completion_logic test_bot_match_flow`) → **8 failed / 179 passed =
+  0 new** (same pre-existing failures; this batch touched only HitFest-local
+  modules + the isolated handler).
+- App/handler import OK; render smoke across active/AFK/auto renders correctly;
+  delivery ticket carries all 7 identity fields.
+
+### Decisions
+- Timeout = exactly ONE auto-played ball, then a fresh full shot clock — a single
+  miss never auto-plays the over. AFK (≥ configurable consecutive misses) is the
+  only path that fast-forwards, still one ball at a time, each marked auto.
+- `manual`/`auto`/`timeout` source on every delivery; `missed` resets on any
+  manual shot; the voluntary Auto-play button is neither a miss nor manual.
+- Ranked rewards keep the existing ≥50% manual-participation gate (now explicit
+  via `manual_ok`), so an all-auto / AFK innings earns nothing.
+- Ownership guard already blocks spectators/admins from batting; admins keep only
+  `/hitcancel`.
+
+### Next step
+Commit topic 14 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).
+
+## HitFest 2.0 — Topic 15 (LIVE BATTLE CENTRE renderer)
+
+### Completed
+Broadcast-style live renderer rewrite. Presentation only — no engine, probability,
+lifecycle or scoring change (verified: diff touches only the handler render path +
+a new pure view-model module; shared engine byte-unchanged).
+
+### New / modified files
+- NEW `services/hitfest_arena.py` — pure, Telegram-free view-model: `ruleset`,
+  `is_one_over_classic`, `over_notation`, `round_scores` (prev+round==total →
+  62+24=86), `round_best`, `overall_leader`, `lead_intel`/`lead_line` (distinct
+  round vs overall, "7 off 2 / 9 off 2", no win claim, no 36 cap), `timeline`
+  (legend + extras-in-place + `○`), `round_progress`, `headline` (evidence-based
+  boundary streaks / wicket / extra / free-hit / auto).
+- `handlers/hitfest.py` — `render` rewritten to native blocks + compact HTML
+  fallback (shared view-model); new `_render_lobby/_render_preplay/_render_active/
+  _render_result` and five `_d_*` expandable `details` builders; keyboard reflow
+  to two rows of four shots; final-state `[📖 Rules]` keyboard. Removed the
+  superseded `_striker_card_line`/`_ball_symbol`/`_scorecard_line` line helpers.
+  `publish`/transport/keyboard-below/lifecycle untouched; `render` keeps its
+  `(blocks, fallback)` contract.
+- `docs/HITFEST.md` — topic 15 section.
+
+### Test results (env per CLAUDE.md; baseline 52)
+- `tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_hitfest_arcade.py`
+  → **58 passed** (+6: 5 pure arena view-model tests incl. 62+24=86, distinct
+  7-off-2 / 9-off-2, timeline legend/extras/unplayed, evidence-based headline,
+  1-over hides scaffolding; +1 DB-backed render smoke for 1- and 5-round at
+  active and completed asserting ARENA heading, timeline, tables + details, and
+  the compact fallback numbers).
+- Shared-consumer regression unchanged: **8 failed / 179 passed = 0 new**.
+
+### Decisions / limitations
+- Final controls = `[📖 Rules]` only (user-confirmed: no fake rematch/replay
+  buttons; records/replay live in expandable sections; rematch deferred).
+- Keyboard stays as native inline markup BELOW the body (no `native_buttons`), so
+  controls never enter the rich body.
+- No live Telegram client here → rendered examples are unit/snapshot mockups, not
+  screenshots; no cross-client parity claimed.
+
+### Next step
+Commit topic 15 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).
+
+## PR 632 — Recover HitFest battles, Telegram cleanup and interrupted admin actions
+
+Baseline 7af71aa3. DATABASE_URL=sqlite:////tmp/632-baseline.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* passed 239 tests outside sandbox (asyncio.to_thread stalled inside). DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py passed 105 after changes.
+handlers/hitfest.py and services/hitfest_{admin,service,migration}.py handle recovery, polls, claim expiry, AFK settings, controls and audit failures. Corrected defaults in community_config_service, admin_hitfest.py audit commit and template CSRF. Added lifecycle regressions. Next fix extra scoring in services/hitfest_engine.py, then records, progression retries and match protection. Live Telegram untested.
+
+## PR 632 — Correct HitFest extras, boundary rates, power cards and round evidence
+
+services/hitfest_engine.py accounts for penalties, strike and batting runs. Updated hitfest_stats, arena, commentary, drama, highlights, intel, players, powercards, handlers/hitfest.py and tools/hitfest_calibration.py to keep results consistent. Added test_hitfest.py coverage.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* returned 241 passed and one allowance test assuming pending cards can overwrite each other. Updated test_hitfest_powercards.py to play each card. .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_powercards.py tests/test_hitfest_stats.py passed 22. Next persist completion retries, check ranked and career eligibility and restore guards. Re-run all HitFest tests.
+
+## PR 632 — Persist HitFest completion retries and evaluate spectator achievements
+
+models_hitfest.py and database.py add progression_pending with an existing-table migration. services/hitfest_service.py commits this flag with results, retries idempotent work for the original period, checks voters after resolution and retries earned challenge rewards. handlers/hitfest.py drives retries. tests/test_hitfest_lifecycle.py and tests/test_hitfest_progression.py cover interrupted completion, rendered results and spectator titles.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py tests/test_hitfest_progression.py passed 135. Next enforce ranked week eligibility and separate legacy batting evidence. Existing completed battles default to no pending work to avoid replaying historic awards.
+
+## PR 632 — Use eligible ranked battles and recorded batting evidence in HitFest stats
+
+services/hitfest_service.py applies standard records filters, excludes unrated accounts, preserves legacy rematch parents, separates legacy totals from rates and defers incomplete championship weeks. handlers/hitfest.py reads ranked profiles and limits ranked formats. Regression coverage in tests/test_hitfest_lifecycle.py and tests/test_hitfest_progression.py.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py tests/test_hitfest_progression.py passed 135. Next serialize HitFest entry against saved match restore and test /continue and rollback.
+
+## PR 632 — Serialize HitFest registration with match restoration and guard cross-chat resumes
+
+services/hitfest_lock.py isolates optional PostgreSQL reads in savepoints. services/hitfest_service.py and services/saved_match_service.py lock the same captains through registration and restoration. handlers/cipl_pause.py checks other chats and handlers/hitfest.py checks all active match statuses. Added rollback and admission coverage in tests/test_hitfest_lifecycle.py and tests/test_saved_matches.py.
+Initial combined HitFest and saved-match run had 3 failures. The new test needed its HitFest table on the swapped engine. The two ODI warnings also failed on 7af71aa3 in /tmp/632original with DATABASE_URL=sqlite:////tmp/632-original-saved.db /workspace/CCM26/.venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_saved_matches.py (29 passed). Bound the harness to its test session and Match mapping.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* tests/test_saved_matches.py tests/test_super_over_boundaries_v3.py tests/test_super_over_incidents.py tests/test_button_access.py tests/test_community_arena.py passed 353 tests plus 76 subtests. PYTHONPATH=. DATABASE_URL=sqlite:////tmp/admin632.db .venv/bin/python /tmp/admin632.py passed a temporary Flask-WTF test of both forms, queue and audits with a stub base template. .venv/bin/python /tmp/check632.py compiled changed Python sources per commit. Next check GitHub for new commits and reviews. Live Telegram and PostgreSQL concurrency remain unverified.
+
+## PR 632 follow-up on 1b557bea
+
+Confirmed four review findings. services/hitfest_service.py now evaluates registered spectators without a batting record. services/hitfest_challenges.py checks automatic deliveries including extras. services/hitfest_stats.py uses off-bat runs in tactical splits and requires the final boundary to change the outright leader, accounting for tie-breaks and Street adjustments. Extraction schema 6 triggers stats backfill. Older logs without sequence evidence cannot prove a final-ball win. Existing awards remain intact.
+DATABASE_URL=sqlite:////tmp/632review.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_{progression,stats}.py passed 38 baseline, then failed all four regressions, then passed 39 after fixes. DATABASE_URL=sqlite:////tmp/632review.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* passed 245 outside the sandbox. Added a Street threshold case and repeated the focused command, 40 passed. git diff --check passed.
+Next check GitHub for new reviews on this commit. No live Telegram or PostgreSQL testing.

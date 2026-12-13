@@ -510,7 +510,8 @@ def restore_forfeited_match(mid):
             session.query(BotChat.id).filter_by(chat_id=chat_id).with_for_update().first()
         humans = set(human_user_ids(state)) | {original.user1_id, original.user2_id}
         humans.discard(state.get("bot_user_id"))
-        session.query(User.id).filter(User.id.in_(humans)).order_by(User.id).with_for_update().all()
+        from services import hitfest_lock
+        hitfest_lock.lock_captains(session, humans)
         busy = session.query(Match).filter(
             Match.status.in_(_LIVE_STATUSES),
             or_(Match.expires_at.is_(None), Match.expires_at >= datetime.utcnow(),
@@ -520,6 +521,12 @@ def restore_forfeited_match(mid):
         if (busy.filter(or_(Match.user1_id.in_(humans), Match.user2_id.in_(humans))).first()
                 or any(controlled_match(session, uid) for uid in humans)):
             raise ReviveError("One of the captains is already in another match.")
+        # Global HitFest match protection: a captain in a live HitFest battle
+        # cannot resume a saved CMU match (fails open — never blocks on error).
+        if hitfest_lock.active_battle_in_chat(session, chat_id):
+            raise ReviveError("HitFest is active in the original chat.")
+        if any(hitfest_lock.active_battle_for_user(session, uid) for uid in humans):
+            raise ReviveError("One of the captains is in an active HitFest battle.")
 
         restored = Match(
             user1_id=original.user1_id, user2_id=original.user2_id,
@@ -577,6 +584,15 @@ def revive_match(mid, chat_id, state):
             raise ReviveError("That match no longer exists.", permanent=True)
         if (m.status or "") in _LIVE_STATUSES:
             raise ReviveError("That match is already being played.")
+
+        from services import hitfest_lock
+        humans = set(human_user_ids(state)) | {m.user1_id, m.user2_id}
+        humans.discard(state.get("bot_user_id"))
+        hitfest_lock.lock_captains(session, humans)
+        if hitfest_lock.active_battle_in_chat(session, chat_id):
+            raise ReviveError("HitFest is active in this chat.")
+        if any(hitfest_lock.active_battle_for_user(session, uid) for uid in humans):
+            raise ReviveError("One of the captains is in an active HitFest battle.")
 
         championship = state.get("t20_championship")
         if championship:

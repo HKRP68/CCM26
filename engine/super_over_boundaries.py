@@ -21,15 +21,20 @@ DONOR_CAP = {"dot":.85,"1":.78,"2":.65}
 
 
 def apply(probs, *, shot, pitch, tactical_score, bat_rating, bowl_rating,
-          duel_state=None, free_hit=False):
+          duel_state=None, free_hit=False, reference=None):
     """Raise combined 4/6 sampling weight toward a conditional target.
 
     Probs are already normalized to 100. Do not normalize again or modify
     wicket/extra/triple mass. All changes transfer existing in-play mass.
     Poor fit (<= -.75), unknown context and defence are exact no-ops.
+
+    ``reference`` overrides the conditional boundary anchor (percentage points)
+    for callers that tune the aggression of the layer — HitFest passes 70.
+    ``None`` keeps the shared Super Over default so that behaviour is unchanged.
     """
+    anchor=REFERENCE_BOUNDARY if reference is None else float(reference)
     before=probs["4"]+probs["6"]
-    info=dict(version=VERSION,reference=REFERENCE_BOUNDARY,
+    info=dict(version=VERSION,reference=anchor,
               before=round(before,5),after=round(before,5),
               target=None,fitFactor=0.0,transfer=0.0,
               donors={k:0.0 for k in DONOR_CAP},addedFour=0.0,addedSix=0.0)
@@ -37,7 +42,7 @@ def apply(probs, *, shot, pitch, tactical_score, bat_rating, bowl_rating,
         return info
     fit=max(0.0,min(1.0,(float(tactical_score)+.75)/1.5))
     gap=max(-10.0,min(10.0,(float(bat_rating)-float(bowl_rating))*.45))
-    target=max(30.0,min(80.0,REFERENCE_BOUNDARY+PITCH_SHIFT[normalise(pitch)]
+    target=max(30.0,min(80.0,anchor+PITCH_SHIFT[normalise(pitch)]
                        +SHOT_SHIFT[shot]+DUEL_SHIFT.get(duel_state,0)+gap
                        +(5.0 if free_hit else 0.0)))
     # Fit interpolates the lift, not the existing V2 distribution.

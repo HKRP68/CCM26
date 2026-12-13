@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}HitFest Admin{% endblock %}
+{% block content %}
+
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem;">
+  <h2>🏏 HitFest Admin</h2>
+  <a href="{{ url_for('dashboard') }}" class="btn btn-ghost btn-sm">← Back</a>
+</div>
+
+<div style="margin-bottom:1rem;padding:.6rem 1rem;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+  <b>Design invariant:</b> every real batter and bowler is <b>92+ OVR</b> (read-only, not configurable).
+  Live battles run from a frozen ruleset — editing config never changes a battle already in progress.
+  The bot sweeper is the sole executor of Telegram actions; the dashboard only queues them.
+</div>
+
+<h3>⚙️ Configuration</h3>
+<form method="post" action="{{ url_for('admin_hitfest_config') }}"
+      style="margin-bottom:1.5rem;padding:1rem;border:1px solid var(--border);border-radius:10px;background:var(--card);">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.75rem;">
+    {% for f in config_fields %}
+    <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.85rem;">
+      {{ f }}
+      <input name="{{ f }}" value="{{ cfg.get(f, '') }}"
+             style="padding:.45rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+    </label>
+    {% endfor %}
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:1rem;margin-top:.75rem;">
+    {% for flag in config_flags %}
+    <label style="display:flex;align-items:center;gap:.4rem;font-size:.85rem;">
+      <input type="checkbox" name="{{ flag }}" {{ 'checked' if cfg.get(flag) }}> {{ flag }}
+    </label>
+    {% endfor %}
+  </div>
+  <button type="submit" class="btn btn-primary btn-sm" style="margin-top:.9rem;">Save settings</button>
+</form>
+
+<h3>📡 Monitoring — live battles</h3>
+<table style="width:100%;border-collapse:collapse;margin-bottom:1.5rem;font-size:.85rem;">
+  <thead><tr style="text-align:left;border-bottom:1px solid var(--border);">
+    <th>#</th><th>Chat</th><th>Status</th><th>Rev</th><th>Players</th>
+    <th>Format</th><th>Ranked</th><th>Poll</th><th>Pin</th><th>Pending render</th><th>Action</th>
+  </tr></thead>
+  <tbody>
+  {% for b in live %}
+    <tr style="border-bottom:1px solid var(--border);">
+      <td>{{ b.id }}</td><td>{{ b.chat_id }}</td><td>{{ b.status }}</td><td>{{ b.revision }}</td>
+      <td>{{ b.players }}</td><td>{{ b.format or '—' }}</td><td>{{ '🏆' if b.ranked else '🎮' }}</td>
+      <td>{{ '🗳️' if b.poll else '—' }}</td><td>{{ '📌' if b.pin else '—' }}</td>
+      <td>{{ '⚠️ yes' if b.pending_render else 'no' }}</td>
+      <td>
+        <form method="post" action="{{ url_for('admin_hitfest_action') }}" style="display:flex;gap:.3rem;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="battle_id" value="{{ b.id }}">
+          <select name="action" style="padding:.3rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+            {% for a in actions %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+          </select>
+          <button type="submit" class="btn btn-ghost btn-sm">Queue</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="11" style="padding:.6rem;">No live battles.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>🧾 Admin-action queue</h3>
+<p style="font-size:.8rem;color:var(--muted);">Pending: {{ pending|length }} — executed asynchronously by the bot sweeper.</p>
+<table style="width:100%;border-collapse:collapse;margin-bottom:1.5rem;font-size:.82rem;">
+  <thead><tr style="text-align:left;border-bottom:1px solid var(--border);">
+    <th>#</th><th>Battle</th><th>Action</th><th>Status</th><th>Attempts</th><th>Rev</th><th>Result</th>
+  </tr></thead>
+  <tbody>
+  {% for a in action_log %}
+    <tr style="border-bottom:1px solid var(--border);">
+      <td>{{ a.id }}</td><td>{{ a.battle_id }}</td><td>{{ a.action }}</td>
+      <td>{{ a.status }}</td><td>{{ a.attempts }}/{{ a.max_attempts }}</td><td>{{ a.revision }}</td>
+      <td>{{ a.result }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" style="padding:.6rem;">No admin actions yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>🕑 Recent finished battles</h3>
+<p style="font-size:.85rem;">
+  {% for r in recent %}
+    <a href="{{ url_for('admin_hitfest_evidence', battle_id=r.id) }}" class="btn btn-ghost btn-sm">#{{ r.id }} ({{ r.status }})</a>
+  {% else %}None yet.{% endfor %}
+</p>
+
+{% if evidence %}
+<h3>🔍 Delivery evidence — battle #{{ evidence.battle_id }}</h3>
+<div style="max-height:360px;overflow-y:auto;padding:.6rem;border:1px solid var(--border);border-radius:10px;background:var(--card);font-family:monospace;font-size:.78rem;">
+  {% for line in evidence.lines %}<div>{{ line }}</div>{% else %}<div>No committed deliveries.</div>{% endfor %}
+</div>
+{% endif %}
+
+{% endblock %}
