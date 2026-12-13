@@ -566,3 +566,84 @@ def test_studio_rich_blocks_show_locked_schedule(database):
         assert any(isinstance(b, dict) and b.get("type") == "table" for b in sched)
         flat_sched = json.dumps(sched, default=str, ensure_ascii=False)
         assert "🔓" in flat_sched and "🔒" in flat_sched
+
+
+def test_extend_active_league_preserves_all_fixtures_and_results(database):
+    from collections import Counter
+    from models import TournamentMatch
+    from services import tournament_league_extension as extension
+    from services import league_schedule_service as scheduler
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="Initial League", teams=4, format="single", qualification={"overall": 2}),
+            dict(name="Final", teams=2, format="elimination"),
+        ])
+        tour.pitch_mode = "round"
+        tour.points_win = 3
+        session.flush()
+        assert studio.publish(session, tour.id, 1) == 6
+        stage = studio.active_stage(session, tour.id)
+        assert tour.pitch_mode == "round"
+        assert stage.config["points"]["win"] == 3
+        original = studio.match_query(session, stage).order_by(TournamentMatch.match_no).all()
+        result(session, original[0])
+        original[1].status = "live"
+        session.flush()
+        def snapshot(f):
+            return (f.match_no, f.round_no, f.team1_id, f.team2_id, f.home_team_id,
+                    f.status, f.inn1_runs, f.inn2_runs, f.winner_team_id, f.pitch_type, f.venue)
+        saved = {f.id: snapshot(f) for f in original}
+        table = studio.stage_table(session, stage)
+        assert extension.extend(session, tour.id, 1, "partial",
+                                expected_revision=stage.source_revision) == 3
+        assert extension.extend(session, tour.id, 1, "double",
+                                expected_revision=stage.source_revision) == 3
+        assert extension.extend(session, tour.id, 1, "double",
+                                expected_revision=stage.source_revision) == 0
+        assert studio.stage_table(session, stage) == table
+        assert all(snapshot(session.get(TournamentMatch, pk)) == old for pk, old in saved.items())
+        rows = studio.match_query(session, stage).all()
+        assert len(rows) == 12
+        assert set(Counter(frozenset((f.team1_id, f.team2_id)) for f in rows).values()) == {2}
+        assert set(Counter(t for f in rows for t in (f.team1_id, f.team2_id)).values()) == {6}
+        assert all(len({f.pitch_type for f in rows if f.round_no == rnd}) == 1
+                   for rnd in {f.round_no for f in rows})
+        assert all(f.pitch_type in scheduler.FIXTURE_PITCHES for f in rows)
+        assert studio.stages(session, tour.id)[1].state == "locked"
+        session.commit()
+
+
+def test_extension_preserves_home_legs_for_odd_team_count():
+    from types import SimpleNamespace
+    from collections import Counter
+    from services import tournament_league_extension as extension
+    from services.league_schedule_service import round_robin_rounds
+
+    ids = list(range(1, 16))
+    rows = [SimpleNamespace(team1_id=b, team2_id=a, home_team_id=a, round_no=rno)
+            for rno, pairs in enumerate(round_robin_rounds(ids), 1) for a,b in pairs]
+    extra = extension.extension_rounds(ids, rows, "partial")
+    assert sum(map(len, extra)) == 53
+    home = {frozenset((f.team1_id, f.team2_id)): f.home_team_id for f in rows}
+    assert all(home[frozenset((a,b))] == b for pairs in extra for a,b in pairs)
+    counts = Counter(t for pairs in extra for pair in pairs for t in pair)
+    assert sorted(counts.values()) == [7]*14 + [8]
+    rows.extend(SimpleNamespace(team1_id=a, team2_id=b, home_team_id=a, round_no=rno)
+                for rno, pairs in enumerate(extra, 16) for a,b in pairs)
+    assert sum(map(len, extension.extension_rounds(ids, rows, "double"))) == 52
+
+
+def test_new_stage_inherits_preferred_pitch_policy(database):
+    from services import league_schedule_service as scheduler
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[dict(name="League", teams=4, format="single")])
+        tour.pitch_mode = "tour_preferred"
+        tour.preferred_pitch_pct = 100
+        scheduler.set_tour_preferred_pitches(tour, ["Green", "Dry"])
+        session.flush()
+        studio.publish(session, tour.id, 1)
+        stage = studio.active_stage(session, tour.id)
+        assert tour.pitch_mode == "tour_preferred"
+        assert {f.pitch_type for f in studio.match_query(session, stage).all()} <= {"Green", "Dry"}
