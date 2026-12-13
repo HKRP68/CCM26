@@ -1814,7 +1814,7 @@ def schedule_news(session, tm):
 SIM_OUTCOMES = ("1", "2", "random")
 
 
-def simulated_scoreline(overs, chaser_wins, rng=None):
+def simulated_scoreline(overs, chaser_wins, rng=None, *, run_factor=1.0):
     """A believable ``((r1, w1, b1), (r2, w2, b2))`` for a simulated fixture.
 
     Innings 1 bats its full quota; the chase either gets there with wickets and
@@ -1826,7 +1826,7 @@ def simulated_scoreline(overs, chaser_wins, rng=None):
     overs = max(1, int(overs or 20))
     max_balls = overs * 6
     per_over = rng.uniform(6.5, 9.5) if overs <= 20 else rng.uniform(5.0, 6.5)
-    r1 = max(overs * 4, int(round(overs * per_over)))
+    r1 = max(overs * 3, int(round(overs * per_over * run_factor)))
     w1 = rng.randint(3, 9)
     b1 = max_balls
     if chaser_wins:
@@ -1874,6 +1874,16 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     choice = str(outcome or "random").strip().lower()
     if choice not in SIM_OUTCOMES:
         raise ValueError("Outcome must be 1, 2 or random.")
+    if getattr(tm, "planned_super_overs", 0):
+        raise ValueError("This fixture requires a planned Super Over. Play it through the match engine; exact-margin simulation cannot reproduce that rule.")
+    planned = getattr(tm, "planned_winner_team_id", None)
+    if planned:
+        if planned not in (tm.team1_id, tm.team2_id):
+            raise ValueError("The configured winner is no longer a fixture participant.")
+        required = "1" if planned == tm.team1_id else "2"
+        if choice not in ("random", required):
+            raise ValueError("Selected winner conflicts with the fixture's configured winner.")
+        choice = required
     if choice == "random":
         choice = rng.choice(("1", "2"))
     kind, number = controlled.margin_request(margin_type, margin_value)
@@ -1885,6 +1895,14 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
     if league and (league.match_format or "").strip().casefold() == "the100":
         raise ValueError("The Hundred requires 100-ball simulation, which is not supported yet.")
     quota = tour.overs if tour else None
+    pitch, venue, conditions = (None, None, None)
+    factor = 1.0
+    if full_scorecard:
+        pitch, venue, conditions = controlled.fixture_conditions(session, tour, tm, rng)
+        from engine import pitch_registry
+        # The conditional model keeps the requested margin, while the
+        # canonical surface influences the ordinary first-innings total.
+        factor = 0.80 + 0.065 * pitch_registry.effectiveness(pitch)[2]
     first_slot = "1"
     if kind == "auto" and not full_scorecard:
         # Legacy automatic score-only: a missing/zero quota still defaults to 20.
@@ -1897,7 +1915,7 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
         # reaches score_plan and is rejected instead of silently becoming 20.
         overs = quota if quota is not None else 20
         first_slot, totals1, totals2, kind, number = controlled.score_plan(
-            overs, choice, kind, number, rng)
+            overs, choice, kind, number, rng, run_factor=factor)
     teams = {slot: session.get(TournamentTeam, team_id)
              for slot, team_id in (("1", tm.team1_id), ("2", tm.team2_id))}
     first, second = teams[first_slot], teams["2" if first_slot == "1" else "1"]
@@ -1911,9 +1929,10 @@ def simulate_fixture(session, fixture_id, outcome="random", rng=None, *,
             raise ValueError("Tournament not found.")
         uid1, xi1 = controlled.load_xi(session, tour, first)
         uid2, xi2 = controlled.load_xi(session, tour, second)
-        pitch = tm.pitch_type or "flat"
         lines = controlled.scorecard(first.name, second.name, xi1, xi2, uid1, uid2,
-                                     totals1, totals2, overs, pitch, winner.name, rng)
+                                     totals1, totals2, overs, pitch, winner.name, rng,
+                                     conditions=conditions)
+        tm.pitch_type, tm.venue = pitch, venue
     r1, w1, b1 = totals1
     r2, w2, b2 = totals2
 
