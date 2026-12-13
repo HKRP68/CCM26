@@ -119,6 +119,24 @@ class ArcadeCalibration(unittest.TestCase):
             self.assertIn(str(how).replace(" ", "").replace("-", "").lower(),
                           ("runout", ""))           # never bowled/caught/LBW on a free hit
 
+    def test_calibration_harness_runs(self):
+        # Topic 45: the standalone calibration harness (tools/hitfest_calibration)
+        # must keep running — a tiny smoke over its measurement functions so it
+        # can't silently bitrot. The full large-sim report is produced by running
+        # `python -m tools.hitfest_calibration` (see docs/HITFEST_CALIBRATION.md),
+        # not here (too slow for the suite).
+        from tools import hitfest_calibration as CAL
+        d = CAL.sample_deliveries("Loft", 96, 96, "Medium Pacer", "Seam Up",
+                                  "Full Length", "Flat", n=50)
+        self.assertEqual(d["n"], 50)
+        self.assertGreater(d["avg_runs"], 0.0)
+        self.assertAlmostEqual(sum(d["buckets"].values()), 50)
+        r, bl, w, perfect, collapse = CAL.sim_over(
+            "Loft", 96, 96, "Medium Pacer", "Seam Up", "Full Length", "Flat")
+        self.assertLessEqual(bl, 6)
+        self.assertLessEqual(w, 2)
+        self.assertEqual(perfect, bl == 6 and w == 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,75 @@
+## 2026-12-13 — HitFest 2.0 (topic 45): comprehensive testing + simulation calibration
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topic 44). No production code changed —
+this step adds the calibration harness, a smoke test, the measured report, and
+records the full regression run. Shared ball engine still byte-unchanged.
+
+- **Calibration harness (new, `tools/hitfest_calibration.py`).** Pure, large,
+  deterministic sims (seed 20260420) driving `services.hitfest_ball.resolve`
+  (Arcade preset → shared Super Over V4 engine) — no DB, no probability-code
+  change, only measurement. Run: `python -m tools.hitfest_calibration`
+  (`--fast` for a quick look). Measures, across pitches × {pace, spin} ×
+  {suitable, unsuitable} shots × {92v92, 92v100, 100v92} × {neutral, in-form}:
+  boundary/four/six/wicket/dot/extra rates (per delivery and per legal ball),
+  average runs, full outcome distribution; over-level (6 legal / 2-wkt cap):
+  perfect-over %, two-wkt-collapse %, avg over runs; the 70% conditional
+  reference at a 16k final sampling; and a first/last fairness symmetry check.
+- **Measured results (recorded in `docs/HITFEST_CALIBRATION.md`).** ACTUAL, from
+  the full run — a few highlights (per legal ball unless stated):
+  - Suitable attack, favourable deck, ≈equal ratings (n=16000): per-delivery
+    **65.5%**, per-legal **66.8%** boundary (conditional ~70% target — reported,
+    not forced). Distribution sums to 1.000, six-share 0.37 → **no forced six**.
+  - Suitable vs unsuitable shot (Flat): **67.7% → 28.8%** (pace), **69.2% →
+    26.6%** (spin); dots ~5% → ~26% — wrong shots carry real risk.
+  - Rating swing 92→100: boundary moves ~2 pts (68.2% / 69.0% / 70.2%) — a 92
+    beats a 100; ratings matter very little.
+  - Over-level: perfect overs ~6–11%, two-wkt collapses ~3–8% — both happen,
+    neither scripted; avg over ~20–23.
+  - Fairness: two managers on the same prepared ball differ by |Δavg| ≈ 0.10
+    runs; per-round rotation unit-tested (Topic 23).
+- **Smoke test** added to `tests/test_hitfest_arcade.py`
+  (`test_calibration_harness_runs`) so the harness functions can't bitrot
+  (tiny n; the full report comes from running the module).
+
+**Test commands & ACTUAL results (this step):**
+- `pytest <8 HitFest suites> --asyncio-mode=auto` → **239 passed** (238 + the
+  new calibration smoke), 0 failed.
+- `pytest tests/test_super_over*.py tests/test_roster_lock.py` → **5 failed /
+  144 passed**. The 5 `test_super_over.py`/`test_super_over_latency.py` failures
+  are **pre-existing** (same on base `a017604`, verified earlier this session via
+  a worktree; the shared Super Over path is byte-unchanged this work), roster_lock
+  (match-protection consumer) 26/26 green → **0 new**.
+- `pytest tests/test_match_outcome.py tests/test_match_completion_logic.py
+  tests/test_bot_match_flow.py tests/test_match_resolver.py` → **80 passed**,
+  0 failed — normal CMU match gameplay unaffected.
+- `python -m tools.hitfest_calibration` → produced the measured report above.
+
+**Skipped / not run here (honest):** the full `tests/` tree was not run end to
+end (it carries documented pre-existing failures + cross-suite pollution via
+`tests/_module_swap.py`); a representative CMU-match + Super-Over + match-
+protection subset was run instead. No **live** Telegram client / MiniApp / admin
+browser is available in this environment, so poll/pin/button/web and live
+cross-client visuals are proven by FakeBot/unit/route tests and labelled as such,
+not live-client screenshots.
+
+**Unresolved risks:** the 5 pre-existing Super Over failures are unrelated to
+HitFest (tournament-result recording / finalization latency) and predate this
+work. 70% is a conditional reference, measured ~66–70% on the favourable cell and
+lower on bowler-friendly decks (by design). Determined alt-account collusion in
+Ranked cannot be fully defeated without identity signals the bot lacks
+(documented limitation, Topic 29).
+
+**Files:** `tools/hitfest_calibration.py` (new), `docs/HITFEST_CALIBRATION.md`
+(new), `tests/test_hitfest_arcade.py` (+1 smoke).
+
+**Next step:** Topic 46/47 — phasing report (phases 1–5 shipped; advanced modes
+not fully tested stay DISABLED and are named), comprehensive `docs/HITFEST.md`
+rewrite + a SEPARATE user-facing command guide, document the `HITFEST_ENABLED`
+env var (no undocumented env vars), deployment config + rollback, known
+limitations/risks, then open the PR (no merge/deploy without approval).
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topic 44): migration & backward compatibility
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 40–43). Baseline before this
