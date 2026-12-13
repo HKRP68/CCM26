@@ -16,6 +16,7 @@
 <h3>⚙️ Configuration</h3>
 <form method="post" action="{{ url_for('admin_hitfest_config') }}"
       style="margin-bottom:1.5rem;padding:1rem;border:1px solid var(--border);border-radius:10px;background:var(--card);">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.75rem;">
     {% for f in config_fields %}
     <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.85rem;">
@@ -50,6 +51,7 @@
       <td>{{ '⚠️ yes' if b.pending_render else 'no' }}</td>
       <td>
         <form method="post" action="{{ url_for('admin_hitfest_action') }}" style="display:flex;gap:.3rem;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="battle_id" value="{{ b.id }}">
           <select name="action" style="padding:.3rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
             {% for a in actions %}<option value="{{ a }}">{{ a }}</option>{% endfor %}

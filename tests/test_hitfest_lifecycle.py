@@ -925,6 +925,12 @@ class PresentationTests(unittest.TestCase):
             b["state"]["pin"]["cleanup_at"] = int(time.time()) - 1
             S.message_ids(b, state_json=json.dumps(b["state"]))
             b = S.load(battle_id=b["id"])
+            from unittest.mock import patch
+            from telegram.error import TimedOut
+            with patch.object(bot, "unpin_chat_message", side_effect=TimedOut()):
+                self._run(H._pin_cleanup(bot, b))
+            self.assertTrue(S.load(battle_id=b["id"])["state"]["pin"]["pinned"])
+            self.assertIn(b["id"], S.due())
             self._run(H._pin_cleanup(bot, b))
             self.assertEqual(bot.unpins, [mid])        # only the HitFest message
             self.assertTrue(S.load(battle_id=b["id"])["state"]["pin"]["cleaned"])
@@ -1610,6 +1616,16 @@ class AdminQueueTests(unittest.TestCase):
         self.assertEqual(first["status"], "claimed")
         self.assertIsNone(ADM.claim_next())          # no second executor gets it
 
+    def test_reclaim_interrupted_action(self):
+        from services import hitfest_admin as ADM
+        b = self._battle()
+        aid = ADM.enqueue(self.ACHAT, b["id"], "rebuild")
+        ADM.claim_next(now=100)
+        self.assertIsNone(ADM.claim_next(now=101))
+        self.assertEqual(ADM.claim_next(now=401)["attempts"], 2)
+        ADM.record(aid, "done", attempt=1)
+        self.assertEqual(ADM.pending(self.ACHAT)[0]["status"], "claimed")
+
     def test_bounded_retries_then_failed(self):
         from services import hitfest_admin as ADM
         b = self._battle()
@@ -1696,7 +1712,21 @@ class AdminQueueTests(unittest.TestCase):
                                        revision=-1, params={}))
         self.assertEqual(status, "done")
         self.assertEqual(fx.get("stop_poll"), 4242)
-        self.assertTrue(S.load(battle_id=b["id"])["state"]["prediction_poll"]["closed"])
+        from handlers import hitfest as H
+        from unittest.mock import patch
+        from telegram.error import TimedOut
+        bot = _FakeBot()
+        bot.poll_counts[4242] = [1, 3]
+        b["state"]["prediction_poll"]["option_tgs"] = [12, 34]
+        S.message_ids(b, state_json=__import__("json").dumps(b["state"]))
+        ADM.enqueue(self.ACHAT, b["id"], "close_poll")
+        with patch.object(bot, "stop_poll", side_effect=TimedOut()):
+            asyncio.run(H._drain_admin_actions(_Ctx(bot), limit=1))
+        self.assertFalse(S.load(battle_id=b["id"])["state"]["prediction_poll"]["closed"])
+        asyncio.run(H._drain_admin_actions(_Ctx(bot)))
+        pp = S.load(battle_id=b["id"])["state"]["prediction_poll"]
+        self.assertTrue(pp["closed"])
+        self.assertEqual(pp["result"]["winner_tgs"], [34])
 
     def test_sweeper_drains_queue_and_records_status(self):
         import asyncio, config
@@ -2322,6 +2352,9 @@ class RecoveryTests(unittest.TestCase):
         nb = _sweep_one(bid)
         self.assertEqual(nb["status"], "interrupted")
         self.assertIn("interrupted", [e["kind"] for e in RECV.recent(bid)])
+        self.assertEqual(_sweep_one(bid)["status"], "recovery")
+        self.assertEqual(_sweep_one(bid)["status"], "cancelled")
+        self.assertIsNone(S.load(chat=b["chat"]))
 
     def test_recovery_resumes_started_battle(self):
         from services import hitfest_service as S

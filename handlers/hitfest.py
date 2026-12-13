@@ -57,11 +57,11 @@ _STANDINGS_STATUSES = ("active", "round_done", "results", "rewarding", "awards",
                        "completed", "interrupted", "recovery")
 
 # Shown on the 📖 Rules button (Telegram callback alert, ≤200 chars).
-RULES_SHORT = ("HitFest: one explosive innings per manager.\n"
+RULES_SHORT = ("HitFest rules\n"
                "• Six legal balls, two wickets per round.\n"
                "• Elite 92+ stars bat; an AI bowler attacks.\n"
                "• Pick a shot each ball — most runs wins.\n"
-               "• Finish your battle before any other CMU match.")
+               "• Finish before another CMU game.")
 
 
 def _busy_text(match):
@@ -478,7 +478,7 @@ def _d_intel(s, status):
 def _d_predictions(s, status):
     lines = []
     pp = s.get("prediction_poll")
-    if status == "prediction":
+    if status == "prediction" and not (pp and (pp.get("closed") or pp.get("skipped"))):
         lines.append(R.paragraph("🔮 Winner-prediction poll is OPEN — cast your vote below!"))
     elif pp and pp.get("closed") and isinstance(pp.get("result"), dict):
         res = pp["result"]
@@ -806,7 +806,7 @@ def _render_active(b, blocks, lines):
         lead = A.lead_line(s, p)
         blocks.append(R.paragraph(lead))
         lines.append(lead)
-    if E.is_afk(p, afk_misses()):
+    if E.is_afk(p, s.get("afk_misses", E.AFK_MISSES)):
         blocks.append(R.paragraph([R.bold("⏳ Auto-playing — manager away (missed deliveries).")]))
         lines.append("⏳ Auto-playing — manager away.")
     if s.get("double"):
@@ -876,7 +876,11 @@ async def _unpin(bot, chat, message_id):
         return
     try:
         await bot.unpin_chat_message(chat_id=chat, message_id=message_id)
-    except TelegramError:
+        return True
+    except TelegramError as exc:
+        if isinstance(exc, BadRequest) and any(x in str(exc).lower() for x in
+                ("not pinned", "message to unpin not found", "message_id_invalid")):
+            return True
         logger.info("HitFest unpin failed for %s/%s", chat, message_id, exc_info=True)
 
 
@@ -890,6 +894,8 @@ async def _sync_pins(bot, b):
     if not mid:
         return False
     pin = s.get("pin")
+    if b["status"] in E.TERMINAL and not (pin or {}).get("cleanup_at"):
+        return False
     if pin is None:
         pin = s["pin"] = dict(msg=mid, pinned=False, retain=pin_retain_seconds(),
                               cleanup_at=None, cleaned=False, tries=0)
@@ -921,9 +927,37 @@ async def _sync_pins(bot, b):
 async def _stop_poll_safe(bot, chat, message_id):
     try:
         return await bot.stop_poll(chat_id=chat, message_id=message_id)
-    except TelegramError:
+    except TelegramError as exc:
+        if isinstance(exc, BadRequest) and any(x in str(exc).lower() for x in
+                ("poll has already been closed", "poll is closed", "message to stop not found")):
+            from types import SimpleNamespace
+            return SimpleNamespace(options=[])
         logger.info("HitFest stop_poll failed for %s/%s", chat, message_id, exc_info=True)
         return None
+
+
+def _finish_poll(b, poll_state, poll):
+    counts = [o.voter_count for o in poll.options]
+    poll_state["closed"] = True
+    if poll_state is b["state"].get("prediction_poll"):
+        poll_state["result"] = (dict(void=True) if b["status"] in ("cancelled", "expired")
+                                else P.resolve(poll_state.get("option_tgs", []), counts))
+    elif poll_state is b["state"].get("format_poll"):
+        top = max(counts, default=0)
+        poll_state.update(resolved=True, winner=next(
+            (k for k, c in zip(poll_state.get("keys", []), counts) if c == top and top), None))
+
+
+async def _close_poll(bot, b, mid):
+    for key in ("prediction_poll", "post_poll", "format_poll"):
+        p = b["state"].get(key)
+        if p and p.get("msg") == mid and not p.get("closed"):
+            poll = await _stop_poll_safe(bot, b["chat"], mid)
+            if poll is None:
+                return False
+            _finish_poll(b, p, poll)
+            return True
+    return True
 
 
 async def _sync_polls(bot, b):
@@ -955,19 +989,8 @@ async def _sync_polls(bot, b):
                 logger.info("HitFest prediction poll open failed", exc_info=True)
                 s["prediction_poll"] = dict(skipped="error")
         changed = True
-    elif pred and pred.get("poll_id") and not pred.get("closed"):
-        # Close before the first delivery. A void battle cancels scoring.
-        if status in ("cancelled", "expired"):
-            await _stop_poll_safe(bot, b["chat"], pred["msg"])
-            pred["closed"] = True
-            pred["result"] = dict(void=True)
-            changed = True
-        elif status != "prediction":
-            poll = await _stop_poll_safe(bot, b["chat"], pred["msg"])
-            counts = [o.voter_count for o in poll.options] if poll else []
-            pred["closed"] = True
-            pred["result"] = P.resolve(pred.get("option_tgs") or [], counts)
-            changed = True
+    elif status != "prediction" and pred and pred.get("poll_id") and not pred.get("closed"):
+        changed = await _close_poll(bot, b, pred["msg"])
     # One optional post-battle community rematch poll, at completion.
     if status == "completed" and post_poll_enabled() and s.get("post_poll") is None:
         spec = P.post_battle_spec(s, b["id"])
@@ -994,7 +1017,8 @@ async def _pin_cleanup(bot, b):
     now = int(time.time())
     if pin.get("cleanup_at") is None or now < pin["cleanup_at"]:
         return
-    await _unpin(bot, b["chat"], pin.get("msg"))
+    if not await _unpin(bot, b["chat"], pin.get("msg")):
+        return
     pin["pinned"] = False
     pin["cleaned"] = True
     # Persist without bumping the revision (no re-render of the final card).
@@ -1036,14 +1060,17 @@ async def publish(bot, b):
     state_dirty |= await _sync_pins(bot, b)
     state_dirty |= await _sync_polls(bot, b)
     values = {"rendered_revision": b["revision"]}
+    pred = b["state"].get("prediction_poll") or {}
+    if b["status"] in E.TERMINAL and pred.get("poll_id") and not pred.get("closed"):
+        values["rendered_revision"] = -1  # retry even after the slot is released
     if state_dirty:
         values["state_json"] = json.dumps(b["state"])
-    if b["status"] == "active" and not b["deadline"]:
+    if b["status"] == "active":
         # Start the delivery timer only now that usable controls are published,
         # and commit the delivery's identity (battle/round/participant/sequence/
         # revision/deadline/authorized manager) alongside it (Topic 14).
         now = int(time.time())
-        deadline = _delivery_deadline(b["state"], now)
+        deadline = b["deadline"] or _delivery_deadline(b["state"], now)
         b["state"]["delivery"] = E.delivery_ticket(
             b["state"], b["id"], b["revision"], deadline)
         values["deadline"] = deadline
@@ -1159,17 +1186,11 @@ async def _resolve_format_vote(bot, b):
     if fp.get("resolved"):
         return fp.get("winner")
     poll = await _stop_poll_safe(bot, b["chat"], fp.get("msg"))
-    counts = [o.voter_count for o in poll.options] if poll else []
-    keys = fp.get("keys") or []
-    winner = None
-    if counts and keys:
-        top = max(counts)
-        if top > 0:
-            winner = next((k for k, c in zip(keys, counts) if c == top), None)
-    fp["resolved"] = True
-    fp["winner"] = winner
+    if poll is None:
+        return None
+    _finish_poll(b, fp, poll)
     S.message_ids(b, state_json=json.dumps(s))
-    return winner
+    return fp.get("winner")
 
 
 async def _do_rematch(context, q, b, uid):
@@ -1191,6 +1212,10 @@ async def _do_rematch(context, q, b, uid):
         return
     # Seed the next format from a resolved community vote, else the same format.
     voted = await _resolve_format_vote(context.bot, b)
+    fp = state.get("format_poll") or {}
+    if fp.get("poll_id") and not fp.get("resolved"):
+        await q.answer("Could not close the format vote. Try again.")
+        return
     fmt = voted if (voted and M.is_enabled(voted)) else state.get("format")
     params = M.params(fmt) if fmt else None
     if not params:
@@ -1265,13 +1290,15 @@ async def callback(update,context):
             if state.get("shared"):
                 await q.answer("Already shared above.")
                 return
-            state["shared"] = True
-            S.message_ids(b, state_json=json.dumps(state))   # once-only; no revision bump
             try:
                 await context.bot.send_message(chat, _share_text(b), parse_mode="HTML",
                                                disable_web_page_preview=True)
             except TelegramError:
                 logger.info("HitFest share failed", exc_info=True)
+                await q.answer("Could not share. Try again.")
+                return
+            state["shared"] = True
+            S.message_ids(b, state_json=json.dumps(state))
             await q.answer("Shared.")
             return
         if action == "close":
@@ -1486,7 +1513,8 @@ def _sweep_one(bid):
         return None
     now = int(time.time())
     st = b["status"]
-    if st in _LIVE and int(b["state"].get("v", 1) or 1) < 2:
+    from services.hitfest_migration import is_legacy
+    if st in _LIVE and is_legacy(b["state"]):
         # Topic 44 — migration policy. A legacy (pre-2.0, schema v<2) battle still
         # in live play predates the 2.0 engine's structures (single-aggregate
         # batter, three-wicket round) and CANNOT be driven under 2.0 rules without
@@ -1515,6 +1543,8 @@ def _sweep_one(bid):
         else:
             S.save(b, "cancelled", 0)
     elif st in ("reg_closed", "allocation"):
+        if st == "allocation":
+            b["state"].update(afk_misses=afk_misses(), afk_seconds=afk_seconds())
         S.next_phase(b, now)                       # instant preparation phases
     elif st == "batting_order":
         if not protected(b["chat"]):               # hold live play off a protected game
@@ -1525,8 +1555,8 @@ def _sweep_one(bid):
         # rather than skipping it — nobody could ready up or predict during the
         # outage. Ordinary elapsed windows just advance.
         if _downtime_grace(b):
-            S.save(b, st, now + E.PHASE_SECONDS[st])
-            RECV.record("boot_grace", b, f"{st}: fresh window (incident {_BOOT_AT})")
+            if S.save(b, st, now + E.PHASE_SECONDS[st]):
+                RECV.record("boot_grace", b, f"{st}: fresh window (incident {_BOOT_AT})")
         else:
             S.next_phase(b, now)                   # timed holding windows elapsed
     elif st == "active" and b["deadline"] and now >= b["deadline"]:
@@ -1539,8 +1569,8 @@ def _sweep_one(bid):
         # charged a timeout miss for server downtime. Resume is from the last
         # committed delivery; nothing already committed is replayed.
         if _downtime_grace(b):
-            S.save(b, "active", 0)
-            RECV.record("boot_grace", b, f"active: fresh shot clock (incident {_BOOT_AT})")
+            if S.save(b, "active", 0):
+                RECV.record("boot_grace", b, f"active: fresh shot clock (incident {_BOOT_AT})")
         else:
             # A missed delivery during live play: auto-play ONLY this ball
             # (marked auto-played) and continue — never auto-play the rest of the
@@ -1553,8 +1583,8 @@ def _sweep_one(bid):
                 # the manager's remaining balls on a short clock, still one at a
                 # time and each marked auto-played; otherwise give a fresh full
                 # shot clock so a returning manager keeps control of the next ball.
-                afk = E.is_afk(E.active(state), afk_misses())
-                S.save(b, "active", (now + afk_seconds()) if afk else 0)
+                afk = E.is_afk(E.active(state), state.get("afk_misses", E.AFK_MISSES))
+                S.save(b, "active", (now + state.get("afk_seconds", 2)) if afk else 0)
     elif st in ("results", "rewarding", "awards"):
         S.next_phase(b, now)                       # async reward/award tail
     elif st == "interrupted":
@@ -1562,12 +1592,12 @@ def _sweep_one(bid):
     elif st == "recovery":
         # Resume live play if it had already started; otherwise close safely. A
         # fresh per-delivery timer is stamped at publish (deadline 0 → re-stamp).
-        if b["state"].get("started"):
+        if E.active_state_ok(b["state"]):
             if S.transition(b, "active", 0):
                 RECV.record("recovered", b, "recovery → active (resumed)")
         else:
             if S.save(b, "cancelled", 0):
-                RECV.record("cancelled_stale", b, "recovery → cancelled (never started)")
+                RECV.record("cancelled_stale", b, "recovery → cancelled (invalid or unstarted)")
     return S.load(battle_id=bid)
 
 
@@ -1587,7 +1617,10 @@ async def _drain_admin_actions(context, limit=8):
                 status, result, fx = await asyncio.to_thread(ADM.apply, action)
                 bot = context.bot
                 if fx.get("stop_poll"):
-                    await _stop_poll_safe(bot, action["chat_id"], fx["stop_poll"])
+                    nb = await asyncio.to_thread(S.load, battle_id=action["battle_id"])
+                    if not (nb and await _close_poll(bot, nb, fx["stop_poll"]) and
+                            S.message_ids(nb, state_json=json.dumps(nb["state"]), rendered_revision=-1)):
+                        status, result = "retry", "poll closure pending"
                 if fx.get("unpin"):
                     try:
                         await bot.unpin_chat_message(action["chat_id"], message_id=fx["unpin"])
@@ -1598,12 +1631,12 @@ async def _drain_admin_actions(context, limit=8):
                     if nb:
                         await show(bot, nb)
             if status == "retry":
-                await asyncio.to_thread(ADM.requeue, action["id"], result)
+                await asyncio.to_thread(ADM.requeue, action["id"], result, action["attempts"])
             else:
-                await asyncio.to_thread(ADM.record, action["id"], status, result)
+                await asyncio.to_thread(ADM.record, action["id"], status, result, action["attempts"])
         except Exception:
             logger.exception("HitFest admin action %s failed", action.get("id"))
-            await asyncio.to_thread(ADM.requeue, action["id"], "executor exception")
+            await asyncio.to_thread(ADM.requeue, action["id"], "executor exception", action["attempts"])
 
 
 async def sweep(context):
@@ -1659,7 +1692,7 @@ async def cancel(update,context):
 
 
 async def rules(update,context):
-    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, 30s per over, two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
+    await update.effective_message.reply_text("HitFest: 1/2/3/5 overs, one manager at a time, a preparation timer then 15s per delivery, two wickets per round, six legal balls. Highest credited runs wins. Real 92+ OVR cricketers with minimal rating advantage; tactical Super Over V4 mechanics with a high (≈70%) attacking-shot boundary reference. Street: nine-run hits, one Double Trouble (10+ doubles, below 10 halves), Swing Ball in round 2 for 3/5 overs, Powerplay in round 1 for 5 overs. Top three CXP subject to caps and at least half the legal balls played manually.")
 
 
 # ── Records / career / rivalry screens (Topics 26–28) ────────────────────────
@@ -2433,6 +2466,9 @@ async def records_callback(update, context):
         await q.answer("That screen isn't yours — run the command for your own.", show_alert=True)
         return
     chat = q.message.chat_id if q.message else None
+    if not allowed(chat):
+        await q.answer("HitFest disabled.", show_alert=True)
+        return
     parts = rest.split(":") if rest else []
     screen = parts[0] if parts else "r"
     alert = None
@@ -2465,7 +2501,7 @@ async def records_callback(update, context):
 
 
 def register(app):
-    app.add_handler(CommandHandler(["hitfest","batbattle"],command))
+    app.add_handler(CommandHandler(["hitfest","batbattle","hitlive"],command))
     app.add_handler(CommandHandler("hitcancel",cancel))
     app.add_handler(CommandHandler("hitrules",rules))
     app.add_handler(CommandHandler(["hitrecords","hittop"],records))

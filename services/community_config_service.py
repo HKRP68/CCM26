@@ -104,7 +104,7 @@ DEFAULTS = {
     # battle's committed ruleset — they are read only at create/freeze.
     "hitfest": {
         "registration_seconds": 90,
-        "max_participants": 6,
+        "max_participants": 10,
         "afk_misses": 3,
         "afk_seconds": 2,
         "pin_retain_seconds": 300,

@@ -97,15 +97,17 @@ def cancel_legacy_inflight(chat=None, *, dry_run=False):
     candidates = legacy_inflight(chat)
     report = {"dry_run": bool(dry_run),
               "candidates": [b["id"] for b in candidates],
-              "cancelled": [], "failed": []}
+              "cancelled": [], "failed": [], "audit_failed": []}
     if dry_run:
         return report
     for b in candidates:
         try:
             if S.save(b, "cancelled", 0):
-                RECV.record("cancelled_stale", b,
+                event = RECV.record("cancelled_stale", b,
                             f"legacy pre-2.0 ruleset migration "
                             f"(v={b['state'].get('v')}, {b['status']})")
+                if event is None:
+                    report["audit_failed"].append(b["id"])
                 report["cancelled"].append(b["id"])
             else:
                 report["failed"].append(b["id"])          # lost a revision race

@@ -66,6 +66,12 @@ def claim_next(now=None):
     now = now or int(time.time())
     s = get_session()
     try:
+        # Recover abandoned claims after a bot restart. Attempts stay bounded.
+        s.query(HitFestAdminAction).filter(
+            HitFestAdminAction.status == "claimed",
+            HitFestAdminAction.claimed_at <= now - 300
+        ).update(dict(status="queued"), synchronize_session=False)
+        s.commit()
         while True:
             row = (s.query(HitFestAdminAction).filter_by(status="queued")
                    .order_by(HitFestAdminAction.id).first())
@@ -89,11 +95,14 @@ def claim_next(now=None):
         s.close()
 
 
-def record(action_id, status, result=""):
+def record(action_id, status, result="", attempt=None):
     """Record a terminal execution status (done/failed)."""
     s = get_session()
     try:
-        s.query(HitFestAdminAction).filter_by(id=action_id).update(
+        q = s.query(HitFestAdminAction).filter_by(id=action_id, status="claimed")
+        if attempt is not None:
+            q = q.filter_by(attempts=attempt)
+        q.update(
             dict(status=status, executed_at=int(time.time()), result=str(result)[:2000]),
             synchronize_session=False)
         s.commit()
@@ -101,7 +110,7 @@ def record(action_id, status, result=""):
         s.close()
 
 
-def requeue(action_id, result=""):
+def requeue(action_id, result="", attempt=None):
     """Re-queue a transiently-failed action, or mark it failed once the bounded
     retry budget is spent. Returns the new status."""
     s = get_session()
@@ -110,7 +119,10 @@ def requeue(action_id, result=""):
         if not row:
             return None
         new = "failed" if row.attempts >= row.max_attempts else "queued"
-        s.query(HitFestAdminAction).filter_by(id=action_id).update(
+        q = s.query(HitFestAdminAction).filter_by(id=action_id, status="claimed")
+        if attempt is not None:
+            q = q.filter_by(attempts=attempt)
+        q.update(
             dict(status=new, result=str(result)[:2000],
                  executed_at=int(time.time()) if new == "failed" else 0),
             synchronize_session=False)
@@ -193,12 +205,11 @@ def apply(action):
         msg = _poll_msg(state, params)
         if not msg:
             return "done", "no open poll", {}
-        # Mark the matching state poll closed so a repeat is a no-op.
-        for key in ("prediction_poll", "post_poll", "format_poll"):
-            p = state.get(key)
-            if p and p.get("msg") == msg:
-                p["closed"] = True
-        S.message_ids(b, state_json=json.dumps(state))
+        if not rev_ok():
+            return "failed", "stale poll action", {}
+        if not any((state.get(k) or {}).get("msg") == msg and not state[k].get("closed")
+                   for k in ("prediction_poll", "post_poll", "format_poll")):
+            return "done", "no matching open poll", {}
         return "done", f"closing poll {msg}", {"stop_poll": msg}
 
     if name == "cancel":

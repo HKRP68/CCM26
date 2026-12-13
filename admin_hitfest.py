@@ -59,6 +59,7 @@ def register_hitfest_admin(app, *, login_required, get_session, webapp_auth=None
         session = get_session()
         try:
             log_admin(session, action, target_type="hitfest", **kw)
+            session.commit()
         except Exception:
             logger.exception("hitfest admin audit failed")
         finally:

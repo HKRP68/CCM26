@@ -1482,7 +1482,9 @@ def find_prediction_battle(poll_id):
             except ValueError:
                 continue
             pp = state.get("prediction_poll") or {}
-            if pp.get("poll_id") == poll_id and not pp.get("closed"):
+            if (row.status == "prediction" and not state.get("prediction_closed")
+                    and (not row.deadline or time.time() < row.deadline)
+                    and pp.get("poll_id") == poll_id and not pp.get("closed")):
                 return dict(id=row.id, chat=row.chat_id,
                             option_tgs=pp.get("option_tgs") or [])
         return None
@@ -1544,7 +1546,7 @@ def resolve_predictions(battle):
     winner_tgs = {p["tg"] for rank, p in E.standings(state) if rank == 1}
     if not winner_tgs:
         return 0
-    favourite = set((state.get("prediction_poll") or {}).get("result", {})
+    favourite = set(((state.get("prediction_poll") or {}).get("result") or {})
                     .get("winner_tgs") or [])
     unpopular = int(bool(favourite) and not (winner_tgs & favourite))
     s = get_session()
