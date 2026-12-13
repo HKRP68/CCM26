@@ -1732,6 +1732,152 @@ class AdminRegistrationSmokeTests(unittest.TestCase):
             self.assertIn(route, rules)
 
 
+class PersistenceTests(unittest.TestCase):
+    """Topic 41: raw per-delivery evidence is uniquely, monotonically keyed, and a
+    cosmetic message-id write never bumps the battle revision (no render churn)."""
+
+    def _completed(self, overs=2):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        st = b["state"]
+        st["mode"], st["overs"] = "classic", overs
+        st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                         E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, "registration", int(time.time()) + 30)
+        bid = b["id"]
+        for _ in range(400):
+            b = S.load(battle_id=bid)
+            if b["status"] == "completed":
+                return b
+            now = int(time.time())
+            if b["status"] == "registration":
+                S.begin(b, now)
+            elif b["status"] == "active":
+                state = b["state"]
+                while not E.over_done(state):
+                    E.simulate(state, "Drive", manual=True)
+                S.advance(b, now)
+            else:
+                S.next_phase(b, now)
+        self.fail("battle did not complete")
+
+    def test_delivery_seq_monotonic_and_unique(self):
+        b = self._completed(overs=2)
+        seqs = [d["seq"] for p in b["state"]["players"] for d in p["deliveries"]]
+        self.assertTrue(seqs)
+        self.assertEqual(len(seqs), len(set(seqs)))            # globally unique
+        for p in b["state"]["players"]:
+            ps = [d["seq"] for d in p["deliveries"]]
+            self.assertEqual(ps, sorted(ps))                   # per-manager monotonic
+        self.assertEqual(b["state"]["delivery_seq"], max(seqs))  # counter == high-water
+
+    def test_cosmetic_message_ids_write_keeps_revision(self):
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        rev = S.load(battle_id=b["id"])["revision"]
+        self.assertTrue(S.message_ids(S.load(battle_id=b["id"]), score_message=4242))
+        nb = S.load(battle_id=b["id"])
+        self.assertEqual(nb["revision"], rev)                  # no revision churn
+        self.assertEqual(nb["score"], 4242)
+        S.save(nb, "cancelled", 0)
+
+
+class WebappReservationTests(unittest.TestCase):
+    """Topic 41: the Mini-App match-start endpoint (the one CMU start surface
+    outside the Telegram command gates) enforces the shared one-game rule —
+    refusing a manager who is in a live HitFest battle, and only on a genuine
+    first start."""
+
+    def setUp(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        self._S = S
+        b = S.create(CHAT, owner=USERS[0])
+        b["state"]["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                                 E.participant(970_100_002, USERS[1], "Bob")]
+        b["state"]["mode"], b["state"]["overs"] = "classic", 1
+        S.save(b, "active", int(time.time()) + 120)            # a live HitFest battle
+
+    def tearDown(self):
+        b = self._S.load(chat=CHAT)
+        if b:
+            self._S.save(b, "cancelled", 0)
+        from database import get_session
+        from models import Match, MatchState
+        s = get_session()
+        try:
+            s.query(MatchState).delete()
+            s.query(Match).delete()
+            s.commit()
+        finally:
+            s.close()
+
+    def _mk_match(self, user1, user2, status="setup"):
+        from database import get_session
+        from models import Match
+        s = get_session()
+        try:
+            m = Match(user1_id=user1, user2_id=user2, status=status, chat_id=CHAT)
+            s.add(m)
+            s.commit()
+            return m.id
+        finally:
+            s.close()
+
+    def _post_init(self, uid, match_id):
+        import admin
+        from database import get_session
+        from models import User
+
+        def fake_auth(*a, **k):
+            db = get_session()
+            u = db.get(User, uid)
+            return ((db, u, u.telegram_id), None, None)
+
+        orig = admin._webapp_auth
+        admin._webapp_auth = fake_auth
+        try:
+            return admin.app.test_client().post(
+                "/api/webapp/match/init", json={"match_id": match_id})
+        finally:
+            admin._webapp_auth = orig
+
+    def test_init_refuses_hitfest_locked_manager(self):
+        mid = self._mk_match(USERS[0], USERS[1])
+        resp = self._post_init(USERS[0], mid)             # USERS[0] is HitFest-locked
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(resp.get_json().get("error"), "hitfest_busy")
+
+    def test_init_allows_manager_not_in_hitfest(self):
+        # A fresh manager with no HitFest battle is NOT blocked by the guard; the
+        # endpoint proceeds and fails later on the incomplete toss (400, not 409).
+        from database import get_session
+        from models import User
+        s = get_session()
+        try:
+            free = User(telegram_id=970_100_777, first_name="Free")
+            s.add(free)
+            s.flush()
+            free_id = free.id
+            s.commit()
+        finally:
+            s.close()
+        mid = self._mk_match(free_id, USERS[1])
+        resp = self._post_init(free_id, mid)
+        self.assertNotEqual(resp.status_code, 409)
+        self.assertNotEqual((resp.get_json() or {}).get("error"), "hitfest_busy")
+
+
 class RecoveryTests(unittest.TestCase):
     """Topic 42: verified-downtime grace + structural guard + recovery routing.
 

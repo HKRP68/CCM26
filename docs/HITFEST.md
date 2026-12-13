@@ -666,3 +666,22 @@ delivery** — nothing committed is ever re-simulated. Topic 42 adds a
   queue and the user economy ledger. Scores, wickets, batting order, player
   allocations, the prepared bowling schedule and the match reservation all come
   straight from the committed state, untouched.
+
+## Global match protection / reservation (Topics 8, 41)
+
+HitFest reuses CMU's existing inference-based one-game reservation — there is no
+separate reservation table (adding one would be the redundant architecture the
+design avoids). `handlers.match._active_match_for_user(session, uid, *,
+include_events=True)` is **user-scoped** (spanning DMs, other groups and every
+mode) and already folds in the live HitFest battle a manager is in (via
+`include_hitfest` → `hitfest_lock.busy_shim`); `_active_match_in_chat` is the
+per-chat twin. Every Telegram match-start gate consults it with
+`include_events=True`, so a HitFest-locked manager is refused everywhere and a
+CMU-busy manager cannot start/join HitFest. The Mini-App match-start endpoint
+(`/api/webapp/match/init`) — the one CMU start surface outside those command
+gates — adds a minimal, **fail-open** HitFest guard (refuse a manager in a live
+HitFest battle, only on a genuine first start), so mutual exclusion holds across
+modes, groups, DMs and the Mini-App. Raw per-delivery evidence lives in
+`state_json` keyed by a monotonic `delivery_seq`; cosmetic message-id writes use
+`hitfest_service.message_ids` (no revision bump → no render churn), keeping the
+canonical message stable.

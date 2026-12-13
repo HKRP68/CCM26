@@ -57,8 +57,46 @@ arcade calibration, scoring, rewards or existing records.
     `services/hitfest_recovery.py` (new), `models_hitfest.py`
     (`HitFestRecoveryEvent`), `models.py` (import line).
 
-- **Topics 40 (ownership tests), 41 (reservation-gate audit/bypass patch +
-  persistence tests), 43 (CMU-bot isolation audit + tests): PENDING** — next up.
+- **Topic 41 — Database & persistence / reservation gate (DONE; committed)**
+  - **Audit finding (reuse, no new table).** CMU has no reservation table; global
+    one-game protection is the inference-based shared gate
+    `handlers.match._active_match_for_user(session, uid, *, include_events=True)`
+    — **user-scoped** (so it spans DMs, other groups and every mode) and already
+    HitFest-aware (`include_hitfest` defaults to `include_events`; folds in
+    `hitfest_lock.busy_shim(active_battle_for_user(...))`). Every Telegram
+    match-start gate passes `include_events=True` (match, challenge, vsbot,
+    wpmbot, lpmulti/lpbot, cdraft, cipl_play, play_super_over, letsplay, tours,
+    botmatch/botvsbot via `_active_match_in_chat`); `saved_match_service.restore`
+    already blocks a HitFest-locked captain. So Option 2's "appropriate shared
+    reservation service" **already exists** — reused, not duplicated (matches the
+    user's "avoid redundant database architecture").
+  - **One bypass patched (MiniApp).** `admin.webapp_match_init`
+    (`/api/webapp/match/init`) is the only CMU match-start surface outside the
+    Telegram command gates. Added a **minimal, fail-open** HitFest guard there:
+    only on a genuine first start (`match_webapp_access.get_state(mid) is None`)
+    and only against a live HitFest battle
+    (`hitfest_lock.active_battle_for_user` — the full `_active_match_for_user`
+    gate would match the match being inited, which is itself pre-play), refuse
+    with a 409 `hitfest_busy`. No change to match mechanics/standings/records; a
+    lookup error never blocks play. (A dual HitFest+CMU state is already prevented
+    upstream by the creation gates; this is defence-in-depth on the MiniApp
+    surface.)
+  - **Recovery evidence**: the dedicated `HitFestRecoveryEvent` table + service
+    landed in Topic 42 (append-only; `ActivityLog`/`HitFestAdminAction` were
+    unsuitable).
+  - Tests (`tests/test_hitfest_lifecycle.py`): existing `MatchProtectionTests`
+    already prove reverse/forward/group protection, release-at-results and
+    fail-open. New `PersistenceTests` (delivery_seq globally unique + per-manager
+    monotonic + counter == high-water; a cosmetic `message_ids` write keeps the
+    revision) and `WebappReservationTests` (real Flask test-client calls to
+    `/api/webapp/match/init`: a HitFest-locked manager gets 409 `hitfest_busy`; a
+    free manager is not blocked by the guard). Full 8-suite run **211 passed**
+    (207 + 4); `test_roster_lock` 26 passed.
+  - **Modified files:** `admin.py` (webapp_match_init HitFest guard),
+    `tests/test_hitfest_lifecycle.py` (+2 test classes), docs.
+
+- **Topics 40 (ownership tests), 43 (CMU-bot isolation audit + tests): PENDING** —
+  next up.
 
 ---
 
