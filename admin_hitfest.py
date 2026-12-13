@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _CONFIG_FIELDS = (
     ("registration_seconds", int), ("max_participants", int),
+    ("shot_seconds", int), ("message_mode", str),
     ("afk_misses", int), ("afk_seconds", int), ("pin_retain_seconds", int),
     ("week_tz", str),
 )
@@ -123,6 +124,10 @@ def register_hitfest_admin(app, *, login_required, get_session, webapp_auth=None
                 continue
             try:
                 updates[field] = cast(raw)
+                if field == "shot_seconds" and not 10 <= updates[field] <= 60:
+                    raise ValueError("shot_seconds must be 10–60")
+                if field == "message_mode" and updates[field] not in ("live", "compact", "minimal"):
+                    raise ValueError("message_mode must be live, compact or minimal")
             except (TypeError, ValueError):
                 flash(f"Invalid value for {field}.", "error")
                 return redirect(url_for("admin_hitfest"))
