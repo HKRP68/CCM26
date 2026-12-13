@@ -28,7 +28,7 @@ def margin_request(kind=None, number=None):
     return kind, n
 
 
-def score_plan(overs, choice, kind, number, rng):
+def score_plan(overs, choice, kind, number, rng, *, run_factor=1.0):
     """Return batting orientation and feasible exact innings totals."""
     from services.tournament_service import simulated_scoreline
     overs = int(overs)
@@ -37,11 +37,11 @@ def score_plan(overs, choice, kind, number, rng):
     if kind == "auto":
         kind = rng.choice(("runs", "wickets"))
         (r1, w1, b1), (r2, w2, b2) = simulated_scoreline(
-            overs, kind == "wickets", rng)
+            overs, kind == "wickets", rng, run_factor=run_factor)
         number = r1 - r2 if kind == "runs" else 10 - min(w2, overs * 6 - 1)
     else:
         (r1, w1, b1), (r2, w2, b2) = simulated_scoreline(
-            overs, kind == "wickets", rng)
+            overs, kind == "wickets", rng, run_factor=run_factor)
     balls = overs * 6
     winner_bats_first = kind == "runs"
     first_slot = choice if winner_bats_first else ("2" if choice == "1" else "1")
@@ -64,6 +64,36 @@ def score_plan(overs, choice, kind, number, rng):
         b2 = max(b2, w2 + (r2 + 5) // 6)
         b2 = min(balls, max(1, b2))
     return first_slot, (r1, w1, b1), (r2, w2, b2), kind, number
+
+
+def fixture_conditions(session, tour, fixture, rng):
+    """Use the fixture's assigned surface; never silently play a locked road."""
+    from models import TournamentTeam
+    from engine import pitch_registry
+    from services import league_schedule_service as scheduler, tournament_stadiums
+    from services.tournament_match_settings import playoff_settings, is_playoff, fixture_period
+    from services.pitch_report import generate_conditions
+
+    if not tour:
+        raise ValueError("Tournament not found.")
+    allowed = playoff_settings(tour).get("pitches") if is_playoff(fixture) else None
+    raw = fixture.pitch_type
+    pitch = next((p for p in pitch_registry.PITCHES if p.casefold() == str(raw or "").casefold()), None)
+    if raw and not pitch:
+        raise ValueError("Fixture has an unknown pitch. Correct it before simulation.")
+    if allowed and pitch not in allowed:
+        pitch = rng.choice(allowed)
+    elif not pitch:
+        if scheduler.pitch_locked(tour):
+            raise ValueError("This fixture has no assigned tournament pitch. Assign it before simulating.")
+        pitch = rng.choice(scheduler.FIXTURE_PITCHES)
+    homes = {t.id: t.home_stadium for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
+    venue = fixture.venue or tournament_stadiums.venue_for(fixture, tour, homes, rng)
+    playoff_venues = playoff_settings(tour).get("stadiums") if is_playoff(fixture) else None
+    if playoff_venues and venue not in playoff_venues:
+        venue = rng.choice(playoff_venues)
+    conditions = generate_conditions(pitch, rng=rng, day_night=fixture_period(session, fixture))
+    return pitch, venue, conditions
 
 
 def load_xi(session, tour, team):
@@ -127,14 +157,24 @@ def _line(player, team, uid, first):
                 maidens=0, hattricks=0, bowled=False)
 
 
-def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng, chase=False):
+def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng, chase=False, conditions=None):
     from services.record_telemetry import phase
     from services.xi_rules import _category_is_bowling_option, _category_is_keeper
+    from engine import pitch_registry
+    pace, spin, batting = pitch_registry.effectiveness(pitch)
+    if conditions:
+        from services.pitch_report import pitch_effectiveness
+        eff = pitch_effectiveness(pitch, conditions)
+        pace, spin, batting = (eff[key][0] for key in ("pacers", "spinners", "batters"))
     runs, wickets, balls = totals
     # Five best eligible bowlers rotate; this honors the standard per-bowler
     # quota (ceil(overs/5)) and prevents consecutive overs by the same bowler.
     eligible = [p for p in bowl if _category_is_bowling_option(p.get("category"))]
-    eligible.sort(key=lambda p: p.get("bowl_rating", 0), reverse=True)
+    def suitability(player):
+        style = str(player.get("bowl_style") or "").lower()
+        effect = spin if any(w in style for w in ("spin", "break", "orthodox", "wrist")) else pace
+        return player.get("bowl_rating", 0) + 2 * effect
+    eligible.sort(key=suitability, reverse=True)
     if len(eligible) < 5:
         raise ValueError(f"{opponent} needs five bowling options.")
     rotation = eligible[:5]
@@ -155,7 +195,9 @@ def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng
         a, z = rows[rid], rows[bid]
         a["batted"] = rows[q["roster_id"]]["batted"] = True
         strength = max(.65, min(1.4, 1 + (p.get("bat_rating", 60) - b.get("bowl_rating", 60)) / 100))
-        boundary = .86 if str(pitch).lower() in ("green", "dry") else 1.0
+        boundary = .76 + .08 * batting
+        if chase and conditions and conditions.get("dew") in ("Moderate", "Heavy"):
+            boundary *= 1.06
         import math
         scoring = (30, 34, 12, 2, 13 * strength * boundary, .05, 7 * strength * boundary)
         avg_needed = remaining_r / max(1, balls - pos - remaining_w)
@@ -239,7 +281,7 @@ def _innings(bat, bowl, rows, totals, overs, innings, team, opponent, pitch, rng
 
 
 def scorecard(first, second, first_xi, second_xi, first_uid, second_uid, totals1,
-              totals2, overs, pitch, winner_name, rng=None):
+              totals2, overs, pitch, winner_name, rng=None, *, conditions=None):
     rng = rng or random.Random()
     rows = {p["roster_id"]: _line(p, name, uid, is_first)
             for name, uid, is_first, xi in ((first, first_uid, True, first_xi),
@@ -248,9 +290,9 @@ def scorecard(first, second, first_xi, second_xi, first_uid, second_uid, totals1
     if len(rows) != 22:
         raise ValueError("Simulation requires 22 distinct franchise player identities.")
     deliveries = _innings(first_xi, second_xi, rows, totals1, overs, 1,
-                           first, second, pitch, rng)
+                           first, second, pitch, rng, conditions=conditions)
     deliveries += _innings(second_xi, first_xi, rows, totals2, overs, 2,
-                            second, first, pitch, rng, chase=totals2[0] > totals1[0])
+                            second, first, pitch, rng, chase=totals2[0] > totals1[0], conditions=conditions)
     for seq, row in enumerate(deliveries, 1):
         row["seq"] = seq
     lines = list(rows.values())
@@ -258,7 +300,7 @@ def scorecard(first, second, first_xi, second_xi, first_uid, second_uid, totals1
                key=lambda x: x["bat_runs"] + 25*x["bowl_wickets"])
     lines[0].update(match_potm=dict(name=potm["name"], team=potm["team_name"],
                                    player_id=potm["player_id"]),
-                    played_pitch=pitch,
+                    played_pitch=pitch, simulation_conditions=conditions,
                     simulation_model="conditional-legal-ball-v1",
                     record_detail=dict(version=1, simulated=True, deliveries=deliveries,
                                        innings_starts={"1": {"complete": True, "legal": 0, "runs": 0},
