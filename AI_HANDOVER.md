@@ -125,7 +125,43 @@ gain only additive, default-preserving HitFest-local wiring.
     the format). Full HitFest run **187 passed** (181 + 6). Shared engine/arcade
     byte-unchanged.
 
-- **Pending**: topic 38 (admin dashboard).
+- **Topic 38 — Admin dashboard + bot-executed action queue (done)**
+  - `models_hitfest.HitFestAdminAction` (new isolated table; `models.py` import +1):
+    chat/battle, action (cancel/recover/rebuild/close_poll/reconcile_lock), params,
+    status (queued/claimed/done/failed), request-time `revision`, `attempts`/
+    `max_attempts`, timestamps, `result`, `requested_by`.
+  - `services/hitfest_admin.py` (new): `enqueue` (rejects unknown actions),
+    `claim_next` (atomic queued→claimed conditional UPDATE → one executor only;
+    exhausted rows auto-failed), `record`, `requeue` (bounded retries → failed),
+    `pending`/`recent`, and `apply(action)` → DB-only mutation returning Telegram
+    side-effects (stop_poll/unpin/reshow). Idempotent (end-state-already-holds =
+    no-op done) and revision-validated (stale state-changing action = failed).
+  - `services/hitfest_service.py`: `release_slot(battle_id)` — nulls `active_slot`
+    ONLY for terminal/competitive-done battles (reconcile_lock never frees a live
+    lock).
+  - `handlers/hitfest.py`: `_drain_admin_actions` at the top of the 2s `sweep` —
+    claims, applies under the per-chat lock, performs the Telegram side-effect,
+    records status; transient failures re-queue within budget. `ADM` imported.
+  - Web: `admin_hitfest.py` (`register_hitfest_admin`) wired in `admin.py` (try/
+    except, next to Community Arena), nav link in `templates/base.html`, template
+    `templates/admin_hitfest.html`. Config/Monitoring/Admin-actions; actions are
+    **enqueue-only + login_required + audited (log_admin)**; 92+ shown read-only;
+    config edits never touch a frozen live ruleset. Canonical `hitfest` defaults
+    added to `community_config_service.DEFAULTS` (match the handler's per-key
+    fallbacks — no behaviour change).
+  - Tests: 11 DB tests (`AdminQueueTests` + `AdminRegistrationSmokeTests` in
+    `tests/test_hitfest_lifecycle.py`): unknown-action reject, atomic single
+    executor, bounded-retry→failed, cancel idempotent+frees slot, cancel stale-rev
+    fails, reconcile refuses active / releases orphaned terminal slot, rebuild
+    reshow, close_poll targets open poll, sweeper drains+records, route
+    registration smoke. Full HitFest run **198 passed** (187 + 11). Community
+    config suite green (31 passed). Shared `probability_engine`/
+    `super_over_boundaries`/`hitfest_arcade` byte-unchanged this batch;
+    `hitfest_ball` only the additive Topic-34 boundary_reference (default 70).
+
+**Topics 34–38 complete.** No PR/merge/deploy (awaiting approval). Validation is
+by unit/FakeBot/route tests — no live Telegram client or admin browser here, so
+poll/pin/button/web behaviour is proven by those and labelled as such.
 
 ---
 

@@ -1567,5 +1567,170 @@ class RecordsScreenTests(unittest.TestCase):
         self.assertIn("Finished above", cap["fallback"])
 
 
+class AdminQueueTests(unittest.TestCase):
+    """Topic 38: the persistent, atomic, idempotent, revision-validated,
+    retry-bounded admin-action queue — the bot sweeper is its sole executor."""
+    ACHAT = CHAT - 50
+
+    def tearDown(self):
+        from database import get_session
+        from models_hitfest import HitFestAdminAction, HitFestBattle
+        s = get_session()
+        try:
+            s.query(HitFestAdminAction).delete()
+            for row in s.query(HitFestBattle).filter(
+                    HitFestBattle.active_slot == self.ACHAT).all():
+                row.active_slot = None
+            s.commit()
+        finally:
+            s.close()
+
+    def _battle(self, status="active"):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.create(self.ACHAT, owner=USERS[0], creator=None)
+        b["state"].update(mode="classic", overs=1,
+                          players=[E.participant(970_100_001, USERS[0], "Alice"),
+                                   E.participant(970_100_002, USERS[1], "Bob")])
+        S.save(b, status, int(time.time()) + 30)
+        return S.load(battle_id=b["id"])
+
+    def test_enqueue_rejects_unknown_action(self):
+        from services import hitfest_admin as ADM
+        b = self._battle()
+        self.assertIsNone(ADM.enqueue(self.ACHAT, b["id"], "frobnicate"))
+
+    def test_atomic_claim_yields_one_executor(self):
+        from services import hitfest_admin as ADM
+        b = self._battle()
+        aid = ADM.enqueue(self.ACHAT, b["id"], "rebuild")
+        first = ADM.claim_next()
+        self.assertEqual(first["id"], aid)
+        self.assertEqual(first["status"], "claimed")
+        self.assertIsNone(ADM.claim_next())          # no second executor gets it
+
+    def test_bounded_retries_then_failed(self):
+        from services import hitfest_admin as ADM
+        b = self._battle()
+        aid = ADM.enqueue(self.ACHAT, b["id"], "rebuild", max_attempts=2)
+        ADM.claim_next()                              # attempt 1
+        self.assertEqual(ADM.requeue(aid, "transient"), "queued")
+        ADM.claim_next()                              # attempt 2
+        self.assertEqual(ADM.requeue(aid, "transient"), "failed")
+        # Exhausted actions are never re-claimed.
+        self.assertIsNone(ADM.claim_next())
+
+    def test_apply_cancel_is_idempotent_and_frees_slot(self):
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        action = dict(action="cancel", battle_id=b["id"], revision=b["revision"], params={})
+        status, result, fx = ADM.apply(action)
+        self.assertEqual(status, "done")
+        after = S.load(battle_id=b["id"])
+        self.assertEqual(after["status"], "cancelled")
+        self.assertIsNone(S.load(chat=self.ACHAT))    # slot freed
+        # Re-applying the same action is a harmless no-op success.
+        status2, _, _ = ADM.apply(dict(action="cancel", battle_id=b["id"],
+                                        revision=-1, params={}))
+        self.assertEqual(status2, "done")
+
+    def test_apply_cancel_fails_on_stale_revision(self):
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        stale_rev = b["revision"]
+        S.save(b)                                     # battle moves on (rev+1)
+        status, result, _ = ADM.apply(dict(action="cancel", battle_id=b["id"],
+                                           revision=stale_rev, params={}))
+        self.assertEqual(status, "failed")
+        self.assertIn("stale", result)
+        self.assertEqual(S.load(battle_id=b["id"])["status"], "active")   # untouched
+
+    def test_reconcile_lock_refuses_active_battle(self):
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        status, result, _ = ADM.apply(dict(action="reconcile_lock", battle_id=b["id"],
+                                           revision=-1, params={}))
+        self.assertEqual(status, "failed")
+        self.assertIsNotNone(S.load(chat=self.ACHAT))     # active lock NOT released
+
+    def test_reconcile_lock_releases_an_orphaned_terminal_slot(self):
+        from database import get_session
+        from models_hitfest import HitFestBattle
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        # Simulate an orphan: a terminal battle whose slot was never freed.
+        s = get_session()
+        try:
+            s.query(HitFestBattle).filter_by(id=b["id"]).update(
+                dict(status="completed"), synchronize_session=False)
+            s.commit()
+        finally:
+            s.close()
+        status, _, _ = ADM.apply(dict(action="reconcile_lock", battle_id=b["id"],
+                                      revision=-1, params={}))
+        self.assertEqual(status, "done")
+        self.assertIsNone(S.load(chat=self.ACHAT))        # orphan slot released
+
+    def test_apply_rebuild_requests_reshow(self):
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        status, _, fx = ADM.apply(dict(action="rebuild", battle_id=b["id"],
+                                       revision=-1, params={}))
+        self.assertEqual(status, "done")
+        self.assertTrue(fx.get("reshow"))
+        self.assertEqual(S.load(battle_id=b["id"])["rendered"], -1)
+
+    def test_apply_close_poll_targets_open_poll(self):
+        from services import hitfest_service as S
+        from services import hitfest_admin as ADM
+        b = self._battle("active")
+        b["state"]["prediction_poll"] = dict(poll_id="p", msg=4242, closed=False)
+        S.message_ids(b, state_json=__import__("json").dumps(b["state"]))
+        status, _, fx = ADM.apply(dict(action="close_poll", battle_id=b["id"],
+                                       revision=-1, params={}))
+        self.assertEqual(status, "done")
+        self.assertEqual(fx.get("stop_poll"), 4242)
+        self.assertTrue(S.load(battle_id=b["id"])["state"]["prediction_poll"]["closed"])
+
+    def test_sweeper_drains_queue_and_records_status(self):
+        import asyncio, config
+        from handlers import hitfest as H
+        from services import hitfest_admin as ADM
+        b = self._battle("registration")             # a status whose card renders
+        aid = ADM.enqueue(self.ACHAT, b["id"], "rebuild", revision=b["revision"])
+        bot = _FakeBot()
+        prev = getattr(config, "RICH_TEXT_ENABLED", True)
+        config.RICH_TEXT_ENABLED = False
+        try:
+            asyncio.run(H._drain_admin_actions(_Ctx(bot)))
+        finally:
+            config.RICH_TEXT_ENABLED = prev
+        done = ADM.recent(limit=5)
+        row = next(r for r in done if r["id"] == aid)
+        self.assertEqual(row["status"], "done")
+        self.assertTrue(bot.sent or bot.edits)        # the bot performed the re-render
+
+
+class AdminRegistrationSmokeTests(unittest.TestCase):
+    """Topic 38: the web module registers its routes without a live server."""
+
+    def test_register_wires_all_routes(self):
+        from flask import Flask
+        import admin_hitfest
+        app = Flask(__name__)
+        admin_hitfest.register_hitfest_admin(
+            app, login_required=(lambda f: f),
+            get_session=(lambda: (_ for _ in ()).throw(RuntimeError("unused"))))
+        rules = {r.rule for r in app.url_map.iter_rules()}
+        for route in ("/hitfest-admin", "/hitfest-admin/config",
+                      "/hitfest-admin/action", "/hitfest-admin/evidence/<int:battle_id>"):
+            self.assertIn(route, rules)
+
+
 if __name__ == "__main__":
     unittest.main()

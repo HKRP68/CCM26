@@ -234,3 +234,33 @@ class HitFestChampionship(Base):
                          name="uq_hitfest_champ_chat_week_mgr"),
         Index("ix_hitfest_champ_chat_week", "chat_id", "week_key"),
     )
+
+
+class HitFestAdminAction(Base):
+    """A queued admin operation on a battle (Topic 38). The web dashboard only
+    ever writes these rows; the bot sweeper is the EXCLUSIVE executor of the
+    Telegram side, draining the queue with an atomic claim so two workers never
+    run the same action. ``revision`` records the battle revision the request was
+    made against (revision validation at execution time); ``attempts`` /
+    ``max_attempts`` bound retries; ``status`` tracks execution.
+    """
+    __tablename__ = "hitfest_admin_actions"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(BigInteger, nullable=False, index=True)
+    battle_id = Column(Integer, nullable=False, index=True)
+    action = Column(String(32), nullable=False)        # cancel/recover/rebuild/close_poll/reconcile_lock
+    params_json = Column(Text, nullable=False, default="{}")
+    status = Column(String(16), nullable=False, default="queued", index=True)  # queued/claimed/done/failed
+    revision = Column(Integer, nullable=False, default=-1)   # battle revision at request time (-1 = any)
+    attempts = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=3)
+    claimed_at = Column(BigInteger, nullable=False, default=0)
+    executed_at = Column(BigInteger, nullable=False, default=0)
+    result = Column(Text, nullable=False, default="")
+    requested_by = Column(BigInteger, nullable=False, default=0)   # admin id (audit)
+    created_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_hitfest_admin_action_status", "status"),
+        Index("ix_hitfest_admin_action_chat", "chat_id"),
+    )

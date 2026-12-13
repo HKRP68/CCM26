@@ -19,6 +19,7 @@ from services import hitfest_achievements as ACH
 from services import hitfest_conditions as COND
 from services import hitfest_powercards as PWR
 from services import hitfest_highlights as HL
+from services import hitfest_admin as ADM
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
@@ -1494,9 +1495,47 @@ def _sweep_one(bid):
     return S.load(battle_id=bid)
 
 
+async def _drain_admin_actions(context, limit=8):
+    """Topic 38: the bot sweeper is the EXCLUSIVE executor of queued admin actions.
+    Atomically claim each one, perform its battle-state mutation (DB) and its
+    Telegram side-effect under the per-chat lock, and record the execution status.
+    The website only ever writes queue rows — it never calls Telegram and never
+    releases an active lock itself. Transient failures re-queue within the action's
+    bounded retry budget; invalidated/refused actions are marked failed."""
+    for _ in range(limit):
+        action = await asyncio.to_thread(ADM.claim_next)
+        if not action:
+            return
+        try:
+            async with lock(action["chat_id"]):
+                status, result, fx = await asyncio.to_thread(ADM.apply, action)
+                bot = context.bot
+                if fx.get("stop_poll"):
+                    await _stop_poll_safe(bot, action["chat_id"], fx["stop_poll"])
+                if fx.get("unpin"):
+                    try:
+                        await bot.unpin_chat_message(action["chat_id"], message_id=fx["unpin"])
+                    except TelegramError:
+                        logger.info("HitFest admin unpin failed", exc_info=True)
+                if fx.get("reshow"):
+                    nb = await asyncio.to_thread(S.load, battle_id=action["battle_id"])
+                    if nb:
+                        await show(bot, nb)
+            if status == "retry":
+                await asyncio.to_thread(ADM.requeue, action["id"], result)
+            else:
+                await asyncio.to_thread(ADM.record, action["id"], status, result)
+        except Exception:
+            logger.exception("HitFest admin action %s failed", action.get("id"))
+            await asyncio.to_thread(ADM.requeue, action["id"], "executor exception")
+
+
 async def sweep(context):
     # All database calls run off the Telegram event loop. Keep the per-chat
     # asyncio lock across the transaction and display to serialize callbacks.
+    # Topic 38: drain the admin-action queue first (cheap claim query) so queued
+    # operations run promptly even while battles are otherwise idle.
+    await _drain_admin_actions(context)
     now = time.monotonic()
     if now < context.bot_data.get('hitfest_idle_until', 0):
         return

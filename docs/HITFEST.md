@@ -600,3 +600,38 @@ The completed-battle keyboard is the confirmed layout, every button functional:
   allocated at the new battle's allocation phase (seeded by its own id). A resolved
   format vote pre-selects that format (Casual also carries the previous condition;
   Ranked re-draws from the controlled ranked-safe subset at start).
+
+## Topic 38 — Admin dashboard + bot-executed action queue
+
+The web dashboard **never calls Telegram and never releases an active match
+lock**. It only writes rows to a persistent queue; the bot sweeper is the
+**exclusive executor** of the Telegram side, so the website can never compete
+with the bot's render loop.
+
+- **`models_hitfest.HitFestAdminAction`** (isolated table): chat/battle, action
+  (`cancel`/`recover`/`rebuild`/`close_poll`/`reconcile_lock`), params, status
+  (`queued`/`claimed`/`done`/`failed`), the battle `revision` at request time,
+  `attempts`/`max_attempts`, timestamps, `result`, `requested_by` (audit).
+- **`services/hitfest_admin.py`**: `enqueue` (web side; rejects unknown actions),
+  `claim_next` (atomic `queued→claimed` conditional UPDATE guarded by id — two
+  workers never run the same action; exhausted rows are marked failed), `record`,
+  `requeue` (bounded retries → failed once the budget is spent), `pending`,
+  `recent`, and `apply(action)` — the DB-only mutation that returns the Telegram
+  side-effects (`stop_poll`/`unpin`/`reshow`). `apply` is **idempotent** (an
+  action whose end-state already holds succeeds as a no-op) and
+  **revision-validated** (a state-changing action is marked failed, not applied
+  blindly, when the battle has moved past the requested revision).
+  `reconcile_lock` releases the slot **only** when the battle is provably
+  terminal/competitive-done (`hitfest_service.release_slot`), never an active one.
+- **Bot executor**: `handlers/hitfest._drain_admin_actions` runs at the top of the
+  2s `sweep` job — claims each action, applies it and performs its Telegram
+  side-effect under the per-chat lock, and records the status; transient failures
+  re-queue within the bounded budget.
+- **Web** (`admin_hitfest.register_hitfest_admin`, wired in `admin.py`, nav link in
+  `base.html`, template `templates/admin_hitfest.html`): Configuration (reads/
+  writes the `hitfest.*` block via `community_config_service`; the 92+ requirement
+  is read-only; config edits never alter a live battle's frozen ruleset),
+  Monitoring (live battles, pending-render flag, queued/recent actions), and
+  Admin actions (every sensitive action `login_required`, audited via `log_admin`,
+  and **enqueue-only**), plus a read-only committed-delivery evidence view. The
+  canonical `hitfest` config defaults now live in `community_config_service.DEFAULTS`.

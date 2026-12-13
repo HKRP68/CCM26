@@ -492,6 +492,7 @@ hr.pitch-line { border: none; height: 1px; background: linear-gradient(90deg, tr
     <div class="section-label">Community</div>
     <a href="{{ url_for('admin_community') }}" class="{{ 'active' if request.endpoint == 'admin_community' }}">🏟️ Community Engagement</a>
     <a href="{{ url_for('admin_community_users') }}" class="{{ 'active' if request.endpoint == 'admin_community_users' }}">👤 Community Members</a>
+    <a href="{{ url_for('admin_hitfest') }}" class="{{ 'active' if request.endpoint in ('admin_hitfest','admin_hitfest_evidence') }}">🏏 HitFest</a>
 
     <div class="section-label">Economy & Rewards</div>
     <a href="{{ url_for('admin_economy') }}" class="{{ 'active' if request.endpoint == 'admin_economy' }}">💰 Economy</a>

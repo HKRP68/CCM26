@@ -95,6 +95,25 @@ DEFAULTS = {
 
     # Answer validation.
     "fuzzy_matching": False,
+
+    # HitFest 2.0 (Topic 38 admin config). Canonical defaults for the keys the
+    # HitFest handler already reads with these same per-key fallbacks, surfaced
+    # here so the web admin can display and edit them. The 92+ OVR requirement is
+    # intentionally NOT configurable (it is a hard design invariant). Live-battle
+    # rulesets are frozen at creation, so editing these never alters an ongoing
+    # battle's committed ruleset — they are read only at create/freeze.
+    "hitfest": {
+        "registration_seconds": 90,
+        "max_participants": 6,
+        "afk_misses": 3,
+        "afk_seconds": 2,
+        "pin_retain_seconds": 300,
+        "post_poll": True,
+        "event_gifs": False,
+        "podium_image": False,
+        "power_cards_enabled": False,   # Topic 35: arcade power cards, off by default
+        "week_tz": "Asia/Kolkata",
+    },
 }
 
 

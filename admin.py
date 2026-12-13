@@ -29373,6 +29373,16 @@ except Exception:
     logger.exception("Community Arena admin routes failed to register")
 
 
+# HitFest 2.0 — admin dashboard + bot-executed admin-action queue (Topic 38).
+try:
+    from admin_hitfest import register_hitfest_admin as _register_hitfest
+    _register_hitfest(app, login_required=login_required, get_session=get_session,
+                      webapp_auth=_webapp_auth, csrf_exempt=csrf_exempt,
+                      log_admin=log_admin)
+except Exception:
+    logger.exception("HitFest admin routes failed to register")
+
+
 if __name__ == "__main__":
     init_db()
     port = int(os.getenv("ADMIN_PORT", 5000))

@@ -152,6 +152,28 @@ def latest_completed(chat):
         s.close()
 
 
+def release_slot(battle_id):
+    """Topic 38: null the global match-protection slot for a battle, but ONLY when
+    the battle is provably done (terminal, or in the competitive-done tail where the
+    slot should already be free). Never releases an active/live battle's lock.
+    Returns True when the slot was (or already is) clear, False when refused."""
+    s = get_session()
+    try:
+        row = s.get(HitFestBattle, battle_id)
+        if not row:
+            return False
+        if row.active_slot is None:
+            return True                                   # idempotent
+        if row.status in E.TERMINAL or row.status in E.COMPETITIVE_DONE:
+            s.query(HitFestBattle).filter_by(id=battle_id).update(
+                dict(active_slot=None), synchronize_session=False)
+            s.commit()
+            return True
+        return False                                      # refuse: battle still live
+    finally:
+        s.close()
+
+
 def rematch(old, owner_tg, *, deadline, format_key=None, mode=None, overs=None,
             condition=None, ranked=None):
     """Topic 37: open ONE fresh rematch lobby for a completed battle.
