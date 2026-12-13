@@ -560,6 +560,28 @@ def fixture_scorecard(session, tour, fixture_id, user_id=None):
             return {"ok": False, "message": "This match hasn't been played yet."}
         return {"ok": False, "message": "No scorecard was recorded for this match."}
 
+    if fx.is_simulated and t1 and t2:
+        from services.tournament_simulation_cards import build
+        package = build(tour, fx, t1, t2)
+        if package:
+            innings = []
+            for n in (1, 2):
+                bat = package["cards"][(n-1)*2]["payload"]
+                bowl = package["cards"][(n-1)*2+1]["payload"]
+                innings.append(dict(number=n, bat_team=bat["team_name"],
+                    runs=bat["total_runs"], wickets=bat["total_wickets"],
+                    overs=bat["overs_str"], batting=[
+                        dict(name=x["name"], runs=x["runs"], balls=x["balls"],
+                             fours=x["fours"], sixes=x["sixes"],
+                             how_out=x["dismissal"], sr=x["strike_rate"])
+                        for x in bat["batsmen_rows"] if x["status"] != "dnb"],
+                    bowling=[dict(name=x["name"], overs=x["overs"], maidens=x["maidens"],
+                        runs=x["runs_conceded"], wickets=x["wickets"], econ=x["economy"])
+                        for x in bowl["bowlers_rows"]]))
+            return dict(head, ok=True, innings=innings, current_innings=1,
+                        completed=True, result_text=fx.result_text,
+                        summary_only=False, simulated=True)
+
     # Group the lines by side, then decide which side is team1.
     order, by_team = [], {}
     for ln in lines:

@@ -130,7 +130,7 @@
     </div>
   </div>
   <small style="color:var(--muted);width:100%;">Custom margin determines batting order.
-    {% if full_supported %}Full mode uses eligible saved XI / best legal XI, simulated legal deliveries, POTM and tournament stats. No personal match rewards. Run margins must be feasible for this format.{% else %}Full scorecards need a Challenge League squad for both teams, so this fixture records score only. Run margins must be feasible for this format.{% endif %}</small>
+    {% if full_supported %}Full mode uses eligible saved XI / best legal XI, simulated legal deliveries, POTM and tournament stats. Sends a match summary, both innings batting/bowling cards and ball-by-ball TXT to the configured group/channels after saving. No personal match rewards. Run margins must be feasible for this format.{% else %}Full scorecards need a Challenge League squad for both teams, so this fixture records score only. Run margins must be feasible for this format.{% endif %}</small>
   <button class="action-btn" type="submit" style="width:auto;">🎲 Simulate</button>
 </form>
 {% endmacro %}

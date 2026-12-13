@@ -179,6 +179,92 @@ class ChannelTests(F.FourTeamCase):
         self.session.expire_all()
         self.assertEqual('sent', self.session.get(Post, post_id).status)
 
+    def _full_fixture(self, margin_type="runs", margin_value=35):
+        import random
+        from models import ChallengePlayer
+        fx = self.fixtures(1)[0]
+        for team in self.teams.values():
+            if team.id not in (fx.team1_id, fx.team2_id):
+                continue
+            for i, role in enumerate(["WK"] + ["Batsman"]*5 + ["Bowler"]*5):
+                self.session.add(ChallengePlayer(team_id=team.challenge_team_id,
+                    name=f"{team.name} {i}", sort_order=i,
+                    details_json=json.dumps(dict(category=role, rating=85,
+                        bat_rating=80, bowl_rating=80))))
+        self.session.commit()
+        self.ts.simulate_fixture(self.session, fx.id, "2", rng=random.Random(44),
+            margin_type=margin_type, margin_value=margin_value, full_scorecard=True)
+        return fx
+
+    def test_full_simulation_delivers_album_and_report_to_group_and_channel(self):
+        from models import TournamentChannelPost as Post, TournamentPlayerStats
+        from services import tournament_webapp
+        self.C.set_channels(self.tour, '@channel_one -100555')
+        self.session.commit()
+        with patch('services.scorecard_delivery.render_card', return_value=self.image) as render:
+            fx = self._full_fixture()
+            self.assertEqual(fx.inn1_runs - fx.inn2_runs, 35)
+            render.assert_not_called()
+            package = self.C._simulation_package(self.session, self.tour, fx)
+            self.assertEqual(4, len(package['cards']))
+            self.assertEqual(11, len(package['cards'][0]['payload']['batsmen_rows']))
+            self.assertTrue(package['summary']['potm_name'])
+            self.assertTrue(package['summary']['top_per_team']['inn1']['batters'])
+            self.assertIn("BALL BY BALL", package['report'])
+            self.assertIn("SIMULATED MATCH", package['report'])
+            data = tournament_webapp.fixture_scorecard(self.session, self.tour, fx.id)
+            self.assertFalse(data['summary_only'])
+            self.assertTrue(data['simulated'])
+            self.assertEqual(2, len(data['innings']))
+            self.assertEqual(22, self.session.query(TournamentPlayerStats).filter_by(
+                tournament_id=self.tour.id).count())
+            posts = self.session.query(Post).filter_by(tournament_id=self.tour.id).all()
+            self.assertEqual(4, len(posts))
+            self.assertEqual({'@channel_one', '-100555'}, {p.chat_id for p in posts})
+            ids = [p.id for p in posts]
+            self.session.commit()
+            bot = self.bot()
+            bot.send_document = AsyncMock(return_value=SimpleNamespace(message_id=7))
+            context = SimpleNamespace(bot=bot)
+            asyncio.run(self.C.dispatch(context, ids=ids))
+            asyncio.run(self.C.dispatch(context, ids=ids))
+            self.assertEqual(2, bot.send_media_group.await_count)
+            self.assertEqual(2, bot.send_document.await_count)
+            self.assertEqual(10, render.call_count)
+            for call in bot.send_media_group.call_args_list:
+                self.assertEqual(5, len(call.kwargs['media']))
+                self.assertIn('PLAYER OF THE MATCH', call.kwargs['media'][0].caption)
+            for call in bot.send_document.call_args_list:
+                self.assertIn('BALL BY BALL', call.kwargs['document'].getvalue().decode())
+            bot.send_photo.assert_not_awaited()
+        self.session.expire_all()
+        self.assertEqual(4, self.session.query(Post).filter_by(tournament_id=self.tour.id,
+            status='sent').count())
+
+    def test_full_simulated_report_retry_does_not_repeat_album(self):
+        from models import TournamentChannelPost as Post
+        # The registered tournament group alone is enough for delivery.
+        fx = self._full_fixture("wickets", 7)
+        self.assertEqual(3, fx.inn2_wickets)
+        ids = [p.id for p in self.session.query(Post).filter_by(tournament_id=self.tour.id).all()]
+        self.assertEqual(2, len(ids))
+        self.session.commit()
+        bot = self.bot()
+        bot.send_document = AsyncMock(side_effect=RuntimeError("temporary upload failure"))
+        context = SimpleNamespace(bot=bot)
+        with patch('services.scorecard_delivery.render_card', return_value=self.image):
+            asyncio.run(self.C.dispatch(context, ids=ids))
+            self.session.expire_all()
+            report = self.session.query(Post).filter_by(tournament_id=self.tour.id,
+                kind='sim_report').one()
+            self.assertEqual('pending', report.status)
+            report.next_attempt_at = None
+            self.session.commit()
+            bot.send_document = AsyncMock(return_value=SimpleNamespace(message_id=8))
+            asyncio.run(self.C.dispatch(context, ids=ids))
+        self.assertEqual(1, bot.send_media_group.await_count)
+        self.assertEqual(1, bot.send_document.await_count)
+
     def test_removed_simulation_is_not_published_by_deferred_worker(self):
         from models import TournamentChannelPost as Post
         self.C.set_channels(self.tour, '@channel_one'); self.session.commit()
