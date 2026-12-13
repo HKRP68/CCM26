@@ -19012,15 +19012,22 @@ def admin_tournament_detail(tournament_id):
                         fx = db.get(TournamentMatch, _int_form("fixture_id"))
                         if not fx or fx.tournament_id != t.id:
                             raise ValueError("Fixture not found in this tournament.")
+                        mode = request.form.get("simulation_mode")
+                        if mode is None:
+                            sides = [db.get(TournamentTeam, tid) for tid in (fx.team1_id, fx.team2_id) if tid]
+                            mode = "full" if len(sides) == 2 and all(side and side.challenge_team_id for side in sides) else "score"
+                        if mode not in ("full", "score"):
+                            raise ValueError("Choose Full scorecard or Score only.")
                         tournament_service.simulate_fixture(
                             db, fx.id, request.form.get("outcome") or "random",
                             margin_type=request.form.get("margin_type"),
                             margin_value=request.form.get("margin_value"),
-                            full_scorecard=request.form.get("simulation_mode") == "full")
+                            full_scorecard=mode == "full")
                         log_admin(db, "tournament_simulate_result", "tournament", t.id,
                                   f"fixture {fx.id}: {fx.result_text}")
                         simulation_recorded = True
-                        flash(f"🎲 Simulated — {fx.result_text}", "success")
+                        flash(f"🎲 Simulated — {fx.result_text}" +
+                              (" · Full player scorecard recorded; delivery queued for configured group/channels." if mode == "full" else " · Score only; no player stats."), "success")
                         if getattr(fx, "_playoffs_created", 0):
                             flash("🏆 League stage complete — the playoff bracket "
                                   "was generated.", "success")
