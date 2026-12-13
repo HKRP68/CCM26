@@ -4,9 +4,9 @@ import html
 import json
 import logging
 import time
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters
 from telegram.error import BadRequest, TelegramError
-from telegram.ext import CommandHandler, CallbackQueryHandler, PollAnswerHandler
+from telegram.ext import CommandHandler, CallbackQueryHandler, PollAnswerHandler, MessageHandler, filters
 from services import hitfest_engine as E, hitfest_service as S, rich_message as R
 from services import hitfest_modes as M
 from services import hitfest_arena as A
@@ -25,6 +25,7 @@ from services import button_access as BA
 
 logger = logging.getLogger(__name__)
 _locks = {}
+_recent_group_messages = {}
 
 # Topic 42: the epoch at which THIS bot process started. A per-ball deadline that
 # elapsed *before* this marker lapsed while the bot was DOWN (not during live
@@ -1037,6 +1038,25 @@ async def _pin_cleanup(bot, b):
     S.message_ids(b, deadline=0, state_json=json.dumps(s))
 
 
+async def _remember_group_message(update, context):
+    """Bounded, process-local reply targets; never a DB write per group message."""
+    chat, user, msg = update.effective_chat, update.effective_user, update.message
+    if chat is None or user is None or msg is None or user.is_bot:
+        return
+    key = (chat.id, user.id)
+    _recent_group_messages.pop(key, None)
+    _recent_group_messages[key] = (msg.message_id, time.monotonic())
+    if len(_recent_group_messages) > 2048:
+        _recent_group_messages.pop(next(iter(_recent_group_messages)), None)
+
+
+def _turn_reply_id(chat, p):
+    recent = _recent_group_messages.get((chat, p["tg"]))
+    if recent and time.monotonic() - recent[1] < 3600:
+        return recent[0]
+    return p.get("join_reply_id")
+
+
 def _live_mode(state):
     # Pre-2.1 in-flight battles retain the original presentation.
     mode = state.get("message_mode", "minimal")
@@ -1117,13 +1137,14 @@ async def _publish_live_card(bot, b, markup):
     chat = b["chat"]
     if same:
         mid = old.get("msg") or b["score"]
-        blocks, fallback = _live_card_view(b, False)
+        blocks, fallback = render(b) if mid == b["score"] else _live_card_view(b, False)
         try:
             await _edit_live_card(bot, chat, mid, blocks, fallback, markup)
         except BadRequest as exc:
             if not any(x in str(exc).lower() for x in ("not found", "can't be edited", "message_id_invalid")):
                 raise
             mid = b["score"]
+            blocks, fallback = render(b)
             await _edit_live_card(bot, chat, mid, blocks, fallback, markup)
         s["live_card"] = dict(key=key, turn=turn, msg=mid)
         return mid
@@ -1134,9 +1155,10 @@ async def _publish_live_card(bot, b, markup):
     if not S.message_ids(b, state_json=json.dumps(s)):
         return None
     blocks, fallback = _live_card_view(b, new_turn)
-    reply = E.active(s).get("join_reply_id") if new_turn else None
+    reply = _turn_reply_id(chat, E.active(s)) if new_turn else None
+    options = {"reply_parameters": ReplyParameters(message_id=reply, allow_sending_without_reply=True)} if reply else {}
     msg = await R.send_rich_message(bot, chat, blocks, fallback, reply_markup=markup,
-                                    reply_to_message_id=reply, strict_transport=True)
+                                    strict_transport=True, **options)
     mid = msg.message_id
     s["live_card"]["msg"] = mid
     if not S.message_ids(b, state_json=json.dumps(s), control_message=mid):
@@ -1168,9 +1190,8 @@ async def _publish_final_notice(bot, b):
 
 
 async def publish(bot, b):
-    # One canonical battle message: the rich card carries the native inline
-    # keyboard (buttons outside the text), edited in place — never re-posted
-    # per update, so there is a single source of truth and no duplicate lobbies.
+    # One canonical pinned centre; in dual modes the latest separate live card
+    # alone carries the shot keyboard. Setup and final controls stay on centre.
     blocks, fallback = render(b)
     chat = b["chat"]
     markup = keyboard(b)
@@ -1239,7 +1260,7 @@ async def show(bot,b):
     if b:
         try:
             await publish(bot,b)
-        except TelegramError:
+        except (TelegramError, asyncio.TimeoutError):
             logger.warning("HitFest display failed; sweeper will retry",exc_info=True)
 
 
@@ -2706,6 +2727,7 @@ async def records_callback(update, context):
 
 
 def register(app):
+    app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE, _remember_group_message), group=91)
     app.add_handler(CommandHandler(["hitfest","batbattle","hitlive"],command))
     app.add_handler(CommandHandler("hitcancel",cancel))
     app.add_handler(CommandHandler("hitrules",rules))

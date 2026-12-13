@@ -21,8 +21,19 @@
     {% for f in config_fields %}
     <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.85rem;">
       {{ f }}
+      {% if f == 'message_mode' %}
+      <select name="{{ f }}" style="padding:.45rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+        {% for mode in ('live', 'compact', 'minimal') %}
+        <option value="{{ mode }}" {{ 'selected' if cfg.get(f, 'live') == mode }}>{{ mode|title }}</option>
+        {% endfor %}
+      </select>
+      {% elif f == 'shot_seconds' %}
+      <input type="number" min="10" max="60" name="{{ f }}" value="{{ cfg.get(f, 40) }}"
+             style="padding:.45rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+      {% else %}
       <input name="{{ f }}" value="{{ cfg.get(f, '') }}"
              style="padding:.45rem;background:var(--input-bg);border:1px solid var(--border);border-radius:6px;color:var(--text);">
+      {% endif %}
     </label>
     {% endfor %}
   </div>

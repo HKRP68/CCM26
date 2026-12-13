@@ -291,7 +291,8 @@ def freeze(state):
     state["frozen"] = dict(
         players=[dict(tg=p["tg"], user=p["user"], name=p["name"]) for p in state["players"]],
         mode=state.get("mode"), overs=state.get("overs"),
-        pitch=state.get("pitch", DEFAULT_PITCH), engine=state.get("engine", "legacy"))
+        pitch=state.get("pitch", DEFAULT_PITCH), engine=state.get("engine", "legacy"),
+        shot_seconds=shot_seconds(state), message_mode=state.get("message_mode", "minimal"))
     return state["frozen"]
 
 
