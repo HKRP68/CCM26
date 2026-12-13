@@ -10,6 +10,7 @@ mapper registry and corrupt cross-suite queries). Covers:
   * idempotent reward distribution (a second award credits nothing new),
   * the V4 engine path producing legal, normalised deliveries.
 """
+import asyncio
 import os
 import tempfile
 import time
@@ -1730,6 +1731,232 @@ class AdminRegistrationSmokeTests(unittest.TestCase):
         for route in ("/hitfest-admin", "/hitfest-admin/config",
                       "/hitfest-admin/action", "/hitfest-admin/evidence/<int:battle_id>"):
             self.assertIn(route, rules)
+
+
+class _AdminBot(_FakeBot):
+    """A FakeBot whose chat member is a group administrator (for the close path)."""
+    async def get_chat_member(self, chat_id, user_id, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(status="administrator")
+
+
+# TG ids used by the ownership suite (distinct from the internal User.id in USERS).
+_HOST_TG, _MGR_TG, _SPEC_TG = 970_100_001, 970_100_002, 970_100_999
+
+
+class OwnershipTests(unittest.TestCase):
+    """Topic 40: the callback authority model is enforced in handlers.hitfest.callback.
+
+    Verification-only (the working paths are preserved). Covers the authority
+    table: host-only config, current-batter-only controls, individual
+    batting-order ownership, spectator limits, admin authorization, stale
+    revisions, invalid message ids, cross-group taps, duplicate processing,
+    disabled chat, and that every rejection is a PRIVATE alert with no public
+    message."""
+
+    def setUp(self):
+        import handlers.hitfest as H
+        self._H = H
+        self._saved = (H.allowed, H.protected)
+        H.allowed = lambda chat: True
+        H.protected = lambda chat: False
+
+    def tearDown(self):
+        H = self._H
+        H.allowed, H.protected = self._saved
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+
+    def _battle(self, target="setup", *, mid=7001, future=True):
+        """A battle at ``target`` status (host = _HOST_TG) with its canonical
+        message id set to ``mid`` and a future deadline. Returns its id."""
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=_HOST_TG)                 # owner is a TG id
+        st = b["state"]
+        st["mode"], st["overs"] = "classic", 1
+        st["players"] = [E.participant(_HOST_TG, USERS[0], "Alice"),
+                         E.participant(_MGR_TG, USERS[1], "Bob")]
+        bid = b["id"]
+        if target == "setup":
+            S.save(b, "setup", int(time.time()) + 120)
+        else:
+            S.save(b, "registration", int(time.time()) + 120)
+            for _ in range(200):
+                b = S.load(battle_id=bid)
+                if b["status"] == target:
+                    break
+                now = int(time.time())
+                stt = b["status"]
+                if stt == "registration":
+                    S.begin(b, now)
+                elif stt == "active":
+                    if target == "active":
+                        break
+                    state = b["state"]
+                    while not E.over_done(state):
+                        E.simulate(state, "Drive", manual=True)
+                    S.advance(b, now)
+                else:
+                    S.next_phase(b, now)
+            else:
+                self.fail(f"did not reach {target}")
+        b = S.load(battle_id=bid)
+        dl = (int(time.time()) + 120) if future else 0
+        S.save(b, b["status"], dl)
+        S.message_ids(S.load(battle_id=bid), score_message=mid)
+        return bid
+
+    def _tap(self, bid, action, uid, *, rev=None, mid=7001, chat=CHAT, bot=None):
+        from services import hitfest_service as S
+        import handlers.hitfest as H
+        bot = bot or _FakeBot()
+        if rev is None:
+            rev = S.load(battle_id=bid)["revision"]
+        q = _FakeQuery(f"hf:{bid}:{rev}:{action}", uid, mid)
+        asyncio.run(H.callback(_FakeUpdate(q, chat), _Ctx(bot)))
+        return q, bot
+
+    def _assert_private_reject(self, q, bot, needle=None):
+        self.assertTrue(q.answers and q.answers[-1][1])        # show_alert=True
+        self.assertEqual(bot.sent, [])                         # no public message
+        if needle:
+            self.assertIn(needle, q.answers[-1][0] or "")
+
+    # ── Host-only configuration ───────────────────────────────────────────
+    def test_host_only_config_rejects_non_host(self):
+        bid = self._battle("setup")
+        for action in ("fmt_super_over", "ranked", "casual", "cond", "cancel"):
+            q, bot = self._tap(bid, action, _MGR_TG)           # a non-host manager
+            self._assert_private_reject(q, bot, "creator")
+
+    def test_host_can_configure(self):
+        from services import hitfest_service as S
+        bid = self._battle("setup")
+        q, bot = self._tap(bid, "fmt_super_over", _HOST_TG)
+        self.assertEqual(q.answers[-1], ("Updated", False))    # accepted
+        self.assertEqual(S.load(battle_id=bid)["status"], "registration")
+
+    # ── Current-batter-only controls ──────────────────────────────────────
+    def test_only_active_batter_can_play(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        bid = self._battle("active")
+        active_tg = E.active(S.load(battle_id=bid)["state"])["tg"]
+        other_tg = _MGR_TG if active_tg == _HOST_TG else _HOST_TG
+        for intruder in (other_tg, _SPEC_TG):                  # other manager + spectator
+            q, bot = self._tap(bid, "shot0", intruder)
+            self._assert_private_reject(q, bot, "belong to")
+        # The authorised batter is accepted and exactly one delivery is committed.
+        before = sum(len(p["deliveries"]) for p in S.load(battle_id=bid)["state"]["players"])
+        q, bot = self._tap(bid, "shot0", active_tg)
+        after = sum(len(p["deliveries"]) for p in S.load(battle_id=bid)["state"]["players"])
+        self.assertEqual(after, before + 1)
+
+    # ── Individual batting-order ownership ────────────────────────────────
+    def test_batting_order_is_individual(self):
+        from services import hitfest_service as S
+        bid = self._battle("ready_check")
+        # A non-participant cannot reorder anyone's trio.
+        q, bot = self._tap(bid, "order", _SPEC_TG)
+        self._assert_private_reject(q, bot, "not batting")
+        # A manager reorders only their OWN trio; the other manager is untouched.
+        st = S.load(battle_id=bid)["state"]
+        other_before = next(p["order"] for p in st["players"] if p["tg"] == _MGR_TG)
+        q, bot = self._tap(bid, "order", _HOST_TG)
+        self.assertEqual(q.answers[-1], ("Updated", False))
+        st2 = S.load(battle_id=bid)["state"]
+        host = next(p for p in st2["players"] if p["tg"] == _HOST_TG)
+        other_after = next(p["order"] for p in st2["players"] if p["tg"] == _MGR_TG)
+        self.assertEqual(host["order"], [1, 2, 0])             # rotated own order
+        self.assertEqual(other_after, other_before)           # other untouched
+
+    def test_ready_requires_participation(self):
+        bid = self._battle("ready_check")
+        q, bot = self._tap(bid, "ready", _SPEC_TG)
+        self._assert_private_reject(q, bot, "not in this battle")
+
+    # ── Spectator permissions (public reads allowed) ──────────────────────
+    def test_spectator_may_use_public_reads(self):
+        bid = self._battle("active")
+        for action in ("rules", "records"):
+            q, bot = self._tap(bid, action, _SPEC_TG)
+            self.assertTrue(q.answers and q.answers[-1][1])    # an alert is shown
+            self.assertEqual(bot.sent, [])                     # no public spam
+
+    # ── Admin authorization (close) ───────────────────────────────────────
+    def test_close_requires_host_or_admin(self):
+        from services import hitfest_service as S
+        bid = self._battle("completed", future=False)
+        # A plain member who is not the host is refused.
+        q, bot = self._tap(bid, "close", _MGR_TG, bot=_FakeBot())
+        self._assert_private_reject(q, bot, "host or an admin")
+        self.assertFalse(S.load(battle_id=bid)["state"].get("closed"))
+        # A group admin (non-host) may close.
+        q, bot = self._tap(bid, "close", _SPEC_TG, bot=_AdminBot())
+        self.assertTrue(S.load(battle_id=bid)["state"].get("closed"))
+
+    # ── Stale / invalid / cross-group / duplicate ─────────────────────────
+    def test_stale_revision_rejected(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        bid = self._battle("active")
+        active_tg = E.active(S.load(battle_id=bid)["state"])["tg"]
+        rev = S.load(battle_id=bid)["revision"]
+        q, bot = self._tap(bid, "shot0", active_tg, rev=rev - 1)
+        self._assert_private_reject(q, bot, "Old control")
+
+    def test_invalid_message_id_rejected(self):
+        bid = self._battle("active")
+        q, bot = self._tap(bid, "shot0", _HOST_TG, mid=123456)   # not the canonical msg
+        self._assert_private_reject(q, bot, "no longer valid")
+
+    def test_cross_group_callback_rejected(self):
+        bid = self._battle("active")
+        q, bot = self._tap(bid, "shot0", _HOST_TG, chat=CHAT + 1)
+        self._assert_private_reject(q, bot, "no longer valid")
+
+    def test_duplicate_processing_guarded(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        bid = self._battle("active")
+        active_tg = E.active(S.load(battle_id=bid)["state"])["tg"]
+        rev = S.load(battle_id=bid)["revision"]
+        q1, _ = self._tap(bid, "shot0", active_tg, rev=rev)      # first tap commits
+        count1 = sum(len(p["deliveries"]) for p in S.load(battle_id=bid)["state"]["players"])
+        q2, bot2 = self._tap(bid, "shot0", active_tg, rev=rev)   # a duplicate of the SAME rev
+        count2 = sum(len(p["deliveries"]) for p in S.load(battle_id=bid)["state"]["players"])
+        self.assertEqual(count2, count1)                         # no second delivery
+        self._assert_private_reject(q2, bot2)
+
+    def test_disabled_chat_rejected(self):
+        bid = self._battle("active")
+        self._H.allowed = lambda chat: False
+        q, bot = self._tap(bid, "shot0", _HOST_TG)
+        self._assert_private_reject(q, bot, "disabled")
+
+    def test_bad_callback_data_rejected(self):
+        import handlers.hitfest as H
+        q = _FakeQuery("hf:not-a-battle", _HOST_TG, 7001)
+        bot = _FakeBot()
+        asyncio.run(H.callback(_FakeUpdate(q, CHAT), _Ctx(bot)))
+        self._assert_private_reject(q, bot, "Invalid control")
+
+    # ── Personal-statistics navigation (hfr: screens) ─────────────────────
+    def test_records_screen_is_owner_locked(self):
+        import handlers.hitfest as H
+        from services import button_access as BA
+        data = BA.tag_owner("hfr:", _HOST_TG) + ":r:0:a__x:0"
+        q = _FakeQuery(data, _SPEC_TG, 7001)                     # a different viewer
+        bot = _FakeBot()
+        asyncio.run(H.records_callback(_FakeUpdate(q, CHAT), _Ctx(bot)))
+        self.assertTrue(q.answers and q.answers[-1][1])
+        self.assertIn("isn't yours", q.answers[-1][0] or "")
 
 
 class PersistenceTests(unittest.TestCase):

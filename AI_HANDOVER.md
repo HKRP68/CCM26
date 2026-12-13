@@ -95,8 +95,31 @@ arcade calibration, scoring, rewards or existing records.
   - **Modified files:** `admin.py` (webapp_match_init HitFest guard),
     `tests/test_hitfest_lifecycle.py` (+2 test classes), docs.
 
-- **Topics 40 (ownership tests), 43 (CMU-bot isolation audit + tests): PENDING** —
-  next up.
+- **Topic 40 — Callback ownership (DONE; tests-only, committed)**
+  - **Audit: no genuine gaps.** `handlers.hitfest.callback` already enforces the
+    full authority table against the real `q.from_user.id` (never usernames):
+    parse guard → `allowed(chat)` → canonical-message `valid` check (covers wrong
+    message id + cross-group `b["chat"] != chat`) → public reads
+    (rules/records/replay/vote_format) → owner/admin `close` → active-batter gate
+    for shot/`card_`/`double`/`auto` → host-only gate for setup/registration
+    config → stale-`revision` gate → deadline gate → per-action eligibility
+    (`order`/`ready` resolve the tapper's OWN player; join dedupe/full/busy; start
+    host+2). The optimistic revision lock in `save` makes a duplicate/stale tap a
+    no-op. `hfr:` screens are owner-locked by tg id (`records_callback`). No code
+    change — only `round_done→interrupted` (Topic 42) and the MiniApp guard (Topic
+    41) touched prod this batch.
+  - Tests (`tests/test_hitfest_lifecycle.py` `OwnershipTests`, 14 new, FakeBot):
+    host-only config rejects a non-host / host can configure; only the active
+    batter can play (other manager + spectator rejected, exactly one delivery
+    committed); batting order is individual (non-participant rejected; a manager
+    rotates only their own trio, the other untouched); ready requires
+    participation; spectators may use public reads; close requires host **or**
+    admin (admin `_AdminBot` allowed); stale revision / invalid message id /
+    cross-group / duplicate processing / disabled chat / malformed callback data
+    all rejected as PRIVATE alerts with no public message; the `hfr:` records
+    screen is owner-locked. Full 8-suite run **225 passed**.
+
+- **Topic 43 (CMU-bot isolation audit + tests): PENDING** — last of the batch.
 
 ---
 
