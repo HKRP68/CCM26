@@ -2366,5 +2366,159 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(rows[0]["chat_id"], CHAT)
 
 
+class MigrationTests(unittest.TestCase):
+    """Topic 44: migration & backward compatibility.
+
+    Legacy (pre-2.0, schema v<2) in-flight battles are safely CANCELLED (never
+    reinterpreted under 2.0 rules); legacy COMPLETED records are preserved
+    untouched, their trustworthy aggregate totals import while delivery-derived
+    advanced stats stay unavailable (never estimated).
+
+    Uses a dedicated chat so the fact-table assertions are isolated from the 2.0
+    records other suites leave for the shared users in the module SQLite DB."""
+
+    MIG_CHAT = CHAT - 313
+
+    def setUp(self):
+        from services import hitfest_service as S
+        from models_hitfest import HitFestManagerStat
+        from database import get_session
+        b = S.load(chat=self.MIG_CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        s = get_session()
+        try:
+            s.query(HitFestManagerStat).filter_by(chat_id=self.MIG_CHAT).delete()
+            s.commit()
+        finally:
+            s.close()
+        self._S = S
+
+    def tearDown(self):
+        b = self._S.load(chat=self.MIG_CHAT)
+        if b:
+            self._S.save(b, "cancelled", 0)
+
+    def _legacy_inflight(self, status="active"):
+        """A legacy (v<2) battle still in live play."""
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.create(self.MIG_CHAT, owner=USERS[0])
+        st = b["state"]
+        st["v"] = 1                                     # LEGACY schema
+        st["mode"], st["overs"] = "classic", 1
+        st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                         E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, status, int(time.time()) + 120)
+        return b["id"]
+
+    def _legacy_completed(self, *, sixes=5, fours=3, runs=80, balls=20):
+        """A legacy COMPLETED record: aggregate totals only (no rounds/deliveries)."""
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.create(self.MIG_CHAT, owner=USERS[0])
+        st = b["state"]
+        st["v"] = 1
+        st["mode"], st["overs"] = "classic", 1
+        st["completed_at"] = int(time.time())
+        a = E.participant(970_100_001, USERS[0], "Alice")
+        a.update(runs=runs, balls=balls, sixes=sixes, fours=fours, nines=0)
+        opp = E.participant(970_100_002, USERS[1], "Bob")
+        opp.update(runs=10, balls=12, sixes=0, fours=1)
+        st["players"] = [a, opp]
+        S.save(b, "completed", 0)
+        return b["id"]
+
+    def test_legacy_inflight_dry_run_lists_without_changing(self):
+        from services import hitfest_migration as MIG
+        from services import hitfest_service as S
+        bid = self._legacy_inflight()
+        rep = MIG.cancel_legacy_inflight(self.MIG_CHAT, dry_run=True)
+        self.assertIn(bid, rep["candidates"])
+        self.assertEqual(rep["cancelled"], [])
+        self.assertEqual(S.load(battle_id=bid)["status"], "active")   # untouched
+
+    def test_legacy_inflight_cancelled_with_audit(self):
+        from services import hitfest_migration as MIG
+        from services import hitfest_service as S
+        from services import hitfest_recovery as RECV
+        bid = self._legacy_inflight()
+        rep = MIG.cancel_legacy_inflight(self.MIG_CHAT, dry_run=False)
+        self.assertIn(bid, rep["cancelled"])
+        self.assertEqual(S.load(battle_id=bid)["status"], "cancelled")
+        self.assertIn("cancelled_stale", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_sweeper_cancels_legacy_inflight(self):
+        # The sweeper applies the same migration policy autonomously, ahead of the
+        # disabled-chat branch, so no legacy battle is ever driven under 2.0.
+        import handlers.hitfest as H
+        from services import hitfest_recovery as RECV
+        saved = (H.allowed, H.protected)
+        H.allowed = lambda chat: True
+        H.protected = lambda chat: False
+        try:
+            bid = self._legacy_inflight()
+            nb = H._sweep_one(bid)
+            self.assertEqual(nb["status"], "cancelled")
+            self.assertIn("cancelled_stale", [e["kind"] for e in RECV.recent(bid)])
+        finally:
+            H.allowed, H.protected = saved
+
+    def test_completed_legacy_record_is_preserved(self):
+        # A 2.0 battle NEVER rewrites a legacy completed record's committed state.
+        import json
+        from services import hitfest_service as S
+        bid = self._legacy_completed()
+        before = json.dumps(S.load(battle_id=bid)["state"], sort_keys=True)
+        S.backfill(self.MIG_CHAT)                                 # import totals
+        after = json.dumps(S.load(battle_id=bid)["state"], sort_keys=True)
+        self.assertEqual(before, after)                  # byte-identical
+        self.assertEqual(S.load(battle_id=bid)["state"]["v"], 1)   # still legacy
+
+    def test_trustworthy_totals_import_advanced_stats_unavailable(self):
+        from services import hitfest_service as S
+        from services import hitfest_stats as ST
+        from models_hitfest import HitFestManagerStat
+        from database import get_session
+        bid = self._legacy_completed(sixes=5, fours=3, runs=80, balls=20)
+        S.backfill(self.MIG_CHAT)
+        s = get_session()
+        try:
+            row = (s.query(HitFestManagerStat)
+                   .filter_by(battle_id=bid, manager_id=USERS[0]).one())
+            # Trustworthy aggregates imported:
+            self.assertEqual(row.sixes, 5)
+            self.assertEqual(row.fours, 3)
+            self.assertEqual(row.credited_runs, 80)
+            self.assertEqual(row.boundaries, 8)
+            # Advanced (delivery/round-derived) stats UNAVAILABLE, not estimated:
+            self.assertEqual(row.has_rounds, 0)
+            self.assertEqual(row.raw_runs, 0)            # no per-round batting stored
+            self.assertEqual(row.v, ST.SCHEMA)
+        finally:
+            s.close()
+
+    def test_requires_rounds_metric_excludes_legacy_rows(self):
+        # "sixes" (a trustworthy aggregate) ranks the legacy manager; "raw_runs"
+        # (a ball-evidence metric) excludes it rather than ranking a fabricated 0.
+        from services import hitfest_service as S
+        self._legacy_completed(sixes=7)
+        S.backfill(self.MIG_CHAT)
+        sixes, _ = S.leaderboard("sixes", chat=self.MIG_CHAT, limit=10)
+        self.assertIn(USERS[0], [r["manager_id"] for r in sixes])
+        raw, _ = S.leaderboard("raw_runs", chat=self.MIG_CHAT, limit=10)
+        self.assertNotIn(USERS[0], [r["manager_id"] for r in raw])
+
+    def test_classify_distinguishes_record_kinds(self):
+        from services import hitfest_migration as MIG
+        from services import hitfest_service as S
+        self._legacy_completed()
+        S.backfill(self.MIG_CHAT)
+        rep = MIG.classify(self.MIG_CHAT)
+        self.assertGreaterEqual(rep["legacy"], 1)        # a has_rounds=0 record
+        self.assertGreaterEqual(rep["classic"], 1)
+        self.assertEqual(rep["modified"], 0)             # no power-card records here
+
+
 if __name__ == "__main__":
     unittest.main()

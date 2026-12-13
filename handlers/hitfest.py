@@ -1486,7 +1486,20 @@ def _sweep_one(bid):
         return None
     now = int(time.time())
     st = b["status"]
-    if st in _LIVE and not allowed(b["chat"]):
+    if st in _LIVE and int(b["state"].get("v", 1) or 1) < 2:
+        # Topic 44 — migration policy. A legacy (pre-2.0, schema v<2) battle still
+        # in live play predates the 2.0 engine's structures (single-aggregate
+        # batter, three-wicket round) and CANNOT be driven under 2.0 rules without
+        # reinterpreting its ruleset — which the contract forbids. So it is safely
+        # CANCELLED (never reinterpreted as a two-wicket Super Over), which frees
+        # the match slot and schedules pin cleanup. Completed legacy records are
+        # terminal (not in _LIVE) and are left untouched. An operator who must
+        # instead let such a battle finish pins its own ruleset first (see
+        # services/hitfest_migration.py); by default none run under 2.0.
+        if S.save(b, "cancelled", 0):
+            RECV.record("cancelled_stale", b,
+                        f"legacy pre-2.0 ruleset migration (v={b['state'].get('v')}, {st})")
+    elif st in _LIVE and not allowed(b["chat"]):
         S.save(b, "cancelled", 0)
     elif st in ("active", "round_done") and not E.active_state_ok(b["state"]):
         # Topic 42: the committed live-play state is structurally incomplete

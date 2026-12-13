@@ -1,3 +1,115 @@
+## 2026-12-13 — HitFest 2.0 (topic 44): migration & backward compatibility
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 40–43). Baseline before this
+step: **229 passed** across the eight HitFest suites; after: **238 passed**
+(2 new pure + 7 new DB-backed). No change to the shared ball engine
+(`hitfest_ball`/`hitfest_arcade`/`probability_engine`/`super_over_boundaries`),
+`handlers/match.py` or `hitfest_lock.py` (confirmed byte-unchanged via
+`git diff --stat HEAD`), so the ~70% arcade calibration is unaffected. Super
+Over consumer glob still **5 failed / 118 passed** (pre-existing, 0 new).
+
+**The migration problem.** HitFest shipped a *preview* before 2.0. The preview
+modelled each manager as a single-aggregate batter (no per-batsman `innings`)
+and ran a THREE-wicket round; 2.0 uses a three-batsman innings with strike
+rotation and a TWO-wicket round. The models are structurally incompatible — a
+preview battle cannot be "continued" under the 2.0 engine without
+reinterpreting its ruleset, which the contract forbids. The persistent
+discriminator is the schema version pinned in `state_json`: **`v` missing or
+`v < 2` = LEGACY (preview); `v >= 2` = 2.0** (`create` sets v=2, `engine.start`
+sets v=SCHEMA_VERSION=4).
+
+- **Self-documenting ruleset pin (`services/hitfest_engine.py`).** `start()` now
+  stamps `state["wicket_limit"] = WICKET_LIMIT`, `state["legal_balls"] =
+  LEGAL_BALLS`, `state["ruleset_v"] = SCHEMA_VERSION`, so a 2.0 record carries
+  the exact ruleset it ran under. `over_done(state)` honours an explicit
+  `state.get("wicket_limit")`/`legal_balls` when present and **keeps the 2.0
+  default (2 wickets / 6 balls) unchanged** for a bare/pre-pin state — so
+  `tests/test_hitfest.py::test_two_wickets_per_round_and_six_legal_balls`
+  (a bare no-`v` state) still asserts 2-wicket behaviour. New constant
+  `LEGACY_WICKET_LIMIT = 3` documents the preview round for migration code.
+  **Never reinterprets** a three-wicket round as two-wicket: a pinned legacy
+  ruleset is read back exactly, and legacy in-flight battles are never driven
+  at all (they are cancelled).
+- **Migration policy = cancel legacy in-flight battles.** `handlers/hitfest._sweep_one`
+  gains a FIRST guard (ahead of the disabled-chat branch): a battle whose status
+  is a live-play status (`_LIVE`) and whose `state["v"] < 2` is safely
+  `S.save(b,"cancelled",0)` (frees the match slot + schedules pin cleanup) and a
+  `cancelled_stale` `HitFestRecoveryEvent` is recorded. Completed legacy records
+  are terminal (not in `_LIVE`) and are left untouched. All current battles are
+  v≥2, so no existing test battle is affected.
+- **`services/hitfest_migration.py` (new).** The same policy as an explicit,
+  dry-runnable operation for an operator / the admin dashboard:
+  - `is_legacy(state)` — `v < 2` (unparseable → legacy, never driven).
+  - `legacy_inflight(chat=None)` — snapshots of v<2 battles still in live play.
+  - `cancel_legacy_inflight(chat=None, dry_run=False)` — safe-cancels each with a
+    `cancelled_stale` audit row; `dry_run` lists candidates only. Returns
+    `{dry_run, candidates, cancelled, failed}`.
+  - `import_completed(chat)` — wraps `hitfest_service.backfill` (imports
+    trustworthy totals for completed battles; idempotent).
+  - `classify(chat=None)` — Classic / Street / experimental(`modified`) / legacy
+    (`has_rounds=0`) record counts.
+  - `report(chat=None)` — read-only overview (`legacy_inflight` ids + `classify`).
+  - It only READS evidence or performs the lifecycle-safe terminal cancel;
+    writes no battle state and fabricates nothing.
+- **Import trustworthy totals; mark advanced stats unavailable (never estimate).**
+  New fact column `has_rounds` (`models_hitfest.HitFestManagerStat`), set in
+  `hitfest_stats._manager_row` to `int(bool(rounds))` — 1 for a 2.0 battle (per-
+  round/ball evidence present), 0 for a legacy completed record (aggregate totals
+  only). `hitfest_stats.SCHEMA` bumped **3 → 4** so `backfill` re-materialises
+  existing rows with the new column. A legacy completed record imports its
+  trustworthy aggregates (credited runs, sixes/fours/nines, boundaries, wins,
+  podiums, best over), while the three ball-evidence metrics (`raw_runs`,
+  `strike_rate`, `boundary_pct`, and `average` which reads `raw_runs`) carry a
+  new `requires_rounds=True` flag and **exclude `has_rounds = 0` rows** at the
+  query layer (`hitfest_service._apply_filters` gains a `requires_rounds` filter;
+  `leaderboard` passes it from the metric spec) — so a legacy manager is ranked
+  on its real sixes but never on a fabricated raw-runs 0. Missing shots, player
+  identities and deliveries are never invented.
+- **Existing-DB migration (`database.py`).** HitFest tables are otherwise created
+  only by `create_all` (fresh DBs), so a production DB predating these columns
+  never got them. `_migrate_add_columns()` now ALTER-adds
+  `hitfest_manager_stats.modified` (the Topic-35 column, latent gap) and
+  `hitfest_manager_stats.has_rounds` (both additive, safe defaults). The fact
+  table is re-materialised from committed evidence regardless.
+- **Classic / Street / experimental distinction** already lives in the fact
+  table (`mode`, `modified`); `migration.classify` surfaces the split for
+  verification, with legacy (`has_rounds=0`) called out separately.
+
+**Rollback (safe).** Legacy completed `state_json` is never modified and the
+fact table is DERIVED and rebuildable, so rollback is low-risk: (1) to revert
+the code, check out the pre-Topic-44 commit — the extra `has_rounds`/`modified`
+columns are harmless to older code (defaulted, additive) and can be left in
+place; (2) the fact table can be fully rebuilt from committed battle evidence at
+any time by deleting its rows and calling `hitfest_service.backfill(chat)` (or
+`migration.import_completed(chat)`), which is idempotent; (3) a battle wrongly
+cancelled by the migration leaves an auditable `cancelled_stale`
+`HitFestRecoveryEvent` row and its committed `state_json` intact. No destructive
+or irreversible step is taken. (Documented in full in `docs/HITFEST.md`.)
+
+**Files:** `services/hitfest_engine.py` (ruleset pin + `over_done` honours it +
+`LEGACY_WICKET_LIMIT`), `handlers/hitfest.py` (legacy-cancel sweeper guard),
+`services/hitfest_migration.py` (new), `models_hitfest.py` (`has_rounds`),
+`database.py` (ALTER `modified`+`has_rounds`), `services/hitfest_stats.py`
+(`SCHEMA=4`, `has_rounds` row, `requires_rounds` metrics),
+`services/hitfest_service.py` (`requires_rounds` query filter),
+`tests/test_hitfest.py` (+2 pure), `tests/test_hitfest_lifecycle.py`
+(+`MigrationTests`, 7 DB-backed; isolated on `CHAT - 313`).
+
+**Tests run:** `python -m pytest <8 HitFest suites> --asyncio-mode=auto` →
+**238 passed**. `tests/test_super_over*.py` → **5 failed / 118 passed**
+(pre-existing baseline, 0 new). Import smoke of `handlers.hitfest`,
+`services.hitfest_migration`, `admin` → OK.
+
+**Next step:** Topic 45 — comprehensive testing + simulation calibration
+(run the arcade calibration and report ACTUAL measured boundary/four/six/
+wicket/dot rates + extras + averages + two-wicket-collapse + 92-vs-100 + first/
+last fairness at the final sampling, validating the 70% conditional reference;
+do not claim measured results without running). Then Topic 46/47 (phasing
+report, docs/HITFEST.md rewrite + separate user command guide, document
+`HITFEST_ENABLED`, deployment/rollback, open the PR — no merge/deploy).
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topics 40–43): ownership, persistence, restart/recovery, CMU-bot isolation
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 34–38 `a017604`). Baseline before

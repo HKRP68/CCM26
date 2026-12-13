@@ -80,6 +80,36 @@ def test_two_wickets_per_round_and_six_legal_balls():
     assert not E.over_done(s2)
 
 
+def test_over_done_honours_pinned_ruleset_never_reinterprets_legacy():
+    # Topic 44: a record that pins its own ruleset is read back under exactly that
+    # ruleset — a legacy three-wicket round is NEVER driven as a two-wicket one.
+    assert E.LEGACY_WICKET_LIMIT == 3
+    legacy = dict(players=[E.participant(1, 1, "A")], index=0, over=[],
+                  wicket_limit=3, legal_balls=6)       # a pinned legacy round
+    p = E.active(legacy)
+    p["wickets"] = 2
+    assert not E.over_done(legacy)                      # two wickets do NOT end it
+    p["wickets"] = 3
+    assert E.over_done(legacy)                          # three wickets end it
+    # A bare/pre-pin state keeps the unchanged 2.0 default (two wickets).
+    bare = dict(players=[E.participant(1, 1, "A")], index=0, over=[])
+    E.active(bare)["wickets"] = 2
+    assert E.over_done(bare)
+
+
+def test_start_pins_the_ruleset_for_the_record():
+    # Topic 44: a 2.0 battle stamps the ruleset it ran under, so the record is
+    # self-documenting and over_done reads it back exactly.
+    import time as _t
+    s = dict(players=[E.participant(1, 1, "A")], overs=1, frozen=True,
+             mode="classic", bowlers=[])
+    E.start(s, int(_t.time()))
+    assert s["wicket_limit"] == E.WICKET_LIMIT == 2
+    assert s["legal_balls"] == E.LEGAL_BALLS == 6
+    assert s["ruleset_v"] == E.SCHEMA_VERSION
+    assert s["v"] == E.SCHEMA_VERSION >= 2              # not a legacy record
+
+
 def test_rating_compression_is_minimal_and_monotonic():
     from services import hitfest_ball as B
     assert B.compress_rating(99) > B.compress_rating(92) > B.compress_rating(85)

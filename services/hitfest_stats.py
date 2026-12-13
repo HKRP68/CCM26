@@ -29,9 +29,12 @@ Accuracy rules honoured (Topic 25):
 from services import hitfest_engine as E
 from services import hitfest_powercards as _PC
 
-SCHEMA = 3                      # extraction schema; bump to force re-materialise
+SCHEMA = 4                      # extraction schema; bump to force re-materialise
 #   v2: + final_ball_win (outright win sealed by a final-ball boundary — Ice Cold)
 #   v3: + modified (Topic 35 — a power-card battle; quarantined from standard records)
+#   v4: + has_rounds (Topic 44 — 1 when ball-by-ball evidence backs the row; a
+#       legacy/preview record has only trustworthy aggregate totals, so its
+#       delivery-derived advanced stats are unavailable, never estimated)
 
 
 def _is_boundary(outcome):
@@ -173,7 +176,14 @@ def _manager_row(battle, p, standings, rewards, completed_at):
         podium=podium, cxp=cxp, victory_margin=margin,
         # Topic 35: a battle in which any power card was used is MODIFIED — every
         # row of it is flagged so standard/ranked/championship queries exclude it.
-        modified=int(_PC.battle_used_any(state)), v=SCHEMA)
+        modified=int(_PC.battle_used_any(state)),
+        # Topic 44: ball-by-ball evidence present? A 2.0 battle stores per-round
+        # scorecards (rounds) and deliveries; a legacy/preview completed record
+        # has only aggregate totals, so raw batting runs, strike rate and
+        # boundary % are UNAVAILABLE for it (not fabricated) and those metrics
+        # exclude has_rounds = 0 rows. Trustworthy aggregates (credited runs,
+        # sixes/fours/nines, boundaries, wins, podiums, best over) still import.
+        has_rounds=int(bool(rounds)), v=SCHEMA)
 
 
 def extract(battle):
@@ -211,9 +221,13 @@ def _approx_completed_at(state):
 #   num/den: for avg_ratio / rate metrics (numerator / denominator columns)
 #   min_den: qualification threshold on the denominator (Topic 25 thresholds)
 #   pct:   present the rate as a percentage
+# Topic 44: ``requires_rounds`` metrics are derived from ball-by-ball evidence, so
+# they exclude legacy/preview rows (``has_rounds == 0``) whose per-round batting is
+# unavailable — rather than reading a fabricated 0 for them.
 METRICS = {
     "runs":        dict(label="Most Runs", agg="sum", col="credited_runs"),
-    "raw_runs":    dict(label="Raw Batting Runs", agg="sum", col="raw_runs"),
+    "raw_runs":    dict(label="Raw Batting Runs", agg="sum", col="raw_runs",
+                        requires_rounds=True),
     "sixes":       dict(label="Most Sixes", agg="sum", col="sixes"),
     "fours":       dict(label="Most Fours", agg="sum", col="fours"),
     "nines":       dict(label="Most Nines", agg="sum", col="nines"),
@@ -226,13 +240,15 @@ METRICS = {
     "cxp":         dict(label="Most CXP", agg="sum", col="cxp"),
     "margin":      dict(label="Biggest Win Margin", agg="max", col="victory_margin"),
     "strike_rate": dict(label="Best Strike Rate", agg="rate", num="raw_runs",
-                        den="balls_faced", min_den=60, pct=True, scale=100.0),
+                        den="balls_faced", min_den=60, pct=True, scale=100.0,
+                        requires_rounds=True),
     "average":     dict(label="Best Average", agg="avg_ratio", num="raw_runs",
-                        den="dismissals", min_innings=10),
+                        den="dismissals", min_innings=10, requires_rounds=True),
     "win_rate":    dict(label="Best Win Rate", agg="rate", num="outright_win",
                         den="_played", min_battles=10, pct=True, scale=100.0),
     "boundary_pct": dict(label="Boundary %", agg="rate", num="boundary_runs",
-                         den="balls_faced", min_den=60, pct=True, scale=100.0),
+                         den="balls_faced", min_den=60, pct=True, scale=100.0,
+                         requires_rounds=True),
 }
 
 # The compact 6-button grid the Records Centre shows first (Topic 26 example).

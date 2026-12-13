@@ -81,6 +81,12 @@ class HitFestManagerStat(Base):
     # Topic 35: 1 when any Arcade power card was used in the battle — these rows
     # are MODIFIED gameplay and are quarantined from every standard/ranked record.
     modified = Column(Integer, nullable=False, default=0)
+    # Topic 44: 1 when per-round (ball-by-ball) evidence backed this row — a 2.0
+    # battle. A legacy (preview) completed record carries only trustworthy
+    # aggregate totals, so its delivery/round-derived advanced stats are
+    # UNAVAILABLE, never estimated: metrics that need ball evidence (raw batting
+    # runs, strike rate, boundary %) exclude has_rounds = 0 rows.
+    has_rounds = Column(Integer, nullable=False, default=1)
     v = Column(Integer, nullable=False, default=1)             # extraction schema version
 
     __table_args__ = (

@@ -809,6 +809,13 @@ def _migrate_add_columns():
     _try_add("pack_purchases", "request_id", "VARCHAR(64)")
     _try_add("pack_purchases", "inventory_id", "INTEGER")
     _try_add("pack_purchases", "opening_id", "INTEGER")
+    # HitFest 2.0 fact-table columns added after the table first shipped. HitFest
+    # tables are otherwise created only by create_all (fresh DBs), so an existing
+    # production database that predates these columns needs them ALTERed in. Both
+    # are additive with safe defaults; the fact table is re-materialised from
+    # committed battle evidence (hitfest_service.backfill) regardless.
+    _try_add("hitfest_manager_stats", "modified", "INTEGER DEFAULT 0 NOT NULL")   # Topic 35
+    _try_add("hitfest_manager_stats", "has_rounds", "INTEGER DEFAULT 1 NOT NULL")  # Topic 44
     if existing is None or "pack_purchases" in existing:
         with engine.begin() as conn:
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_pack_order_request "

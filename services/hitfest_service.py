@@ -478,8 +478,14 @@ def _season_keys(now=None):
 
 
 def _apply_filters(q, *, chat, window=None, mode=None, format=None,
-                   ranked=None, manual_only=False, now=None, include_modified=False):
+                   ranked=None, manual_only=False, now=None, include_modified=False,
+                   requires_rounds=False):
     q = q.filter(HitFestManagerStat.chat_id == chat)
+    # Topic 44: a metric derived from ball-by-ball evidence excludes legacy/preview
+    # rows (has_rounds == 0), whose per-round batting is unavailable — rather than
+    # ranking them on a fabricated zero.
+    if requires_rounds:
+        q = q.filter(HitFestManagerStat.has_rounds == 1)
     # Topic 35: power-card (MODIFIED) battles are quarantined from standard
     # leaderboards unless a caller explicitly opts into an Arcade view.
     if not include_modified:
@@ -528,6 +534,8 @@ def leaderboard(metric, *, chat, limit=5, offset=0, **filters):
     spec = ST.METRICS.get(metric)
     if not spec:
         return [], False
+    # Topic 44: a ball-evidence metric excludes legacy/preview rows at the query.
+    filters.setdefault("requires_rounds", bool(spec.get("requires_rounds")))
     s = get_session()
     try:
         M = HitFestManagerStat

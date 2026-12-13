@@ -21,6 +21,12 @@ AFK_MISSES = 3
 MAX_PARTICIPANTS = 10
 # HitFest 2.0: two wickets per round (was three in the preview).
 WICKET_LIMIT = 2
+# The preview ("legacy", schema v<2) used a three-wicket single-aggregate round.
+# A 2.0 battle NEVER reinterprets a legacy three-wicket round as a two-wicket
+# Super Over: legacy in-flight battles are not driven by this engine (the
+# migration policy cancels them — see services/hitfest_migration.py), and a
+# battle that pins an explicit state["wicket_limit"] is read back exactly.
+LEGACY_WICKET_LIMIT = 3
 MAX_EXTRA_DELIVERIES = 12
 LEGAL_BALLS = 6
 # v4 (Topic 23) adds per-round batting-order rotation and a legal-ball-indexed
@@ -327,6 +333,13 @@ def start(state, now):
         random.shuffle(state["players"])
     state.update(round=0, index=0, over=[], double=False, started=now,
                  v=SCHEMA_VERSION)
+    # Topic 44: self-documenting ruleset pin. A 2.0 battle records the ruleset it
+    # ran under, so the record is read back under exactly those rules even if the
+    # engine's defaults change later. over_done honours state["wicket_limit"] when
+    # present. Legacy (preview) records carry no pin and are never driven here.
+    state["wicket_limit"] = WICKET_LIMIT
+    state["legal_balls"] = LEGAL_BALLS
+    state["ruleset_v"] = SCHEMA_VERSION
     state.setdefault("engine", "legacy")
     # Topic 34: a committed battle condition sets the effective pitch for the
     # whole battle (one source of truth — allocate/start/resolve all read
@@ -710,11 +723,17 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
 
 
 def over_done(state):
+    # Topic 44: honour an explicit pinned ruleset when present (a 2.0 battle pins
+    # it at start), so a record is read back under exactly the rules it ran under
+    # and a legacy three-wicket round is never silently treated as two-wicket. A
+    # bare/pre-pin state keeps the 2.0 default (WICKET_LIMIT) unchanged.
+    wl = int(state.get("wicket_limit") or WICKET_LIMIT)
+    lb = int(state.get("legal_balls") or LEGAL_BALLS)
     inn = state.get("innings")
     if inn is not None:
-        return inn["legal"] >= LEGAL_BALLS or inn["wkts"] >= WICKET_LIMIT
+        return inn["legal"] >= lb or inn["wkts"] >= wl
     # v1/v2 records (no innings): the original single-over reading.
-    return sum(d["legal"] for d in state["over"]) >= 6 or active(state)["wickets"] >= WICKET_LIMIT
+    return sum(d["legal"] for d in state["over"]) >= lb or active(state)["wickets"] >= wl
 
 
 def finish_turn(state):
