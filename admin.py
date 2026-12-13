@@ -19715,6 +19715,13 @@ def _save_tournament_stage(db, t, action):
         count = studio.publish(db, t.id, position, actor=session.get("admin_user", "admin"), manual_ids=ids,
                        expected_revision=int(request.form["revision"]))
         flash(f"Generated {count} fixtures." if count else "Stage fixtures are already saved.", "success")
+    elif action == "extend_league":
+        from services import tournament_league_extension
+        count = tournament_league_extension.extend(
+            db, t.id, position, request.form.get("extension_format"),
+            expected_revision=int(request.form["revision"]), actor=session.get("admin_user", "admin"))
+        flash(f"Added {count} fixtures. All existing fixtures and results preserved." if count
+              else "The league already has full double round-robin coverage.", "success")
     elif action == "withdraw":
         studio.rollback(db, t.id, position, actor=session.get("admin_user", "admin"))
     elif action == "archive":

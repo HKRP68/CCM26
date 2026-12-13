@@ -110,8 +110,8 @@ def _validate_config(config, team_count):
         for key, maximum in (("batch_size", 1000), ("batch_hours", 1440)):
             if key in stage and (type(stage[key]) is not int or not 1 <= stage[key] <= maximum):
                 raise ValueError(f"{key} must be a whole number between 1 and {maximum}.")
-        if stage.get("pitch_mode", "host") not in {"host", "fixture", "home", "round"}:
-            raise ValueError("Choose host, fixture, home, or shared round pitch mode.")
+        if stage.get("pitch_mode", "host") not in scheduler.PITCH_MODES:
+            raise ValueError("Choose a supported tournament pitch mode.")
         if stage.get("pitch") and stage["pitch"] not in scheduler.FIXTURE_PITCHES:
             raise ValueError("Choose a supported fixture pitch.")
         if stage.get("venue"):
@@ -580,6 +580,13 @@ def publish(session, tid, position, *, actor=None, manual_ids=None, expected_rev
     if not fixtures:
         raise ValueError("The stage generated no fixtures.")
     _assign_conditions(session, tour, stage, fixtures)
+    # Snapshot inherited points/tiebreak rules at publication; do not change
+    # already published stages or their historical standings.
+    inherited_points = dict(win=tour.points_win, tie=tour.points_tie,
+                            loss=tour.points_loss, no_result=tour.points_no_result)
+    inherited_points.update(stage.config.get("points", {}))
+    stage.config = dict(stage.config, points=inherited_points,
+                        tiebreak=stage.config.get("tiebreak") or tour.tiebreak or "nrr_wins_h2h")
     stage.state = "active"
     scheduler.clear_phased_release(tour)
     tour.round_deadline_at = None
@@ -606,30 +613,76 @@ def publish(session, tid, position, *, actor=None, manual_ids=None, expected_rev
     return len(fixtures)
 
 
-def _assign_conditions(session, tour, stage, fixtures):
+def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
+    """Apply stage overrides, otherwise inherit current tournament conditions.
+
+    Existing fixtures are history for quota and rotation planning, not targets
+    for writes. Playoff-specific configured surfaces take precedence.
+    """
     from random import Random
+    from models import TournamentMatch, TournamentTeam
+    from sqlalchemy.orm import defer
     from services import tournament_stadiums
+    from services.tournament_match_settings import playoff_settings, is_playoff
 
     config = stage.config
-    rng = Random(config.get("seed", 0))
-    mode = config.get("pitch_mode", "fixture" if config.get("pitch") else "host")
-    tour.pitch_mode = mode
+    rng = Random(f"{config.get('seed', 0)}:{fixtures[0].match_no if fixtures else 0}")
+    mode = config.get("pitch_mode") or ("fixture" if config.get("pitch") else
+                                        tour.pitch_mode or scheduler.PITCH_MODE_HOST)
+    if not extending:
+        tour.pitch_mode = mode
     shared = {}
     home_pitches = scheduler._home_pitch_map(session, tour.id) if mode == "home" else {}
     ground = tournament_stadiums.resolve(config["venue"]) if config.get("venue") else None
-    from models import TournamentTeam
-    stadiums = {team.id: team.home_stadium for team in session.query(TournamentTeam).filter_by(
-        tournament_id=tour.id) if team.home_stadium}
+    teams = session.query(TournamentTeam).filter_by(tournament_id=tour.id).all()
+    stadiums = {team.id: team.home_stadium for team in teams if team.home_stadium}
+    playoff = playoff_settings(tour)
+    new = {id(f) for f in fixtures}
+    history = [f for f in session.query(TournamentMatch).options(defer(TournamentMatch.scorecard_json))
+               .filter_by(tournament_id=tour.id).all() if id(f) not in new]
+    round_usage = Counter()
+    seen_rounds = set()
+    for f in history:
+        key = (f.tournament_stage_id, f.round_no)
+        if f.pitch_type in scheduler.FIXTURE_PITCHES and key not in seen_rounds:
+            seen_rounds.add(key)
+            round_usage[f.pitch_type] += 1
+    preferred = []
     for fixture in fixtures:
-        if config.get("pitch"):
+        if is_playoff(fixture) and playoff.get("pitches"):
+            fixture.pitch_type = rng.choice(playoff["pitches"])
+        elif config.get("pitch"):
             fixture.pitch_type = config["pitch"]
         elif mode == "round":
             if fixture.round_no not in shared:
-                shared[fixture.round_no] = scheduler.pick_pitch(mode, rng=rng)
+                low = min(round_usage[p] for p in scheduler.FIXTURE_PITCHES)
+                shared[fixture.round_no] = rng.choice([p for p in scheduler.FIXTURE_PITCHES
+                                                        if round_usage[p] == low])
+                round_usage[shared[fixture.round_no]] += 1
             fixture.pitch_type = shared[fixture.round_no]
         elif mode in {"fixture", "home"}:
             fixture.pitch_type = scheduler.pick_pitch(mode, fixture.home_team_id, home_pitches, rng)
-        fixture.venue = ground or tournament_stadiums.venue_for(fixture, tour, stadiums, rng)
+        elif mode in scheduler.PREFERRED_MODES:
+            preferred.append(fixture)
+        fixture.venue = (tournament_stadiums.venue_for(fixture, tour, stadiums, rng)
+                         if is_playoff(fixture) and playoff.get("stadiums") else
+                         ground or tournament_stadiums.venue_for(fixture, tour, stadiums, rng))
+    if preferred:
+        tour_list = scheduler.tour_preferred_pitches(tour)
+        team_lists = {t.id: scheduler.team_preferred_pitches(t, scheduler.preferred_limit(tour))
+                      for t in teams}
+        slots = []
+        for f in history + preferred:
+            if is_playoff(f) and playoff.get("pitches"):
+                continue
+            if id(f) not in new and not f.pitch_type:
+                continue
+            decider, pool = scheduler._preferred_slot(mode, f, tour_list, team_lists)
+            slots.append(dict(id=id(f), decider=decider, pool=pool,
+                              pitch=None if id(f) in new else f.pitch_type))
+        pitches = scheduler.plan_preferred_pitches(slots, scheduler.preferred_pct(tour), rng=rng)
+        for f in preferred:
+            f.pitch_type = pitches[id(f)]
 
 
 def advance(session, tid):

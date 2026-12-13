@@ -265,6 +265,21 @@ class SimulateTests(RoundCase):
         with self.assertRaises(ValueError):
             self.ts.simulate_fixture(self.session, self.fixtures(1)[0].id, "3")
 
+    def test_simulation_respects_planned_fixture_winner_and_super_overs(self):
+        fx = self.fixtures(1)[0]
+        fx.planned_winner_team_id = fx.team2_id
+        self.session.flush()
+        with self.assertRaisesRegex(ValueError, "configured winner"):
+            self.ts.simulate_fixture(self.session, fx.id, "1")
+        fx.planned_super_overs = 1
+        self.session.flush()
+        with self.assertRaisesRegex(ValueError, "planned Super Over"):
+            self.ts.simulate_fixture(self.session, fx.id, "2")
+        fx.planned_super_overs = 0
+        self.session.flush()
+        self.ts.simulate_fixture(self.session, fx.id, "random")
+        self.assertEqual(fx.planned_winner_team_id, fx.winner_team_id)
+
     def test_exact_margin_both_batting_orders(self):
         for fx, choice, kind, number in zip(self.fixtures(1), ("1", "2"),
                                               ("wickets", "runs"), (10, 87)):
@@ -388,6 +403,8 @@ class SimulateTests(RoundCase):
                     name=f"{team.name} {i}", sort_order=i,
                     details_json=json.dumps(dict(category=role, rating=85,
                                       bat_rating=80, bowl_rating=80))))
+        self.tour.pitch_mode = "fixture"
+        fx.pitch_type = "Green"
         self.session.commit()
         self.ts.simulate_fixture(self.session, fx.id, "1", rng=random.Random(3),
             margin_type="wickets", margin_value=7, full_scorecard=True)
@@ -397,6 +414,10 @@ class SimulateTests(RoundCase):
         self.assertEqual(22, len(lines))
         self.assertTrue(all(x["simulated"] for x in lines))
         self.assertTrue(lines[0]["match_potm"]["name"])
+        self.assertEqual("Green", lines[0]["played_pitch"])
+        self.assertEqual("Green", lines[0]["simulation_conditions"]["pitch_type"])
+        self.assertEqual("Green", fx.pitch_type)
+        self.assertIn(lines[0]["simulation_conditions"]["day_night"], ("Day", "Night"))
         for first, runs, wkts, balls in [(True, fx.inn1_runs, fx.inn1_wickets, fx.inn1_balls),
                                          (False, fx.inn2_runs, fx.inn2_wickets, fx.inn2_balls)]:
             bat = [x for x in lines if x["batting_first"] == first]
