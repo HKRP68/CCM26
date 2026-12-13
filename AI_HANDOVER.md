@@ -119,7 +119,31 @@ arcade calibration, scoring, rewards or existing records.
     all rejected as PRIVATE alerts with no public message; the `hfr:` records
     screen is owner-locked. Full 8-suite run **225 passed**.
 
-- **Topic 43 (CMU-bot isolation audit + tests): PENDING** — last of the batch.
+- **Topic 43 — Protect the main CMU bot (DONE; tests-only, committed)**
+  - **Audit.** HitFest is isolated behind the `allowed(chat)` feature flag
+    (`HITFEST_ENABLED` env + official-group + `community_config_service.is_enabled`);
+    `command` and `callback` both refuse when it is off, and `_sweep_one` cancels
+    a live battle in a now-disabled chat (frees the global slot). The only
+    cross-mode coupling is global match protection via the two **fail-open**
+    `handlers/match.py` hooks + `hitfest_lock` (byte-unchanged this batch). The
+    shared ball engine / arcade preset / probability engine are **byte-unchanged
+    this batch** — `git diff --stat a017604..HEAD` touches none of
+    `services/probability_engine.py`, `engine/super_over_boundaries.py`,
+    `services/hitfest_arcade.py`, `services/hitfest_ball.py`, `handlers/match.py`,
+    `services/hitfest_lock.py`.
+  - Tests (`tests/test_hitfest_lifecycle.py` `IsolationTests`, 4 new): command
+    refused when disabled (no lobby spawned); sweep cancels a live battle in a
+    disabled chat and frees the slot; the match-protection hooks fail open when a
+    HitFest read raises; the CMU Super Over boundary reference (60.0) is untouched
+    while HitFest's ~70% reference stays isolated to its arcade preset.
+  - **Regression / isolation confirmed:** full 8-suite HitFest run **229 passed**
+    (0 new vs the 198 baseline). The Super Over shared-consumer glob
+    (`tests/test_super_over*.py`) is **5 failed / 118 passed on BOTH this branch
+    and the batch base `a017604`** — i.e. the 5 are pre-existing and this batch
+    introduces **0 new** failures. `test_roster_lock` 26 passed.
+
+**Batch 40–43 complete.** Commits on `ccr-a2dc84c0-w782o7`: Topic 42 `829edd5`,
+Topic 41 `1d04065`, Topic 40 `5acae46`, Topic 43 (this). No PR/merge/deploy.
 
 ---
 

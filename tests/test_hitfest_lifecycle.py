@@ -1733,6 +1733,107 @@ class AdminRegistrationSmokeTests(unittest.TestCase):
             self.assertIn(route, rules)
 
 
+class _MsgCapture:
+    def __init__(self):
+        self.replies = []
+
+    async def reply_text(self, text, **kwargs):
+        self.replies.append(text)
+
+
+class _CmdUpdate:
+    def __init__(self, chat, uid):
+        from types import SimpleNamespace
+        self.effective_chat = SimpleNamespace(id=chat)
+        self.effective_user = SimpleNamespace(id=uid, username="u", first_name="U")
+        self.effective_message = _MsgCapture()
+
+
+class IsolationTests(unittest.TestCase):
+    """Topic 43: HitFest is isolated from the main CMU bot behind the feature flag.
+
+    When the flag is off the command and the sweeper refuse / tear down HitFest in
+    the chat, the shared match-protection hooks fail open, and the shared ball
+    engine / arcade boundary reference are untouched by this batch."""
+
+    def setUp(self):
+        import handlers.hitfest as H
+        self._H = H
+        self._saved = (H.allowed, H.protected)
+        H.protected = lambda chat: False
+
+    def tearDown(self):
+        H = self._H
+        H.allowed, H.protected = self._saved
+        from services import hitfest_service as S
+        b = S.load(chat=CHAT)
+        if b:
+            # Re-enable briefly so the normal cancel path runs cleanly.
+            H.allowed = lambda chat: True
+            S.save(b, "cancelled", 0)
+
+    def test_command_refused_when_hitfest_disabled(self):
+        from services import hitfest_service as S
+        self._H.allowed = lambda chat: False
+        old = S.load(chat=CHAT)
+        if old:
+            self._H.allowed = lambda chat: True
+            S.save(old, "cancelled", 0)
+            self._H.allowed = lambda chat: False
+        upd = _CmdUpdate(CHAT, _HOST_TG)
+        asyncio.run(self._H.command(upd, _Ctx(_FakeBot())))
+        self.assertTrue(upd.effective_message.replies)
+        self.assertIn("official group", upd.effective_message.replies[-1])
+        self.assertIsNone(S.load(chat=CHAT))              # no lobby spawned
+
+    def test_sweep_cancels_live_battle_in_disabled_chat(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from handlers.hitfest import _sweep_one
+        self._H.allowed = lambda chat: True
+        old = S.load(chat=CHAT)
+        if old:
+            S.save(old, "cancelled", 0)
+        b = S.create(CHAT, owner=_HOST_TG)
+        b["state"]["players"] = [E.participant(_HOST_TG, USERS[0], "A"),
+                                 E.participant(_MGR_TG, USERS[1], "B")]
+        S.save(b, "active", int(time.time()) + 120)
+        bid = b["id"]
+        self.assertIsNotNone(S.load(chat=CHAT))           # slot held while enabled
+        self._H.allowed = lambda chat: False              # chat disabled mid-battle
+        nb = _sweep_one(bid)
+        self.assertEqual(nb["status"], "cancelled")       # swept away
+        self.assertIsNone(S.load(chat=CHAT))              # global slot freed
+
+    def test_match_protection_hooks_fail_open(self):
+        from handlers import match as MH
+        from services import hitfest_lock
+        from database import get_session
+        orig = hitfest_lock._live_battles
+        hitfest_lock._live_battles = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            s = get_session()
+            try:
+                # A HitFest read failure never raises into or wrongly busies a CMU
+                # gate — it fails open to "not busy".
+                self.assertIsNone(hitfest_lock.active_battle_for_user(s, USERS[0]))
+                self.assertIsNone(
+                    MH._active_match_for_user(s, USERS[0], include_events=True))
+            finally:
+                s.close()
+        finally:
+            hitfest_lock._live_battles = orig
+
+    def test_shared_boundary_reference_untouched(self):
+        # The CMU Super Over default boundary reference is unchanged; HitFest's
+        # higher (~70%) reference is isolated to its own arcade preset.
+        from engine import super_over_boundaries as SOB
+        from services import hitfest_arcade as AR
+        self.assertEqual(SOB.REFERENCE_BOUNDARY, 60.0)
+        self.assertEqual(AR.BOUNDARY_REFERENCE, 70.0)
+        self.assertEqual(AR.REFERENCE_BOUNDARY_PCT, 70.0)
+
+
 class _AdminBot(_FakeBot):
     """A FakeBot whose chat member is a group administrator (for the close path)."""
     async def get_chat_member(self, chat_id, user_id, **kwargs):

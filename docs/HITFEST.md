@@ -685,3 +685,17 @@ modes, groups, DMs and the Mini-App. Raw per-delivery evidence lives in
 `state_json` keyed by a monotonic `delivery_seq`; cosmetic message-id writes use
 `hitfest_service.message_ids` (no revision bump → no render churn), keeping the
 canonical message stable.
+
+## CMU-bot isolation (Topic 43)
+
+HitFest never affects normal CMU gameplay. It is gated by `allowed(chat)`
+(`HITFEST_ENABLED` env + the official-group id + `community_config_service`); with
+the flag off, `/hitfest` and every `hf:`/`hfr:` callback refuse, and the sweeper
+cancels any live battle in a now-disabled chat (freeing the global slot). The sole
+cross-mode coupling is global match protection, through two fail-open hooks in
+`handlers/match.py` and `services/hitfest_lock.py` — a HitFest read error there
+never raises into or wrongly busies a CMU gate. The shared ball engine
+(`probability_engine.py`, `engine/super_over_boundaries.py`) and the arcade preset
+(`services/hitfest_arcade.py`, `services/hitfest_ball.py`) are untouched by the
+hardening batch; the CMU Super Over boundary reference stays 60.0 while HitFest's
+~70% reference is isolated to its own arcade preset.
