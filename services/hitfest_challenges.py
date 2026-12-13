@@ -97,6 +97,12 @@ def metrics_from(fact_row, player):
     participant (for the fully-manual signal). Pure."""
     balls = int(player.get("balls") or 0)
     manual = int(player.get("manual") or 0)
+    # Legal-ball counters miss auto-played extras. Older logs omit source.
+    fully_manual = all(
+        d["source"] == "manual" if "source" in d
+        else d.get("manual", not d.get("auto"))
+        for d in player.get("deliveries") or []
+    )
     return dict(
         sixes=int(fact_row.get("sixes") or 0),
         fours=int(fact_row.get("fours") or 0),
@@ -109,5 +115,5 @@ def metrics_from(fact_row, player):
         best_over=int(fact_row.get("best_over") or 0),
         boundary_streak=int(fact_row.get("longest_boundary_streak") or 0),
         six_streak=int(fact_row.get("longest_six_streak") or 0),
-        no_auto=int(balls > 0 and manual >= balls),
+        no_auto=int(balls > 0 and manual >= balls and fully_manual),
         balls=int(fact_row.get("balls_faced") or 0))

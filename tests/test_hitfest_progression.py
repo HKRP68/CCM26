@@ -224,10 +224,11 @@ def test_final_ball_win_extraction():
     a["rounds"] = [dict(round=0, runs=24, wkts=0, extras=0,
                         bat=[dict(name="P", version="Base", runs=24, balls=6,
                                   fours=0, sixes=4, out=False, how=None)])]
-    a["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1),
-                       dict(legal=True, round=0, outcome="6", runs=6)]
-    b = E.participant(2, 20, "B"); b["runs"] = 10
-    b["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1)]
+    a["deliveries"] = [dict(legal=True, round=0, outcome=str(r), runs=r, seq=i)
+                       for i, r in enumerate([6, 6, 6, 0, 0, 6], 7)]
+    b = E.participant(2, 20, "B")
+    b["runs"] = 20
+    b["deliveries"] = [dict(legal=True, round=0, outcome="1", runs=1, seq=6)]
     battle = dict(id=1, chat=-100, status="completed",
                   state=dict(players=[a, b], v=4, mode="classic",
                              format="super_over", ranked=True, engine="v4",
@@ -235,6 +236,14 @@ def test_final_ball_win_extraction():
     rows = {r["manager_id"]: r for r in ST.extract(battle)}
     assert rows[10]["final_ball_win"] == 1
     assert rows[20]["final_ball_win"] == 0
+    b["runs"] = 1  # already ahead
+    assert ST.extract(battle)[0]["final_ball_win"] == 0
+    b["runs"] = 18  # already ahead on sixes
+    assert ST.extract(battle)[0]["final_ball_win"] == 0
+    b["sixes"] = 3  # previously tied
+    assert ST.extract(battle)[0]["final_ball_win"] == 1
+    b["deliveries"][-1]["seq"] = 13  # another manager batted later
+    assert ST.extract(battle)[0]["final_ball_win"] == 0
 
 
 def _insert_stat(**kw):
@@ -327,6 +336,10 @@ class ChallengeMathTests(unittest.TestCase):
                   longest_six_streak=2, balls_faced=6)
         self.assertEqual(CH.metrics_from(fr, dict(balls=6, manual=6))["no_auto"], 1)
         self.assertEqual(CH.metrics_from(fr, dict(balls=6, manual=3))["no_auto"], 0)
+        for source in ("timeout", "auto", "manual"):
+            log = [dict(legal=False, source=source)] + [dict(legal=True, source="manual")] * 6
+            player = dict(balls=6, manual=6, deliveries=log)
+            self.assertEqual(CH.metrics_from(fr, player)["no_auto"], int(source == "manual"))
 
 
 def _mk_user(tg):
@@ -607,7 +620,7 @@ def test_spectator_unlock_after_twentieth_prediction():
     voter = 77332211
     mid = _mk_user(voter)
     chat = -443322
-    _insert_stat(battle_id=82200, manager_id=mid, tg_id=voter, name="Fan", chat_id=chat)
+    assert S.career(mid, chat) is None
     for i in range(20):
         _insert_prediction(poll_id=f"votes-{i}", voter_tg=voter, predicted_tg=71,
                            battle_id=82201 + i, chat_id=chat, created_at=i,
@@ -616,4 +629,4 @@ def test_spectator_unlock_after_twentieth_prediction():
     battle = _battle(82220, [player], chat=chat)
     assert S.resolve_predictions(battle) == 1
     S.unlock_achievements(battle)
-    assert "master_predictor" in S.unlocked_achievements(mid)
+    assert S.unlocked_achievements(mid) == {"master_predictor"}

@@ -1030,12 +1030,12 @@ def _predict_signals(session, tg, chat):
 
 
 def _achievement_context(session, manager_id, tg, chat):
-    """Build the evidence context for one manager (career aggregates + derived
-    signals). ``None`` when the manager has no completed battles."""
+    """Registered spectators can earn prediction titles before they bat."""
+    elig, acc, _correct, crowd = _predict_signals(session, tg, chat)
     card = career(manager_id, chat)
     if not card:
-        return None
-    elig, acc, _correct, crowd = _predict_signals(session, tg, chat)
+        # Achievement predicates default missing career measures to zero.
+        return dict(predict_eligible=elig, predict_accuracy=acc, crowd_votes=crowd)
     return dict(
         played=card["played"], wins=card["wins"], sixes=card["sixes"],
         fours=card["fours"], nines=card["nines"], boundaries=card["boundaries"],

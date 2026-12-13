@@ -147,3 +147,33 @@ def test_metric_registry_covers_primary_and_more():
     for m in ST.PRIMARY_METRICS + ST.MORE_METRICS:
         assert m in ST.METRICS
         assert ST.metric_label(m)
+
+
+def test_tactical_splits_exclude_extras_and_keep_no_ball_bat_runs():
+    p = _mgr(10, 1, "A")
+    p["deliveries"] = [
+        dict(legal=True, shot="Drive", source="manual", outcome="lb", runs=4, bat_runs=0),
+        dict(legal=True, shot="Drive", source="manual", outcome="lb", runs=2),
+        dict(legal=False, shot="Drive", source="auto", outcome="noball", runs=7, bat_runs=6),
+        dict(legal=True, shot="Drive", source="manual", outcome="4", runs=4),
+    ]
+    state = dict(players=[p], schedule=[dict(name="Bowler", style="Medium Pacer")])
+    splits = ST.tactical_splits([state], 10)
+    for row in (splits["shots"]["Drive"], splits["pace"], splits["by_bowler"]["Bowler"]):
+        assert (row["runs"], row["balls"], row["boundaries"]) == (10, 3, 2)
+    assert splits["manual"]["runs"] == 4
+    assert splits["auto"]["runs"] == 6 and splits["auto"]["balls"] == 0
+
+
+def test_decisive_boundary_recalculates_street_double_trouble():
+    winner, rival = _mgr(10, 1, "A"), _mgr(20, 2, "B")
+    winner.update(runs=12, bonus=12, sixes=1)
+    summary = _round(0, [(12, 6, 0, 1, False)])
+    summary["adjustment"] = 12
+    winner["rounds"] = [summary]
+    winner["deliveries"] = [dict(legal=True, seq=i, outcome=str(r), runs=r, round=0)
+                            for i, r in enumerate([2, 1, 1, 1, 1, 6], 7)]
+    rival.update(runs=10, deliveries=[dict(legal=True, seq=6, runs=1, outcome="1")])
+    battle = _battle(1, -100, [winner, rival], mode="street", ranked=False)
+    # The last six changes the credited score from 3 to 24.
+    assert ST.extract(battle)[0]["final_ball_win"] == 1

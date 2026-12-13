@@ -29,7 +29,7 @@ Accuracy rules honoured (Topic 25):
 from services import hitfest_engine as E
 from services import hitfest_powercards as _PC
 
-SCHEMA = 5                      # extraction schema; bump to force re-materialise
+SCHEMA = 6                      # extraction schema; bump to force re-materialise
 #   v2: + final_ball_win (outright win sealed by a final-ball boundary — Ice Cold)
 #   v3: + modified (Topic 35 — a power-card battle; quarantined from standard records)
 #   v4: + has_rounds (Topic 44 — 1 when ball-by-ball evidence backs the row; a
@@ -101,17 +101,30 @@ def _final_ball_runs(deliveries, rounds_count):
     return sum(last_by_round.values())
 
 
-def _final_ball_boundary(deliveries):
-    """True when the LAST legal ball of the manager's final (highest-numbered)
-    round was a boundary — the committed 'clutch finish' evidence the Ice Cold
-    achievement verifies. Reads only committed deliveries."""
-    last = {}
-    for d in deliveries:
-        if d.get("legal"):
-            last[d.get("round", 0)] = d.get("outcome")
-    if not last:
+def _decisive_boundary(p, standings):
+    """Would this winner still have led outright without the last delivery?"""
+    log = p.get("deliveries") or []
+    if not log or len(standings) < 2:
         return False
-    return last[max(last)] in ("4", "6", "9")
+    last = log[-1]
+    if not last.get("legal") or not _is_boundary(last.get("outcome")):
+        return False
+    # Only the last manager to bat can seal the battle on its final ball.
+    seq = last.get("seq")
+    rivals = [q for _, q in standings if q is not p]
+    if not seq or any(not q.get("deliveries") or
+                      not q["deliveries"][-1].get("seq") or
+                      q["deliveries"][-1]["seq"] >= seq for q in rivals):
+        return False
+    runs = last["runs"]
+    before = dict(p, runs=p["runs"] - runs,
+                  sixes=p["sixes"] - int(last["outcome"] == "6"))
+    # Street Double Trouble can cross its doubling threshold on this ball.
+    final_round = (p.get("rounds") or [{}])[-1]
+    adjustment = final_round.get("adjustment", 0)
+    if adjustment:
+        before["bonus"] += E.double_adjustment(final_round["runs"] - runs) - adjustment
+    return E.ranking_key(before) >= min(E.ranking_key(q) for q in rivals)
 
 
 def _manager_row(battle, p, standings, rewards, completed_at):
@@ -144,7 +157,6 @@ def _manager_row(battle, p, standings, rewards, completed_at):
     longest_six, longest_bnd = _streaks(deliveries)
     fh_balls, fh_runs = _free_hit(deliveries)
     final_runs = _final_ball_runs(deliveries, len(rounds))
-    final_ball_bnd = _final_ball_boundary(deliveries)
 
     # ── competitive placement ──
     rank = next((rk for rk, q in standings if q is p), 0)
@@ -174,7 +186,7 @@ def _manager_row(battle, p, standings, rewards, completed_at):
         six_sixes_overs=six_sixes, wicketless_overs=wicketless,
         longest_six_streak=longest_six, longest_boundary_streak=longest_bnd,
         free_hit_balls=fh_balls, free_hit_runs=fh_runs, final_ball_runs=final_runs,
-        final_ball_win=int(bool(outright) and final_ball_bnd),
+        final_ball_win=int(bool(outright) and _decisive_boundary(p, standings)),
         rank=rank, medal=medal, outright_win=outright, shared_top=shared_top,
         podium=podium, cxp=cxp, victory_margin=margin,
         # Topic 35: a battle in which any power card was used is MODIFIED — every
@@ -269,12 +281,11 @@ def _blank_split():
     return dict(runs=0, balls=0, boundaries=0, outs=0)
 
 
-def _accumulate(bucket, key, d, is_boundary):
-    t = bucket.setdefault(key, _blank_split())
-    t["runs"] += int(d.get("runs") or 0)
-    t["balls"] += 1
-    t["boundaries"] += int(is_boundary)
-    t["outs"] += int(d.get("outcome") == "wicket")
+def _accumulate(bucket, delivery, bat_runs):
+    bucket["runs"] += bat_runs
+    bucket["balls"] += int(bool(delivery.get("legal")))
+    bucket["boundaries"] += int(bat_runs in (4, 6, 9))
+    bucket["outs"] += int(delivery.get("outcome") == "wicket")
 
 
 def prediction_stats(rows):
@@ -338,19 +349,20 @@ def tactical_splits(states, manager_id):
             continue
         sched = state.get("schedule") or []
         for d in (p.get("deliveries") or []):
-            if not d.get("legal"):
-                continue                       # only balls actually faced
-            bnd = _is_boundary(d.get("outcome"))
-            _accumulate(shots, d.get("shot") or "—", d, bnd)
-            tgt = manual if d.get("source") == "manual" else auto
-            tgt["runs"] += int(d.get("runs") or 0); tgt["balls"] += 1
-            tgt["boundaries"] += int(bnd); tgt["outs"] += int(d.get("outcome") == "wicket")
+            # Older deliveries stored team runs only. Never assign a
+            # penalty or leg-bye to the batter when reconstructing those.
+            fallback = d.get("runs") if d.get("legal") and d.get("outcome") != "lb" else 0
+            bat_runs = int(d.get("bat_runs", fallback) or 0)
+            if not d.get("legal") and not bat_runs:
+                continue
+            shot = shots.setdefault(d.get("shot") or "—", _blank_split())
+            _accumulate(shot, d, bat_runs)
+            _accumulate(manual if d.get("source") == "manual" else auto, d, bat_runs)
             if sched:
                 leg = sched[d.get("round", 0) % len(sched)]
                 style = leg.get("style") or "Medium Pacer"
-                bucket = spin if is_spinner(style) else pace
-                bucket["runs"] += int(d.get("runs") or 0); bucket["balls"] += 1
-                bucket["boundaries"] += int(bnd); bucket["outs"] += int(d.get("outcome") == "wicket")
-                _accumulate(by_bowler, leg.get("name") or "AI Bowler", d, bnd)
+                _accumulate(spin if is_spinner(style) else pace, d, bat_runs)
+                bowler = by_bowler.setdefault(leg.get("name") or "AI Bowler", _blank_split())
+                _accumulate(bowler, d, bat_runs)
     return dict(shots=shots, pace=pace, spin=spin, by_bowler=by_bowler,
                 manual=manual, auto=auto)
