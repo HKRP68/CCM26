@@ -185,6 +185,23 @@
     {% if can_preview_stage %}<a class="btn btn-primary" href="{{ url_for('admin_tournament_schedule_preview', tournament_id=t.id, stage=stage.position) }}">Preview schedule</a>{% endif %}
     <a class="btn" href="{{ url_for('admin_tournament_schedule', tournament_id=t.id, stage=stage.position) }}">View schedule</a>
   </div>
+    {% if stage.state == 'active' and stage.config.format in ['single', 'partial', 'pbrr', 'two_group_partial'] and stage.config.get('group_schedule', 'all') == 'all' %}
+    <details>
+      <summary>Extend active league — preserve all matches</summary>
+      <p>Append repeat fixtures after the existing schedule. Completed, live and scheduled matches, NRR, stats, points, and existing pitches stay unchanged. Qualification occurs after the extended schedule ends.</p>
+      <form method="post" onsubmit="return confirm('Append fixtures to this stage? Existing fixtures will not be changed.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="position" value="{{ stage.position }}">
+        <input type="hidden" name="revision" value="{{ stage.source_revision }}">
+        <label for="extension-format">New total league format</label>
+        <select id="extension-format" name="extension_format">
+          {% if stage.config.format == 'single' %}<option value="partial">1.5 round robin (balanced partial second leg)</option>{% endif %}
+          <option value="double">Double round robin (every pair twice)</option>
+        </select>
+        <button class="btn btn-primary" name="action" value="stage_extend_league">Append fixtures</button>
+      </form>
+    </details>
+    {% endif %}
     {% if stage.position > 1 and stage.state in ['locked', 'ready', 'awaiting qualification'] and not draft_plan %}
     <details>
       <summary>Edit unpublished stage</summary>
