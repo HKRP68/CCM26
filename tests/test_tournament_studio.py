@@ -709,3 +709,32 @@ def test_upcoming_stage_round_pitch_policy_does_not_change_active_stage(database
         assert studio.publish(session, tour.id, 2) == 3
         assert len({f.pitch_type for f in studio.match_query(session, following)}) == 3
         assert all(f.pitch_type == "Flat" for f in studio.match_query(session, first))
+
+
+def test_stage_transition_labels_fit_postgresql_column(database):
+    """SQLite does not enforce VARCHAR(n); exercise the real model limit."""
+    from models import TournamentStageTransition
+
+    with Session(database, autoflush=False) as session:
+        tour = setup_tour(session, 4, plan=[
+            dict(name="Initial League", teams=4, format="single", qualification={"overall": 3}),
+            dict(name="Super stage", teams=3, format="single"),
+        ])
+        first, following = studio.stages(session, tour.id)
+        studio.regenerate_round_pitches(session, tour.id, 2,
+                                        expected_revision=following.source_revision)
+        studio.publish(session, tour.id, 1)
+        studio.regenerate_round_pitches(session, tour.id, 1,
+                                        expected_revision=first.source_revision)
+        session.flush()
+        events = session.query(TournamentStageTransition).filter(
+            TournamentStageTransition.stage_id.in_([first.id, following.id])).all()
+        limit = TournamentStageTransition.__table__.c.action.type.length
+        assert all(0 < len(e.action) <= limit for e in events)
+        labels = {e.action for e in events}
+        assert {"round pitch policy set", "round pitches redrawn"} <= labels
+        redraw = next(e for e in events if e.action == "round pitches redrawn")
+        assert len(redraw.details["pitches"]) == 3
+        with pytest.raises(ValueError, match="Stage transition action"):
+            studio._event(session, first, "x" * (limit + 1))
+        session.commit()
