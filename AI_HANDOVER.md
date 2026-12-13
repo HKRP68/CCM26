@@ -99,7 +99,33 @@ gain only additive, default-preserving HitFest-local wiring.
     HitFest run **181 passed** (167 + 14). Shared engine/arcade byte-unchanged;
     standard resolution byte-identical.
 
-- **Pending**: topics 37 (rematch), 38 (admin dashboard).
+- **Topic 37 — Rematch system (done)**
+  - Final keyboard = the confirmed layout (`handlers/hitfest.keyboard`, completed
+    branch): `[🔁 Rematch][🗳️ Vote Format]` / `[📊 Records][🎬 Replay]` /
+    `[📤 Share][❌ Close]` (+ a Rules row) — every button functional, native inline
+    markup, handled before the turn gates so they work on the deadline-0 message.
+  - `services/hitfest_polls.py`: `format_vote_spec(battle_id, formats)` — the
+    community "which format next?" poll; options map 1:1 to `option_keys` (falls
+    back to None below MIN_OPTIONS).
+  - `services/hitfest_service.py`: `rematch(old, owner_tg, *, deadline, format_key,
+    mode, overs, condition, ranked)` — inserts ONE new battle in `registration`
+    with **no players** and `active_slot=chat` (atomic single-lobby via the unique
+    slot → IntegrityError = "busy"); sets `state["rematch_of"]` on the child and
+    best-effort `state["rematch_child"]` on the parent (revision-guarded).
+  - `handlers/hitfest.py`: `_open_format_vote` (one poll only, message_ids persist,
+    no revision bump), `_resolve_format_vote` (stop_poll → winning key from
+    aggregate counts, idempotent), `_do_rematch` (refuses when a live battle holds
+    the slot or `protected`; seeds format from the resolved vote else the prior
+    format; carries `ranked`; carries `condition` for Casual only; shows the new
+    lobby). `vote_format`/`rematch` actions wired in `callback`. Nobody is
+    auto-joined and no lock is auto-acquired — everyone re-registers via Join.
+  - Tests: `tests/test_hitfest.py` (format_vote_spec option↔key mapping + too-few)
+    + 5 DB FakeBot tests (confirmed keyboard layout; one fresh no-autojoin lobby +
+    duplicate guard; blocked while protected; one poll only; a resolved vote seeds
+    the format). Full HitFest run **187 passed** (181 + 6). Shared engine/arcade
+    byte-unchanged.
+
+- **Pending**: topic 38 (admin dashboard).
 
 ---
 

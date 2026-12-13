@@ -289,10 +289,12 @@ def keyboard(b):
                     rows.append([btn(PWR.label(k), f"card_{k}") for k in avail[i:i+2]])
         rows.append([btn("Auto play over","auto")])
     elif status == "completed" and not state.get("closed"):
-        # Final screen (Topic 24): real engagement buttons, native inline markup
-        # outside the text. Rematch is the post-battle poll, not a button.
-        rows = [[btn("📊 Records", "records", True), btn("🎬 Replay", "replay", True)],
-                [btn("Share Result", "share", True), btn("Close", "close", True)],
+        # Final screen (Topic 37): the confirmed keyboard — every button
+        # functional, native inline markup outside the text. Rematch opens a fresh
+        # lobby (new battle id); Vote Format opens the community format poll.
+        rows = [[btn("🔁 Rematch", "rematch", True), btn("🗳️ Vote Format", "vote_format", True)],
+                [btn("📊 Records", "records", True), btn("🎬 Replay", "replay", True)],
+                [btn("📤 Share", "share", True), btn("❌ Close", "close", True)],
                 [btn("📖 Rules", "rules", True)]]
     elif status in ("results", "rewarding", "awards", "completed"):
         # Async reward/award tail, or a closed final card: only a stable Rules
@@ -1112,6 +1114,94 @@ def _share_text(b):
     return f'<b>🏆 HITFEST #{b["id"]} — FINAL</b>\n' + "\n".join(rows)
 
 
+async def _open_format_vote(bot, b):
+    """Topic 37: open the single community 'what format next?' poll, once. A
+    duplicate tap is a no-op (the poll is already open or was skipped). Persisted
+    via ``message_ids`` (no revision bump) so a stale final message keeps working.
+    """
+    s = b["state"]
+    if s.get("format_poll"):
+        return False
+    spec = P.format_vote_spec(b["id"], [(k, d["label"]) for k, d in M.menu_modes()])
+    if not spec:
+        s["format_poll"] = dict(skipped="too_few")
+        S.message_ids(b, state_json=json.dumps(s))
+        return False
+    try:
+        msg = await bot.send_poll(b["chat"], spec["question"], spec["options"],
+                                  is_anonymous=True, allows_multiple_answers=False)
+        s["format_poll"] = dict(poll_id=msg.poll.id, msg=msg.message_id,
+                                keys=spec["option_keys"])
+    except TelegramError:
+        logger.info("HitFest format vote failed", exc_info=True)
+        s["format_poll"] = dict(skipped="error")
+    S.message_ids(b, state_json=json.dumps(s))
+    return True
+
+
+async def _resolve_format_vote(bot, b):
+    """Close the format poll (if open) and return the winning format key from the
+    aggregate counts, else None. Idempotent — resolves at most once."""
+    s = b["state"]
+    fp = s.get("format_poll")
+    if not fp or not fp.get("poll_id"):
+        return None
+    if fp.get("resolved"):
+        return fp.get("winner")
+    poll = await _stop_poll_safe(bot, b["chat"], fp.get("msg"))
+    counts = [o.voter_count for o in poll.options] if poll else []
+    keys = fp.get("keys") or []
+    winner = None
+    if counts and keys:
+        top = max(counts)
+        if top > 0:
+            winner = next((k for k, c in zip(keys, counts) if c == top), None)
+    fp["resolved"] = True
+    fp["winner"] = winner
+    S.message_ids(b, state_json=json.dumps(s))
+    return winner
+
+
+async def _do_rematch(context, q, b, uid):
+    """Topic 37: open ONE fresh rematch lobby (new battle id). No previous
+    participant is auto-joined and no match lock is auto-acquired — everyone,
+    including the tapper, must explicitly Join. Duplicate lobbies are prevented by
+    the one-live-battle-per-group slot; global protection is honoured."""
+    chat = b["chat"]
+    state = b["state"]
+    live = S.load(chat=chat)
+    if live:
+        if live["state"].get("rematch_of") == b["id"]:
+            await q.answer("🔁 Rematch already started below.")
+        else:
+            await q.answer("Another game is active — finish it first.", show_alert=True)
+        return
+    if protected(chat):
+        await q.answer("Another game is active — finish it first.", show_alert=True)
+        return
+    # Seed the next format from a resolved community vote, else the same format.
+    voted = await _resolve_format_vote(context.bot, b)
+    fmt = voted if (voted and M.is_enabled(voted)) else state.get("format")
+    params = M.params(fmt) if fmt else None
+    if not params:
+        fmt, params = "super_over", M.params("super_over")
+    mode, overs = params
+    ranked = bool(state.get("ranked"))
+    # Carry the condition for Casual only; Ranked re-draws from the controlled
+    # ranked-safe subset at the new battle's start.
+    condition = None if ranked else state.get("condition")
+    newb, err = S.rematch(b, uid, deadline=int(time.time()) + reg_seconds(),
+                          format_key=fmt, mode=mode, overs=overs,
+                          condition=condition, ranked=ranked)
+    if not newb:
+        msg = ("Another game is active — finish it first." if err == "busy"
+               else "Couldn't start a rematch right now.")
+        await q.answer(msg, show_alert=True)
+        return
+    await show(context.bot, newb)
+    await q.answer("🔁 Rematch lobby opened — everyone tap Join!")
+
+
 async def callback(update,context):
     q = update.callback_query
     try:
@@ -1150,6 +1240,16 @@ async def callback(update,context):
             blocks, fallback, markup = _replay_view(chat, uid, bid, 0)
             await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
             await q.answer("Replay opened below.")
+            return
+        if action == "vote_format":
+            # Topic 37: open the single community "what format next?" poll. One
+            # poll only — a duplicate tap links to the open poll, never opens a
+            # second. Spectators may vote; the aggregate seeds the rematch default.
+            await _open_format_vote(context.bot, b)
+            await q.answer("🗳️ Vote in the format poll below.")
+            return
+        if action == "rematch":
+            await _do_rematch(context, q, b, uid)
             return
         if action == "share":
             if state.get("shared"):

@@ -81,3 +81,18 @@ def post_battle_spec(state, battle_id):
     return dict(question=question,
                 options=["🔥 Yes — run it back!", "✋ No — we're done"],
                 option_tgs=[])
+
+
+def format_vote_spec(battle_id, formats):
+    """Topic 37 'Vote Format' community poll — which format to run the rematch in.
+
+    ``formats`` is an ordered list of ``(key, label)`` for the enabled modes; the
+    poll options map 1:1 to ``option_keys`` so a resolved vote seeds the rematch
+    default. ``None`` when there aren't enough options for a valid Telegram poll.
+    """
+    formats = list(formats or [])[:MAX_OPTIONS]
+    if len(formats) < MIN_OPTIONS:
+        return None
+    return dict(question=f"🗳️ Which format next? (HitFest #{battle_id})"[:QUESTION_CHARS],
+                options=[_option_label(lbl) for _, lbl in formats],
+                option_keys=[k for k, _ in formats])

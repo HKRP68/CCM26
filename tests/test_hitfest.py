@@ -542,6 +542,19 @@ def test_post_battle_spec_is_single_unmapped_poll():
     assert spec["option_tgs"] == []        # community poll, not mapped to managers
 
 
+def test_format_vote_spec_maps_options_to_keys():
+    # Topic 37: the format-vote poll's options line up 1:1 with format keys so a
+    # resolved vote seeds the rematch default; too few formats → no poll.
+    from services import hitfest_polls as P
+    formats = [("super_over", "⚡ Super Over"), ("power_bash", "💥 Power Bash"),
+               ("boundary_blitz", "🔥 Boundary Blitz")]
+    spec = P.format_vote_spec(9, formats)
+    assert "9" in spec["question"]
+    assert spec["option_keys"] == ["super_over", "power_bash", "boundary_blitz"]
+    assert len(spec["options"]) == len(spec["option_keys"])
+    assert P.format_vote_spec(9, formats[:1]) is None        # below MIN_OPTIONS
+
+
 # ── Topic 16: one compact HTML fallback, never two representations ────────────
 
 def test_render_returns_single_compact_html_fallback():

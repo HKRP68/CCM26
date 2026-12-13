@@ -572,3 +572,31 @@ stored log self-contained for replay.
 - **`/hitreplay [id]`** opens the replay of a completed battle (the chat's latest
   completed battle when no id is given), via the new one-row
   `hitfest_service.latest_completed(chat)` helper (never a `history()` scan).
+
+## Topic 37 — Rematch system
+
+The completed-battle keyboard is the confirmed layout, every button functional:
+
+```
+[🔁 Rematch]  [🗳️ Vote Format]
+[📊 Records]  [🎬 Replay]
+[📤 Share]    [❌ Close]
+```
+
+- **🗳️ Vote Format** opens the single community "which format next?" poll
+  (`hitfest_polls.format_vote_spec` → options map 1:1 to format keys). One poll
+  only — a duplicate tap never opens a second; persisted via `message_ids` (no
+  revision bump) so a stale final message keeps working. Spectators may vote; the
+  aggregate seeds the rematch default.
+- **🔁 Rematch** opens **one** fresh lobby with a **new battle id** in
+  `registration`. Duplicate lobbies are prevented atomically by the one-live-
+  battle-per-group slot (`hitfest_service.rematch` → unique `active_slot`); a
+  second tap answers "Rematch already started" and global protection is honoured.
+  **No previous participant is auto-joined and no match lock is auto-acquired** —
+  the new lobby starts with zero players, so everyone (including the tapper) must
+  explicitly Join via the normal flow (with the global-availability check). The
+  new battle back-points to its parent (`state["rematch_of"]`) and the parent is
+  linked (`state["rematch_child"]`). Fresh random 92+ elite trios/bowlers are
+  allocated at the new battle's allocation phase (seeded by its own id). A resolved
+  format vote pre-selects that format (Casual also carries the previous condition;
+  Ranked re-draws from the controlled ranked-safe subset at start).

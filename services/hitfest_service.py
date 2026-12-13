@@ -152,6 +152,66 @@ def latest_completed(chat):
         s.close()
 
 
+def rematch(old, owner_tg, *, deadline, format_key=None, mode=None, overs=None,
+            condition=None, ranked=None):
+    """Topic 37: open ONE fresh rematch lobby for a completed battle.
+
+    A brand-new battle id in ``registration`` with **no participants** — previous
+    players and the tapper must explicitly Join, so no one's match lock is
+    auto-acquired. Duplicate lobbies are prevented atomically by the unique
+    ``active_slot`` (one live battle per group): a second attempt while any battle
+    holds the slot raises ``IntegrityError`` → ``(None, "busy")``. The new row
+    back-points to its parent (``state["rematch_of"]``) and the parent is linked
+    best-effort (``state["rematch_child"]``) for messaging. Allocation of fresh
+    random 92+ elites happens later at the new battle's allocation phase (seeded by
+    its own id). Returns ``(snapshot, None)`` or ``(None, reason)``.
+    """
+    s = get_session()
+    try:
+        old_row = s.get(HitFestBattle, old["id"])
+        if not old_row or old_row.status != "completed":
+            return None, "not_final"
+        state = dict(owner=owner_tg, players=[], v=2, rematch_of=old["id"])
+        if format_key:
+            state["format"] = format_key
+        if mode:
+            state["mode"] = mode
+        if overs:
+            state["overs"] = overs
+        if condition:
+            state["condition"] = condition
+        if ranked is not None:
+            state["ranked"] = bool(ranked)
+        row = HitFestBattle(chat_id=old_row.chat_id, active_slot=old_row.chat_id,
+                            status="registration", revision=0, deadline=deadline,
+                            state_json=json.dumps(state))
+        s.add(row)
+        s.commit()
+        new_id = row.id
+    except IntegrityError:
+        s.rollback()
+        return None, "busy"
+    finally:
+        s.close()
+    # Link the parent for the "already started" message (best-effort, revision-
+    # guarded; a lost race is harmless — the slot already prevents a duplicate).
+    s2 = get_session()
+    try:
+        parent = s2.get(HitFestBattle, old["id"])
+        if parent and parent.revision == old["revision"]:
+            ps = json.loads(parent.state_json)
+            if not ps.get("rematch_child"):
+                ps["rematch_child"] = new_id
+                s2.query(HitFestBattle).filter_by(id=old["id"], revision=old["revision"]).update(
+                    dict(state_json=json.dumps(ps)), synchronize_session=False)
+                s2.commit()
+    except Exception:
+        s2.rollback()
+    finally:
+        s2.close()
+    return load(battle_id=new_id), None
+
+
 def begin(b, now):
     """Close registration and enter the lifecycle (REGISTRATION → REGISTRATION
     CLOSED). The sweeper then drives allocation, ready check, prediction and

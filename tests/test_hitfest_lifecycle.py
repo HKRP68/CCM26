@@ -1116,6 +1116,123 @@ class FinalScreenTests(unittest.TestCase):
         finally:
             H.allowed = orig_allowed
 
+    def test_final_keyboard_is_the_confirmed_rematch_layout(self):
+        # Topic 37: the exact confirmed keyboard, every button functional.
+        from handlers import hitfest as H
+        done = self._completed()
+        kb = H.keyboard(done).inline_keyboard
+        labels = [[b.text for b in row] for row in kb]
+        self.assertEqual(labels[0], ["🔁 Rematch", "🗳️ Vote Format"])
+        self.assertEqual(labels[1], ["📊 Records", "🎬 Replay"])
+        self.assertEqual(labels[2], ["📤 Share", "❌ Close"])
+        data = "".join(b.callback_data for row in kb for b in row)
+        for action in ("rematch", "vote_format", "records", "replay", "share", "close"):
+            self.assertIn(action, data)
+
+    def _run_action(self, bot, bid, rev, action, uid=None, mid=999):
+        import asyncio
+        from handlers import hitfest as H
+        if uid is None:
+            uid = USERS[0]
+        q = _FakeQuery(f"hf:{bid}:{rev}:{action}", uid, mid)
+        asyncio.run(H.callback(_FakeUpdate(q, CHAT), _Ctx(bot)))
+        return q
+
+    def test_rematch_opens_one_fresh_lobby_without_autojoin(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        done = self._completed()
+        bid = done["id"]
+        S.message_ids(done, score_message=999)
+        done = S.load(battle_id=bid)
+        bot = _FakeBot()
+        prev_allowed, prev_rich = H.allowed, getattr(config, "RICH_TEXT_ENABLED", True)
+        H.allowed = lambda chat: True
+        config.RICH_TEXT_ENABLED = False
+        try:
+            q = self._run_action(bot, bid, done["revision"], "rematch")
+            live = S.load(chat=CHAT)
+            self.assertIsNotNone(live)
+            self.assertNotEqual(live["id"], bid)                 # a brand-new battle id
+            self.assertEqual(live["status"], "registration")
+            self.assertEqual(live["state"]["players"], [])       # nobody auto-joined
+            self.assertEqual(live["state"].get("rematch_of"), bid)
+            self.assertEqual(S.load(battle_id=bid)["state"].get("rematch_child"), live["id"])
+            # A second tap never opens a second lobby.
+            self._run_action(bot, bid, done["revision"], "rematch")
+            self.assertEqual(live["id"], S.load(chat=CHAT)["id"])
+        finally:
+            H.allowed, config.RICH_TEXT_ENABLED = prev_allowed, prev_rich
+            cur = S.load(chat=CHAT)
+            if cur:
+                S.save(cur, "cancelled", 0)
+
+    def test_rematch_blocked_while_group_protected(self):
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        done = self._completed()
+        bid = done["id"]
+        S.message_ids(done, score_message=999)
+        done = S.load(battle_id=bid)
+        bot = _FakeBot()
+        prev_allowed, prev_prot = H.allowed, H.protected
+        H.allowed = lambda chat: True
+        H.protected = lambda chat: True
+        try:
+            q = self._run_action(bot, bid, done["revision"], "rematch")
+            self.assertIsNone(S.load(chat=CHAT))                 # no lobby created
+            self.assertTrue(q.answers and q.answers[-1][1])      # refused via alert
+        finally:
+            H.allowed, H.protected = prev_allowed, prev_prot
+
+    def test_vote_format_opens_one_poll_only(self):
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        done = self._completed()
+        bid = done["id"]
+        S.message_ids(done, score_message=999)
+        done = S.load(battle_id=bid)
+        bot = _FakeBot()
+        prev_allowed = H.allowed
+        H.allowed = lambda chat: True
+        try:
+            self._run_action(bot, bid, done["revision"], "vote_format")
+            self._run_action(bot, bid, done["revision"], "vote_format")
+            self.assertEqual(len(bot.polls), 1)                  # one poll only
+            fp = S.load(battle_id=bid)["state"].get("format_poll")
+            self.assertTrue(fp and fp.get("poll_id"))
+        finally:
+            H.allowed = prev_allowed
+
+    def test_rematch_seeds_format_from_resolved_vote(self):
+        import config
+        from handlers import hitfest as H
+        from services import hitfest_service as S
+        done = self._completed()
+        bid = done["id"]
+        S.message_ids(done, score_message=999)
+        done = S.load(battle_id=bid)
+        bot = _FakeBot()
+        prev_allowed, prev_rich = H.allowed, getattr(config, "RICH_TEXT_ENABLED", True)
+        H.allowed = lambda chat: True
+        config.RICH_TEXT_ENABLED = False
+        try:
+            self._run_action(bot, bid, done["revision"], "vote_format")
+            poll = bot.polls[-1]
+            # Make the second enabled format (power_bash, 2 overs) the crowd winner.
+            bot.poll_counts[poll["mid"]] = [0, 9] + [0] * (len(poll["options"]) - 2)
+            self._run_action(bot, bid, done["revision"], "rematch")
+            live = S.load(chat=CHAT)
+            self.assertEqual(live["state"].get("format"), "power_bash")
+            self.assertEqual(live["state"].get("overs"), 2)
+            self.assertIn(poll["mid"], bot.stopped)              # the vote was closed
+        finally:
+            H.allowed, config.RICH_TEXT_ENABLED = prev_allowed, prev_rich
+            cur = S.load(chat=CHAT)
+            if cur:
+                S.save(cur, "cancelled", 0)
+
     def test_major_gif_is_gated_and_mapped(self):
         import asyncio
         from handlers import hitfest as H
