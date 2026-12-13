@@ -39,6 +39,18 @@ def build(tour, fixture, first, second):
     report = [f"{tour.name} | Match {fixture.match_no or fixture.id}",
               "SIMULATED MATCH — conditional result, not a human-played match",
               f"{first.name} vs {second.name}", fixture.result_text or ""]
+    saved_conditions = next((x.get("simulation_conditions") for x in lines
+                             if isinstance(x.get("simulation_conditions"), dict)), {})
+    pitch = next((x.get("played_pitch") for x in lines if x.get("played_pitch")), fixture.pitch_type)
+    chips = []
+    for key, label in (("day_night", "Session"), ("weather", "Weather"), ("dew", "Dew")):
+        if saved_conditions.get(key) is not None:
+            chips.append((key, label, str(saved_conditions[key])))
+    if pitch:
+        report.append(f"Pitch: {pitch}")
+    if fixture.venue:
+        report.append(f"Venue: {fixture.venue}")
+    report.extend(f"{label}: {value}" for _, label, value in chips)
     common = dict(tournament_id=tour.id, season_number=fixture.season_number,
                   fixture_id=fixture.id, match_no=fixture.match_no, stadium=fixture.venue,
                   match_title="SIMULATED MATCH")
@@ -120,7 +132,7 @@ def build(tour, fixture, first, second):
     summary = sd.derive_summary_payload(cards, overs_total=tour.overs,
                 potm_name=player["name"] if player else None,
                 potm_player_id=player.get("player_id") if player else None)
-    summary.update(common, pitch_type=fixture.pitch_type,
+    summary.update(common, pitch_type=pitch, conditions=chips,
                    potm_team=player.get("team_name") if player else None,
                    tagline="SIMULATED MATCH")
     if player:
