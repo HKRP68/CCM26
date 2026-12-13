@@ -477,3 +477,40 @@ still go through the capped, idempotent `community_xp_service.award_xp`.
   `@username` or reply) shows total/correct/accuracy, current & best streak,
   correct-against-the-crowd, most-backed manager and weekly/seasonal predictor
   rank. **No wagering/entry fee** anywhere.
+
+## HitFest 2.0 — random battle conditions (topic 34)
+
+Optional, shared, per-battle **conditions** that tilt how a round plays, all
+through the existing bounded levers (`services/hitfest_conditions.py`, a pure
+**versioned** registry — `CONDITIONS_VERSION`). The eight conditions and their
+bounded effect:
+
+- *Highway* — a flat road (`Flat` surface, boundaries flow).
+- *Pocket Stadium* — short boundaries (`Hard` + a bounded boundary-reference lift).
+- *Under the Lights* — dew; the ball skids on (`Flat`, mild batting tilt).
+- *Pace Assault* — elite fast bowlers (`Green` + a 92+ **pace** bowler bias).
+- *Spin Attack* — elite spinners (`Dusty` + a 92+ **spin** bias).
+- *Yorker Challenge* — death specialists (a 92+ **death** bias + a yorker-length bias).
+- *Full Toss Festival* — hittable lengths (fuller-length bias + a boundary lift).
+- *Nightmare Over* — a brutal bowling challenge (`Green` + hard-length bias + lower
+  boundary reference).
+
+Every modifier is **bounded**: the pitch is one of the eight
+`engine.pitch_registry` surfaces (reusing the capped `probability_engine.PITCH_MODS`
+shifts); the per-ball boundary reference is clamped to `[60, 80]` around the arcade
+default of 70; the length bias only *steers* the already-prepared shared schedule
+with a bounded probability. A `bowler_bias` changes **which** 92+ bowlers are
+picked — never the 92+ requirement, and it tops up from the full 92+ pool rather
+than ever blocking allocation.
+
+- *Fairness.* The condition is chosen and **persisted** at the allocation step
+  (`state["condition"]` + `state["cond_v"]`), it sets the battle's `pitch` (one
+  source of truth), and the round's bowling schedule is built **once and shared by
+  every manager**, so all managers face the *equivalent* challenge. It is never
+  re-rolled once committed (guarded by `cond_v`).
+- *Ranked is controlled and versioned.* Ranked draws **deterministically** (seeded
+  by the battle id) from `RANKED_SAFE` — the symmetric subset that **excludes**
+  `nightmare_over` and `full_toss_festival` — and ignores any hand-picked menu
+  value, so no one can select a favourable ranked condition. **Casual** supports
+  all eight (a host menu pick that cycles 🎲 Random → the eight, or a seeded random
+  draw). The committed condition shows on the lobby and the live card.

@@ -163,6 +163,20 @@ def next_phase(b, now):
     if st == "reg_closed":
         return transition(b, "allocation", now)
     if st == "allocation":
+        # Topic 34: choose + persist the battle condition before allocation, so
+        # the bowler pick can honour its bias and the record is self-contained.
+        # Ranked is controlled (seeded draw from the ranked-safe subset); Casual
+        # honours an optional menu pick else a seeded random draw. Chosen once —
+        # never re-rolled (guarded by cond_v).
+        if not state.get("cond_v"):
+            from services import hitfest_conditions as COND
+            key = COND.choose(state.get("condition"),
+                              ranked=bool(state.get("ranked")), seed=b["id"])
+            state["condition"] = key
+            state["cond_v"] = COND.CONDITIONS_VERSION
+            eff = COND.effects(key)
+            if eff.get("pitch"):
+                state["pitch"] = eff["pitch"]      # one source of truth for pitch
         E.allocate(state, seed=b["id"])            # real 92+ players only
         if E.alloc_blocked(state):
             # Elite pool can't supply a valid trio-per-manager + bowlers — report

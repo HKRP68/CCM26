@@ -16,6 +16,7 @@ from services import hitfest_commentary as CM
 from services import hitfest_intel as I
 from services import hitfest_stats as ST
 from services import hitfest_achievements as ACH
+from services import hitfest_conditions as COND
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
@@ -251,6 +252,12 @@ def keyboard(b):
         ranked = state.get("ranked", False)
         rows.append([btn(("🏆 Ranked ✓" if ranked else "🏆 Ranked"), "ranked"),
                      btn(("🎮 Casual ✓" if not ranked else "🎮 Casual"), "casual")])
+        # Topic 34: Casual lets the host pick/cycle the optional condition;
+        # Ranked is controlled (chosen at start from the ranked-safe subset).
+        if not ranked:
+            cond = state.get("condition") or "random"
+            clabel = "🎲 Random" if cond == "random" else COND.label(cond)
+            rows.append([btn(f"🌦 {clabel}", "cond")])
         rows.append([btn("📖 Rules", "rules"), btn("❌ Cancel", "cancel")])
     elif status == "registration":
         rows = [[btn("⚡ Join Battle","join",True),btn("Leave","leave",True)],
@@ -540,6 +547,12 @@ def render(b):
         prog = A.round_progress(s)
         blocks.append(R.paragraph([R.italic(prog)]))
         lines.append(prog)
+    # Topic 34: the committed battle condition (shared, equal for every manager).
+    cond = s.get("condition")
+    if cond and COND.is_valid(cond):
+        cline = f'{COND.label(cond)} — {COND.blurb(cond)}'
+        blocks.append(R.paragraph([R.italic(cline)]))
+        lines.append(cline)
 
     if status in _PRE_PLAY:
         _render_preplay(b, blocks, lines)
@@ -581,6 +594,16 @@ def _render_lobby(b):
     tail = "Six balls · Two wickets · Elite players" + (" · 🏆 Ranked" if s.get("ranked") else "")
     blocks.append(R.paragraph(tail))
     lines.append(tail)
+    # Topic 34: the pending condition (Casual shows the pick; Ranked is controlled
+    # and chosen at allocation, so the lobby notes that rather than a fixed value).
+    if s.get("ranked"):
+        cline = "🌦 Condition: controlled (ranked-safe, set at start)"
+    else:
+        cond = s.get("condition")
+        cline = ("🌦 Condition: 🎲 Random" if not cond or cond == "random"
+                 else f'🌦 Condition: {COND.label(cond)}')
+    blocks.append(R.paragraph(cline))
+    lines.append(cline)
     return blocks, _fallback_html(title, lines)
 
 
@@ -1172,6 +1195,16 @@ async def callback(update,context):
         elif status == "setup" and action in ("ranked","casual"):
             # Ranked/Casual is a config flag on the one battle, never a new lobby.
             state["ranked"] = (action == "ranked")
+            ok=S.save(b)
+        elif status == "setup" and action == "cond":
+            # Topic 34: Casual only — cycle the optional battle condition
+            # (🎲 Random → the eight). Ranked conditions are controlled at start.
+            if state.get("ranked"):
+                await q.answer("Ranked conditions are controlled at start.",show_alert=True)
+                return
+            cycle = ["random"] + list(COND.ORDER)
+            cur = state.get("condition") or "random"
+            state["condition"] = cycle[(cycle.index(cur)+1)%len(cycle)] if cur in cycle else "random"
             ok=S.save(b)
         elif status in ("ready_check","prediction") and action=="order":
             # Reorder your OWN trio before the first delivery (cycle, not reroll).

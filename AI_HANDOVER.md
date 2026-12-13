@@ -1,3 +1,47 @@
+## 2026-12-13 — HitFest 2.0 (topics 34–38): conditions, power cards, highlights/replay, rematch, admin dashboard
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 29–33 `9e6f497`). Baseline before
+the batch: **134 passed** across the five HitFest suites. Shared CMU engine
+(`probability_engine.py`, `engine/super_over_boundaries.py`) and the arcade preset
+(`services/hitfest_arcade.py`) stay **byte-unchanged**; `hitfest_ball`/`hitfest_engine`
+gain only additive, default-preserving HitFest-local wiring.
+
+- **Topic 34 — Random battle conditions (done)**
+  - `services/hitfest_conditions.py` (new, pure): versioned registry
+    (`CONDITIONS_VERSION=1`) of the eight conditions (highway, pocket_stadium,
+    under_the_lights, pace_assault, spin_attack, yorker_challenge,
+    full_toss_festival, nightmare_over). Each declares bounded levers only — a
+    `pitch` surface (reuses `PITCH_MODS`), optional `bowler_bias`
+    (pace/spin/death), optional pace-`lengths` bias, and a `boundary_reference`
+    clamped to `[60,80]`. `RANKED_SAFE` excludes `nightmare_over` +
+    `full_toss_festival`. `choose(chosen, *, ranked, seed)`: Ranked = deterministic
+    seeded draw from `RANKED_SAFE` (ignores menu picks → controlled); Casual =
+    explicit pick else seeded random over all 8. `effects()`/`boundary_reference()`.
+  - `services/hitfest_players.py`: `pick_bowlers(n, seed, role_bias=None)` +
+    `_bias_pool` — biases *which* 92+ bowlers are picked, never relaxes 92+, tops
+    up from the full pool so a bias never blocks allocation.
+  - `services/hitfest_engine.py`: `allocate` passes the condition's bowler bias;
+    `start()` sets the effective pitch (one source of truth) + applies a bounded,
+    deterministic pace-length bias to the shared schedule; `_resolve_v4` passes the
+    condition's clamped `boundary_reference` into `hitfest_ball.resolve`.
+  - `services/hitfest_ball.py`: `resolve(..., boundary_reference=None)` — additive,
+    default = the arcade 70 (standard play byte-identical).
+  - `services/hitfest_service.py`: at the `allocation` step, choose + persist the
+    condition (`state["condition"]`, `state["cond_v"]`) and set `state["pitch"]`
+    before `E.allocate`; guarded by `cond_v` so it is never re-rolled.
+  - `handlers/hitfest.py`: condition line on the live card + lobby; Casual
+    condition picker (`cond` action cycles 🎲 Random → the 8, owner-locked);
+    Ranked shows "controlled".
+  - Tests: `tests/test_hitfest_conditions.py` (new, 15 pure) + 3 DB lifecycle
+    tests (persist/no-reroll, ranked-safe, 92+ preserved under bias + one shared
+    schedule). Full HitFest run **152 passed** (134 + 18). Arcade calibration
+    unaffected; shared engine/arcade byte-unchanged.
+
+- **Pending**: topics 35 (power cards), 36 (highlights/replay), 37 (rematch),
+  38 (admin dashboard).
+
+---
+
 ## 2026-12-12 — HitFest 2.0 (topics 29–33): ranked, achievements, challenges, weekly championship, prediction stats
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 25–28 `6fbc5fc`). The manager

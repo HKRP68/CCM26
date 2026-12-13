@@ -72,7 +72,7 @@ def _required_rate(target, runs, legal):
 def resolve(batter_card, bowler_card, pitch, *, shot, variation, length,
             legal=0, runs=0, wickets=0, balls_faced=0, batter_runs=0,
             free_hit=False, target=None, delivery_repeat=1,
-            history=None, striker_key=None):
+            history=None, striker_key=None, boundary_reference=None):
     """Resolve ONE HitFest delivery and return a normalised outcome dict.
 
     ``history`` is the innings' committed delivery log (dicts with ``legal``,
@@ -81,7 +81,11 @@ def resolve(batter_card, bowler_card, pitch, *, shot, variation, length,
     identifies the batter in that log so a new batter does not inherit a hot
     hand. The real ratings on the cards are compressed before the engine sees
     them; the displayed identities keep their true 92+ OVR.
+
+    ``boundary_reference`` lets a Topic-34 battle condition tilt the boundary
+    layer within a bounded band (``None`` → the arcade default of 70).
     """
+    bref = BOUNDARY_REFERENCE if boundary_reference is None else float(boundary_reference)
     from services.probability_engine import calculate_outcome
     from services.bowling_service import is_spinner
     from engine.super_over_balance import pattern
@@ -129,7 +133,7 @@ def resolve(batter_card, bowler_card, pitch, *, shot, variation, length,
         delivery_repeat=delivery_repeat, extras_mult=EXTRAS_MULT,
         super_over=True, tactical_super_over=TACTICAL_MODEL,
         so_pattern=so_pattern, so_drama_context=drama_context, so_confidence=None,
-        boundary_reference=BOUNDARY_REFERENCE,
+        boundary_reference=bref,
         pressure=super_over_engine.chase_pressure(target, runs, legal, wickets),
     )
     post = (oc.get("tactical_matchup") or {}).get("post")

@@ -143,17 +143,54 @@ def pick_batters(n, seed):
     return picks, shortfall
 
 
-def pick_bowlers(n, seed):
+def _bias_pool(pool, role_bias):
+    """The subset of a 92+ bowling pool matching a condition's bowler bias
+    (Topic 34): ``pace`` (seamers), ``spin`` (spinners) or ``death`` (the most
+    accurate/varied seamers — death-over specialists). Returns the full pool for
+    an unknown/empty bias. Never changes the 92+ requirement — it only reorders
+    *which* 92+ bowlers are preferred."""
+    if not role_bias:
+        return pool
+    from services.bowling_service import is_spinner
+    if role_bias == "spin":
+        return [c for c in pool if is_spinner(c.get("bowl_style"))]
+    pace = [c for c in pool if not is_spinner(c.get("bowl_style"))]
+    if role_bias == "pace":
+        return pace
+    if role_bias == "death":
+        # Death specialists: the most accurate + variation-rich seamers. Keep a
+        # small elite subset (still every one a genuine 92+ card) so the bias is
+        # meaningful; the caller tops up from the full pool if it is too small.
+        ranked = sorted(pace, key=lambda c: (c.get("attrs", {}).get("accuracy", 0)
+                                              + c.get("attrs", {}).get("variation", 0)),
+                        reverse=True)
+        return ranked[:max(1, (len(ranked) + 1) // 2)]
+    return pool
+
+
+def pick_bowlers(n, seed, role_bias=None):
     """``(players, shortfall)`` — up to ``n`` distinct 92+ AI bowlers.
 
     Prefers genuine bowling cards; the engine still treats their rating with
-    minimal influence. Never raises on an empty pool.
+    minimal influence. An optional ``role_bias`` (Topic 34 battle conditions —
+    ``pace``/``spin``/``death``) steers *which* 92+ bowlers are picked, but never
+    relaxes the 92+ rule and never causes a shortfall on its own: if the biased
+    subset cannot fill ``n``, the rest is topped up from the full 92+ pool (so
+    ``shortfall`` reflects the true 92+ pool, not the bias). Never raises.
     """
-    pool = [c for c in _pool(BOWL_CATEGORIES) if c["bowl_rating"] >= MIN_OVR] \
+    full = [c for c in _pool(BOWL_CATEGORIES) if c["bowl_rating"] >= MIN_OVR] \
         or _pool(BOWL_CATEGORIES)
-    picks = _draw(pool, n, f"{seed}:bowl")
+    if role_bias:
+        biased = _bias_pool(full, role_bias)
+        picks = _draw(biased, n, f"{seed}:bowl:{role_bias}")
+        if len(picks) < n:                       # top up — never block on a bias
+            seen = {c["pid"] for c in picks}
+            picks += _draw([c for c in full if c["pid"] not in seen],
+                           n - len(picks), f"{seed}:bowl:top")
+    else:
+        picks = _draw(full, n, f"{seed}:bowl")
     shortfall = max(0, n - len(picks))
     if shortfall:
         logger.warning("HitFest bowler pool short by %d (have %d of %d 92+)",
-                       shortfall, len(pool), n)
+                       shortfall, len(full), n)
     return picks, shortfall

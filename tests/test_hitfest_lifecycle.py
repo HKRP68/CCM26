@@ -230,6 +230,53 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
         self.assertIsNone(S.ranked_profile(USERS[0], CHAT))
 
+    def test_casual_condition_is_persisted_and_never_rerolled(self):
+        # Topic 34: a Casual menu pick is honoured, stamped with cond_v, applied
+        # to the pitch, and never re-rolled once committed.
+        from services import hitfest_service as S
+        b = self._new_battle(overs=1)
+        b["state"]["condition"] = "spin_attack"      # host's Casual pick
+        S.save(b, b["status"], b["deadline"])
+        mid = self._drive(b["id"], stop_at="active")
+        st = mid["state"]
+        self.assertEqual(st.get("condition"), "spin_attack")
+        self.assertEqual(st.get("cond_v"), 1)
+        self.assertEqual(st.get("pitch"), "Dusty")   # condition set the surface
+        # Re-running next_phase cannot re-pick (guarded by cond_v).
+        before = st.get("condition")
+        S.next_phase(S.load(battle_id=b["id"]), int(time.time()))
+        self.assertEqual(S.load(battle_id=b["id"])["state"].get("condition"), before)
+        S.save(mid, "cancelled", 0)
+
+    def test_ranked_condition_is_controlled_and_ranked_safe(self):
+        # Topic 34: Ranked ignores any menu pick and draws from the ranked-safe
+        # subset (never nightmare_over / full_toss_festival).
+        from services import hitfest_service as S
+        from services import hitfest_conditions as COND
+        b = self._new_battle(overs=1)
+        b["state"]["ranked"] = True
+        b["state"]["condition"] = "nightmare_over"   # must be ignored for ranked
+        S.save(b, b["status"], b["deadline"])
+        mid = self._drive(b["id"], stop_at="active")
+        self.assertIn(mid["state"].get("condition"), COND.RANKED_SAFE)
+        S.save(mid, "cancelled", 0)
+
+    def test_condition_keeps_bowlers_92plus_and_shares_one_schedule(self):
+        # Topic 34: a bowler-bias condition never drops below 92+ (tops up from
+        # the full pool when the biased type is short), and the prepared schedule
+        # is the single shared challenge every manager faces that round.
+        from services import hitfest_service as S
+        b = self._new_battle(overs=1)
+        b["state"]["condition"] = "pace_assault"
+        S.save(b, b["status"], b["deadline"])
+        mid = self._drive(b["id"], stop_at="active")
+        st = mid["state"]
+        self.assertTrue(st.get("schedule"))
+        self.assertEqual(len(st["schedule"]), st["overs"])   # one entry per round
+        for bl in st["bowlers"]:
+            self.assertGreaterEqual(bl["rating"], 92)        # 92+ preserved
+        S.save(mid, "cancelled", 0)
+
     def test_allocation_gives_real_distinct_trios_and_opens_innings(self):
         # Topic 9: each manager gets three real 92+ cricketers with distinct
         # identities; Topic 13: the first manager's innings is open at `active`.

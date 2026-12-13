@@ -150,10 +150,15 @@ def allocate(state, seed):
     than ever allocating below 92. Idempotent.
     """
     from services import hitfest_players as P
+    from services import hitfest_conditions as COND
     n_players = len(state["players"])
     n_rounds = state.get("overs", 1)
+    # Topic 34: a battle condition may bias the 92+ bowler pick (pace/spin/death).
+    # The bias never relaxes 92+ and never blocks allocation (pick_bowlers tops up
+    # from the full 92+ pool), so the elite-pool guarantee is unchanged.
+    role_bias = COND.effects(state.get("condition")).get("bowler_bias")
     trios, trio_short = P.pick_trios(n_players, seed)
-    bowlers, bowl_short = P.pick_bowlers(max(1, n_rounds), seed)
+    bowlers, bowl_short = P.pick_bowlers(max(1, n_rounds), seed, role_bias=role_bias)
     shortfall = {"trio": trio_short, "bowl": bowl_short}
     state["alloc_shortfall"] = shortfall
     state["alloc_seed"] = seed
@@ -301,23 +306,45 @@ def start(state, now):
     state.update(round=0, index=0, over=[], double=False, started=now,
                  v=SCHEMA_VERSION)
     state.setdefault("engine", "legacy")
+    # Topic 34: a committed battle condition sets the effective pitch for the
+    # whole battle (one source of truth — allocate/start/resolve all read
+    # state["pitch"]) and may bias the prepared pace lengths. The condition was
+    # chosen + persisted before allocation; applying its pitch here keeps the
+    # record self-contained. No condition → the default flat deck, unchanged.
+    from services import hitfest_conditions as COND
+    from services import super_over_auto_choices as C
+    from services.bowling_service import get_delivery_options
+    eff = COND.effects(state.get("condition"))
+    if eff.get("pitch"):
+        state["pitch"] = eff["pitch"]
     state.setdefault("pitch", DEFAULT_PITCH)
     pitch = state.get("pitch", DEFAULT_PITCH)
+    length_bias = eff.get("lengths")
+    length_p = eff.get("length_p", 0.0)
+    cond_rng = random.Random(f"{state.get('alloc_seed')}:cond:sched")
     bowlers = state.get("bowlers") or []
     # One prepared bowling challenge per round, built from the REAL 92+ bowler for
     # that round. Every manager in the round faces the same prepared sequence
     # (equivalent challenge); outcomes stay independent. Persisted, so a later DB
     # edit cannot change the record.
-    from services import super_over_auto_choices as C
     schedule = []
     for i in range(state["overs"]):
         bowler = bowlers[i % len(bowlers)] if bowlers else None
         style = (bowler or {}).get("bowl_style", "Medium Pacer")
         hand = (bowler or {}).get("bowl_hand", "Right")
         name = (bowler or {}).get("name", "AI Bowler")
+        # Valid pace lengths for this bowler, for the optional condition bias
+        # (spinners use variations, not lengths, so the length bias is skipped).
+        opts = get_delivery_options(style, hand)
+        valid_lengths = [] if opts.get("is_spinner") else list(opts.get("lengths") or [])
+        bias_here = [ln for ln in (length_bias or ()) if ln in valid_lengths]
         balls, hist = [], []
         for _ in range(6 + MAX_EXTRA_DELIVERIES):
             v, l = C.choose_delivery(style, hand, pitch, hist)
+            # Bounded, deterministic length bias: with probability ``length_p``
+            # steer this ball toward one of the condition's preferred lengths.
+            if bias_here and length_p and cond_rng.random() < length_p:
+                l = cond_rng.choice(bias_here)
             balls.append([v, l])
             hist.append(dict(legal=True, runs=0, variation=v, length=l))
         schedule.append(dict(kind=_bowling_kind(style), name=name, style=style,
@@ -592,12 +619,14 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
             repeat += 1
         else:
             break
+    from services import hitfest_conditions as COND
     oc = B.resolve(
         batter_card, bowler_card, pitch, shot=shot, variation=variation, length=length,
         legal=inn["legal"], runs=inn["runs"], wickets=inn["wkts"],
         balls_faced=se["balls"], batter_runs=se["runs"],
         free_hit=_free_hit_over(over), delivery_repeat=repeat,
-        history=history, striker_key=se["i"])
+        history=history, striker_key=se["i"],
+        boundary_reference=COND.boundary_reference(state.get("condition")))
     t = oc.get("type")
     runs = int(oc.get("runs") or 0)
     is_wicket = bool(oc.get("batter_out")) or t == "wicket"
