@@ -1,3 +1,46 @@
+## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
+
+Branch `ccr-a2dc84c0-w782o7`. Documentation + delivery only; no code change.
+
+- **Phasing report (topic 46)** added to `docs/HITFEST.md` top matter: the five
+  phases (core engine/lifecycle 1–13; live presentation 14–24; stats/records
+  25–28; progression 29–33; advanced/operational 34–45), all shipped and
+  independently reviewable. **Still DISABLED and explicitly named:** Arcade power
+  cards (topic 35, `hitfest.power_cards_enabled` default False, force-off in
+  Ranked, `modified=1` records quarantined) and the ten experimental modes
+  (topic 6, `enabled=False`): last_man_standing, knockout, king_of_the_hill, duo,
+  target_crusher, rivalry, six_or_nothing, mega, solo_practice, surprise. Only
+  the four built-ins are selectable.
+- **`docs/HITFEST.md` rewritten preamble (topic 47)** — replaced the stale
+  "preview" header (which still described synthetic players / three wickets / a
+  separate control message) with a comprehensive 2.0 overview: design contract,
+  phasing, command surface, deployment & configuration, rollback pointer, and
+  known limitations/risks. The detailed per-topic sections below are kept as the
+  reference (and flagged as superseded where they describe preview behaviour).
+- **Separate user-facing command guide (topic 47):** `docs/HITFEST_GUIDE.md`
+  (new) — player-facing quick start, formats, per-ball guidance, the full command
+  table, spectator actions, the final-screen buttons and "good to know". Verified
+  against the code (final keyboard rows and the spectator reaction line match
+  `handlers/hitfest.py`).
+- **No undocumented env vars (topic 47):** confirmed the ONLY env var HitFest
+  reads is `HITFEST_ENABLED` (grep of `handlers/hitfest.py` + `services/hitfest_*`
+  + `admin_hitfest.py`); `official_group_id()` reads bot config, not an env var.
+  Documented explicitly, with the `allowed()` gate and the `hitfest.*` config
+  block (admin-editable; 92+ read-only).
+- **Calibration results** cross-linked to `docs/HITFEST_CALIBRATION.md`.
+- **PR:** opened from `ccr-a2dc84c0-w782o7` (see the PR body for the full
+  implementation summary, files, migrations, commands, calibration, protection
+  coverage, test results, deployment, rollback, limitations). **Not merged, not
+  deployed** — awaiting approval, per the contract.
+
+**Files:** `docs/HITFEST.md` (preamble rewrite + phasing/deployment/env/rollback/
+limitations), `docs/HITFEST_GUIDE.md` (new).
+
+**Status:** Topics 44–47 complete. Nothing is merged or deployed. The only open
+decision for the user is whether to merge the PR and enable in production.
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topic 45): comprehensive testing + simulation calibration
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topic 44). No production code changed —

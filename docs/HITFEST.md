@@ -1,11 +1,134 @@
-# CMU HitFest (preview)
-Set HITFEST_ENABLED=1 and enable Community Arena with an official group to opt in. Restart the bot. /hitfest or /batbattle creates a setup, /hitcancel cancels, /hitrules explains scoring, /hitstats and /hittop show completed results. No DMs. Default off.
+# CMU HitFest 2.0 — "Unleash the Madness"
 
-Classic and Street are separate rulesets; Street is an adaptation, not official ISPL. 1/2/3/5 overs, 2–10 registered users, 30 seconds per turn. Equal synthetic AI and batter ratings. Three wickets ends an innings. Street: approximately 10–15% of sixes become nines, optional Double Trouble on one normal over (>=10 doubles, <10 floors half), Swing Ball on round 2 of 3/5-over games, Powerplay on round 1 of 5-over games. Automatic deliveries after timeout; a maximum of twelve extras per over protects turn progression. Top three share podium slots when tied; CXP only for >=50% manual legal deliveries; max five credited battles per day plus existing CXP caps.
+HitFest is an isolated, entertainment-first batting competition inside the CCM26
+cricket bot. It runs turn-based elite-player batting battles in one official
+group, keeps its own records, and never affects normal CMU gameplay, standings or
+the cricket records. This file is the **technical reference** (architecture,
+lifecycle, every topic's design, operations); the **player-facing command guide**
+is `docs/HITFEST_GUIDE.md`; the **measured probability calibration** is
+`docs/HITFEST_CALIBRATION.md`.
 
-Scores are isolated. One live battle per group. Existing protected matches and community games block creation/start, and automatic Community Arena games skip active HitFest. Callback ownership and revision enforced in handler; only lobby join/leave are open. Creator/group admin may cancel, but cannot bat for another manager.
+> This document supersedes the original "preview" notes. Where an older section
+> below describes preview behaviour (synthetic players, a three-wicket round, a
+> separate control message), it is kept only as historical/topic context — the
+> shipped 2.0 behaviour is: **real 92+ OVR cricketers only, two wickets per
+> round, six legal balls, one canonical message with native buttons.**
 
-Preview limitations: no website admin configuration, own-roster mode, player database bowling names, per-format record views, achievements or advanced scorecard export. Timer starts after the turn controls are published; slow message updates within an over may still reduce available manual time. The rich scorecard includes standings, and buttons are in a separate native control message. Review and test on staging before enabling.
+## What it is (design contract)
+
+Entertainment-first; all real batting/bowling players are **92+ OVR** CMU
+cricketers with **minimal rating influence** (ratings are compressed toward a
+narrow band, so identity ≠ advantage — see `docs/HITFEST_CALIBRATION.md` §3).
+Standard HitFest uses **six legal balls and two wickets per round**, tactical
+**Super Over V4** mechanics, and a **~70% conditional attacking-shot boundary
+reference**. Presentation is one compact canonical Telegram message with native
+inline buttons outside the text, proper callback ownership, and no duplicate
+processing. State is persistent / atomic / versioned; rewards and statistics are
+idempotent. HitFest is isolated from CMU **except** for global match protection
+(a manager in a HitFest battle is "busy" to every CMU mode, and vice-versa).
+
+## Implementation phasing (independently reviewable)
+
+All five implementation phases are **shipped** on the development branch:
+
+1. **Core engine & lifecycle** (topics 1–13) — state machine, real 92+ trios,
+   minimal ratings, Arcade V4 resolver, tactical shots, proper Super Over rules.
+2. **Live presentation & engagement** (topics 14–24) — ball-by-ball turns, the
+   Live Battle Centre renderer, rich text, pins, polls, spectators, drama,
+   commentary, live intel, fair order, final podium.
+3. **Statistics & records** (topics 25–28) — manager fact table, Records Centre,
+   career profile, rivalry.
+4. **Progression & competition** (topics 29–33) — Ranked RP, achievements/titles,
+   daily/weekly challenges, weekly championship, prediction stats.
+5. **Advanced & operational** (topics 34–45) — random conditions, (disabled)
+   power cards, highlights/replay, rematch, web admin dashboard + bot-executed
+   action queue, ownership/persistence/recovery/isolation hardening, migration &
+   backward compatibility, and simulation calibration.
+
+**Still DISABLED by default (not fully validated — do not enable without
+review):**
+
+- **Arcade power cards** (topic 35) — all six implemented but gated behind
+  `hitfest.power_cards_enabled` (default **False**) and force-off in Ranked;
+  power-card battles are recorded `modified=1` and quarantined from every
+  standard/ranked/championship record. Standard resolution is byte-identical with
+  the flag off.
+- **Experimental modes** (topic 6), declared but `enabled=False`: Last Man
+  Standing, Knockout Battle, King of the Hill, Duo Battle, Target Crusher,
+  Rivalry Battle, Six or Nothing, Mega HitFest, Solo Practice, Surprise Battle.
+  Only the four built-ins are selectable: **Super Over (1), Power Bash (2),
+  Boundary Blitz (3), Street Mayhem (5, arcade).**
+
+## Commands
+
+`/hitfest` (alias `/batbattle`) open/create a battle · `/hitcancel` cancel ·
+`/hitrules` rules · `/hitrecords` (alias `/hittop`) Records Centre · `/hitstats`
+career profile · `/hitvs` rivalry · `/hitranked` ranked profile & leaderboard ·
+`/hittitles` equip titles · `/hitchallenges` daily/weekly challenges ·
+`/hitchampions` (alias `/hitweekly`) weekly championship · `/hitpredictstats`
+prediction stats · `/hitreplay` replay. No DMs — group only. Full player-facing
+descriptions are in `docs/HITFEST_GUIDE.md`.
+
+## Deployment & configuration
+
+- **Environment variable (the ONLY one HitFest reads):** `HITFEST_ENABLED` —
+  set to `"1"` to allow HitFest; any other value (default `"0"`) disables it
+  everywhere. There are **no other, undocumented HitFest environment variables**.
+- **Gate (`handlers/hitfest.allowed(chat)`):** HitFest is live in a chat only
+  when `HITFEST_ENABLED == "1"` **and** the chat is the configured official group
+  (`official_group_id()` from the bot config, not an env var) **and**
+  `community_config_service.is_enabled()` (Community Arena is on). With any of
+  these off, `/hitfest` and every `hf:`/`hfr:` callback refuse, and the sweeper
+  cancels any live battle in a now-disabled chat (freeing the global slot).
+- **Config (`hitfest.*`, admin-editable via the web dashboard, topic 38):**
+  registration/ready/timeout durations, max participants, formats, ranked/casual,
+  rewards & CXP caps, poll/pin options, commentary/GIF frequency, conditions,
+  challenges, championship, `power_cards_enabled` (default False), week timezone,
+  AFK policy. The **92+ requirement is read-only and not editable**. Config
+  changes never alter an ongoing battle's frozen ruleset.
+- **Database:** ten isolated tables (auto-created via `create_all`):
+  `hitfest_battles`, `hitfest_manager_stats`, `hitfest_manager_profiles`,
+  `hitfest_ranked_events`, `hitfest_achievements`, `hitfest_challenges`,
+  `hitfest_predictions`, `hitfest_championships`, `hitfest_admin_actions`,
+  `hitfest_recovery_events`. On an **existing** database,
+  `database._migrate_add_columns()` ALTER-adds the two fact-table columns added
+  after the table first shipped (`hitfest_manager_stats.modified`,
+  `hitfest_manager_stats.has_rounds`; both additive, safe defaults). No CMU table
+  is changed.
+- **`poll_answer` update:** per-user prediction stats need `poll_answer` in the
+  bot's `allowed_updates` (added in `bot.py`); the scoped `PollAnswerHandler`
+  records only HitFest prediction polls.
+- **Rollout:** enable on staging first (`HITFEST_ENABLED=1`, Community Arena on,
+  official group set), restart the bot, run `python -m tools.hitfest_calibration`
+  to confirm the probability shape, exercise a battle, then enable in production.
+
+## Rollback
+
+See the detailed, safe rollback steps in **"Migration & backward compatibility
+(Topic 44)"** below. In short: set `HITFEST_ENABLED=0` to disable instantly;
+HitFest's tables are isolated and its fact table is derived (rebuildable via
+`hitfest_service.backfill`); legacy `state_json` is never modified; and reverting
+the code is safe because the added columns are additive with defaults. No
+destructive step is ever taken.
+
+## Known limitations & risks
+
+- **No live client here.** Poll/pin/button/web and cross-client visuals are
+  proven by FakeBot/unit/route tests, not live-client screenshots; verify on a
+  real client during staging.
+- **70% is a conditional reference**, not a guaranteed rate — measured ~66–70%
+  on the favourable cell and lower on bowler-friendly decks (by design;
+  `docs/HITFEST_CALIBRATION.md`).
+- **Ranked anti-exploit** cannot fully defeat determined alt-account collusion
+  without identity signals the bot lacks (documented, topic 29); mitigated by
+  eligibility gates, ledger idempotency and familiarity damping.
+- **Power cards & experimental modes are unvalidated** and stay disabled.
+- **Global match protection** has a theoretical simultaneous-start race (the
+  same inference-based property the existing CMU design has); mitigated by the
+  per-chat asyncio lock and the optimistic revision lock.
+- **Pre-existing test failures** unrelated to HitFest: 5 in the Super Over suite
+  (tournament-result recording / finalization latency), present on the base
+  commit; HitFest's shared ball path is byte-unchanged.
 
 ## HitFest 2.0 — lifecycle and engine (topics 1–4)
 
