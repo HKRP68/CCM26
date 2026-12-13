@@ -18,6 +18,7 @@ from services import hitfest_stats as ST
 from services import hitfest_achievements as ACH
 from services import hitfest_conditions as COND
 from services import hitfest_powercards as PWR
+from services import hitfest_highlights as HL
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
@@ -1143,7 +1144,12 @@ async def callback(update,context):
             await q.answer(_records_text(chat), show_alert=True)
             return
         if action == "replay":
-            await q.answer(_replay_text(b), show_alert=True)
+            # Topic 36: open the paginated replay (page 0 = numbered highlights,
+            # later pages = the committed ball-by-ball log) as a fresh owner-locked
+            # message — re-displayed from stored evidence, never re-simulated.
+            blocks, fallback, markup = _replay_view(chat, uid, bid, 0)
+            await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+            await q.answer("Replay opened below.")
             return
         if action == "share":
             if state.get("shared"):
@@ -1910,6 +1916,73 @@ async def ranked(update, context):
     await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
 
 
+# ── Highlights & replay (Topic 36) ───────────────────────────────────────────
+# A paginated, owner-locked `hfr:` screen that re-displays a completed battle's
+# committed evidence — page 0 is the numbered highlights, later pages are the
+# ball-by-ball log, N per page. Nothing is re-simulated: every line is read
+# straight from the stored deliveries, so the group is never flooded with
+# per-delivery posts.
+_REPLAY_PAGE = 10
+
+
+def _replay_view(chat, owner_tg, bid, page):
+    b = S.load(battle_id=bid)
+    if not b or (chat is not None and b["chat"] != chat):
+        return ([R.heading("🎬 HITFEST REPLAY", 3),
+                 R.paragraph("That battle's replay isn't available here.")],
+                "🎬 HITFEST REPLAY\nThat battle's replay isn't available here.",
+                InlineKeyboardMarkup([]))
+    s = b["state"]
+    balls = HL.replay_balls(s)
+    pages = 1 + ((len(balls) + _REPLAY_PAGE - 1) // _REPLAY_PAGE)   # page 0 = highlights
+    page = max(0, min(int(page), pages - 1))
+    blocks, lines = [], []
+    _two_line(blocks, lines, f'🎬 HITFEST #{b["id"]} REPLAY', head=3)
+    if page == 0:
+        reel = HL.highlights(s)
+        _two_line(blocks, lines, "MATCH HIGHLIGHTS", head=4)
+        if reel:
+            for i, line in enumerate(reel, 1):
+                _two_line(blocks, lines, _esc(f'{i}. {line}'))
+        else:
+            _two_line(blocks, lines, "No highlights recorded.")
+        _two_line(blocks, lines, _esc(
+            f'Ball-by-ball replay follows ({len(balls)} deliveries).'))
+    else:
+        start = (page - 1) * _REPLAY_PAGE
+        chunk = balls[start:start + _REPLAY_PAGE]
+        _two_line(blocks, lines, _esc(f'BALL-BY-BALL · {start + 1}–{start + len(chunk)}'), head=4)
+        for r in chunk:
+            _two_line(blocks, lines, _esc(HL.ball_line(r)))
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("‹ Prev", callback_data=_hfr(owner_tg, "rp", bid, page - 1)))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("Next ›", callback_data=_hfr(owner_tg, "rp", bid, page + 1)))
+    markup = InlineKeyboardMarkup([nav]) if nav else InlineKeyboardMarkup([])
+    return blocks, "\n".join(lines), markup
+
+
+async def replay(update, context):
+    """`/hitreplay [id]` — open the paginated replay of a completed battle
+    (the chat's latest completed battle when no id is given)."""
+    chat = update.effective_chat.id
+    if not allowed(chat):
+        return
+    bid = None
+    if context.args:
+        try:
+            bid = int(context.args[0])
+        except (ValueError, TypeError):
+            bid = None
+    b = S.load(battle_id=bid) if bid is not None else S.latest_completed(chat)
+    if not b or b["chat"] != chat or b["status"] != "completed":
+        await context.bot.send_message(chat, "No completed HitFest battle to replay yet.")
+        return
+    blocks, fallback, markup = _replay_view(chat, update.effective_user.id, b["id"], 0)
+    await R.send_rich_message(context.bot, chat, blocks, fallback, reply_markup=markup)
+
+
 # ── Achievements & career titles (Topic 30) ──────────────────────────────────
 
 def _titles_view(chat, owner_tg):
@@ -2161,6 +2234,8 @@ async def records_callback(update, context):
             view = _profile_view(chat, owner, int(parts[1]), parts[2])
         elif screen == "rk":
             view = _ranked_view(chat, owner, int(parts[1]))
+        elif screen == "rp":
+            view = _replay_view(chat, owner, int(parts[1]), int(parts[2]))
         elif screen == "ti":
             view, alert = _titles_equip(chat, owner, parts[1], int(parts[2]))
         else:
@@ -2186,6 +2261,7 @@ def register(app):
     app.add_handler(CommandHandler("hitchallenges",challenges))
     app.add_handler(CommandHandler(["hitchampions","hitweekly"],champions))
     app.add_handler(CommandHandler("hitpredictstats",predict_stats))
+    app.add_handler(CommandHandler("hitreplay",replay))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     # Records spectator predictions on the HitFest winner poll only (the handler

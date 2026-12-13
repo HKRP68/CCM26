@@ -546,3 +546,29 @@ button in the handler.
   `career()` add `modified == 0`; `apply_ranked` refuses a modified battle). So a
   power-card game never contaminates standard Super Over records; a future opt-in
   Arcade view can surface the modified rows on their own.
+
+## Topic 36 — Highlights & replay
+
+Replay re-displays a completed battle's **committed evidence**; it never
+re-simulates. Each delivery already stores outcome/runs/legal/manual/shot/
+batter(index)/round/seq/source/variation/length; Topic 36 adds the battle-level
+probability-model stamp (`state["model"]`) and a per-delivery confidence snapshot
+(`delivery["conf"]` = the striker's runs/balls going into the ball). Bowler
+identity is recovered from `state["schedule"][round]`. Together these make the
+stored log self-contained for replay.
+
+- **`services/hitfest_highlights.py`** (pure): `highlights(state)` → an ordered,
+  evidence-gated reel (consecutive-six bursts, both-wickets-lost overs with the
+  bowler named, Perfect 36 / six-sixes, a decisive final-ball boundary, the
+  biggest over, and the champion + victory margin — capped at `MAX_HIGHLIGHTS`).
+  `replay_balls(state)` → every committed delivery as ordered display rows;
+  `ball_line(row)` → a compact one-line rendering. Nothing is fabricated and
+  nothing is recomputed.
+- **Paginated replay screen** (`handlers/hitfest._replay_view`, `hfr:` screen
+  `rp`): page 0 is the numbered highlights, later pages are the ball-by-ball log
+  (`_REPLAY_PAGE` per page) with `[‹ Prev][Next ›]` native nav. Owner-locked and
+  stateless (no DB write). The final card's `[🎬 Replay]` button opens it as a
+  fresh owner-locked message instead of flooding the group with per-ball posts.
+- **`/hitreplay [id]`** opens the replay of a completed battle (the chat's latest
+  completed battle when no id is given), via the new one-row
+  `hitfest_service.latest_completed(chat)` helper (never a `history()` scan).

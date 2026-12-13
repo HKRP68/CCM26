@@ -230,6 +230,47 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
         self.assertIsNone(S.ranked_profile(USERS[0], CHAT))
 
+    def test_completed_battle_has_replay_evidence_and_highlights(self):
+        # Topic 36: a completed battle carries the self-contained replay evidence
+        # (the model stamp + per-delivery confidence), yields a numbered highlights
+        # reel, and renders a paginated replay that NEVER re-simulates a ball.
+        from unittest import mock
+        from services import hitfest_service as S
+        from services import hitfest_highlights as HL
+        from handlers import hitfest as H
+        b = self._new_battle(overs=2)
+        done = self._drive(b["id"])
+        self.assertEqual(done["status"], "completed")
+        st = done["state"]
+        # Evidence: the probability model version is stamped once for the battle,
+        # and every committed delivery carries its confidence snapshot.
+        self.assertTrue(st.get("model"))
+        all_deliveries = [d for p in st["players"] for d in p.get("deliveries", [])]
+        self.assertTrue(all_deliveries)
+        self.assertTrue(all("conf" in d for d in all_deliveries))
+        # Highlights are evidence-gated and end on the champion/standings line.
+        reel = HL.highlights(st)
+        self.assertTrue(reel)
+        self.assertTrue(reel[-1].startswith(("Champion crowned", "Honours shared")))
+        # The latest-completed helper loads exactly this battle (no history scan).
+        latest = S.latest_completed(CHAT)
+        self.assertEqual(latest["id"], done["id"])
+        # The replay screen renders from stored deliveries with the engine made to
+        # explode on any resolve — proving replay is pure re-display.
+        rows = HL.replay_balls(st)
+        self.assertEqual(len(rows), len(all_deliveries))
+        with mock.patch("services.hitfest_ball.resolve",
+                        side_effect=AssertionError("replay must not re-simulate")):
+            blocks0, fb0, mk0 = H._replay_view(CHAT, 970_100_001, done["id"], 0)
+            blocks1, fb1, mk1 = H._replay_view(CHAT, 970_100_001, done["id"], 1)
+        self.assertIn("HIGHLIGHTS", fb0)
+        self.assertIn("BALL-BY-BALL", fb1)
+
+    def test_replay_view_rejects_a_foreign_or_missing_battle(self):
+        from handlers import hitfest as H
+        blocks, fb, mk = H._replay_view(CHAT, 970_100_001, 9_999_999, 0)
+        self.assertIn("isn't available", fb)
+
     def test_casual_condition_is_persisted_and_never_rerolled(self):
         # Topic 34: a Casual menu pick is honoured, stamped with cond_v, applied
         # to the pitch, and never re-rolled once committed.

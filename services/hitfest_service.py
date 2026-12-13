@@ -140,6 +140,18 @@ def history(chat):
         s.close()
 
 
+def latest_completed(chat):
+    """The chat's most recent completed battle (one row), for replay — never the
+    whole ``history`` scan. ``None`` when the chat has no completed battle."""
+    s = get_session()
+    try:
+        row = (s.query(HitFestBattle).filter_by(chat_id=chat, status="completed")
+               .order_by(HitFestBattle.id.desc()).first())
+        return snapshot(row) if row else None
+    finally:
+        s.close()
+
+
 def begin(b, now):
     """Close registration and enter the lifecycle (REGISTRATION → REGISTRATION
     CLOSED). The sweeper then drives allocation, ready check, prediction and

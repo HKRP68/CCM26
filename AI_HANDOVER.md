@@ -68,7 +68,38 @@ gain only additive, default-preserving HitFest-local wiring.
     HitFest run **167 passed** (152 + 15). Standard resolution byte-identical;
     arcade calibration unaffected; shared engine byte-unchanged.
 
-- **Pending**: topics 36 (highlights/replay), 37 (rematch), 38 (admin dashboard).
+- **Topic 36 — Highlights & replay (done)**
+  - `services/hitfest_highlights.py` (new, pure): `highlights(state)` builds an
+    ordered, evidence-gated reel from committed data only — consecutive-six bursts
+    (`SIX_BURST_MIN=3`), both-wickets-lost overs (bowler named from the schedule),
+    Perfect 36 / six-sixes overs, a decisive final-ball boundary + biggest over
+    (via `hitfest_drama.match_awards`), and the champion + victory margin from
+    `E.standings` — capped at `MAX_HIGHLIGHTS=8`, ties shown as "Honours shared".
+    `replay_balls(state)` returns every committed delivery as ordered display rows
+    (round/seq/batter/bowler/shot/variation/length/outcome/runs/raw_runs/source/
+    card/conf); `ball_line(row)` renders one compact line. Nothing recomputed.
+  - Replay evidence (additive, default-preserving): `hitfest_engine.start()` stamps
+    `state["model"] = hitfest_arcade.TACTICAL_MODEL`; `_apply_delivery` stores
+    `delivery["conf"]` (striker runs/balls before the ball); `_resolve_v4` passes
+    `conf=f'{se["runs"]}/{se["balls"]}'`. Bowler identity recovered from
+    `state["schedule"][round]`. Older records read fine (`.get`).
+  - `services/hitfest_service.py`: `latest_completed(chat)` — one-row load of the
+    chat's most recent completed battle (never a `history()` scan).
+  - `handlers/hitfest.py`: `_replay_view(chat, owner_tg, bid, page)` + `hfr:` screen
+    `rp` (page 0 = numbered highlights, later pages = ball-by-ball, `_REPLAY_PAGE=10`,
+    owner-locked, stateless); the final card's `hf:` `replay` action opens it as a
+    fresh owner-locked message (no per-ball flooding); `/hitreplay [id]` command.
+    `_replay_text` kept (still used by one test).
+  - Tests: `tests/test_hitfest_highlights.py` (new, 12 pure — bursts, Perfect 36,
+    champion margin singular/plural, tie, cap, replay ordering/identity,
+    **replay never re-simulates** via a `hitfest_ball.resolve` that raises) + 2 DB
+    lifecycle (completed battle carries model+conf evidence, highlights end on the
+    champion line, `latest_completed` loads it, `_replay_view` renders pages 0/1
+    with the engine patched to explode; foreign/missing battle rejected). Full
+    HitFest run **181 passed** (167 + 14). Shared engine/arcade byte-unchanged;
+    standard resolution byte-identical.
+
+- **Pending**: topics 37 (rematch), 38 (admin dashboard).
 
 ---
 

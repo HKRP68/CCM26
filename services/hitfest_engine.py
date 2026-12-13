@@ -350,6 +350,12 @@ def start(state, now):
         schedule.append(dict(kind=_bowling_kind(style), name=name, style=style,
                              hand=hand, bowler=bowler, balls=balls))
     state["schedule"] = schedule
+    # Topic 36: stamp the probability model version once (replay evidence). The
+    # per-round bowler identity lives in the schedule; the per-ball striker form
+    # (conf) is stored on each delivery — together enough to replay without
+    # re-simulating.
+    from services import hitfest_arcade as _ARC
+    state["model"] = _ARC.TACTICAL_MODEL
     # Topic 35: when the isolated Arcade power-card ruleset is active for this
     # battle (config-enabled + Casual — the service set state["power_cards"]),
     # give every manager the equal card hand. Standard battles never set the flag
@@ -424,7 +430,7 @@ def _maybe_nine(state, outcome, runs):
 def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
                     is_wicket=None, is_four=None, is_six=None, is_nine=None,
                     variation=None, length=None, off_bat=True, batter=None,
-                    how=None, source=None, card=None, raw_runs=None):
+                    how=None, source=None, card=None, raw_runs=None, conf=None):
     """Commit one resolved delivery to the over, the manager aggregate and — when
     a Super Over innings is live (Topic 13) — the striker's scorecard, extras,
     strike rotation and dismissal/replacement.
@@ -462,6 +468,10 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
         delivery["card"] = list(card)
     if raw_runs is not None and raw_runs != runs:
         delivery["raw_runs"] = int(raw_runs)
+    # Topic 36: the striker's form going into the ball (the confidence evidence
+    # HitFest feeds the engine), stored so replay is self-contained.
+    if conf is not None:
+        delivery["conf"] = conf
     p["deliveries"].append(delivery)
     # Miss streak: a timeout extends it, a manual shot clears it. The Auto-play
     # button (a deliberate choice) leaves the streak untouched.
@@ -674,7 +684,7 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
         is_wicket=is_wicket, is_four=(outcome == "4"), is_six=(outcome == "6"),
         is_nine=(outcome == "9"), variation=variation, length=length,
         off_bat=off_bat, batter=se["i"], how=how, source=source,
-        card=card_fired, raw_runs=raw_runs)
+        card=card_fired, raw_runs=raw_runs, conf=f'{se["runs"]}/{se["balls"]}')
 
 
 def over_done(state):
