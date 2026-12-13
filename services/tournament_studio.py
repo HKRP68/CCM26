@@ -626,7 +626,7 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
     from services.tournament_match_settings import playoff_settings, is_playoff
 
     config = stage.config
-    rng = Random(f"{config.get('seed', 0)}:{fixtures[0].match_no if fixtures else 0}")
+    rng = Random(f"{config.get('pitch_seed', config.get('seed', 0))}:{fixtures[0].match_no if fixtures else 0}")
     mode = config.get("pitch_mode") or ("fixture" if config.get("pitch") else
                                         tour.pitch_mode or scheduler.PITCH_MODE_HOST)
     if not extending:
@@ -643,6 +643,8 @@ def _assign_conditions(session, tour, stage, fixtures, *, extending=False):
     round_usage = Counter()
     seen_rounds = set()
     for f in history:
+        if f.tournament_stage_id != stage.id:
+            continue
         key = (f.tournament_stage_id, f.round_no)
         if f.pitch_type in scheduler.FIXTURE_PITCHES and key not in seen_rounds:
             seen_rounds.add(key)
@@ -706,6 +708,8 @@ def regenerate_round_pitches(session, tid, position, *, expected_revision, actor
     previous_mode = config.get("pitch_mode") or tour.pitch_mode
     previous_pitch = config.pop("pitch", None)
     config["pitch_mode"] = scheduler.PITCH_MODE_ROUND
+    rng = rng or SystemRandom()
+    config["pitch_seed"] = rng.randrange(2**63)
     if stage.state in {"draft", "locked", "ready", "awaiting qualification"}:
         # Upcoming stages have no fixtures yet; publication will use this mode.
         stage.config = config
@@ -726,7 +730,6 @@ def regenerate_round_pitches(session, tid, position, *, expected_revision, actor
         rounds.setdefault(fx.round_no, []).append(fx)
     if not rounds:
         raise ValueError("No published fixtures to regenerate.")
-    rng = rng or SystemRandom()
     usage = Counter()
     frozen, todo = {}, []
     for no, fixtures in rounds.items():
