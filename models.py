@@ -6503,7 +6503,7 @@ class TournamentPlayerContributionRevision(Base):
 from models_hitfest import (  # noqa: E402,F401
     HitFestBattle, HitFestManagerStat, HitFestManagerProfile, HitFestRankedEvent,
     HitFestAchievement, HitFestChallenge, HitFestPrediction, HitFestChampionship,
-    HitFestAdminAction,
+    HitFestAdminAction, HitFestRecoveryEvent,
 )
 
 

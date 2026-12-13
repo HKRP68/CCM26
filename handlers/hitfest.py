@@ -20,10 +20,19 @@ from services import hitfest_conditions as COND
 from services import hitfest_powercards as PWR
 from services import hitfest_highlights as HL
 from services import hitfest_admin as ADM
+from services import hitfest_recovery as RECV
 from services import button_access as BA
 
 logger = logging.getLogger(__name__)
 _locks = {}
+
+# Topic 42: the epoch at which THIS bot process started. A per-ball deadline that
+# elapsed *before* this marker lapsed while the bot was DOWN (not during live
+# play), so the sweeper grants a single fresh shot clock for that verified
+# downtime incident rather than auto-playing a timeout miss. The marker doubles as
+# the incident id for persistent, per-incident deduplication of the grace (one
+# grace per boot, re-granted only on a genuinely new process start).
+_BOOT_AT = int(time.time())
 
 # Lifecycle phases the compact scorecard renders between registration and play.
 _PRE_PLAY = ("reg_closed", "allocation", "ready_check", "prediction", "batting_order")
@@ -1446,6 +1455,31 @@ _LIVE = ("setup", "registration", "reg_closed", "allocation", "ready_check",
          "interrupted", "recovery")
 
 
+def _downtime_grace(b):
+    """Topic 42 — verified-downtime detection + per-incident deduplication.
+
+    Returns True when this battle's elapsed deadline lapsed while the bot was
+    DOWN — i.e. the deadline predates this process boot (``_BOOT_AT``) — and no
+    recovery allowance has yet been applied for this downtime incident. It then
+    marks the committed state as graced for the current boot, so the allowance is
+    granted exactly ONCE per verified downtime incident (persistent, since the
+    caller saves state; re-granted only on a genuinely new process start), never
+    once per battle and never twice within one outage. The caller restores the
+    fresh timer and persists the state.
+
+    Returns False for an ordinary live-play timeout (a deadline that expired
+    AFTER boot — a real AFK miss, which must still be auto-played) and for an
+    incident already graced."""
+    state = b["state"]
+    deadline = b["deadline"]
+    if not deadline or deadline >= _BOOT_AT:
+        return False                               # expired during live play
+    if state.get("recovered_for_boot") == _BOOT_AT:
+        return False                               # already graced this incident
+    state["recovered_for_boot"] = _BOOT_AT
+    return True
+
+
 def _sweep_one(bid):
     b = S.load(battle_id=bid)
     if not b:
@@ -1454,6 +1488,13 @@ def _sweep_one(bid):
     st = b["status"]
     if st in _LIVE and not allowed(b["chat"]):
         S.save(b, "cancelled", 0)
+    elif st in ("active", "round_done") and not E.active_state_ok(b["state"]):
+        # Topic 42: the committed live-play state is structurally incomplete
+        # (e.g. a partially-written record discovered on restart). Route it to
+        # interrupted — surfaced for admin recovery via the Topic-38 queue —
+        # rather than looping on an exception or inventing a result.
+        if S.transition(b, "interrupted", 0):
+            RECV.record("interrupted", b, f"{st}: incomplete committed state")
     elif st in ("setup", "registration") and now >= b["deadline"]:
         # Registration timed out: auto-start into the lifecycle if it can, else close.
         if st == "registration" and len(b["state"]["players"]) >= 2 and not protected(b["chat"]):
@@ -1466,21 +1507,41 @@ def _sweep_one(bid):
         if not protected(b["chat"]):               # hold live play off a protected game
             S.next_phase(b, now)
     elif st in ("ready_check", "prediction") and now >= b["deadline"]:
-        S.next_phase(b, now)                       # timed holding windows elapsed
-    elif st == "active" and b["deadline"] and now >= b["deadline"]:
-        # A missed delivery: auto-play ONLY this ball (marked auto-played) and
-        # continue — never auto-play the rest of the over for one miss.
-        state = b["state"]
-        E.auto_delivery(state, source="timeout")
-        if E.over_done(state):
-            S.advance(b, now)
+        # Topic 42: if this manager-/spectator-facing window elapsed entirely
+        # while the bot was DOWN, restore ONE fresh full window for this incident
+        # rather than skipping it — nobody could ready up or predict during the
+        # outage. Ordinary elapsed windows just advance.
+        if _downtime_grace(b):
+            S.save(b, st, now + E.PHASE_SECONDS[st])
+            RECV.record("boot_grace", b, f"{st}: fresh window (incident {_BOOT_AT})")
         else:
-            # Configurable AFK handling: after repeated misses fast-forward the
-            # manager's remaining balls on a short clock, still one at a time and
-            # each marked auto-played; otherwise give a fresh full shot clock so a
-            # returning manager keeps control of the next delivery.
-            afk = E.is_afk(E.active(state), afk_misses())
-            S.save(b, "active", (now + afk_seconds()) if afk else 0)
+            S.next_phase(b, now)                   # timed holding windows elapsed
+    elif st == "active" and b["deadline"] and now >= b["deadline"]:
+        state = b["state"]
+        # Topic 42: a shot clock that expired before this process booted lapsed
+        # during DOWNTIME, not live play — grant ONE fresh full shot timer for
+        # this incident (deduplicated by the boot id) and re-stamp it at the next
+        # publish (deadline 0 → fresh window once usable controls are restored),
+        # so a returning manager keeps control of the delivery and is never
+        # charged a timeout miss for server downtime. Resume is from the last
+        # committed delivery; nothing already committed is replayed.
+        if _downtime_grace(b):
+            S.save(b, "active", 0)
+            RECV.record("boot_grace", b, f"active: fresh shot clock (incident {_BOOT_AT})")
+        else:
+            # A missed delivery during live play: auto-play ONLY this ball
+            # (marked auto-played) and continue — never auto-play the rest of the
+            # over for one miss.
+            E.auto_delivery(state, source="timeout")
+            if E.over_done(state):
+                S.advance(b, now)
+            else:
+                # Configurable AFK handling: after repeated misses fast-forward
+                # the manager's remaining balls on a short clock, still one at a
+                # time and each marked auto-played; otherwise give a fresh full
+                # shot clock so a returning manager keeps control of the next ball.
+                afk = E.is_afk(E.active(state), afk_misses())
+                S.save(b, "active", (now + afk_seconds()) if afk else 0)
     elif st in ("results", "rewarding", "awards"):
         S.next_phase(b, now)                       # async reward/award tail
     elif st == "interrupted":
@@ -1489,9 +1550,11 @@ def _sweep_one(bid):
         # Resume live play if it had already started; otherwise close safely. A
         # fresh per-delivery timer is stamped at publish (deadline 0 → re-stamp).
         if b["state"].get("started"):
-            S.transition(b, "active", 0)
+            if S.transition(b, "active", 0):
+                RECV.record("recovered", b, "recovery → active (resumed)")
         else:
-            S.save(b, "cancelled", 0)
+            if S.save(b, "cancelled", 0):
+                RECV.record("cancelled_stale", b, "recovery → cancelled (never started)")
     return S.load(battle_id=bid)
 
 

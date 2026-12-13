@@ -1732,5 +1732,165 @@ class AdminRegistrationSmokeTests(unittest.TestCase):
             self.assertIn(route, rules)
 
 
+class RecoveryTests(unittest.TestCase):
+    """Topic 42: verified-downtime grace + structural guard + recovery routing.
+
+    Drives a battle to live play, then simulates a bot restart by moving the
+    module boot marker ``_BOOT_AT`` relative to the committed shot clock. ``allowed``
+    and ``protected`` are patched so ``_sweep_one`` operates on the test chat
+    (the real gate reads env/config/official-group, out of scope here)."""
+
+    def setUp(self):
+        import handlers.hitfest as H
+        self._H = H
+        self._saved = (H.allowed, H.protected, H._BOOT_AT)
+        H.allowed = lambda chat: True
+        H.protected = lambda chat: False
+
+    def tearDown(self):
+        H = self._H
+        H.allowed, H.protected, H._BOOT_AT = self._saved
+
+    def _active_battle(self, overs=1):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        st = b["state"]
+        st["mode"] = "classic"
+        st["overs"] = overs
+        st["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                         E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, "registration", int(time.time()) + 30)
+        bid = b["id"]
+        for _ in range(200):
+            b = S.load(battle_id=bid)
+            if b["status"] == "active":
+                return bid
+            now = int(time.time())
+            if b["status"] == "registration":
+                S.begin(b, now)
+            else:
+                S.next_phase(b, now)
+        self.fail("battle did not reach active")
+
+    def test_downtime_grace_restores_shot_clock_without_timeout(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from services import hitfest_recovery as RECV
+        from handlers.hitfest import _sweep_one
+        H = self._H
+        bid = self._active_battle()
+        b = S.load(battle_id=bid)
+        deadline = int(time.time()) - 100           # a shot clock...
+        S.save(b, "active", deadline)
+        b = S.load(battle_id=bid)
+        H._BOOT_AT = deadline + 10                   # ...that lapsed BEFORE boot
+        before = E.active(b["state"])["timeouts"]
+        nb = _sweep_one(bid)
+        self.assertEqual(nb["status"], "active")
+        self.assertEqual(nb["deadline"], 0)          # re-stamp a fresh window at publish
+        self.assertEqual(nb["state"].get("recovered_for_boot"), H._BOOT_AT)
+        self.assertEqual(E.active(nb["state"])["timeouts"], before)   # NO miss charged
+        self.assertIn("boot_grace", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_live_play_timeout_auto_plays_exactly_one_ball(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from services import hitfest_recovery as RECV
+        from handlers.hitfest import _sweep_one
+        H = self._H
+        bid = self._active_battle()
+        b = S.load(battle_id=bid)
+        deadline = int(time.time()) - 5
+        S.save(b, "active", deadline)
+        b = S.load(battle_id=bid)
+        H._BOOT_AT = deadline - 50                   # booted BEFORE the deadline → live play
+        nb = _sweep_one(bid)
+        self.assertIsNone(nb["state"].get("recovered_for_boot"))       # not graced
+        self.assertEqual(E.active(nb["state"])["timeouts"], 1)         # exactly one miss
+        self.assertNotIn("boot_grace", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_grace_never_replays_committed_delivery(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from handlers.hitfest import _sweep_one
+        H = self._H
+        bid = self._active_battle()
+        b = S.load(battle_id=bid)
+        st = b["state"]
+        E.simulate(st, "Drive", manual=True)          # one genuinely committed ball
+        active = E.active(st)
+        runs_before = E.total(active)
+        deliv_before = len(active["deliveries"])
+        over_before = len(st["over"])
+        deadline = int(time.time()) - 100
+        S.save(b, "active", deadline)                 # persists the committed ball
+        b = S.load(battle_id=bid)
+        H._BOOT_AT = deadline + 10
+        nb = _sweep_one(bid)
+        active2 = E.active(nb["state"])
+        self.assertEqual(E.total(active2), runs_before)            # nothing replayed
+        self.assertEqual(len(active2["deliveries"]), deliv_before)
+        self.assertEqual(len(nb["state"]["over"]), over_before)
+        self.assertEqual(nb["deadline"], 0)
+
+    def test_incomplete_active_state_routed_to_interrupted(self):
+        from services import hitfest_service as S
+        from services import hitfest_recovery as RECV
+        from handlers.hitfest import _sweep_one
+        bid = self._active_battle()
+        b = S.load(battle_id=bid)
+        b["state"]["index"] = 99                       # structurally impossible → guard
+        S.save(b, "active", int(time.time()) + 30)
+        nb = _sweep_one(bid)
+        self.assertEqual(nb["status"], "interrupted")
+        self.assertIn("interrupted", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_recovery_resumes_started_battle(self):
+        from services import hitfest_service as S
+        from services import hitfest_recovery as RECV
+        from handlers.hitfest import _sweep_one
+        bid = self._active_battle()
+        b = S.load(battle_id=bid)
+        S.transition(b, "interrupted", 0)
+        b = S.load(battle_id=bid)
+        S.transition(b, "recovery", 0)
+        nb = _sweep_one(bid)
+        self.assertEqual(nb["status"], "active")       # started → resumed
+        self.assertEqual(nb["deadline"], 0)            # fresh timer at next publish
+        self.assertIn("recovered", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_recovery_cancels_unstarted_battle(self):
+        from services import hitfest_service as S
+        from services import hitfest_engine as E
+        from services import hitfest_recovery as RECV
+        from handlers.hitfest import _sweep_one
+        b = S.load(chat=CHAT)
+        if b:
+            S.save(b, "cancelled", 0)
+        b = S.create(CHAT, owner=USERS[0])
+        b["state"]["players"] = [E.participant(970_100_001, USERS[0], "Alice"),
+                                 E.participant(970_100_002, USERS[1], "Bob")]
+        S.save(b, "recovery", 0)                        # in recovery with no "started"
+        bid = b["id"]
+        nb = _sweep_one(bid)
+        self.assertEqual(nb["status"], "cancelled")    # unstarted → closed safely
+        self.assertIn("cancelled_stale", [e["kind"] for e in RECV.recent(bid)])
+
+    def test_recovery_events_recorded_and_queryable(self):
+        from services import hitfest_recovery as RECV
+        battle = {"id": 918273, "chat": CHAT, "revision": 7}
+        self.assertIsNotNone(RECV.record("boot_grace", battle, "first"))
+        self.assertIsNotNone(RECV.record("interrupted", battle))
+        self.assertIsNone(RECV.record("not_a_kind", battle))       # unknown kind rejected
+        rows = RECV.recent(918273)
+        self.assertEqual([r["kind"] for r in rows[:2]], ["interrupted", "boot_grace"])
+        self.assertEqual(rows[0]["revision"], 7)
+        self.assertEqual(rows[0]["chat_id"], CHAT)
+
+
 if __name__ == "__main__":
     unittest.main()

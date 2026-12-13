@@ -635,3 +635,34 @@ with the bot's render loop.
   Admin actions (every sensitive action `login_required`, audited via `log_admin`,
   and **enqueue-only**), plus a read-only committed-delivery evidence view. The
   canonical `hitfest` config defaults now live in `community_config_service.DEFAULTS`.
+
+## Restart & recovery (Topic 42)
+
+HitFest is driven entirely by the persistent `state_json` + the 2s sweeper, so a
+bot restart resumes a live battle automatically from the **last committed
+delivery** — nothing committed is ever re-simulated. Topic 42 adds a
+**verified-downtime grace** so a manager is never penalised for server downtime:
+
+- A module boot marker `handlers/hitfest._BOOT_AT = int(time.time())` is the
+  **incident id** for this process. `_downtime_grace(b)` treats a battle whose
+  per-ball `deadline` **predates `_BOOT_AT`** as having lapsed *while the bot was
+  down* (not during live play) and grants a single fresh full shot clock —
+  deduplicated per incident via `state["recovered_for_boot"]` (one grace per
+  verified downtime incident, re-granted only on a genuinely new boot, never twice
+  within one outage, never once per battle).
+- The fresh timer is re-stamped at the next `publish` (grace sets `deadline=0`),
+  so the clean shot clock starts **only once usable controls are restored**. A
+  deadline that lapsed *after* boot is an ordinary AFK miss and still auto-plays
+  exactly one ball. The same one-per-incident grace restores an elapsed
+  `ready_check`/`prediction` window that no one could act in during the outage.
+- `hitfest_engine.active_state_ok(state)` is a cheap, tolerant structural check;
+  an `active`/`round_done` battle whose committed state is incomplete is routed to
+  `interrupted` (surfaced for admin recovery via the Topic-38 queue) rather than
+  crashing or inventing a result.
+- Every autonomous recovery decision is logged to the isolated, append-only
+  `models_hitfest.HitFestRecoveryEvent` table via `services/hitfest_recovery.py`
+  (`record`/`recent`; kinds boot_grace / interrupted / recovered /
+  cancelled_stale), giving a persistent audit trail separate from the admin-action
+  queue and the user economy ledger. Scores, wickets, batting order, player
+  allocations, the prepared bowling schedule and the match reservation all come
+  straight from the committed state, untouched.

@@ -52,7 +52,7 @@ ALLOWED = {
     "prediction": {"batting_order", "cancelled"},
     "batting_order": {"active", "cancelled"},
     "active": {"active", "round_done", "results", "interrupted", "cancelled"},
-    "round_done": {"active", "results", "cancelled"},
+    "round_done": {"active", "results", "interrupted", "cancelled"},
     "results": {"rewarding"},
     "rewarding": {"awards", "completed"},
     "awards": {"completed"},
@@ -115,6 +115,28 @@ def standings(state):
 
 def active(state):
     return state["players"][state["index"]]
+
+
+def active_state_ok(state):
+    """Topic 42: a cheap structural sanity check on a battle the sweeper is about
+    to drive as live play. Returns False when the committed state is incomplete —
+    the sweeper then routes the battle to ``interrupted`` (surfaced for admin
+    recovery) rather than crashing on every tick or inventing a result. Tolerant
+    of v1/v2 legacy records (which keep no ``innings``) and never raises."""
+    try:
+        players = state.get("players")
+        if not isinstance(players, list) or not players:
+            return False
+        index = state.get("index")
+        if not isinstance(index, int) or not (0 <= index < len(players)):
+            return False
+        if not isinstance(state.get("round"), int) or state["round"] < 0:
+            return False
+        if not isinstance(state.get("over"), list):
+            return False
+        return state.get("started") is not None
+    except Exception:
+        return False
 
 
 def over_kind(state):

@@ -709,3 +709,52 @@ def test_final_card_displays_only_actually_credited_rewards():
     # Bob was not credited → no fabricated reward figure against his row.
     bob_row = next(ln for ln in fallback.split("\n") if "Bob — 18" in ln)
     assert "CXP" not in bob_row
+
+
+# ── Topic 42: restart & recovery (pure) ──────────────────────────────────────
+
+def test_active_state_ok_structural_guard():
+    # A validly-started live state passes; every incomplete shape is rejected so
+    # the sweeper routes it to `interrupted` instead of crashing or inventing a
+    # result. Never raises (even on a totally empty state).
+    good = dict(players=[E.participant(1, 1, "A")], index=0, round=0, over=[],
+                started=123)
+    assert E.active_state_ok(good)
+    assert not E.active_state_ok(dict(players=[], index=0, round=0, over=[], started=1))
+    assert not E.active_state_ok(dict(players=[E.participant(1, 1, "A")], index=5,
+                                      round=0, over=[], started=1))      # index oob
+    assert not E.active_state_ok(dict(players=[E.participant(1, 1, "A")], index=0,
+                                      round=0, over=[]))                  # no started
+    assert not E.active_state_ok(dict(players=[E.participant(1, 1, "A")], index=0,
+                                      round=-1, over=[], started=1))      # bad round
+    assert not E.active_state_ok(dict(players=[E.participant(1, 1, "A")], index=0,
+                                      round=0, over="x", started=1))      # over not list
+    assert not E.active_state_ok({})
+
+
+def test_downtime_grace_dedup_and_liveplay():
+    # The verified-downtime detector: a deadline that lapsed before this process
+    # booted is a downtime incident (ONE grace, then deduped within the incident);
+    # a deadline that lapsed after boot is ordinary live play (never graced); an
+    # unstamped deadline (0) is not a downtime signal; a genuinely new boot
+    # re-grants the allowance.
+    import handlers.hitfest as H
+    saved = H._BOOT_AT
+    try:
+        H._BOOT_AT = 1_000_000
+        b = {"state": {}, "deadline": 999_990}
+        assert H._downtime_grace(b) is True
+        assert b["state"]["recovered_for_boot"] == 1_000_000
+        assert H._downtime_grace(b) is False          # same incident → no 2nd grace
+
+        live = {"state": {}, "deadline": 1_000_010}
+        assert H._downtime_grace(live) is False        # expired after boot
+        assert "recovered_for_boot" not in live["state"]
+
+        assert H._downtime_grace({"state": {}, "deadline": 0}) is False
+
+        H._BOOT_AT = 2_000_000                          # a new process start
+        assert H._downtime_grace(b) is True            # allowance re-granted
+        assert b["state"]["recovered_for_boot"] == 2_000_000
+    finally:
+        H._BOOT_AT = saved

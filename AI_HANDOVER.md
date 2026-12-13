@@ -1,3 +1,67 @@
+## 2026-12-13 — HitFest 2.0 (topics 40–43): ownership, persistence, restart/recovery, CMU-bot isolation
+
+Branch `ccr-a2dc84c0-w782o7` (on top of topics 34–38 `a017604`). Baseline before
+the batch: **198 passed** across the eight HitFest suites. Hardening/verification
+batch — no change to the lifecycle semantics, the shared ball engine, the ~70%
+arcade calibration, scoring, rewards or existing records.
+
+- **Topic 42 — Restart & recovery (DONE; committed)** — the one real code change
+  of the batch so far.
+  - **Verified-downtime grace, deduplicated per incident.** `handlers/hitfest.py`
+    gains a module boot marker `_BOOT_AT = int(time.time())` (the incident id for
+    this process lifetime) and a pure helper `_downtime_grace(b)`: returns True
+    only when the battle's elapsed `deadline` **predates `_BOOT_AT`** (it lapsed
+    while the bot was DOWN, not during live play) **and** the state has not already
+    been graced this boot — it then stamps `state["recovered_for_boot"] = _BOOT_AT`
+    (persistent per-incident dedup; re-granted only on a genuinely new boot).
+  - **Wired into `_sweep_one`:**
+    - `active` timeout branch: if `_downtime_grace(b)` → `S.save(b,"active",0)`
+      (deadline 0 → a fresh FULL shot clock is re-stamped at the next `publish`,
+      i.e. only once usable controls are restored) and record a `boot_grace`
+      recovery event — **no timeout miss charged**; a returning manager keeps
+      control. Otherwise the existing live-play path auto-plays exactly one missed
+      ball (resume is always from the last committed delivery; nothing committed is
+      replayed).
+    - `ready_check`/`prediction`: a window that elapsed entirely during downtime
+      gets ONE fresh full window (`now + E.PHASE_SECONDS[st]`) instead of being
+      skipped; else it advances as before.
+    - **Structural guard:** a new branch routes an `active`/`round_done` battle
+      whose committed state fails `E.active_state_ok(state)` to `interrupted`
+      (surfaced for admin recovery via the Topic-38 queue) instead of crashing or
+      inventing a result — records an `interrupted` event. (`round_done →
+      interrupted` added to `ALLOWED` in `hitfest_engine.py`.)
+    - `recovery` → `active` (started) records `recovered`; `recovery` →
+      `cancelled` (never started) records `cancelled_stale`.
+  - `services/hitfest_engine.py`: `active_state_ok(state)` — cheap, tolerant
+    structural check (players list, in-range index, non-negative int round, list
+    over, `started` set); never raises; v1/v2-legacy tolerant.
+  - **Recovery-evidence table (new, isolated):** `models_hitfest.HitFestRecoveryEvent`
+    (`id, chat_id, battle_id, kind, detail, revision, created_at`; indexed on
+    `battle_id`; `kind` ∈ boot_grace/interrupted/recovered/cancelled_stale/
+    auto_timeout). Added to the `models.py` import line. `ActivityLog` (a user
+    coins/gems ledger) and `HitFestAdminAction` (admin-initiated ops) were
+    unsuitable, so a dedicated append-only table was justified.
+  - `services/hitfest_recovery.py` (new): `record(kind, battle, detail="")` /
+    `recent(battle_id)`. Best-effort — a DB error is logged and swallowed so
+    recording evidence can never block the sweeper; unknown kinds rejected.
+  - Tests: `tests/test_hitfest.py` +2 pure (`active_state_ok` guard; `_downtime_grace`
+    dedup / live-play / new-boot re-grant); `tests/test_hitfest_lifecycle.py`
+    `RecoveryTests` +7 DB (grace restores clock with NO miss; live-play timeout
+    auto-plays exactly one ball; grace never replays a committed delivery;
+    incomplete active → interrupted; recovery resumes started / cancels unstarted;
+    record/recent queryable + unknown kind rejected). Full 8-suite run **207
+    passed** (198 + 9). Shared engine/arcade byte-unchanged.
+  - **Modified files:** `handlers/hitfest.py` (`_BOOT_AT`, `_downtime_grace`,
+    `_sweep_one` grace+guard+events, RECV import), `services/hitfest_engine.py`
+    (`active_state_ok`, `round_done→interrupted` in `ALLOWED`),
+    `services/hitfest_recovery.py` (new), `models_hitfest.py`
+    (`HitFestRecoveryEvent`), `models.py` (import line).
+
+- **Topics 40 (ownership tests), 41 (reservation-gate audit/bypass patch +
+  persistence tests), 43 (CMU-bot isolation audit + tests): PENDING** — next up.
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topics 34–38): conditions, power cards, highlights/replay, rematch, admin dashboard
 
 Branch `ccr-a2dc84c0-w782o7` (on top of topics 29–33 `9e6f497`). Baseline before

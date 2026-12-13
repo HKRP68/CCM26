@@ -264,3 +264,24 @@ class HitFestAdminAction(Base):
         Index("ix_hitfest_admin_action_status", "status"),
         Index("ix_hitfest_admin_action_chat", "chat_id"),
     )
+
+
+class HitFestRecoveryEvent(Base):
+    """An append-only recovery-evidence log (Topic 42). Records restart/recovery
+    decisions the bot takes autonomously — a verified-downtime grace, a route to
+    interrupted/recovery, a stale-lobby close, a missed-ball auto-play — so there
+    is a persistent audit trail separate from the admin-action queue (which is for
+    admin-initiated operations) and the user economy ledger. Isolated, bounded,
+    additive; never modifies a battle."""
+    __tablename__ = "hitfest_recovery_events"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(BigInteger, nullable=False, default=0)
+    battle_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String(24), nullable=False)          # boot_grace/interrupted/recovered/cancelled_stale/auto_timeout
+    detail = Column(String(255), nullable=False, default="")
+    revision = Column(Integer, nullable=False, default=-1)
+    created_at = Column(BigInteger, nullable=False, default=0)
+
+    __table_args__ = (
+        Index("ix_hitfest_recovery_battle", "battle_id"),
+    )
