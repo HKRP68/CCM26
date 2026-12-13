@@ -119,7 +119,7 @@ def load_xi(session, tour, team):
 
 def _line(player, team, uid, first):
     return dict(user_id=uid, player_id=player.get("player_id"),
-                roster_id=player["roster_id"], name=player["name"],
+                roster_id=player["roster_id"], name=player["name"], rating=player.get("rating", 0),
                 team_name=team, bowling_style=player.get("bowl_style"),
                 batting_first=first, simulated=True, bat_runs=0, bat_balls=0,
                 bat_fours=0, bat_sixes=0, bat_out=False, batted=False,
