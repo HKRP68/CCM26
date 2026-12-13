@@ -308,6 +308,7 @@ async def dispatch(context, *, ids=None):
                     obsolete = not current_publication(session, tour, row)
                 summary_payload = None
                 full_package = None
+                requires_package = False
                 allowed = channels(tour) if tour else []
                 if row.kind in ('match', 'sim_report') and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
                     # Snapshot the committed fixture before releasing the claim
@@ -319,6 +320,7 @@ async def dispatch(context, *, ids=None):
                         allowed = simulation_destinations(tour, fixture)
                         summary_payload = _fixture_result_payload(session, tour, fixture)[2]
                         if fixture.scorecard_json:
+                            requires_package = True
                             try:
                                 full_package = _simulation_package(session, tour, fixture)
                             except Exception:
@@ -334,7 +336,7 @@ async def dispatch(context, *, ids=None):
                     items.append(dict(id=row.id, chat_id=row.chat_id, caption=row.caption, photo=row.photo,
                         extra=row.extra_photo, ref=row.media_ref, parse_mode=row.parse_mode,
                         summary_payload=summary_payload, event_key=row.event_key,
-                        full_package=full_package, kind=row.kind,
+                        full_package=full_package, requires_package=requires_package, kind=row.kind,
                         claimed_at=now))
             session.commit(); return items
         finally:
@@ -385,6 +387,8 @@ async def dispatch(context, *, ids=None):
         chat_id = int(item['chat_id']) if item['chat_id'].startswith('-') else item['chat_id']
         try:
             package = item.get('full_package')
+            if item.get('requires_package') and not package:
+                raise RuntimeError('Committed simulated scorecard is unavailable or inconsistent')
             if item['kind'] == 'sim_report':
                 if not package:
                     raise RuntimeError('Committed simulated report is unavailable or inconsistent')
