@@ -60,6 +60,11 @@ def _lock(session, tid):
 def _event(session, stage, action, **details):
     from models import TournamentStageTransition
 
+    # PostgreSQL enforces VARCHAR length, unlike SQLite. Reject an invalid
+    # audit label before issuing SQL; the admin action can roll back cleanly.
+    limit = TournamentStageTransition.__table__.c.action.type.length
+    if not isinstance(action, str) or not action or len(action) > limit:
+        raise ValueError(f"Stage transition action must contain 1–{limit} characters.")
     session.add(TournamentStageTransition(stage_id=stage.id, action=action, details=details))
 
 
@@ -714,7 +719,7 @@ def regenerate_round_pitches(session, tid, position, *, expected_revision, actor
         # Upcoming stages have no fixtures yet; publication will use this mode.
         stage.config = config
         stage.source_revision += 1
-        _event(session, stage, "round pitch policy configured", actor=actor,
+        _event(session, stage, "round pitch policy set", actor=actor,
                previous_mode=previous_mode, previous_pitch=previous_pitch)
         session.flush()
         return None
@@ -766,7 +771,7 @@ def regenerate_round_pitches(session, tid, position, *, expected_revision, actor
     stage.config = config
     tour.pitch_mode = scheduler.PITCH_MODE_ROUND
     stage.source_revision += 1
-    _event(session, stage, "round pitches regenerated", actor=actor,
+    _event(session, stage, "round pitches redrawn", actor=actor,
            previous_mode=previous_mode, previous_pitch=previous_pitch,
            previous=old, pitches={str(no): p for no, p in plan.items()},
            locked_rounds={str(no): p for no, p in frozen.items()})
