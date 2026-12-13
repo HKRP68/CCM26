@@ -4013,3 +4013,8 @@ Commit topic 15 to `ccr-a2dc84c0-w782o7` (no PR/merge/deploy without approval).
 
 Baseline 7af71aa3. DATABASE_URL=sqlite:////tmp/632-baseline.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* passed 239 tests outside sandbox (asyncio.to_thread stalled inside). DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py passed 105 after changes.
 handlers/hitfest.py and services/hitfest_{admin,service,migration}.py handle recovery, polls, claim expiry, AFK settings, controls and audit failures. Corrected defaults in community_config_service, admin_hitfest.py audit commit and template CSRF. Added lifecycle regressions. Next fix extra scoring in services/hitfest_engine.py, then records, progression retries and match protection. Live Telegram untested.
+
+## PR 632 — Correct HitFest extras, boundary rates, power cards and round evidence
+
+services/hitfest_engine.py accounts for penalties, strike and batting runs. Updated hitfest_stats, arena, commentary, drama, highlights, intel, players, powercards, handlers/hitfest.py and tools/hitfest_calibration.py to keep results consistent. Added test_hitfest.py coverage.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* returned 241 passed and one allowance test assuming pending cards can overwrite each other. Updated test_hitfest_powercards.py to play each card. .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_powercards.py tests/test_hitfest_stats.py passed 22. Next persist completion retries, check ranked and career eligibility and restore guards. Re-run all HitFest tests.

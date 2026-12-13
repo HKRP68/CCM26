@@ -489,7 +489,11 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
     if batter is None:
         batter = (inn["bat"][inn["strike"]]["i"] if inn else p["wickets"])
     state["delivery_seq"] = state.get("delivery_seq", 0) + 1
-    delivery = dict(outcome=outcome, runs=runs, legal=legal, manual=manual,
+    # The committed total includes the penalty. Only completed running
+    # runs change ends, and only the bat portion belongs to the striker.
+    running = runs if legal else max(0, runs - 1)
+    bat_runs = running if off_bat and outcome != "wide" else 0
+    delivery = dict(outcome=outcome, runs=runs, bat_runs=bat_runs, legal=legal, manual=manual,
                     shot=shot, batter=batter, round=state["round"],
                     seq=state["delivery_seq"], source=source,
                     auto=(source != "manual"))
@@ -529,16 +533,11 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
         inn["runs"] += runs
         inn["legal"] += int(legal)
         se = inn["bat"][inn["strike"]]
-        if legal:
-            se["balls"] += 1
-            if off_bat:
-                se["runs"] += runs
-                se["fours"] += int(is_four)
-                se["sixes"] += int(is_six)
-            else:
-                inn["extras"] += runs
-        else:
-            inn["extras"] += runs            # wide / no-ball
+        se["balls"] += int(legal)
+        se["runs"] += bat_runs
+        se["fours"] += int(is_four)
+        se["sixes"] += int(is_six)
+        inn["extras"] += runs - bat_runs
         if is_wicket:
             se["out"] = True
             se["how"] = how or "out"
@@ -547,7 +546,7 @@ def _apply_delivery(state, p, *, outcome, runs, legal, manual, shot,
             if nxt < len(inn["bat"]):         # reserve replaces the striker
                 inn["strike"] = nxt
                 inn["next_in"] = nxt + 1
-        elif legal and runs % 2 == 1:         # odd runs rotate strike
+        elif running % 2 == 1:         # odd runs rotate strike
             inn["strike"], inn["non_strike"] = inn["non_strike"], inn["strike"]
     return delivery
 
@@ -705,7 +704,7 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
         if "wide" in et:
             outcome, legal, off_bat = "wide", False, False
         elif "no" in et and "ball" in et:
-            outcome, legal, off_bat = "noball", False, False
+            outcome, legal, off_bat = "noball", False, True
         else:  # leg bye / bye: a legal delivery, runs not off the bat
             outcome, legal, off_bat = "lb", True, False
     elif t == "wicket":
@@ -714,9 +713,13 @@ def _resolve_v4(state, shot, manual=True, source="manual"):
         legal = True
         outcome = {0: "dot", 4: "4", 6: "6"}.get(runs, str(runs))
     outcome, runs = _maybe_nine(state, outcome, runs)
+    boundary = str(runs) if outcome == "noball" else outcome
+    if not legal:
+        runs += 1
+        raw_runs += 1
     return _apply_delivery(
         state, p, outcome=outcome, runs=runs, legal=legal, manual=manual, shot=shot,
-        is_wicket=is_wicket, is_four=(outcome == "4"), is_six=(outcome == "6"),
+        is_wicket=is_wicket, is_four=(boundary == "4"), is_six=(boundary == "6"),
         is_nine=(outcome == "9"), variation=variation, length=length,
         off_bat=off_bat, batter=se["i"], how=how, source=source,
         card=card_fired, raw_runs=raw_runs, conf=f'{se["runs"]}/{se["balls"]}')
@@ -751,7 +754,9 @@ def finish_turn(state):
         p["bonus"] += double_adjustment(runs)
     state["last"] = f'{p["name"]}: {runs} runs' + (f' ({double_adjustment(runs):+d} Double Trouble)' if state["double"] else "")
     if inn is not None:
-        p.setdefault("rounds", []).append(_round_summary(p, inn, state["round"]))
+        summary = _round_summary(p, inn, state["round"])
+        summary["adjustment"] = double_adjustment(runs) if state["double"] else 0
+        p.setdefault("rounds", []).append(summary)
     state["over"] = []
     state["double"] = False
     state["innings"] = None

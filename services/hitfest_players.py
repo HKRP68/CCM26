@@ -178,8 +178,9 @@ def pick_bowlers(n, seed, role_bias=None):
     subset cannot fill ``n``, the rest is topped up from the full 92+ pool (so
     ``shortfall`` reflects the true 92+ pool, not the bias). Never raises.
     """
-    full = [c for c in _pool(BOWL_CATEGORIES) if c["bowl_rating"] >= MIN_OVR] \
-        or _pool(BOWL_CATEGORIES)
+    eligible = _pool(BOWL_CATEGORIES)
+    preferred = [c for c in eligible if c["bowl_rating"] >= MIN_OVR]
+    full = preferred if len(preferred) >= n else eligible
     if role_bias:
         biased = _bias_pool(full, role_bias)
         picks = _draw(biased, n, f"{seed}:bowl:{role_bias}")

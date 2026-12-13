@@ -788,3 +788,36 @@ def test_downtime_grace_dedup_and_liveplay():
         assert b["state"]["recovered_for_boot"] == 2_000_000
     finally:
         H._BOOT_AT = saved
+
+
+def test_illegal_ball_penalties_batting_credit_rotation_and_free_hit(monkeypatch):
+    from services import hitfest_ball, hitfest_stats
+    state, p = _trio_state()
+    state["schedule"] = [dict(bowler=p["trio"][0], balls=[("Pace", "Full")])]
+    outcomes = iter([dict(type="extra", extra_type=extra, runs=r)
+                     for extra, r in [("Wide", 0), ("No Ball", 6), ("Wide", 1),
+                                     ("No Ball", 1)]] + [dict(type="run", runs=4)])
+    free = []
+
+    def resolve(*args, **kw):
+        free.append(kw["free_hit"])
+        return next(outcomes)
+
+    monkeypatch.setattr(hitfest_ball, "resolve", resolve)
+    for expected in [1, 7, 2, 2, 4]:
+        assert E._resolve_v4(state, "Drive")["runs"] == expected
+    inn = state["innings"]
+    assert free == [False, False, True, True, True]
+    assert (p["runs"], p["balls"], p["sixes"], inn["extras"]) == (16, 1, 1, 5)
+    assert [b["runs"] for b in inn["bat"]] == [10, 1, 0]
+    assert hitfest_stats._free_hit(state["over"][1:3] + state["over"][-1:]) == (1, 4)
+
+
+def test_card_does_not_replace_pending_or_legalise_no_ball():
+    from services import hitfest_powercards as cards
+    cs = cards.new_state()
+    assert cards.activate(cs, "double_impact", round_idx=0)
+    assert not cards.activate(cs, "wild_card", round_idx=0)
+    assert cs["used"] == ["double_impact"]
+    saved = cards._survive(dict(type="extra", extra_type="No Ball", runs=1, batter_out=True))
+    assert saved["type"] == "extra" and not saved["batter_out"]

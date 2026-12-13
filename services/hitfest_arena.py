@@ -69,6 +69,7 @@ def round_scores(s):
     for p in (s.get("players") or []):
         prev = sum(r.get("runs", 0) for r in (p.get("rounds") or [])
                    if r.get("round", 0) < rnd)
+        prev += p.get("bonus", 0) - sum(r.get("adjustment", 0) for r in p.get("rounds", []) if r.get("round") == rnd)
         out[p["tg"]] = dict(prev=prev, round=manager_round_runs(p, s),
                             total=E.total(p))
     return out

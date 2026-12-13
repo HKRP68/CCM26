@@ -55,7 +55,7 @@ def highlights(state, *, limit=MAX_HIGHLIGHTS):
         for r in (p.get("rounds") or []):
             rnd = int(r.get("round", 0))
             runs, wkts = int(r.get("runs") or 0), int(r.get("wkts") or 0)
-            if _six_sixes_round(p, r):
+            if runs == 36 and _six_sixes_round(p, r):
                 items.append((1, f"Perfect 36 — {name} hits six sixes."))
             elif runs == 36:
                 items.append((1, f"{name} smashes 36 off the over."))
@@ -103,6 +103,8 @@ def _champion_line(state):
         runner = next((E.total(p) for rk, p in ordered if rk > 1), None)
         if runner is not None:
             margin = max(0, E.total(champ) - runner)
+            if not margin:
+                return f"Champion crowned — {champ['name']} wins on the tie-break."
             unit = "run" if margin == 1 else "runs"
             return f"Champion crowned — {champ['name']} wins by {margin} {unit}."
         return f"Champion crowned — {champ['name']} wins."

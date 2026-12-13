@@ -564,7 +564,7 @@ def render(b):
     if one_over:
         title = f'⚡ HITFEST ARENA · {phase} #{b["id"]} · {rs} · {overs} over'
     else:
-        title = f'⚡ HITFEST ARENA · {phase} #{b["id"]} · {rs} · {overs} overs · Round {s.get("round",0)+1}/{overs}'
+        title = f'⚡ HITFEST ARENA · {phase} #{b["id"]} · {rs} · {overs} overs · Round {min(overs, s.get("round",0)+1)}/{overs}'
     blocks.append(R.heading(title, 3))
     lines.append(title)
     if not one_over:

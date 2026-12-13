@@ -58,7 +58,7 @@ COMMENTARY = {
         "🪂 A free one coming up — time to cash in.",
     ],
     "boundary_streak": [
-        "🔥 Six. Six. Six. {bowler} is having a nightmare!",
+        "🔥 Boundary after boundary! {bowler} is having a nightmare!",
         "🌋 The boundaries keep coming — {scorer} is unstoppable!",
         "⚡ Back-to-back-to-back — absolute carnage!",
         "🚨 Someone stop {scorer} — this is getting silly!",

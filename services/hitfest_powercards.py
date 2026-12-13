@@ -80,6 +80,8 @@ def can_activate(cs, card, *, allowance=ALLOWANCE_DEFAULT):
     if not is_card(card):
         return False
     used = cs.get("used") or []
+    if cs.get("pending") and timing(card) == "ball" and card != "extra_life":
+        return False
     if card in used:
         return False
     return len(used) < int(allowance)
@@ -91,7 +93,6 @@ def activate(cs, card, *, round_idx, allowance=ALLOWANCE_DEFAULT):
     the card is added to ``used`` so it can never be activated twice."""
     if not can_activate(cs, card, allowance=allowance):
         return False
-    t = timing(card)
     if card == "extra_life":
         cs["armed_life"] = True
     elif card == "power_surge":
@@ -181,8 +182,9 @@ def _survive(oc):
     """Turn a sampled wicket into a survived dot (no run), clearing the dismissal
     flags so downstream bookkeeping does not record an out."""
     oc = dict(oc)
-    oc["type"] = "run"
-    oc["runs"] = 0
+    if oc["type"] != "extra":
+        oc["type"] = "run"
+        oc["runs"] = 0
     oc["batter_out"] = False
     oc.pop("wicket_type", None)
     oc.pop("how", None)

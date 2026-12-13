@@ -76,8 +76,9 @@ def intel_lines(s, p, career=None):
 
     # 3. Provisional top-three move (never stated as final).
     third = _third_total(s)
-    if third is not None and total < third and total + SIX >= third and k > 0:
-        lines.append("📊 A boundary moves you into the provisional top three.")
+    if third is not None and total < third and total + SIX > third and k > 0:
+        shot = "four" if total + FOUR > third else "six"
+        lines.append(f"📊 A {shot} moves you into the provisional top three.")
 
     # 4. Career-six milestone (exactly one six away), HitFest history.
     if career and k > 0:

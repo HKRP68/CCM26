@@ -58,6 +58,7 @@ def sample_deliveries(shot, bat_ovr, bowl_ovr, style, variation, length, pitch,
     """Independent single-delivery draws for one cell. Returns measured rates."""
     bat, bowl = _card(1, "Bat", bat_ovr), _card(2, "Bowl", bowl_ovr, style)
     bf, br = (4, 24) if in_form else (0, 0)          # confidence context
+    legal_boundaries = 0
     delv = legal = fours = sixes = wkts = dots = extras = runs = 0
     buckets = {}
     for _ in range(n):
@@ -67,7 +68,7 @@ def sample_deliveries(shot, bat_ovr, bowl_ovr, style, variation, length, pitch,
                        delivery_repeat=1, history=[], striker_key=0)
         delv += 1
         r = int(oc.get("runs") or 0)
-        runs += r
+        runs += r + int(not _is_legal(oc))
         t = oc.get("type")
         is_wkt = t == "wicket" or oc.get("batter_out")
         lg = _is_legal(oc)
@@ -75,9 +76,11 @@ def sample_deliveries(shot, bat_ovr, bowl_ovr, style, variation, length, pitch,
             legal += 1
         if t == "extra":
             extras += 1
-        if r == 4:
+        if lg and t == "run" and r in (4, 6):
+            legal_boundaries += 1
+        if r == 4 and t != "extra":
             fours += 1
-        elif r == 6:
+        elif r == 6 and t != "extra":
             sixes += 1
         if is_wkt:
             wkts += 1
@@ -89,7 +92,7 @@ def sample_deliveries(shot, bat_ovr, bowl_ovr, style, variation, length, pitch,
     return dict(
         n=delv, legal=legal,
         boundary_pd=100.0 * bdry / delv,
-        boundary_pl=100.0 * bdry / max(1, legal),
+        boundary_pl=100.0 * legal_boundaries / max(1, legal),
         four_pd=100.0 * fours / delv, six_pd=100.0 * sixes / delv,
         wicket_pd=100.0 * wkts / delv, dot_pl=100.0 * dots / max(1, legal),
         extra_pd=100.0 * extras / delv, avg_runs=runs / delv,
@@ -102,24 +105,30 @@ def sim_over(shot, bat_ovr, bowl_ovr, style, variation, length, pitch):
     (runs, legal_boundaries, wickets, perfect, collapse)."""
     bat, bowl = _card(1, "Bat", bat_ovr), _card(2, "Bowl", bowl_ovr, style)
     runs = legal = wkts = bdry_legal = bf = br = 0
+    free_hit = False
     hist = []
     guard = 0
     while legal < B.LEGAL_BALLS and wkts < 2 and guard < 24:
         guard += 1
         oc = B.resolve(bat, bowl, pitch, shot=shot, variation=variation,
                        length=length, legal=legal, runs=runs, wickets=wkts,
-                       balls_faced=bf, batter_runs=br, free_hit=False,
+                       balls_faced=bf, batter_runs=br, free_hit=free_hit,
                        delivery_repeat=1, history=hist, striker_key=0)
-        hist.append(dict(legal=_is_legal(oc), runs=int(oc.get("runs") or 0),
+        no_ball = oc.get("extra_type") == "No Ball"
+        free_hit = no_ball or (free_hit and not _is_legal(oc))
+        hist.append(dict(legal=_is_legal(oc), runs=int(oc.get("runs") or 0) + int(not _is_legal(oc)),
                          variation=variation, length=length))
         r = int(oc.get("runs") or 0)
-        runs += r
+        runs += hist[-1]["runs"]
+        if no_ball:
+            br += r
         is_wkt = oc.get("type") == "wicket" or oc.get("batter_out")
         if _is_legal(oc):
             legal += 1
             bf += 1
-            br += r
-            if r in (4, 6):
+            if oc.get("type") == "run":
+                br += r
+            if oc.get("type") == "run" and r in (4, 6):
                 bdry_legal += 1
         if is_wkt:
             wkts += 1

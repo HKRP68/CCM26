@@ -190,7 +190,7 @@ def round_achievements(state):
             if wkts >= 2:
                 out.append(dict(kind="double_disaster", tg=p["tg"], who=p["name"], round=rnd,
                                 label=f'💀 DOUBLE DISASTER — {p["name"]} (both out)'))
-            cum[p["tg"]] += runs
+            cum[p["tg"]] += runs + r.get("adjustment", 0)
         if not batted_this_round:
             continue
         # New Leader: the cumulative leader after this round differs from the

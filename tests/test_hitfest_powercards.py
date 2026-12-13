@@ -35,6 +35,7 @@ class AllowanceTests(unittest.TestCase):
         cs = PC.new_state()
         for k in ("double_impact", "perfect_read", "power_surge"):
             self.assertTrue(PC.activate(cs, k, round_idx=0))
+            PC.apply(cs, dict(type="run", runs=1), round_idx=0, rng=random.Random(1))
         # the 4th distinct card exceeds the default allowance of 3
         self.assertFalse(PC.activate(cs, "ice_man", round_idx=0))
         self.assertEqual(PC.remaining(cs), 0)

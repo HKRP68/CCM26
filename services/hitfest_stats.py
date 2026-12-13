@@ -29,7 +29,7 @@ Accuracy rules honoured (Topic 25):
 from services import hitfest_engine as E
 from services import hitfest_powercards as _PC
 
-SCHEMA = 4                      # extraction schema; bump to force re-materialise
+SCHEMA = 5                      # extraction schema; bump to force re-materialise
 #   v2: + final_ball_win (outright win sealed by a final-ball boundary — Ice Cold)
 #   v3: + modified (Topic 35 — a power-card battle; quarantined from standard records)
 #   v4: + has_rounds (Topic 44 — 1 when ball-by-ball evidence backs the row; a
@@ -87,7 +87,8 @@ def _free_hit(deliveries):
         if prev_noball and d.get("legal"):
             balls += 1
             runs += int(d.get("runs") or 0)
-        prev_noball = (d.get("outcome") == "noball")
+        if d.get("legal") or d.get("outcome") == "noball":
+            prev_noball = not d.get("legal")
     return balls, runs
 
 
@@ -127,7 +128,9 @@ def _manager_row(battle, p, standings, rewards, completed_at):
     # records without per-batsman rounds fall back to the manager aggregate.
     balls_faced = sum(e["balls"] for r in rounds for e in r["bat"]) if rounds else int(p.get("balls") or 0)
     sixes, fours, nines = int(p["sixes"]), int(p["fours"]), int(p["nines"])
-    boundaries = sixes + fours + nines
+    # Count boundary deliveries on the same legal-ball basis as balls_faced.
+    boundaries = sixes + fours + nines - sum(
+        1 for d in deliveries if not d.get("legal") and d.get("bat_runs") in (4, 6))
     boundary_runs = 6 * sixes + 4 * fours + 9 * nines
     dots = sum(1 for d in deliveries
                if d.get("legal") and not int(d.get("runs") or 0) and d.get("outcome") != "wicket")
@@ -246,7 +249,7 @@ METRICS = {
                         den="dismissals", min_innings=10, requires_rounds=True),
     "win_rate":    dict(label="Best Win Rate", agg="rate", num="outright_win",
                         den="_played", min_battles=10, pct=True, scale=100.0),
-    "boundary_pct": dict(label="Boundary %", agg="rate", num="boundary_runs",
+    "boundary_pct": dict(label="Boundary %", agg="rate", num="boundaries",
                          den="balls_faced", min_den=60, pct=True, scale=100.0,
                          requires_rounds=True),
 }
