@@ -14,6 +14,7 @@ code. Every lookup **fails open**: an error reading HitFest state must never
 lock a manager out of normal CMU gameplay, so on any exception we behave as if
 no HitFest battle were live.
 """
+from contextlib import nullcontext
 import json
 import logging
 from types import SimpleNamespace
@@ -28,6 +29,20 @@ logger = logging.getLogger(__name__)
 LOCKED_STATUSES = ("setup", "registration", "reg_closed", "allocation",
                    "ready_check", "prediction", "batting_order", "active",
                    "round_done", "interrupted", "recovery")
+
+
+def _optional_read(session):
+    # PostgreSQL aborts a transaction after a failed SELECT. A connection
+    # savepoint isolates the optional read without flushing pending ORM work.
+    if session.get_bind().dialect.name == "postgresql":
+        return session.connection().begin_nested()
+    return nullcontext()
+
+
+def lock_captains(session, ids):
+    """Use the same lock order for admission and saved-match restoration."""
+    from models import User
+    session.query(User.id).filter(User.id.in_(ids)).order_by(User.id).with_for_update().all()
 
 
 def _live_battles(session):
@@ -55,9 +70,10 @@ def active_battle_for_user(session, user_id):
     if not user_id:
         return None
     try:
-        for row in _live_battles(session):
-            if user_id in _participant_ids(row):
-                return row
+        with session.no_autoflush, _optional_read(session):
+            for row in _live_battles(session):
+                if user_id in _participant_ids(row):
+                    return row
     except Exception:
         logger.exception("hitfest lock: user lookup failed for %s", user_id)
     return None
@@ -69,9 +85,8 @@ def active_battle_in_chat(session, chat_id):
         return None
     try:
         from models_hitfest import HitFestBattle
-        return (session.query(HitFestBattle)
-                .filter(HitFestBattle.active_slot == chat_id)
-                .first())
+        with session.no_autoflush, _optional_read(session):
+            return session.query(HitFestBattle).filter_by(active_slot=chat_id).first()
     except Exception:
         logger.exception("hitfest lock: chat lookup failed for %s", chat_id)
         return None

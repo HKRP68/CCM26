@@ -30,11 +30,21 @@ def load(battle_id=None, chat=None):
         s.close()
 
 
+def _captain_busy(session, uid):
+    from handlers.match import _active_match_for_user
+    from services.hitfest_lock import lock_captains
+    lock_captains(session, [uid])
+    return _active_match_for_user(session, uid, include_events=True,
+                                  commit_expiry=False) is not None
+
+
 def create(chat, owner, creator=None):
     s = get_session()
     try:
         # Auto-enrol the creator as the first participant so the host holds the
         # global match-protection claim from the moment the lobby exists.
+        if creator and _captain_busy(s, creator["user"]):
+            return None
         players = [creator] if creator else []
         row = HitFestBattle(chat_id=chat, active_slot=chat, status="setup", revision=0,
                             deadline=int(time.time())+60,
@@ -49,9 +59,13 @@ def create(chat, owner, creator=None):
         s.close()
 
 
-def save(b, status=None, deadline=None):
+def save(b, status=None, deadline=None, *, joining=None):
     s = get_session()
     try:
+        # Keep the captain locked from this final conflict check through
+        # the registration update, including the auto-start on the last join.
+        if joining is not None and _captain_busy(s, joining):
+            return False
         status = status or b["status"]
         deadline = b["deadline"] if deadline is None else deadline
         # Topic 17: when a battle first enters a terminal status while its

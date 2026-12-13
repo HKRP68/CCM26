@@ -514,6 +514,9 @@ def _chat_busy(chat_id, human_uids):
             return ("🚫 A match is already going on in this chat. Finish it "
                     "(or /pause it) first.")
         if human_uids:
+            from services import hitfest_lock
+            if any(hitfest_lock.active_battle_for_user(session, uid) for uid in human_uids):
+                return "🚫 One of the captains is in an active HitFest battle."
             busy = (session.query(Match)
                     .filter(Match.status.in_(ACTIVE_MATCH_STATUSES),
                             or_(Match.user1_id.in_(human_uids),

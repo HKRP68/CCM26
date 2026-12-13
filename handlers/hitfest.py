@@ -240,11 +240,15 @@ def allowed(chat):
 
 def protected(chat):
     from database import get_session
-    from services.community_scheduler import _protected_match_live
+    from handlers.match import ACTIVE_MATCH_STATUSES, _expire_stale_pending_matches
+    from models import Match
     from services.community_game_service import active_game_for_chat
     s = get_session()
     try:
-        return _protected_match_live(s, chat) or active_game_for_chat(s, chat) is not None
+        _expire_stale_pending_matches(s)
+        return (s.query(Match.id).filter(Match.chat_id == chat,
+                                         Match.status.in_(ACTIVE_MATCH_STATUSES)).first() is not None
+                or active_game_for_chat(s, chat) is not None)
     finally:
         s.close()
 
@@ -1107,8 +1111,11 @@ async def command(update,context):
         if busy is not None:
             await update.effective_message.reply_text(_busy_text(busy))
             return
-        b = S.create(chat,update.effective_user.id,creator)
-        await show(context.bot,b or S.load(chat=chat))
+        b = S.create(chat,update.effective_user.id,creator) or S.load(chat=chat)
+        if not b:
+            await update.effective_message.reply_text("Finish your current match before starting HitFest.")
+            return
+        await show(context.bot, b)
 
 
 def _records_text(chat):
@@ -1393,9 +1400,9 @@ async def callback(update,context):
             state["players"].append(p)
             # Auto-start the moment the lobby fills, if play can run.
             if len(state["players"])>=max_participants() and not protected(chat):
-                ok=S.begin(b,now)
+                ok=S.save(b, "reg_closed", now, joining=p["user"])
             else:
-                ok=S.save(b)
+                ok=S.save(b, joining=p["user"])
         elif status=="registration" and action=="leave":
             leaving = next((p for p in state["players"] if p["tg"]==uid), None)
             if not leaving:

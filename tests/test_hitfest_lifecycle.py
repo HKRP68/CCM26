@@ -687,6 +687,16 @@ class MatchProtectionTests(unittest.TestCase):
         finally:
             s.close()
         self.assertIsNotNone(cmu_busy(USERS[0]))          # in a CMU match ⇒ busy
+        from handlers.hitfest import protected
+        from services import hitfest_service as S, hitfest_engine as E
+        self.assertTrue(protected(CHAT))
+        player = E.participant(970_100_001, USERS[0], "Alice")
+        self.assertIsNone(S.create(CHAT - 100, player["tg"], player))
+        lobby = S.create(CHAT - 101, player["tg"])
+        lobby["state"]["players"].append(player)
+        self.assertFalse(S.save(lobby, "registration", joining=USERS[0]))
+        self.assertEqual(S.load(chat=CHAT - 101)["state"]["players"], [])
+        S.save(lobby, "cancelled", 0)
         self.assertIsNone(cmu_busy(None))                 # fail-open on no id
 
     def test_fail_open_when_hitfest_lookup_errors(self):
