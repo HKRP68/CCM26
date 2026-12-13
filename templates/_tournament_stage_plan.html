@@ -185,6 +185,18 @@
     {% if can_preview_stage %}<a class="btn btn-primary" href="{{ url_for('admin_tournament_schedule_preview', tournament_id=t.id, stage=stage.position) }}">Preview schedule</a>{% endif %}
     <a class="btn" href="{{ url_for('admin_tournament_schedule', tournament_id=t.id, stage=stage.position) }}">View schedule</a>
   </div>
+    {% if stage.config.format in ['single', 'double', 'partial', 'pbrr', 'two_group_partial', 'manual'] and stage.state in ['active', 'ready', 'awaiting qualification', 'locked', 'draft'] and t.status not in ['completed', 'cancelled'] %}
+    <details>
+      <summary>Random pitches per round</summary>
+      <p>Every match in a round shares one randomly assigned pitch. All selectable surfaces rotate evenly. Existing opponents, results, starting points, venues and deadlines remain unchanged. Started rounds are locked.</p>
+      <form method="post" onsubmit="return confirm('Set shared random round pitches? Existing match results and fixtures will not change.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="position" value="{{ stage.position }}">
+        <input type="hidden" name="revision" value="{{ stage.source_revision }}">
+        <button class="btn btn-primary" name="action" value="stage_regenerate_round_pitches">{% if stage.state == 'active' %}Regenerate round pitches{% else %}Use random round pitches on publication{% endif %}</button>
+      </form>
+    </details>
+    {% endif %}
     {% if stage.state == 'active' and stage.config.format in ['single', 'partial', 'pbrr', 'two_group_partial'] and stage.config.get('group_schedule', 'all') == 'all' %}
     <details>
       <summary>Extend active league — preserve all matches</summary>
