@@ -24,6 +24,15 @@ def channels(tour):
         return []
 
 
+def simulation_destinations(tour, fixture):
+    """Full simulations have no live chat; deliver to the tournament group too."""
+    result = list(channels(tour))
+    group = getattr(tour, 'announce_chat_id', None)
+    if fixture.scorecard_json and group and str(group) not in result:
+        result.append(str(group))
+    return result
+
+
 def set_channels(tour, raw):
     values = re.split(r'[\s,;]+', raw.strip()) if isinstance(raw, str) else raw
     result = []
@@ -59,7 +68,7 @@ def match_caption(tour, fixture, state, result, *, super_over=None):
     a = state.get('inn1_bat_team') or state.get('bowl_team_name') or 'Team 1'
     b = state.get('bat_team_name') or 'Team 2'
     winner = result.get('winner')
-    potm = _cipl_potm_select(state, winner)
+    potm = state['simulated_potm'] if 'simulated_potm' in state else _cipl_potm_select(state, winner)
     match_id = state.get('match_id') or fixture.match_id
     match_link = play_match_url(match_id, state.get('chat_id')) if match_id else None
     stage = 'FINAL MATCH 🏆' if fixture.stage == 'final' else f'MATCH {fixture.match_no or fixture.id}'
@@ -157,13 +166,13 @@ def _caption_image(caption, photo):
     return short, out.getvalue()
 
 
-def queue(session, tour, event_key, kind, caption, photo, *, extra_photo=None, media_ref=None, parse_mode=None, skip_chat=None):
+def queue(session, tour, event_key, kind, caption, photo, *, extra_photo=None, media_ref=None, parse_mode=None, skip_chat=None, destinations=None):
     from models import TournamentChannelPost
     from sqlalchemy.exc import IntegrityError
     photo = photo or fallback_card(re.sub(r'<[^>]+>', '', caption))
     caption, photo = _caption_image(caption, photo)
     rows = []
-    for channel in channels(tour):
+    for channel in (channels(tour) if destinations is None else destinations):
         if str(channel) == str(skip_chat):
             continue
         ident = dict(tournament_id=tour.id, event_key=event_key, chat_id=channel)
@@ -269,7 +278,7 @@ async def dispatch(context, *, ids=None):
         if (tour is None or fixture is None or fixture.tournament_id != tour.id
                 or fixture.status != 'completed' or not fixture.is_simulated
                 or fixture.completed_at is None
-                or row.event_key != _simulation_event_key(fixture)):
+                or row.event_key != _simulation_event_key(fixture) + (':report' if row.kind == 'sim_report' else '')):
             return None
         return fixture
 
@@ -298,15 +307,23 @@ async def dispatch(context, *, ids=None):
                     from services.tournament_pulse import current_publication
                     obsolete = not current_publication(session, tour, row)
                 summary_payload = None
-                if row.kind == 'match' and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
+                full_package = None
+                allowed = channels(tour) if tour else []
+                if row.kind in ('match', 'sim_report') and row.event_key.startswith('fixture:') and ':sim:' in row.event_key:
                     # Snapshot the committed fixture before releasing the claim
                     # transaction. A removed/replayed result must not publish.
                     fixture = current_simulation(session, row, tour)
                     if fixture is None:
                         obsolete = True
                     else:
+                        allowed = simulation_destinations(tour, fixture)
                         summary_payload = _fixture_result_payload(session, tour, fixture)[2]
-                if not tour or row.chat_id not in channels(tour) or obsolete:
+                        if fixture.scorecard_json:
+                            try:
+                                full_package = _simulation_package(session, tour, fixture)
+                            except Exception:
+                                logger.exception('Could not build simulated scorecard for %s', fixture.id)
+                if not tour or row.chat_id not in allowed or obsolete:
                     cancel(row)
                     continue
                 if row.kind == 'ceremony' and session.query(Post.id).filter(Post.tournament_id == row.tournament_id,
@@ -317,6 +334,7 @@ async def dispatch(context, *, ids=None):
                     items.append(dict(id=row.id, chat_id=row.chat_id, caption=row.caption, photo=row.photo,
                         extra=row.extra_photo, ref=row.media_ref, parse_mode=row.parse_mode,
                         summary_payload=summary_payload, event_key=row.event_key,
+                        full_package=full_package, kind=row.kind,
                         claimed_at=now))
             session.commit(); return items
         finally:
@@ -333,8 +351,8 @@ async def dispatch(context, *, ids=None):
                     or row.event_key != item['event_key']):
                 return False
             tour = session.get(Tournament, row.tournament_id)
-            if (tour is None or row.chat_id not in channels(tour)
-                    or current_simulation(session, row, tour) is None):
+            fixture = current_simulation(session, row, tour)
+            if (fixture is None or row.chat_id not in simulation_destinations(tour, fixture)):
                 cancel(row)
                 session.commit()
                 return False
@@ -366,6 +384,29 @@ async def dispatch(context, *, ids=None):
     for item in await asyncio.to_thread(claim):
         chat_id = int(item['chat_id']) if item['chat_id'].startswith('-') else item['chat_id']
         try:
+            package = item.get('full_package')
+            if item['kind'] == 'sim_report':
+                if not package:
+                    raise RuntimeError('Committed simulated report is unavailable or inconsistent')
+                if not await asyncio.to_thread(revalidate_simulation, item):
+                    continue
+                message = await context.bot.send_document(chat_id=chat_id,
+                    document=io.BytesIO(package['report'].encode('utf-8')),
+                    filename=f"SimulatedFixture{package['summary']['fixture_id']}.txt",
+                    caption='📋 Full simulated match · scorecard and ball-by-ball log')
+                await asyncio.to_thread(finish, item, messages=[message])
+                continue
+            if package:
+                # The summary and four innings cards are one album, so a failed
+                # send can retry without duplicating individual cards.
+                photos = await asyncio.to_thread(_render_simulation_album, package, item['caption'])
+                if not await asyncio.to_thread(revalidate_simulation, item):
+                    continue
+                messages = await context.bot.send_media_group(chat_id=chat_id, media=[
+                    InputMediaPhoto(io.BytesIO(photo), caption=item['caption'] if i == 0 else None)
+                    for i, photo in enumerate(photos)])
+                await asyncio.to_thread(finish, item, messages=messages)
+                continue
             if item.get('summary_payload'):
                 # The web transaction already saved a lightweight fallback
                 # card. Upgrade it to the normal styled card after commit,
@@ -434,17 +475,59 @@ def _fixture_result_payload(session, tour, fixture):
     return state, result, payload
 
 
+def _simulation_package(session, tour, fixture):
+    from models import TournamentTeam
+    from services.tournament_simulation_cards import build
+    first = session.get(TournamentTeam, fixture.team1_id)
+    second = session.get(TournamentTeam, fixture.team2_id)
+    return build(tour, fixture, first, second) if first and second else None
+
+
+def _render_simulation_album(package, caption):
+    from services import scorecard_delivery as sd
+    cards = [dict(card_type=sd.CARD_SUMMARY, innings=0, payload=package['summary']),
+             *package['cards']]
+    photos = []
+    for card in cards:
+        try:
+            photo = sd.render_card(card['card_type'], card['payload'])
+        except Exception:
+            logger.exception('Simulated %s card render failed', card['card_type'])
+            photo = None
+        if not photo:
+            # Even a renderer failure must retain the actual player figures.
+            text = sd.text_scorecard([card]) or caption
+            photo = fallback_card(re.sub(r'<[^>]+>', '', text))
+        photos.append(photo)
+    return photos
+
+
 def queue_fixture_result(session, fixture):
     """Manual/deadline results share the same destinations after their commit."""
     from models import Tournament
     tour = session.get(Tournament, fixture.tournament_id)
-    if not tour or not channels(tour):
+    if not tour:
+        return []
+    destinations = simulation_destinations(tour, fixture) if fixture.is_simulated else channels(tour)
+    if not destinations:
         return []
     state, result, payload = _fixture_result_payload(session, tour, fixture)
+    if fixture.is_simulated and fixture.scorecard_json:
+        package = _simulation_package(session, tour, fixture)
+        if not package:
+            raise ValueError('Simulated player evidence does not reconcile with the fixture.')
+        state['simulated_potm'] = package['potm']
+        caption = match_caption(tour, fixture, state, result)
+        key = _simulation_event_key(fixture)
+        rows = queue(session, tour, key, 'match', caption, None, destinations=destinations)
+        rows += queue(session, tour, key + ':report', 'sim_report',
+                      'Full simulated match report', rows[0].photo if rows else None,
+                      destinations=destinations)
+        return rows
     caption = match_caption(tour, fixture, state, result)
     if fixture.is_simulated:
         return queue(session, tour, _simulation_event_key(fixture),
-                     'match', caption, None)
+                     'match', caption, None, destinations=destinations)
     photo = None
     try:
         from services.scorecard_delivery import render_card, CARD_SUMMARY
