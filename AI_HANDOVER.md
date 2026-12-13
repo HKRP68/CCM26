@@ -4018,3 +4018,8 @@ handlers/hitfest.py and services/hitfest_{admin,service,migration}.py handle rec
 
 services/hitfest_engine.py accounts for penalties, strike and batting runs. Updated hitfest_stats, arena, commentary, drama, highlights, intel, players, powercards, handlers/hitfest.py and tools/hitfest_calibration.py to keep results consistent. Added test_hitfest.py coverage.
 DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/*hitfest* returned 241 passed and one allowance test assuming pending cards can overwrite each other. Updated test_hitfest_powercards.py to play each card. .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_powercards.py tests/test_hitfest_stats.py passed 22. Next persist completion retries, check ranked and career eligibility and restore guards. Re-run all HitFest tests.
+
+## PR 632 — Persist HitFest completion retries and evaluate spectator achievements
+
+models_hitfest.py and database.py add progression_pending with an existing-table migration. services/hitfest_service.py commits this flag with results, retries idempotent work for the original period, checks voters after resolution and retries earned challenge rewards. handlers/hitfest.py drives retries. tests/test_hitfest_lifecycle.py and tests/test_hitfest_progression.py cover interrupted completion, rendered results and spectator titles.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py tests/test_hitfest_progression.py passed 135. Next enforce ranked week eligibility and separate legacy batting evidence. Existing completed battles default to no pending work to avoid replaying historic awards.

@@ -198,7 +198,8 @@ class LifecycleTests(unittest.TestCase):
         # At competitive completion (results) the global slot is freed.
         res = self._drive(bid, stop_at="results")
         self.assertIsNone(S.load(chat=CHAT))              # slot released
-        self.assertIsNotNone(S.load(battle_id=bid))       # battle still sweepable
+        S.message_ids(res, rendered_revision=res["revision"])
+        self.assertIn(bid, S.due())
         # The async tail reaches completed with recorded rewards.
         done = self._drive(bid)
         self.assertEqual(done["status"], "completed")
@@ -230,6 +231,19 @@ class LifecycleTests(unittest.TestCase):
         done = self._drive(b["id"])
         self.assertEqual(done["status"], "completed")
         self.assertIsNone(S.ranked_profile(USERS[0], CHAT))
+
+    def test_completed_progression_survives_failure_and_render(self):
+        from services import hitfest_service as S
+        from handlers.hitfest import _sweep_one
+        from unittest.mock import patch
+        b = self._new_battle()
+        with patch.object(S, "advance_challenges", side_effect=RuntimeError("offline")):
+            done = self._drive(b["id"])
+        self.assertTrue(done["progression_pending"])
+        S.message_ids(done, rendered_revision=done["revision"])
+        self.assertIn(b["id"], S.due())
+        self.assertFalse(_sweep_one(b["id"])["progression_pending"])
+        self.assertNotIn(b["id"], S.due())
 
     def test_completed_battle_has_replay_evidence_and_highlights(self):
         # Topic 36: a completed battle carries the self-contained replay evidence

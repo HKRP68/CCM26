@@ -15,6 +15,7 @@ class HitFestBattle(Base):
     score_message = Column(BigInteger, nullable=True)
     control_message = Column(BigInteger, nullable=True)
     rendered_revision = Column(Integer, nullable=False, default=-1)
+    progression_pending = Column(Integer, nullable=False, default=0)
 
 
 class HitFestManagerStat(Base):

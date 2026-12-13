@@ -1587,6 +1587,8 @@ def _sweep_one(bid):
                 S.save(b, "active", (now + state.get("afk_seconds", 2)) if afk else 0)
     elif st in ("results", "rewarding", "awards"):
         S.next_phase(b, now)                       # async reward/award tail
+    elif st == "completed" and b["progression_pending"]:
+        S._post_complete(b)
     elif st == "interrupted":
         S.transition(b, "recovery", 0)
     elif st == "recovery":

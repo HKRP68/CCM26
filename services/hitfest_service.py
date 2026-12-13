@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 def snapshot(row):
     return dict(id=row.id, chat=row.chat_id, status=row.status, revision=row.revision,
+                progression_pending=row.progression_pending,
                 deadline=row.deadline, state=json.loads(row.state_json), score=row.score_message,
                 control=row.control_message, rendered=row.rendered_revision)
 
@@ -68,6 +69,8 @@ def save(b, status=None, deadline=None):
             deadline = pin["cleanup_at"] if retain > 0 else now + 1
         values = dict(status=status, revision=b["revision"]+1, deadline=deadline,
                       state_json=json.dumps(b["state"]))
+        if status == "completed" and b["status"] in E.ASYNC_TAIL:
+            values["progression_pending"] = 1
         # Free the one-live-battle-per-group slot (which gates global match
         # protection) once competitive play is over, so normal CMU / Community
         # Arena can resume while the async reward/award tail still runs by id.
@@ -111,6 +114,7 @@ def due():
             HitFestBattle.active_slot.isnot(None),
             HitFestBattle.rendered_revision < HitFestBattle.revision,
             HitFestBattle.status.in_(E.ASYNC_TAIL),
+            HitFestBattle.progression_pending == 1,
             and_(HitFestBattle.status.in_(E.TERMINAL),
                  HitFestBattle.deadline > 0))).all()]
     finally:
@@ -328,35 +332,29 @@ def next_phase(b, now):
         state["completed_at"] = int(time.time())
         ok = transition(b, "completed", 0)
         if ok:
-            try:
-                materialise(load(battle_id=b["id"]))
-            except Exception:
-                logger.exception("HitFest stat materialise failed for battle %s", b["id"])
             _post_complete(load(battle_id=b["id"]))
         return ok
     return False
 
 
 def _post_complete(battle):
-    """Progression processing that attaches to the idempotent completion hook
-    (Topics 29–33), AFTER the fact rows are materialised. Each step is keyed by
-    battle (so a retry credits nothing new) and fully guarded (one failure must
-    never block another or the lifecycle). Order: ranked RP, achievement unlocks,
-    challenge progress, prediction resolution."""
-    if not battle:
+    """Retry the idempotent completion pipeline until every step commits.
+
+    The pending flag is committed with the result, independently of message
+    rendering and pin deadlines. A crash before clearing it replays the work.
+    """
+    if not battle or not battle.get("progression_pending"):
         return
-    # Each is added here as its topic lands; order: ranked RP, achievement
-    # unlocks, challenge progress, prediction resolution. All idempotent-by-battle.
-    steps = [apply_ranked]
-    for name in ("unlock_achievements", "advance_challenges", "resolve_predictions"):
-        fn = globals().get(name)
-        if fn is not None:
-            steps.append(fn)
-    for step in steps:
-        try:
-            step(battle)
-        except Exception:
-            logger.exception("HitFest %s failed for battle %s", step.__name__, battle.get("id"))
+    try:
+        if not materialise(battle):
+            return
+        apply_ranked(battle)
+        resolve_predictions(battle)
+        unlock_achievements(battle)
+        advance_challenges(battle, now=battle["state"]["completed_at"])
+        message_ids(battle, progression_pending=0)
+    except Exception:
+        logger.exception("HitFest progression pending for battle %s", battle["id"])
 
 
 def award(b):
@@ -890,9 +888,6 @@ def apply_ranked(battle):
                                      rp_after=new_rp, created_at=now))
         s.commit()
         return len(deltas)
-    except IntegrityError:
-        s.rollback()           # a concurrent run won the race; it did the work
-        return 0
     finally:
         s.close()
 
@@ -1051,16 +1046,19 @@ def unlock_achievements(battle):
     try:
         n = 0
         now = int(time.time())
-        for p in players:
-            mid, tg = p.get("user"), p.get("tg")
+        from models import User
+        voters = (s.query(User.id, User.telegram_id)
+                  .join(HitFestPrediction, HitFestPrediction.voter_tg == User.telegram_id)
+                  .filter(HitFestPrediction.battle_id == battle["id"],
+                          HitFestPrediction.resolved == 1))
+        managers = {p.get("user"): p.get("tg") for p in players}
+        managers.update(voters.all())
+        for mid, tg in managers.items():
             if mid is None:
                 continue
             n += _unlock_for_manager(s, mid, tg, chat, now)
         s.commit()
         return n
-    except IntegrityError:
-        s.rollback()
-        return 0
     finally:
         s.close()
 
@@ -1147,6 +1145,9 @@ _CHALLENGE_XP_DAILY_LIMIT = 10          # per-activity event cap for challenge C
 
 def challenge_period_key(kind, now=None):
     from services import community_xp_service as CX
+    if isinstance(now, (float, int)):
+        from datetime import datetime
+        now = datetime.utcfromtimestamp(now)
     if kind == "daily":
         return "d:" + CX.ist_today_str(now)
     return "w:" + CX.week_start_utc(now).strftime("%Y-%m-%d")
@@ -1157,13 +1158,32 @@ def active_challenge_keys(kind, now=None):
     return CH.current_keys(kind, challenge_period_key(kind, now))
 
 
+def _credit_challenges(session, mid, chat):
+    """Retry earned rewards even when a new battle adds no matching progress."""
+    from services import hitfest_challenges as CH
+    from services import community_xp_service as CX
+    session.flush()
+    rows = (session.query(HitFestChallenge)
+            .filter_by(manager_id=mid, chat_id=chat, claimed=0)
+            .filter(HitFestChallenge.progress >= HitFestChallenge.target)
+            .order_by(HitFestChallenge.id).all())
+    for row in rows:
+        key = f"hitfest-chal:{row.period_key}:{row.challenge_key}:{mid}"
+        res = CX.award_xp(mid, "hitfest_challenge", CH.reward(row.challenge_key),
+                          key, chat_id=chat, activity_daily_limit=_CHALLENGE_XP_DAILY_LIMIT,
+                          session=session)
+        if res.get("reason") in ("error", "exception"):
+            raise RuntimeError("challenge credit failed")
+        if res.get("credited") or res.get("duplicate"):
+            row.claimed = 1
+
+
 def advance_challenges(battle, now=None):
     """Advance each participant's active daily/weekly challenges from one
     completed battle (idempotent per battle). Auto-credits the reward when a
     target is first met. Returns the number of challenge rows advanced."""
     from services import hitfest_challenges as CH
     from services import hitfest_stats as ST
-    from services import community_xp_service as CX
     if not battle or battle.get("status") != "completed":
         return 0
     state = battle.get("state") or {}
@@ -1203,26 +1223,15 @@ def advance_challenges(battle, now=None):
                         s.add(row)
                         s.flush()
                     applied = json.loads(row.applied_battles or "[]")
-                    if bid in applied:
-                        continue                       # this battle already counted
-                    row.progress = min(int(row.target), int(row.progress) + contrib)
-                    applied.append(bid)
-                    row.applied_battles = json.dumps(applied)
-                    row.updated_at = ts
-                    advanced += 1
-                    if row.progress >= int(row.target) and not row.claimed:
-                        ek = f"hitfest-chal:{pk}:{ckey}:{mid}"
-                        res = CX.award_xp(mid, "hitfest_challenge", CH.reward(ckey), ek,
-                                          chat_id=chat,
-                                          activity_daily_limit=_CHALLENGE_XP_DAILY_LIMIT,
-                                          session=s)
-                        if res.get("credited", 0) > 0 or res.get("duplicate"):
-                            row.claimed = 1
+                    if bid not in applied:
+                        row.progress = min(int(row.target), int(row.progress) + contrib)
+                        applied.append(bid)
+                        row.applied_battles = json.dumps(applied)
+                        row.updated_at = ts
+                        advanced += 1
+            _credit_challenges(s, mid, chat)
         s.commit()
         return advanced
-    except IntegrityError:
-        s.rollback()
-        return 0
     finally:
         s.close()
 
@@ -1236,6 +1245,8 @@ def challenge_board(manager_id, chat, now=None):
     board = []
     s = get_session()
     try:
+        _credit_challenges(s, manager_id, chat)
+        s.commit()
         for kind in ("daily", "weekly"):
             pk = challenge_period_key(kind, now)
             for ckey in CH.current_keys(kind, pk):

@@ -814,6 +814,7 @@ def _migrate_add_columns():
     # production database that predates these columns needs them ALTERed in. Both
     # are additive with safe defaults; the fact table is re-materialised from
     # committed battle evidence (hitfest_service.backfill) regardless.
+    _try_add("hitfest_battles", "progression_pending", "INTEGER DEFAULT 0 NOT NULL")
     _try_add("hitfest_manager_stats", "modified", "INTEGER DEFAULT 0 NOT NULL")   # Topic 35
     _try_add("hitfest_manager_stats", "has_rounds", "INTEGER DEFAULT 1 NOT NULL")  # Topic 44
     if existing is None or "pack_purchases" in existing:

@@ -590,3 +590,21 @@ class PredictionServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_spectator_unlock_after_twentieth_prediction():
+    from services import hitfest_service as S
+    from services import hitfest_engine as E
+    voter = 77332211
+    mid = _mk_user(voter)
+    chat = -443322
+    _insert_stat(battle_id=82200, manager_id=mid, tg_id=voter, name="Fan", chat_id=chat)
+    for i in range(20):
+        _insert_prediction(poll_id=f"votes-{i}", voter_tg=voter, predicted_tg=71,
+                           battle_id=82201 + i, chat_id=chat, created_at=i,
+                           resolved=int(i < 19), correct=int(i < 19))
+    player = E.participant(71, 88888, "Player")
+    battle = _battle(82220, [player], chat=chat)
+    assert S.resolve_predictions(battle) == 1
+    S.unlock_achievements(battle)
+    assert "master_predictor" in S.unlocked_achievements(mid)
