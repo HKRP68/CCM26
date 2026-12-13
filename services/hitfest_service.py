@@ -125,15 +125,31 @@ def _career_context(chat):
     """HitFest-career tallies from completed battles in this chat: per-manager
     cumulative sixes and personal-best total (keyed by str(tg) for JSON), plus
     the all-time best total. Pure read; isolated to HitFest records."""
-    sixes, best, record = {}, {}, 0
-    for hb in history(chat):
-        for _, p in E.standings(hb["state"]):
-            tg = str(p["tg"])
-            sixes[tg] = sixes.get(tg, 0) + int(p.get("sixes") or 0)
-            tot = E.total(p)
-            best[tg] = max(best.get(tg, 0), tot)
-            record = max(record, tot)
-    return dict(sixes=sixes, best=best, record=record)
+    M = HitFestManagerStat
+    s = get_session()
+    try:
+        rows = (s.query(M.tg_id, func.sum(M.sixes), func.max(M.credited_runs))
+                .filter_by(chat_id=chat, modified=0).group_by(M.tg_id).all())
+        return dict(sixes={str(tg): n for tg, n, _ in rows},
+                    best={str(tg): r for tg, _, r in rows},
+                    record=max((r for _, _, r in rows), default=0))
+    finally:
+        s.close()
+
+
+def record_leaders(chat):
+    M = HitFestManagerStat
+    s = get_session()
+    try:
+        wins = func.sum(M.outright_win)
+        best = func.max(M.credited_runs)
+        rows = (s.query(M.manager_id, wins, func.count(), best)
+                .filter_by(chat_id=chat, modified=0).group_by(M.manager_id)
+                .order_by(wins.desc(), best.desc(), M.manager_id).limit(3).all())
+        names = _latest_names(s, chat, [row[0] for row in rows])
+        return [dict(name=names[mid][0], wins=w, played=n, best=r) for mid, w, n, r in rows]
+    finally:
+        s.close()
 
 
 def history(chat):
@@ -219,6 +235,9 @@ def rematch(old, owner_tg, *, deadline, format_key=None, mode=None, overs=None,
         return None, "busy"
     finally:
         s.close()
+    from services.hitfest_migration import is_legacy
+    if is_legacy(old["state"]):
+        return load(battle_id=new_id), None
     # Link the parent for the "already started" message (best-effort, revision-
     # guarded; a lost race is harmless — the slot already prevents a duplicate).
     s2 = get_session()
@@ -591,7 +610,7 @@ def manager_battle_ids(manager_id, chat, limit=None):
     s = get_session()
     try:
         q = (s.query(HitFestManagerStat.battle_id)
-             .filter_by(manager_id=manager_id, chat_id=chat)
+             .filter_by(manager_id=manager_id, chat_id=chat, modified=0)
              .order_by(HitFestManagerStat.completed_at.desc(), HitFestManagerStat.battle_id.desc()))
         if limit:
             q = q.limit(limit)
@@ -609,7 +628,7 @@ def format_breakdown(manager_id, chat):
         rows = (s.query(M.format, func.count().label("played"),
                         func.sum(M.outright_win), func.sum(M.credited_runs),
                         func.sum(M.podium))
-                .filter(M.manager_id == manager_id, M.chat_id == chat)
+                .filter(M.manager_id == manager_id, M.chat_id == chat, M.modified == 0)
                 .group_by(M.format).order_by(func.count().desc()).all())
         return [dict(format=f or "—", played=int(pl), wins=int(w or 0),
                      runs=int(r or 0), podiums=int(pod or 0))
@@ -768,13 +787,16 @@ def career(manager_id, chat):
                   .order_by(M.completed_at.desc(), M.battle_id.desc()).limit(8).all())
         name_tg = _latest_names(s, chat, [manager_id]).get(manager_id, ("?", 0))
         wins = int(agg[1] or 0)
-        raw_runs, balls, outs = int(agg[5] or 0), int(agg[6] or 0), int(agg[11] or 0)
+        balls, outs = int(agg[6] or 0), int(agg[11] or 0)
+        rate_runs, rate_balls, rate_outs = (s.query(
+            func.sum(M.raw_runs), func.sum(M.balls_faced), func.sum(M.dismissals))
+            .filter_by(manager_id=manager_id, chat_id=chat, modified=0, has_rounds=1).one())
         return dict(
             manager_id=manager_id, name=name_tg[0], tg_id=name_tg[1],
             played=played, wins=wins, shared_tops=int(agg[2] or 0),
             podiums=int(agg[3] or 0), win_rate=round(100.0 * wins / played, 1),
             podium_rate=round(100.0 * int(agg[3] or 0) / played, 1),
-            credited_runs=int(agg[4] or 0), raw_runs=raw_runs, balls_faced=balls,
+            credited_runs=int(agg[4] or 0), raw_runs=rate_runs, balls_faced=balls, rate_balls=rate_balls,
             sixes=int(agg[7] or 0), fours=int(agg[8] or 0), nines=int(agg[9] or 0),
             boundaries=int(agg[10] or 0), dismissals=outs, best_over=int(agg[12] or 0),
             cxp=int(agg[13] or 0), biggest_margin=int(agg[14] or 0),
@@ -782,9 +804,9 @@ def career(manager_id, chat):
             longest_six_streak=int(agg[17] or 0), longest_boundary_streak=int(agg[18] or 0),
             over30=int(agg[19] or 0), final_ball_wins=int(agg[20] or 0),
             golds=golds, silvers=silvers, bronzes=bronzes,
-            strike_rate=(round(100.0 * raw_runs / balls, 1) if balls else None),
-            average=(round(raw_runs / outs, 1) if outs else (float(raw_runs) if raw_runs else None)),
-            not_out_career=(outs == 0),
+            strike_rate=(round(100.0 * rate_runs / rate_balls, 1) if rate_balls else None),
+            average=(round(rate_runs / rate_outs, 1) if rate_outs else rate_runs),
+            not_out_career=(rate_outs == 0),
             recent=[dict(rank=r, medal=m, n=n) for r, m, n in recent])
     finally:
         s.close()
@@ -901,13 +923,13 @@ def ranked_profile(manager_id, chat):
     try:
         prof = (s.query(HitFestManagerProfile)
                 .filter_by(manager_id=manager_id, chat_id=chat).first())
-        if not prof:
+        if not prof or not prof.ranked_battles:
             return None
         ahead = int(s.query(func.count()).filter(
-            HitFestManagerProfile.chat_id == chat,
+            HitFestManagerProfile.ranked_battles > 0, HitFestManagerProfile.chat_id == chat,
             HitFestManagerProfile.rp > prof.rp).scalar() or 0)
         total = int(s.query(func.count()).filter(
-            HitFestManagerProfile.chat_id == chat).scalar() or 0)
+            HitFestManagerProfile.ranked_battles > 0, HitFestManagerProfile.chat_id == chat).scalar() or 0)
         return dict(manager_id=manager_id, rp=int(prof.rp), peak_rp=int(prof.peak_rp),
                     ranked_battles=int(prof.ranked_battles),
                     provisional=bool(prof.provisional),
@@ -927,6 +949,7 @@ def ranked_leaderboard(chat, limit=10, offset=0):
     try:
         q = (s.query(HitFestManagerProfile)
              .filter_by(chat_id=chat)
+             .filter(HitFestManagerProfile.ranked_battles > 0)
              .order_by(HitFestManagerProfile.rp.desc(), HitFestManagerProfile.manager_id)
              .limit(limit + 1).offset(offset))
         page = q.all()
@@ -953,7 +976,7 @@ def _win_streak(session, manager_id, chat):
     """Longest run of consecutive OUTRIGHT wins in chronological order."""
     rows = (session.query(HitFestManagerStat.outright_win)
             .filter(HitFestManagerStat.manager_id == manager_id,
-                    HitFestManagerStat.chat_id == chat)
+                    HitFestManagerStat.chat_id == chat, HitFestManagerStat.modified == 0)
             .order_by(HitFestManagerStat.completed_at.asc(),
                       HitFestManagerStat.battle_id.asc()))
     best = cur = 0
@@ -1356,6 +1379,17 @@ def _week_prediction_awards(session, chat, battle_ids, name_by_tg):
     return best_predictor, None
 
 
+def _championship_facts(session, chat):
+    """Match the RP requirement of two distinct eligible opponents in a battle."""
+    from services.hitfest_modes import RANKED_FORMATS
+    M = HitFestManagerStat
+    eligible = (M.chat_id == chat, M.ranked == 1, M.modified == 0,
+                M.format.in_(RANKED_FORMATS), M.manual_ok == 1)
+    battles = (session.query(M.battle_id).filter(*eligible)
+               .group_by(M.battle_id).having(func.count(func.distinct(M.manager_id)) >= 2))
+    return session.query(M).filter(*eligible, M.battle_id.in_(battles))
+
+
 def finalize_week(chat, now=None):
     """Finalize every finished, not-yet-finalized week for this chat from the
     ranked fact rows (idempotent on ``(chat, week_key, manager_id)``). Reads only;
@@ -1364,10 +1398,18 @@ def finalize_week(chat, now=None):
     now_epoch = int(now if now is not None else time.time())
     tz = _week_tz()
     cur_start, _cur_key, _cur_mon = _week_bounds(now_epoch, tz)
+    backfill(chat)
+    incomplete = set()
+    for bid in _pending_backfill_ids(chat):
+        pending = load(battle_id=bid)
+        if pending and pending["state"].get("ranked"):
+            ts = pending["state"].get("completed_at")
+            if not ts:
+                return 0
+            incomplete.add(_week_bounds(ts, tz)[1])
     s = get_session()
     try:
-        rows = (s.query(HitFestManagerStat).filter(
-            HitFestManagerStat.chat_id == chat, HitFestManagerStat.ranked == 1,
+        rows = (_championship_facts(s, chat).filter(
             HitFestManagerStat.completed_at > 0,
             HitFestManagerStat.completed_at < cur_start).all())
         if not rows:
@@ -1380,7 +1422,7 @@ def finalize_week(chat, now=None):
             groups.setdefault(wk, []).append(r)
         written = 0
         for wk, grp in groups.items():
-            if wk in existing:
+            if wk in existing or wk in incomplete:
                 continue
             dicts = [_stat_row_dict(r) for r in grp]
             table = CP.standings(dicts)
@@ -1417,8 +1459,7 @@ def current_week_standings(chat, now=None, limit=10):
     cur_start, _wk, monday = _week_bounds(now_epoch, tz)
     s = get_session()
     try:
-        rows = (s.query(HitFestManagerStat).filter(
-            HitFestManagerStat.chat_id == chat, HitFestManagerStat.ranked == 1,
+        rows = (_championship_facts(s, chat).filter(
             HitFestManagerStat.completed_at >= cur_start).all())
         table = CP.standings([_stat_row_dict(r) for r in rows])[:limit]
         return table, monday

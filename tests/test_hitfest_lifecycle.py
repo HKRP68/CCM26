@@ -1552,10 +1552,10 @@ class RecordsScreenTests(unittest.TestCase):
         self.assertIn("RECENT FORM", cap["fallback"])
         data = self._kb_data(cap["markup"])
         self.assertTrue(any(":p:" in d for d in data))      # section buttons
-        # Ranked section renders the honest "not yet tracked" state.
+        # Ranked section reflects the persisted profile when available.
         mid = H._lookup_user(telegram_id=970_100_001)[0]
         _b, fb, _k = H._profile_view(CHAT, 970_100_001, mid, "k")
-        self.assertIn("not yet tracked", fb)
+        self.assertTrue("Unrated" in fb or "Ladder rank" in fb)
 
     def test_hitstats_unknown_manager_is_honest(self):
         import asyncio
@@ -2518,6 +2518,7 @@ class MigrationTests(unittest.TestCase):
         bid = self._legacy_completed()
         before = json.dumps(S.load(battle_id=bid)["state"], sort_keys=True)
         S.backfill(self.MIG_CHAT)                                 # import totals
+        S.rematch(S.load(battle_id=bid), USERS[0], deadline=int(time.time()) + 60)
         after = json.dumps(S.load(battle_id=bid)["state"], sort_keys=True)
         self.assertEqual(before, after)                  # byte-identical
         self.assertEqual(S.load(battle_id=bid)["state"]["v"], 1)   # still legacy
@@ -2529,6 +2530,9 @@ class MigrationTests(unittest.TestCase):
         from database import get_session
         bid = self._legacy_completed(sixes=5, fours=3, runs=80, balls=20)
         S.backfill(self.MIG_CHAT)
+        card = S.career(USERS[0], self.MIG_CHAT)
+        self.assertIsNone(card["strike_rate"])
+        self.assertIsNone(card["average"])
         s = get_session()
         try:
             row = (s.query(HitFestManagerStat)

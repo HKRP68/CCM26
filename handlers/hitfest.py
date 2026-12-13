@@ -260,8 +260,9 @@ def keyboard(b):
     def btn(label, action, stable=False):
         return button(b,label,action,stable)
     if status == "setup":
-        rows = [[btn(decl["menu"], f"fmt_{key}")] for key, decl in M.menu_modes()]
         ranked = state.get("ranked", False)
+        rows = [[btn(decl["menu"], f"fmt_{key}")] for key, decl in M.menu_modes()
+                if not ranked or M.ranked_eligible(key)]
         rows.append([btn(("🏆 Ranked ✓" if ranked else "🏆 Ranked"), "ranked"),
                      btn(("🎮 Casual ✓" if not ranked else "🎮 Casual"), "casual")])
         # Topic 34: Casual lets the host pick/cycle the optional condition;
@@ -1112,16 +1113,10 @@ async def command(update,context):
 
 def _records_text(chat):
     """Compact HitFest records board for the Records button (alert ≤200 chars)."""
-    totals = {}
-    for hb in S.history(chat):
-        for rank, p in E.standings(hb["state"]):
-            t = totals.setdefault(p["tg"], dict(name=p["name"], wins=0, played=0, best=0))
-            t["played"] += 1
-            t["wins"] += int(rank == 1)
-            t["best"] = max(t["best"], E.total(p))
-    if not totals:
+    _catch_up(chat)
+    top = S.record_leaders(chat)
+    if not top:
         return "No completed HitFest battles yet."
-    top = sorted(totals.values(), key=lambda x: (-x["wins"], -x["best"]))[:3]
     rows = [f'{i}. {t["name"]} — {t["wins"]}W/{t["played"]} (best {t["best"]})'
             for i, t in enumerate(top, 1)]
     return ("🏏 HITFEST RECORDS\n" + "\n".join(rows))[:200]
@@ -1221,7 +1216,7 @@ async def _do_rematch(context, q, b, uid):
     if not params:
         fmt, params = "super_over", M.params("super_over")
     mode, overs = params
-    ranked = bool(state.get("ranked"))
+    ranked = bool(state.get("ranked")) and M.ranked_eligible(fmt)
     # Carry the condition for Casual only; Ranked re-draws from the controlled
     # ranked-safe subset at the new battle's start.
     condition = None if ranked else state.get("condition")
@@ -1336,7 +1331,7 @@ async def callback(update,context):
         _major_gif = None
         if status == "setup" and action.startswith("fmt_"):
             key = action[4:]
-            if not M.is_enabled(key):
+            if not M.is_enabled(key) or (state.get("ranked") and not M.ranked_eligible(key)):
                 await q.answer("That format isn't available.",show_alert=True)
                 return
             if protected(chat):
@@ -1962,11 +1957,12 @@ def _profile_detail(chat, mid, section, card):
     if section == "b":
         sr = card["strike_rate"]
         avg = card["average"]
-        return [f'Raw batting runs: {card["raw_runs"]:,}',
+        raw = card["raw_runs"]
+        return [f'Raw batting runs: {raw:,}' if raw is not None else "Raw batting runs: —",
                 f'Credited runs: {card["credited_runs"]:,}',
                 f'Balls faced: {card["balls_faced"]:,}  (wides excluded)',
                 f'Strike rate: {sr if sr is not None else "—"}'
-                + ("  (needs 60+ balls)" if card["balls_faced"] < 60 else ""),
+                + (f'  ({card["rate_balls"]} recorded balls)' if card["rate_balls"] else ""),
                 f'Average: {avg if avg is not None else "—"}'
                 + ("  ·  not out" if card["not_out_career"] else ""),
                 f'Boundaries: {card["boundaries"]:,}  ·  Best over: {card["best_over"]}',
@@ -2027,12 +2023,12 @@ def _profile_detail(chat, mid, section, card):
         out.sort(key=lambda x: -x[0])
         return [t for _, t in out[:10]] or ["No battles yet."]
     if section == "k":
-        return ['Ranked battles are tracked in the records filters.',
-                '— Ranked points: not yet tracked',
-                '— Career rank: not yet tracked',
-                '— Weekly / seasonal championships: not yet tracked',
-                '— Successful title defenses: not yet tracked',
-                '(These need a ranked-points ledger; shown honestly as unavailable.)']
+        profile = S.ranked_profile(mid, chat)
+        if not profile:
+            return ["Unrated — complete an eligible Ranked battle."]
+        return [f'{profile["division"]} · {profile["rp"]} RP',
+                f'Ladder rank: #{profile["rank"]} of {profile["total"]}',
+                f'Ranked battles: {profile["ranked_battles"]} · Peak: {profile["peak_rp"]} RP']
     return ["—"]
 
 

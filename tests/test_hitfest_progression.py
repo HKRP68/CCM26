@@ -270,6 +270,8 @@ class AchievementServiceTests(unittest.TestCase):
         from services import hitfest_achievements as ACH
         self.assertTrue(S.equip_title(mid, CHAT, ACH.title("first_six")))
         self.assertEqual(S.get_equipped_title(mid, CHAT), ACH.title("first_six"))
+        self.assertIsNone(S.ranked_profile(mid, CHAT))
+        self.assertNotIn(mid, [r["manager_id"] for r in S.ranked_leaderboard(CHAT)[0]])
         self.assertFalse(S.equip_title(mid, CHAT, ACH.title("hitfest_goat")))
         self.assertTrue(S.equip_title(mid, CHAT, None))
         self.assertIsNone(S.get_equipped_title(mid, CHAT))
@@ -442,11 +444,11 @@ class ChampionshipServiceTests(unittest.TestCase):
         champ = _mk_user(976_300_001)
         runner = _mk_user(976_300_002)
         _insert_stat(battle_id=74001, manager_id=champ, tg_id=976_300_001, name="Champ",
-                     chat_id=CHAT, completed_at=self.PAST, ranked=1,
+                     chat_id=CHAT, completed_at=self.PAST, ranked=1, manual_ok=1, format="super_over",
                      credited_runs=30, balls_faced=6, outright_win=1, podium=1,
                      sixes=6, best_over=30, v=2)
         _insert_stat(battle_id=74001, manager_id=runner, tg_id=976_300_002, name="Run",
-                     chat_id=CHAT, completed_at=self.PAST, ranked=1,
+                     chat_id=CHAT, completed_at=self.PAST, ranked=1, manual_ok=1, format="super_over",
                      credited_runs=10, balls_faced=6, outright_win=0, podium=1,
                      rank=2, v=2)
         written = S.finalize_week(CHAT)
@@ -472,13 +474,20 @@ class ChampionshipServiceTests(unittest.TestCase):
                      credited_runs=50, balls_faced=6, outright_win=1, v=2)
         # A ranked row in the CURRENT week → live only, not finalized.
         _insert_stat(battle_id=74101, manager_id=mid, tg_id=976_300_003, name="Cas",
-                     chat_id=-2002, completed_at=int(_t.time()), ranked=1,
+                     chat_id=-2002, completed_at=int(_t.time()), ranked=1, manual_ok=1, format="super_over",
                      credited_runs=40, balls_faced=6, outright_win=1, v=2)
+        for bid, fmt, manual, modified in [(74101, "super_over", 1, 0),
+                (74102, "street_mayhem", 1, 0), (74103, "super_over", 0, 0),
+                (74104, "super_over", 1, 1)]:
+            for uid in ([20] if bid == 74101 else [21, 22]):
+                _insert_stat(battle_id=bid, manager_id=uid, tg_id=uid, name="Test",
+                             chat_id=-2002, completed_at=int(_t.time()), ranked=1,
+                             manual_ok=manual, format=fmt, modified=modified, credited_runs=50)
         self.assertEqual(S.finalize_week(-2002), 0)
         wk, rows, _awards = S.latest_championship(-2002)
         self.assertIsNone(wk)
         live, _monday = S.current_week_standings(-2002)
-        self.assertTrue(live)                          # the current-week row shows live
+        self.assertEqual({r["manager_id"] for r in live}, {mid, 20})
 
 
 # ── Topic 33: spectator predictions (pure + DB) ──────────────────────────────

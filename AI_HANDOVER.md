@@ -4023,3 +4023,8 @@ DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mo
 
 models_hitfest.py and database.py add progression_pending with an existing-table migration. services/hitfest_service.py commits this flag with results, retries idempotent work for the original period, checks voters after resolution and retries earned challenge rewards. handlers/hitfest.py drives retries. tests/test_hitfest_lifecycle.py and tests/test_hitfest_progression.py cover interrupted completion, rendered results and spectator titles.
 DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py tests/test_hitfest_progression.py passed 135. Next enforce ranked week eligibility and separate legacy batting evidence. Existing completed battles default to no pending work to avoid replaying historic awards.
+
+## PR 632 — Use eligible ranked battles and recorded batting evidence in HitFest stats
+
+services/hitfest_service.py applies standard records filters, excludes unrated accounts, preserves legacy rematch parents, separates legacy totals from rates and defers incomplete championship weeks. handlers/hitfest.py reads ranked profiles and limits ranked formats. Regression coverage in tests/test_hitfest_lifecycle.py and tests/test_hitfest_progression.py.
+DATABASE_URL=sqlite:////tmp/632-check.db .venv/bin/python -m pytest --asyncio-mode=auto -q tests/test_hitfest_lifecycle.py tests/test_hitfest_progression.py passed 135. Next serialize HitFest entry against saved match restore and test /continue and rollback.
