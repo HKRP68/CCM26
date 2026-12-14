@@ -1,3 +1,102 @@
+## 2026-12-14 — 3TC stage 2: side-generic XI helpers in `handlers/challenge.py`
+
+Branch `claude/adoring-mccarthy-c2uuk6`. Stage 2 of the approved full-mode plan.
+
+### Why
+
+The Challenge League XI picker is *almost* side-generic: its draft keys are
+literally `{side}_team`, `{side}_team_id`, `{side}_league_key`. But six call
+sites hardcoded `side in ("host", "target")`, so the picker could not be reused
+for 3TC's three sides (`p1` / `p2` / `p3`). Rather than fork 600 lines of picker
+code, the guards were widened to any truthy side — **behaviour for host/target
+is bit-for-bit unchanged**, because for those two the generic read resolves to
+exactly the same keys.
+
+### Completed
+
+- **`handlers/challenge.py`** — 7 behaviour-preserving edits:
+  - `_side_league_key`: `if side in ("host","target") and draft.get(...)` →
+    `if side and draft.get(f"{side}_league_key")`. A `None` side still falls
+    through to the draft-wide `league_key`.
+  - `_resolve_draft_league`: `if side in ("host","target"):` → `if side:`.
+  - `_side_team_id`: dropped the `if side not in ("host","target"): return None`
+    early return in favour of `if not side: return None`.
+  - **NEW `_side_team_name(draft, side)`** — reads the team NAME a side picked
+    by its own draft key. Replaces the three
+    `draft.get("host_team") if side == "host" else draft.get("target_team")`
+    ternaries in `_resolve_team_id`, `_pin_team_identity` and
+    `_query_team_players`.
+  - The 8 remaining host/target ternaries inside the `cl_*` XI callbacks
+    (~L3947+) were **deliberately left alone**: 3TC drives its own `tc_*`
+    callbacks, so widening those would add blast radius for no gain.
+  - Everything else that hardcodes host/target is two-team *presentation*
+    (`_team_selection_status`, `_challenge_match_ready_text`,
+    `_challenge_xi_keyboard`, the toss). 3TC ships its own 3-team renderers and
+    does not touch those.
+
+- **`tests/test_challenge_side_generic.py` (NEW, 8 tests)** — the regression
+  guard. Asserts host/target resolution is unchanged *and* that `p1/p2/p3`
+  resolve: `_side_team_name` per side, `_side_team_id` int coercion plus
+  blank/unparseable → `None`, `_side_league_key` per-side key winning over the
+  draft-wide one, draft-wide fallback, and a `None` side still answering.
+
+### Test results
+
+All with `. .venv/bin/activate` and
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`.
+
+- `tests/test_challenge_side_generic.py` → **8 passed**.
+- `test_ciplbot_team_pick + test_cipl_multi_league + test_cipl_approach +
+  test_no_overseas_rule + test_challenge_side_generic` → **151 passed, 0 failed**.
+- **Full 23-suite sweep of everything importing `handlers.challenge`**, run
+  twice to produce a name-by-name diff:
+  - stashed baseline (`git stash`, my test excluded) → **11 failed, 551 passed,
+    1 skipped**;
+  - with the changes restored (plus my 8 new tests) → **11 failed, 559 passed,
+    1 skipped**;
+  - `diff` of the two sorted `FAILED` lists → **empty**. Every one of the 11 is
+    pre-existing, not this session's fault:
+    `test_challenge_league_commands::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`,
+    `test_event_studio::test_tied_odi_and_t20_use_competition_points`,
+    `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`,
+    `test_rcpl_multiplayer_flow` (3), `test_t20_championship` (4),
+    `test_tournament_injuries::ImpactBenchTests::test_resume_restores_the_bench_before_rendering_the_impact_button`.
+- Protected CIPL baseline unchanged at **10 failed, 195 passed**
+  (`test_cipl_approach + test_match_state_cache + test_cipl_duplicate_picker +
+  test_cipl_no_rewind + test_realism_approaches`).
+
+### Known bugs (pre-existing, NOT this session)
+
+- The 11 above, verified pre-existing by the stashed-baseline diff.
+- `tests/test_match_handover.py` passes **14/14 alone** and fails 3 in a combined
+  run — the documented `tests/_module_swap.py` cross-suite pollution. Identical
+  with changes stashed.
+- `tests/test_night_outage_fixes.py` → 2 failed, 22 passed alone
+  (`test_warm_start_issues_no_add_column_statements`,
+  `test_every_telegram_id_column_is_bigint`); identical when stashed.
+- **Ordinary `/cipl` and `/letsplay` matches are still not reproducible from
+  their seed** (the `pressure_engine` stdlib-`random` issue from stage 1b). 3TC
+  pins both RNG sources itself; fixing it globally would change the ball-by-ball
+  results the two-sided modes already produce, so that is left as the user's
+  call.
+
+### Pending
+
+Stages 3-7: `handlers/threetc.py` (lobby + squad source + manual XI picker —
+**written, 1189 lines, imports cleanly, NOT yet tested or committed**),
+`handlers/threetc_play.py` (over-by-over loop, innings break, result,
+`/3tcresume`, `/3tcend`), `bot.py` wiring and docs.
+
+### Exact next step
+
+Write `tests/test_threetc_lobby.py` against the already-written
+`handlers/threetc.py`: `/3tc` fills exactly three slots (`p1`/`p2`/`p3`) and a
+duplicate join is refused; pick order is recorded as the batting order; a
+franchise already taken is filtered out of another captain's team keyboard;
+league XI validation rejects an illegal 11; own-roster mode reads the captain's
+ordered XI through `handlers.lineup._get_ordered_roster`. Then commit stage 3-4
+and move to `handlers/threetc_play.py`.
+
 ## 2026-12-14 — 3TC stage 1b: engine alignment, determinism FIX, `user3_id`
 
 Branch `claude/adoring-mccarthy-c2uuk6`. Implements stage 1 of the approved

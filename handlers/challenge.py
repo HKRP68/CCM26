@@ -548,7 +548,7 @@ def _side_league_key(draft, side=None):
     the draft-wide ``league_key``.
     """
     draft = draft or {}
-    if side in ("host", "target") and draft.get(f"{side}_league_key"):
+    if side and draft.get(f"{side}_league_key"):
         return draft[f"{side}_league_key"]
     return draft.get("league_key")
 
@@ -563,7 +563,7 @@ def _resolve_draft_league(session, draft, side=None):
     ``target_league_id``), which wins when ``side`` is given.
     """
     league_id = None
-    if side in ("host", "target"):
+    if side:
         league_id = (draft or {}).get(f"{side}_league_id")
     league_id = league_id or (draft or {}).get("league_id")
     if league_id:
@@ -1316,6 +1316,19 @@ def _challenge_created_text(draft, session=None):
     return "\n".join(lines)
 
 
+def _side_team_name(draft, side):
+    """The team NAME ``side`` picked, read by the draft's own side key.
+
+    Spelled as ``{side}_team`` rather than a host/target branch so the same
+    selection helpers serve a draft with more than two sides — 3-Team Cricket
+    uses ``p1``/``p2``/``p3`` (see handlers/threetc.py). Identical for the
+    two-sided drafts, whose keys literally are ``host_team`` / ``target_team``.
+    """
+    if not side:
+        return None
+    return (draft or {}).get(f"{side}_team")
+
+
 def _side_team_id(draft, side):
     """The ChallengeTeam.id pinned on the draft for ``side`` at selection, or None.
 
@@ -1324,7 +1337,7 @@ def _side_team_id(draft, side):
     league key later, so a same-named team in another league can never be
     substituted downstream.
     """
-    if side not in ("host", "target"):
+    if not side:
         return None
     raw = (draft or {}).get(f"{side}_team_id")
     try:
@@ -1343,7 +1356,7 @@ def _resolve_team_id(session, draft, side):
     team name in two leagues maps to two distinct ids — the key used to remember
     a user's last XI per team.
     """
-    team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
+    team_name = _side_team_name(draft, side)
     # An Auction League squad shares its franchise's NAME with the league team
     # but not its players: remembering its XI against that team would
     # overwrite the captain's saved /cipl XI with eleven strangers.
@@ -1374,11 +1387,11 @@ def _pin_team_identity(draft, side, session=None):
     failure leaves the id unset (the legacy name path still applies) and never
     interrupts selection.
     """
-    if side not in ("host", "target"):
+    if not side:
         return None
     if draft.get("mode") in INLINE_SQUAD_MODES:
         return None
-    team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
+    team_name = _side_team_name(draft, side)
     if not team_name:
         return None
     own_session = session is None
@@ -1483,7 +1496,7 @@ def _query_team_players(session, draft, side):
     if inline is not None:
         return inline
 
-    team_name = draft.get("host_team") if side == "host" else draft.get("target_team")
+    team_name = _side_team_name(draft, side)
     pinned = _side_team_id(draft, side)
     if not pinned and not team_name:
         return []
