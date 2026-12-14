@@ -31,28 +31,86 @@ Design constraints:
     picks reproduce the same match, exactly like the two-sided engine.
 """
 
+import contextlib
 import logging
+import random as _stdrandom
 
 from engine import match_random
 from engine.sim.rng import SimRng
 from services import cipl_match as cm
+from services.match_state_store import (
+    A_COMPLETED,
+    A_PICK_BAT_APPROACH,
+    A_PICK_BOWL_APPROACH,
+    A_PICK_CIPL_BOWLER,
+    A_PICK_CIPL_NEW_BATSMAN,
+)
 
 logger = logging.getLogger(__name__)
 
 MODE = "threetc"
 NUM_TEAMS = 3
 
-# next_action pointers specific to the 3TC flow (mirrors match_state_store's
-# CIPL approach actions, but the orchestration layer owns innings transitions).
-A_PICK_BOWLER = "PICK_3TC_BOWLER"          # current bowling captain picks bowler
-A_PICK_BOWL_APPROACH = "PICK_3TC_BOWL_APPROACH"
-A_PICK_BAT_APPROACH = "PICK_3TC_BAT_APPROACH"
-A_PICK_NEW_BATSMAN = "PICK_3TC_NEW_BATSMAN"  # batting captain picks next batter
-A_INNINGS_BREAK = "INNINGS_3TC_BREAK"        # one team's innings ended
-A_COMPLETED = "COMPLETED"
+# next_action pointers.
+#
+# 3TC deliberately REUSES the Challenge League approach actions rather than
+# minting its own, because the per-over turn is the identical state machine:
+# bowler → bowling approach → batting approach → simulate. Sharing them is what
+# lets ``services.cipl_picks.validate`` / ``apply`` drive a 3TC over unchanged —
+# it dispatches on ``next_action``.
+#
+# This is safe because the MODE, not the action, is the discriminator: every
+# Challenge League entry point gates on ``cipl_play.is_cipl_state`` (i.e.
+# ``state["mode"] == "cipl_approach"``), so a 3TC row — ``mode == "threetc"`` —
+# is skipped by CIPL's resume, heartbeat and pause machinery even though the
+# pointers now read the same.
+A_PICK_BOWLER = A_PICK_CIPL_BOWLER
+A_PICK_NEW_BATSMAN = A_PICK_CIPL_NEW_BATSMAN
+# The innings transition is 3TC's own: two more innings may follow, which the
+# two-sided break action cannot express.
+A_INNINGS_BREAK = "INNINGS_3TC_BREAK"
 
 SQUAD_LEAGUE = "league"
 SQUAD_ROSTER = "roster"
+
+
+# ════════════════════════════════════════════════════════════════════
+# Deterministic RNG
+# ════════════════════════════════════════════════════════════════════
+
+@contextlib.contextmanager
+def seeded(state, label, *parts):
+    """Make one engine call reproducible from the match seed.
+
+    Two separate sources of entropy reach a simulated over, and a replayable
+    match has to pin both:
+
+    * ``engine.match_random`` — the task-local RNG the engine draws through.
+      Setting it is what makes the build-time draws (innings variance, drama
+      preset) and the engine's own context draws reproducible.
+    * the **stdlib** ``random`` module — ``engine/pressure_engine.py`` (the
+      wicket-cluster rolls at lines ~181/207) imports ``random`` directly rather
+      than through ``match_random``, so those draws answer to the process-wide
+      RNG and nothing else. Left alone they make the same seed replay
+      differently depending only on how much entropy the process happened to
+      have consumed beforehand — which is exactly what it did: an identical
+      state replayed to a different score.
+
+    So this seeds the stdlib RNG too, from the same derived key, and **restores
+    the process RNG afterwards**. Restoring matters: the stdlib RNG is shared
+    with the rest of the bot, and a 3TC over must not reposition anyone else's
+    stream. Deliberately scoped here instead of changing ``pressure_engine``,
+    because that module is shared with every two-sided mode and re-seeding it
+    globally would change the ball-by-ball results those modes already produce.
+    """
+    key = "/".join(str(p) for p in (state["rng_seed"], label, *parts))
+    before = _stdrandom.getstate()
+    _stdrandom.seed(key)
+    try:
+        with match_random.use(SimRng(key)):
+            yield
+    finally:
+        _stdrandom.setstate(before)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -218,12 +276,9 @@ def start_innings(state):
     pools = {str(idx): _fresh_bowl_pool(_team(state, idx)) for idx in pair}
     first_pool = pools[str(pair[0])]
 
-    # Wrap the build in a deterministic match-RNG context so the engine's
-    # build-time global-fallback draws (innings variance, drama preset) are
-    # reproducible from our seed — otherwise the same seed yields different
-    # scores run to run. The per-ball outcomes are already seeded inside
-    # simulate_over from state["rng_seed"]; this only pins the stray draws.
-    with match_random.use(SimRng(f"{state['rng_seed']}/3tc-build/{bat_idx}")):
+    # Pin both RNG sources for the build so the innings variance / drama preset
+    # drawn here are reproducible from the match seed. See seeded().
+    with seeded(state, "3tc-build", bat_idx):
         view = cm.build_cipl_state(
             match_id=state["match_id"],
             overs=state["overs"],
@@ -342,10 +397,12 @@ def play_over(state, bowler, bat_approach, bowl_approach, **sim_kwargs):
     view["bowling_approach"] = bowl_approach
     bat_idx = view["threetc"]["bat_idx"]
     over_no = view["current_over"]
-    # Pin the engine's stray global-fallback draws to a per-over seeded stream so
-    # the match is reproducible from state["rng_seed"]. simulate_over's per-ball
-    # outcomes derive their own SimRng from rng_seed independently of this.
-    with match_random.use(SimRng(f"{state['rng_seed']}/3tc-over/{bat_idx}/{over_no}")):
+    # Pin both RNG sources for this over so it replays identically. The per-ball
+    # outcomes already derive their own SimRng from rng_seed inside
+    # simulate_over; this covers everything else, the stdlib-random
+    # wicket-cluster rolls in engine/pressure_engine.py above all. Keyed by the
+    # over being bowled, so a paused over resumes on the same stream.
+    with seeded(state, "3tc-over", bat_idx, over_no):
         summary = cm.simulate_over(view, **sim_kwargs)
     # A pause (wicket pick / per-delivery reveal) returns without ending the over.
     if isinstance(summary, dict) and (summary.get("paused") or summary.get("delivery_paused")):
@@ -383,6 +440,52 @@ def _finalize_innings(state):
         _complete_match(state)
     else:
         state["next_action"] = A_INNINGS_BREAK
+
+
+def team_lines(state):
+    """Every team's batting line, in BATTING order, for a card.
+
+    Each entry is ``{"idx", "name", "emoji", "code", "batted", "runs",
+    "wickets", "overs", "balls", "is_batting"}``. A team that has not batted
+    yet carries zeros with ``batted`` False, so one renderer serves the innings
+    break and the final result.
+    """
+    live = state.get("view") or {}
+    live_idx = (live.get("threetc") or {}).get("bat_idx")
+    out = []
+    for idx in state["bat_order"]:
+        t = _team(state, idx)
+        batting_now = (idx == live_idx)
+        out.append({
+            "idx": idx,
+            "name": t["name"],
+            "emoji": t["emoji"],
+            "code": t["code"],
+            "batted": bool(t["batted"]),
+            "is_batting": batting_now,
+            # A team mid-innings shows its live score, not its (empty) record.
+            "runs": live.get("total_runs", 0) if batting_now else t["bat_runs"],
+            "wickets": live.get("total_wickets", 0) if batting_now else t["bat_wickets"],
+            "balls": cm.balls_bowled(live) if batting_now else t["bat_balls"],
+            "overs": cm.format_overs(live) if batting_now else t["bat_overs"],
+        })
+    return out
+
+
+def innings_break_card_data(state):
+    """What the innings-break card needs: lines so far, and who is up next.
+
+    Returns ``{"lines", "next_bat_idx", "next_bat_name", "innings_no",
+    "total_innings"}``; ``next_bat_idx`` is None when the match is over.
+    """
+    nxt = current_bat_idx(state)
+    return {
+        "lines": team_lines(state),
+        "next_bat_idx": nxt,
+        "next_bat_name": _team(state, nxt)["name"] if nxt is not None else None,
+        "innings_no": state["current_innings"] + 1,
+        "total_innings": NUM_TEAMS,
+    }
 
 
 # ════════════════════════════════════════════════════════════════════

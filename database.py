@@ -748,6 +748,8 @@ def _migrate_add_columns():
         "subscription_activated_at": "TIMESTAMP",
     }
     new_match_cols = {
+        # Third captain for 3-Team Cricket; NULL on every two-sided mode.
+        "user3_id": "INTEGER",
         "tournament_season_number": "INTEGER",
         "winner_id": "INTEGER",
         "loser_id": "INTEGER",

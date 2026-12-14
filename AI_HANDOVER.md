@@ -1,3 +1,107 @@
+## 2026-12-14 — 3TC stage 1b: engine alignment, determinism FIX, `user3_id`
+
+Branch `claude/adoring-mccarthy-c2uuk6`. Implements stage 1 of the approved
+full-mode plan (`/root/.claude/plans/yes-full-iterative-bubble-*.md`).
+
+**Confirmed scope for the full mode** (user decisions): simplified sequential
+format · 3 human captains · squads selectable (league *or* own roster) ·
+**manual 11-player XI picker** · **pick order = batting order** (like CIPL) ·
+**unranked, no career stats in v1** · default 6 overs per innings.
+
+### Completed
+
+- **`services/threetc_match.py` — action constants now REUSE the Challenge
+  League pointers** (`A_PICK_CIPL_BOWLER`, `A_PICK_BOWL_APPROACH`,
+  `A_PICK_BAT_APPROACH`, `A_PICK_CIPL_NEW_BATSMAN`, `A_COMPLETED` from
+  `services/match_state_store.py`) instead of bespoke `PICK_3TC_*` strings.
+  This is what lets `services/cipl_picks.py` `validate()` / `apply()` drive a
+  3TC over **unchanged** (it dispatches on `next_action`). `A_INNINGS_BREAK`
+  stays 3TC's own, because two more innings may follow.
+  *Safety:* `mode`, not `next_action`, is the discriminator — every CL entry
+  point gates on `cipl_play.is_cipl_state` (`mode == "cipl_approach"`), so a
+  3TC row (`mode == "threetc"`) is still skipped by CIPL resume / heartbeat /
+  pause. Covered by `PickIntegrationTests`.
+- **`team_lines(state)` + `innings_break_card_data(state)`** — one renderer feeds
+  both the innings break and the final result; a team mid-innings reports its
+  live score, a team yet to bat reports zeros.
+- **🐛 FIXED: the engine was NOT reproducible from its seed.** Stage 1 claimed
+  determinism and its test passed *by luck* (~40% flake once other suites ran
+  first). Root cause: **`engine/pressure_engine.py` (lines ~181 and ~207) calls
+  stdlib `random.random()` directly**, not through `engine.match_random`, so
+  those wicket-cluster rolls answer only to the process-wide RNG. An identical
+  state replayed to a different score purely because of how much entropy the
+  process had already consumed. Verified by replaying a byte-identical
+  pre-over-5 state (states diffed equal; outcomes 73 vs 62).
+  **Fix:** new `threetc_match.seeded(state, label, *parts)` context manager
+  pins *both* sources — `match_random.use(SimRng(key))` **and**
+  `random.seed(key)` — then **restores the process RNG** (`getstate` /
+  `setstate`) so a 3TC over never repositions the stream the rest of the bot
+  shares. Used around the innings build and every over, keyed per
+  innings/over so a paused over resumes on the same stream.
+  *Deliberately scoped to 3TC:* `pressure_engine` is shared with every
+  two-sided mode, and re-seeding it globally would change the ball-by-ball
+  results those modes already produce. **Known consequence: ordinary
+  `/cipl` and `/letsplay` matches remain NOT fully reproducible from their
+  seed.** That is pre-existing, not introduced here — flagged for the user as a
+  separate decision, since fixing it changes existing match outcomes.
+- **`models.py`** — `Match.user3_id` (nullable, no FK: SQLite cannot add a
+  REFERENCES column to a populated table). Third captain for 3TC only; NULL on
+  every two-sided row.
+- **`database.py`** — `"user3_id": "INTEGER"` added to `new_match_cols` in
+  `_migrate_add_columns`. `_try_add` skips existing columns, so a warm start
+  still issues no DDL.
+- **`handlers/match.py`** — both user-based busy guards
+  (`_active_match_for_user`, `_active_cric_match_for_user`) now also match
+  `Match.user3_id`, so the third captain cannot start a second match.
+  Chat-based guards filter on `chat_id` and already covered 3TC.
+  **Deliberately NOT touched:** the ~92 other `Match.user1_id` sites (ranked,
+  rivalry, h2h, career stats) — v1 3TC is unranked and must stay invisible to
+  them.
+
+### Test results
+
+```
+. .venv/bin/activate
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider tests/test_threetc_engine.py
+  → 20 passed   (was 10; +10 for determinism, picks, card data)
+```
+- Determinism re-verified **12/12** consecutive pytest runs and across **4
+  separate processes** (same seed → identical scores and winner). Confirmed the
+  new `DeterminismTests::test_full_match_is_reproducible` genuinely catches the
+  bug: it FAILS when the stdlib pinning is removed.
+- Protected baseline **unchanged at 10 failed / 195 passed**
+  (`test_cipl_approach`, `test_match_state_cache`, `test_cipl_duplicate_picker`,
+  `test_cipl_no_rewind`, `test_realism_approaches`).
+- Schema/guard suites: `test_night_outage_fixes`, `test_database_startup`,
+  `test_ciplbot_team_pick`, `test_cipl_multi_league`, `test_no_overseas_rule`,
+  `test_threetc_engine` → **2 failed / 104 passed**; both failures
+  (`test_warm_start_issues_no_add_column_statements`,
+  `test_every_telegram_id_column_is_bigint`) **verified pre-existing** by
+  `git stash` (identical with changes stashed).
+- Match-guard suites: `test_match_completion_logic`, `test_match_controls`,
+  `test_match_heartbeat`, `test_match_handover`, `test_letsplay_stuck_chat`
+  → 3 failed / 52 passed; the 3 are `test_match_handover`'s **documented
+  cross-suite pollution** (it passes 14/14 alone) and are **identical with my
+  changes stashed**.
+- `user3_id` round-trip proven on a fresh SQLite DB: the column is created by
+  `init_db`, a 3-captain row persists, and the busy-guard query finds the third
+  captain.
+
+### EXACT next step — stage 2
+
+`handlers/challenge.py` side generalization. Six helpers hardcode host/target
+and block reuse of the XI picker for sides `p1`/`p2`/`p3`. Replace the
+`side in ("host", "target")` guards and the
+`draft.get("host_team") if side == "host" else ...` lookups with plain
+`draft.get(f"{side}_team")` / `{side}_*` reads — **behaviour-identical for
+host/target**, since the keys literally are `host_team` / `target_team`:
+`_side_league_key` (~L551), `_resolve_draft_league` (~L566), `_side_team_id`
+(~L1327), `_resolve_team_id` (~L1346), `_pin_team_identity` (~L1377/1381),
+`_query_team_players` (~L1486). Then add a regression test asserting
+host/target resolution is unchanged, and re-run
+`tests/test_ciplbot_team_pick.py tests/test_cipl_multi_league.py
+tests/test_cipl_approach.py`.
+
 ## 2026-12-14 — 3-Team Cricket (3TC): engine core (stage 1)
 
 Branch `claude/adoring-mccarthy-c2uuk6`. New feature: a **3-Team Cricket (3TC)**

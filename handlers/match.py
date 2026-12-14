@@ -363,7 +363,8 @@ def _active_match_for_user(session, user_id, *, commit_expiry=True,
         include_hitfest = include_events
     _expire_stale_pending_matches(session, commit=commit_expiry)
     match = (session.query(Match)
-            .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id),
+            .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id,
+                        Match.user3_id == user_id),
                     Match.status.in_(ACTIVE_MATCH_STATUSES))
             .order_by(Match.id.desc())
             .first())
@@ -413,7 +414,8 @@ def _active_cric_match_in_chat(session, chat_id):
 def _active_cric_match_for_user(session, user_id):
     """Return a launched /wpm-style Mini App match involving ``user_id``."""
     return (session.query(Match)
-            .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id),
+            .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id,
+                        Match.user3_id == user_id),
                     Match.status.in_(LIVE_MATCH_STATUSES))
             .order_by(Match.id.desc())
             .first())

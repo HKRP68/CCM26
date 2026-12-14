@@ -178,5 +178,144 @@ class FullMatchTests(unittest.TestCase):
         self.assertEqual(state["view"]["threetc"]["bowl_now"], 0)
 
 
+class DeterminismTests(unittest.TestCase):
+    """The engine must replay a match from its seed alone.
+
+    Two entropy sources reach an over: the task-local engine RNG and the stdlib
+    ``random`` module, which engine/pressure_engine.py draws from directly. Only
+    pinning both makes a replay faithful — see threetc_match.seeded().
+    """
+
+    def test_same_state_replays_identically_after_global_entropy_moves(self):
+        import copy
+        import random
+
+        state = _build(seed=20250101)
+        tc.start_innings(state)
+        for _ in range(3):
+            view = state["view"]
+            tc.set_bowling_team_for_current_over(state)
+            tc.play_over(state, cm.eligible_bowlers(view)[0], "Balanced", "Balanced")
+
+        base = copy.deepcopy(state)
+        results = []
+        for burn in (0, 1, 500, 9999):
+            # Move the process-wide RNG by a different amount each time: a
+            # faithful replay must not notice.
+            random.random() if burn == 0 else [random.random() for _ in range(burn)]
+            s2 = copy.deepcopy(base)
+            view = s2["view"]
+            tc.set_bowling_team_for_current_over(s2)
+            tc.play_over(s2, cm.eligible_bowlers(view)[0], "Balanced", "Balanced")
+            live = s2.get("view") or {}
+            results.append(live.get("total_runs", s2["teams"][0]["bat_runs"]))
+        self.assertEqual(len(set(results)), 1,
+                         f"replay drifted with global RNG position: {results}")
+
+    def test_over_restores_the_process_rng(self):
+        """A 3TC over must not reposition the RNG the rest of the bot shares."""
+        import random
+
+        state = _build(seed=77)
+        tc.start_innings(state)
+        random.seed(12345)
+        before = random.getstate()
+        view = state["view"]
+        tc.set_bowling_team_for_current_over(state)
+        tc.play_over(state, cm.eligible_bowlers(view)[0], "Balanced", "Balanced")
+        self.assertEqual(random.getstate(), before,
+                         "the over left the shared stdlib RNG moved")
+
+    def test_full_match_is_reproducible(self):
+        a, b = _build(seed=4242), _build(seed=4242)
+        _auto_play(a)
+        _auto_play(b)
+        self.assertEqual(
+            [(t["bat_runs"], t["bat_wickets"], t["bat_balls"]) for t in a["teams"]],
+            [(t["bat_runs"], t["bat_wickets"], t["bat_balls"]) for t in b["teams"]])
+
+
+class PickIntegrationTests(unittest.TestCase):
+    """3TC reuses the Challenge League pick rules verbatim."""
+
+    def test_cipl_picks_drives_a_3tc_over(self):
+        from services import cipl_picks as picks
+
+        state = _build()
+        tc.start_innings(state)
+        view = state["view"]
+        tc.set_bowling_team_for_current_over(state)
+
+        elig = cm.eligible_bowlers(view)
+        chosen = picks.validate(view, state["next_action"], picks.PICK_BOWLER,
+                                elig[0]["roster_id"])
+        picks.apply(view, picks.PICK_BOWLER, chosen)
+        self.assertEqual(view["current_bowler"]["roster_id"], elig[0]["roster_id"])
+
+        app = picks.validate(view, tc.A_PICK_BOWL_APPROACH,
+                             picks.PICK_BOWL_APPROACH, 0)
+        picks.apply(view, picks.PICK_BOWL_APPROACH, app)
+        self.assertTrue(view["bowling_approach"])
+
+        app = picks.validate(view, tc.A_PICK_BAT_APPROACH,
+                             picks.PICK_BAT_APPROACH, 0)
+        picks.apply(view, picks.PICK_BAT_APPROACH, app)
+        self.assertTrue(view["batting_approach"])
+
+    def test_out_of_turn_pick_is_refused(self):
+        from services import cipl_picks as picks
+
+        state = _build()
+        tc.start_innings(state)
+        view = state["view"]
+        with self.assertRaises(ValueError):
+            # It is the bowler's turn, not the batting approach's.
+            picks.validate(view, state["next_action"], picks.PICK_BAT_APPROACH, 0)
+
+    def test_actions_match_the_challenge_league_pointers(self):
+        from services import match_state_store as store
+
+        self.assertEqual(tc.A_PICK_BOWLER, store.A_PICK_CIPL_BOWLER)
+        self.assertEqual(tc.A_PICK_BOWL_APPROACH, store.A_PICK_BOWL_APPROACH)
+        self.assertEqual(tc.A_PICK_BAT_APPROACH, store.A_PICK_BAT_APPROACH)
+        self.assertEqual(tc.A_PICK_NEW_BATSMAN, store.A_PICK_CIPL_NEW_BATSMAN)
+        # The innings break is 3TC's own — two more innings may follow.
+        self.assertNotEqual(tc.A_INNINGS_BREAK, store.A_INNINGS_BREAK)
+
+    def test_mode_keeps_cipl_machinery_away(self):
+        """mode, not next_action, is what tells the two engines apart."""
+        state = _build()
+        tc.start_innings(state)
+        self.assertEqual(state["mode"], "threetc")
+        # The inner view is a genuine CIPL state; the super-state is not.
+        self.assertEqual(state["view"]["mode"], "cipl_approach")
+
+
+class CardDataTests(unittest.TestCase):
+    def test_team_lines_follow_batting_order(self):
+        state = _build(bat_order=[2, 0, 1])
+        tc.start_innings(state)
+        lines = tc.team_lines(state)
+        self.assertEqual([l["idx"] for l in lines], [2, 0, 1])
+        self.assertTrue(lines[0]["is_batting"])
+        self.assertFalse(lines[1]["is_batting"])
+
+    def test_break_data_names_the_next_batting_team(self):
+        state = _build()
+        tc.start_innings(state)
+        data = tc.innings_break_card_data(state)
+        self.assertEqual(data["innings_no"], 1)
+        self.assertEqual(data["total_innings"], 3)
+        self.assertEqual(data["next_bat_name"], "Alpha")
+
+    def test_break_data_after_the_last_innings_has_no_next_team(self):
+        state = _build()
+        _auto_play(state)
+        data = tc.innings_break_card_data(state)
+        self.assertIsNone(data["next_bat_idx"])
+        self.assertIsNone(data["next_bat_name"])
+        self.assertTrue(all(l["batted"] for l in data["lines"]))
+
+
 if __name__ == "__main__":
     unittest.main()
