@@ -107,6 +107,7 @@ TYPE_CHALLENGE = "challenge"
 TYPE_LETSPLAY = "letsplay"
 TYPE_SUPER_OVER = 'super_over_practice'
 TYPE_CIPL = "cipl"
+TYPE_THREETC = "threetc"
 TYPE_VSBOT = "vsbot"
 TYPE_WSPBOT = "wspbot"
 TYPE_WPMBOT = "wpmbot"
@@ -121,6 +122,7 @@ MATCH_TYPE_LABELS = {
     TYPE_LETSPLAY: "Lets Play",
     TYPE_SUPER_OVER: 'Super Over (Unranked)',
     TYPE_CIPL: "CIPL",
+    TYPE_THREETC: "3-Team Cricket",
     TYPE_VSBOT: "vs AI",
     TYPE_WSPBOT: "WSP vs AI",
     TYPE_WPMBOT: "Mini App vs AI",
@@ -138,6 +140,7 @@ MATCH_TYPE_FAMILY = {
     TYPE_LETSPLAY: "pvp",
     TYPE_SUPER_OVER: 'pvp',
     TYPE_CIPL: "pvp",
+    TYPE_THREETC: "pvp",
     TYPE_VSBOT: "ai",
     TYPE_WSPBOT: "ai",
     TYPE_WPMBOT: "ai",

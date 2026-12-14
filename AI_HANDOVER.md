@@ -1,3 +1,75 @@
+## 2026-12-14 — 3-Team Cricket (3TC): engine core (stage 1)
+
+Branch `claude/adoring-mccarthy-c2uuk6`. New feature: a **3-Team Cricket (3TC)**
+mode played in the CIPL over-by-over "approach" style.
+
+**Format decided with the user (simplified sequential):**
+- Three teams, three innings. Each team bats ONE innings of `overs` overs (or
+  until all out) while the OTHER TWO teams share the bowling.
+- The two bowling teams alternate overs within an innings (odd over count → the
+  first-named bowling team bowls the extra over).
+- Winner = most runs; tiebreak = fewest wickets, then fewest balls faced.
+- Players: **3 human captains** (PvP). Squads: **selectable** — league franchise
+  teams (like `/cipl`) or players' own rosters (like `/letsplay`).
+
+**Completed this stage (engine core, isolated — no change to existing modes):**
+- `services/threetc_match.py` (NEW) — pure, headless, JSON-serialisable
+  orchestration over the existing `services.cipl_match` engine:
+  - `build_team`, `build_threetc_state` — super-state: 3 teams, bat order,
+    per-innings CIPL "view" state, innings archive, result fields.
+  - Rotation helpers: `bowl_pair_for`, `bowling_team_for_over`,
+    `overs_for_bowling_teams`.
+  - Innings lifecycle: `start_innings` builds a CIPL view (batting team = bat
+    side, first bowling team = bowl side); `set_bowling_team_for_current_over`
+    swaps the bowl side at over boundaries, preserving each bowling team's
+    figures / consecutive-over rule via per-team "pools"; `play_over` wraps
+    `cipl_match.simulate_over`; `bring_in_batsman` delegates; `_finalize_innings`
+    records each team's batting line and advances.
+  - Result: `compute_standings`, `_complete_match` (winner + tie handling).
+  - Determinism: build and each over run inside `match_random.use(SimRng(...))`
+    keyed per innings/over, so a match is reproducible from `rng_seed` (the raw
+    `simulate_over` already seeds per-ball outcomes from `state["rng_seed"]`; the
+    wraps pin the engine's stray global-fallback draws — innings variance etc.).
+- `services/match_outcome.py` — registered `TYPE_THREETC = "threetc"` with label
+  "3-Team Cricket" and family "pvp".
+- `tests/test_threetc_engine.py` (NEW, 10 tests) — headless full-match sim:
+  rotation math, all three teams bat once, winner/standings, tiebreak order,
+  bowling alternation invariant, JSON round-trip, seed determinism, bat-order.
+
+**Test results (venv `.venv`, Python 3.13; `pip install "pytest-asyncio<1"`,
+`--ignore-installed blinker`):**
+- `python -m pytest --asyncio-mode=auto tests/test_threetc_engine.py` → **10
+  passed**.
+- Baseline suites (unchanged by this work):
+  `tests/test_cipl_approach.py test_match_state_cache.py
+  test_cipl_duplicate_picker.py test_cipl_no_rewind.py test_realism_approaches.py`
+  → **10 failed, 195 passed** BEFORE and AFTER (so with the 3TC suite added:
+  10 failed, 205 passed). The 10 failures are **pre-existing** and environmental:
+  `test_cipl_no_rewind` ones raise `sqlite3.OperationalError: no such table:
+  matches` (the test harness's DB isn't created in this environment); the
+  `duplicate_picker` one is a telegram edit-fallback assertion. Verified
+  pre-existing against a clean tree before any edit.
+
+**Known bugs / limitations (this stage):**
+- Bowler quota in a 3TC innings uses the engine's `ceil(overs/5)` cap computed
+  from the full innings length, not each bowling team's half-share. Harmless for
+  short innings; revisit if long-form 3TC is wanted.
+- Innings are independent (no chase target carried for the 2nd/3rd batting team).
+  A "needs N to lead" chase context is a deliberate future enhancement.
+
+**EXACT next step (stage 2 — handlers/lobby, Task #4):** build
+`handlers/threetc_play.py`: a 3-player invite/accept lobby, squad selection
+(league vs own roster), bat order/toss, then over-by-over prompts that reuse the
+CIPL approach keyboards. Turn routing: each over, the BATTING captain picks the
+batting approach and the CURRENT bowling captain (from
+`threetc_match.bowling_captain_tg`) picks bowler + bowling approach; call
+`set_bowling_team_for_current_over` before prompting the bowler, then `play_over`.
+Persist the super-state via `services.match_state_store` (it is already
+JSON-safe). Register `/3tc` in `bot.py`. Model the lobby/toss/announce flow on
+`handlers/cipl_play.py` (`cipl_coin_callback`, `_launch_after_toss`,
+`begin_cipl_match`). Study `handlers/cipl_play.py:_prompt_bowler` /
+`bowler_prompt` for the keyboards to reuse.
+
 ## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
 
 Branch `ccr-a2dc84c0-w782o7`. Documentation + delivery only; no code change.
