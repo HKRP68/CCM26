@@ -49,6 +49,16 @@ FREE_COMMANDS = frozenset({
 VERIFY_CALLBACK = "gcjoin_check"
 FREE_CALLBACK_PREFIXES = (VERIFY_CALLBACK, "refcode_skip_", "noop")
 
+# HitFest is a standalone group game. Exempt only its explicitly registered
+# commands and namespaced callbacks, only in groups/supergroups. Normal CMU
+# membership enforcement and every HitFest ownership/registration check remain.
+HITFEST_GROUP_COMMANDS = frozenset({
+    "hitfest", "batbattle", "hitlive", "hitcancel", "hitrules", "hittime",
+    "hitrecords", "hittop", "hitstats", "hitvs", "hitranked", "hittitles",
+    "hitchallenges", "hitchampions", "hitweekly", "hitpredictstats", "hitreplay",
+})
+HITFEST_CALLBACK_PREFIXES = ("hf:", "hfr:")
+
 # ChatMember statuses that count as "in the group". ``restricted`` counts only
 # while ``is_member`` is true (a muted member is still a member).
 MEMBER_STATUSES = {"creator", "administrator", "member", "restricted"}
@@ -166,9 +176,14 @@ def needs_check(update, *, bot_username=None, cfg=None, allow_text=False) -> boo
     if is_in_official_group(update, cfg):
         return False
 
+    chat = getattr(update, "effective_chat", None)
+    in_group = getattr(chat, "type", None) in ("group", "supergroup")
     callback = getattr(update, "callback_query", None)
     if callback is not None:
-        return not is_free_callback(getattr(callback, "data", "") or "")
+        data = getattr(callback, "data", "") or ""
+        if in_group and isinstance(data, str) and data.startswith(HITFEST_CALLBACK_PREFIXES):
+            return False
+        return not is_free_callback(data)
 
     message = getattr(update, "message", None)
     if message is None or is_service_message(message):
@@ -176,6 +191,8 @@ def needs_check(update, *, bot_username=None, cfg=None, allow_text=False) -> boo
 
     name = command_name_from_update(update, bot_username)
     if name:
+        if in_group and name.casefold() in HITFEST_GROUP_COMMANDS:
+            return False
         return not is_free_command(name)
 
     # Plain text: blocked (silently — see should_reply), except the referral

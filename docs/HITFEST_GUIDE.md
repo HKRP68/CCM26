@@ -6,8 +6,10 @@ pick your shots ball by ball, and chase the highest score. It's all for fun —
 HitFest has its own records and never touches your normal CMU team, matches or
 stats.
 
-> HitFest runs only in the official group (never in DMs), and only when an admin
-> has switched it on.
+> HitFest runs in any Telegram group or supergroup where CMU is present (never
+> in DMs), when the global feature switch is on. No Official GC membership or
+> Community Arena activation is required. Each group has its own battle and
+> records; you still cannot play two CMU games at once.
 
 ---
 

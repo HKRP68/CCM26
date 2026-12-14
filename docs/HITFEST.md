@@ -1,7 +1,7 @@
 # CMU HitFest 2.0 — "Unleash the Madness"
 
 HitFest is an isolated, entertainment-first batting competition inside the CCM26
-cricket bot. It runs turn-based elite-player batting battles in one official
+cricket bot. It runs turn-based elite-player batting battles in any Telegram
 group, keeps its own records, and never affects normal CMU gameplay, standings or
 the cricket records. This file is the **technical reference** (architecture,
 lifecycle, every topic's design, operations); the **player-facing command guide**
@@ -74,12 +74,13 @@ descriptions are in `docs/HITFEST_GUIDE.md`.
 - **Environment variable (the ONLY one HitFest reads):** `HITFEST_ENABLED` —
   set to `"1"` to allow HitFest; any other value (default `"0"`) disables it
   everywhere. There are **no other, undocumented HitFest environment variables**.
-- **Gate (`handlers/hitfest.allowed(chat)`):** HitFest is live in a chat only
-  when `HITFEST_ENABLED == "1"` **and** the chat is the configured official group
-  (`official_group_id()` from the bot config, not an env var) **and**
-  `community_config_service.is_enabled()` (Community Arena is on). With any of
-  these off, `/hitfest` and every `hf:`/`hfr:` callback refuse, and the sweeper
-  cancels any live battle in a now-disabled chat (freeing the global slot).
+- **Gate (`handlers/hitfest.allowed(chat)`):** HitFest is available in every
+  Telegram group/supergroup when `HITFEST_ENABLED == "1"`. No official group or
+  Community Arena activation is required. HitFest group commands and callbacks
+  are exempt from Force Official GC join; other CMU commands are unchanged.
+  When the global switch is off, gameplay refuses and the sweeper cancels live
+  battles (freeing their slots). Each group has its own lobby, rankings and records;
+  manager-level match protection still spans all chats.
 - **Config (`hitfest.*`, admin-editable via the web dashboard, topic 38):**
   registration/ready/timeout durations, max participants, formats, ranked/casual,
   rewards & CXP caps, poll/pin options, commentary/GIF frequency, conditions,
@@ -98,8 +99,8 @@ descriptions are in `docs/HITFEST_GUIDE.md`.
 - **`poll_answer` update:** per-user prediction stats need `poll_answer` in the
   bot's `allowed_updates` (added in `bot.py`); the scoped `PollAnswerHandler`
   records only HitFest prediction polls.
-- **Rollout:** enable on staging first (`HITFEST_ENABLED=1`, Community Arena on,
-  official group set), restart the bot, run `python -m tools.hitfest_calibration`
+- **Rollout:** enable on staging first (`HITFEST_ENABLED=1`),
+  restart the bot, run `python -m tools.hitfest_calibration`
   to confirm the probability shape, exercise a battle, then enable in production.
 
 ## Rollback
@@ -812,7 +813,7 @@ canonical message stable.
 ## CMU-bot isolation (Topic 43)
 
 HitFest never affects normal CMU gameplay. It is gated by `allowed(chat)`
-(`HITFEST_ENABLED` env + the official-group id + `community_config_service`); with
+(`HITFEST_ENABLED` env + group chat); with
 the flag off, `/hitfest` and every `hf:`/`hfr:` callback refuse, and the sweeper
 cancels any live battle in a now-disabled chat (freeing the global slot). The sole
 cross-mode coupling is global match protection, through two fail-open hooks in
