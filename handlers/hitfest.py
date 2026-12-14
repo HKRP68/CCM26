@@ -1082,11 +1082,168 @@ async def _retire_live_keyboard(bot, chat, mid, centre):
             # Revision and message-id checks still reject the old buttons.
 
 
+def _broadcast_standings(s, *, limit=None, completed_round=None):
+    """Native compact scoreboard; numeric columns stay aligned on phones."""
+    header = [R.cell("#", header=True), R.cell("Manager", header=True)]
+    if completed_round is not None:
+        header.append(R.cell(f"R{completed_round + 1}", header=True, align="right"))
+    header.append(R.cell("Total", header=True, align="right"))
+    rows = [header]
+    ordered = E.standings(s)
+    for rank, p in ordered if limit is None else ordered[:limit]:
+        row = [R.cell("—" if p.get("forfeited") else str(rank)),
+               R.cell(p["name"] + (" · AFK" if p.get("forfeited") else ""))]
+        if completed_round is not None:
+            record = next((r for r in p.get("rounds", []) if r.get("round") == completed_round), None)
+            row.append(R.cell(str(record["runs"]) if record is not None else "—", align="right"))
+        row.append(R.cell(R.bold(str(E.total(p))), align="right"))
+        rows.append(row)
+    return R.table(rows, compact=True, striped=True)
+
+
+def _broadcast_ball(b, blocks, lines, *, new_turn=False):
+    """Read-only delivery overlay. No full standings/analysis on every ball."""
+    s = b["state"]
+    p = E.active(s)
+    inn = s.get("innings")
+    over = s.get("over") or []
+    trio = p.get("trio") or []
+    legal = sum(bool(d.get("legal")) for d in over)
+    runs = inn["runs"] if inn is not None else sum(d.get("runs", 0) for d in over)
+    wickets = inn["wkts"] if inn is not None else sum(d.get("outcome") == "wicket" for d in over)
+    rank = next((r for r, q in E.standings(s) if q is p), None)
+    if new_turn:
+        label = "🔔 YOU'RE UP, "
+        blocks.append(R.paragraph([R.bold(label), R.mention(R.bold(p["name"]), p["tg"])]))
+    else:
+        blocks.append(R.paragraph([R.bold("🏏 " + p["name"]), f' · Turn {s["index"] + 1}/{len(s["players"])}']))
+        lines.append(f'{p["name"]} · Turn {s["index"] + 1}/{len(s["players"])}')
+    score = f'{runs}/{wickets} ({A.over_notation(legal)})'
+    position = f'#{rank}' if rank is not None else "—"
+    blocks.append(R.table(
+        [[R.cell("THIS OVER", header=True), R.cell("TOTAL", header=True, align="right"),
+          R.cell("POSITION", header=True, align="right")],
+         [R.cell(R.bold(score)), R.cell(R.bold(str(E.total(p))), align="right"),
+          R.cell(position, align="right")]], compact=True, bordered=True))
+    lines.append(f'{score}  ·  {E.total(p)} total  ·  {position}')
+    parts = A.timeline_parts(s)
+    strip = " · ".join(parts)
+    blocks.append(R.paragraph([R.bold("BALLS  "), R.code(strip)]))
+    lines.append("BALLS  " + strip)
+
+    headline = A.headline(s)
+    if headline:
+        last = over[-1]
+        outcome = last.get("outcome")
+        ach = D.over_achievements(over)
+        major = outcome in ("wicket", "9") or any(a.get("kind") in ("six_hat_trick", "total_destruction") for a in ach)
+        event = headline["text"]
+        # One evidence-based headline; no duplicated momentum and commentary sections.
+        if major:
+            blocks.append(R.pullquote(R.bold(event)))
+        else:
+            blocks.append(R.paragraph(R.bold(event)))
+        lines.append(event)
+        if outcome in ("4", "6", "9"):
+            bi = last.get("batter")
+            scorer = trio[bi]["name"] if isinstance(bi, int) and 0 <= bi < len(trio) else p["name"]
+            flavour = CM.line({"4": "four", "6": "six", "9": "nine"}[outcome],
+                              seq=last.get("seq", len(over)), scorer=scorer,
+                              bowler=(E.round_bowler(s) or {}).get("name", "the bowler"),
+                              manager=p["name"])
+            if flavour:
+                blocks.append(R.paragraph(R.italic(flavour)))
+                lines.append(flavour)
+
+    striker = None
+    if inn is not None:
+        rows = [[R.cell("BATTER", header=True), R.cell("R (B)", header=True, align="right"),
+                 R.cell("4s", header=True, align="right"), R.cell("6s", header=True, align="right")]]
+        seen = set()
+        for slot in (inn["strike"], inn["non_strike"]):
+            if slot in seen:
+                continue
+            seen.add(slot)
+            e = inn["bat"][slot]
+            if e.get("out"):
+                continue
+            name = trio[e["i"]]["name"] if e["i"] < len(trio) else "—"
+            star = slot == inn["strike"]
+            if star:
+                striker = name
+            display = name + ("*" if star else "")
+            if new_turn and e["i"] < len(trio):
+                display += f' · {_ovr(trio[e["i"]])}'
+            rb = f'{e["runs"]} ({e["balls"]})'
+            rows.append([R.cell(R.bold(display) if star else display),
+                         R.cell(rb, align="right"), R.cell(str(e["fours"]), align="right"),
+                         R.cell(str(e["sixes"]), align="right")])
+            lines.append(f'{display} — {rb} · 4s {e["fours"]} / 6s {e["sixes"]}')
+        if new_turn:
+            for i, e in enumerate(inn["bat"]):
+                if i not in seen and not e.get("out") and e["i"] < len(trio):
+                    card = trio[e["i"]]
+                    reserve = f'{card["name"]} · {_ovr(card)} (reserve)'
+                    rows.append([R.cell(R.italic(reserve)), R.cell("—"), R.cell("—"), R.cell("—")])
+                    lines.append(reserve)
+        if len(rows) > 1:
+            blocks.append(R.table(rows, compact=True, striped=True))
+    elif new_turn:
+        trio_line = "Power trio: " + _trio_label(p)
+        blocks.append(R.paragraph(trio_line))
+        lines.append(trio_line)
+
+    others = [q for q in s["players"] if q is not p and not q.get("forfeited")]
+    if others:
+        best = max(E.total(q) for q in others)
+        need = best - E.total(p) + 1
+        left = max(0, E.LEGAL_BALLS - legal)
+        target = (f'🎯 {need} to lead · {left} legal balls left' if need > 0 else
+                  f'👑 Leading by {E.total(p) - best} · {left} legal balls left')
+        blocks.append(R.paragraph(R.italic(target)))
+        lines.append(target)
+
+    variation, length = E.next_delivery(s)
+    bowler = E.round_bowler(s) or {}
+    name = bowler.get("name") or _bowler_label(s, s["round"]) or "AI bowler"
+    matchup = f'{name} → {striker}' if striker else name
+    delivery = str(variation) + (f' · {length}' if length else "")
+    if A.free_hit_now(s):
+        delivery += " · 🆓 FREE HIT"
+    blocks.append(R.divider())
+    blocks.append(R.paragraph([R.bold("🎯 NEXT BALL  "), R.bold(matchup)]))
+    lines.append("NEXT BALL  " + matchup)
+    deadline = b.get("deadline") or 0
+    seconds = (max(0, deadline - int(time.time())) if deadline else
+               (E.PREP_SECONDS if not over else E.shot_seconds(s)))
+    # An uncommitted deadline must not be estimated: the engine starts the
+    # actual clock only after the latest usable controls are published.
+    clock = R.date_time(f'{seconds}s', deadline, "r") if deadline and seconds > 0 else f'{seconds}s'
+    blocks.append(R.paragraph([delivery, " · ⏱ ", clock]))
+    lines.append(f'{delivery} · ⏱ {seconds}s')
+    hint = _shot_hint(s, variation, length)
+    if hint:
+        blocks.append(R.footer(hint))
+        lines.append(hint)
+    remaining = E.autoplay_left(p)
+    if remaining < E.MAX_AUTOPLAY:
+        warning = f'AutoPlay left: {remaining}/{E.MAX_AUTOPLAY}'
+        if not remaining:
+            warning += " · Next timeout forfeits remaining turns"
+        blocks.append(R.footer([R.bold(warning)]))
+        lines.append(warning)
+    if s.get("double"):
+        dt = f'⚡ Double Trouble: {runs}/10 · projected {runs + E.double_adjustment(runs)}'
+        blocks.append(R.paragraph(R.bold(dt)))
+        lines.append(dt)
+    # Optional power-card controls remain in the existing native keyboard.
+
+
 def _live_card_view(b, new_turn):
     s = b["state"]
     p = E.active(s)
-    title = f'⚡ HITFEST #{b["id"]} · ROUND {s["round"]+1}/{s["overs"]}'
-    blocks = [R.heading(title, 3)]
+    title = f'⚡ HITFEST · R{s["round"] + 1}/{s["overs"]} · #{b["id"]}'
+    blocks = [R.heading(title, 4)]
     lines = []
     if new_turn:
         last = s.get("last_turn") or {}
@@ -1095,26 +1252,61 @@ def _live_card_view(b, new_turn):
                        f' ({A.over_notation(last["balls"])}) · {last["total"]} total')
             if last.get("forfeited"):
                 summary += " · Forfeited"
-            balls = last.get("timeline")
-            if balls:
-                summary += " · " + balls
-            blocks.append(R.paragraph([R.bold(summary)]))
+            blocks.append(R.paragraph(R.bold(summary)))
             lines.append(summary)
-            if last.get("round") != s.get("round"):
-                standings = " | ".join(f'{r}. {m["name"]} {E.total(m)}' for r,m in E.standings(s))
-                roundline = f'🏆 ROUND {last["round"]+1} COMPLETE · ' + standings
-                blocks.append(R.paragraph([R.bold(roundline)]))
-                lines.append(roundline)
-        blocks.append(R.paragraph([R.bold("🔔 YOU'RE UP, "), R.mention(R.bold(p["name"]), p["tg"])]))
-        trio = "⚔️ Power trio: " + _trio_label(p)
-        blocks.append(R.paragraph(trio))
-        lines.append(trio)
-    _render_active(b, blocks, lines)
-    fallback = _fallback_html(title, lines)
+            if last.get("timeline"):
+                blocks.append(R.paragraph(R.code(last["timeline"])))
+                lines.append(last["timeline"])
+            if last.get("round") is not None and last["round"] != s.get("round"):
+                rnd = last["round"]
+                leader = next(((r, q) for r, q in E.standings(s) if not q.get("forfeited")), None)
+                label = f'🏆 ROUND {rnd + 1} COMPLETE'
+                if leader:
+                    label += f' · {leader[1]["name"]} {E.total(leader[1])} leads' if leader[0] == 1 else ""
+                blocks.append(R.details(R.bold(label), [_broadcast_standings(s, completed_round=rnd)]))
+                lines.append(label)
+            blocks.append(R.divider())
+    _broadcast_ball(b, blocks, lines, new_turn=new_turn)
+    # Standard HTML cannot render real tables; retain every first-screen
+    # figure as escaped text and a stable user-ID mention on the new turn.
+    formatted = []
+    for line in lines:
+        safe = html.escape(line)
+        if line.startswith("BALLS  "):
+            formatted.append("<b>BALLS</b>  <code>" + html.escape(line[7:]) + "</code>")
+        elif line.startswith("NEXT BALL  ") or line.startswith("🏁 OVER COMPLETE") or " total  ·  #" in line:
+            formatted.append("<b>" + safe + "</b>")
+        elif line.startswith(("🎯", "👑", "🏆 ROUND")):
+            formatted.append("<i>" + safe + "</i>")
+        else:
+            formatted.append(safe)
+    fallback = "<b>" + html.escape(title) + "</b>\n"
     if new_turn:
-        fallback = (f'<b>🔔 YOU\'RE UP, <a href="tg://user?id={int(p["tg"])}">'
-                    f'{html.escape(p["name"])}</a>!</b>\n' + fallback)
+        fallback += (f'<b>🔔 YOU\'RE UP, <a href="tg://user?id={int(p["tg"])}">'
+                     f'{html.escape(p["name"])}</a>!</b>\n')
+    fallback += "\n".join(formatted)
     return blocks, fallback
+
+
+def _battle_centre_view(b):
+    """Pinned overview only in dual-message modes; full details stay collapsed."""
+    s = b["state"]
+    p = E.active(s)
+    title = f'📌 HITFEST #{b["id"]} · BATTLE CENTRE'
+    blocks = [R.heading(title, 3)]
+    progress = f'{A.ruleset(s)} · Round {s["round"] + 1}/{s["overs"]} · {p["name"]} batting'
+    blocks.append(R.paragraph(R.italic(progress)))
+    blocks.append(_broadcast_standings(s))
+    lines = [progress] + [f'{r}. {q["name"]} — {E.total(q)}' for r, q in E.standings(s)]
+    blocks.append(R.divider())
+    for section in _detail_sections(s, "active"):
+        # Standings already appear above the fold; retain the other details.
+        if section.get("summary") == R.bold("▸ Live standings"):
+            continue
+        blocks.append(section)
+    blocks.append(R.footer("Live batting controls are in the latest delivery message."))
+    lines.append("Live batting controls are in the latest delivery message.")
+    return blocks, _fallback_html(title, lines)
 
 
 async def _edit_live_card(bot, chat, mid, blocks, fallback, markup):
@@ -1185,7 +1377,10 @@ async def _publish_final_notice(bot, b):
     last = s.get("last_turn") or {}
     if last:
         lines.insert(0, f'🏁 Final over — {last["name"]}: {last["runs"]}/{last["wickets"]}')
-    blocks = [R.heading(title, 3)] + [R.paragraph(line) for line in lines]
+    blocks = [R.heading(title, 3)]
+    if last:
+        blocks.append(R.paragraph(R.bold(lines[0])))
+    blocks.append(_broadcast_standings(s))
     try:
         await R.send_rich_message(bot, b["chat"], blocks, _fallback_html(title, lines),
                                   strict_transport=True)
@@ -1196,10 +1391,10 @@ async def _publish_final_notice(bot, b):
 async def publish(bot, b):
     # One canonical pinned centre; in dual modes the latest separate live card
     # alone carries the shot keyboard. Setup and final controls stay on centre.
-    blocks, fallback = render(b)
     chat = b["chat"]
     markup = keyboard(b)
     dual = b["status"] == "active" and _live_mode(b["state"]) != "minimal"
+    blocks, fallback = _battle_centre_view(b) if dual else render(b)
     centre_markup = None if dual else markup
     mid = b["score"]
     if mid:
