@@ -1,3 +1,104 @@
+## 2026-12-14 — 3TC stages 3-4: `/3tc` lobby, squad source and XI picker
+
+Branch `claude/adoring-mccarthy-c2uuk6`. Stages 3 and 4 of the approved
+full-mode plan. The whole pre-match layer is now in place; nothing plays yet.
+
+### Completed
+
+- **`handlers/threetc.py` (NEW, ~1190 lines)** — the entire 3TC setup flow:
+  - **`/3tc [overs] [league]`**, group-only. Arguments parse in any order (a
+    bare number is the per-innings over count, anything else a league key).
+    Default **6 overs** each (an 18-over match), range 1-20. Guards reuse the
+    existing helpers: one 3TC draft per chat, plus `_active_match_in_chat`,
+    `_active_cric_match_in_chat` and `_active_match_for_user` (which now counts
+    a third captain, from stage 1).
+  - **Lobby** — the host is `p1`; the other two slots fill by tapping *Join*.
+    Mentioning players with `text_mention` reserves the open slots for them.
+    **Join order is pick order is batting order** — there is no toss, exactly as
+    the user asked for ("Picking order become the Batting order (like cipl)").
+  - **Squad source**, host's choice: `League` franchises or `Own squads`.
+    Own-squad mode has no picker — it snapshots each captain's current Playing
+    XI through `handlers.lineup._get_ordered_roster` + `validate_xi`, converted
+    by `handlers.letsplay._xi_to_engine` so traits ride along as in `/letsplay`,
+    and marks all three sides confirmed.
+  - **Franchise pick**, turn-based `p1 → p2 → p3`. Teams are encoded by index
+    (the 64-byte callback limit), a franchise already taken is filtered out of
+    the next captain's keyboard *and* refused if a stale button is tapped, and
+    the `ChallengeTeam` id is pinned with `ch._pin_team_identity` exactly as
+    `/cipl` does.
+  - **Manual eleven-player picker**, reusing `/cipl`'s renderers verbatim via
+    the stage-2 side-generic helpers: `ch._challenge_xi_text`,
+    `ch._challenge_xi_player_keyboard` (with a `button=` factory emitting `tc_*`
+    data), `ch._query_team_players`, `ch._league_xi_config`, and
+    `xi_rules.validate_challenge_xi` on confirm. Picking **appends**, so
+    selection order is batting order. Typed quick-select ("1 4 5 …", eleven
+    numbers) is supported.
+  - **Pitch** step (`services.pitch_report.generate_conditions`), then a
+    three-team **ready card** naming the batting order, then host-only
+    *Start Match*, which hands the draft to `handlers.threetc_play`.
+  - Draft expiry (`THREETC_DRAFT_EXPIRE_SECONDS`, default 900s) and *Cancel*,
+    which any participating captain may use.
+
+- **`tests/test_threetc_lobby.py` (NEW, 33 tests)** — the full setup flow
+  against a real throwaway sqlite database (the
+  `tests/test_ciplbot_team_pick.py` pattern) with fake callbacks (the
+  `tests/test_cipl_multi_league.py` pattern). Covers: argument parsing;
+  private-chat refusal; the host taking `p1`; **join order fixing the batting
+  order**; exactly three slots; duplicate joins; mention reservations; a second
+  lobby in the same chat; cancel and who may cancel; host-only squad source;
+  out-of-turn picks; the `p1→p2→p3` rotation opening the XI stage; a franchise
+  being usable once; the pinned team id; per-side squad loading; a captain not
+  being able to touch another's XI; append order; a twelfth pick; a short XI;
+  **an illegal eleven refused by the same league rulebook `/cipl` uses**;
+  three confirms opening the pitch step; host-only pitch; own-squad mode
+  (blocked when a captain is short, skipping the picker, and each captain
+  bringing their own ordered eleven); and the ready card.
+
+### Test results
+
+`. .venv/bin/activate` then
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+- `tests/test_threetc_lobby.py` → **33 passed**.
+- `test_ciplbot_team_pick + test_cipl_multi_league + test_cipl_approach +
+  test_no_overseas_rule + test_challenge_side_generic + test_threetc_lobby +
+  test_threetc_engine` → **204 passed, 0 failed** (no cross-suite pollution
+  from the new module swap list, which adds `models_events`).
+- Protected CIPL baseline re-run → **10 failed, 195 passed**, unchanged.
+
+### Notes for the next session
+
+- The fixture must pass the league key explicitly (`/3tc 6 tst`): with no
+  league argument the handler takes the first configured league, and
+  `BUILT_IN_CHALLENGE_LEAGUES` sorts ahead of a database one.
+- `_MODULE_NAMES` in the lobby test includes **`models_events`** — the per-user
+  busy guard reaches into the Event Studio fixture tables, so they must exist
+  on the throwaway database even though 3TC never writes them.
+- Fake `from_user` objects need **real strings** for `username` /
+  `first_name`: the handlers pass them to `sync_telegram_user`, which writes
+  them to the database, and a `MagicMock` fails the sqlite bind.
+
+### Pending
+
+Stages 5-7: `handlers/threetc_play.py` (the over-by-over loop, innings break,
+three-team result card, `/3tcresume`, `/3tcend`) plus `tests/test_threetc_play.py`;
+then `bot.py` wiring and the docs.
+
+### Exact next step
+
+Write `handlers/threetc_play.py`. Reuse `handlers.cipl_play`'s `_gs` / `_ss`
+for guarded persistence and its `bowler_prompt` / `approach_prompt` /
+`new_batsman_prompt` / `completed_over_card` renderers with **`tcp_*`** callback
+data (deliberately not `tc_*`, so the lobby's prefixes cannot collide).
+Per over: `threetc_match.set_bowling_team_for_current_over(state)` →
+bowler + bowling approach from the current *bowling* captain → batting approach
+from the batting captain → `threetc_match.play_over(...)` in
+`asyncio.to_thread`. Validate every pick through `services/cipl_picks.py`
+against the view's `bat_user_tg` / `bowl_user_tg`. On completion write the
+`Match` row (`winner_id`, `status="completed"`, `end_reason=END_COMPLETED`,
+`match_type=TYPE_THREETC`, `user3_id`) with **no** ranked / rivalry / stats /
+quest calls — v1 is unranked.
+
 ## 2026-12-14 — 3TC stage 2: side-generic XI helpers in `handlers/challenge.py`
 
 Branch `claude/adoring-mccarthy-c2uuk6`. Stage 2 of the approved full-mode plan.
