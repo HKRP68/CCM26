@@ -1,0 +1,693 @@
+"""The 3-Team Cricket play loop: actor routing, the pick chain, and the result.
+
+The risk this mode carries is **who may tap what**. Two-sided cricket has one
+bowling captain; 3TC has two, alternating overs, so the bowler and the bowling
+approach belong to whichever of the pair is bowling *this* over while the
+batting approach stays with the batting captain throughout. That routing is
+pinned here by driving ``handlers.threetc_play.submit_pick`` with fake callback
+queries from all three captains, over by over, to a finished match.
+
+Runs against a throwaway sqlite database (the ``tests/test_ciplbot_team_pick.py``
+pattern) because the launch writes a real ``Match`` row and the result reads it
+back.
+"""
+
+import asyncio
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, MagicMock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _module_swap  # noqa: E402  (sibling helper; see its docstring)
+
+
+_PREV_DATABASE_URL = None
+_SAVED_MODULES = {}
+_TMP = None
+_ENGINE = None
+_MODULE_NAMES = ("database", "models", "models_events", "config",
+                 "handlers.challenge", "handlers.match", "handlers.cipl_play",
+                 "handlers.threetc", "handlers.threetc_play",
+                 # rich_message holds a module reference to config, so it has to
+                 # be reloaded against the fresh one or RICH_TEXT=0 below is
+                 # ignored when another suite imported it first.
+                 "services.rich_message")
+
+TGS = (8101, 8102, 8103)
+NAMES = {8101: "Ana", 8102: "Bo", 8103: "Cal"}
+CHAT_ID = -100555
+OVERS = 2          # two overs each keeps a full three-innings drive quick
+
+
+def setUpModule():
+    global _PREV_DATABASE_URL, _SAVED_MODULES, _TMP, _ENGINE
+
+    _PREV_DATABASE_URL = os.environ.get("DATABASE_URL")
+    # The fake bot cannot serve Telegram's custom rich-message endpoint, so the
+    # handlers must take their plain-HTML path. Set before config is reloaded.
+    os.environ["RICH_TEXT"] = "0"
+    _SAVED_MODULES = _module_swap.save(_MODULE_NAMES)
+    _module_swap.unload(_MODULE_NAMES)
+
+    _TMP = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    _TMP.close()
+    os.environ["DATABASE_URL"] = f"sqlite:///{_TMP.name}"
+
+    from database import Base, engine
+    import models  # noqa: F401
+    import models_events  # noqa: F401
+
+    _ENGINE = engine
+    Base.metadata.create_all(bind=engine)
+
+    from database import get_session
+    from models import User
+    session = get_session()
+    try:
+        for tg, label in NAMES.items():
+            session.add(User(telegram_id=tg, first_name=label,
+                             username=label.lower()))
+        session.commit()
+    finally:
+        session.close()
+
+
+def tearDownModule():
+    if _ENGINE is not None:
+        _ENGINE.dispose()
+    if _PREV_DATABASE_URL is None:
+        os.environ.pop("DATABASE_URL", None)
+    else:
+        os.environ["DATABASE_URL"] = _PREV_DATABASE_URL
+    os.environ.pop("RICH_TEXT", None)
+    _module_swap.restore(_SAVED_MODULES)
+    try:
+        os.unlink(_TMP.name)
+    except OSError:
+        pass
+
+
+# ════════════════════════════════════════════════════════════════════
+# Fakes
+# ════════════════════════════════════════════════════════════════════
+
+def _mk_xi(prefix, base_rid):
+    """Eleven engine player dicts: five batters, two all-rounders, four bowlers."""
+    cats = ["Batsman"] * 5 + ["All-rounder"] * 2 + ["Bowler"] * 4
+    return [{
+        "roster_id": base_rid + i, "player_id": None, "name": f"{prefix}{i + 1}",
+        "rating": 72, "bat_rating": 78 if i < 7 else 42,
+        "bowl_rating": 78 if i >= 6 else 34,
+        "card_rating": 72, "card_bat_rating": 78, "card_bowl_rating": 78,
+        "category": cats[i], "is_overseas": False,
+        "bowl_style": "Fast" if i >= 7 else ("Off Spin" if i == 6 else ""),
+        "bowl_hand": "Right", "bat_hand": "Right",
+    } for i in range(11)]
+
+
+def _query(data, from_id):
+    q = MagicMock()
+    q.data = data
+    q.from_user.id = from_id
+    q.from_user.username = NAMES.get(from_id, "x").lower()
+    q.from_user.first_name = NAMES.get(from_id, "X")
+    q.answer = AsyncMock()
+    q.edit_message_text = AsyncMock()
+    q.edit_message_reply_markup = AsyncMock()
+    q.message = MagicMock()
+    q.message.message_id = 1
+    q.message.reply_text = AsyncMock(return_value=MagicMock(message_id=2))
+    return q
+
+
+class _Bot:
+    """Just enough Telegram to let the play loop post its cards."""
+
+    def __init__(self):
+        self.sent = []
+        self._next_id = 100
+        # PTB reads bot.defaults when parsing a Message; the catch-all below
+        # would otherwise hand it a function and break the rich-message path.
+        self.defaults = None
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self._next_id += 1
+        self.sent.append(text)
+        return MagicMock(message_id=self._next_id)
+
+    async def edit_message_text(self, text, **kwargs):
+        self.sent.append(text)
+        return MagicMock(message_id=kwargs.get("message_id") or 1)
+
+    async def delete_message(self, *args, **kwargs):
+        return True
+
+    async def edit_message_reply_markup(self, *args, **kwargs):
+        return True
+
+    async def pin_chat_message(self, *args, **kwargs):
+        return True
+
+    def __getattr__(self, _name):
+        async def _anything(*args, **kwargs):
+            return MagicMock(message_id=1)
+        return _anything
+
+
+def _context():
+    ctx = MagicMock()
+    ctx.bot = _Bot()
+    ctx.bot_data = {}
+    ctx.job_queue = None
+    ctx.args = []
+    return ctx
+
+
+def _alerted(q):
+    return bool(q.answer.call_args and q.answer.call_args.kwargs.get("show_alert"))
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _draft(overs=OVERS):
+    """A finished own-squad draft, the shape ``tc_start_callback`` hands over."""
+    from database import get_session
+    from models import User
+
+    session = get_session()
+    try:
+        ids = {tg: session.query(User)
+               .filter(User.telegram_id == tg).first().id for tg in TGS}
+    finally:
+        session.close()
+    draft = {
+        "draft_id": 424242, "chat_id": CHAT_ID, "overs": overs,
+        "squad_source": "roster", "pitch_type": "Hard", "conditions": None,
+        "setup_msg_ids": [], "xi_selections": {},
+        "roster_xi": {}, "roster_bench": {},
+        # Pinned so a full-match drive gives the same scores every run; the
+        # engine is reproducible from its seed (see services/threetc_match.py).
+        "rng_seed": 20200718,       # the date of the first professional 3TC
+    }
+    for side, tg, prefix, base in zip(("p1", "p2", "p3"), TGS,
+                                      ("A", "B", "C"), (100, 200, 300)):
+        draft[side] = {"user_id": ids[tg], "tg_id": tg, "name": NAMES[tg]}
+        draft[f"{side}_team"] = f"{NAMES[tg]}'s XI"
+        draft["roster_xi"][side] = _mk_xi(prefix, base)
+        draft["roster_bench"][side] = []
+    return draft
+
+
+# ════════════════════════════════════════════════════════════════════
+# A driver that plays a real match through the callbacks
+# ════════════════════════════════════════════════════════════════════
+
+class _Match:
+    """Launches a 3TC match and taps through it as the three captains would."""
+
+    def __init__(self, test=None, overs=OVERS):
+        from handlers import threetc_play as play
+        self.test = test
+        self.play = play
+        self.ctx = _context()
+        self.draft = _draft(overs)
+        _run(play.begin_threetc_match(self.ctx, self.draft, MagicMock()))
+        self.mid = self._find_match_id()
+        # The last state seen while the match was live. A finished match clears
+        # its saved state (``cleanup_state``), so this is how a test reads the
+        # final figures afterwards.
+        self.last_state = self.state
+
+    def _find_match_id(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = (session.query(Match)
+                   .filter(Match.chat_id == CHAT_ID)
+                   .order_by(Match.id.desc()).first())
+            assert row is not None, "no match row was written"
+            return int(row.id)
+        finally:
+            session.close()
+
+    # ── reading the live state ──────────────────────────────────────
+    @property
+    def state(self):
+        live = _run(self.play.cp._gs(self.ctx, self.mid))
+        if live is not None:
+            self.last_state = live
+        return live
+
+    @property
+    def view(self):
+        return self.state["view"]
+
+    def action(self):
+        return self.state.get("next_action")
+
+    def bowl_tg(self):
+        from services import threetc_match as T
+        return T.bowling_captain_tg(self.state)
+
+    def bat_tg(self):
+        from services import threetc_match as T
+        return T.batting_captain_tg(self.state)
+
+    def other_tgs(self, tg):
+        return [t for t in TGS if t != tg]
+
+    # ── tapping ─────────────────────────────────────────────────────
+    def tap(self, action, value, tg_id):
+        q = _query(f"tcp_{action}_{self.mid}_{value}", tg_id)
+        _run(self.play.submit_pick(MagicMock(callback_query=q), self.ctx))
+        return q
+
+    def next_innings(self, tg_id):
+        q = _query(f"tcp_next_{self.mid}_0", tg_id)
+        _run(self.play.next_innings_callback(
+            MagicMock(callback_query=q), self.ctx))
+        return q
+
+    def first_eligible_bowler(self):
+        from services import cipl_match as cm
+        return cm.eligible_bowlers(self.view)[0]["roster_id"]
+
+    def play_over(self):
+        """One complete over, each pick by the captain entitled to make it."""
+        bowl, bat = self.bowl_tg(), self.bat_tg()
+        self.tap("bowler", self.first_eligible_bowler(), bowl)
+        self.tap("bowlapp", 0, bowl)
+        self.tap("batapp", 0, bat)
+
+    def play_to_the_end(self, limit=60):
+        """Play every over of all three innings, crossing the breaks.
+
+        Returns the final state. A completed match has had its saved state
+        cleared, so the answer is the last snapshot seen, not a fresh read.
+        """
+        from services import threetc_match as T
+        for _ in range(limit):
+            state = self.state
+            if state is None or T.is_completed(state):
+                return self.last_state
+            if state.get("view") is None:
+                nxt = T.current_bat_idx(state)
+                self.next_innings(state["teams"][nxt]["user_tg"])
+                continue
+            self.play_over()
+        raise AssertionError("the 3TC match did not finish")
+
+
+# ════════════════════════════════════════════════════════════════════
+# Launch
+# ════════════════════════════════════════════════════════════════════
+
+class LaunchTests(unittest.TestCase):
+    def test_the_match_row_carries_all_three_captains(self):
+        from database import get_session
+        from models import Match
+        from services.match_outcome import TYPE_THREETC
+
+        match = _Match(self)
+        session = get_session()
+        try:
+            row = session.get(Match, match.mid)
+            self.assertEqual(row.match_type, TYPE_THREETC)
+            self.assertEqual(row.overs, OVERS)
+            self.assertEqual(row.chat_id, CHAT_ID)
+            for column in ("user1_id", "user2_id", "user3_id"):
+                self.assertIsNotNone(getattr(row, column), column)
+            self.assertEqual(
+                len({row.user1_id, row.user2_id, row.user3_id}), 3)
+        finally:
+            session.close()
+
+    def test_the_first_innings_opens_with_a_bowler_pick(self):
+        from services.match_state_store import A_PICK_CIPL_BOWLER
+        match = _Match(self)
+        self.assertEqual(match.action(), A_PICK_CIPL_BOWLER)
+        self.assertIsNotNone(match.view)
+
+    def test_pick_order_is_the_batting_order(self):
+        match = _Match(self)
+        state = match.state
+        self.assertEqual(state["bat_order"], [0, 1, 2])
+        self.assertEqual([t["user_tg"] for t in state["teams"]], list(TGS))
+        # p1 bats first, so p1's captain owns the batting approach right away.
+        self.assertEqual(match.bat_tg(), TGS[0])
+
+    def test_the_mode_keeps_the_challenge_league_machinery_away(self):
+        match = _Match(self)
+        state = match.state
+        self.assertTrue(match.play.is_threetc_state(state))
+        self.assertFalse(match.play.cp.is_cipl_state(state))
+
+    def test_every_prompt_names_the_captain_it_is_waiting_on(self):
+        """The reused cipl_play renderers read mentions off the *view*, which
+        the engine rebuilds each innings — so a missing name table would make
+        every card address a nameless "Player"."""
+        match = _Match(self)
+        bowl, bat = match.bowl_tg(), match.bat_tg()
+        sent = lambda: "\n".join(match.ctx.bot.sent)
+
+        self.assertIn(f"tg://user?id={bowl}", sent())      # bowler picker
+        before = len(match.ctx.bot.sent)
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        bowl_card = "\n".join(match.ctx.bot.sent[before:])
+        self.assertIn(f"tg://user?id={bowl}", bowl_card)   # bowling approach
+        before = len(match.ctx.bot.sent)
+        match.tap("bowlapp", 0, bowl)
+        bat_card = "\n".join(match.ctx.bot.sent[before:])
+        self.assertIn(f"tg://user?id={bat}", bat_card)     # batting approach
+        self.assertNotIn(">Player<", sent())
+        for tg in TGS:
+            self.assertNotIn(f'id={tg}">Player', sent())
+
+    def test_the_announcement_names_the_batting_order(self):
+        match = _Match(self)
+        card = next(t for t in match.ctx.bot.sent if "3-TEAM CRICKET" in t)
+        for position, tg in enumerate(TGS, start=1):
+            self.assertIn(f"{position}. ", card)
+            self.assertIn(f"tg://user?id={tg}", card)
+
+
+# ════════════════════════════════════════════════════════════════════
+# Who may tap what
+# ════════════════════════════════════════════════════════════════════
+
+class ActorRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.match = _Match(self)
+
+    def test_only_the_bowling_captain_picks_the_bowler(self):
+        from services.match_state_store import A_PICK_CIPL_BOWLER
+        rid = self.match.first_eligible_bowler()
+        for intruder in self.match.other_tgs(self.match.bowl_tg()):
+            q = self.match.tap("bowler", rid, intruder)
+            self.assertTrue(_alerted(q), intruder)
+        self.assertEqual(self.match.action(), A_PICK_CIPL_BOWLER)
+        q = self.match.tap("bowler", rid, self.match.bowl_tg())
+        self.assertFalse(_alerted(q))
+
+    def test_the_batting_captain_cannot_pick_the_bowling_approach(self):
+        from services.match_state_store import A_PICK_BOWL_APPROACH
+        bowl = self.match.bowl_tg()
+        self.match.tap("bowler", self.match.first_eligible_bowler(), bowl)
+        self.assertEqual(self.match.action(), A_PICK_BOWL_APPROACH)
+        q = self.match.tap("bowlapp", 0, self.match.bat_tg())
+        self.assertTrue(_alerted(q))
+        self.assertEqual(self.match.action(), A_PICK_BOWL_APPROACH)
+
+    def test_only_the_batting_captain_picks_the_batting_approach(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        bowl = self.match.bowl_tg()
+        self.match.tap("bowler", self.match.first_eligible_bowler(), bowl)
+        self.match.tap("bowlapp", 0, bowl)
+        self.assertEqual(self.match.action(), A_PICK_BAT_APPROACH)
+        for intruder in self.match.other_tgs(self.match.bat_tg()):
+            q = self.match.tap("batapp", 0, intruder)
+            self.assertTrue(_alerted(q), intruder)
+        self.assertEqual(self.match.action(), A_PICK_BAT_APPROACH)
+
+    def test_a_refusal_names_whose_turn_it_is(self):
+        alert = self.match.tap(
+            "bowler", self.match.first_eligible_bowler(),
+            self.match.bat_tg()).answer.call_args.args[0]
+        self.assertIn("bowling this over", alert)
+
+    def test_the_third_captain_is_idle_while_the_other_two_play(self):
+        """The team that is neither batting nor bowling this over taps nothing."""
+        idle = [t for t in TGS
+                if t not in (self.match.bat_tg(), self.match.bowl_tg())]
+        self.assertEqual(len(idle), 1)
+        rid = self.match.first_eligible_bowler()
+        for action, value in (("bowler", rid), ("bowlapp", 0), ("batapp", 0)):
+            q = self.match.tap(action, value, idle[0])
+            self.assertTrue(_alerted(q), action)
+
+    def test_a_pick_out_of_sequence_is_refused(self):
+        # The batting approach cannot come before a bowler is named.
+        q = self.match.tap("batapp", 0, self.match.bat_tg())
+        self.assertTrue(_alerted(q))
+
+    def test_an_ineligible_bowler_is_refused(self):
+        bowl = self.match.bowl_tg()
+        q = self.match.tap("bowler", 999999, bowl)
+        self.assertTrue(_alerted(q))
+        self.assertIn("eligible", q.answer.call_args.args[0])
+
+    def test_a_malformed_button_is_refused(self):
+        q = _query("tcp_bowler_nonsense", self.match.bowl_tg())
+        _run(self.match.play.submit_pick(
+            MagicMock(callback_query=q), self.match.ctx))
+        self.assertTrue(_alerted(q))
+
+
+# ════════════════════════════════════════════════════════════════════
+# The over, the alternation and the breaks
+# ════════════════════════════════════════════════════════════════════
+
+class OverLoopTests(unittest.TestCase):
+    def test_one_over_advances_the_pick_chain_and_the_over_count(self):
+        from services.match_state_store import A_PICK_CIPL_BOWLER
+        match = _Match(self)
+        before = match.view["current_over"]
+        match.play_over()
+        state = match.state
+        if state.get("view") is not None:     # not an innings of one over
+            self.assertEqual(state["view"]["current_over"], before + 1)
+            self.assertEqual(state["next_action"], A_PICK_CIPL_BOWLER)
+
+    def test_the_two_bowling_teams_alternate_and_never_bowl_to_themselves(self):
+        from services import threetc_match as T
+        match = _Match(self, overs=3)
+        seen = []
+        for _ in range(60):
+            state = match.state
+            if state is None or T.is_completed(state):
+                break
+            if state.get("view") is None:
+                nxt = T.current_bat_idx(state)
+                match.next_innings(state["teams"][nxt]["user_tg"])
+                continue
+            view = state["view"]
+            bat_idx = view["threetc"]["bat_idx"]
+            bowl_idx = view["threetc"]["bowl_now"]
+            seen.append((bat_idx, view["current_over"], bowl_idx))
+            self.assertNotEqual(bat_idx, bowl_idx,
+                                "a team bowled to its own batting")
+            self.assertEqual(
+                bowl_idx,
+                T.bowling_team_for_over(view["threetc"]["pair"],
+                                        view["current_over"]))
+            match.play_over()
+        self.assertTrue(seen)
+        # Every innings counts its overs 1, 2, 3 … with none skipped. Capped at
+        # the scheduled three rather than fixed at three, because a side bowled
+        # out early ends its innings short — rare at this squad strength, but
+        # legal, and not what this test is about.
+        for bat_idx in range(3):
+            overs = [o for (b, o, _) in seen if b == bat_idx]
+            self.assertTrue(overs, bat_idx)
+            self.assertEqual(overs, list(range(1, len(overs) + 1)), bat_idx)
+            self.assertLessEqual(len(overs), 3, bat_idx)
+        # And the share is what the format promises: the first team of the pair
+        # bowls the odd overs, the second the even ones.
+        for bat_idx, over_no, bowl_idx in seen:
+            pair = T.bowl_pair_for(bat_idx)
+            self.assertEqual(bowl_idx, pair[(over_no - 1) % 2])
+
+    def test_the_innings_break_hands_over_to_the_next_batting_captain(self):
+        from services import threetc_match as T
+        match = _Match(self)
+        for _ in range(OVERS):
+            match.play_over()
+        state = match.state
+        self.assertIsNone(state.get("view"), "the innings did not close")
+        self.assertEqual(state["next_action"], T.A_INNINGS_BREAK)
+        # The first team's line is recorded; the next team is named.
+        self.assertTrue(state["teams"][0]["batted"])
+        self.assertEqual(T.current_bat_idx(state), 1)
+        break_card = next(t for t in match.ctx.bot.sent if "BREAK" in t)
+        self.assertIn("bat next", break_card)
+
+    def test_only_the_next_batting_captain_starts_the_next_innings(self):
+        match = _Match(self)
+        for _ in range(OVERS):
+            match.play_over()
+        for intruder in (TGS[0], TGS[2]):
+            q = match.next_innings(intruder)
+            self.assertTrue(_alerted(q), intruder)
+        self.assertIsNone(match.state.get("view"))
+        q = match.next_innings(TGS[1])
+        self.assertFalse(_alerted(q))
+        self.assertIsNotNone(match.state["view"])
+        self.assertEqual(match.bat_tg(), TGS[1])
+
+    def test_a_pick_during_the_break_is_refused(self):
+        match = _Match(self)
+        for _ in range(OVERS):
+            match.play_over()
+        q = match.tap("bowler", 101, TGS[1])
+        self.assertTrue(_alerted(q))
+
+
+# ════════════════════════════════════════════════════════════════════
+# A full match, start to result
+# ════════════════════════════════════════════════════════════════════
+
+class FullMatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.match = _Match(overs=OVERS)
+        cls.final = cls.match.play_to_the_end()
+
+    def test_all_three_teams_batted_once(self):
+        for team in self.final["teams"]:
+            self.assertTrue(team["batted"], team["name"])
+            self.assertEqual(team["bat_overs"], f"{OVERS}.0")
+
+    def test_the_match_completed_with_standings(self):
+        from services.match_state_store import A_COMPLETED
+        self.assertEqual(self.final["status"], "completed")
+        self.assertEqual(self.final["next_action"], A_COMPLETED)
+        self.assertEqual(sorted(self.final["standings"]), [0, 1, 2])
+
+    def test_the_winner_is_the_team_with_most_runs(self):
+        runs = [t["bat_runs"] for t in self.final["teams"]]
+        best = max(runs)
+        self.assertEqual(runs.count(best), 1,
+                         "the pinned seed should not produce a tie on runs")
+        self.assertEqual(self.final["winner_team_idx"], runs.index(best))
+        # And the standings rank every team by that order.
+        self.assertEqual(self.final["standings"][0], runs.index(best))
+
+    def test_the_result_card_ranks_every_team(self):
+        import html as _html
+        card = self.match.play.result_card(self.final)
+        for medal in ("🥇", "🥈", "🥉"):
+            self.assertIn(medal, card)
+        for team in self.final["teams"]:
+            # The card is HTML, so a name with an apostrophe arrives escaped.
+            self.assertIn(_html.escape(team["name"]), card)
+            self.assertIn(f"{team['bat_runs']}/{team['bat_wickets']}", card)
+        self.assertIn("Unranked", card)
+        # Best first: the gold line is the top of the standings.
+        top = self.final["teams"][(self.final["standings"])[0]]
+        self.assertIn(f"🥇 <b>{_html.escape(top['name'])}</b>", card)
+
+    def test_the_match_row_records_the_winner_and_how_it_ended(self):
+        from database import get_session
+        from models import Match, User
+        from services.match_outcome import END_COMPLETED
+
+        session = get_session()
+        try:
+            row = session.get(Match, self.match.mid)
+            self.assertEqual(row.status, "completed")
+            self.assertEqual(row.end_reason, END_COMPLETED)
+            self.assertIsNotNone(row.completed_at)
+            win_idx = self.final["winner_team_idx"]
+            if win_idx is None:
+                self.assertIsNone(row.winner_id)
+                return
+            winner_tg = self.final["teams"][win_idx]["user_tg"]
+            expected = (session.query(User)
+                        .filter(User.telegram_id == winner_tg).first())
+            self.assertEqual(row.winner_id, expected.id)
+            self.assertEqual(row.margin_type, "runs")
+        finally:
+            session.close()
+
+    def test_nothing_is_tappable_once_the_match_is_over(self):
+        q = self.match.tap("bowler", 101, TGS[0])
+        self.assertTrue(_alerted(q))
+        self.assertIn("over", q.answer.call_args.args[0].lower())
+
+
+# ════════════════════════════════════════════════════════════════════
+# Resume and forfeit — 3TC has no heartbeat in v1
+# ════════════════════════════════════════════════════════════════════
+
+class CommandTests(unittest.TestCase):
+    def _update(self, tg_id, text="/3tcresume"):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.text = text
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.effective_chat.id = CHAT_ID
+        upd.effective_chat.type = "supergroup"
+        upd.effective_user.id = tg_id
+        upd.effective_user.username = NAMES.get(tg_id, "x").lower()
+        upd.effective_user.first_name = NAMES.get(tg_id, "X")
+        return upd, msg
+
+    def test_resume_reprompts_the_pending_pick(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        match = _Match(self)
+        bowl = match.bowl_tg()
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        match.tap("bowlapp", 0, bowl)
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        _run(match.play.threetc_resume_handler(upd, match.ctx))
+        # The pending pick is unchanged and a fresh picker went out.
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        self.assertGreater(len(match.ctx.bot.sent), before)
+
+    def test_only_a_captain_may_resume(self):
+        match = _Match(self)
+        upd, msg = self._update(999999)
+        _run(match.play.threetc_resume_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+
+    def test_resume_outside_a_match_says_so(self):
+        from handlers import threetc_play as play
+        ctx = _context()
+        upd, msg = self._update(TGS[0])
+        upd.effective_chat.id = -100999999      # a chat with no 3TC match
+        _run(play.threetc_resume_handler(upd, ctx))
+        self.assertIn("No 3-Team Cricket", msg.reply_text.call_args.args[0])
+
+    def test_a_captain_can_end_the_match(self):
+        from database import get_session
+        from models import Match
+        from services.match_outcome import END_ENDED_BY_USER
+
+        match = _Match(self)
+        upd, msg = self._update(TGS[2], text="/3tcend")
+        _run(match.play.threetc_end_handler(upd, match.ctx))
+        self.assertIn("abandoned", msg.reply_text.call_args.args[0])
+        session = get_session()
+        try:
+            row = session.get(Match, match.mid)
+            self.assertEqual(row.status, "completed")
+            self.assertEqual(row.end_reason, END_ENDED_BY_USER)
+            self.assertEqual(row.margin_type, "forfeit")
+        finally:
+            session.close()
+
+    def test_an_outsider_cannot_end_the_match(self):
+        from database import get_session
+        from models import Match
+
+        match = _Match(self)
+        upd, msg = self._update(999999, text="/3tcend")
+        _run(match.play.threetc_end_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+        session = get_session()
+        try:
+            self.assertEqual(session.get(Match, match.mid).status, "playing")
+        finally:
+            session.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

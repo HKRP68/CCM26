@@ -1,3 +1,202 @@
+## 2026-12-14 — 3TC stages 5-7: the play loop, the result, wiring and docs
+
+Branch `claude/adoring-mccarthy-c2uuk6`. Finishes the approved full-mode plan:
+`/3tc` is now playable end to end.
+
+### Completed
+
+- **`handlers/threetc_play.py` (NEW, ~740 lines)** — the over-by-over loop.
+  - `begin_threetc_match(context, draft, message)` writes the `Match` row
+    (`user1_id`/`user2_id`/`user3_id`, `match_type=TYPE_THREETC`, the chat and
+    the over count), builds the engine state, opens innings 1 and posts the
+    announcement, then asks for the first bowler. Squad building runs off the
+    event loop in `asyncio.to_thread` and goes through
+    `cipl_play.build_xi_from_draft` / `build_bench_from_draft` for league mode
+    and the draft's `roster_xi` snapshot for own-squad mode.
+  - **Per over**: `threetc_match.set_bowling_team_for_current_over(state)` →
+    the captain of the team bowling *this* over picks the bowler
+    (`tcp_bowler_`) and the bowling approach (`tcp_bowlapp_`) → the batting
+    captain picks the batting approach (`tcp_batapp_`) →
+    `threetc_match.play_over(...)` in a worker thread. Every pick goes through
+    `services/cipl_picks.py` `validate()` / `apply()` **unchanged** — that is
+    what stage 1's action-constant alignment bought.
+  - **Actor routing** compares against the engine's own
+    `bowling_captain_tg(state)` / `batting_captain_tg(state)`, so the handler
+    never has to work out the rotation itself, and a refusal *names whose turn
+    it is* (three captains is easy to lose track of).
+  - **Renderers reused verbatim** from `cipl_play`: `bowler_prompt`,
+    `approach_prompt`, `new_batsman_prompt`, `completed_over_card`,
+    `_edit_action_message` (with `extras=False`, so CIPL's management controls —
+    whose callbacks 3TC does not register — stay off a 3TC card), `_post_tracked`
+    and `_delete_prev_over`. Persistence is `cipl_play`'s `_gs` / `_ss`, giving
+    guarded saves, revision protection and dirty-flag recovery for free, under
+    `match_state_store.get_match_lock(mid)`.
+  - **Innings break**: a card with every team's line, who bats next, and which
+    two share the bowling with how many overs each; the next batting captain
+    taps *Start innings* (`tcp_next_`).
+  - **Result**: a medal-ranked three-team card, the `Match` row completed
+    (`winner_id` resolved from the winning captain's Telegram id,
+    `margin_type="runs"`, `end_reason=END_COMPLETED`), then
+    `cleanup_state`. **No** ranked, rivalry, stats, POTM, quest or reward calls
+    — v1 is unranked, which is also what keeps the two-player-only systems out
+    of a three-captain match.
+  - **`/3tcresume`** re-prompts from the saved `next_action` (CIPL's automatic
+    recovery gates on `mode == "cipl_approach"`, so 3TC needs its own), and
+    **`/3tcend`** lets any captain abandon (`END_ENDED_BY_USER`,
+    `margin_type="forfeit"`).
+  - A draft may pin `rng_seed` to replay a reported match exactly; normally the
+    engine draws its own.
+
+- **`bot.py`** — `/3tc` + `/threetc`, `/3tcresume` + `/r3tc`, `/3tcend` +
+  `/end3tc`; all twelve `tc_*` setup callbacks and the `tcp_*` gameplay ones,
+  registered next to the `cipl_*` block; `("3tc", …)` in the command
+  description list. The typed eleven-number quick-select is a `MessageHandler`
+  in **group 12** (its own, like `challenge_xi_quickselect`'s group 6 — PTB runs
+  one handler per group) and filtered to groups, since 3TC is group-only.
+
+- **Docs** — `docs/Match-Types-Guide.md` gains **§9 "3-Team Cricket (3TC)"**
+  (topic key `threetc`, with `3tc`, `three-team` and `solidarity` as aliases, so
+  `/matchguide 3tc` resolves), a row in the "Which match should I play?" table
+  and a contents row. §9-27 are renumbered to §10-28 with **every in-page anchor
+  and every `§N` prose cross-reference** moved to match (`§9–11` → `§10–12`,
+  Super Over `§15` → `§16`, the tournament `§19` → `§20`), and `/3tc` is added
+  to the list of modes that use the over-by-over Approach game.
+  `docs/Match-Types-Guide.pdf` was rebuilt with `tools/make_match_guide.py`.
+  That needs `pip install reportlab` **and** `apt-get install fonts-dejavu-extra`
+  — neither is declared, and without the latter the host has no
+  `DejaVuSans-Oblique.ttf`, so the build silently drops the italic face to
+  Helvetica-Oblique and the PDF comes out *smaller* than the one it replaces.
+  Check the rebuilt file embeds `DejaVuSans-Oblique` before committing it
+  (`grep -c BaseFont` / the `/BaseFont` names), because the build does not say.
+  `BOT_COMMANDS.md` gains the three commands, a usage-example row and the
+  `/threetc` alias row.
+  **`tests/test_match_guide.py` needed two updates**, both genuine consequences
+  rather than workarounds: the contents table's topic-key column is pinned to
+  `` `[a-z]+` ``, so the primary key had to be `threetc` rather than `3tc`; and
+  `find("12") == "sim"` became `find("13")`, because Instant Sim moved from §12
+  to §13. That suite was **9 passed before and after**.
+
+### 🐛 Fixed while testing
+
+**Every prompt would have said "Player".** The renderers borrowed from
+`cipl_play` read their captain mentions from `state["user_names"]` **on the
+view**, and the engine rebuilds the view at each innings, so the name table
+never reached it. With three captains a nameless prompt is the one thing a 3TC
+card cannot afford. Fixed with `_sync_view(state)`, called before every prompt.
+Guarded by `test_every_prompt_names_the_captain_it_is_waiting_on`, which was
+confirmed to fail when `_sync_view`'s body is removed.
+
+**`pause_on_wicket` was wrong.** The first draft passed
+`pause_on_wicket=True` to `play_over`, which stopped mid-over for the batting
+captain to choose the incoming batter — and then the next tap was refused
+because `next_action` had moved, so the match could wedge. `cipl_play` only
+passes it when a human bats against the **AI** (`cipl_picks.human_picks_batsman`
+→ `is_bot_match`); a human-vs-human Challenge League over does not stop. 3TC is
+three humans, so it must not either: the next player in the batting order walks
+in, and since **pick order is the batting order** that is the order the captain
+chose. `_after_over` still handles a pause defensively, and `tcp_newbat_` stays
+registered, so `/3tcresume` can land on that step. Caught by a flaky
+`test_the_two_bowling_teams_alternate…` — it reproduced about 1 run in 4 before
+the fix and 0 in 6 after.
+
+### Test results
+
+`. .venv/bin/activate` then
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+- **`tests/test_threetc_play.py` (NEW, 30 tests)** → **30 passed**, confirmed
+  stable over 5 consecutive runs. Drives real callbacks from all three captains:
+  the match row carrying three captains, the opening pointer, pick order being
+  batting order, `is_threetc_state` vs `is_cipl_state`, the announcement;
+  the bowler/bowling-approach belonging to the team bowling *this* over, the
+  batting approach to the batting captain, the third captain being idle,
+  out-of-sequence and ineligible picks, malformed buttons; one over advancing
+  the chain, the alternation invariant across a three-over match, the innings
+  break and who may cross it, picks during a break; a **full three-innings match
+  to a result** (every team batting once, the standings, the winner, the result
+  card, the `Match` row, nothing tappable afterwards); and `/3tcresume` and
+  `/3tcend` with their permission checks.
+- **`tests/test_threetc_registration.py` (NEW, 11 tests)** → **11 passed**.
+  Parses `bot.py` with `ast` (no token or database needed) and checks every
+  callback string the two modules actually build matches **exactly one**
+  registered pattern, that no `tc_` pattern can swallow a `tcp_` button or vice
+  versa, that no other mode's pattern claims a 3TC button, and that the button
+  factories and parsers agree with those strings.
+- `tests/test_threetc_lobby.py` → **33 passed**; `tests/test_threetc_engine.py`
+  → **20 passed**.
+- `tests/test_match_guide.py` → **9 passed** (and 9 passed stashed, i.e.
+  unchanged).
+- Protected CIPL baseline (`test_cipl_approach + test_match_state_cache +
+  test_cipl_duplicate_picker + test_cipl_no_rewind + test_realism_approaches`)
+  → **10 failed, 195 passed**, unchanged from the recorded baseline.
+- Cross-suite check (`test_cipl_duplicate_picker + test_threetc_play +
+  test_threetc_lobby + test_threetc_engine + test_threetc_registration +
+  test_match_guide + test_challenge_side_generic`) → **1 failed, 96 passed**;
+  the single failure is the pre-existing
+  `test_cipl_duplicate_picker::EditActionMessageTests::test_edit_failure_falls_back_without_duplicate`.
+
+### Known bugs (pre-existing, NOT this session)
+
+- The 10 protected-baseline failures (`test_cipl_no_rewind` hits
+  `sqlite3.OperationalError: no such table: matches`; one telegram
+  edit-fallback assertion in `test_cipl_duplicate_picker`).
+- The 11 failures across the 23 `handlers.challenge` suites, diffed name by
+  name against a stashed baseline in the stage-2 entry below.
+- `tests/test_match_handover.py` passes 14/14 alone and fails 3 combined — the
+  documented `tests/_module_swap.py` pollution.
+- `tests/test_night_outage_fixes.py` → 2 failed, 22 passed alone, identical
+  stashed.
+- **Ordinary `/cipl` and `/letsplay` matches are still not reproducible from
+  their seed** (the `engine/pressure_engine.py` stdlib-`random` issue from stage
+  1b). 3TC pins both RNG sources itself; fixing it globally would change the
+  ball-by-ball results the two-sided modes already produce, so that stays the
+  user's call.
+
+### Testing notes for the next session
+
+- Both new suites set **`RICH_TEXT=0`** before `config` is reloaded, and list
+  **`services.rich_message`** in `_MODULE_NAMES`: that module holds a *module
+  reference* to `config`, so without the reload it keeps the earlier suite's
+  value and the handlers take the rich path, which the fake bot cannot serve.
+  This was a real cross-suite failure (`test_resume_reprompts_the_pending_pick`
+  passed alone and failed combined) — not a flake.
+- The fake bot sets `defaults = None`, because PTB reads `bot.defaults` when
+  parsing a `Message` and a catch-all `__getattr__` would hand it a function.
+- `tests/test_threetc_play.py` pins `rng_seed` in its draft so a full-match
+  drive scores the same every run.
+- A finished match clears its saved state, so `cp._gs` returns None afterwards;
+  the test driver keeps the last live snapshot (`last_state`) to read the final
+  figures.
+- `python-telegram-bot` accepts a command name starting with a digit (`3tc`,
+  `3tcresume`, `3tcend` all construct a `CommandHandler` and a `BotCommand`
+  cleanly), and Telegram's `BotCommand` spec allows digits anywhere. `/threetc`,
+  `/r3tc` and `/end3tc` are registered as aliases regardless. This has not been
+  confirmed against live Telegram — see "Pending".
+
+### Pending / not done
+
+- **No live `/3tc` run.** There is no bot token in this environment, so the
+  mode has never been exercised against real Telegram. In particular, that
+  `/3tc` (a command name starting with a digit) is linkified and delivered as a
+  `bot_command` entity is **unverified** — it is accepted by PTB and by the
+  `BotCommand` spec, and bots like `/8ball` suggest it works, but if the short
+  form turns out to be dead in a client, `/threetc` is already registered and
+  the docs would need the primary spelling swapped. Everything above is the
+  headless suites plus the callback-routing check.
+- v1 is deliberately unranked: no career stats, rewards, rivalry, POTM, quests,
+  Impact Player, concussion subs, Mini App view, heartbeat recovery or
+  spectator/Watch Match card for 3TC.
+- `/pause`, `/endmatch` and `/rcl` remain CIPL-only, by design.
+
+### Exact next step
+
+Nothing is half-finished. If the user wants more: the natural follow-ups are a
+heartbeat/auto-resume for 3TC (today only the manual `/3tcresume` exists), a
+`/3tcbot` practice mode, and deciding whether to make the two-sided modes
+reproducible from their seed by routing `engine/pressure_engine.py`'s two
+`random.random()` calls through `engine.match_random` — which would change the
+ball-by-ball results `/cipl` and `/letsplay` currently produce.
+
 ## 2026-12-14 — 3TC stages 3-4: `/3tc` lobby, squad source and XI picker
 
 Branch `claude/adoring-mccarthy-c2uuk6`. Stages 3 and 4 of the approved

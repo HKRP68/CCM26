@@ -587,6 +587,7 @@ BOT_MENU_COMMANDS = (
     # the "draft complete" announcement, the footer of /dsquad, /dadmin, and
     # the completed-trade card's own pointer to /dtrades.
     ("ciplbot", "Practice a league match against the bot (unranked)"),
+    ("3tc", "3-Team Cricket — three captains, one match (unranked)"),
     ("change", "Change your XI/batting order during match setup"),
     ("botstatus", "Bot ping, uptime & status"),
     ("lastmatch", "View your last match"),
@@ -2126,6 +2127,59 @@ def main():
         app.add_handler(CallbackQueryHandler(cipl_impact_cancel_callback, pattern=r"^cipl_impx_"))
         app.add_handler(CallbackQueryHandler(cipl_impact_callback, pattern=r"^cipl_imp_"))
         app.add_handler(CommandHandler(["impact", "ip"], impact_handler))
+        # ── /3tc — 3-Team Cricket ────────────────────────────────────
+        # Three captains, three innings: each team bats once while the other
+        # two share the bowling, alternating overs. Played over by over on the
+        # same approach engine as the Challenge League, but with its own
+        # handlers so nothing two-sided has to learn about a third side.
+        # Unranked in v1: no career stats, no rewards.
+        from handlers.threetc import (
+            threetc_handler, tc_cancel_callback, tc_join_callback,
+            tc_source_callback, tc_team_callback, tc_xi_callback,
+            tc_pick_callback, tc_useprev_callback, tc_clear_callback,
+            tc_edit_callback, tc_confirm_callback, tc_pitch_callback,
+            tc_start_callback, tc_quickselect,
+        )
+        from handlers.threetc_play import (
+            submit_pick as tcp_submit_pick,
+            next_innings_callback as tcp_next_callback,
+            noop_callback as tcp_noop_callback,
+            threetc_resume_handler, threetc_end_handler,
+        )
+        app.add_handler(CommandHandler(["3tc", "threetc"], threetc_handler))
+        app.add_handler(CommandHandler(["3tcresume", "r3tc"], threetc_resume_handler))
+        app.add_handler(CommandHandler(["3tcend", "end3tc"], threetc_end_handler))
+        # Setup callbacks. No prefix here is a prefix of another (cancel/clear
+        # and confirm share only "c"), but they are listed longest-first by
+        # habit so a later addition cannot be shadowed by accident.
+        app.add_handler(CallbackQueryHandler(tc_cancel_callback, pattern=r"^tc_cancel_"))
+        app.add_handler(CallbackQueryHandler(tc_confirm_callback, pattern=r"^tc_confirm_"))
+        app.add_handler(CallbackQueryHandler(tc_useprev_callback, pattern=r"^tc_useprev_"))
+        app.add_handler(CallbackQueryHandler(tc_source_callback, pattern=r"^tc_source_"))
+        app.add_handler(CallbackQueryHandler(tc_clear_callback, pattern=r"^tc_clear_"))
+        app.add_handler(CallbackQueryHandler(tc_pitch_callback, pattern=r"^tc_pitch_"))
+        app.add_handler(CallbackQueryHandler(tc_start_callback, pattern=r"^tc_start_"))
+        app.add_handler(CallbackQueryHandler(tc_team_callback, pattern=r"^tc_team_"))
+        app.add_handler(CallbackQueryHandler(tc_join_callback, pattern=r"^tc_join_"))
+        app.add_handler(CallbackQueryHandler(tc_pick_callback, pattern=r"^tc_pick_"))
+        app.add_handler(CallbackQueryHandler(tc_edit_callback, pattern=r"^tc_edit_"))
+        app.add_handler(CallbackQueryHandler(tc_xi_callback, pattern=r"^tc_xi_"))
+        # Gameplay callbacks, under their own tcp_ prefix so no setup button
+        # can ever be routed into the play loop (or the other way round).
+        app.add_handler(CallbackQueryHandler(tcp_next_callback, pattern=r"^tcp_next_"))
+        app.add_handler(CallbackQueryHandler(tcp_noop_callback, pattern=r"^tcp_noop$"))
+        app.add_handler(CallbackQueryHandler(
+            tcp_submit_pick,
+            pattern=r"^tcp_(?:bowler|bowlapp|batapp|newbat)_"))
+        # Typed eleven-number XI select, in a group of its own (12) for the
+        # same reason challenge_xi_quickselect has one (6): PTB runs only the
+        # first matching handler per group, so sharing would starve the other
+        # text games. Group-filtered because 3TC is group-only, and an O(1)
+        # no-op unless a 3TC XI picker is live in this chat.
+        app.add_handler(MessageHandler(
+            filters.TEXT & ~filters.COMMAND & filters.ChatType.GROUPS,
+            tc_quickselect,
+        ), group=12)
         from handlers.live_batting import manage_handler, batting_callback
         app.add_handler(CommandHandler(
             ["managebatting", "retire", "retireout", "liveorder", "lbo"], manage_handler))

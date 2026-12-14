@@ -24,25 +24,26 @@ chat with `/matchguide <topic>` — e.g. `/matchguide letsplay`.
 | 6 | [Challenge Leagues — CIPL, BBL, INT…](#-6-challenge-leagues--cipl-bbl-int) | `cipl` |
 | 7 | [Multi League & The Hundred](#-7-multi-league--the-hundred) | `cmulti` |
 | 8 | [Challenge Draft](#-8-challenge-draft) | `cdraft` |
-| 9 | [Play Match — ball by ball](#-9-play-match--ball-by-ball) | `playmatch` |
-| 10 | [Two-wicket Challenge](#-10-two-wicket-challenge) | `cm` |
-| 11 | [Mini App match lobby](#-11-mini-app-match-lobby) | `wpm` |
-| 12 | [Instant Sim — T10, T20, ODI, Test](#-12-instant-sim--t10-t20-odi-test) | `sim` |
-| 13 | [Play against the bot](#-13-play-against-the-bot) | `bot` |
-| 14 | [Watch bot vs bot](#-14-watch-bot-vs-bot) | `botvsbot` |
-| 15 | [Super Over & Bowl-out](#-15-super-over--bowl-out) | `superover` |
-| 16 | [Challenge League Tour (series)](#-16-challenge-league-tour-series) | `cltour` |
-| 17 | [Friendly Tours](#-17-friendly-tours) | `tours` |
-| 18 | [Lets Play Tournament](#-18-lets-play-tournament) | `lpt` |
-| 19 | [Challenge League Tournament](#-19-challenge-league-tournament) | `ctour` |
-| 20 | [Tournament Draft](#-20-tournament-draft) | `draft` |
-| 21 | [Franchise Auction](#-21-franchise-auction) | `auction` |
-| 22 | [RCPL Auction League](#-22-rcpl-auction-league) | `rcpl` |
-| 23 | [League Seasons](#-23-league-seasons) | `seasons` |
-| 24 | [Fantasy League](#-24-fantasy-league) | `fantasy` |
-| 25 | [Ranked ladder, rivalries & rewards](#-25-ranked-ladder-rivalries--rewards) | `ranked` |
-| 26 | [During a match — pause, resume, fix](#-26-during-a-match--pause-resume-fix) | `controls` |
-| 27 | [Troubleshooting & FAQ](#-27-troubleshooting--faq) | `faq` |
+| 9 | [3-Team Cricket (3TC)](#-9-3-team-cricket-3tc) | `threetc` |
+| 10 | [Play Match — ball by ball](#-10-play-match--ball-by-ball) | `playmatch` |
+| 11 | [Two-wicket Challenge](#-11-two-wicket-challenge) | `cm` |
+| 12 | [Mini App match lobby](#-12-mini-app-match-lobby) | `wpm` |
+| 13 | [Instant Sim — T10, T20, ODI, Test](#-13-instant-sim--t10-t20-odi-test) | `sim` |
+| 14 | [Play against the bot](#-14-play-against-the-bot) | `bot` |
+| 15 | [Watch bot vs bot](#-15-watch-bot-vs-bot) | `botvsbot` |
+| 16 | [Super Over & Bowl-out](#-16-super-over--bowl-out) | `superover` |
+| 17 | [Challenge League Tour (series)](#-17-challenge-league-tour-series) | `cltour` |
+| 18 | [Friendly Tours](#-18-friendly-tours) | `tours` |
+| 19 | [Lets Play Tournament](#-19-lets-play-tournament) | `lpt` |
+| 20 | [Challenge League Tournament](#-20-challenge-league-tournament) | `ctour` |
+| 21 | [Tournament Draft](#-21-tournament-draft) | `draft` |
+| 22 | [Franchise Auction](#-22-franchise-auction) | `auction` |
+| 23 | [RCPL Auction League](#-23-rcpl-auction-league) | `rcpl` |
+| 24 | [League Seasons](#-24-league-seasons) | `seasons` |
+| 25 | [Fantasy League](#-25-fantasy-league) | `fantasy` |
+| 26 | [Ranked ladder, rivalries & rewards](#-26-ranked-ladder-rivalries--rewards) | `ranked` |
+| 27 | [During a match — pause, resume, fix](#-27-during-a-match--pause-resume-fix) | `controls` |
+| 28 | [Troubleshooting & FAQ](#-28-troubleshooting--faq) | `faq` |
 
 ---
 
@@ -109,6 +110,7 @@ message.
 | Two **different** leagues, or The Hundred | `/cmulti` | league teams | 20 / 1–20 / 100 balls | ✅ | ✅ |
 | Practise league cricket vs the AI | `/ciplbot` | league teams | 20 | ❌ | ❌ |
 | **Draft** both XIs pick by pick | `/cdraft` 👥 | drafted | 20 | ✅ | ✅ |
+| Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ❌ | ❌ |
 | Control **every ball** (delivery + shot) | `/playmatch` | your roster | 1–20 (guest picks) | ✅ | ✅ |
 | A quick 2-wicket shoot-out | `/cm` | your roster | up to 2 | — | ✅ |
 | Play inside the **Mini App** | `/wpm`, `/wpmbot` | your roster | 1–20 | `/wpm` ✅ | ✅ |
@@ -121,7 +123,8 @@ message.
 | Bid against friends and AI managers in a group | `/rcpl` 👥 | auctioned squad | 20 | ❌ | group standings |
 
 **Short version:** new → `/lpbot`. With a friend → `/letsplay`. Franchise
-cricket → `/cipl`. In a hurry → `/sim`. Competitive → tournaments (§18–19).
+cricket → `/cipl`. Three of you → `/3tc`. In a hurry → `/sim`.
+Competitive → tournaments (§19–20).
 
 ---
 
@@ -129,9 +132,9 @@ cricket → `/cipl`. In a hurry → `/sim`. Competitive → tournaments (§18–
 <!-- topic: howtoplay approach over engine rules -->
 
 Lets Play, Challenge League (`/cipl`…), `/cmulti`, `/cdraft`, `/lpmulti`,
-`/lpbot`, `/ciplbot`, CL Tour and tournament fixtures all use the same
+`/lpbot`, `/ciplbot`, `/3tc`, CL Tour and tournament fixtures all use the same
 **over-by-over Approach game**. `/playmatch`, `/wpm` and `/cm` are
-ball-by-ball instead (§9–11).
+ball-by-ball instead (§10–12).
 
 ### Setup
 
@@ -186,7 +189,7 @@ XI. Overseas ✈️ subs only while your XI is under the overseas cap.
 Batting & bowling scorecards after each innings, a summary card, a **match
 analysis HTML file** (phase splits, worms, win probability, every over's
 approach duel), and a highlights reel of the 3–5 biggest moments. Lost a card?
-`/lastscorecard`. A tie goes to a **Super Over** (§15).
+`/lastscorecard`. A tie goes to a **Super Over** (§16).
 
 > Deep dive with the live numbers: `/matchhelp` (or `/matchhelp approach`).
 
@@ -304,7 +307,63 @@ leagues, tournaments and CL Tour matches always play full length.
 
 ---
 
-## 🎯 9. Play Match — ball by ball
+## 🔺 9. 3-Team Cricket (3TC)
+<!-- topic: threetc 3tc three-team solidarity -->
+
+**Three captains, one match.** 👥 Group only. Unranked.
+
+The format South Africa played first, in the 2020 Solidarity Cup: three teams
+in one game instead of two.
+
+```text
+/3tc           ← 6 overs each (an 18-over match)
+/3tc 10        ← 10 overs each (1–20)
+/3tc 6 bbl     ← choose the league the franchises come from
+/3tc @ana @bo  ← reserve the two open slots for these players
+```
+
+### How it works
+
+* **Three innings.** Each team bats **once**, for the full over count.
+* While one team bats, the **other two share the bowling, alternating overs** —
+  you bowl over 1, your rival bowls over 2, you bowl over 3, and so on. Each
+  bowling team keeps its own figures and its own no-two-overs-in-a-row rule.
+* With an odd over count the first team of the pair bowls one over more.
+* **Most runs wins.** A tie on runs is broken by **fewest wickets**, then by
+  **fewest balls faced**.
+
+### Setting up
+
+1. `/3tc` posts a lobby with two open slots. **The order players join is the
+   order they bat** — the host bats first. There is no toss.
+2. The host chooses where the squads come from: **league franchises** or
+   **everyone's own squad**.
+3. League mode: each captain picks a franchise in turn (one franchise each),
+   then picks eleven from it — the same numbered picker and the same league XI
+   rules as `/cipl` (keeper, five bowling options, overseas cap). Tap the
+   numbers or type all eleven at once.
+   Own-squad mode skips the picker and uses each captain's current Playing XI.
+4. The host picks the pitch, then taps **Start Match**.
+
+### Playing
+
+Each over: the captain of the team **bowling that over** picks the bowler and
+the bowling approach, then the **batting** captain picks the batting approach.
+The third captain sits that over out. Between innings a break card shows every
+team's line, and the next batting captain taps **Start innings**.
+
+| Command | What it does |
+|---------|--------------|
+| `/3tcresume` | Put the current picker back on screen (any captain) |
+| `/3tcend` | Abandon the match (any captain) |
+
+**Not ranked.** 3TC does not move your ladder rating, does not count toward
+career stats and pays no rewards. `/pause`, `/endmatch` and `/rcl` are for
+two-sided matches — 3TC has `/3tcresume` and `/3tcend` instead.
+
+---
+
+## 🎯 10. Play Match — ball by ball
 <!-- topic: playmatch pm ballbyball -->
 
 **Full control of every delivery.** The bowler picks a delivery (and length for
@@ -322,7 +381,7 @@ pacers), the batter picks a shot, every ball.
 
 ---
 
-## ⚡ 10. Two-wicket Challenge
+## ⚡ 11. Two-wicket Challenge
 <!-- topic: cm twowicket -->
 
 A fast shoot-out: **2 wickets per innings, up to 2 overs**, in the Mini App
@@ -336,7 +395,7 @@ Both XIs must be legal; only one challenge can wait in a chat at a time.
 
 ---
 
-## 📱 11. Mini App match lobby
+## 📱 12. Mini App match lobby
 <!-- topic: wpm miniapp app -->
 
 **A match played inside the Cricket Simulator Mini App.**
@@ -354,7 +413,7 @@ Both XIs must be legal; only one challenge can wait in a chat at a time.
 
 ---
 
-## 🖥 12. Instant Sim — T10, T20, ODI, Test
+## 🖥 13. Instant Sim — T10, T20, ODI, Test
 <!-- topic: sim simulate t10 odi test -->
 
 **The whole match is simulated at once** — scorecard, winner and a ball-by-ball
@@ -383,7 +442,7 @@ commentary file.
 
 ---
 
-## 🤖 13. Play against the bot
+## 🤖 14. Play against the bot
 <!-- topic: bot lpbot ciplbot vsbot wpmbot ai practice -->
 
 | Command | What it is |
@@ -407,7 +466,7 @@ hidden, just like a human's.
 
 ---
 
-## 👀 14. Watch bot vs bot
+## 👀 15. Watch bot vs bot
 <!-- topic: botvsbot botmatch spectate watch -->
 
 ```text
@@ -419,7 +478,7 @@ Pure entertainment: no rewards, no stats.
 
 ---
 
-## 🔥 15. Super Over & Bowl-out
+## 🔥 16. Super Over & Bowl-out
 <!-- topic: superover tie bowlout pbo -->
 
 ### Super Over (automatic on a tie)
@@ -443,7 +502,7 @@ are bowled at the stumps, most hits wins; level → sudden death, one ball each.
 
 ---
 
-## 🏆 16. Challenge League Tour (series)
+## 🏆 17. Challenge League Tour (series)
 <!-- topic: cltour series bestof -->
 
 **A best-of-3, 5 or 7 series between two players** with fixed franchise teams.
@@ -460,7 +519,7 @@ are bowled at the stumps, most hits wins; level → sudden death, one ball each.
 
 ---
 
-## 🧳 17. Friendly Tours
+## 🧳 18. Friendly Tours
 <!-- topic: tours cmtours mytours -->
 
 **A personal multi-match tour against one player.**
@@ -472,7 +531,7 @@ are bowled at the stumps, most hits wins; level → sudden death, one ball each.
 
 ---
 
-## 🎖 18. Lets Play Tournament
+## 🎖 19. Lets Play Tournament
 <!-- topic: lpt lptour letsplay-tournament -->
 
 **A league of players** — each fixture is a normal Lets Play match with your
@@ -510,7 +569,7 @@ knockout.
 
 ---
 
-## 🏅 19. Challenge League Tournament
+## 🏅 20. Challenge League Tournament
 <!-- topic: ctour tournament cltournament franchise-tournament tipl -->
 
 **A franchise tournament** — teams are owned (and co-owned) by players, squads
@@ -546,7 +605,7 @@ The general commands list them all when more than one is running.
 
 ---
 
-## 📝 20. Tournament Draft
+## 📝 21. Tournament Draft
 <!-- topic: draft tournament-draft dpick -->
 
 **How franchise owners build their squads, live, pick by pick**, from a player
@@ -565,11 +624,11 @@ pool the admin uploads. 👥 Runs in the group it is bound to.
 player, but the slot is spent); the overseas cap refuses a pick that breaks it;
 role minimums (keeper, bowlers) are enforced while you still have slots to obey
 them. When done, the admin publishes the squads into a Challenge League and the
-tournament (§19) begins.
+tournament (§20) begins.
 
 ---
 
-## 🔨 21. Franchise Auction
+## 🔨 22. Franchise Auction
 <!-- topic: auction franchise-auction bid ipl-auction -->
 
 **IPL-style auction in the group**: every franchise has a purse, players come up
@@ -600,7 +659,7 @@ also answer in DM. Full guides: `docs/Franchise-Auction-Guide-Users.pdf`.
 
 ---
 
-## 💼 22. RCPL Auction League
+## 💼 23. RCPL Auction League
 <!-- topic: rcpl auction-league solo career al -->
 
 **Group multiplayer.** Open `/rcpl` in the group and choose a league. Each
@@ -647,7 +706,7 @@ conceded a match). Matches themselves are unranked.
 
 ---
 
-## 📚 23. League Seasons
+## 📚 24. League Seasons
 <!-- topic: seasons league-seasons history champions -->
 
 A competition (e.g. "IPL") played season after season, with a history of
@@ -661,7 +720,7 @@ champions. Each new season starts by mega auction, mini auction or manual teams.
 
 ---
 
-## 🧮 24. Fantasy League
+## 🧮 25. Fantasy League
 <!-- topic: fantasy fl -->
 
 A weekly fantasy cricket league: pick a squad in the Mini App, score points from
@@ -677,7 +736,7 @@ real in-bot performances.
 
 ---
 
-## 📈 25. Ranked ladder, rivalries & rewards
+## 📈 26. Ranked ladder, rivalries & rewards
 <!-- topic: ranked rank rivalry rewards elo ladder -->
 
 ### Ranked ladder
@@ -733,7 +792,7 @@ stats. Unranked practice modes pay nothing.
 
 ---
 
-## 🛠 26. During a match — pause, resume, fix
+## 🛠 27. During a match — pause, resume, fix
 <!-- topic: controls pause resume continue saved endmatch -->
 
 | Command | What it does |
@@ -752,7 +811,7 @@ stats. Unranked practice modes pay nothing.
 
 ---
 
-## ❓ 27. Troubleshooting & FAQ
+## ❓ 28. Troubleshooting & FAQ
 <!-- topic: faq help trouble stuck problems -->
 
 **"Your XI is not valid."** Run `/autobuild`, then check `/playingxi`. You need

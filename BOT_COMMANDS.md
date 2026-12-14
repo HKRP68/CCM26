@@ -252,6 +252,9 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/playmatch` | `/pm` `/match` | Challenge another user to a match |
 | `/cm` | — | Two-wicket challenge match |
 | `/cdraft` 👥 | `/challengedraft` | Challenge Draft — both captains build an XI pick by pick, then play |
+| `/3tc` 👥 | `/threetc` | **3-Team Cricket** — three captains in one match. Each team bats one innings of 6 overs (1–20) while the other two share the bowling, alternating overs; most runs wins. Join order is batting order, so there is no toss. Squads are league franchises or the captains' own. Unranked: no career stats or rewards |
+| `/3tcresume` | `/r3tc` | Put the current 3TC picker back on screen (any captain) |
+| `/3tcend` | `/end3tc` | Abandon the 3TC match running in this chat (any captain) |
 | `/sim` | `/simmatch` | Simulate a full match instantly — T10, T20, any length from 1 to 50 overs (21+ plays as an ODI), ODI or a 5-day Test |
 | `/wpm` | — | Match lobby up to 20 overs (Mini App) — tag/reply to invite |
 | `/vsbot` | `/vsb` | Play a bot opponent in chat |
@@ -905,6 +908,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/playmatch @username` | `/playmatch @rahul` |
 | `/cm @username` | `/cm @rahul` |
 | `/cdraft` | `/cdraft` |
+| `/3tc [overs] [league]` *(two more players tap Join, or tag them)* | `/3tc` · `/3tc 10` · `/3tc 6 bbl` · `/3tc @ana @bo` |
 | `/sim [T10\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim 35` · `/sim ODI` · `/sim Test` |
 | `/wpm <overs 1-20> [@user]` | `/wpm 10 @rahul` |
 | `/vsbot <overs 1-20>` *(default 5)* | `/vsbot 10` |
@@ -1328,6 +1332,7 @@ admin panel, but the commands are not registered.
 | `/career` | `/cmucareer` |
 | `/careerchange` | `/cmuchange` |
 | `/challengedraft` | `/cdraft` |
+| `/threetc` | `/3tc` |
 | `/challengeiplbot`, `/ciplb` | `/ciplbot` |
 | `/chatmode` | `/playchat` |
 | `/chem`, `/chemistry`, `/cmuchemistry` | `/cmuchem` |

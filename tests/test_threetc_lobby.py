@@ -27,7 +27,11 @@ _SAVED_MODULES = {}
 _TMP = None
 _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
-                 "handlers.challenge", "handlers.match", "handlers.threetc")
+                 "handlers.challenge", "handlers.match", "handlers.threetc",
+                 # rich_message holds a module reference to config, so it has to
+                 # be reloaded against the fresh one or RICH_TEXT=0 below is
+                 # ignored when another suite imported it first.
+                 "services.rich_message")
 
 HOST_TG, P2_TG, P3_TG, OUTSIDER_TG = 9001, 9002, 9003, 9009
 NAMES = {HOST_TG: "Ana", P2_TG: "Bo", P3_TG: "Cal", OUTSIDER_TG: "Dee"}
@@ -48,6 +52,9 @@ def setUpModule():
     global _PREV_DATABASE_URL, _SAVED_MODULES, _TMP, _ENGINE
 
     _PREV_DATABASE_URL = os.environ.get("DATABASE_URL")
+    # The fake bot cannot serve Telegram's custom rich-message endpoint, so the
+    # handlers must take their plain-HTML path. Set before config is reloaded.
+    os.environ["RICH_TEXT"] = "0"
     _SAVED_MODULES = _module_swap.save(_MODULE_NAMES)
     _module_swap.unload(_MODULE_NAMES)
 
@@ -73,6 +80,7 @@ def tearDownModule():
         os.environ.pop("DATABASE_URL", None)
     else:
         os.environ["DATABASE_URL"] = _PREV_DATABASE_URL
+    os.environ.pop("RICH_TEXT", None)
     _module_swap.restore(_SAVED_MODULES)
     try:
         os.unlink(_TMP.name)
