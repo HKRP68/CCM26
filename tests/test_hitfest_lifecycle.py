@@ -1837,7 +1837,7 @@ class IsolationTests(unittest.TestCase):
         upd = _CmdUpdate(CHAT, _HOST_TG)
         asyncio.run(self._H.command(upd, _Ctx(_FakeBot())))
         self.assertTrue(upd.effective_message.replies)
-        self.assertIn("official group", upd.effective_message.replies[-1])
+        self.assertIn("disabled", upd.effective_message.replies[-1])
         self.assertIsNone(S.load(chat=CHAT))              # no lobby spawned
 
     def test_sweep_cancels_live_battle_in_disabled_chat(self):

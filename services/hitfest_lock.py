@@ -5,9 +5,10 @@ active game**. HitFest keeps no separate reservation table — a manager is
 "locked" exactly while they are a participant of a battle that still holds its
 group slot (``HitFestBattle.active_slot`` is non-null from create through live
 play and is freed at ``results``, i.e. the moment competitive play ends, so the
-asynchronous reward/award tail holds no lock). Because HitFest runs in a single
-official group with a unique ``active_slot`` per chat, there are at most 0–1
-live battles at any time, so these scans are O(1) in practice.
+asynchronous reward/award tail holds no lock). HitFest may run in many groups,
+with a unique ``active_slot`` per chat. User-level checks scan live battles across
+all groups; chat-level checks use the unique slot. Captain row locks serialize
+HitFest admission across chats on PostgreSQL.
 
 This module is the *only* sanctioned coupling between HitFest and the core match
 code. Every lookup **fails open**: an error reading HitFest state must never
@@ -46,7 +47,7 @@ def lock_captains(session, ids):
 
 
 def _live_battles(session):
-    """Rows still holding a group slot (0–1 in practice). Never raises."""
+    """Rows still holding a group slot, across all groups."""
     from models_hitfest import HitFestBattle
     return (session.query(HitFestBattle)
             .filter(HitFestBattle.active_slot.isnot(None))

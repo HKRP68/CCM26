@@ -58,6 +58,18 @@ class BlockingTests(unittest.TestCase):
     def test_non_member_command_is_blocked(self):
         self.assertTrue(_blocks(_Update("/claim")))
 
+    def test_hitfest_is_exempt_only_in_groups(self):
+        for kind in ("group", "supergroup"):
+            for name in gc_gate.HITFEST_GROUP_COMMANDS:
+                self.assertFalse(_blocks(_Update("/" + name, chat_id=-777, chat_type=kind)))
+            for data in ("hf:1:0:join", "hfr:u42:r:0:0:0"):
+                self.assertFalse(_blocks(_Update(callback=data, chat_id=-777, chat_type=kind)))
+            self.assertTrue(_blocks(_Update("/claim", chat_id=-777, chat_type=kind)))
+            self.assertTrue(_blocks(_Update(callback="xi_view_1", chat_id=-777, chat_type=kind)))
+        self.assertTrue(_blocks(_Update("/hitfest")))
+        self.assertTrue(_blocks(_Update(callback="hf:1:0:join")))
+        self.assertTrue(_blocks(_Update("/hitfest_extra", chat_id=-777, chat_type="group")))
+
     def test_member_is_never_blocked(self):
         self.assertFalse(_blocks(_Update("/claim"), is_member=True))
 

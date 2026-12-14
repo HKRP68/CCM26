@@ -233,10 +233,14 @@ def cmu_busy(user_db_id):
 
 
 def allowed(chat):
-    from services.gc_gate import official_group_id
-    from services.community_config_service import is_enabled
+    """Enable HitFest in any Telegram group, independent of Community Arena.
+
+    Telegram group/supergroup IDs are negative. Command registration additionally
+    checks the actual chat type; callbacks check the stored battle's chat ID.
+    Keep the global emergency switch and reject private-chat IDs.
+    """
     import os
-    return (os.getenv("HITFEST_ENABLED", "0") == "1" and chat == official_group_id() and is_enabled())
+    return os.getenv("HITFEST_ENABLED", "0") == "1" and isinstance(chat, int) and chat < 0
 
 
 def protected(chat):
@@ -1267,7 +1271,7 @@ async def show(bot,b):
 async def command(update,context):
     chat = update.effective_chat.id
     if not allowed(chat):
-        await update.effective_message.reply_text("HitFest is available only in the enabled official group.")
+        await update.effective_message.reply_text("HitFest is disabled or unavailable in this chat. Use /hitfest in a group when enabled.")
         return
     async with lock(chat):
         b = S.load(chat=chat)
@@ -2728,19 +2732,19 @@ async def records_callback(update, context):
 
 def register(app):
     app.add_handler(MessageHandler(filters.ChatType.GROUPS & filters.UpdateType.MESSAGE, _remember_group_message), group=91)
-    app.add_handler(CommandHandler(["hitfest","batbattle","hitlive"],command))
-    app.add_handler(CommandHandler("hitcancel",cancel))
-    app.add_handler(CommandHandler("hitrules",rules))
-    app.add_handler(CommandHandler("hittime",hittime))
-    app.add_handler(CommandHandler(["hitrecords","hittop"],records))
-    app.add_handler(CommandHandler("hitstats",profile))
-    app.add_handler(CommandHandler("hitvs",rivalry))
-    app.add_handler(CommandHandler("hitranked",ranked))
-    app.add_handler(CommandHandler("hittitles",titles))
-    app.add_handler(CommandHandler("hitchallenges",challenges))
-    app.add_handler(CommandHandler(["hitchampions","hitweekly"],champions))
-    app.add_handler(CommandHandler("hitpredictstats",predict_stats))
-    app.add_handler(CommandHandler("hitreplay",replay))
+    app.add_handler(CommandHandler(["hitfest","batbattle","hitlive"],command,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitcancel",cancel,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitrules",rules,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hittime",hittime,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler(["hitrecords","hittop"],records,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitstats",profile,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitvs",rivalry,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitranked",ranked,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hittitles",titles,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitchallenges",challenges,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler(["hitchampions","hitweekly"],champions,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitpredictstats",predict_stats,filters=filters.ChatType.GROUPS))
+    app.add_handler(CommandHandler("hitreplay",replay,filters=filters.ChatType.GROUPS))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hf:"))
     app.add_handler(CallbackQueryHandler(records_callback,pattern=r"^hfr:"))
     # Records spectator predictions on the HitFest winner poll only (the handler
