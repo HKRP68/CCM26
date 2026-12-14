@@ -1236,9 +1236,7 @@ def _broadcast_ball(b, blocks, lines, *, new_turn=False):
         dt = f'⚡ Double Trouble: {runs}/10 · projected {runs + E.double_adjustment(runs)}'
         blocks.append(R.paragraph(R.bold(dt)))
         lines.append(dt)
-    # Power-card status, when the optional ruleset is enabled, remains visible
-    # through its existing buttons; keep the armed card status alongside the
-    # next delivery instead of adding a large new section.
+    # Optional power-card controls remain in the existing native keyboard.
 
 
 def _live_card_view(b, new_turn):
@@ -1271,10 +1269,22 @@ def _live_card_view(b, new_turn):
     _broadcast_ball(b, blocks, lines, new_turn=new_turn)
     # Standard HTML cannot render real tables; retain every first-screen
     # figure as escaped text and a stable user-ID mention on the new turn.
-    fallback = _fallback_html(title, lines)
+    formatted = []
+    for line in lines:
+        safe = html.escape(line)
+        if line.startswith("BALLS  "):
+            formatted.append("<b>BALLS</b>  <code>" + html.escape(line[7:]) + "</code>")
+        elif line.startswith("NEXT BALL  ") or line.startswith("🏁 OVER COMPLETE") or " total  ·  #" in line:
+            formatted.append("<b>" + safe + "</b>")
+        elif line.startswith(("🎯", "👑", "🏆 ROUND")):
+            formatted.append("<i>" + safe + "</i>")
+        else:
+            formatted.append(safe)
+    fallback = "<b>" + html.escape(title) + "</b>\n"
     if new_turn:
-        fallback = (f'<b>🔔 YOU\'RE UP, <a href="tg://user?id={int(p["tg"])}">'
-                    f'{html.escape(p["name"])}</a>!</b>\n' + fallback)
+        fallback += (f'<b>🔔 YOU\'RE UP, <a href="tg://user?id={int(p["tg"])}">'
+                     f'{html.escape(p["name"])}</a>!</b>\n')
+    fallback += "\n".join(formatted)
     return blocks, fallback
 
 
