@@ -668,6 +668,48 @@
     {% endif %}
   </section>
 
+  {% if strict_panel %}
+  <section class="tour-card" id="strict-centre">
+    <h3 style="margin-top:0;">🛡 Disciplinary Centre</h3>
+    <p>Review missed matchdays, choose the responsible manager or grant an exemption. A missed deadline alone is not evidence of fault.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0;">
+      {% for key, label in [('review','Pending reviews'),('warnings','Warnings / history'),('restricted','Restricted'),('today','Today')] %}
+      <a class="btn {{ 'btn-primary' if strict_panel.view == key else '' }}" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=key, _anchor='strict-centre') }}">{{ label }} ({{ strict_panel.counts[key] }})</a>
+      {% endfor %}
+    </div>
+    {% for c in strict_cases %}
+    <details style="border-top:1px solid var(--border);padding:.6rem 0;">
+      <summary><strong>{{ c.team }}</strong> · {{ c.day }} IST · {{ c.status|replace('_',' ') }}{% if c.card != 'none' %} · {{ c.card|replace('_',' ') }}{% endif %}</summary>
+      <p>{{ c.prior }} confirmed offence(s). {% if c.card == 'tournament_only' %}Restriction {{ 'active' if c.restricted else 'inactive' }}.{% endif %}</p>
+      {% if c.fixtures %}<ul>{% for fx in c.fixtures %}<li>{{ fx.name }} — {{ fx.status }}</li>{% endfor %}</ul>{% endif %}
+      {% if c.can_confirm or c.can_excuse %}
+      <form method="POST" style="display:grid;gap:.45rem;max-width:640px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="team_id" value="{{ c.team_id }}">
+        <input type="hidden" name="strict_day" value="{{ c.day }}">
+        <input type="hidden" name="strict_version" value="{{ c.version }}">
+        <input type="hidden" name="strict_prior" value="{{ c.prior }}">
+        {% if c.can_confirm %}
+        <label>Responsible manager<select name="strict_manager"><option value="">Select verified manager</option>{% for m in c.managers %}<option value="{{ m.id }}">{{ m.name }} · {{ m.role }}</option>{% endfor %}</select></label>
+        {% endif %}
+        <label>Evidence / exemption reason<textarea name="strict_note" rows="2" maxlength="500" required placeholder="What did you independently verify?"></textarea></label>
+        <label><input type="checkbox" name="strict_verified" required> I independently verified the reason.</label>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap;">
+          {% if c.can_confirm %}<button class="btn danger" name="action" value="strict_confirm" type="submit" onclick="return confirm('Record verified responsibility and the next disciplinary card?')">Confirm responsibility</button>{% endif %}
+          {% if c.can_excuse %}<button class="btn" name="action" value="strict_excuse" type="submit" onclick="return confirm('Grant exemption and clear any daily penalty?')">Grant exemption</button>{% endif %}
+        </div>
+      </form>
+      {% endif %}
+    </details>
+    {% else %}<p>No entries in this view.</p>{% endfor %}
+    <div style="display:flex;align-items:center;gap:.5rem;">
+      {% if strict_panel.page > 0 %}<a class="btn" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=strict_panel.view, strict_page=strict_panel.page-1, _anchor='strict-centre') }}">Previous</a>{% endif %}
+      <span>Page {{ strict_panel.page+1 }}/{{ strict_panel.pages }}</span>
+      {% if strict_panel.page+1 < strict_panel.pages %}<a class="btn" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=strict_panel.view, strict_page=strict_panel.page+1, _anchor='strict-centre') }}">Next</a>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+
   <!-- Treatment room -->
   {% if not is_lp %}
   <section class="tour-card">

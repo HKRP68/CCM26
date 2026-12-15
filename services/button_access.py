@@ -360,6 +360,7 @@ OWNER_TAG = "u"
 _MAX_OWNER_DIGITS = 16
 
 OWNER_RULES: dict[str, str] = {
+    "cts:": "Only the admin who opened /ctstrict can use this panel.",
     # Tournament Draft. The pool browser re-filters *in place*, so a second
     # pair of hands on it genuinely fights the first — two owners three seconds
     # before a pick, one flipping to Gold while the other is mid-page. The

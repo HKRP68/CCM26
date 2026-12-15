@@ -19,16 +19,24 @@ centre, staffing, manager reliability score, or new paid advantages.
   confirmed team offence restricts the responsible manager using the existing
   access guard, without overwriting manual locks. No points deducted.
 * /ctfitness [team or own player] shows current fitness, energy, sharpness and
-  workload using actual scorecard evidence.
+  workload using actual scorecard evidence. /ctactivity, /ctfitness and /ctstrict
+  use native rich tables, expandable workload details and full HTML fallbacks.
 * Unit tests for policy calculations. No production deployment or activation.
+
+## Interactive discipline administration
+
+- /ctstrict opens a native rich, owner-locked admin panel. Choose a tournament, view pending reviews, warnings/history, restricted managers or today, then select the case and manager, reason and confirm. /ctstrict help retains advanced command syntax. Panels expire after 15 minutes; stale buttons cannot mutate an updated decision.
+- Website: Tournaments → Manage → Disciplinary Centre. Review cases and enter a custom evidence/exemption note; the decision is audited with the signed-in web admin identity. Both surfaces use the same service and revision check.
+- The watch posts a group reminder for unfinished daily obligations during the last two hours before midnight IST; a persisted marker prevents repeat reminders. No automatic fault inference or points deduction.
 
 ## Required before full release
 
-1. Extend daily monitoring with configurable timezone/target, reminders and
-   opponent coordination evidence. Validate stage changes, pause/resume and
-   concurrent watch workers. Current default: IST, one match, minimum six hours.
-2. Add admin review UI and direct warning delivery, automated evidence capture,
-   and test strict restrictions on every Telegram/Mini App game launch.
+1. Extend daily monitoring with configurable timezone/target and opponent
+   coordination evidence. Validate stage changes, pause/resume and concurrent
+   watch workers. Current default: IST, one match, minimum six hours.
+2. Add direct private warning delivery and automated evidence capture, and test
+   the existing admin review UI, group reminder and strict restrictions on every
+   Telegram/Mini App game launch.
 3. At actual launch, snapshot workload and apply bounded temporary rating
    penalties, never change catalogue ratings. Recheck saved XIs and substitutions.
    Carry snapshots through RCL and Super Overs. Exclude synthetic/manual results
