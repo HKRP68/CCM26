@@ -2796,6 +2796,8 @@ def main():
 
         from handlers.hitfest import register as register_hitfest
         register_hitfest(app)
+        from handlers.hitsix import register as register_hitsix
+        register_hitsix(app)
 
         # ── CMU Community Arena ──────────────────────────────────────
         app.add_handler(CommandHandler("community", gc_community_handler))
