@@ -4,7 +4,7 @@ import itertools
 import math
 import secrets
 
-MODES = ("survival","pvp","relay","king","triple","swiss","league","knockout")
+MODES = ("survival","pvp","relay","king","triple","swiss","league","knockout","franchise","worldcup")
 SHOTS = ("Defend","Drive","Cut","Pull","Flick","Sweep","Loft","Slog")
 BOWLS = ("Yorker","Bouncer","Good","Full","Slower","Spin")
 SUITED = (("Flick","Drive"),("Pull","Cut"),("Drive","Defend"),
@@ -37,11 +37,12 @@ def new(mode,size,count,owner):
         raise RuleError("Three teams required")
     if mode in ("swiss","knockout") and count not in (4,8):
         raise RuleError("Use 4 or 8 teams")
-    if mode in ("league","king") and count<3:
+    if mode in ("league","king","franchise","worldcup") and count<3:
         raise RuleError("At least three teams required")
     return dict(v=1,mode=mode,size=size,count=count,owner=owner,players=[],
                 status="registration",seq=0,round=0,fixture_no=0,records=[],
-                fixtures=[],table={},auto={},winner=[],pending={},note="")
+                fixtures=[],table={},auto={},winner=[],pending={},note="",
+                survival_history=[],origins={},captains={},draft_done=False)
 
 
 def join(s,p,team=0):
@@ -53,6 +54,18 @@ def join(s,p,team=0):
         if len(s["players"])>=s["count"]:
             raise RuleError("Arena full")
         team=p["tg"]
+    elif s["mode"]=="franchise":
+        if len(s["players"])>=s["size"]*s["count"]:
+            raise RuleError("Draft pool full")
+        if not 0<=team<=s["count"]:
+            raise RuleError("Invalid franchise")
+        if team:
+            if str(team) in s["captains"]:
+                raise RuleError("Franchise captain already registered")
+            s["captains"][str(team)]=p["tg"]
+        # Keep enough places open for all remaining captains.
+        elif len(s["players"])-len(s["captains"]) >= (s["size"]-1)*s["count"]:
+            raise RuleError("Draft player pool full")
     elif not 1<=team<=s["count"] or len(roster(s,team))>=s["size"]:
         raise RuleError("Invalid or full team")
     s["players"].append(dict(tg=p["tg"],user=p["user"],name=p["name"][:60],team=team))
@@ -62,6 +75,46 @@ def leave(s,tg):
     if s["status"]!="registration":
         raise RuleError("Squads locked")
     s["players"]=[p for p in s["players"] if p["tg"]!=tg]
+    for key in list(s["captains"]):
+        if s["captains"][key]==tg:
+            del s["captains"][key]
+    for key in list(s["origins"]):
+        if not roster(s,int(key)):
+            del s["origins"][key]
+
+
+def cup_join(s,p,origin,label,is_admin):
+    if s["mode"]!="worldcup" or s["status"]!="registration":
+        raise RuleError("No open World Cup registration")
+    key=next((k for k,v in s["origins"].items() if v["chat"]==origin),None)
+    if key is None:
+        if not is_admin:
+            raise RuleError("A group administrator must register this group first")
+        key=next((str(i) for i in range(1,s["count"]+1) if str(i) not in s["origins"]),None)
+        if key is None:
+            raise RuleError("World Cup group slots full")
+        join(s,p,int(key))
+        s["origins"][key]=dict(chat=origin,name=label[:50])
+        s["captains"][key]=p["tg"]
+    else:
+        join(s,p,int(key))
+
+
+def draft_pick(s,actor,target):
+    if s["status"]!="draft":
+        raise RuleError("Draft not active")
+    team=s["draft_queue"][0]
+    if s["captains"][str(team)]!=actor:
+        raise RuleError("Not your franchise's pick")
+    p=next((p for p in s["players"] if p["tg"]==target and p["team"]==0),None)
+    if p is None:
+        raise RuleError("Manager is not in the consenting draft pool")
+    p["team"]=team
+    s["draft_queue"].pop(0)
+    s["seq"]+=1
+    if not s["draft_queue"]:
+        s.update(status="registration",draft_done=True)
+        start(s)
 
 
 def player(s,tg):
@@ -140,6 +193,7 @@ def survival_advance(s,runs):
         begin_over(s,s["queue"][0],None)
         return
     scores=s["round_scores"]
+    s["survival_history"].append(dict(round=s["round"],tie=s["tie_attempts"],scores=dict(scores)))
     order=sorted((int(k) for k in scores),key=lambda t:(-scores[str(t)],t))
     cutoff=scores[str(order[s["slots"]-1])]
     above=[t for t in order if scores[str(t)]>cutoff]
@@ -270,6 +324,16 @@ def finish_fixture(s):
 def start(s):
     if s["status"]!="registration" or len(s["players"])!=s["size"]*s["count"]:
         raise RuleError("Fill all slots before starting")
+    if s["mode"]=="franchise" and not s["draft_done"]:
+        if len(s["captains"])!=s["count"]:
+            raise RuleError("Each franchise needs a captain")
+        order=list(range(1,s["count"]+1))
+        s["draft_queue"]=[t for r in range(s["size"]-1) for t in (order if r%2==0 else order[::-1])]
+        s["status"]="draft"
+        s["seq"]+=1
+        return
+    if s["mode"]!="survival" and any(len(roster(s,t))!=s["size"] for t in range(1,s["count"]+1)):
+        raise RuleError("Every team must be full")
     s["status"]="active"
     if s["mode"]=="survival":
         survival_round(s,[p["tg"] for p in s["players"]])

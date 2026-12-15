@@ -57,3 +57,34 @@ def test_timeout_limit():
 def test_swiss_no_repeat():
     pairs=E.swiss_pairs(["1","2","3","4"],[["1","2"],["3","4"]])
     assert {frozenset(x) for x in pairs}.isdisjoint({frozenset(("1","2")),frozenset(("3","4"))})
+
+
+
+def test_franchise_consent_snake_draft():
+    s=E.new("franchise",3,4,1)
+    s["seed"]="fixed"
+    for i in range(1,13):
+        E.join(s,dict(tg=i,user=i,name=f"P{i}"),i if i<=4 else 0)
+    E.start(s)
+    assert s["status"]=="draft"
+    assert s["draft_queue"]==[1,2,3,4,4,3,2,1]
+    with pytest.raises(E.RuleError):
+        E.draft_pick(s,2,5)
+    for i,team in enumerate([1,2,3,4,4,3,2,1],5):
+        E.draft_pick(s,team,i)
+    assert s["status"]=="active"
+    assert all(len(E.roster(s,t))==3 for t in range(1,5))
+
+
+def test_worldcup_only_one_team_per_group_and_admin_first():
+    s=E.new("worldcup",2,3,1)
+    p=lambda i:dict(tg=i,user=i,name=f"P{i}")
+    with pytest.raises(E.RuleError):
+        E.cup_join(s,p(1),-10,"Group A",False)
+    for i in range(3):
+        E.cup_join(s,p(2*i+1),-10-i,f"Group {i}",True)
+        E.cup_join(s,p(2*i+2),-10-i,f"Group {i}",False)
+    assert len(s["origins"])==3
+    assert all(len(E.roster(s,t))==2 for t in range(1,4))
+    E.start(s)
+    assert s["status"]=="active"

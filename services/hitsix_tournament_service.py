@@ -20,6 +20,12 @@ def load(chat,event_id=None):
         return snapshot(row) if row else None
 
 
+def load_by_id(event_id):
+    with get_session() as db:
+        row=db.get(Row,event_id)
+        return snapshot(row) if row else None
+
+
 def create(chat,owner,mode,size,count):
     from handlers.hitfest import protected
     from services.hitfest_lock import active_battle_in_chat
@@ -46,8 +52,8 @@ def change(chat,event_id,actor,action,*args):
     with get_session() as db:
         # Acquire manager lock before event row on joins, consistent with the
         # existing HitFest admission path; no network calls while locked.
-        if action=="join":
-            p,team=args
+        if action in ("join","cupjoin"):
+            p=args[0]
             if p["tg"]!=actor or _captain_busy(db,p["user"]):
                 raise E.RuleError("Finish your current game before joining")
         row=db.query(Row).filter_by(chat_id=chat,id=event_id).with_for_update().first()
@@ -59,8 +65,8 @@ def change(chat,event_id,actor,action,*args):
         if action=="tick":
             if now<row.deadline:
                 return None
-            if s["status"]=="registration":
-                s.update(status="cancelled",note="Registration expired")
+            if s["status"] in ("registration","draft"):
+                s.update(status="cancelled",note="Registration or draft expired")
             else:
                 E.timeout(s)
         elif action=="cancel":
@@ -71,7 +77,13 @@ def change(chat,event_id,actor,action,*args):
             if now>=row.deadline:
                 raise E.RuleError("Clock expired; wait for automatic processing")
             if action=="join":
-                E.join(s,p,team)
+                if s["mode"]=="worldcup":
+                    raise E.RuleError("Use /htcupjoin from the group you represent")
+                E.join(s,p,args[1])
+            elif action=="cupjoin":
+                E.cup_join(s,p,*args[1:])
+            elif action=="pick":
+                E.draft_pick(s,actor,args[0])
             elif action=="leave":
                 E.leave(s,actor)
             elif action=="start":
@@ -86,7 +98,7 @@ def change(chat,event_id,actor,action,*args):
             row.active_slot=None
             row.deadline=0
         elif s["seq"]!=previous:
-            row.deadline=now+E.CLOCK
+            row.deadline=now+(120 if s["status"]=="draft" else E.CLOCK)
         row.status=s["status"]
         row.revision+=1
         row.state_json=json.dumps(s)
