@@ -14,21 +14,21 @@ centre, staffing, manager reliability score, or new paid advantages.
   sharpness and rating-penalty policy. Current post-match roll uses returning
   players' workload and weighted victim selection. Fresh reserves retain normal
   risk. No changes to ratings, current mid-match chance, or recovery duration yet.
-* Pure daily participation and progressive disciplinary policy (not wired into
-  scheduling or user restrictions). Explicit fault required. No points deducted.
+* Opt-in persisted daily activity monitor in IST, one released fixture per day;
+  /ctactivity and admin /ctstrict confirm/excuse. Verified fault required; third
+  confirmed team offence restricts the responsible manager using the existing
+  access guard, without overwriting manual locks. No points deducted.
+* /ctfitness [team or own player] shows current fitness, energy, sharpness and
+  workload using actual scorecard evidence.
 * Unit tests for policy calculations. No production deployment or activation.
 
 ## Required before full release
 
-1. Persist one obligation per tournament/team/local matchday and its due fixture
-   IDs, timezone and deadline; handle odd-team byes, stage changes and late
-   releases. Add admin settings and deadline warnings using tournament_watch.
-   Credit actual fixture completion, not a launch, and treat admin simulations
-   as explicit administrative resolution, not human activity.
-2. Connect verified opponent evidence, leave/technical exemptions, audit/review,
-   idempotent yellow/final warning/red restriction progression, automatic unlock.
-   Keep manually issued restrictions separate and do not punish co-owners without
-   documented responsibility. Preserve existing /touronly access to official games.
+1. Extend daily monitoring with configurable timezone/target, reminders and
+   opponent coordination evidence. Validate stage changes, pause/resume and
+   concurrent watch workers. Current default: IST, one match, minimum six hours.
+2. Add admin review UI and direct warning delivery, automated evidence capture,
+   and test strict restrictions on every Telegram/Mini App game launch.
 3. At actual launch, snapshot workload and apply bounded temporary rating
    penalties, never change catalogue ratings. Recheck saved XIs and substitutions.
    Carry snapshots through RCL and Super Overs. Exclude synthetic/manual results
@@ -54,5 +54,5 @@ Workload uses Match.created_at as a conservative proxy for start, not a precise
 delivery clock. Historical zero-ball lines are ambiguous and ignored; missing
 evidence does not invent fatigue. Only the post-match roll consumes the current
 profiles. Fitness, energy and sharpness are internal game-balancing scores,
-not medical measurements. The policy does not yet enforce a rest requirement
-or daily obligations. Tests have been added but require execution in CI.
+not medical measurements. No hard rest requirement is enforced. Daily obligations are monitored; fault
+must be explicitly confirmed by a bot admin. Tests require execution in CI.

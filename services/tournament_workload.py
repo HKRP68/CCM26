@@ -114,11 +114,22 @@ def previous_profiles(session, tour, team, current):
     now = match.created_at if match is not None else None
     if now is None:
         return {}
+    return team_profiles(session, tour, team, now,
+                         exclude_fixture_id=current.id, exclude_match_id=current.match_id)
+
+
+def team_profiles(session, tour, team, now, *, exclude_fixture_id=None, exclude_match_id=None):
+    """Current workload projection for a squad, scoped to this tournament."""
+    from sqlalchemy import or_
+    from models import ChallengePlayer, TournamentMatch
+
+    if not team.challenge_team_id:
+        return {}
     roster = {row[0] for row in session.query(ChallengePlayer.id)
               .filter_by(team_id=team.challenge_team_id).all()}
     rows = (session.query(TournamentMatch)
             .filter(TournamentMatch.tournament_id == tour.id,
-                    TournamentMatch.id != current.id,
+                    TournamentMatch.id != exclude_fixture_id,
                     TournamentMatch.status == "completed",
                     TournamentMatch.is_simulated.is_(False),
                     TournamentMatch.match_id.isnot(None),
@@ -130,7 +141,7 @@ def previous_profiles(session, tour, team, current):
     events = {}
     seen_matches = set()
     for fixture in rows:
-        if fixture.match_id == current.match_id or fixture.match_id in seen_matches:
+        if fixture.match_id == exclude_match_id or fixture.match_id in seen_matches:
             continue
         uid = (fixture.host_user_id if fixture.team1_id == team.id
                else fixture.target_user_id)

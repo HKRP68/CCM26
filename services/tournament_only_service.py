@@ -31,23 +31,39 @@ def _resolve_user(user_or_id, session):
 def is_restricted(user_or_id, session=None):
     """Check a User or an internal users.id (never a Telegram ID)."""
     user = _resolve_user(user_or_id, session)
-    if user is None or not getattr(user, "tournament_only", False):
+    if user is None:
         return False
     if session is None:
         from sqlalchemy.orm import object_session
         from sqlalchemy import inspect
         if inspect(user, raiseerr=False) is not None:
             session = object_session(user)
-    if session is not None and getattr(user, "tournament_only_fixture_ids_json", None):
-        if not remaining_fixtures(session, user):
-            return False
+    manual = getattr(user, "tournament_only", False)
+    if manual and session is not None and getattr(user, "tournament_only_fixture_ids_json", None):
+        manual = bool(remaining_fixtures(session, user))
     starts = getattr(user, "tournament_only_starts_at", None)
-    return not starts or datetime.utcnow() >= starts
+    if manual and (not starts or datetime.utcnow() >= starts):
+        return True
+    if session is not None and getattr(user, "telegram_id", None):
+        from services.tournament_strict_days import active_restriction
+        return active_restriction(session, user.telegram_id) is not None
+    return False
 
 
 def restriction_message(user_or_id=None, session=None):
     """Plain text, suitable for replies and JSON (escape when rendering HTML)."""
     user = _resolve_user(user_or_id, session)
+    if session is None and user is not None:
+        from sqlalchemy.orm import object_session
+        from sqlalchemy import inspect
+        if inspect(user, raiseerr=False) is not None:
+            session = object_session(user)
+    if session is not None and user is not None and not getattr(user, "tournament_only", False):
+        from services.tournament_strict_days import active_restriction
+        strict = active_restriction(session, user.telegram_id)
+        if strict:
+            return ("🔒 Strict Challenge League: tournament-only access after verified repeated inactivity. "
+                    "Complete one released fixture for your team, or request an admin exemption.")
     reason = (getattr(user, "tournament_only_reason", None) or "").strip()
     notice = RESTRICTION_NOTICE
     starts = getattr(user, "tournament_only_starts_at", None)

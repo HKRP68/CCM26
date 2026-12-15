@@ -475,6 +475,15 @@ def tick(session, tour, now=None):
         if not tour.round_tracked:
             # A tournament with no league rounds at all: mark it seen anyway.
             tour.round_tracked = rnd or -1
+    if getattr(tour, "strict_daily_enabled", False):
+        try:
+            from services import tournament_strict_days
+            with session.begin_nested():
+                daily_posts = tournament_strict_days.tick(session, tour, now)
+            posts += [Post(chat_id=tour.announce_chat_id, text=body,
+                           kind="strict_daily") for body in daily_posts]
+        except Exception:
+            logger.exception("Strict daily monitor failed for %s", tour.id)
     posts += _deadline_posts(session, tour, now)
     posts += _extra_posts(session, tour, now, first_look)
     session.flush()
