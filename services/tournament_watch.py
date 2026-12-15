@@ -480,8 +480,11 @@ def tick(session, tour, now=None):
             from services import tournament_strict_days
             with session.begin_nested():
                 daily_posts = tournament_strict_days.tick(session, tour, now)
+                from services import tournament_daily_notices
+                notices = tournament_daily_notices.tick(session, tour, now)
             posts += [Post(chat_id=tour.announce_chat_id, text=body,
                            kind="strict_daily") for body in daily_posts]
+            posts += notices
         except Exception:
             logger.exception("Strict daily monitor failed for %s", tour.id)
     posts += _deadline_posts(session, tour, now)

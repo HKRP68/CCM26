@@ -135,8 +135,9 @@ def _render(data, actor, chat_id, page=0):
     status = DAY_STATUS.get(data["status"], data["status"])
     progress = f"{data['done']}/{data['target']}" if data["target"] else "Not required"
     lines = [data["tour"], f"{data['day']} · IST", f"{status} · Daily obligation: {progress}"]
-    if data["deadline"]:
-        lines.append("Deadline: "+data["deadline"])
+    lines.extend(data.get("deadline_lines", []))
+    if data["deadline"] and not data.get("deadline_lines"):
+        lines.append("Daily deadline: "+data["deadline"])
     if not data["active"]:
         lines.append("Tournament is not currently playable.")
     if data["status"] == "not opened":
@@ -183,7 +184,7 @@ def _render(data, actor, chat_id, page=0):
         nav.append(_button(actor, "Next ›", "show", tid, team, page+1))
     if nav:
         rows.append(nav)
-    footer = f"Page {page+1}/{max(1,(len(entries)+size-1)//size)} · Only today's stored fixtures are listed."
+    footer = f"Page {page+1}/{max(1,(len(entries)+size-1)//size)} · /ctschedule #{tid} for the full matchday."
     blocks.append(R.footer(footer))
     html.append(f"<i>{escape(footer)}</i>")
     rows.extend([[_button(actor, "↻ Refresh", "show", tid, team, page),

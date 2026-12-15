@@ -42,7 +42,7 @@ def _table(header, rows):
     return R.table([header, *rows], bordered=True, compact=True)
 
 
-def activity_card(name, day, entries):
+def activity_card(name, day, entries, deadlines=()):
     counts = Counter(status for _, status, _ in entries)
     summary = (f"{counts['completed']} completed · {counts['pending']} pending · "
                f"{counts['review']} review · {counts['missed']} missed")
@@ -53,6 +53,8 @@ def activity_card(name, day, entries):
               R.paragraph(R.bold(summary)), R.paragraph(exemptions)]
     html = [f"<b>{escape(title)}</b>", f"{escape(day)} · IST",
             f"<b>{escape(summary)}</b>", escape(exemptions)]
+    blocks.extend(R.paragraph(line) for line in deadlines)
+    html.extend(escape(line) for line in deadlines)
     rows = []
     for team, status, card in entries:
         label = STATUS.get(status, status)

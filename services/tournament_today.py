@@ -38,6 +38,8 @@ def load(session, tour, team, viewer, now=None):
                 fixtures=[], manager=ts.is_team_member(team, viewer),
                 group_id=tour.announce_chat_id, command=ts.start_command(session, tour),
                 active=tour.status == "active")
+    from services.tournament_daily_notices import deadline_lines
+    data["deadline_lines"] = deadline_lines(session, tour, row, now)
     if row is None:
         return data
     result = daily.decision(session, row, now)
