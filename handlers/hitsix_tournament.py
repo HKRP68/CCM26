@@ -135,6 +135,9 @@ async def command(update,context):
                     "/hitleague swiss 3 8\n/hitleague league 3 4\n"
                     "/hitleague knockout 3 8\n/hitleague franchise 3 4\n/hitleague worldcup 3 4\nTeam formats: managers/team, teams.")
                 return
+            member=await context.bot.get_chat_member(chat,u.id)
+            if member.status not in ("creator","administrator"):
+                raise E.RuleError("A group administrator must create the tournament")
             mode=context.args[0].lower()
             if mode=="survival" and len(context.args)==2:
                 size,count=1,int(context.args[1])
@@ -143,12 +146,16 @@ async def command(update,context):
             else:
                 raise E.RuleError("See /hitleague for syntax")
             b=await asyncio.to_thread(S.create,chat,u.id,mode,size,count)
-        elif cmd=="/htcupjoin":
+        elif cmd in ("/htcupjoin","/htcupleave"):
             if len(context.args)!=1:
-                raise E.RuleError("Use /htcupjoin <World Cup ID> in the group you represent")
+                raise E.RuleError("Use /htcupjoin or /htcupleave <World Cup ID>")
             cup=await asyncio.to_thread(S.load_by_id,int(context.args[0]))
             if not cup or cup["state"]["mode"]!="worldcup" or cup["status"]!="registration":
                 raise E.RuleError("No open World Cup with that ID")
+            if cmd=="/htcupleave":
+                await asyncio.to_thread(S.change,cup["chat"],cup["id"],u.id,"cupleave")
+                await update.effective_message.reply_text("Left the World Cup registration.")
+                return
             # Verify administrator status for the first entrant; existing groups
             # can add their own members through a real update in that group.
             existing=any(v["chat"]==chat for v in cup["state"]["origins"].values())
@@ -192,10 +199,14 @@ async def command(update,context):
                         member=await context.bot.get_chat_member(chat,entrant["tg"])
                         if member.status in ("left","kicked") or (member.status=="restricted" and not member.is_member):
                             raise E.RuleError(f'{entrant["name"]} must join the host group before start')
+                    args=(b["revision"],)
                 b=await asyncio.to_thread(S.change,chat,b["id"],u.id,action,*args)
         await show(context.bot,b)
     except (E.RuleError,ValueError) as exc:
         await update.effective_message.reply_text(str(exc))
+    except Exception:
+        logger.exception("HitSix tournament command failed")
+        await update.effective_message.reply_text("Tournament request unavailable. Use /htlive to check the saved state.")
 
 
 async def callback(update,context):
@@ -209,6 +220,10 @@ async def callback(update,context):
                                   "select",int(seq),role,int(index))
     except (E.RuleError,ValueError) as exc:
         await q.answer(str(exc)[:180],show_alert=True)
+        return
+    except Exception:
+        logger.exception("HitSix tournament selection failed")
+        await q.answer("Selection unavailable; use /htlive to check saved state.",show_alert=True)
         return
     await q.answer("Selection locked")
     if b["status"]!="active" or b["state"]["seq"]!=int(seq):
@@ -273,7 +288,7 @@ async def sweep(context):
 
 
 def register(app):
-    app.add_handler(CommandHandler(["hitleague","htjoin","htleave","htstart","htlive","htcancel","httable","htrecord","htcaptain","htpick","htcupjoin"],
+    app.add_handler(CommandHandler(["hitleague","htjoin","htleave","htstart","htlive","htcancel","httable","htrecord","htcaptain","htpick","htcupjoin","htcupleave"],
                                    command,filters=filters.ChatType.GROUPS))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hxt:"))
     if app.job_queue:

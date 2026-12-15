@@ -46,6 +46,17 @@ def lock_captains(session, ids):
     session.query(User.id).filter(User.id.in_(ids)).order_by(User.id).with_for_update().all()
 
 
+def lock_chat_slot(session, chat_id):
+    """Serialize HitFest and HitSix tournament group admission on PostgreSQL."""
+    if session.get_bind().dialect.name == "postgresql":
+        import hashlib
+        from sqlalchemy import text
+        key = int.from_bytes(hashlib.blake2b(
+            f"cmu:hitfest-chat:{chat_id}".encode(), digest_size=8).digest(),
+            "big", signed=True)
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
 def _live_battles(session):
     """Rows still holding a group slot, across all groups."""
     from models_hitfest import HitFestBattle

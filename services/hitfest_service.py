@@ -45,7 +45,8 @@ def create(chat, owner, creator=None):
         # global match-protection claim from the moment the lobby exists.
         if creator and _captain_busy(s, creator["user"]):
             return None
-        from services.hitfest_lock import active_battle_in_chat
+        from services.hitfest_lock import active_battle_in_chat, lock_chat_slot
+        lock_chat_slot(s, chat)
         if active_battle_in_chat(s, chat) is not None:
             return None
         players = [creator] if creator else []

@@ -38,7 +38,8 @@ Commands: /hitleague (help); /hitleague survival 16; /hitleague pvp 3 2;
  /hitleague swiss 3 8; /hitleague league 3 4; /hitleague knockout 3 8.
 Team format arguments: managers/team, number of teams. Register with /htjoin
 (for Survival), /htjoin 1 etc. for team selection. /htleave before start.
-Host /htstart once full, /htcancel; /htlive, /httable, /htrecord [event_id].
+A group administrator creates the tournament. Host /htstart once full,
+/htcancel; /htlive, /httable, /htrecord [event_id].
 - A: survival 4–64, half eliminated, equal prepared AI bowling, cutoff tie-break
   and a two-person human-controlled final. Repeated unresolved ties advance
   together or yield shared champions.
@@ -59,8 +60,8 @@ Host /htstart once full, /htcancel; /htlive, /httable, /htrecord [event_id].
   expires after 15 min. /htlive restores current controls.
 - Tournament joins use existing CMU user busy checks; existing HitFest lock
   readers also see local tournament slots. Entrants stay reserved for the whole
-  event. Cross-table simultaneous chat admissions are not fully serialized;
-  verify production concurrency and interaction with existing match gates.
+  event. HitFest and local tournaments share a PostgreSQL advisory lock for
+  group admission. Verify concurrency with other existing CMU start paths.
 - Local beta: no actual elite cricketer allocation, captain ordering, substitutes,
   toss, persistent team identity, automated calendar, per-manager stats
   materialization or full replay UI yet. All users have the same probabilities.
@@ -69,7 +70,8 @@ Host /htstart once full, /htcancel; /htlive, /httable, /htrecord [event_id].
   the draft, /htstart to initiate snake draft, /htpick <ID> (or reply) by
   the current captain. Final pick starts the league. No auction purse, trading,
   or forced recruitment. /hitleague worldcup 3 4 creates a host-group event;
-  /htcupjoin <event_id> from each originating group. The first member must be
+  /htcupjoin <event_id> from each originating group; /htcupleave <event_id>
+  before registration closes. The first member must be
   a group administrator. All matches run in the host group, with membership
   checked on start. No automatic qualifiers or mirrored cross-chat fixtures
   yet. Group and franchise squads are event-scoped, not persistent clubs.

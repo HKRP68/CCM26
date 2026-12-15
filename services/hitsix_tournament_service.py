@@ -3,11 +3,11 @@ import json
 import secrets
 import time
 from sqlalchemy.exc import IntegrityError
-
-BOOT_AT=int(time.time())
 from database import get_session
 from models_hitsix import HitSixTournament as Row
 from services import hitsix_tournament as E
+
+BOOT_AT=int(time.time())
 
 
 def snapshot(row,s=None):
@@ -30,12 +30,13 @@ def load_by_id(event_id):
 
 def create(chat,owner,mode,size,count):
     from handlers.hitfest import protected
-    from services.hitfest_lock import active_battle_in_chat
+    from services.hitfest_lock import active_battle_in_chat, lock_chat_slot
     s=E.new(mode,size,count,owner)
     s["seed"]=secrets.token_hex(16)
     if protected(chat):
         raise E.RuleError("Finish the current protected match first")
     with get_session() as db:
+        lock_chat_slot(db,chat)
         if active_battle_in_chat(db,chat):
             raise E.RuleError("An event is already active in this group")
         row=Row(chat_id=chat,active_slot=chat,status="registration",revision=0,
@@ -91,9 +92,15 @@ def change(chat,event_id,actor,action,*args):
                 E.draft_pick(s,actor,args[0])
             elif action=="leave":
                 E.leave(s,actor)
+            elif action=="cupleave":
+                if s["mode"]!="worldcup" or not any(p["tg"]==actor for p in s["players"]):
+                    raise E.RuleError("You are not registered in this World Cup")
+                E.leave(s,actor)
             elif action=="start":
                 if actor!=s["owner"]:
                     raise E.RuleError("Only the host can start")
+                if s["mode"]=="worldcup" and (not args or args[0]!=row.revision):
+                    raise E.RuleError("Roster changed during membership verification; retry start")
                 E.start(s)
             elif action=="select":
                 E.select(s,actor,*args)
