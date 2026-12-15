@@ -220,6 +220,30 @@ async def callback(update,context):
     if not q.message or not update.effective_chat or update.effective_chat.type not in ("group","supergroup"):
         await q.answer("Group only",show_alert=True)
         return
+    if q.data.startswith("hxt:invite:"):
+        try:
+            _,_,bid,tg,token=q.data.split(":")
+            if int(tg)!=q.from_user.id:
+                raise E.RuleError("This invitation belongs to another manager")
+            p=await asyncio.to_thread(registered,q.from_user)
+            if p is None:
+                raise E.RuleError("Register with /debut first")
+            b=await asyncio.to_thread(S.change,update.effective_chat.id,int(bid),q.from_user.id,
+                                      "accept_invite",p,token)
+        except (E.RuleError,ValueError) as exc:
+            await q.answer(str(exc)[:180],show_alert=True)
+            return
+        except Exception:
+            logger.exception("HitSix invitation acceptance failed")
+            await q.answer("Could not accept; check current registration.",show_alert=True)
+            return
+        await q.answer("Joined tournament")
+        try:
+            await q.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            logger.debug("Invitation keyboard could not be retired",exc_info=True)
+        await show(context.bot,b)
+        return
     try:
         _,bid,seq,role,index=q.data.split(":")
         b=await asyncio.to_thread(S.change,update.effective_chat.id,int(bid),q.from_user.id,
@@ -320,7 +344,16 @@ async def drain_website(context):
             await asyncio.to_thread(A.finish,a["id"],"uncertain","Check saved event state before retrying")
             continue
         try:
-            await show(context.bot,b)
+            if a["action"]=="invite":
+                tg=int(a["params"]["args"][0])
+                invite=b["state"]["invites"][str(tg)]
+                label=html.escape(invite["label"])
+                message=f'<a href="tg://user?id={tg}">{label}</a>, you are invited to HitSix tournament #{b["id"]}. Accept voluntarily using the button below.'
+                await context.bot.send_message(b["chat"],message,parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Accept tournament invitation",
+                        callback_data=f'hxt:invite:{b["id"]}:{tg}:{invite["token"]}')]]))
+            else:
+                await show(context.bot,b)
         except Exception:
             logger.exception("HitSix website action committed; Telegram render failed")
             await asyncio.to_thread(A.finish,a["id"],"done","State saved; Telegram render failed. Use refresh or /htlive.",b["id"])

@@ -58,7 +58,7 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
     with get_session() as db:
         # Acquire manager lock before event row on joins, consistent with the
         # existing HitFest admission path; no network calls while locked.
-        if action in ("join","cupjoin"):
+        if action in ("join","cupjoin","accept_invite"):
             p=args[0]
             if p["tg"]!=actor or _captain_busy(db,p["user"]):
                 raise E.RuleError("Finish your current game before joining")
@@ -71,6 +71,7 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
         now=int(time.time())
         previous=s["seq"]
         previous_fixture=s["fixture_no"]
+        previous_round=s["round"]
         if action=="tick":
             if now<row.deadline:
                 return None
@@ -90,7 +91,7 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
             if not admin and actor!=s["owner"]:
                 raise E.RuleError("Only the host can cancel")
             s.update(status="cancelled",note="Host cancelled",pending={})
-        elif admin and action in ("pause","resume","schedule","extend","rename","remove","move","rules","refresh","order"):
+        elif admin and action in ("pause","resume","schedule","extend","rename","remove","move","rules","refresh","order","invite","revoke_invite"):
             if action=="refresh":
                 return snapshot(row,s)
             if action=="pause":
@@ -118,6 +119,27 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                     if not 1<=minutes<=1440:
                         raise E.RuleError("Use 1–1440 minutes")
                     row.deadline=now+minutes*60
+                elif action=="invite":
+                    tg,team,label=args
+                    if s["mode"]=="worldcup":
+                        raise E.RuleError("World Cup entrants must register from their own group")
+                    if any(p["tg"]==tg for p in s["players"]):
+                        raise E.RuleError("Manager is already registered")
+                    if s["mode"]=="survival":
+                        team=0
+                    elif s["mode"]=="franchise":
+                        if not 0<=team<=s["count"]:
+                            raise E.RuleError("Use 0 for draft pool or a franchise number")
+                    elif not 1<=team<=s["count"]:
+                        raise E.RuleError("Invalid team")
+                    invites=s.setdefault("invites",{})
+                    if len(invites)>=128 and str(tg) not in invites:
+                        raise E.RuleError("Invitation limit reached; revoke unused invitations")
+                    invites[str(tg)]=dict(team=team,label=str(label)[:60],token=secrets.token_hex(5))
+                elif action=="revoke_invite":
+                    if str(args[0]) not in s.get("invites",{}):
+                        raise E.RuleError("Invitation not found")
+                    del s["invites"][str(args[0])]
                 elif action=="rename":
                     team_id,label=args
                     label=str(label).strip()[:50]
@@ -161,6 +183,14 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                 if s["mode"]=="worldcup":
                     raise E.RuleError("Use /htcupjoin from the group you represent")
                 E.join(s,p,args[1])
+            elif action=="accept_invite":
+                if s["status"]!="registration":
+                    raise E.RuleError("Registration closed")
+                invite=s.get("invites",{}).get(str(actor))
+                if not invite or invite["token"]!=args[1]:
+                    raise E.RuleError("Invitation expired or replaced")
+                E.join(s,p,invite["team"])
+                del s["invites"][str(actor)]
             elif action=="cupjoin":
                 E.cup_join(s,p,*args[1:])
             elif action=="pick":
@@ -187,7 +217,9 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                 E.select(s,actor,*args)
             else:
                 raise E.RuleError("Unknown action")
-        if s["status"]=="active" and s.get("manual_release") and previous_fixture>0 and s["fixture_no"]!=previous_fixture:
+        if s["status"]=="active" and s.get("manual_release") and (
+                s["fixture_no"]!=previous_fixture or
+                (s["mode"]=="survival" and s["round"]!=previous_round)):
             s.update(status="paused",resume_at=0)
             row.deadline=0
         if s["status"] in ("cancelled","completed"):

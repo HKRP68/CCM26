@@ -42,8 +42,16 @@ def parse_action(action,form):
         return [int(form["minutes"])]
     if action=="rename":
         return [int(form["team"]),form["label"]]
-    if action in ("remove","pick"):
+    if action in ("remove","pick","revoke_invite"):
         return [int(form["tg"])]
+    if action=="invite":
+        tg=int(form["tg"])
+        with get_session() as db:
+            user=db.query(User).filter_by(telegram_id=tg).first()
+            if user is None:
+                raise E.RuleError("Manager is not registered")
+            label=user.username or user.first_name or str(tg)
+        return [tg,int(form.get("team",0)),label]
     if action=="move":
         return [int(form["tg"]),int(form["team"])]
     if action=="order":

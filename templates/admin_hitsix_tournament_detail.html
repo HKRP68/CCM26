@@ -46,7 +46,14 @@
 </section>
 <section id="squads" class="hx-panel">
 <h2>Teams & registered managers</h2>
-<p>Registration is voluntary. Users join through Telegram; the website manages the accepted roster. Rules and squads lock when play starts.</p>
+<p>Registration is voluntary. Send a targeted Telegram invitation here or let users join themselves. Rules and squads lock when play starts.</p>
+{% if s.status=='registration' and s.mode!='worldcup' %}
+<form method="post" class="hx-grid">{{ hidden('invite') }}
+<label>Manager Telegram ID<input name="tg" required inputmode="numeric" pattern="[0-9]+"></label>
+<label>Team / draft role<select name="team">{% if s.mode=='survival' %}<option value="0">Solo manager</option>{% elif s.mode=='franchise' %}<option value="0">Draft pool</option>{% for t in range(1,s.count+1) %}<option value="{{ t }}">Captain · {{ team(t) }}</option>{% endfor %}{% else %}{% for t in range(1,s.count+1) %}<option value="{{ t }}">{{ team(t) }}</option>{% endfor %}{% endif %}</select></label>
+<button class="btn btn-primary" type="submit">Send invitation</button></form>
+{% for tg,invite in s.get('invites',{}).items() %}<form method="post" style="display:inline-block;margin:.3rem">{{ hidden('revoke_invite') }}<input type="hidden" name="tg" value="{{ tg }}">{{ invite.label }} · pending <button class="btn btn-ghost btn-sm">Revoke</button></form>{% endfor %}
+{% endif %}
 {% if s.mode not in ('survival','worldcup') %}
 <div class="hx-grid">{% for t in range(1,s.count+1) %}
 <div class="hx-stat"><b>{{ team(t) }}</b><p>{{ s.players|selectattr('team','equalto',t)|list|length }}/{{ s.size }} managers</p>
