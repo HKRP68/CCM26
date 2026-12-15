@@ -32,6 +32,18 @@ class FastRecoveryTests(unittest.TestCase):
         self.assertEqual(rng.choices.call_args.kwargs["weights"], [90, 9, 1])
         rng.randint.assert_not_called()
 
+    def test_serve_match_honors_timed_recovery_for_only_requested_teams(self):
+        self.row.matches_remaining = 3
+        self.row.recovered_at = None
+        session = Mock()
+        query = session.query.return_value.filter.return_value.order_by.return_value.populate_existing.return_value.with_for_update.return_value
+        query.all.return_value = [self.row]
+        recovered = injuries.serve_match(session, 1, [2], tour=self.tour,
+                                         now=self.now + timedelta(hours=1))
+        self.assertEqual(recovered, [self.row])
+        self.assertEqual(self.row.matches_remaining, 0)
+        session.flush.assert_called_once()
+
     def test_midmatch_chance(self):
         self.assertEqual(medical.chance_for(self.tour), 2)
         self.tour.mid_match_injury_chance = 0

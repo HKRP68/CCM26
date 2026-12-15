@@ -286,7 +286,7 @@ def severity_label(key):
 # Counting down and healing
 # ──────────────────────────────────────────────────────────────────────
 
-def serve_match(session, tournament_id, team_ids):
+def serve_match(session, tournament_id, team_ids, *, tour=None, now=None):
     """Count one match off every active injury of the given teams. Caller commits.
 
     Called as a completed match is recorded, *before* new injuries are rolled —
@@ -302,11 +302,13 @@ def serve_match(session, tournament_id, team_ids):
                     TournamentInjury.matches_remaining > 0)
             .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
     recovered = []
-    from datetime import datetime
+    now = now or datetime.utcnow()
     for row in rows:
-        row.matches_remaining = max(0, int(row.matches_remaining or 0) - 1)
+        deadline = recovery_deadline(tour, row) if tour is not None else None
+        row.matches_remaining = (0 if deadline is not None and deadline <= now
+                                 else max(0, int(row.matches_remaining or 0) - 1))
         if row.matches_remaining == 0:
-            row.recovered_at = datetime.utcnow()
+            row.recovered_at = now
             recovered.append(row)
     if rows:
         session.flush()
@@ -545,8 +547,7 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None):
     if not team_ids:
         return blank
     try:
-        recovered = recover_due(session, tour)
-        recovered.extend(serve_match(session, tour.id, team_ids))
+        recovered = serve_match(session, tour.id, team_ids, tour=tour)
         created = []
         for tid in team_ids:
             uid = (user_by_team or {}).get(int(tid))
@@ -603,7 +604,6 @@ def render_report(session, tournament_id, report):
             f"({escape(names.get(row.tournament_team_id, 'Team'))}) has completed "
             f"recovery — fit for the next match.")
     for row in ongoing:
-        n = int(row.matches_remaining or 0)
         out.append(
             f"🩹 <b>{escape(row.player_name or 'Player')}</b> "
             f"({escape(names.get(row.tournament_team_id, 'Team'))}) still "

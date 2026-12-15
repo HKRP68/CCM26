@@ -882,7 +882,6 @@ def render_injuries(session, tour, viewer_tg_id=None):
         flag = " 👈 <b>yours</b>" if team_id in mine else ""
         out.append(f"<b>{escape(names.get(team_id, 'Team'))}</b>{flag}")
         for row in sorted(hurt, key=lambda r: -(r.matches_remaining or 0)):
-            n = int(row.matches_remaining or 0)
             span = injury_service.recovery_span(tour, row)
             out.append(f"  ❌ {escape(row.player_name or 'Player')} — "
                        f"{escape(row.injury_type)} · out {escape(span)}")

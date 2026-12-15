@@ -732,7 +732,9 @@
     <h3 style="margin-top:0;">🚑 Injuries {% if not t.injuries_enabled %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
     <p style="color:var(--muted); font-size:.84rem; margin:.1rem 0 .7rem;">
       An injured player is removed from their team's XI picker until they are fit. The count comes
-      down by one every time that team plays another tournament match. Players see this list with
+      down by one every time that team plays another tournament match. With workload mode enabled,
+      automatic injuries may also clear after 1, 2 or 4 hours depending on severity; manual injuries
+      keep their chosen match duration. Players see this list with
       <code>/ctinjuries</code>.
     </p>
     {% if injuries %}
