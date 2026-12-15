@@ -54,7 +54,8 @@ class ButtonAccessTests(unittest.TestCase):
 
     def test_shared_button_ignores_registered_owner(self):
         button_access.register_button_owner(100, 200, 111)
-        for data in ("cric_join_123", "rcpl:claim:7:1", "rcpl:a:bid:7:4:50"):
+        for data in ("cric_join_123", "rcpl:claim:7:1", "rcpl:a:bid:7:4:50",
+                     "hxt:3:8:bat:2", "hxt:3:8:bowl:1", "hxt:invite:3:222:abc"):
             with self.subTest(data=data):
                 self.assertTrue(button_access.check_callback_owner(
                     DummyUpdate(DummyQuery(222, data))))

@@ -30,3 +30,79 @@
 6. Cross-group leagues and championships with comparable scoring and qualification.
 7. HT only for verified eligible Ranked HitFest podiums; transactional ledger, global caps, anti-collusion, pending settlement, confirmed purchases and cosmetics.
 8. Standalone Mini App, signed Telegram initData, backend API, 3:2 Telegram card, Profile V2, store, wallet, fair play. Decide service/database split before deployment.
+
+
+## Phase 2.5 — local tournament beta
+Commands: /hitleague (help); /hitleague survival 16; /hitleague pvp 3 2;
+ /hitleague relay 3 2; /hitleague king 3 4; /hitleague triple 3 3;
+ /hitleague swiss 3 8; /hitleague league 3 4; /hitleague knockout 3 8.
+Team format arguments: managers/team, number of teams. Register with /htjoin
+(for Survival), /htjoin 1 etc. for team selection. /htleave before start.
+A group administrator creates the tournament. Host /htstart once full,
+/htcancel; /htlive, /httable, /htrecord [event_id].
+- A: survival 4–64, half eliminated, equal prepared AI bowling, cutoff tie-break
+  and a two-person human-controlled final. Repeated unresolved ties advance
+  together or yield shared champions.
+- B: two teams 2–11 managers each; registration order maps opposing roles.
+  Equal full innings quotas, six legal balls or two wickets per manager, no
+  early chase finish or extras in this first version.
+- C: king queue, each challenger once; relay is equal-quota team PvP with
+  cumulative scores (no probability-changing momentum yet).
+- D: triple six-leg rotation; Swiss 4/8 teams, exact pairing minimizes rematches.
+- E: single round robin + seeded top-four playoffs, Swiss + top-four playoffs,
+  and knockout. Standings use points, aggregate run difference, runs, team ID
+  for deterministic seeding (not NRR). Tied elimination fixtures replay up to
+  three times, then a tied final shares its result or event ends unresolved.
+- Shared versioned JSON state, PostgreSQL row lock, persisted shot/bowling
+  choices, one-use delivery sequence, ownership validation, no pending selection
+  in public cards. 40s committed clock, five automatic selections per manager per
+  event, sixth abandons event instead of fabricating a result. Registration
+  expires after 15 min. /htlive restores current controls.
+- Tournament joins use existing CMU user busy checks; existing HitFest lock
+  readers also see local tournament slots. Entrants stay reserved for the whole
+  event. HitFest and local tournaments share a PostgreSQL advisory lock for
+  group admission. Verify concurrency with other existing CMU start paths.
+- Local beta: no actual elite cricketer allocation, captain ordering, substitutes,
+  toss, persistent team identity, automated calendar, per-manager stats
+  materialization or full replay UI yet. All users have the same probabilities.
+  No HT, XP, RP, CXP, coins, gems or roster writes.
+- F: /hitleague franchise 3 4, /htcaptain <team>, /htjoin to consent to
+  the draft, /htstart to initiate snake draft, /htpick <ID> (or reply) by
+  the current captain. Final pick starts the league. No auction purse, trading,
+  or forced recruitment. /hitleague worldcup 3 4 creates a host-group event;
+  /htcupjoin <event_id> from each originating group; /htcupleave <event_id>
+  before registration closes. The first member must be
+  a group administrator. All matches run in the host group, with membership
+  checked on start. No automatic qualifiers or mirrored cross-chat fixtures
+  yet. Group and franchise squads are event-scoped, not persistent clubs.
+- No new environment variable. Additive table on boot. Test all modes,
+  concurrent callbacks, restart/timeout, old HitFest admission and rich display
+  before deploying. Database row locking requires PostgreSQL for production.
+
+
+## Phase 2.5G — CIPL-style admin website
+- Existing admin navigation: HitSix Tournaments, /hitsix-tournaments and
+  /hitsix-tournaments/<id>. Uses existing admin login and CSRF protection.
+- Create any of the ten modes by name, select a known host group and a
+  registered Telegram group administrator, choose team size/count and
+  registration duration. Bot verifies host authority and announces the event.
+- Configure rules before any entrant/invitation, rename event-scoped teams,
+  invite managers through target-owned Telegram buttons, revoke invitations,
+  remove or move consenting registered managers, and order eligible squads.
+  World Cup still requires originating group registration.
+- Website start/cancel, pause/resume, republish current controls, extend the
+  open registration clock, commissioner franchise picks (audited), manual or
+  scheduled fixture/round release, and future numbered fixture plans. Future
+  plans are fixture-number based, not fixed pairing IDs; replays consume a
+  number. All times UTC. A past planned time waits for explicit release.
+- Read-only live scores, standings, upcoming pairings, completed fixture
+  records, manager stats computed from committed deliveries, last 100 balls,
+  and website action receipts. Hidden selections are not rendered.
+- Web actions are queued in a separate additive table; bot alone executes
+  mutations and Telegram publishing. Revision guards prevent stale writes.
+  Abandoned claims are marked uncertain, not blindly retried. Admin log
+  records requests; queue receipts record execution outcome.
+- No new environment configuration, no forced enrollment, no wallet rewards
+  or manual score fabrication. Actual batting/bowling and consent remain in
+  Telegram. No full public Mini App, fixed-pairing scheduler, roster transfer
+  during play, substitutions or controlled-result simulation in this beta.

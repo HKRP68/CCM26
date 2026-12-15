@@ -29423,6 +29423,9 @@ try:
 except Exception:
     logger.exception("HitFest admin routes failed to register")
 
+from admin_hitsix_tournaments import register as _register_hitsix_tournaments
+_register_hitsix_tournaments(app, login_required=login_required, log_admin=log_admin)
+
 
 if __name__ == "__main__":
     init_db()

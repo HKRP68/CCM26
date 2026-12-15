@@ -13,6 +13,9 @@ from services import hitfest_engine as E
 
 logger = logging.getLogger(__name__)
 
+# Distinct from a busy creator (None); only create() returns this sentinel.
+TOURNAMENT_SLOT_BUSY = object()
+
 
 def snapshot(row):
     return dict(id=row.id, chat=row.chat_id, status=row.status, revision=row.revision,
@@ -41,9 +44,21 @@ def _captain_busy(session, uid):
 def create(chat, owner, creator=None):
     s = get_session()
     try:
-        # Auto-enrol the creator as the first participant so the host holds the
-        # global match-protection claim from the moment the lobby exists.
+        from models_hitsix import HitSixTournament
+        from services.hitfest_lock import active_battle_in_chat, lock_chat_slot
+        sqlite = s.get_bind().dialect.name == "sqlite"
+        if sqlite:
+            lock_chat_slot(s, chat)
+        # Preserve captain -> chat lock order on PostgreSQL. SQLite takes
+        # its database write reservation first, before any admission read.
         if creator and _captain_busy(s, creator["user"]):
+            return None
+        if not sqlite:
+            lock_chat_slot(s, chat)
+        occupied = active_battle_in_chat(s, chat)
+        if isinstance(occupied, HitSixTournament):
+            return TOURNAMENT_SLOT_BUSY
+        if occupied is not None:
             return None
         players = [creator] if creator else []
         row = HitFestBattle(chat_id=chat, active_slot=chat, status="setup", revision=0,
