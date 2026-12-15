@@ -108,9 +108,7 @@ def card(b):
         line(f'{len(s["fixtures"])} completed fixtures · {len(s["records"])} deliveries')
         line("/httable · /htrecord")
     fallback="<b>"+html.escape(title)+"</b>\n"+"\n".join(html.escape(x) for x in lines)
-    # Large lobbies must remain within the HTML fallback's text budget.
-    if len(fallback)>3900:
-        fallback="<b>"+html.escape(title)+"</b>\n"+html.escape("\n".join(lines[:8]))+"\n… /htlive"
+    # send_rich_message splits oversized HTML at line boundaries; keep every pick ID.
     return blocks,fallback,markup
 
 
@@ -255,7 +253,10 @@ async def callback(update,context):
         logger.exception("HitSix tournament selection failed")
         await q.answer("Selection unavailable; use /htlive to check saved state.",show_alert=True)
         return
-    await q.answer("Selection locked")
+    try:
+        await q.answer("Selection locked")
+    except Exception:
+        logger.debug("Committed selection acknowledgement failed",exc_info=True)
     if b["status"]!="active" or b["state"]["seq"]!=int(seq):
         try:
             await q.edit_message_reply_markup(reply_markup=None)

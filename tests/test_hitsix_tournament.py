@@ -25,8 +25,8 @@ def test_formats_terminate(mode,size,count):
         E.select(s,s["batter"],seq,"bat",rng.randrange(len(E.SHOTS)),rng)
         if s["status"]=="active" and s["seq"]==seq:
             E.select(s,s["bowler"],seq,"bowl",rng.randrange(len(E.BOWLS)),rng)
-    assert s["status"] in ("completed","cancelled")
-    assert s["records"]
+    assert s["status"] == "completed"
+    assert s["winner"] and s["records"]
     assert len({r["seq"] for r in s["records"]})==len(s["records"])
 
 

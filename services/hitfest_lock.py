@@ -47,8 +47,15 @@ def lock_captains(session, ids):
 
 
 def lock_chat_slot(session, chat_id):
-    """Serialize HitFest and HitSix tournament group admission on PostgreSQL."""
-    if session.get_bind().dialect.name == "postgresql":
+    """Serialize group admission through commit/rollback on both databases.
+
+    SQLite must acquire its write reservation before any admission reads.
+    Call once, on a fresh transaction, before checking the two slot tables.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    elif dialect == "postgresql":
         import hashlib
         from sqlalchemy import text
         key = int.from_bytes(hashlib.blake2b(

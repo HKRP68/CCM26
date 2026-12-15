@@ -37,6 +37,7 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 # validates whose turn/action it is.
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "hf:",  # HitFest validates active batter/creator and revision in its own handler.
+    "hxt:",  # HitSix validates chat, sequence, role and invite recipient.
     # Group RCPL checks room, host and franchise ownership for each action.
     "rcpl:",
     # Live Events checks group/invite access, lobby host and each fixture's

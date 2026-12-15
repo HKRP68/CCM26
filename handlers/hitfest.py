@@ -1484,7 +1484,11 @@ async def command(update,context):
             await update.effective_message.reply_text(_busy_text(busy))
             return
         creator["join_reply_id"] = getattr(update.effective_message, "message_id", None)
-        b = S.create(chat,update.effective_user.id,creator) or S.load(chat=chat)
+        b = S.create(chat,update.effective_user.id,creator)
+        if b is S.TOURNAMENT_SLOT_BUSY:
+            await update.effective_message.reply_text("A HitSix tournament is active in this group. Wait for it to finish, or use /htlive.")
+            return
+        b = b or S.load(chat=chat)
         if not b:
             await update.effective_message.reply_text("Finish your current match before starting HitFest.")
             return
