@@ -5,7 +5,7 @@ from models import TournamentStrictDay, TournamentTeam
 from services import tournament_strict_days as daily, tournament_intelligence as intel
 from services import tournament_service as ts, league_schedule_service as schedule, tournament_studio
 from services import match_reminder_service as reminders
-from utils.tournament_time import format_ist, IST_OFFSET
+from utils.tournament_time import format_ist
 
 PAGE_SIZE = 6
 
@@ -54,7 +54,7 @@ def load(session, tour, team, viewer, now=None):
         rival = None
         if fx is not None and team.id in (fx.team1_id, fx.team2_id):
             rival = names.get(fx.team2_id if fx.team1_id == team.id else fx.team1_id)
-        data["fixtures"].append(dict(id=fid, match=fx.match_no or fx.id if fx is not None else fid,
+        data["fixtures"].append(dict(id=fid, match=(fx.match_no or fx.id) if fx is not None else fid,
                      round=fx.round_no if fx is not None else 0,
                      rival_id=rival.id if rival else None,
                      rival=rival.name if rival else "—", status=status))

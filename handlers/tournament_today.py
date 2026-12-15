@@ -54,7 +54,7 @@ def parse_button(data, actor):
         return None
     try:
         action, tid, team, value, day = payload.split(":")
-        if action not in ("hub", "show", "pick", "tag", "play", "close"):
+        if action not in ("hub", "show", "pick", "all", "tag", "play", "close"):
             return None
         values = tuple(int(v, 36) for v in (tid, team, value))
         if any(v < 0 or v >= 2**31 for v in values):
@@ -72,13 +72,15 @@ def _tours(session, tid=None):
             if daily.enabled(t) and (tid is None or t.id == tid)]
 
 
-def _choices(session, owner, tid=None, query=""):
+def _choices(session, owner, tid=None, query="", all_teams=False):
     tours = _tours(session, tid)
     if not tours:
         raise ValueError("No active strict Challenge League tournament. Ask an admin to enable Strict Mode.")
     matches = []
     for tour in tours:
-        if query:
+        if all_teams:
+            matches.extend((tour, t) for t in ctv.teams(session, tour.id))
+        elif query:
             team, candidates = ctv.find_team(session, tour.id, query)
             matches.extend((tour, t) for t in ([team] if team else candidates))
         else:
@@ -100,12 +102,12 @@ def _load(tid, team_id, actor):
         return today.load(session, tour, team, actor)
 
 
-def _select(actor, tid=None, query=""):
+def _select(actor, tid=None, query="", all_teams=False):
     with get_session() as session:
-        return _choices(session, actor, tid, query)
+        return _choices(session, actor, tid, query, all_teams)
 
 
-def _picker(choices, actor, page=0, tid=0):
+def _picker(choices, actor, page=0, tid=0, all_teams=False):
     # A picker may be the result of a typed query; keep all returned candidates
     # on the initial keyboard when small. Large selections link to the full
     # tournament picker rather than silently dropping franchises.
@@ -114,13 +116,16 @@ def _picker(choices, actor, page=0, tid=0):
     rows = [[_button(actor, f"{name} · {tour}", "show", t, team)]
             for t, tour, team, name in choices[page*size:(page+1)*size]]
     nav = []
+    action = "all" if all_teams else "pick"
     if page:
-        nav.append(_button(actor, "‹ Previous", "pick", tid, value=page-1))
+        nav.append(_button(actor, "‹ Previous", action, tid, value=page-1))
     if (page+1)*size < len(choices):
-        nav.append(_button(actor, "Next ›", "pick", tid, value=page+1))
+        nav.append(_button(actor, "Next ›", action, tid, value=page+1))
     if nav:
         rows.append(nav)
-    rows.append([_button(actor, "Close", "close")])
+    rows.append([_button(actor, "My teams" if all_teams else "All teams",
+                         "pick" if all_teams else "all", tid),
+                 _button(actor, "Close", "close")])
     line = "Choose a franchise to see its daily match obligations."
     return [R.heading("📅 DAILY MATCH CENTRE", size=2), R.paragraph(line)], "<b>📅 DAILY MATCH CENTRE</b>\n"+line, InlineKeyboardMarkup(rows)
 
@@ -139,7 +144,10 @@ def _render(data, actor, chat_id, page=0):
     elif data["status"] == "completed":
         lines.append("Today's obligation fulfilled. Additional matches are optional.")
     elif data["status"] == "pending":
-        lines.append("Complete any ONE eligible fixture below. No particular opponent is mandatory.")
+        if any(f["status"] in ("open", "live") for f in data["fixtures"]) and data["active"]:
+            lines.append("Complete any ONE eligible fixture below. No particular opponent is mandatory.")
+        else:
+            lines.append("No currently playable fixture in today's snapshot. Contact an admin if this persists.")
     elif not data["target"]:
         lines.append("No required match today.")
     entries = data["fixtures"]
@@ -162,7 +170,7 @@ def _render(data, actor, chat_id, page=0):
         html.append("No fixtures in today's snapshot.")
     tid, team = data["tid"], data["team_id"]
     can_play = data["manager"] and data["active"] and any(f["status"] == "open" for f in entries)
-    if can_play and chat_id == data["group_id"]:
+    if can_play and data["group_id"] and chat_id == data["group_id"]:
         for f in visible:
             if f["status"] == "open" and f["rival_id"]:
                 rows.append([_button(actor, f"📢 Tag {f['rival']}", "tag", tid, team, f["id"], data["day"])])
@@ -179,7 +187,7 @@ def _render(data, actor, chat_id, page=0):
     blocks.append(R.footer(footer))
     html.append(f"<i>{escape(footer)}</i>")
     rows.extend([[_button(actor, "↻ Refresh", "show", tid, team, page),
-                  _button(actor, "Teams", "pick", tid)],
+                  _button(actor, "Teams", "all", tid)],
                  [_button(actor, "Close", "close")]])
     return blocks, "\n".join(html), InlineKeyboardMarkup(rows)
 
@@ -244,15 +252,17 @@ async def cttoday_callback(update, context):
             await q.answer()
             await R.edit_rich(q, [R.paragraph("Daily match centre closed.")], "Daily match centre closed.")
             return
-        if action in ("hub", "pick"):
-            choices = await asyncio.to_thread(_select, actor.id, tid or None)
+        if action in ("hub", "pick", "all"):
+            choices = await asyncio.to_thread(_select, actor.id, tid or None, "", action == "all")
             await q.answer()
             answered = True
             if action == "hub":
                 # Do not replace the shared tournament hub with a personal view.
                 await _open(update, actor.id, choices, tid=tid)
             else:
-                blocks, html, keyboard = _picker(choices, actor.id, value, tid)
+                if not choices:
+                    raise ValueError("No participating franchises.")
+                blocks, html, keyboard = _picker(choices, actor.id, value, tid, action == "all")
                 await R.edit_rich(q, blocks, html, reply_markup=keyboard)
             return
         if action == "tag":

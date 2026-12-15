@@ -22,7 +22,7 @@ class TodayTests(unittest.TestCase):
         row = SimpleNamespace(opened_at=start, deadline_at=start+timedelta(days=1))
         fx = SimpleNamespace(team1_id=1, team2_id=2, status="completed",
                              is_simulated=False, match_id=3, completed_at=start+timedelta(hours=1),
-                             host_user_id=1, target_user_id=2, scorecard_json="[]",
+                             host_user_id=1, target_user_id=2, scorecard_json='[{"roster_id": 1}]',
                              tournament_stage_id=1)
         self.assertEqual(today.fixture_state(None, 1, fx, row, None, 1), "played today")
         fx.is_simulated = True
