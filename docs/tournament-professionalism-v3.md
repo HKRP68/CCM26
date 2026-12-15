@@ -23,6 +23,12 @@ centre, staffing, manager reliability score, or new paid advantages.
   use native rich tables, expandable workload details and full HTML fallbacks.
 * Unit tests for policy calculations. No production deployment or activation.
 
+## Team daily match centre
+
+- /cttoday detects the viewer's owner/co-owner franchises in active strict Challenge League tournaments. Use /cttoday TEAM or /cttoday #TOUR TEAM to inspect another team; ambiguous selections are resolved with buttons. The /ctour hub links to the same personal view.
+- The report uses the actual stored daily snapshot and current fixture release/stage eligibility, not the entire schedule. It distinguishes open, live, completed, withdrawn and currently locked fixtures, including explicit no-matchday and bye states. No later release is silently added to the daily quota. A completed quota makes remaining fixtures optional.
+- Owner-locked Refresh, Close, fixture pagination and play instructions use native rich messages with separate inline keyboards. Only a current manager may tag an eligible opponent in the configured tournament group; each tap revalidates the day and fixture, uses the existing per-team 60-second /tagteam cooldown and contacts only that opponent. The normal tournament command still starts the match; no automatic game creation or acceptance.
+
 ## Interactive discipline administration
 
 - /ctstrict opens a native rich, owner-locked admin panel. Choose a tournament, view pending reviews, warnings/history, restricted managers or today, then select the case and manager, reason and confirm. /ctstrict help retains advanced command syntax. Panels expire after 15 minutes; stale buttons cannot mutate an updated decision.

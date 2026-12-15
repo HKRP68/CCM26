@@ -98,6 +98,9 @@ def _keyboard(tour, active="overview", *, stages=(), owner=None):
     if active == "table" and owner is not None:
         from handlers.qualification_race import button
         rows.append([button(owner, tour.id)])
+    if owner is not None and getattr(tour, "strict_daily_enabled", False):
+        from handlers.tournament_today import hub_button
+        rows.append([hub_button(owner, tour.id)])
     return InlineKeyboardMarkup(rows)
 
 
@@ -144,7 +147,7 @@ async def _show(update, view, league_id=None, args=()):
             from services import ctour_management as M
             data = M.load(session, tour, viewer)
             await _reply(update, M.html(tour, data),
-                         reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)),
+                         reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans, owner=viewer)),
                          blocks=ctr.management_blocks(session, tour, viewer_tg_id=viewer, data=data))
             return
         text, blocks = None, None
@@ -727,7 +730,7 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer()
             await R.edit_rich(q, ctr.management_blocks(session, tour, viewer_tg_id=q.from_user.id, data=data),
                               M.html(tour, data),
-                              reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)))
+                              reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans, owner=q.from_user.id)))
             return
         position = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
         text = ctv.render_studio(session, tour, view, position=position) if plans else None
