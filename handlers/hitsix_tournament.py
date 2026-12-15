@@ -235,7 +235,10 @@ async def callback(update,context):
             logger.exception("HitSix invitation acceptance failed")
             await q.answer("Could not accept; check current registration.",show_alert=True)
             return
-        await q.answer("Joined tournament")
+        try:
+            await q.answer("Joined tournament")
+        except Exception:
+            logger.debug("Committed invitation acknowledgement failed",exc_info=True)
         try:
             await q.edit_message_reply_markup(reply_markup=None)
         except Exception:

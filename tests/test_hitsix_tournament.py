@@ -138,3 +138,39 @@ def test_committed_callback_publishes_despite_ack_failure(monkeypatch,status,nex
     asyncio.run(H.callback(u,SimpleNamespace(bot=object())))
     assert calls==["commit","ack","publish"]
     q.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+
+
+
+def test_committed_invitation_publishes_despite_ack_failure(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from handlers import hitsix_tournament as H
+
+    p=dict(tg=222,user=7,name="Manager")
+    b=dict(id=3,chat=-100,status="registration",state={"players":[p]})
+    calls=[]
+
+    def change(*args):
+        calls.append("commit")
+        assert args==(-100,3,222,"accept_invite",p,"abc")
+        return b
+
+    async def ack(*args):
+        calls.append("ack")
+        raise RuntimeError("Callback query expired")
+
+    async def show(bot,snapshot):
+        calls.append("publish")
+        assert snapshot==b
+
+    q=SimpleNamespace(message=object(),data="hxt:invite:3:222:abc",
+                      from_user=SimpleNamespace(id=222),answer=ack,
+                      edit_message_reply_markup=AsyncMock())
+    u=SimpleNamespace(callback_query=q,effective_chat=SimpleNamespace(id=-100,type="group"))
+    monkeypatch.setattr(H,"registered",lambda user:p)
+    monkeypatch.setattr(H.S,"change",change)
+    monkeypatch.setattr(H,"show",show)
+    asyncio.run(H.callback(u,SimpleNamespace(bot=object())))
+    assert calls==["commit","ack","publish"]
+    q.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
