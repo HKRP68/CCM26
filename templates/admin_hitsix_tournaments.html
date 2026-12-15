@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}HitSix Tournament Centre{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block content %}
+<div class="tour-page">
+  <div class="hero-content"><div class="hero-left"><div class="trophy-badge">🏆</div><div><h1 class="hero-title">HitSix Tournament Centre</h1><p class="hero-meta">Create · Register · Schedule · Manage · Results</p></div></div></div>
+  <section class="section-card">
+    <h2 class="section-title">Create a tournament</h2>
+    <p>All ten formats use the same Telegram engine. No HT or CMU currency rewards.</p>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <label>Tournament name<input name="title" maxlength="100" required placeholder="HITSIX Premier League S1"></label>
+        <label>Format<select name="mode" id="hx-mode">{% for k,v in labels.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+        <label>Host Telegram group<select name="chat" required>{% for g in groups %}<option value="{{ g.id }}">{{ g.title }} ({{ g.id }})</option>{% endfor %}</select></label>
+        <label>Host Telegram user ID<input name="owner" inputmode="numeric" pattern="[0-9]+" required placeholder="Registered group admin"></label>
+        <label>Managers per team<input id="hx-size" type="number" name="size" min="1" max="11" value="3" required></label>
+        <label>Teams / Survival entrants<input id="hx-count" type="number" name="count" min="2" max="64" value="8" required></label>
+        <label>Registration duration (minutes)<input name="minutes" type="number" min="1" max="1440" value="15" required></label>
+        <label><input type="checkbox" name="manual" value="1"> Pause between fixtures for manual / scheduled release</label>
+      </div>
+      <p class="section-subtitle" id="hx-hint">Survival: 4–64 solo managers. Team formats: maximum 64 total entrants.</p>
+      <button class="btn btn-primary" type="submit">Create & announce in Telegram</button>
+    </form>
+  </section>
+  <section class="section-card">
+    <div class="section-header"><h2 class="section-title">Tournament overview</h2><a class="btn btn-ghost" href="{{ url_for('admin_hitsix_list') }}">Refresh</a></div>
+    {% for b in events %}
+    <div class="tour-tile" style="margin-bottom:.7rem;">
+      <div class="tour-tile-head"><div class="trophy-badge">🏆</div><div style="flex:1;min-width:0"><div class="tour-tile-title">#{{ b.id }} · {{ b.state.get('title',labels.get(b.state.mode,b.state.mode)) }}</div><div class="tour-tile-meta">{{ labels.get(b.state.mode) }} · {{ b.state.players|length }}/{{ b.state.size*b.state.count }} registered · {{ b.state.fixtures|length }} fixtures · Chat {{ b.chat }}</div></div><span class="status-pill {{ b.status }}">{{ b.status }}</span></div>
+      <div class="tour-tile-actions"><a class="btn btn-primary" href="{{ url_for('admin_hitsix_detail',event_id=b.id) }}">Manage & overview</a></div>
+    </div>
+    {% else %}<p>No HitSix tournaments yet.</p>{% endfor %}
+  </section>
+  <section class="section-card">
+    <h2 class="section-title">Website action receipts</h2>
+    <p>Queued actions are executed by the Telegram bot. An uncertain request must be inspected before retrying.</p>
+    <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Request</th><th>Event</th><th>Action</th><th>Status</th><th>Result</th></tr></thead><tbody>
+    {% for a in receipts %}<tr><td>#{{ a.id }}</td><td>{% if a.event_id %}<a href="{{ url_for('admin_hitsix_detail',event_id=a.event_id) }}">#{{ a.event_id }}</a>{% else %}—{% endif %}</td><td>{{ a.action }}</td><td>{{ a.status }}</td><td>{{ a.result or 'Waiting for bot' }}</td></tr>{% else %}<tr><td colspan="5">No requests yet.</td></tr>{% endfor %}
+    </tbody></table></div>
+  </section>
+</div>
+<script>
+(function(){
+const m=document.getElementById('hx-mode'),s=document.getElementById('hx-size'),c=document.getElementById('hx-count'),h=document.getElementById('hx-hint');
+function update(){
+const v=m.value,solo=v==='survival';s.min=solo?1:2;s.max=solo?1:11;s.value=solo?1:Math.max(2,Number(s.value));c.min=solo?4:2;c.max=solo?64:12;
+if(v==='pvp'||v==='relay'){c.min=2;c.max=2;c.value=2;}
+else if(v==='triple'){c.min=3;c.max=3;c.value=3;}
+else if(v==='swiss'||v==='knockout'){c.min=4;c.max=8;c.value=8;}
+else if(!solo){c.min=3;c.value=Math.max(3,Math.min(12,Number(c.value)));}
+else c.value=Math.max(4,Math.min(64,Number(c.value)));
+h.textContent=solo?'4–64 solo managers.':v==='swiss'||v==='knockout'?'Use exactly 4 or 8 teams. Max 64 managers.':'2–11 managers per team; max 64 total entrants. Team roster rules are enforced on the server.';
+}m.addEventListener('change',update);update();
+})();
+</script>
+{% endblock %}

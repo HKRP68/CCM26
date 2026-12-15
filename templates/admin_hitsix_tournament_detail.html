@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ s.get('title',labels.get(s.mode)) }} — HitSix{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block content %}
+{% macro hidden(action) %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ b.revision }}"><input type="hidden" name="action" value="{{ action }}">{% endmacro %}
+{% macro control(action,label,cls='btn btn-ghost') %}<form method="post" style="display:inline-block;margin:.15rem">{{ hidden(action) }}<button class="{{ cls }}" type="submit">{{ label }}</button></form>{% endmacro %}
+<style>
+.hx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.75rem}.hx-panel{border:1px solid var(--border);background:var(--card);border-radius:12px;padding:1rem;margin-bottom:1rem}.hx-panel h2{margin-bottom:.7rem}.hx-panel label{display:block;font-size:.85rem;color:var(--muted)}.hx-panel input:not([type=checkbox]),.hx-panel select{width:100%;margin:.3rem 0 .6rem}.hx-scroll{overflow:auto}.hx-nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}.hx-panel table{width:100%;border-collapse:collapse;font-size:.85rem}.hx-panel th,.hx-panel td{padding:.5rem;border-bottom:1px solid var(--border);text-align:left}.hx-panel th{white-space:nowrap}.hx-stat{background:var(--bg-soft);border-radius:10px;padding:.7rem}.hx-stat strong{font-size:1.35rem;display:block}.hx-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem}
+</style>
+<a class="btn btn-ghost" href="{{ url_for('admin_hitsix_list') }}">← HitSix tournaments</a>
+<div class="hero-content" style="margin-top:1rem"><div class="hero-left"><div class="trophy-badge">🏆</div><div><h1 class="hero-title">#{{ b.id }} · {{ s.get('title',labels.get(s.mode)) }}</h1><p class="hero-meta">{{ labels.get(s.mode) }} · {{ s.status }} · Chat {{ b.chat }} · Rev {{ b.revision }}</p></div></div><a class="btn btn-ghost" href="{{ url_for('admin_hitsix_detail',event_id=b.id) }}">Refresh</a></div>
+<div class="hx-grid" style="margin:1rem 0"><div class="hx-stat"><span>Entrants</span><strong>{{ s.players|length }}/{{ s.size*s.count }}</strong></div><div class="hx-stat"><span>Fixture / round</span><strong>{{ s.fixture_no }} / {{ s.round }}</strong></div><div class="hx-stat"><span>Recorded balls</span><strong>{{ s.records|length }}</strong></div><div class="hx-stat"><span>Winner</span><strong>{{ winners|join(', ') or '—' }}</strong></div></div>
+<nav class="hx-nav">{% for id,label in [('control','Controls'),('squads','Teams & squads'),('fixtures','Fixtures'),('standings','Standings'),('stats','Statistics'),('evidence','Evidence'),('audit','Action history')] %}<a class="btn btn-ghost btn-sm" href="#{{ id }}">{{ label }}</a>{% endfor %}</nav>
+<section id="control" class="hx-panel">
+<h2>Tournament controls</h2><p>Changes are queued and verified by the bot. Refresh for status; the current revision prevents stale changes. No manual score manipulation.</p>
+<div class="hx-actions">
+{% if s.status=='registration' %}{{ control('start','Start tournament','btn btn-primary') }}{% endif %}
+{% if s.status=='active' %}{{ control('pause','Pause gameplay') }}{% endif %}
+{% if s.status=='paused' %}{{ control('resume','Release / resume','btn btn-primary') }}{% endif %}
+{% if s.status not in ('completed','cancelled') %}
+{{ control('refresh','Republish live card') }}
+<form method="post" onsubmit="return confirm('Cancel this tournament? Committed delivery evidence remains saved.');">{{ hidden('cancel') }}<button class="btn btn-ghost" type="submit" style="color:var(--red)">Cancel event</button></form>
+{% endif %}
+</div>
+{% if s.status=='paused' %}
+<form method="post" style="margin-top:.7rem">{{ hidden('schedule') }}<label>Release at (UTC)<input type="datetime-local" name="at" required></label><button class="btn btn-primary">Schedule release</button></form>
+{% if s.get('resume_at') %}<p>Scheduled UTC timestamp: {{ s.resume_at }}. Release occurs through bot sweeper.</p>{% endif %}
+{% endif %}
+{% if s.status=='registration' %}
+<form method="post">{{ hidden('extend') }}<label>Registration time from now (minutes)<input type="number" name="minutes" min="1" max="1440" value="15" required></label><button class="btn btn-ghost">Update registration clock</button></form>
+{% if not s.players %}
+<details style="margin-top:.7rem"><summary>Edit tournament rules (before first entrant)</summary>
+<form method="post" class="hx-grid">{{ hidden('rules') }}
+<label>Name<input name="title" maxlength="100" value="{{ s.get('title',labels.get(s.mode)) }}" required></label>
+<label>Format<select name="mode">{% for k,v in labels.items() %}<option value="{{ k }}" {% if k==s.mode %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label>Managers per team<input type="number" name="size" min="1" max="11" value="{{ s.size }}" required></label>
+<label>Teams / solo entrants<input type="number" name="count" min="2" max="64" value="{{ s.count }}" required></label>
+<label><input type="checkbox" name="manual" value="1" {% if s.get('manual_release') %}checked{% endif %}> Manual fixture release</label><button class="btn btn-primary">Save rules</button>
+</form></details>
+{% endif %}
+{% endif %}
+{% if s.status=='draft' %}
+<h3>Live manager draft</h3><p>Current franchise: {{ team(s.draft_queue[0]) }} · Captain {{ names.get(s.captains.get(s.draft_queue[0]|string),'—') }}. Only consenting managers can be selected. Website commissioner picks are logged.</p>
+<form method="post" onsubmit="return confirm('Make a commissioner draft pick on behalf of this franchise?');">{{ hidden('pick') }}<select name="tg" required>{% for p in s.players if p.team==0 %}<option value="{{ p.tg }}">{{ p.name }}</option>{% endfor %}</select><button class="btn btn-primary">Confirm commissioner pick</button></form>
+{% endif %}
+</section>
+<section id="squads" class="hx-panel">
+<h2>Teams & registered managers</h2>
+<p>Registration is voluntary. Users join through Telegram; the website manages the accepted roster. Rules and squads lock when play starts.</p>
+{% if s.mode not in ('survival','worldcup') %}
+<div class="hx-grid">{% for t in range(1,s.count+1) %}
+<div class="hx-stat"><b>{{ team(t) }}</b><p>{{ s.players|selectattr('team','equalto',t)|list|length }}/{{ s.size }} managers</p>
+{% if s.status=='registration' %}<form method="post">{{ hidden('rename') }}<input type="hidden" name="team" value="{{ t }}"><input name="label" maxlength="50" value="{{ team(t) }}" required><button class="btn btn-ghost btn-sm">Rename team</button></form>
+{% if s.mode!='franchise' %}<form method="post">{{ hidden('order') }}<input type="hidden" name="team" value="{{ t }}"><label>Bat / bowl pairing order (comma-separated Telegram IDs)<input name="ids" value="{{ s.players|selectattr('team','equalto',t)|map(attribute='tg')|join(',') }}"></label><button class="btn btn-ghost btn-sm">Save order</button></form>{% endif %}
+{% endif %}</div>
+{% endfor %}</div>
+{% endif %}
+<div class="hx-scroll"><table><thead><tr><th>Manager</th><th>Telegram ID</th><th>Team</th>{% if s.status=='registration' %}<th>Manage</th>{% endif %}</tr></thead><tbody>
+{% for p in s.players %}<tr><td>{{ p.name }}</td><td>{{ p.tg }}</td><td>{{ 'Draft pool' if p.team==0 else team(p.team) }}</td>
+{% if s.status=='registration' %}<td><div class="hx-actions"><form method="post" onsubmit="return confirm('Remove this registered manager?');">{{ hidden('remove') }}<input type="hidden" name="tg" value="{{ p.tg }}"><button class="btn btn-ghost btn-sm" type="submit">Remove</button></form>
+{% if s.mode not in ('survival','worldcup','franchise') %}<form method="post" style="display:flex;align-items:center;gap:.3rem">{{ hidden('move') }}<input type="hidden" name="tg" value="{{ p.tg }}"><select name="team">{% for t in range(1,s.count+1) if t!=p.team %}<option value="{{ t }}">{{ team(t) }}</option>{% endfor %}</select><button class="btn btn-ghost btn-sm">Move</button></form>{% endif %}</div></td>{% endif %}
+</tr>{% else %}<tr><td colspan="4">No registered managers.</td></tr>{% endfor %}
+</tbody></table></div>
+</section>
+<section id="fixtures" class="hx-panel">
+<h2>Fixtures & live match centre</h2>
+{% if current %}<div class="hx-grid">{% for x in current %}<div class="hx-stat">{{ x.team }}<strong>{{ x.runs }}/{{ x.wickets }}</strong></div>{% endfor %}</div>{% endif %}
+{% if s.status in ('active','paused') %}<p>Batter: {{ names.get(s.get('batter'),'—') }} · Bowler: {{ names.get(s.get('bowler'),'AI') }} · Ball {{ s.seq }} · {{ s.get('over',[])|join(' · ') }}</p><p>Locked roles: {{ s.get('locked',[])|join(', ') or 'None' }}. Hidden selections are never displayed.</p>{% endif %}
+{% if s.mode=='survival' and s.get('round_scores') %}<h3>Current survival scores</h3>{% for tg,r in s.round_scores.items() %}<p>{{ names.get(tg|int) }}: {{ r }}</p>{% endfor %}{% endif %}
+<h3>Upcoming pairings</h3>{% for pair in upcoming %}<p>{{ loop.index }}. {{ pair|join(' vs ') }}</p>{% else %}<p>Further pairings are generated by the competition engine.</p>{% endfor %}
+<h3>Completed fixtures</h3><div class="hx-scroll"><table><thead><tr><th>#</th><th>Teams</th><th>Scores</th><th>Winner(s)</th></tr></thead><tbody>{% for f in fixtures %}<tr><td>{{ f.no }}</td><td>{{ f.teams }}</td><td>{{ f.scores }}</td><td>{{ f.winners }}</td></tr>{% else %}<tr><td colspan="4">No completed fixtures.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section id="standings" class="hx-panel"><h2>Standings</h2><div class="hx-scroll"><table><thead><tr><th>#</th><th>Team</th><th>P</th><th>W</th><th>Pts</th><th>Run diff</th><th>Runs</th></tr></thead><tbody>{% for r in standings %}<tr><td>{{ loop.index }}</td><td>{{ r.team }}</td><td>{{ r.p }}</td><td>{{ r.w }}</td><td>{{ r.pts }}</td><td>{{ r.diff }}</td><td>{{ r.runs }}</td></tr>{% else %}<tr><td colspan="7">No league standings for this stage.</td></tr>{% endfor %}</tbody></table></div></section>
+<section id="stats" class="hx-panel"><h2>Manager statistics</h2><p>Derived from committed delivery records, including completed balls in unfinished fixtures. No wallet rewards.</p><div class="hx-scroll"><table><thead><tr><th>Manager</th><th>Runs</th><th>BF</th><th>6s</th><th>SR</th><th>Wickets</th><th>Bowled</th><th>Conceded</th><th>Auto</th></tr></thead><tbody>{% for x in stats %}<tr><td>{{ x.name }}</td><td>{{ x.runs }}</td><td>{{ x.balls }}</td><td>{{ x.sixes }}</td><td>{{ '%.1f'|format(100*x.runs/x.balls) if x.balls else '—' }}</td><td>{{ x.wickets }}</td><td>{{ x.bowled }}</td><td>{{ x.conceded }}</td><td>{{ x.auto }}</td></tr>{% endfor %}</tbody></table></div></section>
+<section id="evidence" class="hx-panel"><h2>Committed ball-by-ball evidence</h2><p>Most recent 100 deliveries; hidden in-flight selections are not exposed.</p><div class="hx-scroll"><table><thead><tr><th>Ball</th><th>Fixture</th><th>Batter</th><th>Bowler</th><th>Shot</th><th>Delivery</th><th>Result</th><th>Auto</th></tr></thead><tbody>{% for d in s.records[-100:]|reverse %}<tr><td>{{ d.seq }}</td><td>{{ d.fixture }}</td><td>{{ names.get(d.batter) }}</td><td>{{ names.get(d.bowler,'AI') }}</td><td>{{ d.shot }}</td><td>{{ d.delivery }}</td><td>{{ d.outcome }}</td><td>{{ d.auto|join(', ') }}</td></tr>{% endfor %}</tbody></table></div></section>
+<section id="audit" class="hx-panel"><h2>Website request history</h2><div class="hx-scroll"><table><thead><tr><th>Request</th><th>Action</th><th>Status</th><th>Result</th></tr></thead><tbody>{% for a in receipts %}<tr><td>#{{ a.id }}</td><td>{{ a.action }}</td><td>{{ a.status }}</td><td>{{ a.result or 'Waiting for bot' }}</td></tr>{% else %}<tr><td colspan="4">No website requests yet.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}
