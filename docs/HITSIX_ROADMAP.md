@@ -1,7 +1,7 @@
 # HITSIX — Road to Legend
 
 ## Phase 1 (this PR)
-- Set HITSIX_DAILY_ENABLED=1 after additive schema initialization and validation.
+- Enabled automatically after deployment and additive schema initialization. No environment configuration is needed. Optional emergency override: HITSIX_DAILY_ENABLED=0.
 - /hitsix [anchor|balanced|aggressive|destruction] — default balanced. One official over per Telegram identity per UTC day. Six legal balls or two wickets; no extras in this first version.
 - /hitcareer — global personal career, best, boundaries, wickets and daily streak.
 - /hitday — originating group's daily top ten, tied totals share displayed rank.
@@ -12,7 +12,7 @@
 - No changes to CMU wallets, HitFest gameplay, CXP, RP, roster or HT. No token minting.
 - Rule weights are provisional and intentionally simple; validate balance before launch.
 - No standalone bot, Mini App or new database connection yet. The table is isolated in current database. Can migrate independently later.
-- Feature switch defaults off. No external API or scheduler needed.
+- Feature switch defaults on. No external API or scheduler needed.
 
 ## Later phases (not implemented)
 2. Daily challenge conditions, XP and more tactical decisions; training feedback.

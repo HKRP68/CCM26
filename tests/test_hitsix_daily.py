@@ -43,3 +43,11 @@ def test_six_sixes():
             return ["6"]
     result = D.simulate("destruction", Sixes())
     assert result["runs"] == 36 and result["balls"] == 6 and result["sixes"] == 6
+
+
+def test_daily_enabled_by_default(monkeypatch):
+    from handlers import hitsix
+    monkeypatch.delenv("HITSIX_DAILY_ENABLED", raising=False)
+    assert hitsix._enabled()
+    monkeypatch.setenv("HITSIX_DAILY_ENABLED", "0")
+    assert not hitsix._enabled()

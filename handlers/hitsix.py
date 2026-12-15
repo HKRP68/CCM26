@@ -14,12 +14,12 @@ logger = logging.getLogger(__name__)
 
 
 def _enabled():
-    return os.getenv("HITSIX_DAILY_ENABLED", "0") == "1"
+    return os.getenv("HITSIX_DAILY_ENABLED", "1") == "1"
 
 
 async def _check(update):
     if not _enabled():
-        await update.effective_message.reply_text("HitSix daily career is not enabled yet.")
+        await update.effective_message.reply_text("HitSix daily career is temporarily disabled.")
         return None
     u = update.effective_user
     if u is None or u.is_bot:
