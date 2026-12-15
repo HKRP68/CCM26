@@ -71,16 +71,19 @@ async def daily(update, context):
     score = f'{result["runs"]}/{result["wickets"]} ({result["balls"] // 6}.{result["balls"] % 6})'
     strip = " · ".join(result["deliveries"])
     items = [("Career runs", stats["runs"]), ("Best over", stats["best"]),
-             ("Daily streak", stats["streak"])]
+             ("Daily streak", stats["streak"]), ("Career XP", stats["xp"])]
+    challenge = result["challenge"]
+    xp_line = f'+{result["xp"]} career XP' if fresh else f'{result["xp"]} career XP already recorded'
+    condition_line = f'{challenge["label"]} · {result["approach"].title()}'
     origin = "" if result["chat_id"] == update.effective_chat.id else "Score credited to your original group."
-    lines = [p["name"], label, score, strip, result["approach"].title()] + [f"{k}: {v}" for k,v in items]
+    lines = [p["name"], label, condition_line, score, strip, xp_line] + [f"{k}: {v}" for k,v in items]
     blocks = [R.paragraph(R.bold(p["name"])), R.paragraph(R.italic(label)),
-              R.heading(score, 2), R.paragraph(R.code(strip)),
-              R.paragraph("Approach: " + result["approach"].title()), _stat_rows(items)]
+              R.paragraph(condition_line), R.heading(score, 2), R.paragraph(R.code(strip)),
+              R.paragraph(R.bold(xp_line)), _stat_rows(items)]
     if origin:
         lines.append(origin)
         blocks.append(R.footer(origin))
-    footer = "Resets at 00:00 UTC · /hitcareer · /hitday · /hittrain"
+    footer = "Resets at 00:00 UTC · /hitpitch · /hitcareer · /hittrain"
     await _send(update, context, title, lines + [footer], blocks + [R.footer(footer)])
 
 
@@ -92,7 +95,8 @@ async def career(update, context):
     items = [("Official days", stats["days"]), ("Career runs", stats["runs"]),
              ("Best over", stats["best"]), ("Sixes", stats["sixes"]),
              ("Fours", stats["fours"]), ("Balls", stats["balls"]),
-             ("Wickets", stats["wickets"]), ("Daily streak", stats["streak"])]
+             ("Wickets", stats["wickets"]), ("Daily streak", stats["streak"]),
+             ("Career XP", stats["xp"])]
     await _send(update, context, "🏏 HITSIX · CAREER", [p["name"]] + [f"{k}: {v}" for k,v in items],
                 [R.paragraph(R.bold(p["name"])), _stat_rows(items)])
 
@@ -117,6 +121,30 @@ async def top(update, context):
                 [R.table(cells, compact=True, striped=True)] if rows else [R.paragraph("No official scores yet.")])
 
 
+async def pitch(update, context):
+    if await _check(update) is None:
+        return
+    challenge = await asyncio.to_thread(_db, D.daily_challenge)
+    options = D.tactical_preview(challenge)
+    header = [R.cell("Approach", header=True), R.cell("Avg runs", header=True, align="right"),
+              R.cell("4/6 %", header=True, align="right"), R.cell("W %", header=True, align="right")]
+    cells = [header]
+    lines = [challenge["day"] + " UTC", challenge["label"], challenge["description"]]
+    for row in options:
+        name = row["approach"].title()
+        avg = f'{row["expected"]:.1f}'
+        boundary, wicket = str(row["boundary_pct"]) + "%", str(row["wicket_pct"]) + "%"
+        cells.append([R.cell(name), R.cell(avg, align="right"),
+                      R.cell(boundary, align="right"), R.cell(wicket, align="right")])
+        lines.append(f'{name}: {avg} expected runs · {boundary} boundary · {wicket} wicket')
+    note = "Averages include early all-out; percentages are per delivery. No guaranteed scores."
+    actions = "/hitsix anchor · /hitsix balanced · /hitsix aggressive · /hitsix destruction"
+    blocks = [R.paragraph(R.bold(challenge["label"])), R.paragraph(challenge["description"]),
+              R.table(cells, compact=True, striped=True), R.footer(note),
+              R.paragraph(actions)]
+    await _send(update, context, "🌦 HITSIX · DAILY CHALLENGE", lines + [note, actions], blocks)
+
+
 async def train(update, context):
     if await _check(update) is None:
         return
@@ -124,15 +152,19 @@ async def train(update, context):
     if approach not in D.APPROACHES:
         await update.effective_message.reply_text("Use /hittrain [anchor | balanced | aggressive | destruction].")
         return
-    result = D.simulate(approach)
+    challenge = await asyncio.to_thread(_db, D.daily_challenge)
+    result = D.simulate(approach, challenge=challenge)
+    feedback = D.training_feedback(result, approach, challenge)
+    condition = challenge["label"] + " · " + approach.title()
     score = f'{result["runs"]}/{result["wickets"]}'
     strip = " · ".join(result["deliveries"])
     note = "Practice only · no career runs, rank, XP or HT."
-    await _send(update, context, "🎯 HITSIX · PRACTICE", [score, strip, note],
-                [R.heading(score, 2), R.paragraph(R.code(strip)), R.footer(note)])
+    await _send(update, context, "🎯 HITSIX · PRACTICE", [condition, score, strip, feedback, note],
+                [R.paragraph(condition), R.heading(score, 2), R.paragraph(R.code(strip)),
+                 R.paragraph(R.italic(feedback)), R.footer(note)])
 
 
 def register(app):
     for cmd, fn in (("hitsix", daily), ("hitcareer", career), ("hitday", top),
-                    ("hitcareertop", top), ("hittrain", train)):
+                    ("hitcareertop", top), ("hittrain", train), ("hitpitch", pitch)):
         app.add_handler(CommandHandler(cmd, fn, filters=filters.ChatType.GROUPS))
