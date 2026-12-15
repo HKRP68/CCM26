@@ -22,3 +22,15 @@ class HitSixDailyAttempt(Base):
     __table_args__ = (
         Index("ix_hitsix_daily_chat_day_score", "chat_id", "day", "runs"),
     )
+
+
+class HitSixTournament(Base):
+    """Versioned local tournament with durable fixture/delivery evidence."""
+    __tablename__ = "hitsix_tournaments"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(BigInteger, nullable=False, index=True)
+    active_slot = Column(BigInteger, unique=True, nullable=True)
+    status = Column(String(16), nullable=False, index=True)
+    revision = Column(Integer, nullable=False, default=0)
+    deadline = Column(BigInteger, nullable=False, default=0, index=True)
+    state_json = Column(Text, nullable=False)

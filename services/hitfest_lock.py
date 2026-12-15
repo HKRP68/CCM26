@@ -75,6 +75,11 @@ def active_battle_for_user(session, user_id):
             for row in _live_battles(session):
                 if user_id in _participant_ids(row):
                     return row
+            from models_hitsix import HitSixTournament
+            for row in session.query(HitSixTournament).filter(
+                    HitSixTournament.active_slot.isnot(None)).all():
+                if user_id in _participant_ids(row):
+                    return row
     except Exception:
         logger.exception("hitfest lock: user lookup failed for %s", user_id)
     return None
@@ -87,7 +92,11 @@ def active_battle_in_chat(session, chat_id):
     try:
         from models_hitfest import HitFestBattle
         with session.no_autoflush, _optional_read(session):
-            return session.query(HitFestBattle).filter_by(active_slot=chat_id).first()
+            row = session.query(HitFestBattle).filter_by(active_slot=chat_id).first()
+            if row is not None:
+                return row
+            from models_hitsix import HitSixTournament
+            return session.query(HitSixTournament).filter_by(active_slot=chat_id).first()
     except Exception:
         logger.exception("hitfest lock: chat lookup failed for %s", chat_id)
         return None

@@ -1,0 +1,100 @@
+"""Transactional local tournament persistence. No HT or CMU rewards."""
+import json
+import secrets
+import time
+from sqlalchemy.exc import IntegrityError
+from database import get_session
+from models_hitsix import HitSixTournament as Row
+from services import hitsix_tournament as E
+
+
+def snapshot(row,s=None):
+    return dict(id=row.id,chat=row.chat_id,status=row.status,deadline=row.deadline,
+                revision=row.revision,state=E.public(s if s is not None else json.loads(row.state_json)))
+
+
+def load(chat,event_id=None):
+    with get_session() as db:
+        q=db.query(Row).filter_by(chat_id=chat)
+        row=q.filter_by(id=event_id).first() if event_id is not None else q.order_by(Row.id.desc()).first()
+        return snapshot(row) if row else None
+
+
+def create(chat,owner,mode,size,count):
+    from handlers.hitfest import protected
+    from services.hitfest_lock import active_battle_in_chat
+    s=E.new(mode,size,count,owner)
+    s["seed"]=secrets.token_hex(16)
+    if protected(chat):
+        raise E.RuleError("Finish the current protected match first")
+    with get_session() as db:
+        if active_battle_in_chat(db,chat):
+            raise E.RuleError("An event is already active in this group")
+        row=Row(chat_id=chat,active_slot=chat,status="registration",revision=0,
+                deadline=int(time.time())+900,state_json=json.dumps(s))
+        db.add(row)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise E.RuleError("An event is already active")
+        return snapshot(row,s)
+
+
+def change(chat,event_id,actor,action,*args):
+    from services.hitfest_service import _captain_busy
+    with get_session() as db:
+        # Acquire manager lock before event row on joins, consistent with the
+        # existing HitFest admission path; no network calls while locked.
+        if action=="join":
+            p,team=args
+            if p["tg"]!=actor or _captain_busy(db,p["user"]):
+                raise E.RuleError("Finish your current game before joining")
+        row=db.query(Row).filter_by(chat_id=chat,id=event_id).with_for_update().first()
+        if not row or row.active_slot is None:
+            raise E.RuleError("No active event")
+        s=json.loads(row.state_json)
+        now=int(time.time())
+        previous=s["seq"]
+        if action=="tick":
+            if now<row.deadline:
+                return None
+            if s["status"]=="registration":
+                s.update(status="cancelled",note="Registration expired")
+            else:
+                E.timeout(s)
+        elif action=="cancel":
+            if actor!=s["owner"]:
+                raise E.RuleError("Only the host can cancel")
+            s.update(status="cancelled",note="Host cancelled",pending={})
+        else:
+            if now>=row.deadline:
+                raise E.RuleError("Clock expired; wait for automatic processing")
+            if action=="join":
+                E.join(s,p,team)
+            elif action=="leave":
+                E.leave(s,actor)
+            elif action=="start":
+                if actor!=s["owner"]:
+                    raise E.RuleError("Only the host can start")
+                E.start(s)
+            elif action=="select":
+                E.select(s,actor,*args)
+            else:
+                raise E.RuleError("Unknown action")
+        if s["status"] in ("cancelled","completed"):
+            row.active_slot=None
+            row.deadline=0
+        elif s["seq"]!=previous:
+            row.deadline=now+E.CLOCK
+        row.status=s["status"]
+        row.revision+=1
+        row.state_json=json.dumps(s)
+        db.commit()
+        return snapshot(row,s)
+
+
+def due():
+    with get_session() as db:
+        return [(c,i) for c,i in db.query(Row.chat_id,Row.id).filter(
+            Row.active_slot.isnot(None),Row.deadline<=int(time.time())).limit(30).all()]
