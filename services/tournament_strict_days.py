@@ -95,7 +95,7 @@ def tick(session, tour, now):
                 roster = "\n".join(f"🕒 {escape(name)} — 0/1" for name in due[i:i+15])
                 posts.append(f"⏰ <b>Daily match reminder</b> · {escape(tour.name)}\n"
                              f"Complete one released fixture before midnight IST.\n\n"
-                             f"{roster}\n\n/ctactivity #{tour.id}")
+                             f"{roster}\n\n/cttoday #{tour.id} · /ctactivity #{tour.id}")
     existing = (session.query(TournamentStrictDay)
                 .filter_by(tournament_id=tour.id, day_key=day).first())
     if existing is not None or deadline - now < timedelta(hours=6):
