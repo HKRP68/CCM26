@@ -88,3 +88,53 @@ def test_worldcup_only_one_team_per_group_and_admin_first():
     assert all(len(E.roster(s,t))==2 for t in range(1,4))
     E.start(s)
     assert s["status"]=="active"
+
+
+
+def test_large_draft_fallback_preserves_every_pick():
+    from handlers import hitsix_tournament as H
+    from services import rich_message as R
+    s=E.new("franchise",8,8,1)
+    s["seed"]="fixed"
+    for i in range(64):
+        E.join(s,dict(tg=1000000000+i,user=i+1,name="A&B "+str(i)+"x"*50),
+               i+1 if i<8 else 0)
+    E.start(s)
+    b=dict(id=1,chat=-100,status="draft",state=E.public(s))
+    _,fallback,_=H.card(b)
+    assert len(fallback)>3900
+    parts=R.html_parts(fallback)
+    assert len(parts)>1
+    text="\n".join(parts)
+    assert "/htpick &lt;ID&gt;" in text
+    for p in s["players"]:
+        if p["team"]==0:
+            assert str(p["tg"]) in text
+
+
+@pytest.mark.parametrize("status,next_seq",[("active",9),("completed",8)])
+def test_committed_callback_publishes_despite_ack_failure(monkeypatch,status,next_seq):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from handlers import hitsix_tournament as H
+    b=dict(id=3,chat=-100,status=status,state={"seq":next_seq})
+    calls=[]
+    def change(*args):
+        calls.append("commit")
+        assert args==(-100,3,222,"select",8,"bat",2)
+        return b
+    async def ack(*args):
+        calls.append("ack")
+        raise RuntimeError("Callback query expired")
+    async def show(*args):
+        calls.append("publish")
+    q=SimpleNamespace(message=object(),data="hxt:3:8:bat:2",
+                      from_user=SimpleNamespace(id=222),answer=ack,
+                      edit_message_reply_markup=AsyncMock())
+    u=SimpleNamespace(callback_query=q,effective_chat=SimpleNamespace(id=-100,type="group"))
+    monkeypatch.setattr(H.S,"change",change)
+    monkeypatch.setattr(H,"show",show)
+    asyncio.run(H.callback(u,SimpleNamespace(bot=object())))
+    assert calls==["commit","ack","publish"]
+    q.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
