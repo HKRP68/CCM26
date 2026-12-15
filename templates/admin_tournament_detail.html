@@ -240,6 +240,7 @@
             Players can be ruled out of matches
           </label>
         </div>
+        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Increase risk for returning fatigued players (requires injuries enabled)</label></div>
         <div><label>Post-match injury chance (% per team, per match)</label>
           <input type="number" name="injury_chance" min="0" max="100"
                  value="{{ t.injury_chance if t.injury_chance is not none else 12 }}"></div>

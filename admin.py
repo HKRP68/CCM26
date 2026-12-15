@@ -18111,6 +18111,7 @@ def admin_tournaments_list():
                             enforce_team_owner=_checked("enforce_team_owner"),
                             fixtures_all_at_once=_checked("fixtures_all_at_once"),
                             injuries_enabled=_checked("injuries_enabled"),
+                            workload_injuries_enabled=_checked("workload_injuries_enabled"),
                             injury_chance=max(0, min(100, _int_form("injury_chance", 12))),
                             injury_max_matches=max(1, min(5, _int_form("injury_max_matches", 3))),
                             mid_match_injury_chance=max(0, min(100, _int_form("mid_match_injury_chance", 5))),
@@ -18451,6 +18452,8 @@ def admin_tournament_detail(tournament_id):
                     else:
                         t.fixtures_all_at_once = _checked("fixtures_all_at_once")
                     t.injuries_enabled = _checked("injuries_enabled")
+                    if request.form.get("workload_injuries_present"):
+                        t.workload_injuries_enabled = _checked("workload_injuries_enabled")
                     t.injury_chance = max(0, min(100, _int_form(
                         "injury_chance", t.injury_chance if t.injury_chance
                         is not None else 12)))

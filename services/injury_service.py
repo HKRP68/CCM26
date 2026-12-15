@@ -354,7 +354,7 @@ def _eligible_lines(lines, user_ids, already_out):
 
 
 def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
-                  tournament_match_id=None, rng=None):
+                  tournament_match_id=None, rng=None, workload_profiles=None):
     """Maybe injure one of this team's players. Caller commits.
 
     Returns the new ``TournamentInjury``, or None when the dice said no, nobody
@@ -366,6 +366,10 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     enabled, chance, cap = settings(tour)
     if not enabled or chance <= 0 or tt is None:
         return None
+    if workload_profiles:
+        from services.tournament_workload import adjusted_chance
+        eligible = _eligible_lines(lines, {int(user_id)}, injured_roster_ids(session, tour.id, tt.id))
+        chance = adjusted_chance(chance, eligible, workload_profiles)
     if rng.randint(1, 100) > chance:
         return None
 
@@ -381,7 +385,12 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     if not pool:
         return None
 
-    line = rng.choices(pool, weights=[_workload(p) for p in pool], k=1)[0]
+    if workload_profiles:
+        from services.tournament_workload import weighted_load
+        weights = [weighted_load(p, workload_profiles) for p in pool]
+    else:
+        weights = [_workload(p) for p in pool]
+    line = rng.choices(pool, weights=weights, k=1)[0]
     activity = _activity_for(line, rng)
     name, how, worst = rng.choice(INJURIES[activity])
     severity, _label, matches = _pick_severity(worst, cap, rng)
@@ -481,10 +490,14 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None):
             if uid is None:
                 continue
             tt = session.get(TournamentTeam, int(tid))
+            profiles = None
+            if getattr(tour, "workload_injuries_enabled", False) and tt is not None:
+                from services.tournament_workload import previous_profiles
+                profiles = previous_profiles(session, tour, tt, tm)
             injury = roll_for_team(
                 session, tour, tt, lines, uid,
                 match_id=getattr(tm, "match_id", None),
-                tournament_match_id=tm.id, rng=rng)
+                tournament_match_id=tm.id, rng=rng, workload_profiles=profiles)
             if injury is not None:
                 created.append(injury)
         # Everyone from these two sides still sitting out after this match, so

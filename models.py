@@ -3179,6 +3179,7 @@ class Tournament(Base):
     # Percentage chance, per team per completed match, that somebody picks up an
     # injury. 0 turns generation off while leaving existing injuries in force.
     injury_chance = Column(Integer, default=12, nullable=False)
+    workload_injuries_enabled = Column(Boolean, default=False, server_default=text("false"), nullable=False)
     # The hard ceiling on how many matches a single injury may rule a player out
     # for. Clamped to 1..5 when read; 3 is the default the severity ladder is
     # built around.
