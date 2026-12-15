@@ -78,3 +78,31 @@ A group administrator creates the tournament. Host /htstart once full,
 - No new environment variable. Additive table on boot. Test all modes,
   concurrent callbacks, restart/timeout, old HitFest admission and rich display
   before deploying. Database row locking requires PostgreSQL for production.
+
+
+## Phase 2.5G — CIPL-style admin website
+- Existing admin navigation: HitSix Tournaments, /hitsix-tournaments and
+  /hitsix-tournaments/<id>. Uses existing admin login and CSRF protection.
+- Create any of the ten modes by name, select a known host group and a
+  registered Telegram group administrator, choose team size/count and
+  registration duration. Bot verifies host authority and announces the event.
+- Configure rules before any entrant/invitation, rename event-scoped teams,
+  invite managers through target-owned Telegram buttons, revoke invitations,
+  remove or move consenting registered managers, and order eligible squads.
+  World Cup still requires originating group registration.
+- Website start/cancel, pause/resume, republish current controls, extend the
+  open registration clock, commissioner franchise picks (audited), manual or
+  scheduled fixture/round release, and future numbered fixture plans. Future
+  plans are fixture-number based, not fixed pairing IDs; replays consume a
+  number. All times UTC. A past planned time waits for explicit release.
+- Read-only live scores, standings, upcoming pairings, completed fixture
+  records, manager stats computed from committed deliveries, last 100 balls,
+  and website action receipts. Hidden selections are not rendered.
+- Web actions are queued in a separate additive table; bot alone executes
+  mutations and Telegram publishing. Revision guards prevent stale writes.
+  Abandoned claims are marked uncertain, not blindly retried. Admin log
+  records requests; queue receipts record execution outcome.
+- No new environment configuration, no forced enrollment, no wallet rewards
+  or manual score fabrication. Actual batting/bowling and consent remain in
+  Telegram. No full public Mini App, fixed-pairing scheduler, roster transfer
+  during play, substitutions or controlled-result simulation in this beta.

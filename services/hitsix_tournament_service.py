@@ -90,8 +90,8 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
         elif action=="cancel":
             if not admin and actor!=s["owner"]:
                 raise E.RuleError("Only the host can cancel")
-            s.update(status="cancelled",note="Host cancelled",pending={})
-        elif admin and action in ("pause","resume","schedule","extend","rename","remove","move","rules","refresh","order","invite","revoke_invite"):
+            s.update(status="cancelled",note="Website commissioner cancelled" if admin else "Host cancelled",pending={})
+        elif admin and action in ("pause","resume","schedule","extend","rename","remove","move","rules","refresh","order","invite","revoke_invite","plan_fixture","unplan_fixture"):
             if action=="refresh":
                 return snapshot(row,s)
             if action=="pause":
@@ -99,6 +99,22 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                     raise E.RuleError("Only active gameplay can be paused")
                 s.update(status="paused",resume_at=0)
                 row.deadline=0
+            elif action in ("plan_fixture","unplan_fixture"):
+                if s["mode"]=="survival":
+                    raise E.RuleError("Schedule Survival rounds individually after they pause")
+                no=int(args[0])
+                # The engine may create additional replay/tiebreak fixtures.
+                # Plans target sequential fixture numbers, not team pairings.
+                if no<=s["fixture_no"] or no>s["fixture_no"]+100:
+                    raise E.RuleError("Choose a future fixture number (within next 100)")
+                plan=s.setdefault("fixture_plan",{})
+                if action=="unplan_fixture":
+                    plan.pop(str(no),None)
+                else:
+                    at=int(args[1])
+                    if not now<at<=now+366*86400:
+                        raise E.RuleError("Choose a future UTC time within one year")
+                    plan[str(no)]=at
             elif action in ("resume","schedule"):
                 if s["status"]!="paused":
                     raise E.RuleError("Pause gameplay before releasing or scheduling")
@@ -169,8 +185,8 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                     s["players"]=[p for p in s["players"] if p["team"]!=team]+[by_id[i] for i in ids]
                 elif action=="rules":
                     # Rules can only change before the first registration.
-                    if s["players"]:
-                        raise E.RuleError("Rules are frozen once managers register")
+                    if s["players"] or s.get("invites"):
+                        raise E.RuleError("Rules are frozen once managers register or invitations are issued")
                     mode,size,count,title,manual=args
                     revised=E.new(mode,size,count,s["owner"])
                     revised.update(seed=s["seed"],title=str(title)[:100],
@@ -217,11 +233,16 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                 E.select(s,actor,*args)
             else:
                 raise E.RuleError("Unknown action")
-        if s["status"]=="active" and s.get("manual_release") and (
+        if s["status"]=="active" and (
                 s["fixture_no"]!=previous_fixture or
                 (s["mode"]=="survival" and s["round"]!=previous_round)):
-            s.update(status="paused",resume_at=0)
-            row.deadline=0
+            planned=s.get("fixture_plan",{}).get(str(s["fixture_no"])) if s["fixture_no"]!=previous_fixture else None
+            if planned or s.get("manual_release"):
+                # If an earlier match overruns, wait for organizer rather than
+                # starting a new fixture with an already expired clock.
+                release=planned if planned and planned>now else 0
+                s.update(status="paused",resume_at=release)
+                row.deadline=release
         if s["status"] in ("cancelled","completed"):
             row.active_slot=None
             row.deadline=0

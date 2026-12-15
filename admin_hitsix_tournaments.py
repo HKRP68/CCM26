@@ -33,11 +33,14 @@ def parse_action(action,form):
         return []
     if action=="rules":
         return list(rules(form))
-    if action=="schedule":
+    if action in ("schedule","plan_fixture"):
         at=datetime.fromisoformat(form["at"])
         if at.tzinfo is None:
             at=at.replace(tzinfo=timezone.utc)
-        return [int(at.timestamp())]
+        epoch=int(at.timestamp())
+        return [int(form["fixture"]),epoch] if action=="plan_fixture" else [epoch]
+    if action=="unplan_fixture":
+        return [int(form["fixture"])]
     if action=="extend":
         return [int(form["minutes"])]
     if action=="rename":
@@ -101,7 +104,9 @@ def view(b):
     return dict(b=b,s=s,names=names,team=team,standings=standings,fixtures=fixtures,
                 stats=sorted(stats.values(),key=lambda x:-x["runs"]),current=current,
                 upcoming=[[team(t) for t in pair] for pair in s.get("schedule",[])],
-                winners=[team(t) for t in s["winner"]])
+                winners=[team(t) for t in s["winner"]],
+                release_text=datetime.fromtimestamp(s["resume_at"],timezone.utc).strftime("%d %b %Y %H:%M UTC") if s.get("resume_at") else None,
+                plans=[dict(no=int(n),at=datetime.fromtimestamp(t,timezone.utc).strftime("%d %b %Y %H:%M UTC")) for n,t in sorted(s.get("fixture_plan",{}).items(),key=lambda item:int(item[0])) if int(n)>s["fixture_no"]])
 
 
 def register(app,*,login_required,log_admin):

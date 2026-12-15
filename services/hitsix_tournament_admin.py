@@ -11,7 +11,7 @@ from models_hitsix import HitSixTournamentAction as Action
 from services import hitsix_tournament as E
 
 ACTIONS=frozenset(("create","start","cancel","pause","resume","schedule","extend",
-                   "rename","remove","move","order","rules","refresh","pick","invite","revoke_invite"))
+                   "rename","remove","move","order","rules","refresh","pick","invite","revoke_invite","plan_fixture","unplan_fixture"))
 
 
 def enqueue(chat,event_id,revision,action,params):
