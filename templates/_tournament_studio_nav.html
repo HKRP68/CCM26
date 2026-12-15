@@ -1,0 +1,43 @@
+{# Shared workspace navigation. Existing routes and permissions remain authoritative. #}
+{% set lp = t.kind == 'letsplay' %}
+{% set list_route = 'admin_lp_tournaments_list' if lp else 'admin_tournaments_list' %}
+{% set stage_arg = stage.position if stage is defined and stage else none %}
+{% set dash_url = url_for('admin_tournament_dashboard', tournament_id=t.id, stage=stage_arg) %}
+{% set manage_url = url_for('admin_tournament_detail', tournament_id=t.id) %}
+{% set schedule_url = url_for('admin_tournament_schedule', tournament_id=t.id, stage=stage_arg) %}
+{% set intel_url = url_for('admin_tournament_intelligence', tournament_id=t.id) %}
+{% macro nav(label, icon, page, anchor, url) -%}
+<a class="studio-nav-link{% if studio_page == page and not anchor %} studio-current{% endif %}" href="{{ ('#' ~ anchor) if studio_page == page and anchor else (url ~ ('#' ~ anchor if anchor else '')) }}" {% if studio_page == page and anchor %}data-studio-link{% endif %}><i class="fas fa-{{ icon }}" aria-hidden="true"></i><span>{{ label }}</span></a>
+{%- endmacro %}
+<aside class="studio-sidebar" aria-label="Tournament navigation">
+  <div class="studio-brand"><i class="fas fa-trophy" aria-hidden="true"></i><div><strong>CMU STUDIO</strong><small>Tournament administration</small></div></div>
+  <a class="studio-switch" href="{{ url_for(list_route) }}"><strong>{{ t.name }}</strong><small>Switch tournament <i class="fas fa-chevron-down" aria-hidden="true"></i></small></a>
+  <button type="button" class="studio-command-open" data-studio-command-open hidden><i class="fas fa-search" aria-hidden="true"></i> Find a page <kbd>Ctrl K</kbd></button>
+  <details class="studio-mobile-menu" open><summary>Workspace navigation</summary><nav>
+  <h2>Workspace</h2>
+  {{ nav('Overview','chart-line','overview','overview',dash_url) }}
+  {{ nav('Action centre','inbox','intelligence','activity',intel_url) }}
+  {{ nav('Status & lifecycle','power-off','settings','lifecycle',manage_url) }}
+  <h2>Competition</h2>
+  {{ nav('Fixtures & schedule','calendar-week','schedule','',schedule_url) }}
+  {{ nav('Stages & playoffs','sitemap','settings','stages',manage_url) }}
+  {{ nav('Standings','ranking-star','overview','standings',dash_url) }}
+  {{ nav('Results & match history','clipboard-list','overview','results',dash_url) }}
+  <h2>Franchises</h2>
+  {{ nav('Teams & owners','users','settings','teams',manage_url) }}
+  {{ nav('Team dynamics','chart-simple','settings','dynamics-panel',manage_url) }}
+  {% if not lp %}{{ nav('Medical & fitness','heart-pulse','settings','medical',manage_url) }}{{ nav('Disciplinary centre','shield-halved','settings','discipline',manage_url) }}{% endif %}
+  <h2>Media & analytics</h2>
+  {{ nav('Statistics','chart-column','overview','statistics',dash_url) }}
+  {{ nav('Intelligence','brain','intelligence','intelligence',intel_url) }}
+  {{ nav('Match graphics','image','settings','graphics',manage_url) }}
+  {{ nav('Broadcast centre','bullhorn','settings','broadcast',manage_url) }}
+  {{ nav('Awards & prizes','medal','settings','awards',manage_url) }}
+  <h2>Administration</h2>
+  {{ nav('Tournament settings','gear','settings','settings',manage_url) }}
+  {{ nav('Playoff venues','location-dot','settings','venues',manage_url) }}
+  {{ nav('Season history','clock-rotate-left','settings','history',manage_url) }}
+  {{ nav('Data & danger zone','database','settings','data',manage_url) }}
+  </nav></details>
+</aside>
+<dialog class="studio-command" data-studio-command><form method="dialog"><div class="studio-command-header"><label>Find a workspace page <input type="search" data-studio-command-search autocomplete="off"></label><button class="btn" type="submit">Close</button></div></form><div data-studio-command-results></div></dialog>

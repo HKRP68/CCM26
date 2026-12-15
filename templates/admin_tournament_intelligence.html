@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ tour.name }} · Tournament Intelligence{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 {% block content %}
+{% set t = tour %}
+{% set studio_page = 'intelligence' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
 <div class="tournament-hero">
   <div class="hero-content">
     <div class="hero-left">
@@ -15,6 +20,7 @@
   </div>
 </div>
 
+<section class="studio-panel" data-studio-panel id="intelligence">
 <section class="card">
   <h2>Features</h2>
   <p>Telegram views use the tournament announcement group. Owners and co-owners can also open their tournaments in the Mini App.</p>
@@ -43,6 +49,8 @@
     <button class="btn btn-primary" type="submit">Save intelligence settings</button>
   </form>
 </section>
+</section>
+<section class="studio-panel" data-studio-panel id="activity">
 {% if activity %}
 <section class="card">
   <h2>Activity and reconciliation</h2>
@@ -70,4 +78,6 @@
   {% endfor %}
 </section>
 {% endif %}
+</section>
+</div></div>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}{{ t.name }} — Manage{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -39,6 +39,10 @@
    tournament's kind rather than assume the league page. #}
 {% set list_ep = 'admin_lp_tournaments_list' if is_lp else 'admin_tournaments_list' %}
 {% set list_label = 'Lets Play Tournaments' if is_lp else 'Tournaments' %}
+{% set studio_page = 'settings' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
 <div class="tour-shell">
   <div class="breadcrumbs">
     <a class="btn" href="{{ url_for('admin_tournament_intelligence', tournament_id=t.id) }}">Tournament Intelligence</a>
@@ -65,13 +69,10 @@
         <a href="{{ url_for(list_ep) }}" class="back-btn"><i class="fas fa-arrow-left"></i> Back</a>
       </div>
     </div>
-    <div class="tour-tabs">
-      <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}"><i class="fas fa-chart-line"></i> Overview</a>
-      <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="active"><i class="fas fa-sliders-h"></i> Manage</a>
-      <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}"><i class="fas fa-calendar-week"></i> Schedule</a>
-    </div>
+    
   </div>
 
+<section class="studio-panel" data-studio-panel id="lifecycle">
   <!-- Lifecycle -->
   <section class="tour-card">
     <h3 style="margin-top:0;">Status & lifecycle</h3>
@@ -106,7 +107,8 @@
     </form>
   </section>
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="graphics">
   <section class="tour-card" id="match-summary-graphics">
     <h3 style="margin-top:0;">Match-summary graphics</h3>
     <p style="color:var(--muted);font-size:.88rem;">Special tournament graphics use your original CMU HTML design: angled team panels, stadium artwork, a gold result banner and the slim POTM strip. Team colours and readable text are applied automatically.</p>
@@ -143,10 +145,11 @@
   </section>
 
   <script src="{{ url_for('static', filename='js/admin-captain-broadcast.js') }}" defer></script>
-
+</section>
+<section class="studio-panel" data-studio-panel id="settings">
   <!-- Settings -->
   <section class="tour-card">
-    <h3 style="margin-top:0;">Settings</h3>
+    <h3 style="margin-top:0;">Tournament settings</h3><p class="studio-muted">Match regulations, competition points, pitches, medical rules and scheduling. Save all settings together.</p>
     <form method="POST">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="save_settings">
@@ -329,7 +332,8 @@
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save settings</button>
     </form>
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="dynamics-panel">
   <section class="tour-card" id="dynamics">
     <h3 style="margin-top:0;">📊 Team Management (Tournament Dynamics)
       {% if not dynamics_master %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
@@ -357,7 +361,8 @@
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save Team Management</button>
     </form>
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="awards">
   <section class="tour-card" id="prize-sharing">
     <h3 style="margin-top:0;">Prize sharing</h3>
     <p style="color:var(--muted);font-size:.88rem;">Owner and co-owners share every prize earned by their team, including Orange Cap, MVP and Winning Captain. Equal shares are the default. Percentages lock when the tournament starts; admins can reopen them to correct the distribution. Whole coins and gems are divided so every share adds up to the full prize.</p>
@@ -520,7 +525,8 @@
     </div>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="teams">
   <!-- Participating teams -->
   <section class="tour-card">
     <h3 style="margin-top:0;">{% if is_lp %}Players ({{ teams|length }}{% if t.max_teams %}/{{ t.max_teams }}{% endif %}){% else %}Participating teams ({{ teams|length }}){% endif %}</h3>
@@ -533,9 +539,9 @@
     </p>
     {% endif %}
     {% if teams %}
-    <div class="team-list">
+    <label class="studio-search">Find a franchise <input type="search" data-studio-team-search placeholder="Search teams"></label><div class="team-list">
       {% for tt in teams %}
-      <div class="team-pill">
+      <details class="studio-team" data-studio-team="{{ tt.name }}"><summary>{{ tt.name }}</summary><div class="team-pill">
         {% if is_lp %}
         {% set u = lp_users.get(tt.user_tg_id) %}
         <span style="min-width:0;">
@@ -620,7 +626,7 @@
         {% if not stages %}<form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>{% endif %}
         </span>
         {% endif %}
-      </div>
+      </div></details>
       {% endfor %}
     </div>
     {% else %}
@@ -667,7 +673,8 @@
     </p>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="discipline">
   {% if strict_panel %}
   <section class="tour-card" id="strict-centre">
     <h3 style="margin-top:0;">🛡 Disciplinary Centre</h3>
@@ -709,7 +716,8 @@
     </div>
   </section>
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="medical">
   <!-- Treatment room -->
   {% if not is_lp %}
   <section class="tour-card">
@@ -786,7 +794,8 @@
     {% endif %}
   </section>
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="stages">
   <!-- Groups (only meaningful for the groups league format) -->
   {% if t.tiebreak == 'nrr_wins_h2h' or t.league_format == 'cross_group_rr' %}
   <section class="tour-card">
@@ -972,7 +981,8 @@
   </section>
 
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="history">
   <!-- Next season -->
   {% if follows %}
   <section class="tour-card">
@@ -1035,10 +1045,11 @@
     <p style="color:var(--muted); font-size:.85rem;">No other seasons yet — this is the first.</p>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="data">
   <!-- Data management -->
-  <section class="tour-card">
-    <h3 style="margin-top:0;">Data management</h3>
+  <section class="tour-card studio-danger">
+    <h3 style="margin-top:0;">Data management &amp; danger zone</h3>
     <div class="lifecycle">
       <form method="POST" style="display:inline;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="recompute_stats"><button class="btn" type="submit">📊 Recompute stats</button></form>
       <form method="POST" style="display:inline;" onsubmit="return confirm('Reset ALL match records, player stats and standings? Team list and settings are kept.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset"><button class="btn" type="submit">♻️ Reset tournament data</button></form>
@@ -1049,7 +1060,8 @@
         <button class="btn danger" type="submit">🗑️ Delete tournament</button></form>
     </div>
   </section>
-</div>
+</section>
+<section class="studio-panel" data-studio-panel id="venues">
 <section class="section-card">
   <h2>Playoff pitches and stadiums</h2>
   <p>Choose these before the tournament. Playoffs always take place at night. Empty selections use the tournament defaults.</p>
@@ -1065,6 +1077,8 @@
     <button class="btn" type="submit">Save playoff conditions</button>
   </form>
 </section>
+</section>
+<section class="studio-panel" data-studio-panel id="broadcast">
 <section class="section-card">
   <h2>📣 Match results and ceremony channels</h2>
   <p>Each result is a scorecard photo with its text as the caption. Super Over scorecards are included in the same media group. Ceremony awards are shared here too.</p>
@@ -1078,4 +1092,7 @@
   {% if channel_posts %}<details><summary>Recent channel deliveries</summary><ul>{% for post in channel_posts %}<li>{{ post.chat_id }} · {{ post.kind }} · {{ post.status }}{% if post.last_error %} — {{ post.last_error }}{% endif %}</li>{% endfor %}</ul></details>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="retry_channel_posts"><button class="btn" type="submit">Retry pending posts</button></form>{% endif %}
 </section>
+</section>
+</div>
+</div></div>
 {% endblock %}

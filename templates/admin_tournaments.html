@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}Challenge League Tournaments{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -34,7 +34,7 @@
   </div>
 </div>
 {% endmacro %}
-<div class="tour-page">
+<div class="tour-page studio-library" data-studio-workspace data-studio-default="library-active">
   <div class="hero-content" style="margin-bottom:.25rem;">
     <div class="hero-left">
       <div class="trophy-badge"><i class="fas fa-trophy"></i>🏆</div>
@@ -49,6 +49,23 @@
     </div>
   </div>
 
+<div class="studio-library-nav"><a href="#library-active">Active &amp; draft</a><a href="#library-create">New tournament</a><a href="#library-history">Season archive</a></div>
+<section class="studio-panel" data-studio-panel id="library-active">
+  <!-- ============ CURRENT ============ -->
+  <section class="section-card">
+    <div class="section-header"><h2 class="section-title"><i class="fas fa-fire"></i> Tournaments</h2></div>
+    {% if current %}
+    <div class="tour-card-grid">
+      {% for t in current %}
+      {{ tour_tile(t, True) }}
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state"><i class="fas fa-trophy"></i><p>No tournaments yet. Select New tournament to get started.</p></div>
+    {% endif %}
+  </section>
+</section>
+<section class="studio-panel" data-studio-panel id="library-create">
   <!-- ============ CREATE ============ -->
   <section class="section-card">
     <div class="section-header">
@@ -65,6 +82,8 @@
       <input type="hidden" name="tour_format" id="tourFormat" value="round_robin">
       <input type="hidden" name="overs" id="oversField" value="20">
 
+<div class="studio-wizard-nav" data-wizard-nav hidden><span data-wizard-step-label aria-live="polite"></span><progress max="5" value="1" data-wizard-progress></progress></div>
+<section data-wizard-step="0" class="studio-wizard-step"><h3>Competition identity</h3>
       <div class="form-grid" style="margin-top:0;">
         <div style="grid-column:span 2;">
           <label>Tournament name</label>
@@ -109,13 +128,15 @@
           </label>
         </div>
       </div>
-
+</section>
+<section data-wizard-step="1" class="studio-wizard-step"><h3>Franchises</h3>
       <!-- Participating teams -->
       <div class="create-section">
         <label>Participating teams (<span id="teamCount">0</span> selected)</label>
         <div class="team-checks" id="team_checks"></div>
       </div>
-
+</section>
+<section data-wizard-step="2" class="studio-wizard-step"><h3>Competition format</h3>
       <!-- Tournament format (structure) -->
       <div class="create-section">
         <label>Tournament format</label>
@@ -170,9 +191,10 @@
           <span class="fmt-desc">Best of 3, 5, or 7 (2 teams only)</span>
         </div>
       </div>
-
+</section>
+<section data-wizard-step="3" class="studio-wizard-step"><h3>Regulations & advanced options</h3>
       <!-- Advanced -->
-      <details class="advanced-toggle">
+      <details class="advanced-toggle" open>
         <summary>⚙️ Advanced settings (points, limits, description)</summary>
         <div class="form-grid">
           <div><label>Max teams</label><input type="number" name="max_teams" value="8"></div>
@@ -236,10 +258,12 @@
           <textarea name="description" rows="2" style="width:100%;" placeholder="Optional"></textarea>
         </div>
       </details>
-
+</section>
+<section data-wizard-step="4" class="studio-wizard-step"><h3>Review &amp; create</h3><p data-wizard-review></p><p>The existing server validation and fixture preview still apply.</p>
       <button class="action-btn accent-btn" type="submit" style="margin-top:1rem;width:auto;padding:.7rem 1.4rem;">
         <i class="fas fa-plus"></i> Create Tournament
       </button>
+</section><div data-wizard-controls hidden class="studio-wizard-controls"><button type="button" class="btn" data-wizard-prev>Back</button><button type="button" class="btn btn-primary" data-wizard-next>Continue</button></div>
     </form>
 
     <script>
@@ -380,21 +404,8 @@
     </div>
     {% endif %}
   </section>
-
-  <!-- ============ CURRENT ============ -->
-  <section class="section-card">
-    <div class="section-header"><h2 class="section-title"><i class="fas fa-fire"></i> Tournaments</h2></div>
-    {% if current %}
-    <div class="tour-card-grid">
-      {% for t in current %}
-      {{ tour_tile(t, True) }}
-      {% endfor %}
-    </div>
-    {% else %}
-    <div class="empty-state"><i class="fas fa-trophy"></i><p>No tournaments yet. Create one above.</p></div>
-    {% endif %}
-  </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="library-history">
   <!-- ============ HISTORY ============ -->
   {% if history %}
   <section class="section-card">
@@ -504,5 +515,6 @@
     </table>
   </section>
   {% endif %}
+</section>
 </div>
 {% endblock %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t.name }} — Overview{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {# Follow the tournament's kind back to its own list page: a Lets Play
@@ -118,6 +118,10 @@
 </div>
 {% endmacro %}
 
+{% set studio_page = 'overview' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
 <div class="tour-page">
   <div class="breadcrumbs">
     <a href="{{ url_for(list_ep) }}">{{ list_label }}</a><span>›</span><span>{{ t.name }}</span>
@@ -148,11 +152,7 @@
       </div>
     </div>
 
-    <div class="tour-tabs">
-      <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}" class="active"><i class="fas fa-chart-line"></i> Overview</a>
-      <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}"><i class="fas fa-sliders-h"></i> Manage</a>
-      <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}"><i class="fas fa-calendar-week"></i> Schedule</a>
-    </div>
+    
 
     <div class="quick-stats">
       <div class="stat-card"><div class="stat-icon played"><i class="fas fa-flag-checkered"></i></div>
@@ -170,8 +170,10 @@
 
   {{ stage_filter(t, stages, stage, 'admin_tournament_dashboard') }}
 
-  <!-- Points table + Schedule -->
-  <div class="dashboard-content">
+<section class="studio-panel" data-studio-panel id="overview">
+<div class="section-card studio-overview"><h2>Competition overview</h2>{% if league_total %}<p>{{ league_played }} of {{ league_total }} league fixtures completed</p><progress max="{{ league_total }}" value="{{ league_played }}"></progress>{% endif %}<div class="studio-shortcuts"><a href="#standings">Standings</a><a href="#fixtures">Fixtures &amp; results</a><a href="#statistics">Player statistics</a><a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}#stages">Stages &amp; playoffs</a><a href="{{ url_for('admin_tournament_intelligence', tournament_id=t.id) }}#activity">Action centre &amp; reconciliation</a></div></div>
+</section>
+<section class="studio-panel" data-studio-panel id="standings">
     <div class="section-card standings-section" id="points-table">
       <div class="section-header"><div>
         <h2 class="section-title"><i class="fas fa-ranking-star"></i> Points Table</h2>
@@ -186,7 +188,8 @@
       {% elif table %}{{ points_rows(table) }}
       {% else %}<div class="empty-state"><i class="fas fa-chart-bar"></i><p>No standings yet.</p></div>{% endif %}
     </div>
-
+</section>
+<section class="studio-panel" data-studio-panel id="fixtures">
     <div class="section-card fixtures-section">
       <div class="section-header"><div>
         <h2 class="section-title"><i class="fas fa-calendar-week"></i> Schedule</h2>
@@ -205,8 +208,8 @@
         <p>No fixtures yet. Generate a schedule on the <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}">Schedule</a> page.</p></div>
       {% endif %}
     </div>
-  </div>
-
+</section>
+<section class="studio-panel" data-studio-panel id="statistics">
   <!-- Leaderboards -->
   <div class="section-card">
     <div class="section-header"><div><h2 class="section-title"><i class="fas fa-star"></i> Tournament Leaders</h2></div></div>
@@ -258,7 +261,8 @@
       {% else %}<div class="empty" style="color:var(--muted);">No player stats yet — recorded from bot-played matches.</div>{% endif %}
     </div>
   </details>
-
+</section>
+<section class="studio-panel" data-studio-panel id="results">
   <!-- Match history -->
   {% if match_cards %}
   <details class="section-card" style="padding:0;">
@@ -277,12 +281,7 @@
     </div>
   </details>
   {% endif %}
+</section>
 </div>
-
-<script>
-(function () {
-  var nextUp = document.querySelector('.fixture-card.next-up');
-  if (nextUp) setTimeout(function () { nextUp.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 400);
-})();
-</script>
+</div></div>
 {% endblock %}
