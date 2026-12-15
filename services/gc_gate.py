@@ -58,6 +58,7 @@ HITFEST_GROUP_COMMANDS = frozenset({
     "hitchallenges", "hitchampions", "hitweekly", "hitpredictstats", "hitreplay",
     "hitsix", "hitcareer", "hitday", "hitcareertop", "hittrain", "hitpitch",
     "hitleague", "htjoin", "htleave", "htstart", "htlive", "htcancel", "httable", "htrecord",
+    "htcaptain", "htpick", "htcupjoin",
 })
 HITFEST_CALLBACK_PREFIXES = ("hf:", "hfr:", "hxt:")
 

@@ -15,7 +15,9 @@ def name(s,tg):
 
 
 def team(s,t):
-    return name(s,int(t)) if s["mode"]=="survival" else f'Team {t}'
+    if s["mode"]=="survival":
+        return name(s,int(t))
+    return s.get("origins",{}).get(str(t),{}).get("name") or f'Team {t}'
 
 
 def card(b):
@@ -31,20 +33,42 @@ def card(b):
         line(f'{len(s["players"])}/{s["size"]*s["count"]} registered · 15-minute lobby')
         rows=[[R.cell("Manager",header=True),R.cell("Team",header=True)]]
         for p in s["players"]:
-            t="Solo" if s["mode"]=="survival" else str(p["team"])
+            t="Solo" if s["mode"]=="survival" else "Draft pool" if p["team"]==0 else team(s,p["team"])
             rows.append([R.cell(p["name"]),R.cell(t)])
             lines.append(p["name"]+" · "+t)
         blocks.append(R.details("▸ Registered managers",[R.table(rows,compact=True,striped=True)]))
-        line("/htjoin" if s["mode"]=="survival" else f'/htjoin <team 1–{s["count"]}>')
+        if s["mode"]=="franchise":
+            line("/htjoin · consent to draft | /htcaptain <team>")
+        elif s["mode"]=="worldcup":
+            line(f'/htcupjoin {b["id"]} in your own group')
+            line("First entrant for each group must be a group administrator.")
+        else:
+            line("/htjoin" if s["mode"]=="survival" else f'/htjoin <team 1–{s["count"]}>')
         line("/htleave · /htstart (host) · /htcancel (host)")
+    elif s["status"]=="draft":
+        t=s["draft_queue"][0]
+        line(f'{team(s,t)} · Captain {name(s,s["captains"][str(t)])}',True)
+        line("120s to pick a consenting manager")
+        rows=[[R.cell("Manager",header=True),R.cell("Pick ID",header=True)]]
+        for p in s["players"]:
+            if p["team"]==0:
+                rows.append([R.cell(p["name"]),R.cell(str(p["tg"]))])
+                lines.append(f'{p["name"]} · {p["tg"]}')
+        blocks.append(R.table(rows,compact=True,striped=True))
+        line("/htpick <ID> or reply to a consenting manager with /htpick")
     elif s["status"]=="active":
         line(f'Round {s["round"]} · Fixture {s["fixture_no"]}' if s["phase"]!="survival" else f'Round {s["round"]} · {len(s["survivors"])} survivors')
         if s.get("match") and s["phase"]!="survival":
             m=s["match"]
             rows=[[R.cell("Team",header=True),R.cell("Runs",header=True,align="right"),R.cell("W",header=True,align="right")]]
+            current=str(E.player(s,s["batter"])["team"])
             for t,r in m["scores"].items():
-                rows.append([R.cell(team(s,t)),R.cell(str(r),align="right"),R.cell(str(m["wickets"][t]),align="right")])
-                lines.append(f'{team(s,t)}: {r}/{m["wickets"][t]}')
+                w=m["wickets"][t]
+                if t==current:
+                    r+=sum(int(x) for x in s["over"] if x!="W")
+                    w+=s["over"].count("W")
+                rows.append([R.cell(team(s,t)),R.cell(str(r),align="right"),R.cell(str(w),align="right")])
+                lines.append(f'{team(s,t)}: {r}/{w}')
             blocks.append(R.table(rows,compact=True,striped=True))
         if s.get("last"):
             d=s["last"]
@@ -53,8 +77,11 @@ def card(b):
         line(f'{name(s,s["batter"])} · {sum(int(x) for x in over if x!="W")}/{over.count("W")} ({len(over)//6}.{len(over)%6})',True)
         line(" · ".join(over+["○"]*(6-len(over))))
         blocks.append(R.divider())
-        line(f'🏏 {name(s,s["batter"])} — '+("✓ Locked" if "bat" in s["locked"] else "Choose shot"))
-        line(f'🎯 {name(s,s["bowler"])} — '+("Prepared delivery" if s["bowler"] is None else "✓ Locked" if "bowl" in s["locked"] else "Choose delivery"))
+        for role,emoji,who in (("bat","🏏",s["batter"]),("bowl","🎯",s["bowler"])):
+            status="Prepared delivery" if who is None else "✓ Locked" if role in s["locked"] else "Choose shot" if role=="bat" else "Choose delivery"
+            n=name(s,who)
+            blocks.append(R.paragraph([emoji+" ",R.mention(n,who) if who is not None and not over else n," — "+status]))
+            lines.append(f'{emoji} {n} — {status}')
         line("40s per ball · /htlive to reopen")
         def buttons(role,items):
             return [[InlineKeyboardButton(x,callback_data=f'hxt:{b["id"]}:{s["seq"]}:{role}:{i}') for i,x in enumerate(items) if i in group]
@@ -106,7 +133,7 @@ async def command(update,context):
                     "/hitleague pvp 3 2\n/hitleague relay 3 2\n"
                     "/hitleague king 3 4\n/hitleague triple 3 3\n"
                     "/hitleague swiss 3 8\n/hitleague league 3 4\n"
-                    "/hitleague knockout 3 8\nTeam formats: managers/team, teams.")
+                    "/hitleague knockout 3 8\n/hitleague franchise 3 4\n/hitleague worldcup 3 4\nTeam formats: managers/team, teams.")
                 return
             mode=context.args[0].lower()
             if mode=="survival" and len(context.args)==2:
@@ -116,6 +143,23 @@ async def command(update,context):
             else:
                 raise E.RuleError("See /hitleague for syntax")
             b=await asyncio.to_thread(S.create,chat,u.id,mode,size,count)
+        elif cmd=="/htcupjoin":
+            if len(context.args)!=1:
+                raise E.RuleError("Use /htcupjoin <World Cup ID> in the group you represent")
+            cup=await asyncio.to_thread(S.load_by_id,int(context.args[0]))
+            if not cup or cup["state"]["mode"]!="worldcup" or cup["status"]!="registration":
+                raise E.RuleError("No open World Cup with that ID")
+            # Verify administrator status for the first entrant; existing groups
+            # can add their own members through a real update in that group.
+            existing=any(v["chat"]==chat for v in cup["state"]["origins"].values())
+            admin=False
+            if not existing:
+                member=await context.bot.get_chat_member(chat,u.id)
+                admin=member.status in ("creator","administrator")
+            b=await asyncio.to_thread(S.change,cup["chat"],cup["id"],u.id,"cupjoin",
+                                      p,chat,update.effective_chat.title or "Group",admin)
+            await update.effective_message.reply_text(f'Joined World Cup #{b["id"]}. Live fixtures take place in the host group; join it before the tournament starts.')
+            return
         else:
             eid=int(context.args[0]) if cmd in ("/httable","/htrecord") and context.args else None
             b=await asyncio.to_thread(S.load,chat,eid)
@@ -128,8 +172,26 @@ async def command(update,context):
                 await record(context.bot,b)
                 return
             if cmd!="/htlive":
-                action={"/htjoin":"join","/htleave":"leave","/htstart":"start","/htcancel":"cancel"}[cmd]
-                args=(p,int(context.args[0]) if context.args else 0) if action=="join" else ()
+                action={"/htjoin":"join","/htcaptain":"join","/htleave":"leave","/htstart":"start","/htcancel":"cancel","/htpick":"pick"}[cmd]
+                if cmd=="/htcaptain" and (b["state"]["mode"]!="franchise" or len(context.args)!=1 or int(context.args[0])<1):
+                    raise E.RuleError("Use /htcaptain <franchise number> in a franchise lobby")
+                if action=="join":
+                    args=(p,int(context.args[0]) if context.args else 0)
+                elif action=="pick":
+                    reply=update.effective_message.reply_to_message
+                    target=reply.from_user.id if reply and reply.from_user else int(context.args[0]) if context.args else None
+                    if target is None:
+                        raise E.RuleError("Use /htpick <ID> or reply to a manager")
+                    args=(target,)
+                else:
+                    args=()
+                if action=="start" and b["state"]["mode"]=="worldcup" and b["state"]["owner"]==u.id:
+                    # All actual fixtures use one host chat. Fail closed if
+                    # someone cannot receive and interact with host controls.
+                    for entrant in b["state"]["players"]:
+                        member=await context.bot.get_chat_member(chat,entrant["tg"])
+                        if member.status in ("left","kicked") or (member.status=="restricted" and not member.is_member):
+                            raise E.RuleError(f'{entrant["name"]} must join the host group before start')
                 b=await asyncio.to_thread(S.change,chat,b["id"],u.id,action,*args)
         await show(context.bot,b)
     except (E.RuleError,ValueError) as exc:
@@ -159,6 +221,19 @@ async def callback(update,context):
 
 async def table(bot,b):
     s=b["state"]
+    if s["mode"]=="survival":
+        scores=s.get("round_scores",{})
+        if not scores and s["survival_history"]:
+            scores=s["survival_history"][-1]["scores"]
+        rows=[[R.cell("Manager",header=True),R.cell("Runs",header=True)]]
+        lines=[]
+        for t,r in sorted(scores.items(),key=lambda x:-x[1]):
+            n=name(s,int(t))
+            rows.append([R.cell(n),R.cell(str(r),align="right")])
+            lines.append(f'{n}: {r}')
+        await R.send_rich_message(bot,b["chat"],[R.heading("HITSIX · SURVIVAL SCORES",3),R.table(rows,compact=True,striped=True)],
+                                  "<b>HITSIX · SURVIVAL SCORES</b>\n"+"\n".join(html.escape(x) for x in lines))
+        return
     rows=[[R.cell("Team",header=True),R.cell("P",header=True),R.cell("W",header=True),
            R.cell("Pts",header=True),R.cell("Diff",header=True)]]
     lines=[]
@@ -198,7 +273,7 @@ async def sweep(context):
 
 
 def register(app):
-    app.add_handler(CommandHandler(["hitleague","htjoin","htleave","htstart","htlive","htcancel","httable","htrecord"],
+    app.add_handler(CommandHandler(["hitleague","htjoin","htleave","htstart","htlive","htcancel","httable","htrecord","htcaptain","htpick","htcupjoin"],
                                    command,filters=filters.ChatType.GROUPS))
     app.add_handler(CallbackQueryHandler(callback,pattern=r"^hxt:"))
     if app.job_queue:

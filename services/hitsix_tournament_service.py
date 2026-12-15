@@ -3,6 +3,8 @@ import json
 import secrets
 import time
 from sqlalchemy.exc import IntegrityError
+
+BOOT_AT=int(time.time())
 from database import get_session
 from models_hitsix import HitSixTournament as Row
 from services import hitsix_tournament as E
@@ -67,6 +69,9 @@ def change(chat,event_id,actor,action,*args):
                 return None
             if s["status"] in ("registration","draft"):
                 s.update(status="cancelled",note="Registration or draft expired")
+            elif row.deadline < BOOT_AT:
+                # Restore a fresh clock after confirmed process downtime.
+                row.deadline=now+E.CLOCK
             else:
                 E.timeout(s)
         elif action=="cancel":

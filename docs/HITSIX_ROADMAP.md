@@ -65,9 +65,14 @@ Host /htstart once full, /htcancel; /htlive, /httable, /htrecord [event_id].
   toss, persistent team identity, automated calendar, per-manager stats
   materialization or full replay UI yet. All users have the same probabilities.
   No HT, XP, RP, CXP, coins, gems or roster writes.
-- F (not implemented): consent-based franchise manager draft, global group
-  qualification, cross-chat fixtures, captaincy permissions, invitations,
-  persistent squads, separate host rights, roster locks and audit.
+- F: /hitleague franchise 3 4, /htcaptain <team>, /htjoin to consent to
+  the draft, /htstart to initiate snake draft, /htpick <ID> (or reply) by
+  the current captain. Final pick starts the league. No auction purse, trading,
+  or forced recruitment. /hitleague worldcup 3 4 creates a host-group event;
+  /htcupjoin <event_id> from each originating group. The first member must be
+  a group administrator. All matches run in the host group, with membership
+  checked on start. No automatic qualifiers or mirrored cross-chat fixtures
+  yet. Group and franchise squads are event-scoped, not persistent clubs.
 - No new environment variable. Additive table on boot. Test all modes,
   concurrent callbacks, restart/timeout, old HitFest admission and rich display
   before deploying. Database row locking requires PostgreSQL for production.
