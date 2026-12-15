@@ -164,6 +164,12 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
             elif action=="cupjoin":
                 E.cup_join(s,p,*args[1:])
             elif action=="pick":
+                if admin:
+                    if s["status"]!="draft":
+                        raise E.RuleError("Draft not active")
+                    # Audited website commissioner pick, not a player callback.
+                    actor=s["captains"][str(s["draft_queue"][0])]
+                    s.setdefault("commissioner_picks",[]).append(dict(team=s["draft_queue"][0],target=args[0],at=now))
                 E.draft_pick(s,actor,args[0])
             elif action=="leave":
                 E.leave(s,actor)

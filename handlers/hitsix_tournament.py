@@ -17,12 +17,12 @@ def name(s,tg):
 def team(s,t):
     if s["mode"]=="survival":
         return name(s,int(t))
-    return s.get("origins",{}).get(str(t),{}).get("name") or f'Team {t}'
+    return s.get("origins",{}).get(str(t),{}).get("name") or s.get("team_names",{}).get(str(t)) or f'Team {t}'
 
 
 def card(b):
     s=b["state"]
-    title=f'🏆 HITSIX · {s["mode"].upper()} #{b["id"]}'
+    title=f'🏆 HITSIX · {s.get("title",s["mode"].upper())} #{b["id"]}'
     lines=[]
     blocks=[R.heading(title,3)]
     def line(x,bold=False):
@@ -30,7 +30,7 @@ def card(b):
         blocks.append(R.paragraph(R.bold(x) if bold else x))
     markup=None
     if s["status"]=="registration":
-        line(f'{len(s["players"])}/{s["size"]*s["count"]} registered · 15-minute lobby')
+        line(f'{len(s["players"])}/{s["size"]*s["count"]} registered · /htlive to refresh')
         rows=[[R.cell("Manager",header=True),R.cell("Team",header=True)]]
         for p in s["players"]:
             t="Solo" if s["mode"]=="survival" else "Draft pool" if p["team"]==0 else team(s,p["team"])
@@ -56,6 +56,12 @@ def card(b):
                 lines.append(f'{p["name"]} · {p["tg"]}')
         blocks.append(R.table(rows,compact=True,striped=True))
         line("/htpick <ID> or reply to a consenting manager with /htpick")
+    elif s["status"]=="paused":
+        line("⏸ Gameplay paused · awaiting organizer release",True)
+        line(f'Fixture {s["fixture_no"]} · Saved ball {s["seq"]}')
+        if s.get("resume_at"):
+            from datetime import datetime, timezone
+            line("Scheduled release: "+datetime.fromtimestamp(s["resume_at"],timezone.utc).strftime("%d %b %Y %H:%M UTC"))
     elif s["status"]=="active":
         line(f'Round {s["round"]} · Fixture {s["fixture_no"]}' if s["phase"]!="survival" else f'Round {s["round"]} · {len(s["survivors"])} survivors')
         if s.get("match") and s["phase"]!="survival":
@@ -277,7 +283,56 @@ async def record(bot,b):
                               "<b>HITSIX · FIXTURES</b>\n"+"\n".join(html.escape(x) for x in lines))
 
 
+async def drain_website(context):
+    from services import hitsix_tournament_admin as A
+    for _ in range(5):
+        a=await asyncio.to_thread(A.claim)
+        if not a:
+            break
+        b=None
+        try:
+            p=a["params"]
+            if a["action"]=="create":
+                member=await context.bot.get_chat_member(a["chat"],p["owner"])
+                if member.status not in ("creator","administrator"):
+                    raise E.RuleError("Selected Telegram host must be a group administrator")
+                b=await asyncio.to_thread(S.create,a["chat"],p["owner"],p["mode"],p["size"],p["count"],
+                                          title=p["title"],registration_minutes=p["minutes"],
+                                          manual_release=p["manual"])
+            else:
+                current=await asyncio.to_thread(S.load,a["chat"],a["event_id"])
+                if not current or current["revision"]!=a["revision"]:
+                    raise E.RuleError("Tournament changed; refresh the admin page")
+                args=p.get("args",[])
+                if a["action"]=="start" and current["state"]["mode"]=="worldcup":
+                    for entrant in current["state"]["players"]:
+                        member=await context.bot.get_chat_member(a["chat"],entrant["tg"])
+                        if member.status in ("left","kicked") or (member.status=="restricted" and not member.is_member):
+                            raise E.RuleError(f'{entrant["name"]} must join the host group')
+                    args=[a["revision"]]
+                b=await asyncio.to_thread(S.change,a["chat"],a["event_id"],0,a["action"],*args,
+                                          admin=True,expected_revision=a["revision"])
+        except (E.RuleError,ValueError) as exc:
+            await asyncio.to_thread(A.finish,a["id"],"failed",str(exc))
+            continue
+        except Exception:
+            logger.exception("HitSix website action failed")
+            await asyncio.to_thread(A.finish,a["id"],"uncertain","Check saved event state before retrying")
+            continue
+        try:
+            await show(context.bot,b)
+        except Exception:
+            logger.exception("HitSix website action committed; Telegram render failed")
+            await asyncio.to_thread(A.finish,a["id"],"done","State saved; Telegram render failed. Use refresh or /htlive.",b["id"])
+        else:
+            await asyncio.to_thread(A.finish,a["id"],"done","Saved and published",b["id"])
+
+
 async def sweep(context):
+    try:
+        await drain_website(context)
+    except Exception:
+        logger.exception("HitSix website queue unavailable")
     for chat,bid in await asyncio.to_thread(S.due):
         try:
             b=await asyncio.to_thread(S.change,chat,bid,None,"tick")
