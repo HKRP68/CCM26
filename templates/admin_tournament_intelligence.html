@@ -51,6 +51,7 @@
 </section>
 </section>
 <section class="studio-panel" data-studio-panel id="activity">
+{% if not activity and not report %}<section class="card"><h2>Action centre</h2><p>No activity report is available. Check the tournament intelligence configuration.</p><a href="#intelligence">Intelligence settings</a></section>{% endif %}
 {% if activity %}
 <section class="card">
   <h2>Activity and reconciliation</h2>

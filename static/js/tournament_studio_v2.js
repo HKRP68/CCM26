@@ -7,9 +7,17 @@
   const links = [...workspace.querySelectorAll('[data-studio-link], .studio-library-nav a')];
   const getHash = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch (_) { return ''; } };
   const defaultPanel = workspace.dataset.studioDefault || (panels.find(p => p.id === 'settings') || panels[0])?.id;
+  // Restore the section after a successful same-page POST redirect, once.
+  const resumeKey = 'cmu-studio-return:' + location.pathname;
+  let resume = '';
+  try {
+    resume = sessionStorage.getItem(resumeKey) || '';
+    sessionStorage.removeItem(resumeKey);
+  } catch (_) { /* storage may be disabled */ }
   function showPanel() {
     if (!panels.length) return;
-    const hash = getHash();
+    const hash = getHash() || resume;
+    resume = '';
     const target = hash && document.getElementById(hash);
     const chosen = target?.closest('[data-studio-panel]') || panels.find(p => p.id === defaultPanel) || panels[0];
     for (const p of panels) p.hidden = p !== chosen;
@@ -17,6 +25,7 @@
       if (link.hash === '#' + chosen.id) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
     }
     if (target && target !== chosen && chosen.contains(target)) requestAnimationFrame(() => target.scrollIntoView({block:'start'}));
+    if (hash && !getHash() && target && chosen) history.replaceState(null, '', '#' + encodeURIComponent(hash));
   }
   showPanel(); window.addEventListener('hashchange', showPanel);
   const mobile = workspace.querySelector('.studio-mobile-menu');
@@ -84,8 +93,19 @@
   }
   workspace.addEventListener('invalid',e=>{let p=e.target.parentElement;while(p&&p!==workspace){if(p.tagName==='DETAILS')p.open=true;p=p.parentElement;}},true);
   // Warn only for edited text/select fields. Immediate-submit controls clear on submit.
-  let dirty=false;
-  workspace.addEventListener('input',e=>{if(e.target.form && !e.target.closest('[data-studio-command]'))dirty=true;});
-  workspace.addEventListener('submit',()=>{dirty=false;});
-  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+  const dirtyForms = new Set();
+  workspace.addEventListener('input', e => {
+    const field = e.target;
+    if (field.form && !field.closest('[data-studio-command]') && !/\.submit\s*\(/.test(field.getAttribute('onchange') || '')) dirtyForms.add(field.form);
+  });
+  workspace.addEventListener('reset', e => dirtyForms.delete(e.target));
+  workspace.addEventListener('submit', e => {
+    if (e.defaultPrevented) return;
+    dirtyForms.delete(e.target);
+    const section = e.target.closest('[data-studio-panel]');
+    if (section && e.target.method.toLowerCase() === 'post') {
+      try { sessionStorage.setItem(resumeKey, section.id); } catch (_) {}
+    }
+  });
+  window.addEventListener('beforeunload',e=>{if(dirtyForms.size){e.preventDefault();e.returnValue='';}});
 })();

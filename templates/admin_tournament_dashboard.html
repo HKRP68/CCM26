@@ -263,6 +263,7 @@
   </details>
 </section>
 <section class="studio-panel" data-studio-panel id="results">
+  {% if not match_cards %}<div class="section-card"><h2>Match history</h2><p>No completed matches recorded.</p></div>{% endif %}
   <!-- Match history -->
   {% if match_cards %}
   <details class="section-card" style="padding:0;">

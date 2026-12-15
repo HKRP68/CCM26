@@ -675,6 +675,7 @@
   </section>
 </section>
 <section class="studio-panel" data-studio-panel id="discipline">
+  {% if not strict_panel %}<div class="tour-card"><h3>Disciplinary centre</h3><p>Strict daily participation is not active or no review data is available. Configure the rule in <a href="#settings">Tournament settings</a>.</p></div>{% endif %}
   {% if strict_panel %}
   <section class="tour-card" id="strict-centre">
     <h3 style="margin-top:0;">🛡 Disciplinary Centre</h3>
