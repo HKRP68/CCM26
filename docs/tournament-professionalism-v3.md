@@ -29,6 +29,11 @@ centre, staffing, manager reliability score, or new paid advantages.
 - The report uses the actual stored daily snapshot and current fixture release/stage eligibility, not the entire schedule. It distinguishes open, live, completed, withdrawn and currently locked fixtures, including explicit no-matchday and bye states. No later release is silently added to the daily quota. A completed quota makes remaining fixtures optional.
 - Owner-locked Refresh, Close, fixture pagination and play instructions use native rich messages with separate inline keyboards. Only a current manager may tag an eligible opponent in the configured tournament group; each tap revalidates the day and fixture, uses the existing per-team 60-second /tagteam cooldown and contacts only that opponent. The normal tournament command still starts the match; no automatic game creation or acceptance.
 
+## Daily schedule and deadline alerts
+
+- /ctschedule [#TOUR] shows all daily obligations and expandable eligible fixture lists. /cttoday, /ctactivity and the main /ctour, /ctfixtures and /cttable views show the stored daily deadline and current tracked round/batch deadline separately. No fixture-specific due time is invented.
+- The existing tournament watch posts a schedule when a matchday snapshot exists, in the configured announcement group (set with /tsetchat; no automatic daily notices until a group is configured). Pending teams receive manager mentions and best-effort DMs, then six-hour and two-hour reminders only while pending. Persisted markers prevent duplicate scheduling; no alert is sent merely for reading a command. Delivery is best effort (bot must be able to message each manager), not proof of receipt or fault. Existing round deadline alerts remain unchanged.
+
 ## Interactive discipline administration
 
 - /ctstrict opens a native rich, owner-locked admin panel. Choose a tournament, view pending reviews, warnings/history, restricted managers or today, then select the case and manager, reason and confirm. /ctstrict help retains advanced command syntax. Panels expire after 15 minutes; stale buttons cannot mutate an updated decision.

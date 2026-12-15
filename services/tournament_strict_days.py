@@ -78,24 +78,6 @@ def tick(session, tour, now):
         if review:
             posts.append(f"⚠️ <b>Daily participation review</b> · {escape(tour.name)}\n"
                          f"{review} missed obligation(s) need verified admin review. /ctactivity #{tour.id}")
-    # A persisted reminder mark prevents repeated reminders on every watch tick.
-    # Only current, still-unfulfilled obligations are listed; never infer fault.
-    if tour.announce_chat_id and timedelta(0) < deadline - now <= timedelta(hours=2):
-        waiting = (session.query(TournamentStrictDay)
-                   .filter_by(tournament_id=tour.id, day_key=day, status="pending",
-                              reminder_sent_at=None).with_for_update().all())
-        names = {t.id: t.name for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
-        due = []
-        for row in waiting:
-            if decision(session, row, now).status == "pending":
-                row.reminder_sent_at = now
-                due.append(names.get(row.team_id, "Team"))
-        if due:
-            for i in range(0, len(due), 15):
-                roster = "\n".join(f"🕒 {escape(name)} — 0/1" for name in due[i:i+15])
-                posts.append(f"⏰ <b>Daily match reminder</b> · {escape(tour.name)}\n"
-                             f"Complete one released fixture before midnight IST.\n\n"
-                             f"{roster}\n\n/cttoday #{tour.id} · /ctactivity #{tour.id}")
     existing = (session.query(TournamentStrictDay)
                 .filter_by(tournament_id=tour.id, day_key=day).first())
     if existing is not None or deadline - now < timedelta(hours=6):
@@ -128,10 +110,7 @@ def tick(session, tour, now):
             session.flush()
     except IntegrityError:
         return posts
-    if teams:
-        posts.append(f"🏏 <b>Strict matchday {day} · IST</b>\n{escape(tour.name)}\n"
-                     f"{sum(bool(v) for v in teams.values())} teams have released fixtures. "
-                     "Complete one today. /ctactivity #" + str(tour.id))
+    # The watch's notification service posts the persisted matchday schedule.
     return posts
 
 

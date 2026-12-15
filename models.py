@@ -3962,6 +3962,8 @@ class TournamentStrictDay(Base):
     decided_by = Column(BigInteger, nullable=True)
     decided_by_web = Column(String(150), nullable=True)
     decided_at = Column(DateTime, nullable=True)
+    schedule_sent_at = Column(DateTime, nullable=True)
+    early_reminder_sent_at = Column(DateTime, nullable=True)
     reminder_sent_at = Column(DateTime, nullable=True)
     note = Column(String(500), nullable=True)
 

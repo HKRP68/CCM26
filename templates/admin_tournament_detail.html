@@ -291,6 +291,12 @@
                  value="{{ t.round_hours or '' }}" placeholder="blank = no deadline">
           <small style="color:var(--muted);">Reminders 24h &amp; 2h before; admins are alerted when time runs out — nothing is simulated automatically.
             {% if t.round_deadline_at %}Current deadline {{ t.round_deadline_at|ist('%d %b %Y, %H:%M') }}.{% endif %}</small></div>
+        {% if t.strict_daily_enabled %}
+        <div><label>Daily matchday alerts</label>
+          <p>Daily deadline: midnight IST. Pending teams are notified 6h and 2h before.</p>
+          <small>{% if t.announce_chat_id %}Announcement group ID: {{ t.announce_chat_id }}{% else %}No announcement group configured.{% endif %} Run <code>/tsetchat #{{ t.id }}</code> in the tournament group. Schedule: <code>/ctschedule #{{ t.id }}</code>.</small>
+        </div>
+        {% endif %}
       </div>
       <div style="margin-top:.6rem;">
         <label>⭐ Rating rule — every XI must include at least N players rated X or lower</label>

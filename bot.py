@@ -1816,6 +1816,8 @@ def main():
         app.add_handler(CommandHandler("ctactivity", ctactivity_handler))
         from handlers.tournament_today import cttoday_handler, cttoday_callback
         app.add_handler(CommandHandler("cttoday", cttoday_handler))
+        from handlers.tournament_daily_schedule import ctschedule_handler
+        app.add_handler(CommandHandler("ctschedule", ctschedule_handler))
         app.add_handler(CallbackQueryHandler(cttoday_callback, pattern=r"^ctd:"))
         app.add_handler(CommandHandler("ctfitness", ctfitness_handler))
         app.add_handler(CommandHandler("ctstrict", ctstrict_handler))

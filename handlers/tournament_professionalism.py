@@ -43,7 +43,10 @@ def _activity(args):
         for row, team in rows:
             status = daily.decision(session, row, now).status if row.status == "pending" else row.status
             entries.append((team.name, status, row.card))
-        return cards.activity_card(tour.name, day, entries)
+        from services.tournament_daily_notices import deadline_lines
+        deadlines = deadline_lines(session, tour, rows[0][0], now,
+                                   include_round=day == daily.window(now)[0])
+        return cards.activity_card(tour.name, day, entries, deadlines=deadlines)
 
 
 def _fitness(args, viewer):
