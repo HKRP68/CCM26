@@ -30,3 +30,44 @@
 6. Cross-group leagues and championships with comparable scoring and qualification.
 7. HT only for verified eligible Ranked HitFest podiums; transactional ledger, global caps, anti-collusion, pending settlement, confirmed purchases and cosmetics.
 8. Standalone Mini App, signed Telegram initData, backend API, 3:2 Telegram card, Profile V2, store, wallet, fair play. Decide service/database split before deployment.
+
+
+## Phase 2.5 — local tournament beta
+Commands: /hitleague (help); /hitleague survival 16; /hitleague pvp 3 2;
+ /hitleague relay 3 2; /hitleague king 3 4; /hitleague triple 3 3;
+ /hitleague swiss 3 8; /hitleague league 3 4; /hitleague knockout 3 8.
+Team format arguments: managers/team, number of teams. Register with /htjoin
+(for Survival), /htjoin 1 etc. for team selection. /htleave before start.
+Host /htstart once full, /htcancel; /htlive, /httable, /htrecord [event_id].
+- A: survival 4–64, half eliminated, equal prepared AI bowling, cutoff tie-break
+  and a two-person human-controlled final. Repeated unresolved ties advance
+  together or yield shared champions.
+- B: two teams 2–11 managers each; registration order maps opposing roles.
+  Equal full innings quotas, six legal balls or two wickets per manager, no
+  early chase finish or extras in this first version.
+- C: king queue, each challenger once; relay is equal-quota team PvP with
+  cumulative scores (no probability-changing momentum yet).
+- D: triple six-leg rotation; Swiss 4/8 teams, exact pairing minimizes rematches.
+- E: single round robin + seeded top-four playoffs, Swiss + top-four playoffs,
+  and knockout. Standings use points, aggregate run difference, runs, team ID
+  for deterministic seeding (not NRR). Tied elimination fixtures replay up to
+  three times, then a tied final shares its result or event ends unresolved.
+- Shared versioned JSON state, PostgreSQL row lock, persisted shot/bowling
+  choices, one-use delivery sequence, ownership validation, no pending selection
+  in public cards. 40s committed clock, five automatic selections per manager per
+  event, sixth abandons event instead of fabricating a result. Registration
+  expires after 15 min. /htlive restores current controls.
+- Tournament joins use existing CMU user busy checks; existing HitFest lock
+  readers also see local tournament slots. Entrants stay reserved for the whole
+  event. Cross-table simultaneous chat admissions are not fully serialized;
+  verify production concurrency and interaction with existing match gates.
+- Local beta: no actual elite cricketer allocation, captain ordering, substitutes,
+  toss, persistent team identity, automated calendar, per-manager stats
+  materialization or full replay UI yet. All users have the same probabilities.
+  No HT, XP, RP, CXP, coins, gems or roster writes.
+- F (not implemented): consent-based franchise manager draft, global group
+  qualification, cross-chat fixtures, captaincy permissions, invitations,
+  persistent squads, separate host rights, roster locks and audit.
+- No new environment variable. Additive table on boot. Test all modes,
+  concurrent callbacks, restart/timeout, old HitFest admission and rich display
+  before deploying. Database row locking requires PostgreSQL for production.
