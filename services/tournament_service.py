@@ -340,6 +340,8 @@ def reset_tournament(session, tournament_id):
         injury_service.clear_for_tournament(session, tid)
     except Exception:
         logger.exception("Clearing injuries failed for tournament %s", tid)
+    from models import TournamentStrictDay
+    session.query(TournamentStrictDay).filter_by(tournament_id=tid).delete(synchronize_session=False)
     for tt in session.query(TournamentTeam).filter_by(tournament_id=tid).all():
         tt.played = tt.won = tt.lost = tt.tied = tt.no_result = tt.points = 0
         tt.runs_for = tt.balls_for = tt.runs_against = tt.balls_against = 0

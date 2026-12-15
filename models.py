@@ -3179,6 +3179,8 @@ class Tournament(Base):
     # Percentage chance, per team per completed match, that somebody picks up an
     # injury. 0 turns generation off while leaving existing injuries in force.
     injury_chance = Column(Integer, default=12, nullable=False)
+    workload_injuries_enabled = Column(Boolean, default=False, server_default=text("false"), nullable=False)
+    strict_daily_enabled = Column(Boolean, default=False, server_default=text("false"), nullable=False)
     # The hard ceiling on how many matches a single injury may rule a player out
     # for. Clamped to 1..5 when read; 3 is the default the severity ladder is
     # built around.
@@ -3942,6 +3944,24 @@ class StatsSeasonPlayer(Base):
     best_bowl_runs = Column(Integer, default=-1, nullable=False)
 
     season = relationship("StatsSeason", back_populates="players")
+
+
+class TournamentStrictDay(Base):
+    """Snapshot of the released daily obligations; no guilt inferred from silence."""
+    __tablename__ = "tournament_strict_days"
+
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    team_id = Column(Integer, ForeignKey("tournament_teams.id", ondelete="CASCADE"), primary_key=True)
+    day_key = Column(String(10), primary_key=True)
+    due_json = Column(Text, nullable=False)
+    opened_at = Column(DateTime, nullable=False)
+    deadline_at = Column(DateTime, nullable=False, index=True)
+    status = Column(String(20), default="pending", nullable=False)
+    card = Column(String(20), default="none", nullable=False)
+    offender_tg_id = Column(BigInteger, nullable=True, index=True)
+    decided_by = Column(BigInteger, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    note = Column(String(500), nullable=True)
 
 
 class TournamentInjury(Base):
