@@ -8,6 +8,7 @@ inference is made; bot admins must confirm a responsible manager and evidence.
 from datetime import datetime, timedelta
 from html import escape
 import json
+from hashlib import sha256
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
@@ -77,6 +78,24 @@ def tick(session, tour, now):
         if review:
             posts.append(f"⚠️ <b>Daily participation review</b> · {escape(tour.name)}\n"
                          f"{review} missed obligation(s) need verified admin review. /ctactivity #{tour.id}")
+    # A persisted reminder mark prevents repeated reminders on every watch tick.
+    # Only current, still-unfulfilled obligations are listed; never infer fault.
+    if timedelta(0) < deadline - now <= timedelta(hours=2):
+        waiting = (session.query(TournamentStrictDay)
+                   .filter_by(tournament_id=tour.id, day_key=day, status="pending",
+                              reminder_sent_at=None).with_for_update().all())
+        names = {t.id: t.name for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
+        due = []
+        for row in waiting:
+            if decision(session, row, now).status == "pending":
+                row.reminder_sent_at = now
+                due.append(names.get(row.team_id, "Team"))
+        if due:
+            for i in range(0, len(due), 15):
+                roster = "\n".join(f"🕒 {escape(name)} — 0/1" for name in due[i:i+15])
+                posts.append(f"⏰ <b>Daily match reminder</b> · {escape(tour.name)}\n"
+                             f"Complete one released fixture before midnight IST.\n\n"
+                             f"{roster}\n\n/ctactivity #{tour.id}")
     existing = (session.query(TournamentStrictDay)
                 .filter_by(tournament_id=tour.id, day_key=day).first())
     if existing is not None or deadline - now < timedelta(hours=6):
@@ -124,7 +143,17 @@ def rows_for_day(session, tour, day):
             .order_by(TournamentTeam.name).all())
 
 
-def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, now=None):
+def row_version(row):
+    """Opaque optimistic revision for buttons/forms, not an authorization token."""
+    values = (row.tournament_id, row.team_id, row.day_key, row.due_json,
+              row.opened_at, row.deadline_at, row.status, row.card,
+              row.offender_tg_id, row.decided_at, row.decided_by,
+              getattr(row, "decided_by_web", None))
+    return sha256(repr(values).encode()).hexdigest()[:24]
+
+
+def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, now=None,
+               *, expected_version=None, web_actor=None, expected_prior=None):
     """Record a bot-admin decision, once per team/day; exemption can reverse it."""
     from services import tournament_service as ts
 
@@ -135,14 +164,21 @@ def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, 
     session.query(Tournament).filter_by(id=tour.id).with_for_update().one()
     row = (session.query(TournamentStrictDay)
            .filter_by(tournament_id=tour.id, team_id=team_id, day_key=day)
-           .with_for_update().one_or_none())
+           .populate_existing().with_for_update().one_or_none())
     team = session.get(TournamentTeam, team_id)
-    if row is None or team is None:
+    if row is None or team is None or team.tournament_id != tour.id:
         raise ValueError("No matching daily obligation.")
+    if expected_version is not None and row_version(row) != expected_version:
+        raise ValueError("This review changed. Refresh the panel and check it again.")
     if action == "excuse":
+        if row.status not in ("pending", "review", "missed"):
+            raise ValueError("This obligation is already resolved.")
+        if row.status != "missed" and decision(session, row, now).status not in ("pending", "review"):
+            raise ValueError("This obligation no longer needs an exemption.")
         row.status, row.card, row.offender_tg_id = "excused", "none", None
     elif action == "confirm":
-        if row.decided_at is not None or now < row.deadline_at:
+        if (row.decided_at is not None or now < row.deadline_at
+                or not tour.is_active or tour.status != "active"):
             raise ValueError("This obligation is not open for disciplinary review.")
         if decision(session, row, now).status != "review":
             raise ValueError("No unresolved missed obligation.")
@@ -150,6 +186,8 @@ def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, 
             raise ValueError("The responsible Telegram ID must belong to this franchise.")
         prior = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id,
                   team_id=team_id, status="missed").count())
+        if expected_prior is not None and prior != expected_prior:
+            raise ValueError("Offence count changed. Reopen this review.")
         row.status = "missed"
         row.card = ("yellow" if prior == 0 else "final_warning" if prior == 1
                     else "tournament_only" if prior == 2 else "admin_review")
@@ -157,8 +195,10 @@ def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, 
     else:
         raise ValueError("Use confirm or excuse.")
     row.decided_at, row.decided_by, row.note = now, actor, note.strip()
+    row.decided_by_web = str(web_actor)[:150] if web_actor is not None else None
+    who = f"web:{row.decided_by_web}" if web_actor is not None else f"telegram:{actor}"
     session.add(AdminLog(action="strict_daily_" + action, target_type="tournament_team",
-                         target_id=team_id, detail=f"{day} · {row.card} · {note}"[:500]))
+                         target_id=team_id, detail=f"{who} · {day} · {row.card} · {note}"[:500]))
     session.flush()
     return row
 
@@ -178,22 +218,30 @@ def active_restriction(session, telegram_id, now=None):
                     Tournament.strict_daily_enabled.is_(True),
                     Tournament.is_active.is_(True), Tournament.status == "active",
                     TournamentStrictDay.deadline_at <= now).all())
-    for row in rows:
-        from services.tournament_service import team_member_ids
-        team = session.get(TournamentTeam, row.team_id)
-        if team is None or telegram_id not in team_member_ids(team):
-            continue
-        later = (session.query(TournamentMatch).filter_by(tournament_id=row.tournament_id, status="completed")
-                 .filter(TournamentMatch.completed_at >= row.deadline_at,
-                         TournamentMatch.completed_at <= now,
-                         TournamentMatch.is_simulated.is_(False),
-                         or_(TournamentMatch.team1_id == row.team_id,
-                             TournamentMatch.team2_id == row.team_id)).all())
-        if any(human_result(fx) for fx in later):
-            continue
-        ids, fixtures = _due_rows(session, row)
-        if any(fid in fixtures and fixtures[fid].status in ("scheduled", "live")
+    return next((row for row in rows if row_restricted(session, row, now)), None)
+
+
+def row_restricted(session, row, now=None):
+    """Whether this specific red card is still enforcing a restriction."""
+    from services.tournament_service import team_member_ids
+    now = now or datetime.utcnow()
+    if (row.status != "missed" or row.card != "tournament_only"
+            or row.deadline_at > now or row.offender_tg_id is None):
+        return False
+    tour = session.get(Tournament, row.tournament_id)
+    team = session.get(TournamentTeam, row.team_id)
+    if (not enabled(tour) or not tour.is_active or tour.status != "active"
+            or team is None or row.offender_tg_id not in team_member_ids(team)):
+        return False
+    later = (session.query(TournamentMatch).filter_by(tournament_id=row.tournament_id, status="completed")
+             .filter(TournamentMatch.completed_at >= row.deadline_at,
+                     TournamentMatch.completed_at <= now,
+                     TournamentMatch.is_simulated.is_(False),
+                     or_(TournamentMatch.team1_id == row.team_id,
+                         TournamentMatch.team2_id == row.team_id)).all())
+    if any(human_result(fx) for fx in later):
+        return False
+    ids, fixtures = _due_rows(session, row)
+    return any(fid in fixtures and fixtures[fid].status in ("scheduled", "live")
                and row.team_id in (fixtures[fid].team1_id, fixtures[fid].team2_id)
-               for fid in ids):
-            return row
-    return None
+               for fid in ids)

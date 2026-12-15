@@ -958,6 +958,8 @@ def _migrate_add_columns():
     _try_add("tournaments", "injury_chance", "INTEGER DEFAULT 12")
     _try_add("tournaments", "workload_injuries_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
     _try_add("tournaments", "strict_daily_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
+    _try_add("tournament_strict_days", "decided_by_web", "VARCHAR(150)")
+    _try_add("tournament_strict_days", "reminder_sent_at", "TIMESTAMP")
     _try_add("tournaments", "injury_max_matches", "INTEGER DEFAULT 3")
     _try_add("tournaments", "mid_match_injury_chance", "INTEGER NOT NULL DEFAULT 5")
     _try_add("tournament_teams", "home_pitch", "VARCHAR(20)")

@@ -124,4 +124,9 @@ async def ctstrict_handler(update, context):
     if not actor or not is_bot_admin(actor.id):
         await R.reply_rich(update.effective_message, None, "Only bot admins can adjudicate obligations.")
         return
-    await _reply(update, _strict, list(context.args or []), actor.id)
+    args = list(context.args or [])
+    if not args or (len(args) == 1 and args[0].startswith("#")):
+        from handlers.tournament_strict_panel import open_panel
+        await open_panel(update, context, args)
+        return
+    await _reply(update, _strict, args, actor.id)

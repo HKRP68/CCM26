@@ -1816,6 +1816,8 @@ def main():
         app.add_handler(CommandHandler("ctactivity", ctactivity_handler))
         app.add_handler(CommandHandler("ctfitness", ctfitness_handler))
         app.add_handler(CommandHandler("ctstrict", ctstrict_handler))
+        from handlers.tournament_strict_panel import strict_panel_callback
+        app.add_handler(CallbackQueryHandler(strict_panel_callback, pattern=r"^cts:"))
         app.add_handler(CallbackQueryHandler(ct_view_callback, pattern=r"^ctv_"))
         from handlers.t20_championship import fixture_page_callback, today_handler
         from handlers.t20_championship import leaderboard_callback as wt20_leaderboard_callback

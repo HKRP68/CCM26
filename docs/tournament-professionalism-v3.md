@@ -23,6 +23,12 @@ centre, staffing, manager reliability score, or new paid advantages.
   use native rich tables, expandable workload details and full HTML fallbacks.
 * Unit tests for policy calculations. No production deployment or activation.
 
+## Interactive discipline administration
+
+- /ctstrict opens a native rich, owner-locked admin panel. Choose a tournament, view pending reviews, warnings/history, restricted managers or today, then select the case and manager, reason and confirm. /ctstrict help retains advanced command syntax. Panels expire after 15 minutes; stale buttons cannot mutate an updated decision.
+- Website: Tournaments → Manage → Disciplinary Centre. Review cases and enter a custom evidence/exemption note; the decision is audited with the signed-in web admin identity. Both surfaces use the same service and revision check.
+- The watch posts a group reminder for unfinished daily obligations during the last two hours before midnight IST; a persisted marker prevents repeat reminders. No automatic fault inference or points deduction.
+
 ## Required before full release
 
 1. Extend daily monitoring with configurable timezone/target, reminders and
