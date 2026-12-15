@@ -28,15 +28,15 @@ CONDITIONS = {
         "anchor": (0, -2, -2, 0, 3, 2, -1),
         "balanced": (-2, -2, -1, 0, 3, 3, -1),
         "aggressive": (-2, -1, -1, 0, 2, 4, -2),
-        "destruction": (-1, -1, -1, 0, 1, 5, -3)}),
+        "destruction": (-1, -1, -1, 0, 1, 7, -5)}),
     "swing": ("Swing Assault", "Green pitch · late movement", {
         "anchor": (2, 2, 0, 0, -1, -2, -1),
-        "balanced": (3, 1, 0, 0, -2, -4, 2),
+        "balanced": (2, 1, 0, 0, -2, -3, 2),
         "aggressive": (4, 0, 0, 0, -3, -6, 5),
         "destruction": (4, 0, 0, 0, -3, -9, 8)}),
     "spin": ("Spin Trap", "Dusty surface · turn and grip", {
         "anchor": (1, 2, 2, 0, -3, -3, 1),
-        "balanced": (1, 1, 2, 0, -1, -3, 0),
+        "balanced": (0, 1, 1, 0, -1, -1, 0),
         "aggressive": (2, 1, 0, 0, -2, -4, 3),
         "destruction": (3, 0, 0, 0, -3, -6, 6)}),
     "short": ("Short-Ball Storm", "Hard pitch · steep bounce", {
@@ -46,14 +46,14 @@ CONDITIONS = {
         "destruction": (2, 0, -1, 0, 0, 1, -2)}),
     "death": ("Yorker Lockdown", "Death bowling · blockhole lengths", {
         "anchor": (2, 2, 2, 0, -3, -3, 0),
-        "balanced": (2, 2, 1, 0, -2, -4, 1),
+        "balanced": (1, 2, 0, 0, -2, -2, 1),
         "aggressive": (3, 1, 0, 0, -3, -5, 4),
         "destruction": (4, 0, 0, 0, -4, -8, 8)}),
     "dew": ("Under the Lights", "Dew · skidding deliveries", {
         "anchor": (-1, -1, -1, 0, 2, 1, 0),
         "balanced": (-2, -1, -1, 0, 2, 3, -1),
         "aggressive": (-2, -1, -1, 0, 2, 3, -1),
-        "destruction": (-1, -1, -1, 0, 1, 4, -2)}),
+        "destruction": (-1, -1, -1, 0, 1, 6, -4)}),
 }
 # Deliberate fixed order; do not rely on Python's salted hash().
 CONDITION_ORDER = ("flat", "swing", "spin", "short", "death", "dew")
