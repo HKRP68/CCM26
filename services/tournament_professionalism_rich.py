@@ -72,26 +72,18 @@ def activity_card(name, day, entries, deadlines=()):
 def fitness_card(name, entries):
     title = f"🩺 {name} · SQUAD FITNESS"
     blocks = [R.heading(title, size=2),
-              R.paragraph("Fitness · Energy · Match sharpness / 100")]
-    html = [f"<b>{escape(title)}</b>", "Fitness · Energy · Match sharpness / 100"]
+              R.paragraph("Fitness · Energy · Match sharpness (%)")]
+    html = [f"<b>{escape(title)}</b>", "Fitness · Energy · Match sharpness (%)"]
     rows, loads = [], []
     load_html = ["<b>Workload · 1h / 24h / 72h / 7d</b>"]
     counts = Counter()
     for player, f, injured, evidence in entries:
-        if injured:
-            symbol, condition = "🚑", "Unavailable"
-        elif not evidence:
-            symbol, condition = "⚪", "No recorded workload"
-        elif f.fitness < 65:
-            symbol, condition = "🔴", "High fatigue"
-        elif f.fitness < 80:
-            symbol, condition = "🟡", "Tired"
-        else:
-            symbol, condition = "🟢", "Fit"
+        condition = ("Unavailable" if injured else "No recorded workload" if not evidence
+                     else "Fit" if f.fitness >= 85 else "Fatigued")
         counts[condition] += 1
-        label = f"{symbol} {player}"
+        label = f"{player} (injured)" if injured else player
         values = (f.fitness, f.energy, f.sharpness)
-        display = tuple(str(v) if evidence else "—" for v in values)
+        display = tuple(f"{v}%" if evidence else "—" for v in values)
         rows.append([R.cell(label), *[R.cell(v, align="right") for v in display]])
         html.append(f"<b>{escape(label)}</b> · {' / '.join(display)}")
         if evidence:
@@ -102,16 +94,15 @@ def fitness_card(name, entries):
             load_text = "No recorded workload"
             loads.append([R.cell(player), R.cell("—")])
         load_html.append(f"{escape(player)} · {escape(load_text)}")
-    summary = (f"{counts['Fit']} fit · {counts['Tired']} tired · "
-               f"{counts['High fatigue']} high fatigue · {counts['Unavailable']} unavailable · "
-               f"{counts['No recorded workload']} no evidence")
+    summary = (f"{counts['Fit']} fit · {counts['Fatigued']} fatigued · "
+               f"{counts['Unavailable']} injured · {counts['No recorded workload']} no evidence")
     blocks.append(R.paragraph(R.bold(summary)))
     html.insert(2, f"<b>{escape(summary)}</b>")
-    blocks.append(_table(_header("PLAYER", "FIT", "ENG", "SHP"), rows))
+    blocks.append(_table(_header("PLAYER", "FIT %", "ENG %", "SHP %"), rows))
     blocks.append(R.details("📈 Workload · 1h / 24h / 72h / 7d",
                             [_table(_header("PLAYER", "WORKLOAD"), loads)]))
-    legend = ("🚑 unavailable · 🔴 high fatigue · 🟡 tired · 🟢 fit · ⚪ no evidence. "
-              "Workload = balls faced + 2 × balls bowled. Missing evidence is not a measured fitness score.")
+    legend = ("Injured players are unavailable regardless of fitness %. "
+              "Workload = balls faced + 2 × balls bowled. — means no recorded evidence.")
     blocks.append(R.footer(legend))
     html.extend(["", *load_html, "", f"<i>{escape(legend)}</i>"])
     return Card(blocks, "\n".join(html))

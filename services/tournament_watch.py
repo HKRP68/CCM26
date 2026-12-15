@@ -487,6 +487,17 @@ def tick(session, tour, now=None):
             posts += notices
         except Exception:
             logger.exception("Strict daily monitor failed for %s", tour.id)
+    if getattr(tour, "workload_injuries_enabled", False):
+        try:
+            from services import injury_service
+            with session.begin_nested():
+                healed = injury_service.recover_due(session, tour, now)
+                if healed:
+                    report = injury_service.render_report(session, tour.id, {"recovered": healed})
+                    if report:
+                        posts.append(Post(chat_id=tour.announce_chat_id, text=report, kind="injury_recovery"))
+        except Exception:
+            logger.exception("Timed workload recovery failed for %s", tour.id)
     posts += _deadline_posts(session, tour, now)
     posts += _extra_posts(session, tour, now, first_look)
     session.flush()

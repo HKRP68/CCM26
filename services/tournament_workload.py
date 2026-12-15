@@ -25,8 +25,9 @@ def load(line):
 
 def exertion(line):
     """Energy cost from verified activity, with a higher bowling cost."""
-    return min(45, 4 + .20 * number(line.get("bat_balls"))
-               + .65 * number(line.get("bowl_balls")))
+    # A full T20 bowling spell costs 5.1 points, not almost 20.
+    return min(9, 1.5 + .06 * number(line.get("bat_balls"))
+               + .15 * number(line.get("bowl_balls"))) if load(line) else 0
 
 
 @dataclass(frozen=True)
@@ -43,16 +44,15 @@ class Profile:
     @property
     def multiplier(self):
         h = self.rest_hours
-        rest = (3.5 if h < .5 else 3 if h < 1 else 2 if h < 2 else
-                1.5 if h < 4 else 1.2 if h < 8 else 1)
-        condition = (1.8 if self.fitness < 50 else 1.5 if self.fitness < 65
-                     else 1.2 if self.fitness < 80 else 1)
+        rest = 1.20 if h < .5 else 1.15 if h < 1 else 1.05 if h < 2 else 1
+        condition = (1.9 if self.fitness < 65 else 1.5 if self.fitness < 80
+                     else 1.25 if self.fitness < 90 else 1.1 if self.fitness < 95 else 1)
         return rest * condition
 
     @property
     def rating_penalty(self):
         f = self.fitness
-        return 0 if f >= 80 else 1 if f >= 70 else 2 if f >= 60 else 3 if f >= 50 else 5
+        return 0 if f >= 85 else 1 if f >= 70 else 2 if f >= 55 else 3
 
 
 def profile(events, now):
@@ -71,8 +71,8 @@ def profile(events, now):
         for i, limit in enumerate((1, 24, 72, 168)):
             if hours <= limit:
                 windows[i] += load(line)
-        acute += cost * max(0, 1 - hours / 12)
-        chronic += cost * .25 * max(0, 1 - hours / 72)
+        acute += cost * max(0, 1 - hours / 3)
+        chronic += cost * .10 * max(0, 1 - hours / 12)
         recent += max(0, 1 - hours / 168)
     energy = round(max(0, 100 - acute))
     fitness = round(max(0, 100 - acute - chronic))
@@ -87,15 +87,19 @@ def weighted_load(line, profiles):
 def adjusted_chance(base, lines, profiles):
     """One team roll, weighted only by players doing work in this fixture.
 
-    A fresh XI has base risk. The cap bounds increases without reducing an
-    administrator's explicitly configured base chance (including 100%).
+    Workload mode uses the configured chance as a reference: a fresh XI
+    receives 35% of it, and sustained overload can increase that risk.
+    Explicit 0 and 100 remain off/forced (useful for controlled tests).
+    Ordinary settings never exceed the configured reference or 18%, whichever
+    is greater, and low positive settings retain a nonzero chance.
     """
     base = max(0, min(100, int(base)))
-    total = sum(load(line) for line in lines)
-    if not total:
+    if base in (0, 100):
         return base
-    multiplier = sum(weighted_load(line, profiles) for line in lines) / total
-    return min(max(45, base), math.ceil(base * multiplier))
+    total = sum(load(line) for line in lines)
+    multiplier = (sum(weighted_load(line, profiles) for line in lines) / total
+                  if total else 1)
+    return min(max(18, base), max(1, round(base * .35 * multiplier)))
 
 
 def previous_profiles(session, tour, team, current):

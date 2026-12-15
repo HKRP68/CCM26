@@ -762,10 +762,9 @@ def injuries_blocks(session, tour, viewer_tg_id=None):
             title.append("  👈 yours")
         cells = [header]
         for row in sorted(hurt, key=lambda r: -(r.matches_remaining or 0)):
-            n = int(row.matches_remaining or 0)
             cells.append([R.cell(f"❌ {row.player_name or 'Player'}"),
                           R.cell(row.injury_type),
-                          R.cell("1 match" if n == 1 else f"{n} matches",
+                          R.cell(injury_service.recovery_span(tour, row),
                                  align="right")])
         blocks.append(R.table(cells, bordered=True, compact=True,
                               caption=title))

@@ -244,10 +244,11 @@
           </label>
         </div>
         <div><label>Strict daily participation (IST)</label><input type="hidden" name="strict_daily_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="strict_daily_enabled" {{ 'checked' if t.strict_daily_enabled else '' }}> One released fixture per day; verified fault required for discipline</label><small>/ctactivity #{{ t.id }} · Admin: /ctstrict help</small></div>
-        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Increase risk for returning fatigued players (requires injuries enabled)</label></div>
+        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Balanced fatigue, fewer injuries and faster automatic recovery (requires injuries enabled)</label></div>
         <div><label>Post-match injury chance (% per team, per match)</label>
           <input type="number" name="injury_chance" min="0" max="100"
-                 value="{{ t.injury_chance if t.injury_chance is not none else 12 }}"></div>
+                 value="{{ t.injury_chance if t.injury_chance is not none else 12 }}">
+          <small>Workload mode: fresh teams use 35% of this reference chance (12% → 4% actual); fatigue increases it. 0% and 100% are explicit overrides.</small></div>
         <div><label>Max matches out</label>
           <input type="number" name="injury_max_matches" min="1" max="5"
                  value="{{ t.injury_max_matches if t.injury_max_matches is not none else 3 }}"></div>
@@ -328,7 +329,7 @@
           <input id="mid-match-injury-chance" type="number" name="mid_match_injury_chance" min="0" max="100" step="1"
                  value="{{ t.mid_match_injury_chance if t.mid_match_injury_chance is not none else 5 }}">
           <small style="color:var(--muted);">0% disables new mid-match injuries; 5% is the default. Applies to new matches.
-            A legal like-for-like reserve is still required, including at 100%. Each team keeps one medical substitute.</small>
+            Workload mode uses 40% of the configured chance (5% → 2% actual); 0 and 100 are preserved. A legal like-for-like reserve is still required, including at 100%. Each team keeps one medical substitute.</small>
         </div>
       </div>
       <div style="margin-top:.6rem;">
@@ -731,7 +732,9 @@
     <h3 style="margin-top:0;">🚑 Injuries {% if not t.injuries_enabled %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
     <p style="color:var(--muted); font-size:.84rem; margin:.1rem 0 .7rem;">
       An injured player is removed from their team's XI picker until they are fit. The count comes
-      down by one every time that team plays another tournament match. Players see this list with
+      down by one every time that team plays another tournament match. With workload mode enabled,
+      automatic injuries may also clear after 1, 2 or 4 hours depending on severity; manual injuries
+      keep their chosen match duration. Players see this list with
       <code>/ctinjuries</code>.
     </p>
     {% if injuries %}

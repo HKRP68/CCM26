@@ -27,7 +27,10 @@ class ProfessionalismRichTests(unittest.TestCase):
         result = cards.fitness_card("Team", entries)
         table = next(b for b in result.blocks if b["type"] == "table")
         self.assertEqual([c["text"] for c in table["cells"][1]],
-                         ["🔴 Player & One", "60", "48", "91"])
+                         ["Player & One", "60%", "48%", "91%"])
+        self.assertNotIn("🔴", result.html)
+        self.assertNotIn("🟡", result.html)
+        self.assertNotIn("🟢", result.html)
         self.assertEqual([c["text"] for c in table["cells"][2]][1:], ["—", "—", "—"])
         details = next(b for b in result.blocks if b["type"] == "details")
         self.assertEqual(len(details["blocks"][0]["cells"]), len(entries) + 1)
