@@ -7,7 +7,13 @@ from database import get_session
 from models_hitsix import HitSixTournament as Row
 from services import hitsix_tournament as E
 
-BOOT_AT=int(time.time())
+# Set by Application.start after polling startup, not by module import.
+READY_AT=None
+
+
+def mark_ready():
+    global READY_AT
+    READY_AT=time.time()
 
 
 def snapshot(row,s=None):
@@ -82,8 +88,8 @@ def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None
                     return None
                 s.update(status="active",resume_at=0)
                 row.deadline=now+E.CLOCK
-            elif row.deadline < BOOT_AT:
-                # Restore a fresh clock after confirmed process downtime.
+            elif READY_AT is not None and row.deadline <= READY_AT:
+                # An active clock that expired before readiness gets one fresh clock.
                 row.deadline=now+E.CLOCK
             else:
                 E.timeout(s)

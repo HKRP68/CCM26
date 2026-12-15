@@ -363,6 +363,8 @@ async def drain_website(context):
 
 
 async def sweep(context):
+    if S.READY_AT is None:
+        return  # Application.start has not completed yet.
     try:
         await drain_website(context)
     except Exception:

@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from telegram.ext import (
+    Application,
     ApplicationBuilder,
     ApplicationHandlerStop,
     CommandHandler,
@@ -1253,7 +1254,15 @@ def main():
         concurrent_updates = int(os.getenv("BOT_CONCURRENT_UPDATES", "16"))
         connection_pool_size = int(os.getenv("BOT_CONNECTION_POOL_SIZE", "32"))
         pool_timeout = float(os.getenv("BOT_POOL_TIMEOUT", "10"))
+        class _ReadyApplication(Application):
+            async def start(self):
+                await super().start()
+                if not forward_only_mode:
+                    from services import hitsix_tournament_service
+                    hitsix_tournament_service.mark_ready()
+
         app = (ApplicationBuilder()
+               .application_class(_ReadyApplication)
                .token(BOT_TOKEN)
                .post_init(register_bot_menu)
                .post_shutdown(flush_live_matches)
