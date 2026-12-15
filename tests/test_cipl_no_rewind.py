@@ -428,6 +428,19 @@ class ClearedMatchTests(_NoRewindCase):
         self.assertIn(MID, self.db.rows)
         self.assertEqual(self.saved()[1], A_PICK_BAT_APPROACH)
 
+    def test_a_failed_initial_save_does_not_leave_an_in_memory_match(self):
+        ctx = _Ctx()
+        self.db.fail_commits = 1
+        with mock.patch.object(cp, "CIPL_SAVE_RETRY_DELAYS", ()), \
+                mock.patch.object(cp, "_schedule_cipl_flush") as flush:
+            with self.assertRaisesRegex(RuntimeError, "starting state"):
+                asyncio.run(cp._ss(ctx, MID, _over5_state(),
+                                   next_action=A_PICK_CIPL_BOWLER, initial=True))
+        self.assertNotIn(MID, self.db.rows)
+        self.assertNotIn(store._mem_key(MID), ctx.bot_data)
+        self.assertFalse(cp._is_dirty(ctx, MID))
+        flush.assert_not_called()
+
 
 class TerminalWriteTests(_NoRewindCase):
     def test_force_writes_even_over_a_newer_row(self):

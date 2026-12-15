@@ -45,7 +45,7 @@ from models import Match, User, UserRoster, Player, PlayerTrait, Trait
 from services.match_constants import PITCH_TYPES, MATCH_EXPIRE, random_match_settings
 from services.match_outcome import TYPE_LETSPLAY
 from services.telegram_user_service import sync_telegram_user, resolve_command_target
-from services.match_state_store import save_state, cleanup_state, A_PICK_CIPL_BOWLER
+from services.match_state_store import cleanup_state, get_match_lock, A_PICK_CIPL_BOWLER
 from services import cipl_match
 from services import batting_order_service as _bos
 from services import letsplay_rich as lpr
@@ -2655,12 +2655,12 @@ async def _launch_match(context, draft, decision, winner_side):
     # the last over of a live LetsPlay chase is decided by ratings + clutch traits,
     # not a pre-scripted scenario value.
     state["clutch_finale"] = not is_odi
-    save_state(context, match_id, state, next_action=A_PICK_CIPL_BOWLER)
-
-    await _announce(context, state, pitch_type)
-
-    from handlers.cipl_play import _prompt_bowler
-    await _prompt_bowler(context, match_id, state, first=True)
+    from handlers.cipl_play import _prompt_bowler, _ss
+    async with get_match_lock(match_id):
+        await _ss(context, match_id, state, next_action=A_PICK_CIPL_BOWLER,
+                  initial=True)
+        await _announce(context, state, pitch_type)
+        await _prompt_bowler(context, match_id, state, first=True)
 
 
 def _team_code(name):

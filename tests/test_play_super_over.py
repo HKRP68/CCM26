@@ -118,6 +118,12 @@ class PracticeSuperOverTests(unittest.TestCase):
                                                        bowler_ids=ids[3:], confirmed=True)
                 query = self.query("cl_start_123", self.users[0].telegram_id).callback_query
                 query.message.message_id = 5
+                repeated_tap = self.query("cl_start_123", self.users[0].telegram_id).callback_query
+
+                async def edit_toss_result(*args, **kwargs):
+                    await cp.start_match_launch(self.ctx, repeated_tap, draft, 123)
+
+                query.edit_message_text.side_effect = edit_toss_result
                 with patch.object(cp, 'get_session', get_session), \
                      patch.object(cp, 'build_xi_from_draft', side_effect=lambda s, d, side: self.xi(s, self.users[0 if side == 'host' else 1])[:5]), \
                      patch.object(cp, 'build_bench_from_draft', return_value=[]), \
@@ -125,6 +131,8 @@ class PracticeSuperOverTests(unittest.TestCase):
                      patch.object(cp, '_ss', new=AsyncMock()) as save_main, \
                      patch.object(cp, '_prompt_bowler', new=AsyncMock()) as main_prompt:
                     asyncio.run(cp._launch_after_toss(self.ctx, query, draft, 123, decision, 'host'))
+                repeated_tap.answer.assert_awaited_once_with("Starting the match…")
+                self.assertFalse(draft["launch_in_progress"])
                 self.assertTrue(draft.get('match_launched'), query.answer.call_args_list)
                 mid = draft['match_id']
                 row = self.db.get(self.Match, mid)
