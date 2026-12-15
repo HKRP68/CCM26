@@ -8,6 +8,7 @@ from database import get_session
 from models import Tournament, ChallengePlayer
 from services import cl_tournament_view as ctv, tournament_service as ts
 from services.admin_ids import is_bot_admin
+from services import rich_message as R, tournament_professionalism_rich as cards
 from services import tournament_strict_days as daily, tournament_workload as workload
 
 logger = logging.getLogger(__name__)
@@ -38,14 +39,11 @@ def _activity(args):
         rows = daily.rows_for_day(session, tour, day)
         if not rows:
             return "No recorded matchday for this date. Late releases open on the next matchday."
-        labels = {"pending":"🕒", "completed":"✅", "review":"⚠️", "excused":"🛡",
-                  "bye":"—", "missed":"❌", "protected":"🛡"}
-        out = [f"🏏 <b>{escape(tour.name)} · DAILY ACTIVITY</b>", f"{escape(day)} · IST"]
+        entries = []
         for row, team in rows:
             status = daily.decision(session, row, now).status if row.status == "pending" else row.status
-            extra = " · " + row.card.replace("_", " ") if row.card != "none" else ""
-            out.append(f"{labels.get(status, '•')} {escape(team.name)} · {escape(status + extra)}")
-        return "\n".join(out)[:3900]
+            entries.append((team.name, status, row.card))
+        return cards.activity_card(tour.name, day, entries)
 
 
 def _fitness(args, viewer):
@@ -68,37 +66,30 @@ def _fitness(args, viewer):
                    .order_by(ChallengePlayer.sort_order, ChallengePlayer.id).all())
         profiles = workload.team_profiles(session, tour, team, datetime.utcnow())
         injured = injury_service.injured_roster_ids(session, tour.id, team.id)
-        out = [f"🩺 <b>{escape(team.name)} · FITNESS</b>", "Fitness / Energy / Sharpness · 7-day match evidence"]
-        count = 0
+        entries = []
         for p in players:
             if player_query and player_query not in p.name.casefold():
                 continue
-            count += 1
-            f = profiles.get(p.id, workload.Profile())
-            symbol = "🚑" if p.id in injured else "🔴" if f.fitness < 65 else "🟡" if f.fitness < 80 else "🟢"
-            evidence = " · no recorded workload" if p.id not in profiles else f" · 24h load {f.load_24h}"
-            out.append(f"{symbol} {escape(p.name)} · {f.fitness}/{f.energy}/{f.sharpness}{evidence}")
-        return "\n".join(out)[:3900] if count else "No matching player."
+            entries.append((p.name, profiles.get(p.id, workload.Profile()),
+                            p.id in injured, p.id in profiles))
+        return cards.fitness_card(team.name, entries) if entries else "No matching player."
 
 
 def _strict(args, actor):
     if not args or args[0] == "help":
-        return ("<b>Strict daily discipline</b>\n"
-                "/ctstrict confirm #TOUR YYYY-MM-DD TEAM_ID TELEGRAM_ID evidence\n"
-                "/ctstrict excuse #TOUR YYYY-MM-DD TEAM_ID reason\n"
-                "Only verified responsibility, never silence alone. Team IDs: /ctstrict teams #TOUR")
+        return cards.strict_help_card()
     action = args.pop(0)
     with get_session() as session:
         tour = _tour(session, args)
         if action == "teams":
-            return "\n".join(f"{t.id} · {escape(t.name)}" for t in ctv.teams(session, tour.id))
+            return cards.teams_card(tour.name, [(t.id, t.name) for t in ctv.teams(session, tour.id)])
         if action not in ("confirm", "excuse") or len(args) < (4 if action == "confirm" else 3):
             raise ValueError("See /ctstrict help.")
         day = args.pop(0)
         team_id = int(args.pop(0))
         offender = int(args.pop(0)) if action == "confirm" else None
         row = daily.adjudicate(session, tour, day, team_id, actor, action, " ".join(args), offender)
-        result = f"Recorded: {escape(row.status)} · {escape(row.card.replace('_',' '))}"
+        result = cards.decision_card(tour.name, day, team_id, row.status, row.card)
         session.commit()
         return result
 
@@ -114,7 +105,10 @@ async def _reply(update, fn, *args):
     except Exception:
         logger.exception("Tournament professionalism command failed")
         result = "⚠️ Could not load the tournament right now."
-    await message.reply_text(result, parse_mode="HTML")
+    if isinstance(result, cards.Card):
+        await R.reply_rich(message, result.blocks, result.html)
+    else:
+        await R.reply_rich(message, None, result)
 
 
 async def ctactivity_handler(update, context):
@@ -128,6 +122,6 @@ async def ctfitness_handler(update, context):
 async def ctstrict_handler(update, context):
     actor = update.effective_user
     if not actor or not is_bot_admin(actor.id):
-        await update.effective_message.reply_text("Only bot admins can adjudicate obligations.")
+        await R.reply_rich(update.effective_message, None, "Only bot admins can adjudicate obligations.")
         return
     await _reply(update, _strict, list(context.args or []), actor.id)

@@ -19,7 +19,8 @@ centre, staffing, manager reliability score, or new paid advantages.
   confirmed team offence restricts the responsible manager using the existing
   access guard, without overwriting manual locks. No points deducted.
 * /ctfitness [team or own player] shows current fitness, energy, sharpness and
-  workload using actual scorecard evidence.
+  workload using actual scorecard evidence. /ctactivity, /ctfitness and /ctstrict
+  use native rich tables, expandable workload details and full HTML fallbacks.
 * Unit tests for policy calculations. No production deployment or activation.
 
 ## Required before full release
