@@ -80,7 +80,7 @@ def tick(session, tour, now):
                          f"{review} missed obligation(s) need verified admin review. /ctactivity #{tour.id}")
     # A persisted reminder mark prevents repeated reminders on every watch tick.
     # Only current, still-unfulfilled obligations are listed; never infer fault.
-    if timedelta(0) < deadline - now <= timedelta(hours=2):
+    if tour.announce_chat_id and timedelta(0) < deadline - now <= timedelta(hours=2):
         waiting = (session.query(TournamentStrictDay)
                    .filter_by(tournament_id=tour.id, day_key=day, status="pending",
                               reminder_sent_at=None).with_for_update().all())
@@ -161,12 +161,15 @@ def adjudicate(session, tour, day, team_id, actor, action, note, offender=None, 
     if not enabled(tour) or not note.strip() or len(note) > 500:
         raise ValueError("Strict mode and an evidence/reason note (1–500 chars) are required.")
     # Serialize decisions within one tournament, including simultaneous reviews.
-    session.query(Tournament).filter_by(id=tour.id).with_for_update().one()
+    tour = session.query(Tournament).filter_by(id=tour.id).populate_existing().with_for_update().one()
+    if not enabled(tour):
+        raise ValueError("Strict mode is disabled.")
     row = (session.query(TournamentStrictDay)
            .filter_by(tournament_id=tour.id, team_id=team_id, day_key=day)
            .populate_existing().with_for_update().one_or_none())
-    team = session.get(TournamentTeam, team_id)
-    if row is None or team is None or team.tournament_id != tour.id:
+    team = (session.query(TournamentTeam).filter_by(id=team_id, tournament_id=tour.id)
+            .populate_existing().with_for_update().one_or_none())
+    if row is None or team is None:
         raise ValueError("No matching daily obligation.")
     if expected_version is not None and row_version(row) != expected_version:
         raise ValueError("This review changed. Refresh the panel and check it again.")

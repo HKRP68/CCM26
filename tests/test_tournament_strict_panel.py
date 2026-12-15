@@ -1,6 +1,5 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from handlers import tournament_strict_panel as panel
 from services import tournament_strict_panel as P

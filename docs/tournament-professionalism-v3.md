@@ -31,11 +31,12 @@ centre, staffing, manager reliability score, or new paid advantages.
 
 ## Required before full release
 
-1. Extend daily monitoring with configurable timezone/target, reminders and
-   opponent coordination evidence. Validate stage changes, pause/resume and
-   concurrent watch workers. Current default: IST, one match, minimum six hours.
-2. Add admin review UI and direct warning delivery, automated evidence capture,
-   and test strict restrictions on every Telegram/Mini App game launch.
+1. Extend daily monitoring with configurable timezone/target and opponent
+   coordination evidence. Validate stage changes, pause/resume and concurrent
+   watch workers. Current default: IST, one match, minimum six hours.
+2. Add direct private warning delivery and automated evidence capture, and test
+   the existing admin review UI, group reminder and strict restrictions on every
+   Telegram/Mini App game launch.
 3. At actual launch, snapshot workload and apply bounded temporary rating
    penalties, never change catalogue ratings. Recheck saved XIs and substitutions.
    Carry snapshots through RCL and Super Overs. Exclude synthetic/manual results

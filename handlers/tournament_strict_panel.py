@@ -6,7 +6,6 @@ No shared controls, no arbitrary callback IDs, no inferred fault.
 """
 import asyncio
 import logging
-from datetime import datetime
 from html import escape
 from secrets import token_hex
 from time import time
@@ -201,6 +200,8 @@ async def open_panel(update, context, args):
     if not is_bot_admin(actor):
         return
     msg = update.effective_message
+    if msg is None:
+        return
     try:
         route = ("home", int(args[0][1:]), "review", 0) if args else ("select",)
         card, rows = await asyncio.to_thread(_render, route, actor)
@@ -233,8 +234,10 @@ async def strict_panel_callback(update, context):
     state["busy"] = True
     # Invalidate the current generation before any await. The DB revision
     # independently protects against another admin acting on the same row.
-    await q.answer()
     try:
+        await q.answer()
+        if context.user_data.get(STATE) is not state:
+            return
         if route[0] == "close":
             context.user_data.pop(STATE, None)
             await R.edit_rich(q, [R.paragraph("Disciplinary centre closed.")],
@@ -247,15 +250,17 @@ async def strict_panel_callback(update, context):
         keyboard = _keyboard(actor, state, rows)
         state["expires"] = time() + TTL
         ok = await R.edit_rich(q, card.blocks, card.html, reply_markup=keyboard)
-        if not ok:
+        if not ok and context.user_data.get(STATE) is state:
             context.user_data.pop(STATE, None)
     except ValueError as exc:
         card = _card("⚠️ REVIEW CHANGED", [str(exc), "Reopen /ctstrict to continue."])
-        context.user_data.pop(STATE, None)
+        if context.user_data.get(STATE) is state:
+            context.user_data.pop(STATE, None)
         await R.edit_rich(q, card.blocks, card.html)
     except Exception:
         logger.exception("Strict panel callback failed")
-        context.user_data.pop(STATE, None)
+        if context.user_data.get(STATE) is state:
+            context.user_data.pop(STATE, None)
         await R.edit_rich(q, [R.paragraph("Could not update. Reopen /ctstrict.")],
                           "Could not update. Reopen /ctstrict.")
     finally:
