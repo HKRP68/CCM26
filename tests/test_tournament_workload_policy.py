@@ -15,8 +15,8 @@ class WorkloadTests(unittest.TestCase):
         p = profile([(self.now - timedelta(minutes=30), self.fast)], self.now)
         self.assertLess(p.fitness, 100)
         self.assertEqual(p.load_1h, 48)
-        self.assertGreater(adjusted_chance(12, [self.fast], {1:p}), 12)
-        self.assertEqual(adjusted_chance(12, [self.reserve], {1:p}), 12)
+        self.assertGreater(adjusted_chance(12, [self.fast], {1:p}), 4)
+        self.assertEqual(adjusted_chance(12, [self.reserve], {1:p}), 4)
 
     def test_accumulation_and_recovery(self):
         single = [(self.now - timedelta(minutes=30), self.fast)]
@@ -27,9 +27,17 @@ class WorkloadTests(unittest.TestCase):
 
     def test_caps_and_disabled(self):
         p = Profile(fitness=20, rest_hours=.1)
-        self.assertEqual(adjusted_chance(12, [self.fast], {1:p}), 45)
+        self.assertEqual(adjusted_chance(12, [self.fast], {1:p}), 10)
         self.assertEqual(adjusted_chance(0, [self.fast], {1:p}), 0)
         self.assertEqual(adjusted_chance(100, [self.fast], {1:p}), 100)
+
+    def test_gentle_two_match_workload_and_fast_recovery(self):
+        events = [(self.now - timedelta(minutes=30), self.fast), (self.now, self.fast)]
+        current = profile(events, self.now)
+        self.assertGreaterEqual(current.fitness, 89)
+        self.assertGreaterEqual(current.energy, 90)
+        self.assertGreaterEqual(profile(events, self.now + timedelta(hours=3)).fitness, 99)
+        self.assertEqual(profile(events, self.now + timedelta(hours=12)).fitness, 100)
 
     def test_future_evidence_not_counted(self):
         self.assertEqual(profile([(self.now + timedelta(hours=1), self.fast)], self.now), Profile())

@@ -33,6 +33,7 @@ Rules that hold no matter what the dice say
 
 import logging
 import random
+from datetime import datetime, timedelta
 
 from models import Tournament, TournamentTeam, TournamentInjury
 
@@ -50,6 +51,64 @@ SEVERITIES = (
     ("serious", "Serious", 3, 15),
 )
 _SEVERITY_LABEL = {key: label for key, label, _m, _w in SEVERITIES}
+
+# Game-balance values, not real medical advice. Only automatic workload-mode
+# injuries use the accelerated ladder; manual layoffs stay under admin control.
+WORKLOAD_SEVERITIES = (
+    ("niggle", "Niggle", 1, 90),
+    ("strain", "Strain", 1, 9),
+    ("serious", "Serious", 2, 1),
+)
+RECOVERY_HOURS = {"niggle": 1, "strain": 2, "serious": 4}
+
+
+def recovery_deadline(tour, row):
+    """Automatic workload-mode injury can clear on time OR matches served."""
+    if (not getattr(tour, "workload_injuries_enabled", False)
+            or not row.match_id or not row.tournament_match_id or row.created_at is None):
+        return None
+    hours = RECOVERY_HOURS.get(row.severity)
+    return row.created_at + timedelta(hours=hours) if hours is not None else None
+
+
+def recovery_span(tour, row):
+    """Text shared by the injury list and match report."""
+    n = int(row.matches_remaining or 0)
+    span = f"{n} match" + ("" if n == 1 else "es")
+    deadline = recovery_deadline(tour, row)
+    if deadline is not None:
+        from utils.tournament_time import format_ist
+        span += f" or {format_ist(deadline, '%d %b, %H:%M')} (earlier)"
+    return span
+
+
+def recover_due(session, tour, now=None):
+    """Persist elapsed-time recovery; existing XI queries stay consistent.
+
+    Called by the tournament watch and before a new match is recorded.
+    Lock rows to serialize with the ordinary match countdown. No deletion,
+    no recovery of manually imposed injuries, no change to global player cards.
+    """
+    if not enabled_for(tour) or not getattr(tour, "workload_injuries_enabled", False):
+        return []
+    now = now or datetime.utcnow()
+    rows = (session.query(TournamentInjury)
+            .filter(TournamentInjury.tournament_id == int(tour.id),
+                    TournamentInjury.matches_remaining > 0,
+                    TournamentInjury.match_id.isnot(None),
+                    TournamentInjury.tournament_match_id.isnot(None),
+                    TournamentInjury.created_at <= now - timedelta(hours=1))
+            .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
+    recovered = []
+    for row in rows:
+        at = recovery_deadline(tour, row)
+        if at is not None and at <= now:
+            row.matches_remaining = 0
+            row.recovered_at = now
+            recovered.append(row)
+    if recovered:
+        session.flush()
+    return recovered
 
 # Injury catalogue, keyed by what the player was doing. Each entry is
 # (name, how it happened, hardest severity it can reach).
@@ -240,7 +299,8 @@ def serve_match(session, tournament_id, team_ids):
     rows = (session.query(TournamentInjury)
             .filter(TournamentInjury.tournament_id == int(tournament_id),
                     TournamentInjury.tournament_team_id.in_(ids),
-                    TournamentInjury.matches_remaining > 0).all())
+                    TournamentInjury.matches_remaining > 0)
+            .order_by(TournamentInjury.id).populate_existing().with_for_update().all())
     recovered = []
     from datetime import datetime
     for row in rows:
@@ -317,23 +377,24 @@ def _activity_for(line, rng):
     return rng.choice(buckets)
 
 
-def _pick_severity(cap_key, max_matches, rng):
+def _pick_severity(cap_key, max_matches, rng, *, workload_mode=False):
     """``(key, label, matches)`` — a weighted severity, capped two ways.
 
     ``cap_key`` is the worst this *injury type* can be (Cramp is never serious);
     ``max_matches`` is the tournament's own ceiling.
     """
     ceiling = _SEVERITY_RANK.get(cap_key, 2)
-    options = [(k, lbl, m, w) for (k, lbl, m, w) in SEVERITIES
+    ladder = WORKLOAD_SEVERITIES if workload_mode else SEVERITIES
+    options = [(k, lbl, m, w) for (k, lbl, m, w) in ladder
                if _SEVERITY_RANK[k] <= ceiling]
     if not options:
-        options = [SEVERITIES[0]]
+        options = [ladder[0]]
     key, label, matches, _w = rng.choices(
         options, weights=[o[3] for o in options], k=1)[0]
     matches = max(1, min(int(max_matches), int(matches)))
     # The top rung stretches to the tournament's ceiling, so a 4-match cap
     # actually produces the occasional 4-match layoff rather than never.
-    if key == "serious" and max_matches > 3:
+    if not workload_mode and key == "serious" and max_matches > 3:
         matches = rng.randint(3, int(max_matches))
     return key, label, matches
 
@@ -366,10 +427,11 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     enabled, chance, cap = settings(tour)
     if not enabled or chance <= 0 or tt is None:
         return None
-    if workload_profiles:
+    workload_mode = bool(getattr(tour, "workload_injuries_enabled", False))
+    if workload_mode:
         from services.tournament_workload import adjusted_chance
         eligible = _eligible_lines(lines, {int(user_id)}, injured_roster_ids(session, tour.id, tt.id))
-        chance = adjusted_chance(chance, eligible, workload_profiles)
+        chance = adjusted_chance(chance, eligible, workload_profiles or {})
     if rng.randint(1, 100) > chance:
         return None
 
@@ -393,7 +455,7 @@ def roll_for_team(session, tour, tt, lines, user_id, *, match_id=None,
     line = rng.choices(pool, weights=weights, k=1)[0]
     activity = _activity_for(line, rng)
     name, how, worst = rng.choice(INJURIES[activity])
-    severity, _label, matches = _pick_severity(worst, cap, rng)
+    severity, _label, matches = _pick_severity(worst, cap, rng, workload_mode=workload_mode)
 
     injury = TournamentInjury(
         tournament_id=int(tour.id),
@@ -483,7 +545,8 @@ def process_match(session, tour, tm, lines, *, user_by_team=None, rng=None):
     if not team_ids:
         return blank
     try:
-        recovered = serve_match(session, tour.id, team_ids)
+        recovered = recover_due(session, tour)
+        recovered.extend(serve_match(session, tour.id, team_ids))
         created = []
         for tid in team_ids:
             uid = (user_by_team or {}).get(int(tid))
@@ -525,6 +588,7 @@ def render_report(session, tournament_id, report):
     names = {tt.id: (tt.name or "Team") for tt in
              session.query(TournamentTeam)
              .filter_by(tournament_id=int(tournament_id)).all()}
+    tour = session.get(Tournament, int(tournament_id))
     out = ["🚑 <b>Injury news</b>"]
     for row in new:
         how = f" — {escape(row.how)}" if row.how else ""
@@ -532,7 +596,7 @@ def render_report(session, tournament_id, report):
             f"❌ <b>{escape(row.player_name or 'Player')}</b> "
             f"({escape(names.get(row.tournament_team_id, 'Team'))}){how}. "
             f"{escape(row.injury_type)} — out for "
-            f"{row.matches_out} match{'' if row.matches_out == 1 else 'es'}.")
+            f"{escape(recovery_span(tour, row))}.")
     for row in recovered:
         out.append(
             f"✅ <b>{escape(row.player_name or 'Player')}</b> "
@@ -543,5 +607,5 @@ def render_report(session, tournament_id, report):
         out.append(
             f"🩹 <b>{escape(row.player_name or 'Player')}</b> "
             f"({escape(names.get(row.tournament_team_id, 'Team'))}) still "
-            f"recovering — out {n} more match{'' if n == 1 else 'es'}.")
+            f"recovering — out {escape(recovery_span(tour, row))}.")
     return "\n".join(out)

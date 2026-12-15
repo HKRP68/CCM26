@@ -238,12 +238,12 @@
             </label>
           </div>
           <div><label>Strict daily participation (IST)</label><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="strict_daily_enabled"> One released fixture per day; verified fault required for discipline</label></div>
-          <div><label>Workload-based injury risk</label><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled"> Increase risk for returning fatigued players (requires injuries enabled)</label></div>
-          <div><label>Post-match injury chance (%)</label><input type="number" name="injury_chance" value="12" min="0" max="100"></div>
+          <div><label>Workload-based injury risk</label><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled"> Balanced fatigue, fewer injuries and faster automatic recovery (requires injuries enabled)</label></div>
+          <div><label>Post-match injury chance (%)</label><input type="number" name="injury_chance" value="12" min="0" max="100"><small>Workload mode: fresh teams use 35% of this reference chance; fatigue increases it. 0 and 100 are preserved.</small></div>
           <div><label>Max matches out</label><input type="number" name="injury_max_matches" value="3" min="1" max="5"></div>
           <div><label>🩺 Mid-match injury chance (%)</label>
             <input type="number" name="mid_match_injury_chance" value="5" min="0" max="100" step="1">
-            <small>Per team, per match. 0% turns off mid-match injuries. Legal replacement rules still apply.</small>
+            <small>Per team, per match. Workload mode scales ordinary values to 40%; 0% and 100% are preserved. Legal replacement rules still apply.</small>
           </div>
         </div>
         <p class="fmt-desc" style="margin:.5rem 0 0;">

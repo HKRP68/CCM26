@@ -13,7 +13,9 @@ centre, staffing, manager reliability score, or new paid advantages.
 * Seven-day read-only match-history workload; 1h/24h/72h/7d totals, fitness, energy,
   sharpness and rating-penalty policy. Current post-match roll uses returning
   players' workload and weighted victim selection. Fresh reserves retain normal
-  risk. No changes to ratings, current mid-match chance, or recovery duration yet.
+  risk. Balanced workload mode now reduces automatic post-match and new mid-match
+  injury rates, softens fatigue and permits automatic time-based recovery.
+  No changes to permanent catalogue ratings or manual injury duration.
 * Opt-in persisted daily activity monitor in IST, one released fixture per day;
   /ctactivity and admin /ctstrict confirm/excuse. Verified fault required; third
   confirmed team offence restricts the responsible manager using the existing
@@ -22,6 +24,13 @@ centre, staffing, manager reliability score, or new paid advantages.
   workload using actual scorecard evidence. /ctactivity, /ctfitness and /ctstrict
   use native rich tables, expandable workload details and full HTML fallbacks.
 * Unit tests for policy calculations. No production deployment or activation.
+
+## Balanced workload and fast injury recovery
+
+- Opt-in workload mode only: full T20 bowling spell costs about 5 energy points; acute fatigue fades over 3h, smaller accumulated fatigue over 12h. Rolling workload totals and sharpness remain intact.
+- Fresh-team post-match risk is 35% of the configured reference (12% → 4% actual); a short turnaround adds at most 20% to the multiplier and substantial fatigue adds more. Explicit 0 and 100 are preserved. New mid-match chance uses 40% of ordinary configured values (5% → 2%).
+- Automatic post-match injuries use a 90/9/1 minor/strain/serious ladder before injury-type limits: one match for minor/strain, up to two for serious. Existing and new automatic workload-mode injuries recover after the remaining missed matches OR 1h/2h/4h from creation, whichever happens first. The watch persists timed clearance (normally within two minutes) and announces recovery; match completion also checks. Manual injuries and disabled workload mode retain existing rules.
+- /ctfitness uses actual percentages rather than traffic-light symbols, with missing evidence shown as a dash and injured players explicitly labelled. /ctinjuries shows the possible return time. All numbers are game balance, not clinical advice.
 
 ## Team daily match centre
 
@@ -54,9 +63,9 @@ centre, staffing, manager reliability score, or new paid advantages.
    and reconcile corrections; no duplicate medical rolls.
 4. Introduce medical conditions (warning, fatigue, playable niggle, mandatory
    medical substitution, serious injury, gradual return), safe workload limits
-   and captain decisions. Implement hybrid time + missed-match recovery, medical
-   history/recurrence, legal XI protection, and manual clearance audit. Reconcile
-   all direct active-injury queries before changing their semantics.
+   and captain decisions. Extend the existing faster time-or-match recovery to
+   gradual return and medical history/recurrence, with legal XI protection and
+   manual clearance audit.
 5. Telegram rich-text activity and fitness/medical/rotation commands, with
    invoker-only controls, and corresponding admin/Mini App views. Add squad
    depth by role, rotation planner, congestion index, playoff recovery windows,

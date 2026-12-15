@@ -24,7 +24,12 @@ def chance_percent(value):
 
 
 def chance_for(tour):
-    return chance_percent(getattr(tour, 'mid_match_injury_chance', None))
+    chance = chance_percent(getattr(tour, 'mid_match_injury_chance', None))
+    # Preserve the explicit off and forced-test settings; lighter ordinary
+    # workload-mode games have fewer medical interruptions.
+    if getattr(tour, "workload_injuries_enabled", False) and 0 < chance < 100:
+        return max(1, round(chance * .4))
+    return chance
 
 
 def _role(player):

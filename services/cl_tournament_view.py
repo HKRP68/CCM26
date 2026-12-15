@@ -883,9 +883,9 @@ def render_injuries(session, tour, viewer_tg_id=None):
         out.append(f"<b>{escape(names.get(team_id, 'Team'))}</b>{flag}")
         for row in sorted(hurt, key=lambda r: -(r.matches_remaining or 0)):
             n = int(row.matches_remaining or 0)
-            span = "1 more match" if n == 1 else f"{n} more matches"
+            span = injury_service.recovery_span(tour, row)
             out.append(f"  ❌ {escape(row.player_name or 'Player')} — "
-                       f"{escape(row.injury_type)} · out {span}")
+                       f"{escape(row.injury_type)} · out {escape(span)}")
         out.append("")
     _e, chance, cap = injury_service.settings(tour)
     out.append(f"<i>Injuries are on: up to {cap} match"
