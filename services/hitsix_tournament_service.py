@@ -28,11 +28,14 @@ def load_by_id(event_id):
         return snapshot(row) if row else None
 
 
-def create(chat,owner,mode,size,count):
+def create(chat,owner,mode,size,count, *, title=None, registration_minutes=15, manual_release=False):
     from handlers.hitfest import protected
     from services.hitfest_lock import active_battle_in_chat, lock_chat_slot
     s=E.new(mode,size,count,owner)
     s["seed"]=secrets.token_hex(16)
+    if not 1<=registration_minutes<=1440:
+        raise E.RuleError("Registration must be 1–1440 minutes")
+    s.update(title=(title or mode.title())[:100],manual_release=bool(manual_release),team_names={})
     if protected(chat):
         raise E.RuleError("Finish the current protected match first")
     with get_session() as db:
@@ -40,7 +43,7 @@ def create(chat,owner,mode,size,count):
         if active_battle_in_chat(db,chat):
             raise E.RuleError("An event is already active in this group")
         row=Row(chat_id=chat,active_slot=chat,status="registration",revision=0,
-                deadline=int(time.time())+900,state_json=json.dumps(s))
+                deadline=int(time.time())+registration_minutes*60,state_json=json.dumps(s))
         db.add(row)
         try:
             db.commit()
@@ -50,7 +53,7 @@ def create(chat,owner,mode,size,count):
         return snapshot(row,s)
 
 
-def change(chat,event_id,actor,action,*args):
+def change(chat,event_id,actor,action,*args, admin=False, expected_revision=None):
     from services.hitfest_service import _captain_busy
     with get_session() as db:
         # Acquire manager lock before event row on joins, consistent with the
@@ -62,23 +65,95 @@ def change(chat,event_id,actor,action,*args):
         row=db.query(Row).filter_by(chat_id=chat,id=event_id).with_for_update().first()
         if not row or row.active_slot is None:
             raise E.RuleError("No active event")
+        if expected_revision is not None and row.revision!=expected_revision:
+            raise E.RuleError("Tournament changed; refresh the page and retry")
         s=json.loads(row.state_json)
         now=int(time.time())
         previous=s["seq"]
+        previous_fixture=s["fixture_no"]
         if action=="tick":
             if now<row.deadline:
                 return None
             if s["status"] in ("registration","draft"):
                 s.update(status="cancelled",note="Registration or draft expired")
+            elif s["status"]=="paused":
+                if not s.get("resume_at"):
+                    return None
+                s.update(status="active",resume_at=0)
+                row.deadline=now+E.CLOCK
             elif row.deadline < BOOT_AT:
                 # Restore a fresh clock after confirmed process downtime.
                 row.deadline=now+E.CLOCK
             else:
                 E.timeout(s)
         elif action=="cancel":
-            if actor!=s["owner"]:
+            if not admin and actor!=s["owner"]:
                 raise E.RuleError("Only the host can cancel")
             s.update(status="cancelled",note="Host cancelled",pending={})
+        elif admin and action in ("pause","resume","schedule","extend","rename","remove","move","rules","refresh","order"):
+            if action=="refresh":
+                return snapshot(row,s)
+            if action=="pause":
+                if s["status"]!="active":
+                    raise E.RuleError("Only active gameplay can be paused")
+                s.update(status="paused",resume_at=0)
+                row.deadline=0
+            elif action in ("resume","schedule"):
+                if s["status"]!="paused":
+                    raise E.RuleError("Pause gameplay before releasing or scheduling")
+                if action=="resume":
+                    s.update(status="active",resume_at=0)
+                    row.deadline=now+E.CLOCK
+                else:
+                    at=int(args[0])
+                    if not now<at<=now+366*86400:
+                        raise E.RuleError("Choose a future UTC time within one year")
+                    s["resume_at"]=at
+                    row.deadline=at
+            else:
+                if s["status"]!="registration" or now>=row.deadline:
+                    raise E.RuleError("Registration must be open")
+                if action=="extend":
+                    minutes=int(args[0])
+                    if not 1<=minutes<=1440:
+                        raise E.RuleError("Use 1–1440 minutes")
+                    row.deadline=now+minutes*60
+                elif action=="rename":
+                    team_id,label=args
+                    label=str(label).strip()[:50]
+                    if s["mode"] in ("survival","worldcup") or not 1<=team_id<=s["count"] or not label:
+                        raise E.RuleError("Invalid team name")
+                    s.setdefault("team_names",{})[str(team_id)]=label
+                elif action=="remove":
+                    if not any(p["tg"]==args[0] for p in s["players"]):
+                        raise E.RuleError("Manager is not registered")
+                    E.leave(s,args[0])
+                elif action=="move":
+                    tg,team=args
+                    if s["mode"] in ("survival","franchise","worldcup"):
+                        raise E.RuleError("Team assignment is locked to the registration format")
+                    p=next((x for x in s["players"] if x["tg"]==tg),None)
+                    if p is None or not 1<=team<=s["count"] or len(E.roster(s,team))>=s["size"]:
+                        raise E.RuleError("Invalid manager or full team")
+                    p["team"]=team
+                elif action=="order":
+                    team,ids=args
+                    if s["mode"] in ("survival","franchise","worldcup") or not 1<=team<=s["count"]:
+                        raise E.RuleError("Ordering is unavailable for this format")
+                    current=E.roster(s,team)
+                    if sorted(ids)!=sorted(current) or len(ids)!=len(set(ids)):
+                        raise E.RuleError("Order must contain each registered team member exactly once")
+                    by_id={p["tg"]:p for p in s["players"]}
+                    s["players"]=[p for p in s["players"] if p["team"]!=team]+[by_id[i] for i in ids]
+                elif action=="rules":
+                    # Rules can only change before the first registration.
+                    if s["players"]:
+                        raise E.RuleError("Rules are frozen once managers register")
+                    mode,size,count,title,manual=args
+                    revised=E.new(mode,size,count,s["owner"])
+                    revised.update(seed=s["seed"],title=str(title)[:100],
+                                   manual_release=bool(manual),team_names={})
+                    s=revised
         else:
             if now>=row.deadline:
                 raise E.RuleError("Clock expired; wait for automatic processing")
@@ -97,7 +172,7 @@ def change(chat,event_id,actor,action,*args):
                     raise E.RuleError("You are not registered in this World Cup")
                 E.leave(s,actor)
             elif action=="start":
-                if actor!=s["owner"]:
+                if not admin and actor!=s["owner"]:
                     raise E.RuleError("Only the host can start")
                 if s["mode"]=="worldcup" and (not args or args[0]!=row.revision):
                     raise E.RuleError("Roster changed during membership verification; retry start")
@@ -106,10 +181,13 @@ def change(chat,event_id,actor,action,*args):
                 E.select(s,actor,*args)
             else:
                 raise E.RuleError("Unknown action")
+        if s["status"]=="active" and s.get("manual_release") and previous_fixture>0 and s["fixture_no"]!=previous_fixture:
+            s.update(status="paused",resume_at=0)
+            row.deadline=0
         if s["status"] in ("cancelled","completed"):
             row.active_slot=None
             row.deadline=0
-        elif s["seq"]!=previous:
+        elif s["seq"]!=previous and s["status"]!="paused":
             row.deadline=now+(120 if s["status"]=="draft" else E.CLOCK)
         row.status=s["status"]
         row.revision+=1
@@ -121,4 +199,4 @@ def change(chat,event_id,actor,action,*args):
 def due():
     with get_session() as db:
         return [(c,i) for c,i in db.query(Row.chat_id,Row.id).filter(
-            Row.active_slot.isnot(None),Row.deadline<=int(time.time())).limit(30).all()]
+            Row.active_slot.isnot(None),Row.deadline>0,Row.deadline<=int(time.time())).limit(30).all()]

@@ -34,3 +34,18 @@ class HitSixTournament(Base):
     revision = Column(Integer, nullable=False, default=0)
     deadline = Column(BigInteger, nullable=False, default=0, index=True)
     state_json = Column(Text, nullable=False)
+
+
+class HitSixTournamentAction(Base):
+    """Website requests executed by the bot; no Telegram calls from Flask."""
+    __tablename__ = "hitsix_tournament_actions"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(Integer, nullable=True, index=True)
+    chat_id = Column(BigInteger, nullable=False)
+    action = Column(String(24), nullable=False)
+    expected_revision = Column(Integer, nullable=True)
+    params_json = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False, index=True)
+    created_at = Column(BigInteger, nullable=False)
+    claimed_at = Column(BigInteger, nullable=True)
+    result = Column(Text, nullable=True)
