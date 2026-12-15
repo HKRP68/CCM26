@@ -32,7 +32,7 @@ centre, staffing, manager reliability score, or new paid advantages.
 ## Daily schedule and deadline alerts
 
 - /ctschedule [#TOUR] shows all daily obligations and expandable eligible fixture lists. /cttoday, /ctactivity and the main /ctour, /ctfixtures and /cttable views show the stored daily deadline and current tracked round/batch deadline separately. No fixture-specific due time is invented.
-- The existing tournament watch posts a schedule when a matchday snapshot exists, in the configured announcement group. Pending teams receive manager mentions and best-effort DMs, then six-hour and two-hour reminders only while pending. Persisted markers prevent duplicate scheduling; no alert is sent merely for reading a command. Delivery is best effort (bot must be able to message each manager), not proof of receipt or fault. Existing round deadline alerts remain unchanged.
+- The existing tournament watch posts a schedule when a matchday snapshot exists, in the configured announcement group (set with /tsetchat; no automatic daily notices until a group is configured). Pending teams receive manager mentions and best-effort DMs, then six-hour and two-hour reminders only while pending. Persisted markers prevent duplicate scheduling; no alert is sent merely for reading a command. Delivery is best effort (bot must be able to message each manager), not proof of receipt or fault. Existing round deadline alerts remain unchanged.
 
 ## Interactive discipline administration
 

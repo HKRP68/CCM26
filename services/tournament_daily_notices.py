@@ -85,7 +85,8 @@ def team_line(data):
     suffix = " · ".join(choices[:2])
     if len(choices)>2:
         suffix += f" · +{len(choices)-2} more"
-    return f"{data['team']} — {data['done']}/{data['target']}" if not suffix else f"{data['team']} — {data['done']}/{data['target']} · {suffix}"
+    progress = f"{data['done']}/{data['target']}" if data["target"] else "not required"
+    return f"{data['team']} — {progress}" + (f" · {suffix}" if suffix else "")
 
 
 def _mention(contact):
@@ -95,7 +96,7 @@ def _mention(contact):
 
 def tick(session, tour, now):
     from services.tournament_watch import Post
-    if not daily.enabled(tour) or not tour.is_active or tour.status != "active":
+    if not daily.enabled(tour) or not tour.is_active or tour.status != "active" or not tour.announce_chat_id:
         return []
     day = daily.window(now)[0]
     rows = (session.query(TournamentStrictDay).filter_by(tournament_id=tour.id, day_key=day)
@@ -105,6 +106,10 @@ def tick(session, tour, now):
     from services import tournament_today
     groups = defaultdict(list)
     for row in rows:
+        # Cheap persisted-state/time check first. Most watch ticks need no
+        # fixture or roster queries at all.
+        if not notice_stage(row, row.status, now):
+            continue
         team = session.get(TournamentTeam, row.team_id)
         if team is None:
             continue
