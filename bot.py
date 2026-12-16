@@ -2841,6 +2841,10 @@ def main():
             community_game_answer_handler,
         ), group=11)
 
+        # Private owner-only delivery emoji pack manager.
+        from handlers.emojipack import register as register_emojipack
+        register_emojipack(app)
+
         # /setmilestone — admin-configured in-match milestone messages + media.
         # Capture active editor replies in private chats and groups before
         # gameplay handlers. The router stops processing only consumed replies.
