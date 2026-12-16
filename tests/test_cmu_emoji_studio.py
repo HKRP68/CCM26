@@ -69,13 +69,18 @@ def test_publish_bulk_and_id_sync():
     val=fake_set(spec,fmt)
     bot=SimpleNamespace(username="CricMasterBot",
         get_sticker_set=AsyncMock(side_effect=[BadRequest("STICKERSET_INVALID"),val]),
+        upload_sticker_file=AsyncMock(side_effect=[SimpleNamespace(file_id=f"asset_{i}") for i in range(len(spec.items))]),
         create_new_sticker_set=AsyncMock(return_value=True))
     name,ids,created=asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True))
     assert created and ids[spec.items[0].key]=="100"
     assert len(bot.create_new_sticker_set.await_args.kwargs["stickers"])==20
+    assert bot.upload_sticker_file.await_count == 20
+    assert [s.sticker for s in bot.create_new_sticker_set.await_args.kwargs["stickers"]] == [f"asset_{i}" for i in range(20)]
+    assert all(c.kwargs["sticker_format"] == "animated" for c in bot.upload_sticker_file.await_args_list)
     bot.get_sticker_set=AsyncMock(return_value=val)
     assert not asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True))[2]
     assert bot.create_new_sticker_set.await_count==1
+    assert bot.upload_sticker_file.await_count==20
     val.stickers[0].is_video=True
     with pytest.raises(ValueError):
         S.sync_ids(val,spec,name,fmt)
@@ -115,3 +120,47 @@ def test_admin_fallback_is_explicit(monkeypatch):
     update.effective_chat.type="private"
     monkeypatch.setattr(emojipack,"configured_owner_ids",lambda:{7})
     assert not emojipack.authorized(update)
+
+
+def test_animation_failure_identifies_exact_asset_and_no_partial_set(monkeypatch):
+    spec=PACKS["tactics"]
+    bot=SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=BadRequest("STICKERSET_INVALID")),
+        upload_sticker_file=AsyncMock(side_effect=[SimpleNamespace(file_id="ok"),
+            BadRequest("STICKER_TGS_NOTGS")]),
+        create_new_sticker_set=AsyncMock())
+    assets={d.key:b"test" for d in spec.items}
+    with pytest.raises(S.StudioTelegramError,match=r"tactics/animated upload 2/25 \(rotate\): STICKER_TGS_NOTGS"):
+        asyncio.run(S.publish(bot,42,"tactics","animated",create=True,assets=assets))
+    bot.create_new_sticker_set.assert_not_awaited()
+
+
+def test_static_upload_unchanged():
+    spec=PACKS["weather"]
+    bot=SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=[BadRequest("STICKERSET_INVALID"),fake_set(spec,"static")]),
+        upload_sticker_file=AsyncMock(),
+        create_new_sticker_set=AsyncMock(return_value=True))
+    asyncio.run(S.publish(bot,42,"weather","static",create=True))
+    bot.upload_sticker_file.assert_not_awaited()
+    assert len(bot.create_new_sticker_set.await_args.kwargs["stickers"])==12
+
+
+def test_safe_error_never_leaks_token_or_url():
+    from telegram.error import NetworkError
+    secret="https://api.telegram.org/bot123456:secret_token/uploadStickerFile"
+    assert S.safe_telegram_reason(NetworkError(secret))=="NETWORK_ERROR"
+    assert S.safe_telegram_reason(BadRequest(secret))=="BAD_REQUEST_UNCLASSIFIED"
+    assert S.safe_telegram_reason(BadRequest("STICKER_TGS_NOTGS"))=="STICKER_TGS_NOTGS"
+    assert S.safe_telegram_reason(BadRequest("STICKER_PNG_DIMENSIONS"))=="STICKER_PNG_DIMENSIONS"
+
+
+def test_set_creation_failure_identifies_stage(monkeypatch):
+    spec=PACKS["events"]
+    bot=SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=BadRequest("STICKERSET_INVALID")),
+        upload_sticker_file=AsyncMock(return_value=SimpleNamespace(file_id="asset")),
+        create_new_sticker_set=AsyncMock(side_effect=BadRequest("STICKERSET_NAME_OCCUPIED")))
+    with pytest.raises(S.StudioTelegramError,match="events/animated create set: STICKERSET_NAME_OCCUPIED"):
+        asyncio.run(S.publish(bot,42,"events","animated",create=True,
+                             assets={d.key:b"test" for d in spec.items}))

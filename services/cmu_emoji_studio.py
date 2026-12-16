@@ -14,6 +14,7 @@ from zipfile import ZipFile, BadZipFile
 
 from PIL import Image, ImageDraw, ImageFont
 from telegram import InputFile, InputSticker
+from telegram.error import BadRequest, TelegramError, RetryAfter, TimedOut, NetworkError
 from sqlalchemy.exc import IntegrityError
 
 from services import cmu_emoji_pack as legacy
@@ -203,10 +204,87 @@ def sync_ids(sticker_set, spec, name, fmt):
     return ids
 
 
-async def publish(bot, owner, slug, fmt, *, create=False, assets=None):
+class StudioTelegramError(TelegramError):
+    """Sanitized diagnostic scoped to the current pack and API phase."""
+
+    def __init__(self, phase, cause):
+        self.phase = phase
+        self.code = safe_telegram_reason(cause)
+        super().__init__(f"{phase}: {self.code}")
+
+
+def safe_telegram_reason(exc):
+    # Never echo HTTP request URLs, headers, tokens or arbitrary exception
+    # bodies. Recognize known Telegram validation codes/messages instead.
+    if isinstance(exc, RetryAfter):
+        return "RATE_LIMITED"
+    if isinstance(exc, TimedOut):
+        return "TIMED_OUT"
+    if isinstance(exc, BadRequest):
+        raw = str(exc).casefold()
+        for code, patterns in (
+            ("STICKER_TGS_NOTGS", ("sticker_tgs_notgs", "invalid tgs", "not a tgs", "invalid animation")),
+            ("STICKER_TGS_NODOC", ("sticker_tgs_nodoc", "send the animated sticker as a document")),
+            ("STICKER_VIDEO_NOWEBM", ("sticker_video_nowebm", "not in webm format", "invalid webm")),
+            ("STICKER_INVALID", ("sticker_invalid", "sticker invalid", "invalid sticker")),
+            ("STICKER_FILE_INVALID", ("sticker_file_invalid", "wrong file identifier", "file_id_invalid", "wrong file id")),
+            ("STICKER_FILE_TOO_BIG", ("sticker_file_too_big", "file is too big", "file too big", "file is too large")),
+            ("STICKER_EMOJI_INVALID", ("sticker_emoji_invalid", "emoji_invalid", "invalid emoji", "emoji is invalid")),
+            ("STICKERSET_INVALID", ("stickerset_invalid", "sticker set invalid", "stickerset not found", "sticker set not found")),
+            ("STICKERSET_NAME_OCCUPIED", ("stickerset_name_occupied", "sticker set name is already occupied", "name is already occupied")),
+            ("STICKERSET_NAME_INVALID", ("stickerset_name_invalid", "invalid sticker set name", "name is invalid")),
+            ("STICKERSET_TITLE_INVALID", ("stickerset_title_invalid", "title is invalid", "invalid title")),
+            ("USER_ID_INVALID", ("user_id_invalid", "user not found", "invalid user id")),
+            ("STICKER_FORMAT_INVALID", ("sticker_format_invalid", "invalid sticker format", "wrong sticker format")),
+            ("PREMIUM_REQUIRED", ("premium_required", "premium required", "premium is required")),
+            ("FILE_MISSING", ("file must be non-empty", "there is no sticker", "file not found", "no file")),
+        ):
+            if any(pattern in raw for pattern in patterns):
+                return code
+        # Some server validation errors are machine-readable uppercase codes.
+        # Return only a single short code from the sticker/emoji namespace.
+        match = re.fullmatch(r"(?:bad request:\s*)?((?:STICKER(?:SET)?|EMOJI)_[A-Z_]{1,48})",
+                             str(exc).strip(), re.IGNORECASE | re.ASCII)
+        return match.group(1).upper() if match else "BAD_REQUEST_UNCLASSIFIED"
+    if isinstance(exc, NetworkError):
+        return "NETWORK_ERROR"
+    return type(exc).__name__
+
+
+async def _telegram_call(phase, method, *args, **kwargs):
+    try:
+        return await method(*args, **kwargs)
+    except TelegramError as exc:
+        raise StudioTelegramError(phase, exc) from None
+
+
+async def _prepare_stickers(bot, owner, spec, fmt, assets, progress=None):
+    """Upload animated assets before set creation; obtain reusable file IDs.
+
+    Sequential uploads are deliberate: Telegram errors identify the exact
+    manifest key and we do not create a partially populated set.
+    """
+    stickers = []
+    for index, d in enumerate(spec.items, 1):
+        phase = f"{spec.slug}/{fmt} upload {index}/{len(spec.items)} ({d.key})"
+        source = InputFile(assets[d.key], filename=f"{d.key}.{FORMATS[fmt]}", attach=fmt == "static")
+        if fmt != "static":
+            uploaded = await _telegram_call(
+                phase, bot.upload_sticker_file, user_id=owner, sticker=source,
+                sticker_format=fmt, write_timeout=60, read_timeout=60)
+            source = getattr(uploaded, "file_id", None)
+            if not isinstance(source, str) or not source:
+                raise ValueError(f"{phase}: Telegram returned no file ID.")
+            if progress and (index == 1 or index % 5 == 0 or index == len(spec.items)):
+                await progress(index, len(spec.items))
+        stickers.append(InputSticker(sticker=source, emoji_list=[d.anchor], format=fmt))
+    return stickers
+
+
+async def publish(bot, owner, slug, fmt, *, create=False, assets=None, progress=None):
     spec = PACKS[slug]
     name = name_for(bot.username,slug,fmt)
-    sticker_set = await legacy.fetch_pack(bot,name)
+    sticker_set = await _telegram_call(f"{slug}/{fmt} lookup", legacy.fetch_pack, bot, name)
     created = False
     if sticker_set is None:
         if not create:
@@ -215,13 +293,13 @@ async def publish(bot, owner, slug, fmt, *, create=False, assets=None):
             assets = await asyncio.to_thread(build_assets,spec,fmt)
         if set(assets)!={d.key for d in spec.items}:
             raise ValueError("Incomplete artwork.")
-        stickers = [InputSticker(sticker=InputFile(assets[d.key],filename=f"{d.key}.{FORMATS[fmt]}",attach=True),
-                                 emoji_list=[d.anchor],format=fmt) for d in spec.items]
-        if not await bot.create_new_sticker_set(user_id=owner,name=name,title=title_for(spec,fmt),
+        stickers = await _prepare_stickers(bot, owner, spec, fmt, assets, progress)
+        if not await _telegram_call(f"{slug}/{fmt} create set", bot.create_new_sticker_set,
+                user_id=owner,name=name,title=title_for(spec,fmt),
                 stickers=stickers,sticker_type="custom_emoji",write_timeout=120,read_timeout=120):
             raise ValueError("Telegram did not confirm publication; sync before retrying.")
         created = True
-        sticker_set = await legacy.fetch_pack(bot,name)
+        sticker_set = await _telegram_call(f"{slug}/{fmt} verify set", legacy.fetch_pack, bot, name)
         if sticker_set is None:
             raise ValueError("Pack not readable yet; sync before retrying.")
     return name,sync_ids(sticker_set,spec,name,fmt),created
