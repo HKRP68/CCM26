@@ -90,19 +90,95 @@ def test_sync_does_not_create_and_unknown_error_propagates():
     bot.create_new_sticker_set.assert_not_awaited()
 
 
-def test_explicit_owner_private_only(monkeypatch):
-    monkeypatch.setattr(emojipack, "configured_owner_ids", lambda: {42})
-    update = SimpleNamespace(effective_user=SimpleNamespace(id=42),
-                             effective_chat=SimpleNamespace(id=42, type="private"))
-    assert emojipack.authorized(update)
-    update.effective_chat.type = "group"
-    assert not emojipack.authorized(update)
-    update.effective_chat.type = "private"
-    update.effective_user.id = 7
-    assert not emojipack.authorized(update)
-    monkeypatch.setattr(emojipack, "configured_owner_ids", lambda: set())
-    update.effective_user.id = 42
-    assert not emojipack.authorized(update)
+@pytest.fixture
+def clean_admin_env(monkeypatch):
+    from services import admin_ids
+
+    for name in set(admin_ids.ADMIN_ID_ENV_VARS + admin_ids.OWNER_ID_ENV_VARS):
+        monkeypatch.delenv(name, raising=False)
+    # This account is a maintenance tester, not a privileged bot admin.
+    monkeypatch.setattr(admin_ids, "get_config", lambda: {
+        "maintenance_bypass_ids": "99", "approval_reviewer_ids": "98",
+    })
+    return monkeypatch
+
+
+def auth_update(uid=42, chat_type="private", chat_id=None):
+    return SimpleNamespace(
+        effective_user=SimpleNamespace(id=uid),
+        effective_chat=SimpleNamespace(id=uid if chat_id is None else chat_id,
+                                       type=chat_type),
+    )
+
+
+@pytest.mark.parametrize("env_name", ["OWNER_IDS", "BOT_OWNER_IDS"])
+def test_explicit_owners_take_precedence(clean_admin_env, env_name):
+    clean_admin_env.setenv(env_name, "42")
+    clean_admin_env.setenv("BOT_ADMIN_IDS", "7")
+    assert emojipack.authorized(auth_update(42))
+    assert not emojipack.authorized(auth_update(7))
+    assert not emojipack.authorized(auth_update(99))
+
+
+@pytest.mark.parametrize("env_name", [
+    "BOT_ADMIN_IDS", "ADMIN_IDS", "ADMIN_USER_IDS", "SUDO_USERS", "ADMIN_CHAT_ID",
+])
+def test_explicit_admin_fallback_only_without_owners(clean_admin_env, env_name):
+    clean_admin_env.setenv(env_name, "42")
+    assert emojipack.authorized(auth_update(42))
+    assert not emojipack.authorized(auth_update(7))
+    assert not emojipack.authorized(auth_update(99))
+    assert not emojipack.authorized(auth_update(98))
+    clean_admin_env.setenv("BOT_OWNER_IDS", "7")
+    assert not emojipack.authorized(auth_update(42))
+    assert emojipack.authorized(auth_update(7))
+
+
+def test_no_explicit_identity_denies_all(clean_admin_env):
+    from services import admin_ids
+
+    assert 99 in admin_ids.configured_admin_ids()
+    assert not emojipack.authorized(auth_update(99))
+    assert not emojipack.authorized(auth_update(98))
+    assert not emojipack.authorized(auth_update(42))
+
+
+@pytest.mark.parametrize("env_name", ["OWNER_IDS", "BOT_ADMIN_IDS"])
+def test_private_self_chat_required(clean_admin_env, env_name):
+    clean_admin_env.setenv(env_name, "42")
+    assert emojipack.authorized(auth_update())
+    for chat_type in ("group", "supergroup", "channel"):
+        assert not emojipack.authorized(auth_update(chat_type=chat_type))
+    assert not emojipack.authorized(auth_update(chat_id=7))
+    assert not emojipack.authorized(SimpleNamespace(effective_user=None,
+                                                   effective_chat=None))
+
+
+def test_maintenance_user_cannot_publish_via_command_or_callback(clean_admin_env, monkeypatch):
+    perform = AsyncMock()
+    monkeypatch.setattr(emojipack, "perform", perform)
+    update = auth_update(99)
+    update.effective_message = SimpleNamespace(reply_text=AsyncMock())
+    update.callback_query = SimpleNamespace(data="emojipack:confirm", answer=AsyncMock())
+    context = SimpleNamespace(args=["publish", "confirm"])
+    asyncio.run(emojipack.command(update, context))
+    update.effective_message.reply_text.assert_awaited_once()
+    asyncio.run(emojipack.callback(update, context))
+    assert update.callback_query.answer.await_args.kwargs["show_alert"] is True
+    perform.assert_not_awaited()
+
+
+def test_environment_admin_can_use_command_and_callback(clean_admin_env, monkeypatch):
+    clean_admin_env.setenv("BOT_ADMIN_IDS", "42")
+    perform = AsyncMock()
+    monkeypatch.setattr(emojipack, "perform", perform)
+    update = auth_update()
+    update.callback_query = SimpleNamespace(data="emojipack:preview", answer=AsyncMock())
+    context = SimpleNamespace(args=[])
+    asyncio.run(emojipack.command(update, context))
+    perform.assert_awaited_once_with(update, context, "menu")
+    asyncio.run(emojipack.callback(update, context))
+    assert perform.await_args.args == (update, context, "preview")
 
 
 def test_preview_retries_without_custom_entities():

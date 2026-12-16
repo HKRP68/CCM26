@@ -1,8 +1,12 @@
 # CMU owner emoji pack
 
-Run `/emojipack` in the bot's private chat. The caller must be explicitly
-listed in `OWNER_IDS` or `BOT_OWNER_IDS`; ordinary admins and maintenance
-exemptions do not grant access. No bot token is requested.
+Run `/emojipack` in the bot's private chat. Explicit owners in `OWNER_IDS`
+or `BOT_OWNER_IDS` take precedence. If neither variable yields any valid owner
+IDs, the existing explicit environment bot-admin allowlist is used instead
+(`BOT_ADMIN_IDS`, `ADMIN_IDS`, `ADMIN_USER_IDS`, `SUDO_USERS`, or a positive
+`ADMIN_CHAT_ID`). Maintenance-bypass users, approval reviewers and group admins
+without explicit environment authorization cannot use this command. No bot
+token is requested.
 
 - Preview: built-in sheet before publishing; custom-emoji HTML preview after sync.
 - Publish all 33 → Confirm publish: generates built-in static artwork, creates one

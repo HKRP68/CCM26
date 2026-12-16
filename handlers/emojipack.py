@@ -1,4 +1,4 @@
-"""Private, explicitly owner-only CMU emoji pack manager."""
+"""Private CMU emoji pack manager; explicit owners or environment-admin fallback."""
 import asyncio
 from html import escape
 from io import BytesIO
@@ -9,7 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
-from services.admin_ids import configured_owner_ids
+from services.admin_ids import configured_owner_ids, env_admin_ids
 from services import cmu_emoji_pack as pack
 
 logger = logging.getLogger(__name__)
@@ -18,8 +18,13 @@ _LOCKS = {}
 
 def authorized(update):
     user, chat = update.effective_user, update.effective_chat
-    return bool(user and chat and chat.type == "private"
-                and chat.id == user.id and user.id in configured_owner_ids())
+    if not (user and chat and chat.type == "private" and chat.id == user.id):
+        return False
+    # Explicit owners always take precedence. Only fall back to environment
+    # admins, never to configured_admin_ids()/is_owner(), which can include
+    # maintenance-bypass testers.
+    owners = configured_owner_ids()
+    return user.id in (owners if owners else env_admin_ids())
 
 
 def menu():
@@ -133,7 +138,7 @@ async def perform(update, context, action):
 async def command(update, context):
     if not authorized(update):
         if update.effective_chat and update.effective_chat.type == "private":
-            await update.effective_message.reply_text("This command is restricted to configured bot owners.")
+            await update.effective_message.reply_text("This command is restricted to configured bot owners (or explicitly configured bot admins when no owners are set).")
         return
     args = [arg.lower() for arg in context.args]
     if not args:
@@ -152,7 +157,7 @@ async def command(update, context):
 async def callback(update, context):
     query = update.callback_query
     if not authorized(update):
-        await query.answer("Owner-only private command.", show_alert=True)
+        await query.answer("Restricted to authorized bot managers in their private chat.", show_alert=True)
         return
     action = (query.data or "").partition(":")[2]
     if action not in {"menu", "preview", "publish", "confirm", "sync", "export"}:
