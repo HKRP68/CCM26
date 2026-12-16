@@ -30,3 +30,9 @@ traits, weather, tournament, HitFest and Super Over surfaces still need explicit
 
 Run python -m pytest -q tests/test_cmu_emoji_studio.py tests/test_cmu_emoji_pack.py.
 Live Telegram acceptance and animation playback require a smoke test after deployment.
+
+Animated and video assets are pre-uploaded via uploadStickerFile before the set is
+created with file IDs. Failed uploads identify the catalog key and API stage;
+known Telegram error codes are reported without exposing bot tokens or HTTP URLs.
+No partial set is created when an asset fails to upload. Sync before retrying an
+uncertain create outcome. WEBM is an explicit alternate format, not a silent fallback.

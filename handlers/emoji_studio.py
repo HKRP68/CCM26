@@ -74,8 +74,8 @@ async def _assets(message,bot,spec,fmt):
     return await asyncio.to_thread(S.read_zip,bytes(await file.download_as_bytearray()),spec,fmt)
 
 
-async def _one(bot,uid,slug,fmt,create,assets=None):
-    name,ids,created=await S.publish(bot,uid,slug,fmt,create=create,assets=assets)
+async def _one(bot,uid,slug,fmt,create,assets=None,progress=None):
+    name,ids,created=await S.publish(bot,uid,slug,fmt,create=create,assets=assets,progress=progress)
     await asyncio.to_thread(S.save,bot.id,slug,name,fmt,ids)
     return name,ids,created
 
@@ -154,19 +154,35 @@ async def perform(update,context,action,lock):
                         result.append(f"{spec.title}: {len(ids)}/{len(spec.items)}")
                     except ValueError:
                         result.append(f"{spec.title}: not synced")
-                    except TelegramError:
-                        result.append(f"{spec.title}: Telegram refused or timed out; remaining packs not attempted.")
+                    except TelegramError as exc:
+                        detail = str(exc) if isinstance(exc, S.StudioTelegramError) else S.safe_telegram_reason(exc)
+                        result.append(f"{spec.title}: {detail}; remaining packs not attempted.")
+                        logger.warning("Studio bulk stopped: %s", detail)
                         break
                 return await message.reply_text("\n".join(result),reply_markup=keyboard([[button("Studio","home")]]))
             assets=await _assets(message,bot,PACKS[slug],fmt) if op=="confirm" and update.callback_query is None else None
-            name,ids,created=await _one(bot,update.effective_user.id,slug,fmt,op=="confirm",assets)
+            progress = None
+            if op == "confirm":
+                status = await message.reply_text(
+                    f"Preparing {PACKS[slug].title} ({fmt})…")
+                async def progress(done, total):
+                    try:
+                        await status.edit_text(f"{PACKS[slug].title} · uploaded {done}/{total}\nCreating the set only after every asset is accepted.")
+                    except TelegramError:
+                        pass  # Status is optional, never abort an otherwise valid upload.
+            name,ids,created=await _one(bot,update.effective_user.id,slug,fmt,op=="confirm",assets,progress)
             await message.reply_text(f"{'Published' if created else 'Synced'} {len(ids)} emojis. "
                                      f"https://t.me/addemoji/{name}")
             return await show_pack(message,bot,slug)
     except ValueError as exc:
         await message.reply_text(str(exc))
-    except TelegramError:
-        await message.reply_text("Telegram could not complete this operation. Sync before retrying; no set was overwritten.")
+    except TelegramError as exc:
+        detail = str(exc) if isinstance(exc,S.StudioTelegramError) else S.safe_telegram_reason(exc)
+        logger.warning("Studio Telegram rejection: %s",detail)
+        await message.reply_text(
+            f"Telegram publishing failed.\nStage / reason: {detail}\n"
+            "Sync the selected format before retrying. No existing set was overwritten. "
+            "If TGS is rejected, try Publish WEBM explicitly.")
     except Exception as exc:
         logger.error("Emoji Studio operation failed (%s)",type(exc).__name__)
         await message.reply_text("Emoji Studio failed safely; existing gameplay is unchanged.")
