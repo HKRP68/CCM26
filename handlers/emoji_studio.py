@@ -49,7 +49,10 @@ async def show_pack(message,bot,slug):
     else:
         text+="Not published or synced.\n"
     text+="Choose PNG, TGS or WEBM. To supply artwork, reply to a ZIP with /emojipack studio publish PACK FORMAT confirm. New sets start disabled."
-    controls=[[button("Preview","preview:"+slug),button("Export filenames","files:"+slug)]]
+    controls=[[button("Preview selected","preview:"+slug),button("Export filenames","files:"+slug)],
+              [button("PNG preview",f"visual:{slug}:static"),
+               button("TGS preview",f"visual:{slug}:animated"),
+               button("WEBM preview",f"visual:{slug}:video")]]
     for f,ext in FORMATS.items():
         controls.append([button("Publish "+ext.upper(),f"ask:{slug}:{f}"),
                          button("Sync "+ext.upper(),f"sync:{slug}:{f}")])
@@ -59,6 +62,24 @@ async def show_pack(message,bot,slug):
     controls.append([button("Back","home")])
     await message.reply_text(text,parse_mode="HTML",reply_markup=keyboard(controls),
                              disable_web_page_preview=True)
+
+
+async def visual_preview(message,spec,fmt):
+    """Show built-in assets, not a misleading list of bare labels."""
+    from services.cmu_emoji_preview import render
+    caption=(f"{spec.title} · {len(spec.items)} · {FORMATS[fmt].upper()}\n"
+             "Built-in artwork preview. Not a published pack; imported artwork may differ.")
+    try:
+        # Keep CPU and large images away from the event loop.
+        media=await asyncio.to_thread(render,spec,fmt)
+        if fmt=="static":
+            await message.reply_photo(media,caption=caption)
+        else:
+            await message.reply_animation(media,caption=caption+"\nLoop approximates the exported animation.")
+    except BadRequest:
+        # A client/server GIF rejection still leaves a visual contact sheet.
+        media=await asyncio.to_thread(render,spec,"static")
+        await message.reply_photo(media,caption=caption+"\nAnimation unavailable; static artwork shown.")
 
 
 async def _assets(message,bot,spec,fmt):
@@ -111,15 +132,23 @@ async def perform(update,context,action,lock):
                 return await show_pack(message,bot,slug)
             if op=="preview":
                 row=(await asyncio.to_thread(S.load,bot.id)).get(slug)
-                try:
-                    return await message.reply_text(S.preview(spec,row),parse_mode="HTML")
-                except BadRequest:
-                    return await message.reply_text(S.preview(spec),parse_mode="HTML")
+                if row and row.get("ids"):
+                    try:
+                        await message.reply_text(
+                            S.preview(spec,row),parse_mode="HTML")
+                        return
+                    except BadRequest:
+                        await message.reply_text(
+                            "Telegram rejected the custom emoji preview. Showing built-in artwork instead.")
+                return await visual_preview(message,spec,
+                    row["format"] if row else spec.default_format)
             if op=="files":
                 data=BytesIO(json.dumps({"pack":slug,"keys":[d.key for d in spec.items],
                     "formats":FORMATS},indent=2).encode())
                 data.name=f"cmu_{slug}_manifest.json"
                 return await message.reply_document(data)
+        if op=="visual" and slug in PACKS and fmt in FORMATS and len(parts)==3:
+            return await visual_preview(message,PACKS[slug],fmt)
         if op=="ask" and slug in PACKS and fmt in FORMATS and len(parts)==3:
             return await message.reply_text(f"Publish or sync {PACKS[slug].title} ({fmt})?",
                 reply_markup=keyboard([[button("Confirm",f"confirm:{slug}:{fmt}"),
