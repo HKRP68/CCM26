@@ -2898,7 +2898,7 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button):
+def bowler_prompt(state, button, *, emoji_registry=None):
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -2923,7 +2923,7 @@ def bowler_prompt(state, button):
                f"{state['current_over']}:"]]
     if only_part_timers:
         prompt.append(R.italic(emergency))
-    text, blocks = _approach_card_renderings(state, prompt)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
 
@@ -2971,7 +2971,8 @@ async def _prompt_bowler(context, mid, state=None, first=False):
                              state["bowl_user_tg"], fresh=True)
         return
     text, rows, blocks = bowler_prompt(
-        state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"))
+        state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"),
+        emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         if first and state.get("action_msg_id"):
             await _edit_action_message(context, state, text, rows, blocks=blocks)
@@ -3054,13 +3055,13 @@ async def _bot_take_the_ball(context, mid, state):
         await asyncio.sleep(BOT_THINK_DELAY)
         await _prompt_bowl_approach(context, mid, state)
         return
-    text, blocks = bot_bowler_card(state)
+    text, blocks = bot_bowler_card(state, emoji_registry=await _live_emoji_registry(context.bot, state))
     await _new_action_message(context, state, text, None, extras=False, blocks=blocks)
     await asyncio.sleep(BOT_THINK_DELAY)
     await _prompt_bowl_approach(context, mid, state)
 
 
-def bot_bowler_card(state):
+def bot_bowler_card(state, *, emoji_registry=None):
     """The AI captain's chosen bowler, before the human's batting options."""
     bowler = state["current_bowler"]
     advice = ""
@@ -3074,10 +3075,10 @@ def bot_bowler_card(state):
         " hands the ball to ", R.bold(str(bowler['name'])),
         f" ({cipl_match.display_rating(bowler, 'bowl_rating')}) for "
         f"{_unit_word(state)} {state['current_over']}…"]
-        ] + ([[advice]] if advice else []))
+        ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
 
 
-def approach_prompt(state, batting, button, *, auto=False):
+def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
     rows = [[button(f"{emoji} {label}", idx)] for idx, (_, emoji, label) in enumerate(options)]
     bowler = str(state["current_bowler"]["name"])
@@ -3099,7 +3100,7 @@ def approach_prompt(state, batting, button, *, auto=False):
                        f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
         prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
                        f"{metrics['wicketRisk']}% chance of a wicket"])
-    text, blocks = _approach_card_renderings(state, prompt)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
 
@@ -3119,7 +3120,7 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         return
     text, rows, blocks = approach_prompt(
         state, False, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowlapp_{mid}_{value}"),
-        auto=auto)
+        auto=auto, emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -3148,7 +3149,8 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
             lead=(f"🎳 {html.escape(str(state['current_bowler']['name']))} to bowl.\n"))
         return
     text, rows, blocks = approach_prompt(
-        state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"))
+        state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"),
+        emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -5407,6 +5409,26 @@ def _over_emoji_strip(state):
     return "".join(cipl_match._SYM.get(_sym_key(s), str(s)) for s in tl)
 
 
+async def _live_emoji_registry(bot, state):
+    """Optional cosmetic lookup; never block a match on missing emoji data."""
+    if not state.get("last_over_timeline"):
+        return {}
+    from services.cmu_emoji_pack import cached_registry
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(cached_registry, bot.id), timeout=0.5)
+    except Exception:
+        logger.debug("Delivery emoji registry unavailable", exc_info=True)
+        return {}
+
+
+def _over_emoji_nodes(state, registry=None):
+    if not registry:
+        return [_over_emoji_strip(state)]
+    from services.cmu_emoji_pack import delivery_rich_node
+    return [delivery_rich_node(s, registry, cipl_match._SYM.get(_sym_key(s), str(s)))
+            for s in state.get("last_over_timeline") or []] or ["—"]
+
+
 def _verified_last_over(state):
     """Return only the recorded unit represented by last_over_timeline.
 
@@ -5989,7 +6011,7 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     return card
 
 
-def _approach_card_renderings(state, prompt):
+def _approach_card_renderings(state, prompt, *, emoji_registry=None):
     """Build both send paths from one live probability snapshot."""
     win_probability = _approach_win_probability(state)
     commentary_rows = _commentary_rows(state)
@@ -5997,14 +6019,14 @@ def _approach_card_renderings(state, prompt):
     if prompt:
         text += "\n\n" + "\n".join(rich_inline_html(line) for line in prompt if line)
     return text, _approach_card_blocks(state, prompt, win_probability=win_probability,
-                                       commentary_rows=commentary_rows)
+                                       commentary_rows=commentary_rows, emoji_registry=emoji_registry)
 
 
-def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None):
+def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None, emoji_registry=None):
     """Return native Approach blocks, or None so the sender can use HTML."""
     try:
         return _build_approach_card_blocks(state, prompt, win_probability=win_probability,
-                                           commentary_rows=commentary_rows)
+                                           commentary_rows=commentary_rows, emoji_registry=emoji_registry)
     except Exception:
         logger.exception("cipl approach card blocks failed to build")
         return None
@@ -6025,7 +6047,7 @@ def _approach_table_player_names(state):
             for (key, player), label in zip(players.items(), labels)}
 
 
-def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None):
+def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None, emoji_registry=None):
     inn = state.get("innings", 1)
     bat_name = str(state["bat_team_name"])
     bat_emoji = state.get("bat_team_emoji", "🏏")
@@ -6125,7 +6147,7 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
 
     # ── The attack: the last two bowlers used (current marked 🎯). ──
     bowl_caption = [R.bold(f"{bowl_emoji} {bowl_code} · Bowl"),
-                    f"   Last {unit.lower()}: {_over_emoji_strip(state)}"]
+                    f"   Last {unit.lower()}: ", *_over_emoji_nodes(state, emoji_registry)]
     recent_rows = _recent_bowler_table_rows(state, player_names)
     if recent_rows:
         blocks.append(R.table(recent_rows, bordered=True, compact=True,

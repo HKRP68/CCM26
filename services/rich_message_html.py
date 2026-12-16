@@ -9,6 +9,11 @@ def inline(value):
     if not isinstance(value, dict):
         return escape(str(value if value is not None else ""))
     kind = value.get("type")
+    if kind == "custom_emoji":
+        emoji_id = str(value["custom_emoji_id"])
+        if not emoji_id.isascii() or not emoji_id.isdigit():
+            raise ValueError("Invalid custom emoji ID")
+        return f'<tg-emoji emoji-id="{emoji_id}">{escape(value["alternative_text"])}</tg-emoji>'
     text = inline(value.get("text", ""))
     tag = {
         "bold": "b",
