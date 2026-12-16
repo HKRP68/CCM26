@@ -5,6 +5,7 @@ presentation from durable evidence; legacy missing tournament accounting is
 repaired only when the original reserved fixture is still bound to this match.
 """
 import asyncio
+import hashlib
 import logging
 from io import BytesIO
 
@@ -188,7 +189,55 @@ def _validate_live_fixture(mid, state):
         session.close()
 
 
-def _repair_stopped(mid, *, missing_live=False):
+def fixture_revision(fx):
+    """Fingerprint the exact displayed result, including the scorecard."""
+    values = tuple(getattr(fx, field) for field in (
+        "id", "tournament_id", "tournament_stage_id", "match_no",
+        "status", "match_id", "is_simulated", "team1_id", "team2_id",
+        "winner_team_id", "result_text", "completed_at", "inn1_runs",
+        "inn1_wickets", "inn1_balls", "inn2_runs", "inn2_wickets",
+        "inn2_balls", "scorecard_json", "result_type"))
+    return hashlib.sha256(repr(values).encode()).hexdigest()
+
+
+def evidence_revision(state):
+    return hashlib.sha256(repr(state).encode()).hexdigest()
+
+
+def inspect_fixture_evidence(session, fx, mid):
+    """Read-only inspection; never associate a match merely by its teams."""
+    from services.match_webapp_service import load_final_scorecard
+    from services.tournament_service import _collect_player_lines
+    from handlers.cipl_play import _cipl_potm_select
+    match = session.get(Match, mid)
+    if not match or match.tournament_id != fx.tournament_id:
+        raise RecoveryError("Match does not belong to this tournament.")
+    state, source, saved = _checkpoint(session, mid, load_final_scorecard(session, mid))
+    result = validate_terminal(mid, state)
+    if str(state.get("reserved_fixture_id")) != str(fx.id):
+        raise RecoveryError("The checkpoint belongs to a different fixture.")
+    lines = _collect_player_lines(state)
+    if not lines:
+        raise RecoveryError("No player scorecard evidence survives.")
+    potm = _cipl_potm_select(state, result["winner"])
+    can_replace = (fx.status == "completed" and fx.is_simulated
+                   and fx.match_id is None and not fx.scorecard_json
+                   and match.status in STOPPED_STATUSES
+                   and match.end_reason in (None, END_AUTO, END_PAUSED)
+                   and match.winner_id is None and match.loser_id is None
+                   and not match.margin_type
+                   and not session.get(MatchRewardSettlement, mid)
+                   and not (saved and saved.status == "resuming"))
+    return dict(mid=mid, source=source, status=match.status, result=result,
+                inn1_team=state.get("inn1_bat_team"), inn2_team=state.get("bat_team_name"),
+                inn1_runs=state["inn1_runs"], inn1_wickets=state["inn1_wickets"],
+                inn2_runs=state["total_runs"], inn2_wickets=state["total_wickets"],
+                deliveries=len(state.get("record_deliveries") or []),
+                lines=lines, potm=potm, can_replace=can_replace,
+                revision=evidence_revision(state))
+
+
+def _repair_stopped(mid, *, missing_live=False, replacement=None, db=None):
     """Finalize a falsely stopped match's tournament records in one transaction.
 
     Do not repeat career totals, wallet payouts or penalties for legacy rows:
@@ -198,8 +247,11 @@ def _repair_stopped(mid, *, missing_live=False):
     from handlers.cipl_play import _cipl_calc_potm
     from services.match_webapp_service import load_final_scorecard, save_final_scorecard
     from services.tournament_service import record_tournament_match
-    session = get_session()
+    session = db if db is not None else get_session()
     try:
+        if replacement is not None:
+            from services.tournament_studio import _lock
+            _lock(session, replacement[0])
         match = session.get(Match, mid, with_for_update=True)
         allowed = ("active", "playing", "in_progress") if missing_live else STOPPED_STATUSES
         if not match or match.status not in allowed:
@@ -211,6 +263,8 @@ def _repair_stopped(mid, *, missing_live=False):
         if (match.winner_id is not None or match.loser_id is not None
                 or match.margin_type or session.get(MatchRewardSettlement, mid)):
             raise RecoveryError("Existing settlement/result detected; manual review required.")
+        if replacement is not None:
+            session.query(SavedMatch).filter_by(match_id=mid).with_for_update().first()
         card = load_final_scorecard(session, mid)
         state, source, saved = _checkpoint(session, mid, card)
         result = validate_terminal(mid, state)
@@ -219,10 +273,23 @@ def _repair_stopped(mid, *, missing_live=False):
         if not state.get("reserved_fixture_id") or str(match.tournament_id) != str(state["tournament_id"]):
             raise RecoveryError("Original tournament identity could not be verified.")
         fx = session.get(TournamentMatch, int(state["reserved_fixture_id"]), with_for_update=True)
-        if (not fx or str(fx.tournament_id) != str(state["tournament_id"])
-                or fx.is_simulated or not (
-                    (fx.status == "live" and fx.match_id == mid) or
-                    (fx.status == "scheduled" and fx.match_id is None))):
+        if not fx or str(fx.tournament_id) != str(state["tournament_id"]):
+            raise RecoveryError("Original fixture has changed; no changes made.")
+        if replacement is not None:
+            tid, fid, expected_fixture, expected_evidence = replacement
+            if (fx.tournament_id != tid or fx.id != fid
+                    or fixture_revision(fx) != expected_fixture
+                    or evidence_revision(state) != expected_evidence
+                    or not fx.match_no or fx.status != "completed"
+                    or not fx.is_simulated or fx.match_id is not None
+                    or fx.scorecard_json):
+                raise RecoveryError("Result or evidence changed, or is not a score-only simulation. Inspect again.")
+            from services.tournament_service import _collect_player_lines
+            if not _collect_player_lines(state):
+                raise RecoveryError("No player scorecard evidence survives.")
+        elif fx.is_simulated or not (
+                (fx.status == "live" and fx.match_id == mid) or
+                (fx.status == "scheduled" and fx.match_id is None)):
             raise RecoveryError("Original fixture has changed or already been played; no changes made.")
         # Validate exact sides before calling the legacy pair-searching recorder.
         from services.tournament_service import tournament_team_for_challenge_team
@@ -241,6 +308,13 @@ def _repair_stopped(mid, *, missing_live=False):
             sides.append(team.id)
         if set(sides) != {fx.team1_id, fx.team2_id}:
             raise RecoveryError("Original fixture teams changed; no changes made.")
+        if replacement is not None:
+            from services.tournament_service import delete_tournament_match
+            # Existing reset checks protect downstream stages and settled finals.
+            # Reset and recovery share a single transaction: failure rolls both back.
+            delete_tournament_match(session, fx.id)
+            if fx.status != "scheduled" or fx.match_id is not None:
+                raise RecoveryError("Fixture reset did not preserve the scheduled match.")
         fx.status, fx.match_id = "live", mid
         winner = state["bat_team_id"] if result["margin_type"] == "wickets" else state["bowl_team_id"]
         loser = state["bowl_team_id"] if result["margin_type"] == "wickets" else state["bat_team_id"]
@@ -267,13 +341,15 @@ def _repair_stopped(mid, *, missing_live=False):
         if saved and saved.status == "saved":
             saved.status = "void"
         chat_id = match.chat_id or state.get("chat_id")
-        session.commit()
+        if db is None:
+            session.commit()
         return state, result, card, potm, True, chat_id
     except Exception:
         session.rollback()
         raise
     finally:
-        session.close()
+        if db is None:
+            session.close()
 
 
 def _repair_completed(mid):
