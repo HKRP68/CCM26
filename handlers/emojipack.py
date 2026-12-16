@@ -9,7 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
-from services.admin_ids import configured_owner_ids
+from services.admin_ids import configured_owner_ids, env_admin_ids
 from services import cmu_emoji_pack as pack
 
 logger = logging.getLogger(__name__)
@@ -18,12 +18,15 @@ _LOCKS = {}
 
 def authorized(update):
     user, chat = update.effective_user, update.effective_chat
-    return bool(user and chat and chat.type == "private"
-                and chat.id == user.id and user.id in configured_owner_ids())
+    if not (user and chat and chat.type == "private" and chat.id == user.id):
+        return False
+    owners = configured_owner_ids()
+    return user.id in (owners if owners else env_admin_ids())
 
 
 def menu():
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎨 Emoji Studio V2", callback_data="emojipack:studio:home")],
         [InlineKeyboardButton("Publish all 33", callback_data="emojipack:publish")],
         [InlineKeyboardButton("Preview", callback_data="emojipack:preview"),
          InlineKeyboardButton("Sync IDs", callback_data="emojipack:sync")],
@@ -136,6 +139,19 @@ async def command(update, context):
             await update.effective_message.reply_text("This command is restricted to configured bot owners.")
         return
     args = [arg.lower() for arg in context.args]
+    if args and args[0] == "studio":
+        from handlers import emoji_studio
+        if len(args) == 1:
+            studio_action = "home"
+        elif len(args) == 5 and args[1] == "publish" and args[4] == "confirm":
+            studio_action = f"confirm:{args[2]}:{args[3]}"
+        else:
+            await update.effective_message.reply_text(
+                "Usage: /emojipack studio OR reply to a ZIP: /emojipack studio publish PACK FORMAT confirm")
+            return
+        await emoji_studio.perform(update, context, studio_action,
+                                   _LOCKS.setdefault(context.bot.id, asyncio.Lock()))
+        return
     if not args:
         action = "menu"
     elif args == ["publish", "confirm"]:
@@ -155,6 +171,12 @@ async def callback(update, context):
         await query.answer("Owner-only private command.", show_alert=True)
         return
     action = (query.data or "").partition(":")[2]
+    if action.startswith("studio:"):
+        from handlers import emoji_studio
+        await query.answer()
+        await emoji_studio.perform(update, context, action[len("studio:"):],
+                                   _LOCKS.setdefault(context.bot.id, asyncio.Lock()))
+        return
     if action not in {"menu", "preview", "publish", "confirm", "sync", "export"}:
         await query.answer("Invalid action.", show_alert=True)
         return

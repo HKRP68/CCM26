@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Install fonts and Chromium for the original HTML tournament summary export.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends fonts-dejavu-core fonts-bebas-neue chromium && \
+    apt-get install -y --no-install-recommends fonts-dejavu-core fonts-bebas-neue chromium ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
