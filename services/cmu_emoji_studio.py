@@ -79,9 +79,9 @@ def tgs_art(item):
              "ks": {"o": _prop(100), "r": _prop(0), "p": _prop([256,256,0]),
                     "a": _prop([0,0,0]), "s": {"a":1,"k":keys}},
              "ao": 0, "shapes": [
-                 group([rect(0,0,460,460,100), fill([0.85,0.89,0.95])]),
-                 group([rect(0,0,440,440,90), fill(rgb)]),
                  group([*glyphs, fill([1,1,1])]),
+                 group([rect(0,0,440,440,90), fill(rgb)]),
+                 group([rect(0,0,460,460,100), fill([0.85,0.89,0.95])]),
              ], "ip":0,"op":90,"st":0,"bm":0}
     doc = {"v":"5.7.4","fr":60,"ip":0,"op":90,"w":512,"h":512,"nm":item.key,
            "ddd":0,"assets":[],"layers":[layer],"tgs":1}
@@ -143,7 +143,8 @@ def validate_asset(blob, fmt):
             v = streams[0]
             try:
                 num, den = map(int,v["avg_frame_rate"].split("/"))
-                duration = float(info["format"].get("duration") or v.get("duration") or 0)
+                raw_duration = info["format"].get("duration") or v.get("duration") or 0
+                duration = 0 if raw_duration == "N/A" else float(raw_duration)
                 # Piped WebM may omit segment duration. Inspect frame timestamps.
                 if duration <= 0:
                     packets = json.loads(_ffmpeg(["ffprobe","-v","error","-select_streams","v:0",
@@ -322,3 +323,25 @@ def approach_button(button, key, label, registry):
     # api_kwargs works with older PTB releases as well as native style fields.
     return InlineKeyboardButton(label,callback_data=button.callback_data,
         api_kwargs={"style":style,"icon_custom_emoji_id":value["custom_emoji_id"]})
+
+
+def plain_markup(markup):
+    """Strip only the optional Studio presentation fields, never callback ownership."""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    if markup is None:
+        return markup
+    changed = False
+    rows = []
+    for row in markup.inline_keyboard:
+        out = []
+        for b in row:
+            data = b.to_dict()
+            if "style" in data and "icon_custom_emoji_id" in data and b.callback_data is not None:
+                data.pop("style", None)
+                data.pop("icon_custom_emoji_id", None)
+                out.append(InlineKeyboardButton.de_json(data, None))
+                changed = True
+            else:
+                out.append(b)
+        rows.append(out)
+    return InlineKeyboardMarkup(rows) if changed else markup

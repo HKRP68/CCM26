@@ -91,6 +91,7 @@ def test_sync_does_not_create_and_unknown_error_propagates():
 
 
 def test_explicit_owner_private_only(monkeypatch):
+    monkeypatch.setattr(emojipack, "env_admin_ids", lambda: set())
     monkeypatch.setattr(emojipack, "configured_owner_ids", lambda: {42})
     update = SimpleNamespace(effective_user=SimpleNamespace(id=42),
                              effective_chat=SimpleNamespace(id=42, type="private"))

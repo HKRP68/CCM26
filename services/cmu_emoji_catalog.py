@@ -11,8 +11,8 @@ class Pack:
 
 PACKS = {
     "events": Pack("events", "Animated Cricket Events", (
-        Delivery("four", "4", "🟢", "#157C47"),
-        Delivery("six", "6", "🟣", "#7837B9"),
+        Delivery("four", "4", "4️⃣", "#157C47"),
+        Delivery("six", "6", "6️⃣", "#7837B9"),
         Delivery("wicket", "W", "🟥", "#AF263D"),
         Delivery("no_ball", "NB", "🚫", "#AB5010"),
         Delivery("wide", "WD", "↔️", "#AB5010"),

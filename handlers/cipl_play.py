@@ -920,13 +920,21 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if extras:
         blocks, text = _with_match_controls(state, text, blocks)
     markup = InlineKeyboardMarkup(kb) if kb else None
-    if blocks and R.rich_text_enabled():
-        # ``text`` is the HTML twin: send_rich_message falls back to it.
-        sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
-                                         text, reply_markup=markup, strict_transport=True)
-    else:
-        sent = await context.bot.send_message(
-            state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
+    from services.cmu_emoji_studio import plain_markup
+    try:
+        if blocks and R.rich_text_enabled():
+            sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
+                                             text, reply_markup=markup, strict_transport=True)
+        else:
+            sent = await context.bot.send_message(
+                state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
+    except BadRequest:
+        plain = plain_markup(markup)
+        if plain is markup:
+            raise
+        # A definite rejection is safe to retry; never retry uncertain transport.
+        sent = await context.bot.send_message(state["chat_id"], text,
+                                               parse_mode="HTML", reply_markup=plain)
     if sent and getattr(sent, "message_id", None):
         state["action_msg_id"] = sent.message_id
         state.setdefault("over_msg_ids", []).append(sent.message_id)
@@ -942,6 +950,7 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
         blocks, text = _with_match_controls(state, text, blocks)
     markup = InlineKeyboardMarkup(kb) if kb else None
     if mid_msg:
+        from services.cmu_emoji_studio import plain_markup
         if blocks and await R.edit_rich_message(
                 context.bot, state["chat_id"], mid_msg, blocks,
                 reply_markup=markup, fallback_text=text, strict_transport=True):
@@ -949,7 +958,7 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
         try:
             await context.bot.edit_message_text(
                 text, chat_id=state["chat_id"], message_id=mid_msg,
-                parse_mode="HTML", reply_markup=markup)
+                parse_mode="HTML", reply_markup=plain_markup(markup))
             return
         except BadRequest as exc:
             detail = str(exc).lower()
@@ -3080,7 +3089,9 @@ def bot_bowler_card(state, *, emoji_registry=None):
 
 def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
-    rows = [[button(f"{emoji} {label}", idx)] for idx, (_, emoji, label) in enumerate(options)]
+    from services.cmu_emoji_studio import approach_button
+    rows = [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
+            for idx, (key, emoji, label) in enumerate(options)]
     bowler = str(state["current_bowler"]["name"])
     note = R.italic(" (auto-picked bowler)") if auto and not batting else ""
     actor = state["bat_user_tg"] if batting else state["bowl_user_tg"]
@@ -5411,11 +5422,9 @@ def _over_emoji_strip(state):
 
 async def _live_emoji_registry(bot, state):
     """Optional cosmetic lookup; never block a match on missing emoji data."""
-    if not state.get("last_over_timeline"):
-        return {}
-    from services.cmu_emoji_pack import cached_registry
+    from services.cmu_emoji_studio import gameplay_registry
     try:
-        return await asyncio.wait_for(asyncio.to_thread(cached_registry, bot.id), timeout=0.5)
+        return await asyncio.wait_for(asyncio.to_thread(gameplay_registry, bot.id), timeout=0.5)
     except Exception:
         logger.debug("Delivery emoji registry unavailable", exc_info=True)
         return {}
@@ -6048,6 +6057,7 @@ def _approach_table_player_names(state):
 
 
 def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None, emoji_registry=None):
+    from services.cmu_emoji_studio import node as studio_node
     inn = state.get("innings", 1)
     bat_name = str(state["bat_team_name"])
     bat_emoji = state.get("bat_team_emoji", "🏏")
@@ -6139,14 +6149,15 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
             R.cell(f"{runs / balls * 100:.0f}" if balls else "—", align="right"),
         ])
     blocks.append(R.table(bat_rows, bordered=True, compact=True,
-                          caption=R.bold(f"{bat_emoji} {bat_code} · Bat")))
+                          caption=[studio_node("franchise", bat_code.lower(), emoji_registry, bat_emoji), R.bold(f" {bat_code} · Bat")]))
     p_runs, p_balls = _partnership(state)
     partnership = ["🤝 ", R.bold("Partnership"), "  ",
                    R.bold(str(p_runs)), f" ({p_balls}){_partnership_bonus_suffix(state)}"]
     blocks.append(R.paragraph(partnership))
 
     # ── The attack: the last two bowlers used (current marked 🎯). ──
-    bowl_caption = [R.bold(f"{bowl_emoji} {bowl_code} · Bowl"),
+    bowl_caption = [studio_node("franchise", bowl_code.lower(), emoji_registry, bowl_emoji),
+                    R.bold(f" {bowl_code} · Bowl"),
                     f"   Last {unit.lower()}: ", *_over_emoji_nodes(state, emoji_registry)]
     recent_rows = _recent_bowler_table_rows(state, player_names)
     if recent_rows:
