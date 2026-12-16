@@ -261,7 +261,61 @@ def store_registry(bot_id, name, ids):
             with get_session() as session:
                 session.merge(CMUEmojiPack(bot_id=bot_id, name=name, ids=dict(ids)))
                 session.commit()
+            _REGISTRY_CACHE.pop(bot_id, None)
             return
         except IntegrityError:
             if attempt:
                 raise
+
+
+# Presentation only: never invent a run amount not recorded in the timeline.
+_TIMELINE_KEYS = {
+    "0": "dot", "1": "run_1", "2": "run_2", "3": "run_3",
+    "4": "four", "6": "six", "W": "wicket", "WD": "wide", "NB": "no_ball",
+    "1+W": "wicket_run_1", "2+W": "wicket_run_2",
+}
+
+
+def timeline_delivery_key(marker):
+    value = str(marker)
+    if value in _TIMELINE_KEYS:
+        return _TIMELINE_KEYS[value]
+    if value in ("WD+W", "[1↔️]+W"):
+        return "wicket_wide"
+    if value in ("NB+W", "[1 🅽🅱 ]+W"):
+        return "wicket_no_ball"
+    wide = re.fullmatch(r"\[([1-5])↔️\]", value)
+    if wide:
+        total = int(wide.group(1))
+        return "wide" if total == 1 else f"wide_{total}"
+    no_ball = re.fullmatch(r"\[([1-57]) 🅽🅱 \]", value)
+    if no_ball:
+        total = int(no_ball.group(1))
+        return "no_ball" if total == 1 else f"no_ball_bat_{total - 1}"
+    return None
+
+
+def delivery_rich_node(marker, registry, fallback):
+    key = timeline_delivery_key(marker)
+    delivery = BY_KEY.get(key)
+    emoji_id = str((registry or {}).get(key) or "")
+    if delivery and re.fullmatch(r"[0-9]{1,24}", emoji_id):
+        return {"type": "custom_emoji", "custom_emoji_id": emoji_id,
+                "alternative_text": delivery.anchor}
+    return fallback
+
+
+_REGISTRY_CACHE = {}
+_REGISTRY_CACHE_SECONDS = 30
+
+
+def cached_registry(bot_id):
+    """Short-lived per-bot cache, including empty registries."""
+    from time import monotonic
+    now = monotonic()
+    cached = _REGISTRY_CACHE.get(bot_id)
+    if cached and now < cached[0]:
+        return dict(cached[1])
+    _, ids = load_registry(bot_id)
+    _REGISTRY_CACHE[bot_id] = (now + _REGISTRY_CACHE_SECONDS, dict(ids))
+    return ids

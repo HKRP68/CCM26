@@ -110,3 +110,33 @@ def test_preview_retries_without_custom_entities():
     asyncio.run(emojipack._reply_preview(message, {"dot": "123"}))
     assert message.reply_text.await_count == 2
     assert "<tg-emoji" not in message.reply_text.await_args.args[0]
+
+
+@pytest.mark.parametrize("marker,key", [
+    ("0", "dot"), (1, "run_1"), ("6", "six"), ("W", "wicket"),
+    ("[2↔️]", "wide_2"), ("[5↔️]", "wide_5"),
+    ("[1 🅽🅱 ]", "no_ball"), ("[7 🅽🅱 ]", "no_ball_bat_6"),
+    ("[1↔️]+W", "wicket_wide"), ("1+W", "wicket_run_1"),
+    ("LB", None), ("B", None), ("[2↔️]+W", None), ("5", None),
+])
+def test_timeline_emoji_mapping(marker, key):
+    assert pack.timeline_delivery_key(marker) == key
+
+
+def test_native_custom_emoji_and_html_fallback():
+    from services.rich_message_html import inline
+    node = pack.delivery_rich_node("0", {"dot": "123"}, "0️⃣")
+    assert node == {"type": "custom_emoji", "custom_emoji_id": "123",
+                    "alternative_text": pack.BY_KEY["dot"].anchor}
+    assert inline(node) == '<tg-emoji emoji-id="123">0️⃣</tg-emoji>'
+    assert pack.delivery_rich_node("0", {}, "0️⃣") == "0️⃣"
+    assert pack.delivery_rich_node("LB", {"leg_bye_1": "123"}, "LB") == "LB"
+
+
+def test_cipl_last_over_nodes():
+    from handlers import cipl_play
+    state = {"last_over_timeline": ["0", "0", "0", "1", "1", "1"]}
+    assert cipl_play._over_emoji_nodes(state) == ["0️⃣0️⃣0️⃣1️⃣1️⃣1️⃣"]
+    nodes = cipl_play._over_emoji_nodes(state, {"dot": "123", "run_1": "456"})
+    assert [node["custom_emoji_id"] for node in nodes] == ["123"] * 3 + ["456"] * 3
+    assert state["last_over_timeline"] == ["0", "0", "0", "1", "1", "1"]
