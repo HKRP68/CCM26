@@ -20102,6 +20102,78 @@ def admin_tournament_fixture_confirm_delete(tournament_id, fixture_id):
         db.close()
 
 
+@app.route("/tournaments/<int:tournament_id>/fixtures/<int:fixture_id>/evidence",
+           methods=["GET", "POST"])
+@login_required
+def admin_tournament_fixture_evidence(tournament_id, fixture_id):
+    """Inspect an exact saved match and confirm result correction on the server."""
+    from handlers import tournament_recovery as recovery
+    from services import tournament_service, tournament_studio
+
+    db = get_session()
+    back = url_for("admin_tournament_schedule", tournament_id=tournament_id)
+    try:
+        t = _get_tournament_or_404(db, tournament_id)
+        if not t:
+            return redirect(url_for("admin_tournaments_list"))
+        if request.method == "POST":
+            tournament_studio._lock(db, tournament_id)
+        fx = db.get(TournamentMatch, fixture_id, populate_existing=True,
+                    with_for_update=request.method == "POST")
+        if not fx or fx.tournament_id != t.id or not fx.match_no:
+            flash("Numbered fixture not found in this tournament.", "error")
+            return redirect(back)
+        mid = request.values.get("match_id", type=int) or fx.match_id
+        mode = request.args.get("mode", "inspect")
+        if request.method == "POST":
+            if request.form.get("confirmed") != "1":
+                raise ValueError("Inspect and confirm the correction first.")
+            expected = request.form.get("fixture_revision")
+            if fx.status != "completed" or recovery.fixture_revision(fx) != expected:
+                raise ValueError("The fixture changed. Refresh and inspect again.")
+            action = request.form.get("action")
+            if action == "reset":
+                tournament_service.delete_tournament_match(db, fx.id)
+                if fx.status != "scheduled":
+                    raise ValueError("The original scheduled fixture was not preserved.")
+                log_admin(db, "tournament_result_reset", "tournament", t.id,
+                          f"fixture {fixture_id}, match {fx.match_no}")
+                message = "Result removed. Fixture returned to Scheduled."
+            elif action == "recover":
+                if not mid:
+                    raise ValueError("Enter the original match ID.")
+                recovery._repair_stopped(mid, db=db, replacement=(
+                    t.id, fx.id, expected, request.form.get("evidence_revision")))
+                log_admin(db, "tournament_original_recovered", "tournament", t.id,
+                          f"fixture {fixture_id}, original match {mid}")
+                message = f"Match #{mid} recovered; tournament statistics rebuilt."
+            else:
+                raise ValueError("Unknown fixture correction.")
+            db.commit()
+            _tournament_recompute_at.pop(tournament_id, None)
+            flash(message, "success")
+            return redirect(back)
+        evidence, error = None, None
+        if mid and mode != "reset":
+            try:
+                evidence = recovery.inspect_fixture_evidence(db, fx, mid)
+            except (recovery.RecoveryError, ValueError) as exc:
+                error = str(exc)
+        return render_template("admin_tournament_fixture_evidence.html", t=t, fx=fx,
+                               mid=mid, evidence=evidence, error=error, mode=mode,
+                               revision=recovery.fixture_revision(fx), back=back)
+    except (ValueError, recovery.RecoveryError) as exc:
+        db.rollback()
+        flash(str(exc), "error")
+    except Exception:
+        db.rollback()
+        logger.exception("fixture evidence/correction failed")
+        flash("Could not inspect or correct this fixture. No changes were saved.", "error")
+    finally:
+        db.close()
+    return redirect(back)
+
+
 @app.route("/tournaments/<int:tournament_id>/fixtures/<int:fixture_id>/reset-live", methods=["POST"])
 @login_required
 def admin_tournament_fixture_reset_live(tournament_id, fixture_id):
