@@ -258,8 +258,10 @@ def safe_telegram_reason(exc):
 
 # Studio-only flood protection; no gameplay lock is held during waits.
 # Bounded, process-local cache of uploaded Telegram file IDs.
-_MAX_AUTO_WAIT = 180
-_MAX_RATE_RETRIES = 5
+# Telegram can return five-minute flood waits during normal pack creation.
+# Permit several such waits in one publish, without unbounded retry loops.
+_MAX_AUTO_WAIT = 30 * 60
+_MAX_RATE_RETRIES = 12
 _UPLOAD_TTL = 24 * 3600
 _UPLOAD_LIMIT = 1024
 _UPLOADED = {}
@@ -297,9 +299,22 @@ class _RateBudget:
                 await self.on_wait(phase, delay)
             except TelegramError:
                 pass
-        await asyncio.sleep(delay)
-        if _COOLDOWN.get(self.scope, 0) <= monotonic():
-            _COOLDOWN.pop(self.scope, None)
+        # Status editing may consume part of the wait. Recheck the deadline
+        # rather than sleeping twice, and honor any extension to the cooldown.
+        paid_until = until
+        while True:
+            deadline = _COOLDOWN.get(self.scope, 0)
+            left = max(0, math.ceil(deadline - monotonic()))
+            if not left:
+                _COOLDOWN.pop(self.scope, None)
+                break
+            if deadline > paid_until:
+                extra = math.ceil(deadline - paid_until)
+                if extra > self.remaining:
+                    raise StudioTelegramError(phase, RetryAfter(left), retry_after=left)
+                self.remaining -= extra
+                paid_until = deadline
+            await asyncio.sleep(left)
 
     def limited(self, exc):
         until = monotonic() + _retry_seconds(exc)
