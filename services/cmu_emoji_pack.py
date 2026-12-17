@@ -301,7 +301,7 @@ def delivery_rich_node(marker, registry, fallback):
     emoji_id = str((registry or {}).get(key) or "")
     if delivery and re.fullmatch(r"[0-9]{1,24}", emoji_id):
         return {"type": "custom_emoji", "custom_emoji_id": emoji_id,
-                "alternative_text": delivery.anchor}
+                "alternative_text": (registry or {}).get("__anchor__:"+key,delivery.anchor)}
     return fallback
 
 

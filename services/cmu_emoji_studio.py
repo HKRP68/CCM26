@@ -494,14 +494,15 @@ def gameplay_registry(bot_id):
         result.update({f"{slug}:{k}":v for k,v in row["ids"].items()})
         if slug=="events":
             result.update({k:v for k,v in row["ids"].items() if k in legacy.BY_KEY})
-    return result
+    from services.cmu_emoji_imports import overlay
+    return overlay(bot_id,result)
 
 
 def node(slug,key,registry,fallback):
     emoji_id=str((registry or {}).get(f"{slug}:{key}") or "")
     item=next((d for d in PACKS[slug].items if d.key==key),None)
     if item and re.fullmatch(r"[0-9]{1,24}",emoji_id):
-        return {"type":"custom_emoji","custom_emoji_id":emoji_id,"alternative_text":item.anchor}
+        return {"type":"custom_emoji","custom_emoji_id":emoji_id,"alternative_text":(registry or {}).get("__anchor__:"+f"{slug}:{key}",item.anchor)}
     return fallback
 
 

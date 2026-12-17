@@ -1,5 +1,7 @@
 """Import public custom emoji IDs and explicit semantic assignments."""
 from copy import deepcopy
+from uuid import uuid4
+from time import time
 from html import escape
 import re
 from time import monotonic
@@ -87,7 +89,7 @@ def _edit(bot_id, fn):
             with get_session() as session:
                 row=session.get(CMUEmojiImports,bot_id,with_for_update=True)
                 if row is None:
-                    row=CMUEmojiImports(bot_id=bot_id,inventories={},mappings={})
+                    row=CMUEmojiImports(bot_id=bot_id,inventories={},mappings={},history=[])
                     session.add(row)
                 result=fn(row)
                 session.commit()
@@ -117,15 +119,51 @@ def remove_inventory(bot_id,name):
     _edit(bot_id,change)
 
 
+def _apply(row,slot,record,action):
+    mappings=dict(row.mappings or {})
+    old=deepcopy(mappings.get(slot))
+    if old==record:
+        return
+    if record is None:
+        mappings.pop(slot,None)
+    else:
+        mappings[slot]=deepcopy(record)
+    history=list(row.history or [])
+    history.append({"id":uuid4().hex[:12],"slot":slot,"before":old,
+                    "after":deepcopy(record),"action":action,"time":int(time())})
+    row.history=history[-200:]
+    row.mappings=mappings
+
+
 def assign(bot_id,slot,record):
     slot=slot_key(slot)
+    _edit(bot_id,lambda row:_apply(row,slot,record,"change"))
+
+
+def reset(bot_id,slot=None):
+    if slot is not None:
+        slot=slot_key(slot)
     def change(row):
-        mappings=dict(row.mappings or {})
-        if record is None:
-            mappings.pop(slot,None)
-        else:
-            mappings[slot]=record
-        row.mappings=mappings
+        keys=list(row.mappings or {}) if slot is None else [slot]
+        for key in keys:
+            _apply(row,key,None,"reset")
+    _edit(bot_id,change)
+
+
+def history(bot_id):
+    from database import get_session
+    from models_cmu_emoji import CMUEmojiImports
+    with get_session() as session:
+        row=session.get(CMUEmojiImports,bot_id)
+        return deepcopy(row.history or []) if row else []
+
+
+def undo(bot_id,entry_id):
+    def change(row):
+        entry=next((x for x in row.history or [] if x["id"]==entry_id),None)
+        if not entry:
+            raise ValueError("History entry expired.")
+        _apply(row,slot_key(entry["slot"]),entry["before"],"restore")
     _edit(bot_id,change)
 
 

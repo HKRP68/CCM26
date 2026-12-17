@@ -157,6 +157,11 @@ async def perform(update,context,action,lock):
                 (slug in PACKS and ((op in {"on","off"} and len(parts)==2) or
                 (op in {"confirm","sync"} and fmt in FORMATS and len(parts)==3)))):
             raise ValueError("Unknown studio action.")
+        if op=="confirm" or action=="bulkconfirm":
+            from services.cmu_emoji_queue import snapshot, TERMINAL, now
+            _,cooldown,jobs=await asyncio.to_thread(snapshot,bot.id)
+            if cooldown>now() or any(j["status"] not in TERMINAL for j in jobs):
+                raise ValueError("V3 publishing queue is active. Use /emojiqueue instead.")
         if lock.locked():
             raise ValueError("An emoji operation is already running. Sync after it finishes.")
         async with lock:

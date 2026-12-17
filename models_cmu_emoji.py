@@ -44,3 +44,5 @@ class CMUEmojiImports(Base):
     bot_id = Column(BigInteger, primary_key=True, autoincrement=False)
     inventories = Column(JSON, nullable=False, default=dict)
     mappings = Column(JSON, nullable=False, default=dict)
+
+    history = Column(JSON, nullable=False, default=list)

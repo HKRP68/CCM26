@@ -130,6 +130,11 @@ def claim(bot_id):
         job["status"] = "running"
         row.jobs = jobs
         return token, deepcopy(job)
+    from database import get_session
+    from models_cmu_emoji import CMUEmojiQueue
+    with get_session() as session:
+        if session.get(CMUEmojiQueue,bot_id) is None:
+            return None
     return _mutate(bot_id, change)
 
 
