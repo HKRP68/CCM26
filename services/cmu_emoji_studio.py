@@ -1,6 +1,7 @@
 """Bulk publish and select CMU cosmetic packs. No scoring writes."""
 import asyncio
 import gzip
+import hashlib
 from html import escape
 from io import BytesIO
 import json
@@ -207,10 +208,14 @@ def sync_ids(sticker_set, spec, name, fmt):
 class StudioTelegramError(TelegramError):
     """Sanitized diagnostic scoped to the current pack and API phase."""
 
-    def __init__(self, phase, cause):
+    def __init__(self, phase, cause, retry_after=None):
         self.phase = phase
         self.code = safe_telegram_reason(cause)
-        super().__init__(f"{phase}: {self.code}")
+        self.retry_after = retry_after
+        if self.retry_after is None and isinstance(cause, RetryAfter):
+            self.retry_after = _retry_seconds(cause)
+        detail = f" (retry after {self.retry_after}s)" if self.retry_after is not None else ""
+        super().__init__(f"{phase}: {self.code}{detail}")
 
 
 def safe_telegram_reason(exc):
@@ -251,14 +256,104 @@ def safe_telegram_reason(exc):
     return type(exc).__name__
 
 
-async def _telegram_call(phase, method, *args, **kwargs):
-    try:
-        return await method(*args, **kwargs)
-    except TelegramError as exc:
-        raise StudioTelegramError(phase, exc) from None
+# Studio-only flood protection; no gameplay lock is held during waits.
+# Bounded, process-local cache of uploaded Telegram file IDs.
+_MAX_AUTO_WAIT = 180
+_MAX_RATE_RETRIES = 5
+_UPLOAD_TTL = 24 * 3600
+_UPLOAD_LIMIT = 1024
+_UPLOADED = {}
+_COOLDOWN = {}
 
 
-async def _prepare_stickers(bot, owner, spec, fmt, assets, progress=None):
+def _retry_seconds(exc):
+    delay = exc.retry_after
+    if hasattr(delay, "total_seconds"):
+        delay = delay.total_seconds()
+    return max(1, math.ceil(float(delay))) + 1
+
+
+def _bot_scope(bot):
+    return bot.username.casefold()
+
+
+class _RateBudget:
+    def __init__(self, bot, on_wait=None):
+        self.scope = _bot_scope(bot)
+        self.remaining = _MAX_AUTO_WAIT
+        self.on_wait = on_wait
+
+    async def wait(self, phase):
+        until = _COOLDOWN.get(self.scope, 0)
+        delay = max(0, math.ceil(until - monotonic()))
+        if not delay:
+            _COOLDOWN.pop(self.scope, None)
+            return
+        if delay > self.remaining:
+            raise StudioTelegramError(phase, RetryAfter(delay), retry_after=delay)
+        self.remaining -= delay
+        if self.on_wait:
+            try:
+                await self.on_wait(phase, delay)
+            except TelegramError:
+                pass
+        await asyncio.sleep(delay)
+        if _COOLDOWN.get(self.scope, 0) <= monotonic():
+            _COOLDOWN.pop(self.scope, None)
+
+    def limited(self, exc):
+        until = monotonic() + _retry_seconds(exc)
+        _COOLDOWN[self.scope] = max(until, _COOLDOWN.get(self.scope, 0))
+
+
+async def _telegram_call(phase, method, *args, rate=None, **kwargs):
+    retries = 0
+    while True:
+        if rate:
+            await rate.wait(phase)
+        try:
+            return await method(*args, **kwargs)
+        except RetryAfter as exc:
+            if not rate:
+                raise StudioTelegramError(phase, exc) from None
+            rate.limited(exc)
+            if retries >= _MAX_RATE_RETRIES:
+                raise StudioTelegramError(phase, exc) from None
+            retries += 1
+        except TelegramError as exc:
+            # Never retry ambiguous timeouts or invalid content automatically.
+            raise StudioTelegramError(phase, exc) from None
+
+
+def _upload_key(bot, owner, spec, fmt, item, data):
+    return (_bot_scope(bot), owner, spec.slug, fmt, item.key,
+            hashlib.sha256(data).hexdigest())
+
+
+def _cached_upload(key):
+    value = _UPLOADED.get(key)
+    if value and value[0] > monotonic():
+        return value[1]
+    _UPLOADED.pop(key, None)
+    return None
+
+
+def _remember_upload(key, file_id):
+    now = monotonic()
+    for expired in [k for k, v in _UPLOADED.items() if v[0] <= now]:
+        _UPLOADED.pop(expired, None)
+    if len(_UPLOADED) >= _UPLOAD_LIMIT:
+        _UPLOADED.pop(next(iter(_UPLOADED)))
+    _UPLOADED[key] = (now + _UPLOAD_TTL, file_id)
+
+
+def _forget_pack_uploads(bot, owner, spec, fmt):
+    prefix = (_bot_scope(bot), owner, spec.slug, fmt)
+    for key in [k for k in _UPLOADED if k[:4] == prefix]:
+        _UPLOADED.pop(key, None)
+
+
+async def _prepare_stickers(bot, owner, spec, fmt, assets, progress=None, rate=None):
     """Upload animated assets before set creation; obtain reusable file IDs.
 
     Sequential uploads are deliberate: Telegram errors identify the exact
@@ -267,24 +362,34 @@ async def _prepare_stickers(bot, owner, spec, fmt, assets, progress=None):
     stickers = []
     for index, d in enumerate(spec.items, 1):
         phase = f"{spec.slug}/{fmt} upload {index}/{len(spec.items)} ({d.key})"
-        source = InputFile(assets[d.key], filename=f"{d.key}.{FORMATS[fmt]}", attach=fmt == "static")
-        if fmt != "static":
-            uploaded = await _telegram_call(
-                phase, bot.upload_sticker_file, user_id=owner, sticker=source,
-                sticker_format=fmt, write_timeout=60, read_timeout=60)
-            source = getattr(uploaded, "file_id", None)
-            if not isinstance(source, str) or not source:
-                raise ValueError(f"{phase}: Telegram returned no file ID.")
+        if fmt == "static":
+            source = InputFile(assets[d.key], filename=f"{d.key}.{FORMATS[fmt]}", attach=True)
+        else:
+            key = _upload_key(bot, owner, spec, fmt, d, assets[d.key])
+            source = _cached_upload(key)
+            if source is None:
+                uploaded = await _telegram_call(
+                    phase, bot.upload_sticker_file, user_id=owner,
+                    sticker=InputFile(assets[d.key], filename=f"{d.key}.{FORMATS[fmt]}"),
+                    sticker_format=fmt, write_timeout=60, read_timeout=60, rate=rate)
+                source = getattr(uploaded, "file_id", None)
+                if not isinstance(source, str) or not source:
+                    raise ValueError(f"{phase}: Telegram returned no file ID.")
+                _remember_upload(key, source)
             if progress and (index == 1 or index % 5 == 0 or index == len(spec.items)):
-                await progress(index, len(spec.items))
+                try:
+                    await progress(index, len(spec.items))
+                except TelegramError:
+                    pass
         stickers.append(InputSticker(sticker=source, emoji_list=[d.anchor], format=fmt))
     return stickers
 
 
-async def publish(bot, owner, slug, fmt, *, create=False, assets=None, progress=None):
+async def publish(bot, owner, slug, fmt, *, create=False, assets=None, progress=None, on_wait=None):
     spec = PACKS[slug]
     name = name_for(bot.username,slug,fmt)
-    sticker_set = await _telegram_call(f"{slug}/{fmt} lookup", legacy.fetch_pack, bot, name)
+    rate = _RateBudget(bot, on_wait)
+    sticker_set = await _telegram_call(f"{slug}/{fmt} lookup", legacy.fetch_pack, bot, name, rate=rate)
     created = False
     if sticker_set is None:
         if not create:
@@ -293,13 +398,20 @@ async def publish(bot, owner, slug, fmt, *, create=False, assets=None, progress=
             assets = await asyncio.to_thread(build_assets,spec,fmt)
         if set(assets)!={d.key for d in spec.items}:
             raise ValueError("Incomplete artwork.")
-        stickers = await _prepare_stickers(bot, owner, spec, fmt, assets, progress)
-        if not await _telegram_call(f"{slug}/{fmt} create set", bot.create_new_sticker_set,
-                user_id=owner,name=name,title=title_for(spec,fmt),
-                stickers=stickers,sticker_type="custom_emoji",write_timeout=120,read_timeout=120):
+        stickers = await _prepare_stickers(bot, owner, spec, fmt, assets, progress, rate)
+        try:
+            ok = await _telegram_call(f"{slug}/{fmt} create set", bot.create_new_sticker_set,
+                    user_id=owner,name=name,title=title_for(spec,fmt),
+                    stickers=stickers,sticker_type="custom_emoji",write_timeout=120,read_timeout=120,
+                    rate=rate)
+        except StudioTelegramError as exc:
+            if exc.code in {"STICKER_FILE_INVALID", "STICKER_INVALID"}:
+                _forget_pack_uploads(bot, owner, spec, fmt)
+            raise
+        if not ok:
             raise ValueError("Telegram did not confirm publication; sync before retrying.")
         created = True
-        sticker_set = await _telegram_call(f"{slug}/{fmt} verify set", legacy.fetch_pack, bot, name)
+        sticker_set = await _telegram_call(f"{slug}/{fmt} verify set", legacy.fetch_pack, bot, name, rate=rate)
         if sticker_set is None:
             raise ValueError("Pack not readable yet; sync before retrying.")
     return name,sync_ids(sticker_set,spec,name,fmt),created
