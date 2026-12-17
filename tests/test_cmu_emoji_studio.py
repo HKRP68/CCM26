@@ -205,7 +205,8 @@ def test_rate_limit_retries_same_asset_then_finishes(simulated_clock):
     bot.create_new_sticker_set.assert_awaited_once()
 
 
-def test_long_rate_limit_reuses_completed_uploads_next_command(simulated_clock):
+def test_long_rate_limit_reuses_completed_uploads_next_command(simulated_clock, monkeypatch):
+    monkeypatch.setattr(S, "_MAX_AUTO_WAIT", 180)
     spec=PACKS["events"]
     fmt="animated"
     val=fake_set(spec,fmt)
@@ -256,3 +257,34 @@ def test_timeout_not_retried(simulated_clock):
 def test_timedelta_retry_after():
     from datetime import timedelta
     assert S._retry_seconds(SimpleNamespace(retry_after=timedelta(seconds=30.2)))==32
+
+
+@pytest.mark.parametrize("waits", [[285], [285, 290], [600]])
+def test_realistic_long_cooldowns_resume_without_manual_retry(simulated_clock, waits):
+    spec = PACKS["events"]
+    fmt = "animated"
+    val = fake_set(spec, fmt)
+    ids = [SimpleNamespace(file_id=f"asset_{i}") for i in range(len(spec.items))]
+    responses = ids[:10] + [RetryAfter(n) for n in waits] + ids[10:]
+    bot = SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=[BadRequest("STICKERSET_INVALID"), val]),
+        upload_sticker_file=AsyncMock(side_effect=responses),
+        create_new_sticker_set=AsyncMock(return_value=True))
+    wait = AsyncMock()
+    result = asyncio.run(S.publish(bot, 42, spec.slug, fmt, create=True, on_wait=wait,
+        assets={d.key:d.key.encode() for d in spec.items}))
+    assert result[2] is True
+    assert simulated_clock["sleeps"] == [n + 1 for n in waits]
+    assert bot.upload_sticker_file.await_count == 20 + len(waits)
+    assert wait.await_count == len(waits)
+    assert all(c.args[0] == "events/animated upload 11/20 (lbw)" for c in wait.await_args_list)
+    bot.create_new_sticker_set.assert_awaited_once()
+
+
+def test_excessive_cooldown_does_not_retry(simulated_clock):
+    bot = SimpleNamespace(username="CricMasterBot")
+    call = AsyncMock(side_effect=RetryAfter(3600))
+    with pytest.raises(S.StudioTelegramError, match="RATE_LIMITED"):
+        asyncio.run(S._telegram_call("upload", call, rate=S._RateBudget(bot)))
+    call.assert_awaited_once()
+    assert simulated_clock["sleeps"] == []

@@ -39,7 +39,7 @@ uncertain create outcome. WEBM is an explicit alternate format, not a silent fal
 
 ### Rate limits
 Studio honors Telegram RetryAfter on lookup, upload, create and verify, with a
-one-second margin and a maximum 180-second automatic wait budget per pack.
+one-second margin and a maximum 30-minute automatic wait budget per pack (12 retries per API call).
 A longer cooldown is reported explicitly instead of repeatedly hitting Telegram.
 Successfully uploaded animated/video file IDs are cached by bot, owner, pack,
 format, item and SHA-256 artwork digest for up to 24 hours within the current

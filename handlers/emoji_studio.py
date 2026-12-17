@@ -202,8 +202,9 @@ async def perform(update,context,action,lock):
                         await status.edit_text(f"{PACKS[slug].title} · uploaded/reused {done}/{total}\nCreating the set only after every asset is accepted.")
                     async def on_wait(phase, delay):
                         await status.edit_text(
-                            f"⏳ Telegram rate limit · {delay}s\n{phase}\n"
-                            "Automatically resuming after Telegram's delay. Do not retry.")
+                            f"⏳ Telegram cooldown · {delay // 60}m {delay % 60}s\n{phase}\n"
+                            "Uploads are retained. The bot will resume automatically after the required delay. "
+                            "Do not tap Confirm again.")
             name,ids,created=await _one(bot,update.effective_user.id,slug,fmt,op=="confirm",assets,progress,on_wait)
             await message.reply_text(f"{'Published' if created else 'Synced'} {len(ids)} emojis. "
                                      f"https://t.me/addemoji/{name}")
@@ -215,6 +216,7 @@ async def perform(update,context,action,lock):
         logger.warning("Studio Telegram rejection: %s",detail)
         if isinstance(exc,S.StudioTelegramError) and exc.code=="RATE_LIMITED":
             hint = ("Retry the same format after the indicated delay. "
+                    "The 30-minute automatic wait budget or retry limit was reached. "
                     "Successfully uploaded files are reused while this bot process stays running. "
                     "Switching formats will not resolve a rate limit.")
         else:
