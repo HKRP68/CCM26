@@ -26,7 +26,8 @@ def authorized(update):
 
 def menu():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🎨 Emoji Studio V2", callback_data="emojipack:studio:home")],
+        [InlineKeyboardButton("🎨 Emoji Studio V3", callback_data="emojipack:v3:home")],
+        [InlineKeyboardButton("Emoji Studio V2", callback_data="emojipack:studio:home")],
         [InlineKeyboardButton("Publish all 33", callback_data="emojipack:publish")],
         [InlineKeyboardButton("Preview", callback_data="emojipack:preview"),
          InlineKeyboardButton("Sync IDs", callback_data="emojipack:sync")],
@@ -102,6 +103,11 @@ async def perform(update, context, action):
                 ]),
             )
         elif action in {"confirm", "sync"}:
+            if action=="confirm":
+                from services.cmu_emoji_queue import snapshot, TERMINAL, now
+                _,cooldown,jobs=await asyncio.to_thread(snapshot,bot.id)
+                if cooldown>now() or any(j["status"] not in TERMINAL for j in jobs):
+                    raise ValueError("V3 publishing queue is active. Use /emojiqueue instead.")
             lock = _LOCKS.setdefault(bot.id, asyncio.Lock())
             if lock.locked():
                 await message.reply_text("An emoji operation is already running. Use Sync IDs afterward.")
@@ -139,6 +145,9 @@ async def command(update, context):
             await update.effective_message.reply_text("This command is restricted to configured bot owners.")
         return
     args = [arg.lower() for arg in context.args]
+    if args == ["v3"]:
+        from handlers import emoji_studio_v3
+        return await emoji_studio_v3.run(update,context,"home")
     if args and args[0] == "studio":
         from handlers import emoji_studio
         if len(args) == 1:
@@ -171,6 +180,10 @@ async def callback(update, context):
         await query.answer("Owner-only private command.", show_alert=True)
         return
     action = (query.data or "").partition(":")[2]
+    if action.startswith("v3:"):
+        from handlers import emoji_studio_v3
+        await query.answer()
+        return await emoji_studio_v3.run(update,context,action[3:])
     if action.startswith("studio:"):
         from handlers import emoji_studio
         await query.answer()
@@ -187,3 +200,5 @@ async def callback(update, context):
 def register(app):
     app.add_handler(CommandHandler("emojipack", command, block=False))
     app.add_handler(CallbackQueryHandler(callback, pattern=r"^emojipack:", block=False))
+    from handlers import emoji_studio_v3
+    emoji_studio_v3.register(app)
