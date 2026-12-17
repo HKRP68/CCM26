@@ -95,8 +95,8 @@ async def _assets(message,bot,spec,fmt):
     return await asyncio.to_thread(S.read_zip,bytes(await file.download_as_bytearray()),spec,fmt)
 
 
-async def _one(bot,uid,slug,fmt,create,assets=None,progress=None):
-    name,ids,created=await S.publish(bot,uid,slug,fmt,create=create,assets=assets,progress=progress)
+async def _one(bot,uid,slug,fmt,create,assets=None,progress=None,on_wait=None):
+    name,ids,created=await S.publish(bot,uid,slug,fmt,create=create,assets=assets,progress=progress,on_wait=on_wait)
     await asyncio.to_thread(S.save,bot.id,slug,name,fmt,ids)
     return name,ids,created
 
@@ -190,16 +190,21 @@ async def perform(update,context,action,lock):
                         break
                 return await message.reply_text("\n".join(result),reply_markup=keyboard([[button("Studio","home")]]))
             assets=await _assets(message,bot,PACKS[slug],fmt) if op=="confirm" and update.callback_query is None else None
-            progress = None
+            progress = on_wait = None
             if op == "confirm":
-                status = await message.reply_text(
-                    f"Preparing {PACKS[slug].title} ({fmt})…")
-                async def progress(done, total):
-                    try:
-                        await status.edit_text(f"{PACKS[slug].title} · uploaded {done}/{total}\nCreating the set only after every asset is accepted.")
-                    except TelegramError:
-                        pass  # Status is optional, never abort an otherwise valid upload.
-            name,ids,created=await _one(bot,update.effective_user.id,slug,fmt,op=="confirm",assets,progress)
+                try:
+                    status = await message.reply_text(
+                        f"Preparing {PACKS[slug].title} ({fmt})…")
+                except TelegramError:
+                    status = None
+                if status is not None:
+                    async def progress(done, total):
+                        await status.edit_text(f"{PACKS[slug].title} · uploaded/reused {done}/{total}\nCreating the set only after every asset is accepted.")
+                    async def on_wait(phase, delay):
+                        await status.edit_text(
+                            f"⏳ Telegram rate limit · {delay}s\n{phase}\n"
+                            "Automatically resuming after Telegram's delay. Do not retry.")
+            name,ids,created=await _one(bot,update.effective_user.id,slug,fmt,op=="confirm",assets,progress,on_wait)
             await message.reply_text(f"{'Published' if created else 'Synced'} {len(ids)} emojis. "
                                      f"https://t.me/addemoji/{name}")
             return await show_pack(message,bot,slug)
@@ -208,10 +213,14 @@ async def perform(update,context,action,lock):
     except TelegramError as exc:
         detail = str(exc) if isinstance(exc,S.StudioTelegramError) else S.safe_telegram_reason(exc)
         logger.warning("Studio Telegram rejection: %s",detail)
-        await message.reply_text(
-            f"Telegram publishing failed.\nStage / reason: {detail}\n"
-            "Sync the selected format before retrying. No existing set was overwritten. "
-            "If TGS is rejected, try Publish WEBM explicitly.")
+        if isinstance(exc,S.StudioTelegramError) and exc.code=="RATE_LIMITED":
+            hint = ("Retry the same format after the indicated delay. "
+                    "Successfully uploaded files are reused while this bot process stays running. "
+                    "Switching formats will not resolve a rate limit.")
+        else:
+            hint = ("Sync the selected format before retrying. No existing set was overwritten. "
+                    "If TGS is rejected as invalid, try Publish WEBM explicitly.")
+        await message.reply_text(f"Telegram publishing failed.\nStage / reason: {detail}\n{hint}")
     except Exception as exc:
         logger.error("Emoji Studio operation failed (%s)",type(exc).__name__)
         await message.reply_text("Emoji Studio failed safely; existing gameplay is unchanged.")

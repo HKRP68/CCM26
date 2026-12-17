@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import BadRequest
+from telegram.error import BadRequest, RetryAfter, TimedOut
 from handlers import emojipack
 from services import cmu_emoji_studio as S
 from services import cmu_emoji_pack as legacy
@@ -164,3 +164,95 @@ def test_set_creation_failure_identifies_stage(monkeypatch):
     with pytest.raises(S.StudioTelegramError,match="events/animated create set: STICKERSET_NAME_OCCUPIED"):
         asyncio.run(S.publish(bot,42,"events","animated",create=True,
                              assets={d.key:b"test" for d in spec.items}))
+
+
+@pytest.fixture(autouse=True)
+def reset_upload_cache():
+    S._UPLOADED.clear()
+    S._COOLDOWN.clear()
+    yield
+    S._UPLOADED.clear()
+    S._COOLDOWN.clear()
+
+
+@pytest.fixture
+def simulated_clock(monkeypatch):
+    state = {"now": 1000, "sleeps": []}
+    monkeypatch.setattr(S, "monotonic", lambda: state["now"])
+    async def sleep(seconds):
+        state["sleeps"].append(seconds)
+        state["now"] += seconds
+    monkeypatch.setattr(S.asyncio, "sleep", sleep)
+    return state
+
+
+def test_rate_limit_retries_same_asset_then_finishes(simulated_clock):
+    spec=PACKS["events"]
+    fmt="animated"
+    val=fake_set(spec,fmt)
+    ids=[SimpleNamespace(file_id=f"asset_{i}") for i in range(len(spec.items))]
+    bot=SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=[BadRequest("STICKERSET_INVALID"),val]),
+        upload_sticker_file=AsyncMock(side_effect=ids[:10]+[RetryAfter(30)]+ids[10:]),
+        create_new_sticker_set=AsyncMock(return_value=True))
+    wait=AsyncMock()
+    result=asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True,on_wait=wait,
+        assets={d.key:d.key.encode() for d in spec.items}))
+    assert result[2] is True
+    assert simulated_clock["sleeps"]==[31]
+    assert bot.upload_sticker_file.await_count==21
+    wait.assert_awaited_once_with("events/animated upload 11/20 (lbw)",31)
+    bot.create_new_sticker_set.assert_awaited_once()
+
+
+def test_long_rate_limit_reuses_completed_uploads_next_command(simulated_clock):
+    spec=PACKS["events"]
+    fmt="animated"
+    val=fake_set(spec,fmt)
+    ids=[SimpleNamespace(file_id=f"asset_{i}") for i in range(len(spec.items))]
+    bot=SimpleNamespace(username="CricMasterBot",
+        get_sticker_set=AsyncMock(side_effect=[BadRequest("STICKERSET_INVALID"),
+                                               BadRequest("STICKERSET_INVALID"),val]),
+        upload_sticker_file=AsyncMock(side_effect=ids[:10]+[RetryAfter(600)]+ids[10:]),
+        create_new_sticker_set=AsyncMock(return_value=True))
+    assets={d.key:d.key.encode() for d in spec.items}
+    with pytest.raises(S.StudioTelegramError,match="RATE_LIMITED"):
+        asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True,assets=assets))
+    assert bot.upload_sticker_file.await_count==11
+    bot.create_new_sticker_set.assert_not_awaited()
+    with pytest.raises(S.StudioTelegramError,match="RATE_LIMITED"):
+        asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True,assets=assets))
+    assert bot.upload_sticker_file.await_count==11
+    assert bot.get_sticker_set.await_count==1
+    simulated_clock["now"]+=601
+    assert asyncio.run(S.publish(bot,42,spec.slug,fmt,create=True,assets=assets))[2]
+    assert bot.upload_sticker_file.await_count==21
+    assert [s.sticker for s in bot.create_new_sticker_set.await_args.kwargs["stickers"]]==[f"asset_{i}" for i in range(20)]
+
+
+def test_cache_isolated_by_owner_format_and_asset_hash():
+    spec=PACKS["events"]
+    item=spec.items[0]
+    bot=SimpleNamespace(username="CricMasterBot")
+    key=S._upload_key(bot,42,spec,"animated",item,b"a")
+    S._remember_upload(key,"file")
+    assert S._cached_upload(key)=="file"
+    for other in (S._upload_key(bot,43,spec,"animated",item,b"a"),
+                  S._upload_key(bot,42,spec,"video",item,b"a"),
+                  S._upload_key(bot,42,spec,"animated",item,b"b"),
+                  S._upload_key(SimpleNamespace(username="OtherBot"),42,spec,"animated",item,b"a")):
+        assert S._cached_upload(other) is None
+
+
+def test_timeout_not_retried(simulated_clock):
+    bot=SimpleNamespace(username="CricMasterBot")
+    call=AsyncMock(side_effect=TimedOut())
+    with pytest.raises(S.StudioTelegramError,match="TIMED_OUT"):
+        asyncio.run(S._telegram_call("create set",call,rate=S._RateBudget(bot)))
+    call.assert_awaited_once()
+    assert simulated_clock["sleeps"]==[]
+
+
+def test_timedelta_retry_after():
+    from datetime import timedelta
+    assert S._retry_seconds(SimpleNamespace(retry_after=timedelta(seconds=30.2)))==32

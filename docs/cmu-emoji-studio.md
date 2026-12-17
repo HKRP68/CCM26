@@ -36,3 +36,15 @@ created with file IDs. Failed uploads identify the catalog key and API stage;
 known Telegram error codes are reported without exposing bot tokens or HTTP URLs.
 No partial set is created when an asset fails to upload. Sync before retrying an
 uncertain create outcome. WEBM is an explicit alternate format, not a silent fallback.
+
+### Rate limits
+Studio honors Telegram RetryAfter on lookup, upload, create and verify, with a
+one-second margin and a maximum 180-second automatic wait budget per pack.
+A longer cooldown is reported explicitly instead of repeatedly hitting Telegram.
+Successfully uploaded animated/video file IDs are cached by bot, owner, pack,
+format, item and SHA-256 artwork digest for up to 24 hours within the current
+bot process (bounded cache; not durable across restarts). Retry the same format
+and artwork to reuse them. Previous versions did not save intermediate IDs,
+so uploads made before this update cannot be recovered. The studio never
+automatically retries ambiguous timeouts or switches formats. Sync before
+retrying an uncertain creation result.
