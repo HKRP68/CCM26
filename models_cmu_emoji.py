@@ -22,3 +22,25 @@ class CMUStudioPack(Base):
     format = Column(String(12), nullable=False)
     ids = Column(JSON, nullable=False)
     enabled = Column(Boolean, nullable=False, default=False)
+
+
+
+class CMUEmojiQueue(Base):
+    """Durable per-bot work ledger; one lease serializes Telegram mutations."""
+    __tablename__ = "cmu_emoji_queue_v3"
+
+    bot_id = Column(BigInteger, primary_key=True, autoincrement=False)
+    jobs = Column(JSON, nullable=False, default=list)
+    paused = Column(Boolean, nullable=False, default=False)
+    cooldown_until = Column(BigInteger, nullable=False, default=0)
+    lease_token = Column(String(36), nullable=True)
+    lease_until = Column(BigInteger, nullable=False, default=0)
+
+
+class CMUEmojiImports(Base):
+    """Imported inventories and explicit semantic overrides, independent of V2."""
+    __tablename__ = "cmu_emoji_imports_v3"
+
+    bot_id = Column(BigInteger, primary_key=True, autoincrement=False)
+    inventories = Column(JSON, nullable=False, default=dict)
+    mappings = Column(JSON, nullable=False, default=dict)
