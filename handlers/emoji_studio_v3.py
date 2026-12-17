@@ -89,7 +89,7 @@ async def map_group(message,bot,group,page):
     for d in items[page*PAGE:(page+1)*PAGE]:
         key=f"{group}:{d.key}"
         marker="✏️" if key in mapping else "▫️"
-        rows.append([button(f"{marker} {d.label}",f"slot:{key}")])
+        rows.append([button(f"{marker} {d.key.replace(chr(95),chr(32)).title()} · {d.label}",f"slot:{key}")])
     nav=[]
     if page: nav.append(button("‹ Previous",f"group:{group}:{page-1}"))
     if (page+1)*PAGE<len(items): nav.append(button("Next ›",f"group:{group}:{page+1}"))
@@ -109,7 +109,7 @@ async def show_slot(message,bot,slot):
     current=registry.get(registry_key)
     anchor=registry.get("__anchor__:"+registry_key,item.anchor)
     visual=I.display({"id":current,"anchor":anchor}) if current else escape(anchor)
-    text=f"<b>{escape(item.label)}</b>\nCurrent: {visual}\nSlot: <code>{escape(slot)}</code>\n"
+    text=f"<b>{escape(key.replace(chr(95),chr(32)).title())} · {escape(item.label)}</b>\nCurrent: {visual}\nSlot: <code>{escape(slot)}</code>\n"
     text+= "Custom override active." if slot in mapping else "Using current pack/default."
     rows=[[button("Change emoji",f"change:{slot}"),button("Restore default",f"reset:{slot}")],
           [button("History","history"),button("Back",f"group:{group}:0")]]
@@ -133,7 +133,7 @@ async def propose(update,context,slot,record):
     slot=I.slot_key(slot)
     token=_token(update,context,"assign",(slot,record))
     text=f"<b>Apply replacement?</b>\n{escape(slot)} → {I.display(record)}\nID: <code>{record['id']}</code>\nNo sticker upload required."
-    markup=keyboard([[button("Save & apply",f"ok:{token}"),button("Cancel","map")]])
+    markup=keyboard([[button("Save & apply",f"ok:{token}"),button("Cancel","cancel")]])
     try:
         await update.effective_message.reply_text(text,parse_mode="HTML",reply_markup=markup)
     except BadRequest:
@@ -207,6 +207,10 @@ async def run(update,context,action):
     msg,bot=update.effective_message,context.bot
     uid=update.effective_user.id
     try:
+        if action=="cancel":
+            _PENDING.pop(owner_key(update,context),None)
+            _PROMPTS.pop(owner_key(update,context),None)
+            return await dashboard(msg)
         if action=="home": return await dashboard(msg)
         if action=="map": return await map_home(msg)
         if action=="queue": return await queue_view(msg,bot)
@@ -225,11 +229,11 @@ async def run(update,context,action):
             slot=I.slot_key(action[6:]) if action!="resetall" else None
             token=_token(update,context,"reset",slot)
             return await msg.reply_text("Restore current pack defaults? This does not delete any pack.",
-                reply_markup=keyboard([[button("Confirm reset",f"ok:{token}"),button("Cancel","map")]]))
+                reply_markup=keyboard([[button("Confirm reset",f"ok:{token}"),button("Cancel","cancel")]]))
         if action.startswith("undo:"):
             token=_token(update,context,"undo",action[5:])
             return await msg.reply_text("Restore the previous override from this history entry?",
-                reply_markup=keyboard([[button("Confirm restore",f"ok:{token}"),button("Cancel","history")]]))
+                reply_markup=keyboard([[button("Confirm restore",f"ok:{token}"),button("Cancel","cancel")]]))
         if action in {"pause","resume"}:
             await asyncio.to_thread(Q.set_paused,bot.id,action=="pause")
             return await queue_view(msg,bot)
@@ -247,11 +251,13 @@ async def run(update,context,action):
             jobs=[(slug,spec.default_format,"queued") for slug,spec in PACKS.items()] if action=="allask" else [tuple(action.split(":")[1:])]
             token=_token(update,context,"queue",jobs)
             return await msg.reply_text(f"Confirm publication of {len(jobs)} pack(s) using built-in artwork?",
-                reply_markup=keyboard([[button("Confirm",f"ok:{token}"),button("Cancel","publish")]]))
+                reply_markup=keyboard([[button("Confirm",f"ok:{token}"),button("Cancel","cancel")]]))
         if action.startswith("ok:"):
             op,data=_consume(update,context,action[3:])
             if op=="assign":
                 slot,record=data
+                # Revalidate at confirmation, since the prompt may be stale.
+                record=await I.verify_id(bot,record["id"])
                 await asyncio.to_thread(I.assign,bot.id,slot,record)
                 await msg.reply_text("Saved. Supported gameplay will use the replacement.")
                 return await show_slot(msg,bot,slot)
@@ -309,6 +315,7 @@ async def command(update,context):
             return await msg.reply_document(data,caption=f"Imported {len(records)} IDs. Assign any ID using /emojimap SLOT ID.")
         if cmd=="/emojimap":
             if not args or args[0]=="slots": return await run(update,context,"map")
+            if len(args)>2: raise ValueError("Usage: /emojimap SLOT [ID]")
             slot=I.slot_key(args[0])
             ids=[args[1]] if len(args)==2 else I.capture_ids(msg.reply_to_message)
             if not ids: return await prompt(update,context,slot)

@@ -133,7 +133,10 @@ def claim(bot_id):
     from database import get_session
     from models_cmu_emoji import CMUEmojiQueue
     with get_session() as session:
-        if session.get(CMUEmojiQueue,bot_id) is None:
+        row=session.get(CMUEmojiQueue,bot_id)
+        if row is None or row.paused or row.cooldown_until>now() or row.lease_until>now():
+            return None
+        if not any(j["status"] not in TERMINAL and j["due"]<=now() for j in row.jobs):
             return None
     return _mutate(bot_id, change)
 

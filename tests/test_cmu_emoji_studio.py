@@ -87,6 +87,8 @@ def test_publish_bulk_and_id_sync():
 
 
 def test_gameplay_enable_precedence_and_bot_isolation(monkeypatch):
+    from services import cmu_emoji_imports as I
+    monkeypatch.setattr(I,"overlay",lambda bot,registry:registry)
     monkeypatch.setattr(legacy,"cached_registry",lambda bot:{"four":str(bot),"dot":"100"})
     monkeypatch.setattr(S,"load",lambda bot:{"events":{"enabled":bot==42,"ids":{"four":"999","free_hit":"888"}}})
     S._CACHE.clear()

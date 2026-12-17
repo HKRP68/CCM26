@@ -72,7 +72,7 @@ async def verify_id(bot, emoji_id):
 def capture_ids(message):
     if message is None:
         return []
-    entities=list(message.entities or [])+list(message.caption_entities or [])
+    entities=list(getattr(message,"entities",None) or [])+list(getattr(message,"caption_entities",None) or [])
     ids=[str(e.custom_emoji_id) for e in entities
          if e.type=="custom_emoji" and e.custom_emoji_id]
     sticker=getattr(message,"sticker",None)

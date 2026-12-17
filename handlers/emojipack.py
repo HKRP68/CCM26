@@ -103,6 +103,11 @@ async def perform(update, context, action):
                 ]),
             )
         elif action in {"confirm", "sync"}:
+            if action=="confirm":
+                from services.cmu_emoji_queue import snapshot, TERMINAL, now
+                _,cooldown,jobs=await asyncio.to_thread(snapshot,bot.id)
+                if cooldown>now() or any(j["status"] not in TERMINAL for j in jobs):
+                    raise ValueError("V3 publishing queue is active. Use /emojiqueue instead.")
             lock = _LOCKS.setdefault(bot.id, asyncio.Lock())
             if lock.locked():
                 await message.reply_text("An emoji operation is already running. Use Sync IDs afterward.")
