@@ -165,31 +165,47 @@ async def launch_and_announce(context, chat_id, game_type, *, source="auto",
 
     # Announce (outside the DB session).
     msg = await _send_game_message(context, chat_id, game_type, payload, player_id, game_id)
-    if msg is None and game_type in CK.TYPES:
-        # Never leave an invisible game blocking the group.
+    board_id = getattr(msg, "message_id", None)
+    board_saved = False
+    if msg is not None:
+        session = get_session()
+        try:
+            from models import CommunityGame
+            g = session.get(CommunityGame, game_id)
+            if g is not None and (game_type not in CK.TYPES or
+                                  (g.status == "active" and board_id)):
+                g.message_id = board_id
+                session.commit()
+                board_saved = bool(board_id)
+        except Exception:
+            session.rollback()
+            if game_type in CK.TYPES:
+                logger.warning("Cricket board association failed for game %s",
+                               game_id, exc_info=True)
+        finally:
+            session.close()
+
+    if game_type in CK.TYPES and not board_saved:
+        # Keep the canonical-message guard. A board without its saved identity
+        # is unusable, and must not be reported or scheduled as a success.
         session = get_session()
         try:
             g = G.active_game_for_chat(session, chat_id, lock=True)
             if g is not None and g.id == game_id:
                 G.cancel_game(session, g)
                 session.commit()
-        finally:
-            session.close()
-        return None, "send_failed"
-
-    # Persist the message id + schedule the timely reveal.
-    if msg is not None:
-        session = get_session()
-        try:
-            from models import CommunityGame
-            g = session.get(CommunityGame, game_id)
-            if g is not None:
-                g.message_id = getattr(msg, "message_id", None)
-                session.commit()
         except Exception:
             session.rollback()
+            logger.warning("Could not cancel unpublished game %s", game_id, exc_info=True)
         finally:
             session.close()
+        if board_id:
+            try:
+                await context.bot.edit_message_reply_markup(
+                    chat_id=chat_id, message_id=board_id, reply_markup=None)
+            except TelegramError:
+                logger.info("Could not disable unbound board %s", board_id, exc_info=True)
+        return None, "send_failed"
 
     try:
         if context.job_queue is not None:

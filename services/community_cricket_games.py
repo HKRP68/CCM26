@@ -63,21 +63,25 @@ def stat_duel(session, cfg, difficulty=None):
     difficulty = difficulty if difficulty in ("easy","medium","hard") else "medium"
     for metric, label, innings in metrics:
         row_value = func.sum(getattr(PlayerGameStats, metric))
-        q = session.query(Player.name, Player.country, row_value).join(
+        row_innings = func.sum(getattr(PlayerGameStats, innings))
+        q = session.query(Player.name, Player.country, row_value, row_innings).join(
             PlayerGameStats, PlayerGameStats.player_id == Player.id)
-        q = not_career(q).group_by(Player.name, Player.country).having(
-            func.sum(getattr(PlayerGameStats, innings)) >= 5, row_value > 0)
-        raw = q.all()
+        raw = not_career(q).group_by(Player.name, Player.country).order_by(
+            Player.name, Player.country).all()
         # Merge spelling/punctuation variants only for the same country.
+        # Apply eligibility after the merge; a small alias can carry many runs.
         combined = {}
-        for name,country,value in raw:
+        for name, country, value, count in raw:
             if not name or not country:
                 continue
             identity = (key(name), key(country))
-            if identity not in combined:
-                combined[identity] = [name, country, 0]
-            combined[identity][2] += int(value)
-        pool = sorted(combined.values(), key=lambda row: row[2])
+            if not all(identity):
+                continue
+            total = combined.setdefault(identity, [name, country, 0, 0])
+            total[2] += int(value or 0)
+            total[3] += int(count or 0)
+        pool = sorted((row for row in combined.values() if row[2] > 0 and row[3] >= 5),
+                      key=lambda row: row[2])
         # Bounded scan: sample near or distant ranks without storing O(n²) pairs.
         pairs = []
         for i,a in enumerate(pool):
