@@ -330,10 +330,12 @@ def help_card(group_label=None, group_url=None):
         "Earn <b>Community XP (CXP)</b> by being active in the Official Group:\n"
         "• Chat (1 CXP), daily /checkin (20), complete matches, claim players\n"
         "• Win automatic mini-games (20–40 CXP each)\n\n"
-        "<b>Mini-games</b> (first correct answer wins):\n"
+        "<b>Mini-games</b>:\n"
         "🕵️ Mystery Card · 🎯 Odd One Out · 🧩 Cricket Wordle\n"
         "⚡ Fastest Fingers · 🔢 Guess the Rating · 🧠 Guess the Cricketer\n"
-        "Just reply with your answer — no command needed.\n\n"
+        "📊 /statduel · 🗺️ /cjourney · 🏆 /knowledgecup\n"
+        "Use the shared answer buttons for the new games.\n"
+        "For other games just reply with your answer.\n\n"
         "<b>Commands</b>\n"
         "/community — your profile\n/cxp — XP & progress\n/checkin — daily check-in\n"
         "/gctop — leaderboards\n/gcgames — game stats\n/gclevels — level ladder\n"
@@ -347,7 +349,8 @@ def help_card(group_label=None, group_url=None):
             "Complete matches & claim players", "Win mini-games — 20–40 CXP"])]),
         R.details(R.bold("Mini-games"), [R.list_block([
             "🕵️ Mystery Card", "🎯 Odd One Out", "🧩 Cricket Wordle",
-            "⚡ Fastest Fingers", "🔢 Guess the Rating", "🧠 Guess the Cricketer"])]),
+            "⚡ Fastest Fingers", "🔢 Guess the Rating", "🧠 Guess the Cricketer",
+            "📊 /statduel", "🗺️ /cjourney", "🏆 /knowledgecup"])]),
         R.footer("/community · /cxp · /checkin · /gctop · /gcgames · /gclevels · /gcrewards"),
     ], "help")
     return blocks, html
@@ -399,4 +402,16 @@ def game_intro_html(game_type, payload):
                 "I am a cricketer with the following attributes:\n"
                 f"{clues}\nGuess my name!\n"
                 f"⏳ Time: {dur} seconds\n🏆 Reward: {reward} CXP")
+    if game_type in ("statduel", "journey"):
+        label = "CRICKET STAT DUEL" if game_type == "statduel" else "CAREER JOURNEY"
+        path = "\n".join(f"Season {esc(x['season'])} · {esc(x['team'])}" for x in q.get("journey", []))
+        opts = "\n".join(f"{o['letter']}. {esc(o['name'])}" for o in q.get("options", []))
+        return (f"🏏 <b>{label}</b>\n<i>{esc(q.get('scope'))}</i>\n\n"
+                f"{esc(q.get('prompt'))}\n{path}\n\n{opts}\n\n"
+                f"⏳ {dur} seconds · 🏆 {reward} CXP\nOne answer per player. First correct wins.")
+    if game_type == "knowledgecup":
+        return ("🏆 <b>CRICKET KNOWLEDGE CUP</b>\n"
+                "Join to be assigned to Blue or Gold. Five sealed-answer rounds.\n"
+                "Each team earns one point per round with at least one correct answer.\n"
+                f"Registration: {dur}s · Winning eligible members: up to {reward} CXP")
     return "🎮 Community game started!"

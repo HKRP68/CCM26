@@ -455,5 +455,25 @@ class HelperTests(unittest.TestCase):
         self.assertIn(f">{momentum_engine.MOMENTUM_CAP:g}<", html)
 
 
+class MatchAnalysisProTests(unittest.TestCase):
+    def test_pro_sections_and_old_report_still_present(self):
+        html = ma.build_match_analysis_html(_state(), _RESULT, _SCORECARD)
+        for section in ("Match-defining moments", "Player impact", "Captaincy outcomes", "Scorecards", "The worm", "Runs per over"):
+            self.assertIn(section, html)
+        self.assertIn("Impact /10",html)
+        self.assertIn("not the official POTM",html)
+        self.assertIn("not proof of tactical causation",html)
+        self.assertIn("href='#",html)
+
+    def test_cricket_ball_notation_and_missing_impact(self):
+        from services import match_analysis_pro as p
+        self.assertEqual(p.balls("4.2",6),26)
+        self.assertEqual(p.balls("4.2",5),22)
+        self.assertEqual(p.balls("20 balls",5),20)
+        self.assertIsNone(p.balls("4.6",6))
+        self.assertEqual(p.player_impact(None),"")
+        self.assertIn("J Bumrah",p.player_impact(_SCORECARD))
+        self.assertIn("10.0",p.player_impact(_SCORECARD))
+
 if __name__ == "__main__":
     unittest.main()

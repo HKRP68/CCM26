@@ -13,11 +13,12 @@ import logging
 from datetime import datetime
 from io import BytesIO
 
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from telegram.error import TelegramError
 
 from services import community_game_service as G
+from services import community_cricket_games as CK
 from services import community_config_service as C
 from services import community_rich as CR
 from services import rich_message as R
@@ -74,7 +75,16 @@ async def _send_card_photo(context, chat_id, player_id, *, blur=None,
         session.close()
 
 
-async def _send_game_message(context, chat_id, game_type, payload, player_id):
+def cricket_keyboard(game_id, question, game_type):
+    if game_type == "knowledgecup" and question.get("stage") == "lobby":
+        return InlineKeyboardMarkup([[InlineKeyboardButton("Join a team", callback_data=f"cg2:{game_id}:0:join")]])
+    round_no = question.get("round", 0)
+    return InlineKeyboardMarkup([[InlineKeyboardButton(
+        f"{o['letter']}. {o['name'][:48]}", callback_data=f"cg2:{game_id}:{round_no}:{o['letter']}")]
+        for o in question.get("options", [])])
+
+
+async def _send_game_message(context, chat_id, game_type, payload, player_id, game_id=None):
     intro = CR.game_intro_html(game_type, payload)
     try:
         if game_type == "mystery":
@@ -90,6 +100,9 @@ async def _send_game_message(context, chat_id, game_type, payload, player_id):
             if msg is None:
                 msg = await context.bot.send_message(chat_id, intro, parse_mode="HTML")
             return msg
+        if game_type in CK.TYPES:
+            return await context.bot.send_message(chat_id, intro, parse_mode="HTML",
+                reply_markup=cricket_keyboard(game_id, payload["question"], game_type))
         return await context.bot.send_message(chat_id, intro, parse_mode="HTML")
     except TelegramError:
         logger.info("game intro send failed in chat %s", chat_id, exc_info=True)
@@ -112,6 +125,25 @@ async def launch_and_announce(context, chat_id, game_type, *, source="auto",
             return None, "disabled"
         if not C.game_enabled(game_type, session):
             return None, "game_disabled"
+        if game_type in CK.TYPES:
+            from services.community_scheduler import _protected_match_live
+            from models_hitfest import HitFestBattle
+            if (_protected_match_live(session, chat_id) or
+                    session.query(HitFestBattle.id).filter_by(active_slot=chat_id).first()):
+                return None, "protected_match"
+            if G.active_game_for_chat(session, chat_id) is not None:
+                return None, "active_exists"
+            # User-initiated rounds share the same group-wide cooldown. Auto
+            # launches already obey the scheduler's much longer gap.
+            if source == "manual":
+                from models import CommunityGame
+                recent = (session.query(CommunityGame)
+                    .filter(CommunityGame.chat_id == chat_id,
+                            CommunityGame.game_type.in_(CK.TYPES))
+                    .order_by(CommunityGame.id.desc()).first())
+                if (recent and recent.closed_at and
+                        (datetime.utcnow()-recent.closed_at).total_seconds() < 60):
+                    return None, "cooldown"
         payload = G.generate_payload(session, game_type, cfg,
                                      exclude_ids=exclude_player_ids,
                                      difficulty=difficulty)
@@ -132,7 +164,18 @@ async def launch_and_announce(context, chat_id, game_type, *, source="auto",
         session.close()
 
     # Announce (outside the DB session).
-    msg = await _send_game_message(context, chat_id, game_type, payload, player_id)
+    msg = await _send_game_message(context, chat_id, game_type, payload, player_id, game_id)
+    if msg is None and game_type in CK.TYPES:
+        # Never leave an invisible game blocking the group.
+        session = get_session()
+        try:
+            g = G.active_game_for_chat(session, chat_id, lock=True)
+            if g is not None and g.id == game_id:
+                G.cancel_game(session, g)
+                session.commit()
+        finally:
+            session.close()
+        return None, "send_failed"
 
     # Persist the message id + schedule the timely reveal.
     if msg is not None:
@@ -192,6 +235,8 @@ async def community_game_answer_handler(update: Update, context: ContextTypes.DE
             if game is None:
                 G.mark_inactive(chat.id)
                 return
+            if game.game_type in CK.TYPES:
+                return  # new modes use shared, sealed choice buttons
             tg_user = update.effective_user
             user = _user_for(session, tg_user)
             if user is None or user.is_banned:
@@ -305,17 +350,27 @@ async def reveal_if_due(context, game_id, *, now=None):
             return
         if now < game.deadline:
             return
-        import json
-        ans = {}
-        try:
-            ans = json.loads(game.answer_json or "{}")
-        except (ValueError, TypeError):
+        if game.game_type == "knowledgecup":
+            cup = CK.advance_cup(session, game, now)
+            if cup is None:
+                return
+            chat_id = game.chat_id
+            old_message_id = game.message_id
+            session.commit()
+            reveal = {"cup": cup, "chat_id": chat_id, "message_id":old_message_id}
+        else:
+            import json
             ans = {}
-        G.expire_game(session, game, now=now)
-        session.commit()
-        reveal = {"chat_id": game.chat_id, "game_type": game.game_type,
-                  "answer_name": ans.get("name") or ans.get("word") or "",
-                  "player_id": game.player_id}
+            try:
+                ans = json.loads(game.answer_json or "{}")
+            except (ValueError, TypeError):
+                ans = {}
+            G.expire_game(session, game, now=now)
+            session.commit()
+            reveal = {"chat_id": game.chat_id, "game_type": game.game_type,
+                      "answer_name": ans.get("name") or ans.get("word") or "",
+                      "player_id": game.player_id}
+
     except Exception:
         session.rollback()
         logger.exception("reveal_if_due failed for game %s", game_id)
@@ -324,6 +379,9 @@ async def reveal_if_due(context, game_id, *, now=None):
         session.close()
 
     if reveal is None:
+        return
+    if "cup" in reveal:
+        await _post_cup_stage(context, game_id, reveal)
         return
     label = G.GAME_LABEL.get(reveal["game_type"], reveal["game_type"])
     blocks, html = CR.timeout_card(game_label=label, answer_name=reveal["answer_name"])
@@ -337,3 +395,135 @@ async def reveal_if_due(context, game_id, *, now=None):
     if reveal["player_id"]:
         await _send_card_photo(context, reveal["chat_id"], reveal["player_id"],
                                caption=f"✅ {CR.esc(reveal['answer_name'])}")
+
+
+async def _post_cup_stage(context, game_id, reveal):
+    """Publish a question/final after the due transition commits. Old buttons
+    are harmless: callbacks require the current persisted round and chat."""
+    from database import get_session
+    from models import CommunityGame
+    cup, chat = reveal["cup"], reveal["chat_id"]
+    q = cup.get("question", {})
+    if cup["done"]:
+        text = f"🏆 <b>CRICKET KNOWLEDGE CUP</b>\n{CR.esc(cup.get('text',''))}"
+        if q:
+            text += (f"\nBlue {q['score'][0]} – {q['score'][1]} Gold"
+                     f"\nResult: <b>{CR.esc(q['winner'])}</b>"
+                     f"\nBest individual tally: {q['top_correct']}/{q['total']}"
+                     "\nCXP credited to eligible winning members with ≥1 correct answer.")
+        kb=None
+    else:
+        opts = "\n".join(f"{o['letter']}. {CR.esc(o['name'])}" for o in q["options"])
+        text = (f"🏆 <b>KNOWLEDGE CUP · ROUND {q['round']}/{q['total']}</b>\n"
+                f"Blue {q['score'][0]} – {q['score'][1]} Gold\n"
+                f"{CR.esc(q.get('previous',''))}\n\n{CR.esc(q['prompt'])}\n{opts}"
+                f"\n\n⏳ {cup['delay']}s · Lock one answer.")
+        kb=cricket_keyboard(game_id,q,"knowledgecup")
+    try:
+        # Edit the canonical lobby board, avoiding excessive messages.
+        await context.bot.edit_message_text(chat_id=chat, message_id=reveal["message_id"],
+                                            text=text, parse_mode="HTML", reply_markup=kb)
+    except Exception:
+        try:
+            msg=await context.bot.send_message(chat,text,parse_mode="HTML",reply_markup=kb)
+            session=get_session()
+            try:
+                game=session.get(CommunityGame,game_id)
+                if game and G._question_data(game).get("round")==q.get("round"):
+                    game.message_id=msg.message_id
+                    session.commit()
+            finally:
+                session.close()
+        except Exception:
+            logger.exception("Knowledge Cup board delivery failed")
+    if not cup["done"] and context.job_queue is not None:
+        context.job_queue.run_once(_reveal_job,when=cup["delay"]+1,
+            data={"game_id":game_id},name=f"community_reveal_{game_id}_{q['round']}")
+
+
+async def cricket_game_callback(update, context):
+    """Shared buttons: validate official chat, active game, message, choice,
+    participant and deadline under a database row lock."""
+    query=update.callback_query
+    try:
+        _,gid,round_no,action=query.data.split(":")
+        gid,round_no=int(gid),int(round_no)
+    except (ValueError, AttributeError):
+        await query.answer("Invalid button.")
+        return
+    chat=update.effective_chat
+    if not chat or chat.id!=_official_group_id() or not C.is_enabled():
+        await query.answer("Community Arena is unavailable.")
+        return
+    from database import get_session
+    from models import CommunityGame
+    session=get_session()
+    result=None
+    ack="This game has ended."
+    try:
+        game=(session.query(CommunityGame).filter_by(id=gid,chat_id=chat.id)
+              .with_for_update().first())
+        user=_user_for(session,update.effective_user)
+        if user is None or user.is_banned:
+            ack="Register with /debut to play."
+        elif (game and game.game_type in CK.TYPES and game.status=="active"
+              and game.message_id==query.message.message_id
+              and C.game_enabled(game.game_type,session)):
+            now=datetime.utcnow()
+            if game.game_type=="knowledgecup":
+                ack=CK.cup_action(session,game,user,action,round_no,now)
+                session.commit()
+            elif round_no==0 and action in [o["letter"] for o in G._question_data(game).get("options",[])]:
+                result=G.submit_answer(session,gid,user.id,user.telegram_id,action,
+                                       server_received_at=now)
+                if result["status"]!="won":
+                    session.commit()
+                ack={"won":"Correct!","wrong":"Incorrect. Answer locked.",
+                     "exhausted":"You have already answered.",
+                     "expired":"Time is up."}.get(result["status"],"This game has ended.")
+    except Exception:
+        session.rollback(); logger.exception("Cricket game callback failed")
+        ack="Could not process your answer."
+    finally:
+        session.close()
+    await query.answer(ack)
+    if result and result["status"]=="won":
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        await _announce_winner(context,chat.id,result,update)
+
+
+async def cricket_game_command(update, context):
+    """Registered users can start the opt-in games in the official group.
+    Existing admin /gcevent and website controls remain supported."""
+    chat=update.effective_chat
+    if not chat or chat.id!=_official_group_id():
+        await update.effective_message.reply_text("Play this game in the Official CMU Group.")
+        return
+    cmd=update.effective_message.text.split()[0].split("@")[0].lower()
+    game_type={"/statduel":"statduel","/cjourney":"journey","/knowledgecup":"knowledgecup"}.get(cmd)
+    if not game_type:
+        return
+    from database import get_session
+    session=get_session()
+    try:
+        user=_user_for(session,update.effective_user)
+        allowed=user is not None and not user.is_banned
+    finally:
+        session.close()
+    if not allowed:
+        await update.effective_message.reply_text("Register with /debut to play.")
+        return
+    difficulty=(context.args or [None])[0]
+    gid,err=await launch_and_announce(context,chat.id,game_type,source="manual",
+                    launched_by=update.effective_user.id,difficulty=difficulty)
+    if not gid:
+        message={"active_exists":"A community game is already running.",
+                 "no_payload":"Not enough distinct recorded data for this question. Try another difficulty or game.",
+                 "disabled":"Community Arena is disabled.","game_disabled":"This game is disabled.",
+                 "protected_match":"A protected tournament match or HitFest is live.",
+                 "cooldown":"Please wait 60 seconds after the last cricket round.",
+                 "send_failed":"Could not post the game. Please try again."}
+        await update.effective_message.reply_text(message.get(err,"Could not start the game."))

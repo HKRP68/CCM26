@@ -24,11 +24,14 @@ GAME_LABELS = {
     "mystery": "Mystery Card", "oddoneout": "Odd One Out", "wordle": "Cricket Wordle",
     "fastestfingers": "Fastest Fingers", "rating": "Guess the Rating",
     "cricketer": "Guess the Cricketer",
+    "statduel": "Cricket Stat Duel", "journey": "Career Journey",
+    "knowledgecup": "Cricket Knowledge Cup",
 }
 
 MATCH_ACTIVITIES = ("pvp_match", "ai_match")
 GAME_ACTIVITIES = ("game_mystery", "game_oddoneout", "game_wordle",
-                   "game_fastestfingers", "game_rating", "game_cricketer")
+                   "game_fastestfingers", "game_rating", "game_cricketer",
+                   "game_statduel", "game_journey", "game_knowledgecup")
 
 
 def _bounds(period, now=None):

@@ -1,3 +1,50 @@
+## 2026-12-18 — Community cricket games and Match Analysis Pro
+
+Development branch `codex/community-arena-analysis-pro`, based on main
+`1a99fb152897746e90d692a97e7fcd8a562b981e`. Requested by the user after
+reviewing another cricket bot; original CMU design and existing game/HTML
+architecture retained. Do not merge or deploy without approval.
+
+**Completed:** Stat Duel (CMU aggregate career runs/sixes/wickets, frozen
+non-tied question snapshots), Career Journey (unique recorded league appearance
+paths), Knowledge Cup (balanced timed team lobby, five sealed-vote rounds,
+persistent scores, idempotent capped CXP), and Match Analysis Pro (three new
+evidence-based sections and internal navigation in existing offline HTML).
+Manual commands are restricted to the official group. Existing match logic and
+production data unchanged, no migrations. New automatic scheduler weights zero.
+
+**Files:** `services/community_cricket_games.py` / `handlers/community_games.py`
+implement questions, stages, callbacks, launch guards and timed transitions;
+`services/community_game_service.py` integrates persistence/awards and PG
+launch serialization; `services/community_config_service.py`,
+`services/community_admin_service.py`, `services/community_xp_service.py`,
+`services/community_rich.py`, `services/community_leaderboard_service.py`,
+`services/community_profile_service.py`, `handlers/community.py`,
+`templates/webapp_community.html`, `bot.py`, `services/button_access.py` wire
+commands/admin/CXP/help/leaderboards/shared buttons. `services/match_analysis_pro.py`,
+`services/match_analysis.py`, `handlers/cipl_play.py` upgrade the offline report
+and caption; `tests/test_community_arena.py`, `tests/test_match_analysis.py`
+cover the additions. Guides: `docs/COMMUNITY_ARENA.md`,
+`docs/MATCH_ANALYSIS_PRO.md`.
+
+**Validation:** environment `python -m venv --system-site-packages /tmp/ccm26-venv`;
+`pip install -r requirements.txt pytest 'pytest-asyncio<1' --ignore-installed blinker`.
+Baseline `/tmp/ccm26-venv/bin/python -m pytest tests/test_community_arena.py tests/test_match_analysis.py --asyncio-mode=auto -q`: 70 passed.
+After implementation and new tests, same command with `--disable-warnings`:
+77 passed (629 warnings, predominantly existing SQLAlchemy UTC deprecations).
+No baseline failures in these focused suites; full repository suite not run.
+PostgreSQL locking and Telegram production delivery not integration-tested.
+
+**Limitations / next step:** review PR, run CI and test with staging Telegram
+chat and PostgreSQL before release. Missing real data means a prompt is skipped;
+cup trivia covers dated ICC editions through 2024 (not a current dataset).
+Periodic restart recovery preserves state, but unavailable Telegram delivery/
+downtime can shorten or skip an onscreen round. Review telemetry and consider
+durable Telegram outbox if needed. No production database read/write or
+deployment performed.
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
 
 Branch `ccr-a2dc84c0-w782o7`. Documentation + delivery only; no code change.

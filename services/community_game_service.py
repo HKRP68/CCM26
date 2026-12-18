@@ -30,7 +30,10 @@ from services.community_config_service import DEFAULT_MYSTERY_BLUR, eligible_rat
 
 logger = logging.getLogger(__name__)
 
-GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
+from services import community_cricket_games as CK
+
+LEGACY_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
+GAME_TYPES = LEGACY_TYPES + CK.TYPES
 
 GAME_LABEL = {
     "mystery": "Mystery Card",
@@ -39,6 +42,7 @@ GAME_LABEL = {
     "fastestfingers": "Fastest Fingers",
     "rating": "Guess the Rating",
     "cricketer": "Guess the Cricketer",
+    **CK.LABELS,
 }
 
 # ── In-memory active-game cache (chat_id set) ───────────────────────────
@@ -449,6 +453,8 @@ _GENERATORS = {
 
 
 def generate_payload(session, game_type, cfg, *, exclude_ids=None, difficulty=None):
+    if game_type in CK.TYPES:
+        return CK.generate(session, game_type, cfg, difficulty=difficulty)
     gen = _GENERATORS.get(game_type)
     if gen is None:
         return None
@@ -477,6 +483,10 @@ def create_game(session, chat_id, payload, *, source="auto", launched_by=None,
     if payload is None:
         return None
     now = now or datetime.utcnow()
+    # Serialise absent-row launches across PostgreSQL workers without a schema migration.
+    if session.get_bind().dialect.name == "postgresql":
+        from sqlalchemy import text
+        session.execute(text("SELECT pg_advisory_xact_lock(:chat)"), {"chat": int(chat_id)})
     if active_game_for_chat(session, chat_id) is not None:
         return None
     duration = int(payload.get("duration", 60))
@@ -555,12 +565,20 @@ def submit_answer(session, game_id, user_id, telegram_id, text, *,
         return {"status": "ignored"}
     if game.status != "active":
         return {"status": "closed"}
-    if now > game.deadline:
+    if now >= game.deadline:
         return {"status": "expired"}
 
-    part = get_or_create_participant(session, game, user_id, telegram_id, now)
     ans = _answer_data(game)
     gtype = game.game_type
+    if gtype == "knowledgecup":
+        return {"status": "ignored"}  # sealed votes only via the cup handler
+    if gtype in ("statduel", "journey"):
+        options = _question_data(game).get("options", [])
+        valid = [o["letter"] for o in options] + [o["name"] for o in options] + ans.get("accept", [])
+        if not A.matches(text, valid):
+            return {"status": "ignored"}
+        fuzzy = False
+    part = get_or_create_participant(session, game, user_id, telegram_id, now)
 
     # Per-user attempt limit (rating, wordle).
     max_attempts = game.max_attempts
@@ -628,6 +646,8 @@ def submit_answer(session, game_id, user_id, telegram_id, text, *,
     session.flush()
 
     award = record_win(session, game, user_id, telegram_id, response_ms, now=now)
+    if gtype in CK.TYPES:
+        record_participation_plays(session, game)
     session.commit()
     mark_inactive(game.chat_id)
 
@@ -659,7 +679,7 @@ def _bump_stat(session, user_id, game_type, *, won, response_ms=None, now=None):
     return stat
 
 
-def record_win(session, game, user_id, telegram_id, response_ms, now=None):
+def record_win(session, game, user_id, telegram_id, response_ms, now=None, *, event_key=None):
     """Update stats, award capped XP, check achievements. Caller commits.
 
     Returns the XP award result dict (so the announcement can report the real
@@ -681,7 +701,7 @@ def record_win(session, game, user_id, telegram_id, response_ms, now=None):
 
     award = X.award_xp(
         user_id, activity, int(game.reward_xp or 0),
-        event_key=f"game_win:{game.id}",
+        event_key=event_key or f"game_win:{game.id}",
         chat_id=game.chat_id, detail=f"{GAME_LABEL.get(gtype, gtype)} win",
         now=now, session=session,
         activity_daily_limit=daily_win_limit)

@@ -297,6 +297,9 @@ def _gctop_keyboard(category, period, page, total):
     rows.append([InlineKeyboardButton(("• " if c == category else "") + lbl,
                                       callback_data=f"gctop:{c}:{period}:0")
                  for c, lbl in _CAT_BUTTONS])
+    rows.append([InlineKeyboardButton(("• " if c == category else "") + lbl,
+                                      callback_data=f"gctop:{c}:{period}:0")
+                 for c, lbl in (("statduel", "📊 Duel"), ("journey", "🗺 Journey"), ("knowledgecup", "🏆 Cup"))])
     rows.append([InlineKeyboardButton(("• " if p == period else "") + lbl,
                                       callback_data=f"gctop:{category}:{p}:0")
                  for p, lbl in _PERIODS])
