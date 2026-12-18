@@ -310,7 +310,7 @@ class Generators(Base):
     def test_all_generators(self):
         from services import community_game_service as G
         eligible_ids = {p.id for p in G.eligible_players(self.s, self.cfg) if p.rating >= 80}
-        for gt in G.GAME_TYPES:
+        for gt in G.LEGACY_TYPES:
             payload = G.generate_payload(self.s, gt, self.cfg)
             self.assertIsNotNone(payload, f"{gt} failed to generate")
             self.assertIn("answer", payload)
@@ -619,6 +619,126 @@ class AdminOps(Base):
         res = X.award_xp(u.id, X.ACT_CHECKIN, 20, "k:susp", session=self.s)
         self.assertEqual(res["credited"], 0)
         self.assertEqual(res["reason"], "suspended")
+
+
+class CricketModes(Base):
+    def test_stat_duel_aggregates_versions_and_freezes_answer(self):
+        from models import Player, PlayerGameStats
+        from services import community_cricket_games as CK
+        from services import community_config_service as C
+        owner = self.user()
+        for name,version,runs,inns in [
+            ("Duel Test Alpha","Base",100,5), ("Duel Test Alpha","Gold",50,5),
+            ("Duel Test Beta","Base",200,5), ("Duel Test Sparse","Base",10000,1),
+        ]:
+            p = Player(name=name, version=version, rating=90, country="India",
+                       category="Batsman", bat_hand="Right", bowl_hand="Right", bowl_style="Fast")
+            self.s.add(p)
+            self.s.flush()
+            self.s.add(PlayerGameStats(user_id=owner.id, player_id=p.id, runs=runs, bat_inns=inns))
+        self.s.flush()
+        payload = CK.stat_duel(self.s, C.get_config(self.s), "medium")
+        self.assertIsNotNone(payload)
+        self.assertIn("200", payload["answer"]["name"])
+        self.assertIn("150", payload["answer"]["name"])
+        self.assertNotIn("Sparse", str(payload))
+        self.assertNotIn("200", str(payload["question"]))
+
+    def test_unique_season_journey_uses_appearances(self):
+        from models import LeagueSeries, LeagueSeason, StatsSeason, StatsSeasonPlayer
+        from services import community_cricket_games as CK
+        from services import community_config_service as C
+        league = LeagueSeries(name="Cricket Modes Test League")
+        self.s.add(league)
+        self.s.flush()
+        for no,team in ((1,"Rangers"),(2,"Titans")):
+            saved = StatsSeason(name=f"Test season {no}")
+            self.s.add(saved)
+            self.s.flush()
+            self.s.add(LeagueSeason(series_id=league.id, season_no=no, stats_season_id=saved.id))
+            self.s.add(StatsSeasonPlayer(season_id=saved.id, name="Journey Hero", team_name=team, matches=3))
+            for i in range(3):
+                self.s.add(StatsSeasonPlayer(season_id=saved.id, name=f"Decoy {i}", team_name="Other", matches=2))
+            self.s.add(StatsSeasonPlayer(season_id=saved.id, name="Journey Hero", team_name="Unplayed", matches=0))
+        self.s.flush()
+        payload = CK.career_journey(self.s, C.get_config(self.s))
+        self.assertEqual(payload["answer"]["name"], "Journey Hero")
+        self.assertEqual(payload["question"]["journey"], [{"season":1,"team":"Rangers"},{"season":2,"team":"Titans"}])
+        self.assertEqual(len(payload["question"]["options"]),4)
+
+    def test_knowledge_cup_sealed_votes_and_idempotent_team_wins(self):
+        import json
+        from models import CommunityGameStat
+        from services import community_config_service as C
+        from services import community_cricket_games as CK
+        from services import community_game_service as G
+        from services import community_profile_service as P
+        from services import community_xp_service as X
+        a,b,c = self.user(),self.user(),self.user()
+        now = datetime.utcnow()
+        payload = CK.knowledge_cup(self.s, C.get_config(self.s))
+        self.assertEqual(len({q["topic"] for q in payload["answer"]["rounds"]}),5)
+        game = G.create_game(self.s, -999701, payload, now=now)
+        for u,team in ((a,"Blue"),(b,"Gold"),(c,"Blue")):
+            self.assertIn(team, CK.cup_action(self.s, game, u, "join", 0, now))
+        self.assertIn("Already", CK.cup_action(self.s,game,a,"join",0,now))
+        self.assertIsNone(CK.advance_cup(self.s,game,now))
+        first = CK.advance_cup(self.s,game,game.deadline)
+        self.assertEqual(first["question"]["round"],1)
+        self.assertNotIn("answer", first["question"])
+        for n, question in enumerate(payload["answer"]["rounds"],1):
+            t=game.deadline-timedelta(seconds=1)
+            self.assertIn("locked", CK.cup_action(self.s,game,a,question["letter"],n,t))
+            self.assertIn("locked", CK.cup_action(self.s,game,c,question["letter"],n,t))
+            self.assertIn("already", CK.cup_action(self.s,game,a,question["letter"],n,t))
+            self.assertIn("current", CK.cup_action(self.s,game,b,question["letter"],n-1,t))
+            self.assertIn("closed", CK.cup_action(self.s,game,b,question["letter"],n,game.deadline))
+            self.s.flush()
+            result = CK.advance_cup(self.s,game,game.deadline)
+        self.assertTrue(result["done"])
+        self.assertEqual(result["question"]["score"],[5,0])
+        self.assertEqual(result["question"]["winner"],"Blue")
+        self.assertIsNone(CK.advance_cup(self.s,game,game.deadline))
+        self.s.flush()
+        stats = {s.user_id:s for s in self.s.query(CommunityGameStat).filter_by(game_type="knowledgecup").all()}
+        self.assertEqual((stats[a.id].plays,stats[a.id].wins),(1,1))
+        self.assertEqual((stats[c.id].plays,stats[c.id].wins),(1,1))
+        self.assertEqual((stats[b.id].plays,stats[b.id].wins),(1,0))
+        self.assertIsNone(P.game_summary(self.s,a.id)["avg_s"])
+        self.assertGreater(X.get_profile(self.s,a.id).lifetime_xp,0)
+        self.assertGreater(X.get_profile(self.s,c.id).lifetime_xp,0)
+        self.assertEqual(json.loads(game.question_json)["stage"],"finished")
+
+    def test_duel_single_answer_and_shared_buttons(self):
+        from services import community_game_service as G
+        from services import community_config_service as C
+        from services import community_leaderboard_service as LB
+        from handlers.community_games import cricket_keyboard
+        from services import button_access
+        a,b = self.user(),self.user()
+        now = datetime.utcnow()
+        payload = {"game_type":"statduel","question":{"options":[
+                       {"letter":"A","name":"First"},{"letter":"B","name":"Second"}]},
+                   "answer":{"letter":"B","name":"Second — 200; First — 150","accept":["B","Second"]},
+                   "duration":30,"reward":25,"max_attempts":1}
+        game=G.create_game(self.s,-999703,payload,now=now)
+        self.assertEqual(G.submit_answer(self.s,game.id,a.id,a.telegram_id,"A",server_received_at=now)["status"],"wrong")
+        self.assertEqual(G.submit_answer(self.s,game.id,a.id,a.telegram_id,"B",server_received_at=now)["status"],"exhausted")
+        self.assertEqual(G.submit_answer(self.s,game.id,b.id,b.telegram_id,"B",server_received_at=now)["status"],"won")
+        self.assertEqual(G.submit_answer(self.s,game.id,a.id,a.telegram_id,"B",server_received_at=now)["status"],"closed")
+        markup=cricket_keyboard(game.id,payload["question"],"statduel")
+        self.assertEqual(markup.inline_keyboard[0][0].callback_data,f"cg2:{game.id}:0:A")
+        self.assertTrue({"statduel","journey","knowledgecup"} <= set(LB.CATEGORIES))
+
+    def test_cup_cancels_without_two_teams(self):
+        from services import community_cricket_games as CK
+        from services import community_game_service as G
+        from services import community_config_service as C
+        now = datetime.utcnow()
+        game=G.create_game(self.s,-999702,CK.knowledge_cup(self.s,C.get_config(self.s)),now=now)
+        CK.cup_action(self.s,game,self.user(),"join",0,now)
+        self.assertTrue(CK.advance_cup(self.s,game,game.deadline)["done"])
+        self.assertNotEqual(game.status,"active")
 
 
 if __name__ == "__main__":

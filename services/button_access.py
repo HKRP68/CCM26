@@ -36,6 +36,7 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 # second participant, and match-control buttons where the match state itself
 # validates whose turn/action it is.
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
+    "cg2:",  # Community cricket games validate chat, board, round and participant.
     "hf:",  # HitFest validates active batter/creator and revision in its own handler.
     "hxt:",  # HitSix validates chat, sequence, role and invite recipient.
     # Group RCPL checks room, host and franchise ownership for each action.

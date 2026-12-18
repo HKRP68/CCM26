@@ -737,7 +737,14 @@ def build_match_analysis_html(state, result=None, scorecard=None, potm=None):
     legend = _legend([(v["team"], f"s{v['number']}") for v in views])
     from services.match_coaching import build_post_match_coaching, render_coaching_html
     coaching = render_coaching_html(build_post_match_coaching(state))
-    sections = [("Post-match coaching", coaching)] if coaching else []
+    from services import match_analysis_pro as pro
+    sections = [
+        ("Match-defining moments", pro.performance_summary(views, chase_history)),
+        ("Player impact", pro.player_impact(scorecard, views[0]["balls_per_unit"])),
+        ("Captaincy outcomes", pro.captaincy_outcomes(views)),
+    ]
+    if coaching:
+        sections.append(("Post-match coaching", coaching))
     sections += [
         ("Phase by phase", _phase_table(views, overs_total, pitch)),
         ("Runs per over", _manhattan_svg(series_bars) + legend),
@@ -778,8 +785,11 @@ def build_match_analysis_html(state, result=None, scorecard=None, potm=None):
     if cond_html:
         sections.append(("What the conditions did", cond_html))
 
-    body = "".join(f"<section><h2>{title}</h2>{content}</section>"
-                   for title, content in sections if content)
+    available = [(title, content) for title,content in sections if content]
+    nav = "<nav aria-label='Report sections' class='report-nav'>" + "".join(
+        f"<a href='#section-{i}'>{title}</a>" for i,(title,_) in enumerate(available)) + "</nav>"
+    body = nav + "".join(f"<section id='section-{i}'><h2>{title}</h2>{content}</section>"
+                         for i,(title,content) in enumerate(available))
 
     title = " v ".join(_e(v["team"]) for v in views) or "Match analysis"
     return _PAGE.format(title=title, headline=_e(headline), meta=meta_html,
@@ -787,6 +797,11 @@ def build_match_analysis_html(state, result=None, scorecard=None, potm=None):
 
 
 _CSS = """
+.report-brand{letter-spacing:.13em;font-size:.78rem;font-weight:800;color:var(--accent)}
+.report-nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}
+.report-nav a{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.5rem;padding:.45rem .7rem;text-decoration:none;font-size:.84rem}
+.report-nav a:focus-visible{outline:2px solid var(--accent)}
+
 :root{
   --bg:#f6f7f9; --panel:#ffffff; --ink:#14181f; --dim:#5c6673; --line:#dfe3e9;
   --accent:#1f6feb; --s1:#1f6feb; --s2:#e8590c; --pressure:#8b5cf6; --wkt:#d92d20;
@@ -912,10 +927,11 @@ _PAGE = """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} — Match Analysis</title>
+<title>{title} — CMU Match Analysis Pro</title>
 <style>{css}</style>
 </head><body><div class="wrap">
 <header>
+  <p class="report-brand">CMU MATCH ANALYSIS PRO</p>
   <h1>{title}</h1>
   <p class="headline">{headline}</p>
   <div class="scores">{scores}</div>

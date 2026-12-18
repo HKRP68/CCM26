@@ -48,7 +48,8 @@ def game_summary(session, user_id):
     fastest_ms = min((s.fastest_ms for s in stats.values()
                       if s.fastest_ms is not None), default=None)
     total_win_ms = sum(s.total_win_ms for s in stats.values())
-    avg_ms = (total_win_ms / wins) if wins else None
+    timed_wins = sum(s.wins for t, s in stats.items() if t != "knowledgecup")
+    avg_ms = (total_win_ms / timed_wins) if timed_wins else None
     return {
         "plays": plays, "wins": wins,
         "win_pct": (100.0 * wins / plays) if plays else 0.0,

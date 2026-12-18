@@ -7104,10 +7104,10 @@ async def _send_match_analysis(context, mid, state, result, keyboard_rows=None):
     doc.name = filename
     await context.bot.send_document(
         state["chat_id"], document=doc, filename=filename,
-        caption=("📊 <b>Full Match Analysis</b>\n"
+        caption=("📊 <b>CMU Match Analysis Pro</b>\n"
                  "<blockquote expandable>Phase-by-phase splits, the worm, "
                  "momentum &amp; pressure, win probability, partnerships and the "
-                 "over-by-over approach duel. Open it in your browser."
+                 "over-by-over approach duel, player impact and tactical outcomes. Open it in your browser."
                  "</blockquote>"),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(keyboard_rows) if keyboard_rows else None)

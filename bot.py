@@ -127,7 +127,8 @@ from handlers.community import (
     gctop_handler, gctop_callback,
     gcevent_handler, gcstop_handler, gcsettings_handler,
 )
-from handlers.community_games import community_game_answer_handler
+from handlers.community_games import (community_game_answer_handler, cricket_game_command,
+                                     cricket_game_callback)
 from handlers.cmushop import cmushop_handler, cmushop_callback
 from handlers.cmucareer import cmucareer_handler, cmucareer_callback
 from handlers.undo import cmuundo_handler
@@ -2830,6 +2831,8 @@ def main():
         app.add_handler(CommandHandler("gclevels", gclevels_handler))
         app.add_handler(CommandHandler("gcrewards", gcrewards_handler))
         app.add_handler(CommandHandler("gchelp", gchelp_handler))
+        app.add_handler(CommandHandler(["statduel", "cjourney", "knowledgecup"], cricket_game_command))
+        app.add_handler(CallbackQueryHandler(cricket_game_callback, pattern=r"^cg2:"))
         app.add_handler(CommandHandler("gcevent", gcevent_handler))
         app.add_handler(CommandHandler("gcstop", gcstop_handler))
         app.add_handler(CommandHandler("gcsettings", gcsettings_handler))

@@ -24,7 +24,8 @@ CACHE_TTL_SECONDS = 5
 MIN_PLAYER_RATING = 80
 DEFAULT_MYSTERY_BLUR = 16
 
-GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer")
+from services.community_cricket_games import TYPES as CRICKET_TYPES
+GAME_TYPES = ("mystery", "oddoneout", "wordle", "fastestfingers", "rating", "cricketer") + CRICKET_TYPES
 
 # ── Baked-in defaults (the spec's default configuration) ────────────────
 DEFAULTS = {
@@ -61,6 +62,9 @@ DEFAULTS = {
                            "daily_win_limit": 0},
         "cricketer":      {"enabled": True, "duration": 60,  "reward": 30, "difficulty": "medium",
                            "daily_win_limit": 0},
+        "statduel": {"enabled": True, "duration": 30, "reward": 25, "daily_win_limit": 5},
+        "journey": {"enabled": True, "duration": 45, "reward": 30, "daily_win_limit": 5},
+        "knowledgecup": {"enabled": True, "duration": 20, "reward": 40, "daily_win_limit": 3},
     },
 
     # Automatic engagement scheduler.
@@ -80,6 +84,7 @@ DEFAULTS = {
         "weights": {
             "mystery": 20, "oddoneout": 15, "wordle": 10,
             "fastestfingers": 20, "rating": 15, "cricketer": 20,
+            "statduel": 0, "journey": 0, "knowledgecup": 0,
         },
     },
 

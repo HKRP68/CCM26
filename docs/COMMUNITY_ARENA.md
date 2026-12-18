@@ -207,3 +207,50 @@ python -m pytest tests/test_community_arena.py -q
 
 Existing suites were re-run for the touched areas (match rewards, streaks, season
 activity) with no regressions.
+
+## Cricket knowledge expansion
+
+The existing six mini-games remain unchanged in format. These three new
+button-driven games run in the Official CMU Group for registered, non-banned
+users when Community Arena and the particular mode are enabled. All three share
+the existing single-active-game rule and a manual 60-second cooldown between
+new-mode games; they cannot start during a detected live tournament or HitFest
+match. Auto-scheduling weights default to zero (opt in from admin settings).
+
+| Command | How to play | Default |
+| --- | --- | --- |
+| `/statduel [easy/medium/hard]` | Pick which of two cricketers has the greater recorded CMU career runs, sixes or wickets. The first correct choice wins. | 30s; 25 CXP; 5 rewarded wins/day |
+| `/cjourney` | Identify the cricketer from their chronological recorded CMU franchise-season appearances; four choices, first correct wins. | 45s; 30 CXP; 5 rewarded wins/day |
+| `/knowledgecup` | Register, get assigned to Blue or Gold, then answer five historical World Cup questions. | 30s lobby; 20s/round; up to 40 CXP per eligible winner; 3 rewarded wins/day |
+
+Stat Duel compares actual per-owner PlayerGameStats across versions (excluding
+personal career cards), with at least five recorded relevant innings, positive
+totals and no ties. Difficulty measures the relative gap: easy >40%, medium
+>15% to 40%, hard <=15%. Answers are frozen at launch. Career Journey requires
+at least two linked seasons, at least two distinct teams, actual appearances,
+and a unique recorded path; it supports both live and archived season rows.
+Neither mode invents records if a question cannot be generated. The game pools
+are bounded and may be unavailable if data is insufficient.
+
+Knowledge Cup: the 20-seat lobby alternates assignments to balance team sizes.
+Two nonempty teams are required. Each member can lock one private choice per
+round; a team gets one point if at least one member answers correctly (both may
+score). A draw pays no win reward. Winning members must answer at least one
+question correctly to be eligible for a capped, idempotent CXP reward. Each
+completed cup records one play per member and a win per eligible winning member,
+not a speed record. State and answers are stored in the existing game and
+participant records. Deadline recovery uses the existing periodic sweep; a bot
+outage or failed Telegram delivery may reduce playable time or skip the display
+of a round. A stale round cannot accept a vote. No new database table or secret
+is required. Leaderboards, profile counts and admin settings include all three.
+Auto weights can be changed independently. No production data was modified.
+
+The initial bank has 44 original, dated questions about winners and runners-up
+of men's ODI World Cups 1975–2023 and men's T20 World Cups 2007–2024. The
+questions do not claim these are the latest editions; no live web call is made
+during gameplay. References:
+- [ICC ODI World Cup final results, page 9](https://images.icc-cricket.com/image/upload/prd/qwvclbu3fdykkryklhou.pdf#page=9)
+- [ICC Men's T20 World Cup history](https://www.icc-cricket.com/tournaments/mens-t20-world-cup-2026/news/the-story-of-icc-men-s-t20-world-cup-so-far)
+
+The existing six-mode all-round achievement retains its original requirement
+to preserve previously earned achievements.

@@ -44,6 +44,9 @@ GAME_ACTIVITY = {
     "fastestfingers": "game_fastestfingers",
     "rating": "game_rating",
     "cricketer": "game_cricketer",
+    "statduel": "game_statduel",
+    "journey": "game_journey",
+    "knowledgecup": "game_knowledgecup",
 }
 
 
