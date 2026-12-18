@@ -465,9 +465,22 @@ class MatchAnalysisProTests(unittest.TestCase):
         self.assertIn("not proof of tactical causation",html)
         self.assertIn("href='#",html)
 
+    def test_hundred_html_impact_uses_legal_ball_counts(self):
+        for progress in ("63", "63 balls"):
+            with self.subTest(progress=progress):
+                sc = {"ok": True, "innings": [{
+                    "bat_team": "Royal Rangers", "bowl_team": "Titan Kings",
+                    "runs": 126, "wickets": 1, "overs": progress,
+                    "bowling": [{"name": "Hundred Bowler", "overs": "10b",
+                                 "runs": 20, "wickets": 1}]}]}
+                html = ma.build_match_analysis_html(_state(ball_format="The100"), _RESULT, sc)
+                self.assertIn("<td>Hundred Bowler</td><td>Titan Kings</td>"
+                              "<td>0</td><td>1</td><td>+0.0</td><td>10.0</td>", html)
+
     def test_cricket_ball_notation_and_missing_impact(self):
         from services import match_analysis_pro as p
         self.assertEqual(p.balls("4.2",6),26)
+        self.assertEqual(p.balls("19.5",6),119)
         self.assertEqual(p.balls("4.2",5),22)
         self.assertEqual(p.balls("20 balls",5),20)
         self.assertIsNone(p.balls("4.6",6))

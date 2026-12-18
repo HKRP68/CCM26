@@ -23,7 +23,11 @@ def balls(value,bpu):
         return None
     if isinstance(value,str) and value.endswith((" balls","b")):
         return num(value.split()[0].rstrip("b"))
-    a, _, b = str(value).partition(".")
+    a, separator, b = str(value).partition(".")
+    # The Hundred progress is a count of legal deliveries, not five-ball sets.
+    if bpu == 5 and not separator:
+        count = num(a)
+        return int(count) if count is not None and count >= 0 and count.is_integer() else None
     full, part = num(a), num(b or 0)
     if full is None or part is None or full<0 or not 0<=part<bpu or not full.is_integer() or not part.is_integer():
         return None

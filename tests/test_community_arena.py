@@ -644,6 +644,59 @@ class CricketModes(Base):
         self.assertNotIn("Sparse", str(payload))
         self.assertNotIn("200", str(payload["question"]))
 
+    def test_stat_duel_merges_aliases_before_five_innings_gate(self):
+        from models import Player, PlayerGameStats
+        from services import community_cricket_games as CK
+        from services import community_config_service as C
+        owner = self.user()
+        for name, runs, innings in [
+            ("A.B. de Villiers", 500, 1), ("AB de Villiers", 100, 4),
+            ("Duel Test Rival", 200, 5), ("Duel Test Ineligible", 900, 4),
+        ]:
+            p = Player(name=name, version="Base", rating=90, country="South Africa",
+                       category="Batsman", bat_hand="Right", bowl_hand="Right", bowl_style="Fast")
+            self.s.add(p)
+            self.s.flush()
+            self.s.add(PlayerGameStats(user_id=owner.id, player_id=p.id, runs=runs, bat_inns=innings))
+        self.s.flush()
+        payload = CK.stat_duel(self.s, C.get_config(self.s), "easy")
+        self.assertIsNotNone(payload)
+        winner = next(row["name"] for row in payload["question"]["options"]
+                      if row["letter"] == payload["answer"]["letter"])
+        self.assertIn("devilliers", CK.key(winner))
+        self.assertIn("600", payload["answer"]["name"])
+        self.assertNotIn("Ineligible", str(payload))
+
+    def test_board_identity_commit_error_cancels_round(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        import database
+        from handlers import community_games as H
+        from models import CommunityGame
+        from services import community_cricket_games as CK
+        from services import community_config_service as C
+
+        context = SimpleNamespace(
+            bot=SimpleNamespace(edit_message_reply_markup=AsyncMock()),
+            job_queue=Mock(),
+        )
+        chat_id = -999712
+        payload = CK.knowledge_cup(self.s, C.get_config(self.s))
+        with database.get_session() as launch, database.get_session() as board, database.get_session() as cleanup:
+            with patch.object(board, "commit", side_effect=RuntimeError("test commit failure")), \
+                 patch.object(database, "get_session", side_effect=[launch, board, cleanup]), \
+                 patch("services.community_scheduler._protected_match_live", return_value=False), \
+                 patch.object(H.C, "game_enabled", return_value=True), \
+                 patch.object(H.G, "generate_payload", return_value=payload), \
+                 patch.object(H, "_send_game_message", new=AsyncMock(return_value=SimpleNamespace(message_id=52))):
+                self.assertEqual(asyncio.run(H.launch_and_announce(context, chat_id, "knowledgecup")),
+                                 (None, "send_failed"))
+        saved = self.s.query(CommunityGame).filter_by(chat_id=chat_id).one()
+        self.assertEqual(saved.status, "cancelled")
+        self.assertIsNone(saved.message_id)
+        context.job_queue.run_once.assert_not_called()
+        context.bot.edit_message_reply_markup.assert_awaited_once_with(
+            chat_id=chat_id, message_id=52, reply_markup=None)
+
     def test_unique_season_journey_uses_appearances(self):
         from models import LeagueSeries, LeagueSeason, StatsSeason, StatsSeasonPlayer
         from services import community_cricket_games as CK
