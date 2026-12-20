@@ -45,6 +45,7 @@ SAFE_CALLBACK_PREFIXES = (
 )
 SAFE_CALLBACKS = frozenset(("cric_cancel_lobby", "svm_list"))
 GAME_CALLBACK_PREFIXES = (
+    "rw26:g:", "rw26:invite:", "rw26:play:",
     "lp_", "lpm_", "cl_", "cipl_", "cm_", "so_", "sop_", "sos_",
     "svm_", "ho_", "cric_", "cric_traits:", "cric_coin:", "cric_decision:",
     "matchacc_", "oversset_", "overscustom_", "toss_", "op1_", "op2_",
@@ -69,6 +70,7 @@ class Action:
     bowlout_id: int | None = None
     tour_id: int | None = None
     cltour_id: int | None = None
+    rewind_id: int | None = None
 
 
 def _int(value):
@@ -160,6 +162,13 @@ def _callback_action(data, context, chat_id):
         return Action()
     if not data.startswith(GAME_CALLBACK_PREFIXES):
         return None
+    # A Rewind gameplay tap (join, move or idle cover) must check both the host
+    # and the guest, not only the tapping user. Carry the game id; the DB load
+    # happens on the worker thread in _check_action. rw26:invite:/rw26:play: act
+    # only for the tapping user's own calendar, so they stay a bare Action().
+    if data.startswith("rw26:g:"):
+        rw = data.split(":")
+        return Action(rewind_id=_int(rw[2]) if len(rw) > 2 else None)
     parts = data.split("_")
     at = lambda index: parts[index] if len(parts) > index else None
     bd = context.bot_data
@@ -430,6 +439,20 @@ def _check_action(session, action, update):
             if is_tournament_match(session, match):
                 return None
             internal.update(uid for uid in (match.user1_id, match.user2_id) if uid is not None)
+    if action.rewind_id is not None:
+        from models_rewind import RewindGame
+        game_row = session.get(RewindGame, action.rewind_id)
+        if game_row is not None:
+            state = json.loads(game_row.state_json)
+            for participant in state.get("players", ()):
+                if not isinstance(participant, dict):
+                    continue
+                player_tg = _int(participant.get("tg"))
+                if player_tg is not None and player_tg > 0:
+                    telegram.add(player_tg)
+                player_uid = _int(participant.get("uid"))
+                if player_uid is not None:
+                    internal.add(player_uid)
     tg = getattr(update.effective_user, "id", None)
     if tg is not None:
         telegram.add(tg)

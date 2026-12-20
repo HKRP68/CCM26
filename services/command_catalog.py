@@ -75,6 +75,7 @@ COMMAND_CATEGORIES = (
         '/handover /transfermatch @manager - Offer live tournament control to your team’s owner/co-owner; receiver accepts within 60 seconds',
     )),
     ('Events', (
+        '/rewind [day] - CMU Rewind 2026 · 22–31 December IST, ten matches and your Wrapped card',
         '/competitions /worldrank /collection - Competition Universe, verified PvP and honours',
         '/ctanalytics /eventanalytics - Official tournament analytics by instance',
         '/event /events /liveevents /hotevents - Browse and join official Live Events',
