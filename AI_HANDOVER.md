@@ -1,3 +1,11 @@
+## 2026-12-20 — CMU Rewind 2026 / player and operator guide
+
+- Added docs/CMU_REWIND_2026.md with the calendar, scoring, private capsule, eligibility, partner recovery, archive, schema and runtime switches. Linked from BOT_COMMANDS.md. All implementation steps and targeted tests are complete.
+- `git diff 1a99fb1 --check` and `python3 -m compileall -q handlers/rewind.py services/rewind models_rewind.py` succeeded. The failure-name diff of the clean 588-pass baseline and final 626-pass run was empty. Remaining caveats are the three existing test failures, incomplete repository-wide suite and no live Telegram transport test.
+- Next review the PR against main, then smoke-test the Telegram presentation in a staging bot before any separately approved release. No merge, production data changes or deployment in this session.
+
+---
+
 ## 2026-12-20 — CMU Rewind 2026 / ten-ball chase and race testing
 
 - services/rewind/game.py uses the existing five-ball set format twice on Day 6, so both the simulation's required rate and the visible countdown use exactly ten balls. Also handle cards without a batting rating. handlers/rewind.py avoids rounding a fractional second down to midnight. tests/test_rewind_game.py adds checks for chase pressure, last-ball results and the two-innings aggregate target.
