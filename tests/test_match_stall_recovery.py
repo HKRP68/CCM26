@@ -175,6 +175,7 @@ class TimeoutOnAnUnseenPromptTests(unittest.TestCase):
 
         with mock.patch.object(cp, "_gs", _gs), \
                 mock.patch.object(cp, "_get_next_action", _next_action), \
+                mock.patch.object(cp, "_match_row_status", return_value="playing"), \
                 mock.patch.object(cp, "_forfeit_live_match", _forfeit), \
                 mock.patch.object(cp, "_resume_locked", _resume), \
                 mock.patch.object(cp, "_is_bot_match", lambda s: False):
@@ -340,8 +341,11 @@ class HeartbeatTickRoutingTests(unittest.TestCase):
         async def _decide(c, mid, state, action):
             decided.append(mid)
 
-        session = mock.MagicMock()
-        session.query.return_value.all.return_value = [row]
+        # A long-idle 3TC checkpoint must never reach two-sided auto-play.
+        other = mock.MagicMock(match_id=2, next_action=A_PICK_BAT_APPROACH,
+                               last_modified=row.last_modified)
+        ctx.bot_data["ms_2"] = {"mode": "threetc", "chat_id": -101}
+        ctx.application = mock.MagicMock()
 
         with mock.patch.object(hb, "_recover_cipl", _recover), \
                 mock.patch.object(hb, "_try_rerender", _rerender), \
@@ -352,7 +356,8 @@ class HeartbeatTickRoutingTests(unittest.TestCase):
                            lambda: False), \
                 mock.patch("services.match_heartbeat_flags.set_active_match_count",
                            lambda c, n: None), \
-                mock.patch("database.get_session", lambda: session):
+                mock.patch.object(hb, "_active_state_rows", return_value=[row, other]), \
+                mock.patch("services.notification_service.maybe_tick", mock.AsyncMock()):
             asyncio.run(hb._heartbeat_tick(ctx))
 
         self.assertEqual(seen, [1])

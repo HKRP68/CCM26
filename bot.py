@@ -2178,7 +2178,7 @@ def main():
             noop_callback as tcp_noop_callback,
             threetc_resume_handler, threetc_end_handler,
         )
-        app.add_handler(CommandHandler(["3tc", "threetc"], threetc_handler))
+        app.add_handler(CommandHandler(["3tc", "threetc", "3tcclassic"], threetc_handler))
         app.add_handler(CommandHandler(["3tcresume", "r3tc"], threetc_resume_handler))
         app.add_handler(CommandHandler(["3tcend", "end3tc"], threetc_end_handler))
         # Setup callbacks. No prefix here is a prefix of another (cancel/clear

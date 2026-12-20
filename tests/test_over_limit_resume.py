@@ -122,7 +122,7 @@ class RunOverGuardTests(unittest.TestCase):
 class ResumeGuardTests(unittest.TestCase):
     """/rcl must never re-prompt a pick for an innings that is already over."""
 
-    def _resume(self, state, match_status=None):
+    def _resume(self, state, match_status="playing"):
         calls = {"bowler": 0, "bowl_app": 0, "bat_app": 0,
                  "break": 0, "complete": 0, "cleanup": 0, "messages": []}
 
@@ -171,6 +171,12 @@ class ResumeGuardTests(unittest.TestCase):
                 mock.patch.object(cp, "release_match_lock", lambda mid: None):
             calls["result"] = asyncio.run(cp.cipl_resume(ctx, 1))
         return calls
+
+    def test_unavailable_or_paused_match_never_resumes(self):
+        for status in (None, "paused", "abandoned", "cancelled"):
+            calls = self._resume(_state(), match_status=status)
+            self.assertFalse(calls["result"])
+            self.assertEqual(sum(v for v in calls.values() if isinstance(v, int)), 0)
 
     def test_resume_after_full_first_innings_runs_the_break(self):
         s = _state()

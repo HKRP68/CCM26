@@ -1,3 +1,119 @@
+## 2026-12-21 — Classic edge cases and review handoff
+
+- services/cipl_match.py counts a partial first-half over towards a Classic
+  bowler's three-over cap so the second opponent cannot take the bowler past
+  18 legal balls. tests/test_threetc_engine.py checks this and skips the
+  innings of an already dismissed eight. tests/test_tournament_only_guard.py
+  checks the Classic command and typed selection for both squad sources.
+- Same local SQLite and Telegram mock setup as below.
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_engine.py tests/test_tournament_only_guard.py tests/test_cipl_approach.py
+  passed 155 tests. python -P ../eightcheck.py was a temporary smoke test
+  using the lobby fixture trimmed to eight players per franchise, including
+  an overseas minimum and maximum. All three captains confirmed.
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  passed 647 tests, 2 deselected. git diff --check passed.
+  Known menu and Live Event issues are unchanged as documented below.
+- Implementation complete. Next review the development PR. Test on a staging
+  bot with three accounts using /3tcclassic, League teams, /rcl at halftime,
+  /mi and /lsc from the third account. Live Telegram has not been exercised.
+  No production database changes, merge or deployment.
+
+## 2026-12-21 — Player guide and full match regression run
+
+- BOT_COMMANDS.md, handlers/matchhelp.py and docs/Match-Types-Guide.md
+  explain /3tcclassic, the alternate /3tc classic spelling, the existing
+  /3tc mode and common recovery and score commands. Rebuilt the tracked
+  docs/Match-Types-Guide.pdf with python tools/make_match_guide.py and checked
+  the Classic section with pdftotext -layout docs/Match-Types-Guide.pdf ../pdfclassic.txt.
+  tests/test_match_guide.py checks the new topic.
+- Same local SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  gave 645 passed, 2 deselected. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_matchhelp.py tests/test_bot_menu_commands.py
+  gave 35 passed and the same three failures as the untouched pre-change
+  checkout (101 slash commands in each scope and existing unpublished commands).
+  The Classic alias is registered but intentionally omitted from both menus.
+  No new failures. git diff --check passed.
+- Next cover a first-half all-out with an incomplete bowling over and verify
+  the typed-eight access guard. Then open the branch for GitHub review.
+
+## 2026-12-21 — Three-captain match commands and Classic cards
+
+- handlers/threetc_play.py reads a captain's durable live state for /mi,
+  and keeps normal stale-write protection on nonterminal breaks. handlers/match.py
+  handles all three slots in /matchinfo, /lastmatch and /recentmatches.
+  handlers/cipl_play.py shows one remaining batter and labels the current attack.
+  services/threetc_{scorecard,graphics}.py label Classic, show halftime totals
+  and keep the regulation totals when a Super Over settles gold.
+- tests/test_threetc_play.py now drives /mi during a break and after resuming,
+  third-captain DM history and image replay, and a 144–144 tie followed by a
+  captain-controlled gold chase. Same SQLite setup as below. Ran
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  with 644 passed and 2 deselected (known independent Live Event issues).
+  Then python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_play.py -k classic
+  passed both tests with the added gold decider and the guarded break save.
+  Verified the generated scorecard and summary visually from the scratch
+  League teams simulation (python -P ../classicimg.py). git diff --check passed.
+- Next document both modes in /matchhelp and /matchguide, rebuild the tracked
+  PDF, and run final regression checks before opening the review PR.
+
+## 2026-12-21 — Play 3TC Classic from a Telegram group
+
+- bot.py and handlers/threetc.py accept /3tcclassic and /3tc classic.
+  handlers/challenge.py supports an eight-player confirm button. The Classic
+  picker validates each franchise or roster and keeps separate XI memory.
+  services/tournament_only_guard.py gates both the command and typed eight.
+  handlers/threetc_play.py launches the draw, renders the six periods, checks
+  stale break buttons and saves and delivers four final cards.
+- tests/test_threetc_{lobby,play,registration}.py cover both squad sources,
+  aliases, selection order and a restart at halftime via /rcl by captain three.
+  tests/test_bot_menu_commands.py keeps the alias out of the full menu.
+  Same local SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_lobby.py tests/test_threetc_play.py tests/test_threetc_registration.py tests/test_tournament_only_guard.py
+  gave 185 passed after correcting the test to expect over seven on resumption.
+  A separate scratch callback simulation (python -P ../classiccheck.py) also
+  passed from League teams through a ranked 36-over finish and four images.
+  No live Telegram or production data used. Known unrelated issues below.
+- Next add the Classic halftime scores to cards and make /matchinfo,
+  /lastmatch and /recentmatches use all three captain slots.
+
+## 2026-12-21 — 3TC Classic engine
+
+- services/threetc_match.py adds opt-in Classic play. It preserves team IDs
+  through the draw and half-time sort, carries batting state into the second
+  half, tracks each attack's quota, handles shared medals and schedules
+  interactive gold Super Overs. services/cipl_match.py applies the quota and
+  last-batter rules to Classic. Existing games retain their sequential format.
+- tests/test_threetc_engine.py covers a JSON round trip across every period,
+  the opposite attacks, 72 balls per team, three overs per bowler, seventh and
+  eighth wickets, extras, shared medals and a tied Super Over replay.
+  Same SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_engine.py tests/test_cipl_approach.py tests/test_over_limit_resume.py
+  gave 135 passed. git diff --check passed.
+- Next wire /3tcclassic and /3tc classic to eight-player selection, the new
+  engine, period breaks and scorecards. Known unrelated issues as below.
+
+## 2026-12-21 — Reliable match controls on top of merged #664
+
+- Based on main 1c399649. handlers/threetc_play.py reuses the saved picker or
+  break, replaces deleted messages, checks captain and lifecycle under a
+  bounded lock, reports failures and shares the /rcl cooldown. handlers/match.py
+  and services/match_heartbeat.py keep 3TC out of the classic renderer and
+  auto-play. services/tournament_only_guard.py checks the actual 3TC row.
+  handlers/cipl_play.py retains the cooldown and safely clears a finished
+  second innings with a stale pointer without paying twice.
+- tests/test_threetc_play.py and tests/test_tournament_only_guard.py check
+  restart, break, cross-chat, failure, stale state, cooldown and permissions.
+  tests/test_cipl_no_rewind.py, tests/test_match_stall_recovery.py and
+  tests/test_over_limit_resume.py now supply live status to their fake
+  databases and model the current heartbeat query. Explicit missing or
+  paused status still blocks a resume.
+- Same local SQLite and PYTHONPATH setup as the league switch entry, plus
+  python -m pip install -q --target ../testdeps socksio --retries 1
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  gave 345 passed and 16 failed on untouched main, 368 passed after changes.
+  The two unrelated Live Event media and browser tests were deselected in both
+  runs after failing in the earlier checkout (media assertion and missing
+  Chromium). No live Telegram or production data used.
+- Next implement the supplied Solidarity Cup format and add three-captain
+  live info and history. Retain the old format for existing saved games.
+
 ## 2026-12-20 — 3TC decision card heading: real innings number
 
 **Completed.** The decision-card heading read "Innings 1 · Powerplay" in every

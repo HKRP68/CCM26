@@ -249,12 +249,17 @@ def _draft(overs=OVERS):
 class _Match:
     """Launches a 3TC match and taps through it as the three captains would."""
 
-    def __init__(self, test=None, overs=OVERS):
+    def __init__(self, test=None, overs=OVERS, *, classic=False):
         from handlers import threetc_play as play
         self.test = test
         self.play = play
         self.ctx = _context()
-        self.draft = _draft(overs)
+        self.draft = _draft(12 if classic else overs)
+        if classic:
+            self.draft["classic"] = True
+            for side, players in self.draft["roster_xi"].items():
+                self.draft["xi_selections"][side] = dict(
+                    confirmed=True, player_ids=[p["roster_id"] for p in players[-8:]])
         _run(play.begin_threetc_match(self.ctx, self.draft, MagicMock()))
         self.mid = self._find_match_id()
         # The last state seen while the match was live. A finished match clears
@@ -308,7 +313,8 @@ class _Match:
         return q
 
     def next_innings(self, tg_id):
-        q = _query(f"tcp_next_{self.mid}_0", tg_id)
+        period = self.state["current_innings"] if self.draft.get("classic") else 0
+        q = _query(f"tcp_next_{self.mid}_{period}", tg_id)
         _run(self.play.next_innings_callback(
             MagicMock(callback_query=q), self.ctx))
         return q
@@ -746,13 +752,201 @@ class CommandTests(unittest.TestCase):
         msg = MagicMock()
         msg.text = text
         msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
-        upd.effective_message = msg
+        upd.effective_message = upd.message = msg
         upd.effective_chat.id = CHAT_ID
         upd.effective_chat.type = "supergroup"
         upd.effective_user.id = tg_id
         upd.effective_user.username = NAMES.get(tg_id, "x").lower()
         upd.effective_user.first_name = NAMES.get(tg_id, "X")
         return upd, msg
+
+    def test_classic_restart_at_halftime_and_four_archived_cards(self):
+        from services import threetc_match as T, scorecard_delivery
+        from models import MatchPostResult
+        from database import get_session
+
+        from handlers import match as commands
+        from services import threetc_scorecard
+
+        match = _Match(self, classic=True)
+        for period in range(3):
+            if period:
+                match.next_innings(match.state["teams"][T.current_bat_idx(match.state)]["user_tg"])
+            for _ in range(6):
+                match.play_over()
+        self.assertIsNone(match.view)
+        self.assertEqual(match.state["current_innings"], 3)
+        self.assertEqual(match.ctx.bot.photos, [])
+        match.ctx = _context()
+        upd, msg = self._update(TGS[2], "/matchinfo")
+        _run(commands.info_handler(upd, match.ctx))
+        self.assertIn("Half 2", msg.reply_text.call_args.args[0])
+        self.assertIn("start play", msg.reply_text.call_args.args[0])
+        upd, _ = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("Halftime", match.ctx.bot.sent[-1])
+        state = match.state
+        nxt = state["teams"][T.current_bat_idx(state)]
+        stale = _query(f"tcp_next_{match.mid}_1", nxt["user_tg"])
+        _run(match.play.next_innings_callback(MagicMock(callback_query=stale), match.ctx))
+        self.assertTrue(_alerted(stale))
+        match.next_innings(nxt["user_tg"])
+        self.assertEqual(match.view["current_over"], 7)  # next over to bowl
+        self.assertEqual(match.view["total_runs"], nxt["half_runs"])
+        upd, msg = self._update(TGS[2], "/mi")
+        _run(commands.info_handler(upd, match.ctx))
+        self.assertIn("pick a bowler", msg.reply_text.call_args.args[0])
+        match.play_to_the_end()
+        cards = scorecard_delivery.load_cards(match.mid)
+        self.assertEqual([c["innings"] for c in cards], [1, 2, 3, 0])
+        self.assertEqual(len(match.ctx.bot.photos), 4)
+        self.assertIn("3TC Classic", match.ctx.bot.sent[-1])
+        with get_session() as session:
+            result = session.query(MatchPostResult).filter_by(match_id=match.mid).one()
+            self.assertTrue(result.rated)
+
+        summary = cards[-1]["payload"]
+        self.assertTrue(summary["classic"])
+        self.assertIn("3TC Classic", cards[-1]["caption"])
+        self.assertIn("Half 1", threetc_scorecard.text_card(summary))
+        for card in cards[:3]:
+            innings = card["payload"]
+            team = state["teams"][innings["idx"]]
+            self.assertEqual(innings["half_runs"], team["half_runs"])
+            self.assertEqual(len(innings["bowling"]), 2)
+        for command, handler in (("/lastmatch", commands.lastmatch_handler),
+                                 ("/recentmatches", commands.recentmatches_handler),
+                                 ("/lsc", commands.lastscorecard_handler)):
+            upd, msg = self._update(TGS[2], command)
+            upd.effective_chat.type = "private"
+            upd.effective_chat.id = TGS[2]
+            _run(handler(upd, match.ctx))
+            if command == "/lsc":
+                self.assertEqual(len(match.ctx.bot.photos), 8)
+                self.assertEqual(match.ctx.bot.photos[-1], "photo-4")
+            else:
+                reply = msg.reply_text.call_args.args[0]
+                self.assertIn(f"/lsc {match.mid}", reply)
+                for tg in TGS:
+                    self.assertIn(NAMES[tg].lower(), reply.lower())
+                if command == "/lastmatch":
+                    self.assertIn("3TC Classic · Match Summary", reply)
+
+    def test_classic_gold_decider_uses_captain_picks_and_archives_regulation_scores(self):
+        from services import threetc_match as T, cipl_match as cm, scorecard_delivery
+        from models import Match, User
+        from database import get_session
+
+        match = _Match(self, classic=True)
+        for period in range(8):
+            state = match.state
+            self.assertEqual(state["current_innings"], period)
+            bat, bowl = T.classic_period(state)
+            if period:
+                match.next_innings(state["teams"][bat]["user_tg"])
+            if period == 6:
+                self.assertIn("Gold Super Over", match.ctx.bot.sent[-1])
+                self.assertEqual(match.view["wicket_limit"], 2)
+                self.assertTrue(_alerted(match.tap("bowler", match.first_eligible_bowler(),
+                                                   state["teams"][3 - bat - bowl]["user_tg"])))
+            if period == 7:
+                self.assertEqual(match.view["target"], 1)
+            # Two teams tie on 144. The third stays on zero. One scoring shot
+            # then wins the decider for the chasing team.
+            runs = 2 if (period < 6 and bat != 2) or period == 7 else 0
+            with patch.object(cm, "calculate_outcome", return_value=dict(type="runs", runs=runs)):
+                for _ in range(6 if period < 6 else 1):
+                    match.play_over()
+        cards = scorecard_delivery.load_cards(match.mid)
+        summary = cards[-1]["payload"]
+        self.assertEqual([t["runs"] for t in summary["teams"]], [144, 144, 0])
+        self.assertEqual(summary["shootouts"][0][1]["overs"], "0.1")
+        self.assertIn("Super Over", summary["result"])
+        with get_session() as session:
+            row = session.get(Match, match.mid)
+            self.assertEqual(row.margin_type, "super_over")
+            self.assertEqual(session.get(User, row.winner_id).telegram_id, TGS[bat])
+
+    def test_rcl_reloads_the_batting_pick_after_a_restart_for_third_captain(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        match = _Match(self)
+        match.play_over()
+        bowl = match.bowl_tg()
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        match.tap("bowlapp", 0, bowl)
+        before = match.view
+        score = before["total_runs"], before["total_wickets"], before["current_over"]
+        match.ctx = _context()
+        upd, msg = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertTrue(match.ctx.bot.sent)
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        after = match.view
+        self.assertEqual(score, (after["total_runs"], after["total_wickets"], after["current_over"]))
+        self.assertEqual(before["action_msg_id"], after["action_msg_id"])
+        self.assertEqual(before["current_bowler"], after["current_bowler"])
+        self.assertEqual(before["bowling_approach"], after["bowling_approach"])
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("wait", msg.reply_text.call_args.args[0].lower())
+        self.assertEqual(len(match.ctx.bot.sent), 1)
+
+    def test_resume_from_dm_by_id_replaces_a_deleted_picker_in_the_group(self):
+        from telegram.error import BadRequest
+        from handlers.match import resume_handler
+        match = _Match(self)
+        prev = match.view["action_msg_id"]
+        match.ctx.bot.edit_message_text = AsyncMock(side_effect=BadRequest("Message to edit not found"))
+        match.ctx.args = [f"M#{match.mid}"]
+        upd, msg = self._update(TGS[1], f"/resume M#{match.mid}")
+        upd.effective_chat.id = TGS[1]
+        upd.effective_chat.type = "private"
+        count = len(match.ctx.bot.to)
+        _run(resume_handler(upd, match.ctx))
+        self.assertEqual(match.ctx.bot.to[count:], [CHAT_ID])
+        self.assertNotEqual(match.view["action_msg_id"], prev)
+        self.assertIn(f"#{match.mid}", msg.reply_text.call_args.args[0])
+
+    def test_bare_resume_restores_break_without_running_the_next_innings(self):
+        from handlers.match import resume_handler
+        match = _Match(self, overs=1)
+        match.play_over()
+        match.ctx = _context()
+        upd, _ = self._update(TGS[0], "/r")
+        _run(resume_handler(upd, match.ctx))
+        self.assertIn("BREAK", match.ctx.bot.sent[-1])
+        self.assertIsNone(match.state["view"])
+        self.assertEqual(match.state["current_innings"], 1)
+        match.next_innings(TGS[1])
+        self.assertEqual(match.bat_tg(), TGS[1])
+
+    def test_rcl_rejects_an_outsider_and_a_stale_checkpoint(self):
+        from database import get_session
+        from models import Match
+        match = _Match(self)
+        match.ctx.args = [str(match.mid)]
+        before = len(match.ctx.bot.sent)
+        upd, msg = self._update(999999, "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+        self.assertNotIn(f"rcl_cd_{match.mid}", match.ctx.bot_data)
+        with get_session() as session:
+            session.get(Match, match.mid).status = "completed"
+            session.commit()
+        upd, msg = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertEqual(len(match.ctx.bot.sent), before)
+        self.assertIn("over", msg.reply_text.call_args.args[0])
+        self.assertIsNone(match.state)
+
+    def test_rcl_reports_delivery_failure_and_allows_retry(self):
+        match = _Match(self)
+        upd, msg = self._update(TGS[0], "/rcl")
+        with patch.object(match.play.cp, "_edit_action_message", side_effect=RuntimeError("network")):
+            _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("retry", msg.reply_text.call_args.args[0].lower())
+        before = len(match.ctx.bot.sent)
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
 
     def test_resume_reprompts_the_pending_pick(self):
         from services.match_state_store import A_PICK_BAT_APPROACH

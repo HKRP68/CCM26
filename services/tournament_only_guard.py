@@ -26,7 +26,7 @@ botvsbot bvb botmatch spectate cmtours createtour cltour cltours cmulti
 auctionleague al rcpl rcplbid bid alplay simtolast alsim simset alresume skipplayer altrade
 unscramble u ju su lucky7 powerplay pp score21 s21 wordchase wc bluff mole
 cartel fantasy fl ipl160 16o iplsim 16-0ipl wsp wspbot wspb
-3tc threetc
+3tc threetc 3tcclassic
 """.split())
 CONTINUE_COMMANDS = frozenset("""
 rcl resumecl resume r continue unpause playapp appmode playchat chatmode
@@ -272,21 +272,16 @@ def _text_action(update, context):
                 and draft.get("toss_decision") and (draft.get("xi_started") or {}).get(side)
                 and not selection.get("confirmed")):
             return _draft_action(draft)
-    # 3TC's typed XI (handlers.threetc.tc_quickselect): eleven squad numbers in
-    # place of eleven taps. /3tc itself is gated above, but a captain can become
-    # restricted DURING setup — a grace period that expires between the lobby
-    # and the XI step — and this is the one 3TC input that is text rather than a
-    # callback, so without it they could still confirm an XI. The conditions
-    # mirror the handler's own: a live draft in this chat, on the XI step, in
-    # league mode with this captain's franchise already picked, and exactly
-    # eleven numbers.
-    if len(re.findall(r"\d+", text)) == 11 and re.fullmatch(r"[\d,\s]+", text):
+    # Match the live draft's exact selection size, including Classic rosters.
+    if re.fullmatch(r"[\d,\s]+", text):
         tc_draft = bd.get(f"tc_draft_{bd.get(f'tc_draft_chat_{chat.id}')}")
         if isinstance(tc_draft, dict) and tc_draft.get("phase") == "xi":
+            classic = tc_draft.get("classic")
             side = next((k for k in ("p1", "p2", "p3")
                          if (tc_draft.get(k) or {}).get("tg_id") == user.id), None)
-            if (side and tc_draft.get("squad_source") == "league"
-                    and tc_draft.get(f"{side}_team")):
+            if (side and (classic or tc_draft.get("squad_source") == "league")
+                    and tc_draft.get(f"{side}_team")
+                    and len(text.replace(",", " ").split()) == (8 if classic else 11)):
                 return _draft_action(tc_draft)
     wc = sys.modules.get("handlers.wordchase")
     game = getattr(wc, "GAMES", {}).get(chat.id)
@@ -364,6 +359,16 @@ def _continuation_action(session, update, context, command):
         here = [row for row in rows if row.chat_id == chat_id]
         selected = here if len(here) == 1 else rows if len(rows) == 1 else []
         return Action(match_id=selected[0].match_id if selected else None)
+    def threetc_action():
+        row = (session.query(Match.id)
+               .filter(Match.chat_id == chat_id, Match.match_type == "threetc",
+                       Match.status.in_(("active", "playing", "in_progress")))
+               .order_by(Match.id.desc()).first())
+        return Action(match_id=row[0]) if row else None
+
+    if command in ("3tcresume", "r3tc"):
+        return threetc_action() or Action()
+
     # Mirror the live-match router: its most recent cached CIPL state wins,
     # followed by persisted CIPL states. Never let an unrelated row exempt a
     # command that will actually act on a different casual match.
@@ -377,12 +382,16 @@ def _continuation_action(session, update, context, command):
     rows = (session.query(Match, MatchState)
              .join(MatchState, MatchState.match_id == Match.id)
              .filter(Match.chat_id == chat_id,
-                     Match.status.in_(("playing", "active", "toss", "selecting")))
+                     Match.status.in_(("playing", "active", "in_progress", "toss", "selecting")))
              .order_by(Match.id.desc()).all())
     for match, saved_state in rows:
         state = json.loads(saved_state.state_json)
         if state.get("mode") == "cipl_approach":
             return Action(record=state, match_id=match.id)
+    if command in ("rcl", "resumecl", "resume", "r"):
+        action = threetc_action()
+        if action:
+            return action
     if command in ("resume", "r"):
         for prefix in ("so_", "ms_"):
             for key, state in context.bot_data.items():

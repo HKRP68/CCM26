@@ -262,7 +262,8 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/cm` | — | Two-wicket challenge match |
 | `/cdraft` 👥 | `/challengedraft` | Challenge Draft — both captains build an XI pick by pick, then play |
 | `/3tc` 👥 | `/threetc` | **3-Team Cricket** — three captains in one match. Each team bats one innings of 6 overs (1–20) while the other two share the bowling, alternating overs; most runs wins. Join order is batting order, so there is no toss. Choose a shared Challenge League or bring your own squads. Ranked from 5 overs each. Replay three innings cards and the Match Summary with `/lsc` |
-| `/3tcresume` | `/r3tc` | Put the current 3TC picker back on screen (any captain) |
+| `/3tcclassic` 👥 | `/3tc classic` | **3TC Classic** — three captains select eight players each. Two halves of 18 overs, with six overs against each opponent. Ranked when eligible. A two-way tie for gold goes to a Super Over. See all three teams with `/mi` and replay the four cards with `/lsc` |
+| `/3tcresume` | `/r3tc` | Restore the current 3TC picker or break (any captain). Also works with `/rcl` and `/resume` |
 | `/3tcend` | `/end3tc` | Abandon the 3TC match running in this chat (any captain) |
 | `/sim` | `/simmatch` | Simulate a full match instantly — T10, T20, any length from 1 to 50 overs (21+ plays as an ODI), ODI or a 5-day Test |
 | `/wpm` | — | Match lobby up to 20 overs (Mini App) — tag/reply to invite |
@@ -917,6 +918,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/playmatch @username` | `/playmatch @rahul` |
 | `/cm @username` | `/cm @rahul` |
 | `/cdraft` | `/cdraft` |
+| `/3tcclassic [league]` | `/3tcclassic` · `/3tc classic` · `/3tcclassic bbl` · `/3tcclassic @ana @bo` |
 | `/3tc [overs] [league]` *(two more players tap Join, or tag them)* | `/3tc` · `/3tc 10` · `/3tc 6 bbl` · `/3tc @ana @bo` |
 | `/sim [T10\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim 35` · `/sim ODI` · `/sim Test` |
 | `/wpm <overs 1-20> [@user]` | `/wpm 10 @rahul` |

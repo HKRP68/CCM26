@@ -255,7 +255,7 @@ class _Lobby:
     """Drives `/3tc` through the lobby for a test, exposing the live draft."""
 
     def __init__(self, test, *, overs=None, entities=None, league=LEAGUE_KEY,
-                 mentions=(), expect=True):
+                 mentions=(), expect=True, command="/3tc"):
         import handlers.threetc as tc
         self.tc = tc
         self.ctx = _context()
@@ -263,7 +263,7 @@ class _Lobby:
         self.ctx.args = ([f"@{m}" for m in mentions]
                          + ([str(overs)] if overs else [])
                          + ([league] if league else []))
-        self.msg = _message()
+        self.msg = _message(command)
         if entities:
             self.msg.entities = entities
         _run(tc.threetc_handler(_update(self.msg), self.ctx))
@@ -725,6 +725,52 @@ class XiTests(unittest.TestCase):
 # ════════════════════════════════════════════════════════════════════
 # Own-squad mode — no picker; each captain brings their Playing XI
 # ════════════════════════════════════════════════════════════════════
+
+class ClassicLobbyTests(unittest.TestCase):
+    def test_league_eight_buttons_and_batting_order(self):
+        from database import get_session
+        from handlers import threetc_play as play
+        l = _Lobby(self, command="/3tcclassic@CricMasterUltraBot").fill()
+        self.assertTrue(l.draft["classic"])
+        self.assertEqual(l.draft["overs"], 12)
+        self.assertIn("3TC CLASSIC", l.said)
+        players = l.squad("p1")
+        ids = [p.id for p in players[:8]][::-1]
+        for pid in ids:
+            q = l.pick("p1", HOST_TG, pid)
+        keyboard = q.edit_message_text.call_args.kwargs["reply_markup"]
+        self.assertIn("Confirm eight", str(keyboard))
+        self.assertTrue(_alerted(l.pick("p1", HOST_TG, players[8].id)))
+        self.assertFalse(_alerted(l.confirm("p1", HOST_TG)))
+        with get_session() as session:
+            eight = play._classic_eight(session, l.draft, "p1")
+            self.assertEqual([p["name"] for p in eight], [p.name for p in players[:8]][::-1])
+            l.set_xi("p1", ids[:-1] + [l.squad("p2")[0].id])
+            with self.assertRaises(ValueError):
+                play._classic_eight(session, l.draft, "p1")
+
+    def test_own_eight_typed_by_all_three(self):
+        from handlers import threetc_play as play
+        l = _Lobby(self, league="classic")
+        l.join(P2_TG)
+        l.join(P3_TG)
+        self.assertFalse(_alerted(l.source("roster")))
+        self.assertEqual(l.draft["phase"], "xi")
+        for side in l.tc.SIDES:
+            msg = _message("8 2 3 4 5 6 7 1")
+            upd = _update(msg, l.draft[side]["tg_id"])
+            _run(l.tc.tc_quickselect(upd, l.ctx))
+            self.assertIn("Eight confirmed", msg.reply_text.call_args_list[0].args[0])
+            eight = play._classic_eight(None, l.draft, side)
+            self.assertEqual(len(eight), 8)
+            self.assertEqual(eight[0]["roster_id"], l.squad(side)[7].id)
+        self.assertEqual(l.draft["phase"], "pitch")
+
+    def test_classic_rejects_a_custom_length(self):
+        l = _Lobby(self, league=None, command="/3tcclassic", overs=4, expect=False)
+        self.assertIsNone(l.draft)
+        self.assertIn("fixed", l.said)
+
 
 class RosterModeTests(unittest.TestCase):
     def setUp(self):

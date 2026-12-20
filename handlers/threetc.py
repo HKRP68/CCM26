@@ -5,10 +5,8 @@ where their squads come from, lets each pick a franchise team and a Playing XI,
 and hands the finished draft to :mod:`handlers.threetc_play`, which plays it
 over by over.
 
-**Pick order is batting order.** The order players join the lobby fixes the
-side keys ``p1`` → ``p2`` → ``p3``; that is the order they pick their team and
-their XI, and the order they bat in. There is no toss — the user asked for the
-CIPL convention, where picking first means batting first.
+Join order determines franchise picks. Standard CMU games bat in that
+order. 3TC Classic draws the opening order after all three eights lock in.
 
 Reuse: the Challenge League selection helpers in :mod:`handlers.challenge` are
 side-generic (see ``_side_team_name`` there), so the squad loading, the XI
@@ -188,7 +186,13 @@ def _advance_turn(draft):
 # Cards
 # ════════════════════════════════════════════════════════════════════
 
+def _size(draft):
+    return 8 if draft.get("classic") else 11
+
+
 def _overs_line(draft):
+    if draft.get("classic"):
+        return "3TC Classic · 6 + 6 overs each · 36 overs · Ranked eligible"
     overs = draft["overs"]
     label = "Ranked eligible" if overs >= MIN_RANKED_OVERS else "Unranked"
     return (f"{overs} over{'s' if overs != 1 else ''} each · "
@@ -201,17 +205,29 @@ def lobby_text(draft):
         "🏏 <b>3-TEAM CRICKET (3TC)</b>",
         "",
         f"🎯 <b>Format:</b> {_overs_line(draft)}",
-        "• Each team bats <b>one innings</b>; the other two <b>share the "
+        "• Each team bats <b>one innings</b>. The other two <b>share the "
         "bowling</b>, alternating overs.",
         "• <b>Most runs wins</b> — ties break on fewer wickets, then fewer balls.",
         "• Batting order = the order you join.",
         "",
         "<b>Captains</b>",
     ]
+    if draft.get("classic"):
+        lines = [
+            "🏏 <b>3TC CLASSIC · SOLIDARITY CUP</b>", "",
+            "3 teams of 8 · 36 overs · Ranked eligible",
+            "• A draw sets the first batting, bowling and dugout roles.",
+            "• Bat six overs against each opponent. Keep your score and wickets.",
+            "• The half-time leader bats first after the break.",
+            "• Three overs per bowler. The last batter scores in pairs.",
+            "", "<b>Captains</b>"]
+    else:
+        lines.insert(-1, "South African format · /3tcclassic\n")
     for idx, side in enumerate(SIDES, start=1):
         info = draft.get(side) or {}
         if info.get("tg_id") is not None:
-            lines.append(f"{idx}. {_side_mention(draft, side)} — bats #{idx}")
+            slot = "" if draft.get("classic") else f" — bats #{idx}"
+            lines.append(f"{idx}. {_side_mention(draft, side)}{slot}")
         else:
             lines.append(f"{idx}. <i>open slot</i>")
     missing = NUM_TEAMS - len(filled_sides(draft))
@@ -246,6 +262,10 @@ def source_keyboard(draft):
 
 
 def source_text(draft):
+    if draft.get("classic"):
+        return ("🏏 <b>3TC Classic · Choose squads</b>\n\n"
+                "Pick a different franchise each or bring your own rosters. "
+                "All three captains select eight players in batting order.")
     return (
         "🏏 <b>3TC — squad source</b>\n\n"
         f"{_side_mention(draft, 'p1')}, choose what the three teams play with:\n\n"
@@ -256,10 +276,10 @@ def source_text(draft):
     )
 
 
-def _league_options():
+def _league_options(team_size=11):
     """Fetch actual Challenge Data, including stable IDs, in one query.
 
-    A built-in name, a fantasy league, or a team with fewer than eleven
+    A built-in name, a fantasy league, or a team with too few
     assignments cannot fill the Challenge XI picker.
     """
     from sqlalchemy import func
@@ -269,7 +289,7 @@ def _league_options():
     try:
         sizes = (session.query(ChallengePlayer.team_id)
                  .group_by(ChallengePlayer.team_id)
-                 .having(func.count(ChallengePlayer.id) >= 11).subquery())
+                 .having(func.count(ChallengePlayer.id) >= team_size).subquery())
         rows = (session.query(League, Team)
                 .join(Team, Team.league_id == League.id)
                 .join(sizes, sizes.c.team_id == Team.id)
@@ -281,11 +301,16 @@ def _league_options():
             if not team.name.strip():
                 continue
             if league.id not in options:
+                rule = xi_rules.resolve_overseas_rule(league)
+                if team_size == 8 and not rule.disabled and rule.limits[0] > 8:
+                    continue
                 key = ch.normalize_challenge_league(league.short_code or league.name)
                 options[league.id] = dict(
                     league_key=key, league_id=league.id, league_name=league.name.strip(),
                     command=ch.normalize_challenge_league(league.command),
                     teams=[], team_codes={}, team_ids={})
+                if team_size == 8:
+                    options[league.id].update(ch._league_rule_config(rule))
             item = options[league.id]
             item["teams"].append(team.name)
             item["team_ids"][team.name] = team.id
@@ -349,26 +374,30 @@ def team_prompt(draft):
         lines += ["<b>Taken</b>"] + [f"• {p}" for p in picked] + [""]
     if side:
         order = filled_sides(draft).index(side) + 1
-        lines.append(f"{_side_mention(draft, side)}, pick your franchise "
-                     f"(you bat <b>#{order}</b>):")
+        when = "A draw decides batting order." if draft.get("classic") else f"You bat <b>#{order}</b>."
+        lines.append(f"{_side_mention(draft, side)}, pick your franchise. {when}")
     return "\n".join(lines)
 
 
 def xi_stage_text(draft):
     """The 'everyone pick your XI' card."""
     sel = draft.get("xi_selections") or {}
-    lines = ["🏏 <b>3TC — Playing XI selection</b>", ""]
+    classic = draft.get("classic")
+    lines = ["🏏 <b>3TC Classic · Select eight</b>" if classic else
+             "🏏 <b>3TC — Playing XI selection</b>", ""]
     for idx, side in enumerate(SIDES, start=1):
         team = draft.get(f"{side}_team") or "own squad"
         state = sel.get(side) or {}
         if state.get("confirmed"):
             mark = "✅ confirmed"
         elif state.get("player_ids"):
-            mark = f"⏳ {len(state['player_ids'])}/11 picked"
+            mark = f"⏳ {len(state['player_ids'])}/{_size(draft)} picked"
         else:
             mark = "⏳ not started"
         lines.append(f"{idx}. {_side_mention(draft, side)} · "
-                     f"<b>{ch._esc(team)}</b> — {mark}  (bats #{idx})")
+                     f"<b>{ch._esc(team)}</b> — {mark}" + ("" if classic else f"  (bats #{idx})"))
+    if classic:
+        return "\n".join(lines + ["", "Tap your button to choose eight in batting order."])
     lines += ["", "Each captain taps <b>Select XI</b> and confirms eleven."]
     return "\n".join(lines)
 
@@ -381,7 +410,7 @@ def xi_stage_keyboard(draft):
         if (sel.get(side) or {}).get("confirmed"):
             continue
         rows.append([InlineKeyboardButton(
-            f"📋 {side_label(draft, side)} — Select XI",
+            f"📋 {side_label(draft, side)} — Select {'eight' if draft.get('classic') else 'XI'}",
             callback_data=f"tc_xi_{did}_{side}")])
     rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"tc_cancel_{did}")])
     return InlineKeyboardMarkup(rows)
@@ -409,12 +438,13 @@ def ready_text(draft):
     ]
     if draft.get("league_name"):
         lines.append(f"🏆 <b>League:</b> {ch._esc(draft['league_name'])}")
-    lines += ["", "<b>Batting order</b>"]
+    lines += ["", "<b>Teams</b>" if draft.get("classic") else "<b>Batting order</b>"]
     for idx, side in enumerate(SIDES, start=1):
         team = draft.get(f"{side}_team") or "own squad"
         lines.append(f"{idx}. <b>{ch._esc(team)}</b> — {_side_mention(draft, side)}")
     lines += ["",
-              "Each side bats once; the other two share the bowling.",
+              ("Start to draw the first-half order." if draft.get("classic")
+               else "Each side bats once. The other two share the bowling."),
               f"🟢 {_side_mention(draft, 'p1')}, tap <b>Start Match</b>."]
     return "\n".join(lines)
 
@@ -592,7 +622,13 @@ async def threetc_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     mention_names, words = _split_mention_args(context.args)
+    command = (message.text or "/3tc").split()[0].split("@")[0].lower()
+    classic = command == "/3tcclassic" or any(word.lower() == "classic" for word in words)
+    if classic:
+        words = [word for word in words if word.lower() != "classic"]
     overs, league_key, error = _parse_args(words)
+    if classic and overs not in (None, 6, 12):
+        error = "3TC Classic is fixed at six overs per half. Use /3tc for custom lengths."
     if error:
         await message.reply_text(f"⚠️ {error}")
         return
@@ -657,7 +693,8 @@ async def threetc_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "chat_id": chat.id,
         "created_at": datetime.utcnow().isoformat(),
         "phase": PHASE_LOBBY,
-        "overs": overs or DEFAULT_OVERS,
+        "classic": classic,
+        "overs": 12 if classic else overs or DEFAULT_OVERS,
         "squad_source": None,
         "league_key": league_key,
         "reserved": reserved,
@@ -775,7 +812,8 @@ async def tc_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if reserved and tg_id in reserved:
         draft["reserved"] = [t for t in reserved if t != tg_id]
 
-    await query.answer(f"You're in — you bat #{filled_sides(draft).index(side) + 1}.")
+    await query.answer("You're in! The draw decides batting order." if draft.get("classic")
+                       else f"You're in — you bat #{filled_sides(draft).index(side) + 1}.")
     if is_full(draft):
         draft["phase"] = PHASE_SOURCE
     await _render(context, draft, edit_query=query)
@@ -799,7 +837,7 @@ async def tc_source_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
             return
         draft["squad_source"] = source
         draft["league_key"] = None
-        draft["phase"] = PHASE_PITCH
+        draft["phase"] = PHASE_XI if draft.get("classic") else PHASE_PITCH
         await query.answer("Own squads it is.")
         await _render(context, draft, edit_query=query)
         return
@@ -841,7 +879,7 @@ async def tc_league_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def _choose_league(context, query, draft, *, shortcut=None, selected=None):
     phase = draft["phase"]
     try:
-        options = await asyncio.to_thread(_league_options)
+        options = await asyncio.to_thread(_league_options, _size(draft))
     except Exception:
         logger.exception("3TC: failed to load Challenge Leagues")
         await query.answer("Could not load leagues. Tap again to retry.", show_alert=True)
@@ -853,7 +891,7 @@ async def _choose_league(context, query, draft, *, shortcut=None, selected=None)
         return
     if not options:
         await query.answer("3TC needs an active Challenge League with three active "
-                           "teams of at least 11 players each.", show_alert=True)
+                           f"teams of at least {_size(draft)} players each.", show_alert=True)
         return
     if shortcut:
         matches = [lid for lid, opt in options.items()
@@ -878,7 +916,7 @@ async def _choose_league(context, query, draft, *, shortcut=None, selected=None)
 
 
 async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """The captain on turn picks a franchise. Pick order IS batting order."""
+    """Claim a franchise. Classic draws the batting order at launch."""
     query = update.callback_query
     draft, extras = await _draft_for_cb(query, context, phases=(PHASE_TEAM,),
                                         actor_must_be="turn")
@@ -933,6 +971,12 @@ def _load_roster_squads(draft):
         for side in SIDES:
             info = draft.get(side) or {}
             roster = _get_ordered_roster(session, info["user_id"])
+            if draft.get("classic"):
+                if len(roster) < 8:
+                    return False, f"{info.get('name')} needs eight players for 3TC Classic."
+                squads[side] = _xi_to_engine(session, roster)
+                draft[f"{side}_team"] = f"{info['name']}'s eight"
+                continue
             if len(roster) < 11:
                 return False, (f"{info.get('name')} has only {len(roster)} "
                                "players — they need 11. Try /autobuild.")
@@ -945,7 +989,9 @@ def _load_roster_squads(draft):
             benches[side] = _xi_to_engine(session, roster[11:])
         draft["roster_xi"] = squads
         draft["roster_bench"] = benches
-        # Own squads need no picker, so mark every side confirmed.
+        if draft.get("classic"):
+            return True, None
+        # Standard own squads need no picker, so mark every side confirmed.
         for side in SIDES:
             ch._challenge_xi_selection(draft, side)["confirmed"] = True
     except Exception:
@@ -969,10 +1015,10 @@ def _xi_button(draft_id, side):
     return button
 
 
-def _postselect_keyboard(draft_id, side, confirmed):
+def _postselect_keyboard(draft_id, side, confirmed, *, classic=False):
     if confirmed:
         return InlineKeyboardMarkup([[InlineKeyboardButton(
-            "✏️ Edit XI", callback_data=f"tc_edit_{draft_id}_{side}")]])
+            "✏️ Edit eight" if classic else "✏️ Edit XI", callback_data=f"tc_edit_{draft_id}_{side}")]])
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("✅ Confirm XI",
                              callback_data=f"tc_confirm_{draft_id}_{side}"),
@@ -998,6 +1044,10 @@ async def _xi_side_from_cb(query, context):
 
 def _load_squad(draft, side):
     """``(players, team_id)`` for a side's franchise. Raises on a DB failure."""
+    if draft.get("classic") and draft["squad_source"] == SRC_ROSTER:
+        from types import SimpleNamespace
+        return [SimpleNamespace(id=p["roster_id"], name=p["name"], category=p["category"])
+                for p in draft["roster_xi"][side]], None
     session = get_session()
     try:
         players = ch._query_team_players(session, draft, side)
@@ -1011,6 +1061,43 @@ def _load_squad(draft, side):
         session.close()
 
 
+def _validate_selection(draft, side, ordered):
+    if not draft.get("classic"):
+        return xi_rules.validate_challenge_xi(ordered, *ch._challenge_xi_args(draft, side))
+    if len(ordered) != 8 or len({p.id for p in ordered}) != 8:
+        return False, "Select eight different players from your current squad."
+    if draft["squad_source"] == SRC_LEAGUE:
+        rule = ch._challenge_overseas_rule(draft, side)
+        if not rule.disabled:
+            count = sum(xi_rules.challenge_is_overseas(p) for p in ordered)
+            low, high = rule.limits
+            if not low <= count <= high:
+                return False, f"League overseas limit is {low}–{high}. You picked {count}."
+    return True, ""
+
+
+def _selection_text(draft, side, team, players, picked, *, confirmed=False):
+    if not draft.get("classic"):
+        render = ch._challenge_xi_confirmed_text if confirmed else ch._challenge_xi_text
+        return render(draft, side, team, players, picked)
+    title = "Eight confirmed" if confirmed else f"{len(picked)}/8 selected"
+    lines = [f"🏏 <b>3TC Classic · {ch._esc(team)}</b>", f"{_side_mention(draft, side)} · {title}"]
+    if not confirmed:
+        lines += ["", "Choose eight in batting order. Tap names or type eight squad numbers.",
+                  "Aim for a keeper and four bowling options. Each bowler gets three overs."]
+        if draft["squad_source"] == SRC_LEAGUE:
+            rule = ch._challenge_overseas_rule(draft, side)
+            if not rule.disabled:
+                lines.append(f"Overseas players · {rule.limits[0]}–{min(8, rule.limits[1])}")
+    by_id = {p.id: p for p in players}
+    for pos, pid in enumerate(picked, 1):
+        player = by_id[pid]
+        role = (player.category if draft["squad_source"] == SRC_ROSTER
+                else xi_rules.challenge_player_category(player))
+        lines.append(f"{pos}. {ch._esc(player.name)} · {ch._esc(role)}")
+    return "\n".join(lines)
+
+
 async def _show_picker(context, query, draft, side):
     """Render the eleven-player picker for one captain."""
     team_name = draft.get(f"{side}_team") or "Squad"
@@ -1018,7 +1105,7 @@ async def _show_picker(context, query, draft, side):
         players, team_id = _load_squad(draft, side)
     except Exception:
         logger.exception("3TC: squad load failed for %s", side)
-        await query.answer("⚠️ Couldn't load the squad — tap Select XI again.",
+        await query.answer("⚠️ Couldn't load the squad. Tap your selection button again.",
                            show_alert=True)
         return
     if not players:
@@ -1029,20 +1116,20 @@ async def _show_picker(context, query, draft, side):
     selection = ch._challenge_xi_selection(draft, side)
     selected_ids = ch._valid_saved_subset(selection.get("player_ids") or [], players)
     selection["player_ids"] = selected_ids
-    if len(selected_ids) != 11:
+    if len(selected_ids) != _size(draft):
         selection["confirmed"] = False
     saved = (ch._valid_saved_subset(load_last_xi(query.from_user.id, team_id), players)
-             if team_id else [])
+             if team_id and not draft.get("classic") else [])
     draft.setdefault("saved_xi", {})[side] = saved
     code = ch._team_short_code(team_name, ch._side_league_key(draft, side))
     try:
         sent = await query.message.reply_text(
-            ch._challenge_xi_text(draft, side, team_name, players, selected_ids),
+            _selection_text(draft, side, team_name, players, selected_ids),
             parse_mode="HTML", disable_web_page_preview=True,
             reply_markup=ch._challenge_xi_player_keyboard(
                 draft["draft_id"], side, players, selected_ids,
                 saved_available=bool(saved), team_code=code,
-                button=_xi_button(draft["draft_id"], side)))
+                team_size=_size(draft), button=_xi_button(draft["draft_id"], side)))
         ch._store_xi_message_ref(selection, sent)
         _track_msg(draft, sent)
     except Exception:
@@ -1055,7 +1142,7 @@ async def tc_xi_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     draft, side, _ = await _xi_side_from_cb(query, context)
     if not draft:
         return
-    await query.answer(f"Select your {draft.get(f'{side}_team') or ''} XI.")
+    await query.answer(f"Select {_size(draft)} players in batting order.")
     await _show_picker(context, query, draft, side)
 
 
@@ -1084,8 +1171,8 @@ async def tc_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     picked = [int(p) for p in (selection.get("player_ids") or []) if int(p) in valid_ids]
     if player_id in picked:
         picked.remove(player_id)
-    elif len(picked) >= 11:
-        await query.answer("You already have eleven — remove one first.",
+    elif len(picked) >= _size(draft):
+        await query.answer(f"Your {_size(draft)} players are selected. Remove one first.",
                            show_alert=True)
         return
     else:
@@ -1095,16 +1182,16 @@ async def tc_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     team_name = draft.get(f"{side}_team") or "Squad"
     code = ch._team_short_code(team_name, ch._side_league_key(draft, side))
-    await query.answer(f"{len(picked)}/11")
+    await query.answer(f"{len(picked)}/{_size(draft)}")
     try:
         await query.edit_message_text(
-            ch._challenge_xi_text(draft, side, team_name, players, picked),
+            _selection_text(draft, side, team_name, players, picked),
             parse_mode="HTML", disable_web_page_preview=True,
             reply_markup=ch._challenge_xi_player_keyboard(
                 draft["draft_id"], side, players, picked,
                 saved_available=bool((draft.get("saved_xi") or {}).get(side))
                 and not picked,
-                team_code=code, button=_xi_button(draft["draft_id"], side)))
+                team_code=code, team_size=_size(draft), button=_xi_button(draft["draft_id"], side)))
     except Exception:
         logger.debug("3TC: XI picker edit failed", exc_info=True)
 
@@ -1146,7 +1233,7 @@ async def tc_edit_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not draft:
         return
     ch._challenge_xi_selection(draft, side)["confirmed"] = False
-    await query.answer("Edit your XI.")
+    await query.answer("Edit your eight." if draft.get("classic") else "Edit your XI.")
     await _finish_or_refresh(context, query, draft, side)
 
 
@@ -1162,13 +1249,13 @@ async def _finish_or_refresh(context, query, draft, side):
     code = ch._team_short_code(team_name, ch._side_league_key(draft, side))
     try:
         await query.edit_message_text(
-            ch._challenge_xi_text(draft, side, team_name, players, picked),
+            _selection_text(draft, side, team_name, players, picked),
             parse_mode="HTML", disable_web_page_preview=True,
             reply_markup=ch._challenge_xi_player_keyboard(
                 draft["draft_id"], side, players, picked,
                 saved_available=bool((draft.get("saved_xi") or {}).get(side))
                 and not picked,
-                team_code=code, button=_xi_button(draft["draft_id"], side)))
+                team_code=code, team_size=_size(draft), button=_xi_button(draft["draft_id"], side)))
     except Exception:
         logger.debug("3TC: picker refresh failed", exc_info=True)
 
@@ -1186,13 +1273,14 @@ async def tc_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
     selection = ch._challenge_xi_selection(draft, side)
     picked = [int(p) for p in (selection.get("player_ids") or [])]
-    if len(picked) != 11:
-        await query.answer(f"Pick exactly eleven — you have {len(picked)}.",
+    if len(picked) != _size(draft):
+        required = "eight" if draft.get("classic") else "eleven"
+        await query.answer(f"Pick exactly {required} — you have {len(picked)}.",
                            show_alert=True)
         return
     by_id = {int(getattr(p, "id")): p for p in players}
     ordered = [by_id[pid] for pid in picked if pid in by_id]
-    valid, error = xi_rules.validate_challenge_xi(ordered, *ch._challenge_xi_args(draft, side))
+    valid, error = _validate_selection(draft, side, ordered)
     if not valid:
         await query.answer(f"❌ {error}", show_alert=True)
         return
@@ -1200,18 +1288,18 @@ async def tc_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     selection["confirmed"] = True
     try:
         from services.xi_memory_service import save_last_xi
-        if team_id:
+        if team_id and not draft.get("classic"):
             save_last_xi(query.from_user.id, team_id, picked)
     except Exception:
         logger.debug("3TC: could not save the last XI", exc_info=True)
 
-    await query.answer("XI confirmed.")
+    await query.answer("Eight confirmed." if draft.get("classic") else "XI confirmed.")
     try:
         await query.edit_message_text(
-            ch._challenge_xi_confirmed_text(
-                draft, side, draft.get(f"{side}_team") or "Squad", players, picked),
+            _selection_text(
+                draft, side, draft.get(f"{side}_team") or "Squad", players, picked, confirmed=True),
             parse_mode="HTML", disable_web_page_preview=True,
-            reply_markup=_postselect_keyboard(draft["draft_id"], side, True))
+            reply_markup=_postselect_keyboard(draft["draft_id"], side, True, classic=draft.get("classic")))
     except Exception:
         logger.debug("3TC: confirmed-card edit failed", exc_info=True)
 
@@ -1344,7 +1432,7 @@ async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ════════════════════════════════════════════════════════════════════
 
 async def tc_quickselect(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Let a captain type eleven squad numbers instead of tapping them.
+    """Let a captain type their squad numbers instead of tapping them.
 
     An O(1) no-op for any text that is not a live 3TC XI selection, because it
     shares a handler group with other text games.
@@ -1359,12 +1447,12 @@ async def tc_quickselect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not draft or draft.get("phase") != PHASE_XI:
         return
     side = side_for_user(draft, update.effective_user.id)
-    if side is None or draft.get("squad_source") != SRC_LEAGUE:
+    if side is None or (draft.get("squad_source") != SRC_LEAGUE and not draft.get("classic")):
         return
     if not draft.get(f"{side}_team"):
         return
     tokens = message.text.replace(",", " ").split()
-    if len(tokens) != 11 or not all(t.isdigit() for t in tokens):
+    if len(tokens) != _size(draft) or not all(t.isdecimal() for t in tokens):
         return
 
     try:
@@ -1372,16 +1460,15 @@ async def tc_quickselect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         return
     numbers = [int(t) for t in tokens]
-    if len(set(numbers)) != 11 or any(not 1 <= n <= len(players) for n in numbers):
+    if len(set(numbers)) != _size(draft) or any(not 1 <= n <= len(players) for n in numbers):
         await message.reply_text(
-            f"⚠️ Use eleven different numbers between 1 and {len(players)}.")
+            f"⚠️ Use {_size(draft)} different numbers between 1 and {len(players)}.")
         return
 
     picked = [int(getattr(players[n - 1], "id")) for n in numbers]
     by_id = {int(getattr(p, "id")): p for p in players}
     ordered = [by_id[pid] for pid in picked]
-    valid, error = xi_rules.validate_challenge_xi(
-        ordered, *ch._challenge_xi_args(draft, side))
+    valid, error = _validate_selection(draft, side, ordered)
     if not valid:
         await message.reply_text(f"❌ {error}")
         return
@@ -1391,7 +1478,7 @@ async def tc_quickselect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     selection["confirmed"] = True
     try:
         from services.xi_memory_service import save_last_xi
-        if team_id:
+        if team_id and not draft.get("classic"):
             save_last_xi(update.effective_user.id, team_id, picked)
     except Exception:
         logger.debug("3TC: could not save the typed XI", exc_info=True)
@@ -1399,8 +1486,8 @@ async def tc_quickselect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if xi_ready(draft):
         draft["phase"] = PHASE_PITCH
     sent = await message.reply_text(
-        ch._challenge_xi_confirmed_text(
-            draft, side, draft.get(f"{side}_team") or "Squad", players, picked),
+        _selection_text(
+            draft, side, draft.get(f"{side}_team") or "Squad", players, picked, confirmed=True),
         parse_mode="HTML", disable_web_page_preview=True)
     _track_msg(draft, sent)
     follow = await message.reply_text(

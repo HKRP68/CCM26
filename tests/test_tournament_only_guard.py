@@ -87,6 +87,17 @@ class ActionClassificationTests(unittest.TestCase):
         self.assertIsNone(gate._text_action(update("hello"), context))
         self.assertIsNone(gate._text_action(update("99"), context))
 
+    def test_classic_command_and_typed_eight_use_the_tournament_guard(self):
+        self.assertIn("3tcclassic", gate.START_COMMANDS)
+        for source in ("roster", "league"):
+            draft = dict(classic=True, phase="xi", squad_source=source,
+                         p3={"tg_id": 1001}, p3_team="Charlies")
+            context = NS(bot_data={"tc_draft_chat_-10": 3, "tc_draft_3": draft})
+            typed = "8,7,6,5,4,3,2,1"
+            self.assertIs(gate._text_action(update(typed), context).record, draft)
+            self.assertIsNone(gate._text_action(update(typed, tg=2), context))
+            self.assertIsNone(gate._text_action(update("8 7 6"), context))
+
     def test_typed_xi_in_official_tournament_stays_open(self):
         context = NS(bot_data={"cl_draft_chat_-10": 7,
                                "challenge_team_draft_7": {
@@ -331,6 +342,17 @@ class LiveEventExemptionTests(unittest.TestCase):
         for command in ("rcl", "resume", "playapp", "playchat"):
             with self.subTest(command=command):
                 self.assertTrue(self._action(f"/{command} {token}", command).tournament)
+        self.assertTrue(self._action("/rcl event-7", "rcl").tournament)
+
+    def test_recovery_checks_the_3tc_row_before_an_unrelated_live_event(self):
+        match = Match(user1_id=71, user2_id=72, user3_id=self.actor.id, status="playing",
+                      chat_id=-10, match_type="threetc")
+        self.session.add(match)
+        self.session.flush()
+        for cmd in ("rcl", "resumecl", "resume", "r", "3tcresume", "r3tc"):
+            action = self._action("/" + cmd, cmd)
+            self.assertEqual(action.match_id, match.id)
+            self.assertFalse(action.tournament)
         self.assertTrue(self._action("/rcl event-7", "rcl").tournament)
 
     def test_a_plain_match_id_is_still_checked(self):

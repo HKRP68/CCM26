@@ -1,8 +1,8 @@
 """3-Team Cricket (3TC) — the over-by-over play loop.
 
-Three captains, three innings. Each team bats once for ``overs`` overs while
-the other two **share the bowling, alternating overs**; most runs wins, with
-fewest wickets then fewest balls breaking a tie.
+Three captains share a match. Standard games alternate the bowling side
+each over. Classic rotates in six-over periods and resumes each batting
+side's innings in the second half, with a Super Over for a two-way gold tie.
 
 How this stays out of ``/cipl``'s way
 -------------------------------------
@@ -125,10 +125,10 @@ async def begin_threetc_match(context, draft, message):
         # replay a reported match exactly (the engine is reproducible from it).
         rng_seed=draft.get("rng_seed"),
     )
-    # Pick order IS batting order, so bat_order is simply p1, p2, p3 — which is
-    # the order ``teams`` was built in. Left explicit because it is the rule the
-    # whole mode hangs off.
-    state["bat_order"] = [0, 1, 2]
+    if draft.get("classic"):
+        T.classic_draw(state)
+    else:
+        state["bat_order"] = [0, 1, 2]
     state["user_names"] = {
         str(t["user_tg"]): (draft.get(side) or {}).get("name") or "Player"
         for side, t in zip(lobby.SIDES, teams)
@@ -198,6 +198,26 @@ def _abandon_unstarted(mid):
         session.close()
 
 
+def _classic_eight(session, draft, side):
+    """Keep batting order and recheck all eight against this captain's squad."""
+    from handlers import threetc as lobby, challenge as ch
+
+    selection = ch._challenge_xi_selection(draft, side)
+    ids = list(map(int, selection["player_ids"]))
+    roster = draft["squad_source"] == lobby.SRC_ROSTER
+    players = (lobby._load_squad(draft, side)[0] if roster else
+               ch._query_team_players(session, draft, side))
+    by_id = {int(p.id): p for p in players}
+    ordered = [by_id[i] for i in ids if i in by_id]
+    valid, error = lobby._validate_selection(draft, side, ordered)
+    if not valid or len(ids) != 8 or not selection.get("confirmed"):
+        raise ValueError(error or "Confirm eight players before starting.")
+    if roster:
+        saved = {int(p["roster_id"]): p for p in draft["roster_xi"][side]}
+        return [saved[i] for i in ids]
+    return [cp.cipl_match.cp_to_player_dict(p) for p in ordered]
+
+
 def _build_match(draft):
     """``(teams, match_id)`` — the three team records and the saved match row.
 
@@ -209,26 +229,34 @@ def _build_match(draft):
     session = get_session()
     try:
         teams = []
+        classic = draft.get("classic")
+        if classic and draft["overs"] != 12:
+            raise ValueError("3TC Classic needs 12 overs per team.")
         for idx, side in enumerate(lobby.SIDES):
             info = draft[side]
-            if draft.get("squad_source") == lobby.SRC_ROSTER:
+            roster = draft.get("squad_source") == lobby.SRC_ROSTER
+            if classic:
+                xi, bench = _classic_eight(session, draft, side), []
+            elif roster:
                 xi = list((draft.get("roster_xi") or {})[side])
                 bench = list((draft.get("roster_bench") or {}).get(side) or [])
+            else:
+                xi = cp.build_xi_from_draft(
+                    session, draft, side, xi_args=ch._challenge_xi_args(draft, side))
+                bench = cp.build_bench_from_draft(session, draft, side)
+            if roster:
                 user = session.get(User, info["user_id"])
                 name = (draft.get(f"{side}_team")
                         or f"{(user.team_name if user else None) or info['name']}")
                 team_id, code, emoji = info["user_id"], "", "🏏"
                 source = T.SQUAD_ROSTER
             else:
-                xi = cp.build_xi_from_draft(
-                    session, draft, side, xi_args=ch._challenge_xi_args(draft, side))
-                bench = cp.build_bench_from_draft(session, draft, side)
                 name = draft.get(f"{side}_team") or info["name"]
                 team_id = ch._side_team_id(draft, side) or info["user_id"]
                 code = (draft.get("team_codes") or {}).get(name) or ""
                 emoji = ch._team_emoji(name) or "🏏"
                 source = T.SQUAD_LEAGUE
-            if len(xi) != 11:
+            if len(xi) != lobby._size(draft):
                 raise ValueError(f"{name} does not have eleven players.")
             teams.append(T.build_team(
                 idx, team_id, info["tg_id"], name, xi, bench=bench, code=code,
@@ -265,6 +293,7 @@ async def _clear_setup(context, draft):
 async def _announce(context, state):
     overs = state["overs"]
     lines = [
+        "🏏 <b>3TC Classic — LIVE</b>" if state.get("classic") else
         "🏏 <b>3-TEAM CRICKET — LIVE</b>", "",
         f"🎯 {overs} over{'s' if overs != 1 else ''} each · "
         f"{overs * T.NUM_TEAMS} overs total",
@@ -276,15 +305,19 @@ async def _announce(context, state):
         lines.append("📈 Ranked · subject to repeat-opponent limits")
     if state.get("league_name"):
         lines.append(f"🏆 {html.escape(str(state['league_name']))}")
-    lines += ["", "<b>Batting order</b>"]
+    lines += ["", "<b>First-half draw</b>" if state.get("classic") else "<b>Batting order</b>"]
     for position, idx in enumerate(state["bat_order"], start=1):
         team = state["teams"][idx]
         lines.append(f"{position}. {team['emoji']} <b>{html.escape(team['name'])}</b>"
                      f" — {_mention(state, team['user_tg'])}")
-    lines += ["",
-              "<i>Each side bats once. The other two share the bowling, "
-              "alternating overs — so you bowl, then your rival bowls, then "
-              "you again.</i>"]
+    if state.get("classic"):
+        lines += ["", "Each team bats twice for six overs, facing a different opponent "
+                  "in each half. The leaders bat first after halftime.",
+                  "Three overs per bowler. The last batter scores even runs only."]
+    else:
+        lines += ["", "<i>Each side bats once. The other two share the bowling, "
+                  "alternating overs — so you bowl, then your rival bowls, then you again.</i>"]
+    lines += ["", "/rcl · Restore controls   /matchinfo · Live scores"]
     try:
         await context.bot.send_message(
             state["chat_id"], "\n".join(lines), parse_mode="HTML",
@@ -318,6 +351,7 @@ def _sync_view(state):
         # current_innings is 0-based (see services.threetc_match); the human
         # innings number is one more, as innings_break_card_data also does.
         view["innings_label"] = (
+            T.classic_label(state) if state.get("classic") else
             f"Innings {state.get('current_innings', 0) + 1} of {total}")
     return view
 
@@ -362,6 +396,12 @@ def _goal_line(state, lines, bat_idx):
             f"by {-diff} ({left} left).")
 
 
+def _classic_roles(state):
+    bat, bowl = T.classic_period(state)
+    return (f"🏏 {_team_name(state, bat)} · 🎳 {_team_name(state, bowl)} · "
+            f"Dugout · {_team_name(state, 3 - bat - bowl)}")
+
+
 def _decision_lines(state):
     """Two prompt lines for a decision card: the three-team standings, then the
     goal. The two-team card body shows only the batting side and the one team
@@ -377,6 +417,11 @@ def _decision_lines(state):
             return []
         bat_idx = (view.get("threetc") or {}).get("bat_idx")
         lines = T.team_lines(state)
+        if state.get("classic"):
+            scores = " · ".join(f"{e['name']} {e['runs']}/{e['wickets']}"
+                                if e["batted"] or e["is_batting"] else f"{e['name']} –"
+                                for e in lines)
+            return [["📊 " + scores], [_classic_roles(state)]]
         scored = [l for l in lines if l["batted"] or l["is_batting"]]
         scored.sort(key=lambda l: (-l["runs"], l["wickets"], l["balls"]))
         pending = [l for l in lines if not (l["batted"] or l["is_batting"])]
@@ -411,8 +456,8 @@ async def _prompt_bowler(context, mid, state, first=False):
                                           extra_prompt=_decision_lines(state))
     rows = rows + [[InlineKeyboardButton(
         f"🎳 {_bowl_team_label(state)} bowl this over", callback_data="tcp_noop")]]
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_CIPL_BOWLER)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_CIPL_BOWLER)
 
 
 def _bowl_team_label(state):
@@ -424,8 +469,8 @@ async def _prompt_bowl_approach(context, mid, state):
     text, rows, blocks = cp.approach_prompt(
         view, False, _button(mid, "bowlapp"),
         extra_prompt=_decision_lines(state))
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_BOWL_APPROACH)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_BOWL_APPROACH)
 
 
 async def _prompt_bat_approach(context, mid, state):
@@ -433,16 +478,16 @@ async def _prompt_bat_approach(context, mid, state):
     text, rows, blocks = cp.approach_prompt(
         view, True, _button(mid, "batapp"),
         extra_prompt=_decision_lines(state))
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_BAT_APPROACH)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_BAT_APPROACH)
 
 
 async def _prompt_new_batsman(context, mid, state, summary=None):
     view = _sync_view(state)
     text, rows = cp.new_batsman_prompt(view, _button(mid, "newbat"),
                                        summary=summary)
-    await _deliver(context, mid, state, text, rows, None,
-                   next_action=A_PICK_CIPL_NEW_BATSMAN)
+    return await _deliver(context, mid, state, text, rows, None,
+                          next_action=A_PICK_CIPL_NEW_BATSMAN)
 
 
 async def _deliver(context, mid, state, text, rows, blocks, *, next_action):
@@ -461,9 +506,10 @@ async def _deliver(context, mid, state, text, rows, blocks, *, next_action):
     except Exception:
         logger.exception("3tc: could not show the %s prompt for match %s",
                          next_action, mid)
-        return
+        return False
     # The message id lives on the view, which the save above predates.
     await cp._ss(context, mid, state, next_action=next_action)
+    return True
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -587,10 +633,10 @@ async def _run_over(context, mid, state):
                    "⚠️ That over could not be bowled. Use /3tcresume to pick "
                    "up from the last saved point.")
         return
-    await _after_over(context, mid, state, summary)
+    await _after_over(context, mid, state, summary, view)
 
 
-async def _after_over(context, mid, state, summary):
+async def _after_over(context, mid, state, summary, closed):
     """Route on what the over produced: a wicket pick, the next over, a break,
     or the result."""
     if isinstance(summary, dict) and summary.get("paused"):
@@ -605,20 +651,18 @@ async def _after_over(context, mid, state, summary):
         await _prompt_bowler(context, mid, state)
         return
 
-    # The innings ended inside play_over, which archived the view and cleared
-    # state["view"]. Post that last over's recap anyway — it is the over that
-    # ended the innings, so it is the one nobody should miss — reading the view
-    # back out of the archive.
-    closed = (state.get("innings_archive") or {}).get(
-        str(state["bat_order"][state["current_innings"] - 1]))
-    if closed is not None:
-        await _post_over_card(context, state, closed, summary)
-
-    if T.is_completed(state):
-        await cp._ss(context, mid, state, next_action=A_COMPLETED, force=True)
+    # Persist the new period before optional Telegram delivery. The local
+    # view also covers Super Overs, which never replace regulation archives.
+    done = T.is_completed(state)
+    await cp._ss(context, mid, state, next_action=A_COMPLETED if done else A_BREAK,
+                 force=done)
+    await _post_over_card(context, state, closed, summary)
+    if done:
         await _finish(context, mid, state)
         return
-    await cp._ss(context, mid, state, next_action=A_BREAK)
+    if state.get("classic"):
+        await _innings_break(context, mid, state)
+        return
     try:
         card = threetc_scorecard.innings_card(state, state["current_innings"])
         await asyncio.to_thread(scorecard_delivery.record_cards, mid, state["chat_id"], [card])
@@ -672,9 +716,7 @@ async def _say(context, state, text, reply_markup=None):
 # Innings break
 # ════════════════════════════════════════════════════════════════════
 
-async def _innings_break(context, mid, state):
-    from telegram import InlineKeyboardMarkup
-
+def _standard_break(mid, state):
     data = T.innings_break_card_data(state)
     nxt = data["next_bat_idx"]
     next_team = state["teams"][nxt]
@@ -692,10 +734,39 @@ async def _innings_break(context, mid, state):
         + f" — {first} over{'s' if first != 1 else ''} and "
           f"{second} over{'s' if second != 1 else ''}.",
     ]
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(
+    rows = [[InlineKeyboardButton(
         f"▶️ Start innings {data['innings_no']}",
-        callback_data=f"tcp_next_{mid}_0")]])
-    await _say(context, state, "\n".join(lines), reply_markup=keyboard)
+        callback_data=f"tcp_next_{mid}_0")]]
+    return lines, rows
+
+
+def _classic_break(mid, state):
+    n = state["current_innings"]
+    bat, bowl = T.classic_period(state)
+    lines = ["🏏 <b>3TC Classic · Halftime</b>" if n == 3 else
+             "🏏 <b>3TC Classic · Break</b>", "", _scoreboard(state), ""]
+    if n == 3:
+        order = " → ".join(html.escape(_team_name(state, i)) for i, _ in state["periods"][3:6]
+                           if state["teams"][i]["bat_wickets"] < 8)
+        lines.append(f"<b>Second-half order</b> · {order}")
+    if n >= 6 and n % 2:
+        first = state["shootouts"][-1][0]
+        lines.append(f"Target for gold · <b>{first['runs'] + 1}</b> in six balls")
+    lines += [f"<b>{T.classic_label(state)}</b>", html.escape(_classic_roles(state)),
+              f"{_mention(state, state['teams'][bat]['user_tg'])} to start"]
+    label = "Start Super Over" if n >= 6 else "Start period"
+    return lines, [[InlineKeyboardButton(f"▶️ {label}", callback_data=f"tcp_next_{mid}_{n}")]]
+
+
+async def _innings_break(context, mid, state):
+    lines, rows = (_classic_break if state.get("classic") else _standard_break)(mid, state)
+    try:
+        await cp._edit_action_message(context, state, "\n".join(lines), rows, extras=False)
+    except Exception:
+        logger.exception("3TC break prompt failed for match %s", mid)
+        return False
+    await cp._ss(context, mid, state, next_action=A_BREAK)
+    return True
 
 
 async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -722,6 +793,9 @@ async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TY
         if state.get("view") is not None:
             await query.answer("The innings is already under way.", show_alert=True)
             return
+        if state.get("classic") and query.data != f"tcp_next_{mid}_{state['current_innings']}":
+            await query.answer("That period has ended. Use /rcl.", show_alert=True)
+            return
         nxt = T.current_bat_idx(state)
         if nxt is None:
             await query.answer("This 3TC match is over.", show_alert=True)
@@ -731,6 +805,8 @@ async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 f"{_team_name(state, nxt)} bat next — their captain starts it.",
                 show_alert=True)
             return
+        state.pop("action_msg_id", None)
+        state.pop("over_msg_ids", None)
         T.start_innings(state)
         await query.answer("Let's go.")
         try:
@@ -769,8 +845,10 @@ async def _finish(context, mid, state):
         return
     try:
         if result.get("cards"):
-            last, summary = result["cards"][-2:]
-            await _deliver_scorecard(context, state, last)
+            cards = result["cards"]
+            summary = cards[-1]
+            for card in (cards[:-1] if state.get("classic") else cards[-2:-1]):
+                await _deliver_scorecard(context, state, card)
             await _say(context, state, result_card(state, result["ranking"]))
             await _deliver_scorecard(context, state, summary)
     finally:
@@ -784,7 +862,8 @@ def result_card(state, ranking=None):
     """The final standings. Pure, so a test can read it without Telegram."""
     ranking = ranking or {}
     medals = ("🥇", "🥈", "🥉")
-    lines = ["🏆 <b>3-TEAM CRICKET — RESULT</b>", ""]
+    title = "3TC Classic" if state.get("classic") else "3-TEAM CRICKET"
+    lines = [f"🏆 <b>{title} — RESULT</b>", ""]
     for idx, place in T.placements(state).items():
         team = state["teams"][idx]
         lines.append(
@@ -846,7 +925,7 @@ def _write_result(mid, state):
         match.inn2_wickets = second["bat_wickets"]
         win_idx = state.get("winner_team_idx")
         if win_idx is not None:
-            match.margin_type = "runs"
+            match.margin_type = "super_over" if "gold_winner" in state else "runs"
             match.margin_value = max(
                 0, best["bat_runs"] - second["bat_runs"])
             # The winner is identified by Telegram id, because a league team's
@@ -886,60 +965,87 @@ def _write_result(mid, state):
 # ════════════════════════════════════════════════════════════════════
 
 async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                                 mid=None):
-    """``/3tcresume`` — put the current prompt back on screen.
-
-    CIPL's automatic recovery gates on ``mode == "cipl_approach"``, so a 3TC
-    match that lost its picker (a deleted message, a restart) needs this.
-
-    ``mid`` is for the shared resume commands (``/rcl``, ``/resume``): they
-    resolve the match first — by a typed id, or the one live in this chat — and
-    hand it over here, so ``/rcl <MatchId>`` can reach a 3TC game in another
-    chat that a search of *this* chat never would. Without it the match is
-    resolved from the chat the command was typed in, exactly as ``/3tcresume``
-    always has.
-    """
+                                  *, mid=None):
+    """Re-present a saved 3TC turn, always in the match's original group."""
     message = update.effective_message
     chat = update.effective_chat
-    if message is None or chat is None:
+    user = update.effective_user
+    if message is None or chat is None or user is None:
         return
     if mid is None:
-        mid = await _match_in_chat(chat.id)
+        args = getattr(context, "args", None)
+        if args:
+            mid = cp._parse_match_id(args[0])
+            if mid is None:
+                await message.reply_text("Use /3tcresume or /3tcresume followed by the match ID.")
+                return
+            if not is_threetc_state(await cp._gs(context, mid)):
+                await message.reply_text("No 3-Team Cricket match found for that ID.")
+                return
+        else:
+            mid = await _match_in_chat(chat.id)
     if mid is None:
         await message.reply_text("No 3-Team Cricket match is running here.")
         return
-    async with get_match_lock(mid):
+    lock = get_match_lock(mid)
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=cp.RCL_LOCK_TIMEOUT)
+    except asyncio.TimeoutError:
+        await message.reply_text(f"3TC #{mid} is still finishing a step. Please retry shortly.")
+        return
+    try:
         state = await cp._gs(context, mid)
         if not is_threetc_state(state):
             await message.reply_text("No 3-Team Cricket match is running here.")
             return
-        if side_for_user(state, update.effective_user.id) is None:
+        if side_for_user(state, user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
             return
-        # Resumed from a different chat (``/rcl <MatchId>``): every prompt below
-        # posts to the match's own chat, so tell the caller where it landed.
-        if int(state.get("chat_id") or 0) != int(chat.id):
-            await message.reply_text(
-                f"🔄 Resuming 3-Team Cricket match #{mid} — the prompt was "
-                "re-sent in that match's chat.")
-        if T.is_completed(state):
-            # Retry a rolled-back outcome through the same archive/delivery path.
-            await _finish(context, mid, state)
+        if await _settled_elsewhere(context, mid):
+            await message.reply_text(f"3TC #{mid} is already over.")
             return
-        if state.get("view") is None:
-            await _innings_break(context, mid, state)
+        wait = cp._rcl_cooldown_left(context, mid)
+        if wait:
+            await message.reply_text(f"Please wait {wait}s before resuming 3TC #{mid} again.")
             return
-        # A fresh message, not an edit: the old one may be gone.
-        state["view"]["action_msg_id"] = None
-        action = state.get("next_action")
-        if action == A_PICK_BOWL_APPROACH:
-            await _prompt_bowl_approach(context, mid, state)
-        elif action == A_PICK_BAT_APPROACH:
-            await _prompt_bat_approach(context, mid, state)
-        elif action == A_PICK_CIPL_NEW_BATSMAN:
-            await _prompt_new_batsman(context, mid, state)
+        try:
+            if T.is_completed(state):
+                # Retry a rolled-back outcome through the same archive/delivery path.
+                await _finish(context, mid, state)
+                return
+            delivered = await _restore_prompt(context, mid, state)
+        except Exception:
+            logger.exception("3TC recovery failed for match %s", mid)
+            delivered = False
+        if not delivered:
+            context.bot_data.pop(f"rcl_cd_{mid}", None)
+            await message.reply_text(f"Could not restore 3TC #{mid}. Please retry /rcl {mid}.")
+            return
+        if chat.id != state["chat_id"]:
+            await message.reply_text(f"3TC #{mid} resumed in that match's chat.")
         else:
-            await _prompt_bowler(context, mid, state, first=True)
+            prompt = (state.get("view") or state).get("action_msg_id")
+            await message.reply_text(f"🏏 3TC #{mid} · Current turn",
+                                     reply_to_message_id=prompt, allow_sending_without_reply=True)
+    finally:
+        lock.release()
+
+
+async def _restore_prompt(context, mid, state):
+    # Keep the saved message ID. The shared editor replaces a deleted picker
+    # and otherwise updates the current one without leaving two live keyboards.
+    if state.get("view") is None:
+        return await _innings_break(context, mid, state)
+    action = state.get("next_action")
+    if action == A_PICK_BOWL_APPROACH:
+        return await _prompt_bowl_approach(context, mid, state)
+    if action == A_PICK_BAT_APPROACH:
+        return await _prompt_bat_approach(context, mid, state)
+    if action == A_PICK_CIPL_NEW_BATSMAN:
+        return await _prompt_new_batsman(context, mid, state)
+    if action == A_PICK_CIPL_BOWLER:
+        return await _prompt_bowler(context, mid, state, first=True)
+    return False
 
 
 def side_for_user(state, tg_id):
@@ -1080,6 +1186,59 @@ async def _settled_elsewhere(context, mid):
     except Exception:
         logger.exception("3tc: could not clear the stale state of match %s", mid)
     return True
+
+
+async def live_info_for(context, tg_id):
+    """Read the three-team checkpoint even after a restart or during a break."""
+    from sqlalchemy import or_
+
+    def find():
+        with get_session() as session:
+            return (session.query(Match.id)
+                    .join(User, or_(User.id == Match.user1_id, User.id == Match.user2_id,
+                                    User.id == Match.user3_id))
+                    .filter(User.telegram_id == tg_id, Match.match_type == TYPE_THREETC,
+                            Match.status.in_(LIVE_STATUSES))
+                    .order_by(Match.id.desc()).limit(1).scalar())
+
+    mid = await asyncio.to_thread(find)
+    if mid is None:
+        return None
+    async with get_match_lock(mid):
+        state = await cp._gs(context, mid)
+        if not is_threetc_state(state) or side_for_user(state, tg_id) is None:
+            return None
+        if T.is_completed(state):
+            return result_card(state) + f"\nUse <code>/rcl {mid}</code> to retry saving."
+        view = state.get("view")
+        label = (T.classic_label(state) if state.get("classic") else
+                 f"3TC · Innings {state['current_innings'] + 1} of 3")
+        lines = [f"<b>{label} · #{mid}</b>", _scoreboard(state), ""]
+        if state.get("classic"):
+            lines.append(html.escape(_classic_roles(state)))
+        if not view:
+            actor = state["teams"][T.current_bat_idx(state)]["user_tg"]
+            action = "start play"
+        else:
+            if not state.get("classic"):
+                lines.append(f"🎳 {html.escape(_bowl_team_label(state))} bowling")
+            if view.get("classic_super"):
+                lines.append(f"Super Over · {view['total_runs']}/{view['total_wickets']}")
+                if view.get("target"):
+                    lines.append(f"Target · {view['target']}")
+            striker = view["batting_order"][view["striker_idx"]]
+            lines.append(f"On strike · {html.escape(striker['name'])}")
+            if view.get("last_man"):
+                lines.append("Last batter · even runs only")
+            step = state.get("next_action")
+            batting = step in (A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN)
+            actor = T.batting_captain_tg(state) if batting else T.bowling_captain_tg(state)
+            action = {A_PICK_CIPL_BOWLER: "pick a bowler",
+                      A_PICK_BOWL_APPROACH: "pick a bowling approach",
+                      A_PICK_BAT_APPROACH: "pick a batting approach",
+                      A_PICK_CIPL_NEW_BATSMAN: "pick a batter"}.get(step, "play")
+        lines += [f"{_mention(state, actor)} to {action}", f"Restore controls · <code>/rcl {mid}</code>"]
+        return "\n".join(lines)
 
 
 async def _match_in_chat(chat_id):

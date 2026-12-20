@@ -1,8 +1,8 @@
 """3-Team Cricket (3TC) — engine core.
 
-A faithful-but-simplified take on the "3TC" format first played professionally
-in South Africa (the 2020 Solidarity Cup): three teams in ONE match. This module
-implements the **simplified sequential** variant chosen for the bot:
+3TC Classic follows the Solidarity Cup draw, two halves and medal rules.
+The existing CMU format and checkpoints without a classic flag retain
+their sequential rules:
 
   * The match is three innings. Each team bats exactly ONE innings of ``overs``
     overs (or until all out), while the OTHER TWO teams share the bowling.
@@ -214,9 +214,147 @@ def build_threetc_state(match_id, overs, teams, chat_id, *, bat_order=None,
 # Innings lifecycle
 # ════════════════════════════════════════════════════════════════════
 
+# 3TC Classic. Keep team indices pinned to their three Match columns. The
+# draw and the half-time reorder change only the schedule, never ownership.
+def classic_draw(state):
+    import random
+    if state["overs"] != 12 or any(len(t["xi"]) != 8 for t in state["teams"]):
+        raise ValueError("3TC Classic needs three teams of eight and 12 overs per team.")
+    order = state["bat_order"]
+    random.Random(state["rng_seed"]).shuffle(order)
+    state["classic"] = True
+    state["periods"] = [[bat, order[pos - 1]] for pos, bat in enumerate(order)]
+    state["attack_balls"] = {}
+    state["shootouts"] = []
+
+
+def classic_period(state):
+    """The scheduled batter and opponent, also during a gold Super Over."""
+    return state["periods"][state["current_innings"]]
+
+
+def classic_label(state):
+    n = state["current_innings"]
+    if n >= 6:
+        return f"Gold Super Over {1 + (n - 6) // 2} · Innings {1 + n % 2}/2"
+    return f"3TC Classic · Half {1 + n // 3} · Period {1 + n % 3}/3"
+
+
+def _start_classic(state):
+    n = state["current_innings"]
+    bat, bowl = classic_period(state)
+    if 3 <= n < 6:
+        # Resume the same innings, including ends, score, wickets, confidence,
+        # batter statistics and the ball count. Only the opponent changes.
+        view = state["innings_archive"].pop(str(bat))
+        view["over_msg_ids"] = []
+        view["action_msg_id"] = None
+        view.pop("commentary_recap_id", None)
+        view["recent_bowlers"] = []
+    else:
+        view = _new_view(state, bat, overs=1 if n >= 6 else 12)
+    _load_bowling_team(view, bowl)
+    view["threetc_classic"] = True
+    if n < 6:
+        view["wicket_limit"] = 8
+        # The second attack's figures start at zero on this scorecard. Its
+        # previous six overs still count towards each bowler's three-over cap.
+        view["classic_prior_balls"] = state["attack_balls"].get(str(bowl), {})
+    else:
+        view["wicket_limit"] = 2
+        view["classic_super"] = True
+        view["rng_seed"] = (view["rng_seed"] + n) % (1 << 62)
+        if n % 2:
+            first = state["shootouts"][-1][0]
+            view.update(innings=2, target=first["runs"] + 1, inn1_runs=first["runs"],
+                        inn1_wickets=first["wickets"], inn1_overs=first["overs"])
+    state["view"] = view
+    state["next_action"] = A_PICK_BOWLER
+    return view
+
+
+def _classic_period_end(state):
+    n = state["current_innings"]
+    bat, bowl = classic_period(state)
+    view = state["view"]
+    runs, wickets = view["total_runs"], view["total_wickets"]
+    if n < 6:
+        _snapshot_bowling_team(view)
+        state["innings_archive"][str(bat)] = view
+        team = state["teams"][bat]
+        team.update(batted=True, bat_runs=runs, bat_wickets=wickets,
+                    bat_balls=cm.balls_bowled(view), bat_overs=cm.format_overs(view))
+        used = state["attack_balls"].setdefault(str(bowl), {})
+        for rid, figures in view["bowl_stats"].items():
+            used[rid] = used.get(rid, 0) + figures["balls"]
+        if n < 3:
+            team.update(half_runs=runs, half_wickets=wickets)
+        if n == 2:
+            order = state["bat_order"]
+            # Reverse only the tied group. A clear leader still bats first.
+            second = sorted(reversed(order), key=lambda i: -state["teams"][i]["half_runs"])
+            state["periods"].extend([i, order[(order.index(i) + 1) % 3]] for i in second)
+    else:
+        state["shootouts"][-1].append(dict(idx=bat, runs=runs, wickets=wickets,
+                                           overs=cm.format_overs(view)))
+
+    state["view"] = None
+    state["current_innings"] += 1
+    state["next_action"] = A_INNINGS_BREAK
+    # An eighth dismissal ends this side's innings, never the other two.
+    while 3 <= state["current_innings"] < 6:
+        if state["teams"][classic_period(state)[0]]["bat_wickets"] < 8:
+            break
+        state["current_innings"] += 1
+    if state["current_innings"] < len(state["periods"]):
+        return
+
+    ranked = compute_standings(state)
+    totals = [state["teams"][i]["bat_runs"] for i in ranked]
+    if totals[0] == totals[1] > totals[2]:
+        if state["shootouts"]:
+            first, second = state["shootouts"][-1]
+            if first["runs"] != second["runs"]:
+                winner = max((first, second), key=lambda score: score["runs"])
+                state["gold_winner"] = winner["idx"]
+                _classic_result(state)
+                return
+            # A tied Super Over repeats with the order flipped.
+            pair = [second["idx"], first["idx"]]
+        else:
+            pair = ranked[:2]
+        state["shootouts"].append([])
+        state["periods"].extend([pair, pair[::-1]])
+        return
+    _classic_result(state)
+
+
+def _classic_result(state):
+    state["status"] = "completed"
+    state["next_action"] = A_COMPLETED
+    order = state["standings"] = compute_standings(state)
+    a, b, c = [state["teams"][i] for i in order]
+    if a["bat_runs"] == c["bat_runs"]:
+        state["winner_team_idx"] = None
+        state["result_text"] = f"All three teams share gold on {a['bat_runs']} runs."
+        return
+    state["winner_team_idx"] = order[0]
+    if "gold_winner" in state:
+        first, second = state["shootouts"][-1]
+        scores = " vs ".join(f"{r['runs']}/{r['wickets']}" for r in (first, second))
+        state["result_text"] = f"{a['name']} win gold in the Super Over ({scores})."
+    else:
+        gap = a["bat_runs"] - b["bat_runs"]
+        state["result_text"] = f"{a['name']} win gold by {gap} run{'s' if gap != 1 else ''}."
+        if b["bat_runs"] == c["bat_runs"]:
+            state["result_text"] += f" {b['name']} and {c['name']} share silver."
+
+
 def current_bat_idx(state):
     """Team index batting in the current innings, or None once the match ends."""
     i = state["current_innings"]
+    if state.get("classic"):
+        return classic_period(state)[0] if i < len(state["periods"]) else None
     if i >= len(state["bat_order"]):
         return None
     return state["bat_order"][i]
@@ -261,6 +399,15 @@ def start_innings(state):
     bat_idx = current_bat_idx(state)
     if bat_idx is None:
         return None
+    if state.get("classic"):
+        return _start_classic(state)
+    view = _new_view(state, bat_idx, state["overs"])
+    state["view"] = view
+    state["next_action"] = A_PICK_BOWLER
+    return view
+
+
+def _new_view(state, bat_idx, overs):
     bat = _team(state, bat_idx)
     pair = bowl_pair_for(bat_idx)
 
@@ -273,7 +420,7 @@ def start_innings(state):
     with seeded(state, "3tc-build", bat_idx):
         view = cm.build_cipl_state(
             match_id=state["match_id"],
-            overs=state["overs"],
+            overs=overs,
             bat_user_id=bat["team_id"],
             bowl_user_id=first_pool["identity"]["team_id"],
             bat_user_tg=bat["user_tg"],
@@ -304,8 +451,6 @@ def start_innings(state):
     }
     # The view's bowl side already mirrors pools[pair[0]]; keep them in sync.
     _load_bowling_team(view, pair[0])
-    state["view"] = view
-    state["next_action"] = A_PICK_BOWLER
     return view
 
 
@@ -361,6 +506,8 @@ def set_bowling_team_for_current_over(state):
     """
     view = state["view"]
     tc = view["threetc"]
+    if state.get("classic"):
+        return tc["bowl_now"]
     due = bowling_team_for_over(tc["pair"], view["current_over"])
     if due != tc["bowl_now"]:
         _snapshot_bowling_team(view)
@@ -399,12 +546,16 @@ def play_over(state, bowler, bat_approach, bowl_approach, **sim_kwargs):
     # simulate_over; this covers everything else, the stdlib-random
     # wicket-cluster rolls in engine/pressure_engine.py above all. Keyed by the
     # over being bowled, so a paused over resumes on the same stream.
-    with seeded(state, "3tc-over", bat_idx, over_no):
+    seed_part = state["current_innings"] if state.get("classic") else bat_idx
+    with seeded(state, "3tc-over", seed_part, over_no):
         summary = cm.simulate_over(view, **sim_kwargs)
     # A pause (wicket pick / per-delivery reveal) returns without ending the over.
     if isinstance(summary, dict) and (summary.get("paused") or summary.get("delivery_paused")):
         return summary
-    if cm.is_innings_over(view):
+    if state.get("classic") and (cm.is_innings_over(view) or
+                                 (state["current_innings"] < 3 and cm.balls_bowled(view) >= 36)):
+        _classic_period_end(state)
+    elif cm.is_innings_over(view):
         _finalize_innings(state)
     else:
         set_bowling_team_for_current_over(state)
@@ -448,7 +599,8 @@ def team_lines(state):
     break and the final result.
     """
     live = state.get("view") or {}
-    live_idx = (live.get("threetc") or {}).get("bat_idx")
+    # The gold decider never replaces a team's regulation total.
+    live_idx = None if live.get("classic_super") else (live.get("threetc") or {}).get("bat_idx")
     out = []
     for idx in state["bat_order"]:
         t = _team(state, idx)
@@ -494,7 +646,14 @@ def compute_standings(state):
 
     Return team indices, keeping unplayed teams last.
     """
-    return sorted(range(NUM_TEAMS), key=lambda i: _score(_team(state, i)), reverse=True)
+    return sorted(range(NUM_TEAMS), key=lambda i: _standing_key(state, i), reverse=True)
+
+
+def _standing_key(state, idx):
+    team = _team(state, idx)
+    if state.get("classic"):
+        return (team["bat_runs"] if team["batted"] else -1, state.get("gold_winner") == idx)
+    return _score(team)
 
 
 def _score(team):
@@ -506,7 +665,7 @@ def _score(team):
 def placements(state):
     """Team index → competition place in standings order, preserving ties."""
     scores = {}
-    return {idx: scores.setdefault(_score(_team(state, idx)), pos)
+    return {idx: scores.setdefault(_standing_key(state, idx), pos)
             for pos, idx in enumerate(compute_standings(state), 1)}
 
 

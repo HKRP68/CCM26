@@ -9,6 +9,14 @@ def _figures(stat, fields):
     return {key: int(stat.get(key) or 0) for key in fields}
 
 
+def _title(data):
+    return "3TC Classic" if data.get("classic") else "3TC"
+
+
+def half_line(team):
+    return f"Half 1  {team['half_runs']}/{team['half_wickets']}"
+
+
 def innings_card(state, number):
     idx = state["bat_order"][number - 1]
     team = state["teams"][idx]
@@ -42,9 +50,11 @@ def innings_card(state, number):
                    name=team["name"], runs=team["bat_runs"], wickets=team["bat_wickets"],
                    overs=team["bat_overs"], balls=team["bat_balls"], extras=view["extras_total"],
                    batting=batting, bowling=bowling, fow=view.get("fow") or [])
+    if state.get("classic"):
+        payload.update(classic=True, half_runs=team["half_runs"], half_wickets=team["half_wickets"])
     return dict(match_id=state["match_id"], card_type=delivery.CARD_BATTING,
                 innings=number, payload=payload,
-                caption=f"🏏 <b>3TC · Innings {number}</b> · {html.escape(team['name'])} "
+                caption=f"🏏 <b>{_title(state)} · Innings {number}</b> · {html.escape(team['name'])} "
                         f"{team['bat_runs']}/{team['bat_wickets']} ({team['bat_overs']})")
 
 
@@ -74,12 +84,16 @@ def final_cards(state, ranking=None):
         teams.append(dict(name=inn["name"], captain=captain, place=place,
                           runs=inn["runs"], wickets=inn["wickets"], overs=inn["overs"],
                           bat=bat, bowl=bowl, rating=ranking.get("by_team", {}).get(idx)))
+        if state.get("classic"):
+            teams[-1].update(half_runs=inn["half_runs"], half_wickets=inn["half_wickets"])
     payload = dict(mode=T.MODE, match_id=state["match_id"], teams=teams,
                    league=state.get("league_name"), pitch=state.get("pitch_type"),
                    overs=state["overs"], result=state["result_text"], ranked=ranking.get("rated"))
+    if state.get("classic"):
+        payload.update(classic=True, shootouts=state.get("shootouts", []))
     cards.append(dict(match_id=state["match_id"], card_type=delivery.CARD_SUMMARY,
                       innings=delivery.WHOLE_MATCH, payload=payload,
-                      caption=f"🏆 <b>3TC · Match Summary</b> · #{state['match_id']}"))
+                      caption=f"🏆 <b>{_title(state)} · Match Summary</b> · #{state['match_id']}"))
     return cards
 
 
@@ -102,10 +116,12 @@ def text_card(data):
         return html.escape(str(name)[:45], quote=False)
 
     if "teams" in data:
-        lines = ["🏆 <b>3TC · Match Summary</b>"]
+        lines = [f"🏆 <b>{_title(data)} · Match Summary</b>"]
         for team in data["teams"]:
             lines.append(f"{team['place']}. {label(team['name'])}  "
                          f"{team['runs']}/{team['wickets']} ({team['overs']})")
+            if data.get("classic"):
+                lines[-1] += " · " + half_line(team)
             info = team.get("rating")
             if info:
                 lines[-1] += f" · {info['after']} ({info['delta']:+d})"
@@ -113,6 +129,8 @@ def text_card(data):
     else:
         lines = [f"<b>{label(data['name'])} · {data['runs']}/{data['wickets']} "
                  f"({data['overs']})</b>"]
+        if data.get("classic"):
+            lines.insert(0, "3TC Classic · " + half_line(data))
         for row in data["batting"]:
             lines.append(f"{label(row['name'])}  {bat_line(row)}  {label(row['dismissal'])}")
         lines.append(f"Extras {data['extras']}")

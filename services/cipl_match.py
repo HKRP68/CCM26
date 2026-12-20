@@ -880,6 +880,7 @@ def max_bowler_overs(state):
 
 def _bowler_legal_balls(state, rid):
     balls = state["bowl_stats"].get(str(rid), {}).get("balls", 0)
+    balls += state.get("classic_prior_balls", {}).get(str(rid), 0)
     player = find_player(state.get("bowl_xi") or [], rid) or {}
     if player.get("concussion_quota_innings") == state.get("innings"):
         balls += int(player.get("concussion_bowling_offset") or 0)
@@ -888,6 +889,11 @@ def _bowler_legal_balls(state, rid):
 
 def _overs_bowled(state, rid):
     """Units (overs / sets) a bowler has completed so far."""
+    if state.get("threetc_classic"):
+        # A first-half all-out can leave an over unfinished. The next
+        # opponent faces a new full over, so only offer complete overs that
+        # fit in the remaining allowance.
+        return -(-_bowler_legal_balls(state, rid) // balls_per_unit(state))
     return _bowler_legal_balls(state, rid) // balls_per_unit(state)
 
 
@@ -908,6 +914,8 @@ def quota_for(state, p):
     part-timers are capped at PART_TIME_MAX_OVERS (and never more than a
     specialist could bowl)."""
     base = max_bowler_overs(state)
+    if state.get("threetc_classic"):
+        return 1 if state.get("classic_super") else 3
     if is_part_time_bowler(p):
         return min(base, PART_TIME_MAX_OVERS)
     return base
@@ -1001,6 +1009,8 @@ def eligible_bowlers(state):
     if pool:
         return _sorted(pool)
 
+    if state.get("threetc_classic"):
+        return []  # never relax the three-over cap
     # 3) Everyone is at quota / only the blocked bowler is left.
     if is_hundred(state):
         # Keep The Hundred's 20-ball-per-bowler cap strict — never relax quota
@@ -2720,6 +2730,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 wicket_limit=state.get('wicket_limit', WICKET_LIMIT),
                 innings_balls=total_balls(state),
                 force_legal=deliveries + bpu - balls_this_over > 30)
+        if state.get("last_man"):
+            # Only completed pairs count off the bat. The automatic wide or
+            # no-ball extra is applied separately below. There is no runner.
+            oc = dict(oc, run_out_non_striker=False)
+            if int(oc.get("runs") or 0) % 2:
+                oc["runs"] -= 1
         from services.tournament_duels import record_ball
         record_ball(state, striker, bowler, oc)
         otype = oc.get("type")
@@ -2932,7 +2948,14 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # ball (the rest of its bookkeeping still runs below) and hand the
             # choice back. Only when there is a real choice — the innings goes
             # on and at least two batsmen are still waiting.
-            if pause_on_wicket and _can_pause_for_batsman(state):
+            if state.get("threetc_classic") and state["total_wickets"] == 7:
+                # The remaining batter faces every delivery, including after
+                # a change of ends or a non-striker run-out.
+                survivor = next(i for i, p in enumerate(state["batting_order"])
+                                if not state["bat_stats"][str(p["roster_id"])].get("out"))
+                state["striker_idx"] = state["non_striker_idx"] = survivor
+                state["last_man"] = True
+            elif pause_on_wicket and _can_pause_for_batsman(state):
                 pause_now = True
             # Auto-promote next batsman (order fixed in Playing XI)
             elif not is_innings_over(state):
