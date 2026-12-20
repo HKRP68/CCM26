@@ -1,4 +1,11 @@
-import random
+# Draw through the task-local RNG, not the stdlib module. With no RNG bound
+# (every two-sided mode: /cipl, /letsplay and the rest) ``match_random`` falls
+# straight through to the process-wide ``random``, so their ball-by-ball results
+# are untouched. A mode that binds one -- 3TC binds a per-match ``SimRng`` --
+# gets these wicket-cluster rolls from its own stream, so matches simulating
+# concurrently in worker threads cannot consume or reposition each other's
+# entropy. See services/threetc_match.py::seeded.
+from engine import match_random as random
 import logging
 
 from engine.format_config import get_format

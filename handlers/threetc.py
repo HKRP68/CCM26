@@ -234,9 +234,9 @@ def source_keyboard(draft):
     did = draft["draft_id"]
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🏆 League teams",
-                              callback_data=f"tc_src_{did}_{SRC_LEAGUE}")],
+                              callback_data=f"tc_source_{did}_{SRC_LEAGUE}")],
         [InlineKeyboardButton("👤 Our own squads",
-                              callback_data=f"tc_src_{did}_{SRC_ROSTER}")],
+                              callback_data=f"tc_source_{did}_{SRC_ROSTER}")],
         [InlineKeyboardButton("❌ Cancel", callback_data=f"tc_cancel_{did}")],
     ])
 

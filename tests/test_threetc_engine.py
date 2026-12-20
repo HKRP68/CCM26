@@ -317,5 +317,91 @@ class CardDataTests(unittest.TestCase):
         self.assertTrue(all(l["batted"] for l in data["lines"]))
 
 
+class RngIsolationTests(unittest.TestCase):
+    """A 3TC over draws from its own stream and nobody else's.
+
+    The engine binds a per-match ``SimRng`` through ``engine.match_random``.
+    An earlier draft instead seeded and restored the process-wide ``random``,
+    because two modules still drew from it directly
+    (``engine/pressure_engine.py`` and ``services/sledging.py``). That worked
+    only while one match was simulating: ``play_over`` runs in a worker thread,
+    so concurrent matches could consume each other's entropy and either restore
+    could clobber the other's progress. Both modules now draw through
+    ``match_random``, and these tests hold that line.
+    """
+
+    @staticmethod
+    def _one_over(state):
+        tc.set_bowling_team_for_current_over(state)
+        elig = cm.eligible_bowlers(state["view"])
+        return tc.play_over(state, elig[0], "Balanced", "Balanced")
+
+    def test_an_over_does_not_touch_the_process_wide_rng(self):
+        import random as stdrandom
+
+        state = _build(overs=2)
+        tc.start_innings(state)
+        stdrandom.seed(1234)
+        before = stdrandom.getstate()
+        for _ in range(2):
+            if tc.is_completed(state) or state["next_action"] != tc.A_PICK_BOWLER:
+                break
+            self._one_over(state)
+        self.assertEqual(
+            before, stdrandom.getstate(),
+            "a 3TC over moved the process-wide RNG: another match's stream, or "
+            "any other part of the bot, would be repositioned by it")
+
+    def test_the_process_wide_rng_does_not_change_the_result(self):
+        """Same seed, different global entropy -> same match."""
+        import random as stdrandom
+
+        lines = []
+        for consume in (0, 977):
+            stdrandom.seed(42)
+            for _ in range(consume):
+                stdrandom.random()
+            state = _build(overs=2, seed=20200718)
+            _auto_play(state)
+            lines.append(tc.team_lines(state))
+        self.assertEqual(lines[0], lines[1])
+
+    def test_two_matches_interleaved_do_not_disturb_each_other(self):
+        """Over-for-over interleaving must read the same as playing alone.
+
+        This is the concurrency case in miniature: the handler plays each over
+        in a worker thread, so two live matches really do take turns inside one
+        process.
+        """
+        def solo(seed):
+            state = _build(overs=2, seed=seed)
+            tc.start_innings(state)
+            out = []
+            while not tc.is_completed(state):
+                if state["next_action"] != tc.A_PICK_BOWLER:
+                    break
+                out.append(self._one_over(state))
+                if len(out) >= 4:
+                    break
+            return [o.get("runs") for o in out], tc.team_lines(state)
+
+        alone_a, lines_a = solo(111)
+        alone_b, lines_b = solo(222)
+
+        a = _build(overs=2, seed=111)
+        b = _build(overs=2, seed=222)
+        tc.start_innings(a)
+        tc.start_innings(b)
+        mixed_a, mixed_b = [], []
+        for _ in range(4):
+            if not tc.is_completed(a) and a["next_action"] == tc.A_PICK_BOWLER:
+                mixed_a.append(self._one_over(a).get("runs"))
+            if not tc.is_completed(b) and b["next_action"] == tc.A_PICK_BOWLER:
+                mixed_b.append(self._one_over(b).get("runs"))
+
+        self.assertEqual(alone_a, mixed_a, "match A changed when B played alongside")
+        self.assertEqual(alone_b, mixed_b, "match B changed when A played alongside")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -177,5 +177,108 @@ class EmittedDataTests(unittest.TestCase):
         self.assertEqual(tc._parse_cb("tc_start_123456"), (123456, []))
 
 
+class GeneratedKeyboardTests(unittest.TestCase):
+    """Route the keyboards the lobby really builds, not samples of them.
+
+    ``RoutingTests`` above checks hand-written callback data, which is only as
+    good as the hand that wrote it: the squad-source buttons once emitted
+    ``tc_src_*`` while ``bot.py`` registered ``^tc_source_``, so every lobby
+    died at squad-source selection and the sample list said it was fine. These
+    tests walk each keyboard factory and route every button it actually emits.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.compiled = [(p, re.compile(p)) for p in _registered_patterns()]
+
+    @staticmethod
+    def _draft():
+        """A draft far enough along that every factory has something to draw."""
+        from handlers import threetc as tc
+        draft = {
+            "draft_id": 123456,
+            "chat_id": -100777,
+            "overs": 6,
+            "phase": tc.PHASE_LOBBY,
+            "squad_source": tc.SRC_LEAGUE,
+            "league_key": "cipl",
+            "league_name": "Challenge League",
+            "pitch_type": None,
+            "teams": ["Alpha Kings", "Bravo Giants", "Charlie Stars",
+                      "Delta Royals"],
+            "team_codes": {"Alpha Kings": "ALK", "Bravo Giants": "BRG",
+                           "Charlie Stars": "CHS", "Delta Royals": "DLR"},
+            "xi_selections": {"p1": {"confirmed": True, "player_ids": [1] * 11}},
+            "turn": "p2",
+            "reserved": [],
+            "setup_msg_ids": [],
+        }
+        for n, side in enumerate(tc.SIDES, start=1):
+            draft[side] = {"user_id": n, "tg_id": 8100 + n, "name": f"C{n}"}
+            draft[f"{side}_team"] = None
+        draft["p1_team"] = "Alpha Kings"
+        return draft
+
+    def _keyboards(self):
+        """Every keyboard the lobby can put on screen, by name."""
+        from handlers import threetc as tc
+        draft = self._draft()
+        out = {
+            "lobby": tc.lobby_keyboard(draft),
+            "source": tc.source_keyboard(draft),
+            "team": tc.team_keyboard(draft),
+            "xi_stage": tc.xi_stage_keyboard(draft),
+            "pitch": tc.pitch_keyboard(draft),
+            "ready": tc.ready_keyboard(draft),
+            "postselect_unconfirmed": tc._postselect_keyboard(123456, "p2", False),
+            "postselect_confirmed": tc._postselect_keyboard(123456, "p2", True),
+        }
+        # A lobby with a free slot must also offer Join.
+        open_draft = dict(draft)
+        open_draft["p3"] = None
+        out["lobby_with_a_free_slot"] = tc.lobby_keyboard(open_draft)
+        return out
+
+    def _data(self, markup):
+        return [b.callback_data for row in markup.inline_keyboard for b in row
+                if b.callback_data]
+
+    def test_every_button_the_lobby_builds_is_routed_exactly_once(self):
+        seen = 0
+        for name, markup in self._keyboards().items():
+            for data in self._data(markup):
+                seen += 1
+                hits = [p for p, rx in self.compiled if rx.search(data)]
+                self.assertEqual(
+                    len(hits), 1,
+                    f"{name} emits {data!r}, matched by {hits} — "
+                    f"it must be routed by exactly one registered pattern")
+                self.assertTrue(hits[0].startswith("^tc_"),
+                                f"{name} emits {data!r}, routed by {hits[0]}")
+        self.assertGreater(seen, 15, "the keyboards under test went missing")
+
+    def test_every_button_the_lobby_builds_parses_back(self):
+        """Routing is half of it: the handler must also read the payload."""
+        from handlers import threetc as tc
+        for name, markup in self._keyboards().items():
+            for data in self._data(markup):
+                draft_id, _extras = tc._parse_cb(data)
+                self.assertEqual(draft_id, 123456, f"{name} → {data}")
+
+    def test_the_squad_source_buttons_carry_a_source_the_handler_accepts(self):
+        """The regression that started this class: the two buttons must route
+        to ``tc_source_callback`` *and* carry a source it recognises."""
+        from handlers import threetc as tc
+        sources = []
+        for data in self._data(tc.source_keyboard(self._draft())):
+            _did, extras = tc._parse_cb(data)
+            if data.startswith("tc_cancel_"):
+                continue
+            hits = [p for p, rx in self.compiled if rx.search(data)]
+            self.assertEqual(hits, ["^tc_source_"], f"{data} → {hits}")
+            sources.append(extras[0] if extras else "")
+        self.assertEqual(sorted(sources), sorted([tc.SRC_LEAGUE, tc.SRC_ROSTER]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,6 @@ Design constraints:
 
 import contextlib
 import logging
-import random as _stdrandom
 
 from engine import match_random
 from engine.sim.rng import SimRng
@@ -82,35 +81,23 @@ SQUAD_ROSTER = "roster"
 def seeded(state, label, *parts):
     """Make one engine call reproducible from the match seed.
 
-    Two separate sources of entropy reach a simulated over, and a replayable
-    match has to pin both:
+    Everything a simulated over draws goes through ``engine.match_random``, the
+    task-local RNG: the build-time draws (innings variance, drama preset), the
+    engine's own context draws, and — since ``engine/pressure_engine.py`` was
+    moved onto it — the wicket-cluster rolls that used to read the process-wide
+    stdlib ``random`` directly. Those rolls were the reason an identical state
+    once replayed to a different score: they answered to however much entropy
+    the process happened to have consumed beforehand.
 
-    * ``engine.match_random`` — the task-local RNG the engine draws through.
-      Setting it is what makes the build-time draws (innings variance, drama
-      preset) and the engine's own context draws reproducible.
-    * the **stdlib** ``random`` module — ``engine/pressure_engine.py`` (the
-      wicket-cluster rolls at lines ~181/207) imports ``random`` directly rather
-      than through ``match_random``, so those draws answer to the process-wide
-      RNG and nothing else. Left alone they make the same seed replay
-      differently depending only on how much entropy the process happened to
-      have consumed beforehand — which is exactly what it did: an identical
-      state replayed to a different score.
-
-    So this seeds the stdlib RNG too, from the same derived key, and **restores
-    the process RNG afterwards**. Restoring matters: the stdlib RNG is shared
-    with the rest of the bot, and a 3TC over must not reposition anyone else's
-    stream. Deliberately scoped here instead of changing ``pressure_engine``,
-    because that module is shared with every two-sided mode and re-seeding it
-    globally would change the ball-by-ball results those modes already produce.
+    Binding the RNG here rather than reseeding the stdlib module is what makes
+    this safe under load. ``_run_over`` simulates in a worker thread, so several
+    matches can be mid-over at once; a ``ContextVar`` is per-task, while seeding
+    and restoring a shared generator lets one match consume another's stream and
+    lets either restore clobber the other's progress.
     """
     key = "/".join(str(p) for p in (state["rng_seed"], label, *parts))
-    before = _stdrandom.getstate()
-    _stdrandom.seed(key)
-    try:
-        with match_random.use(SimRng(key)):
-            yield
-    finally:
-        _stdrandom.setstate(before)
+    with match_random.use(SimRng(key)):
+        yield
 
 
 # ════════════════════════════════════════════════════════════════════

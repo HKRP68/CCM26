@@ -1,3 +1,91 @@
+## 2026-12-20 — 3TC: Codex review on PR #662, fixes 1-2 of 8
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Codex left 8 findings (1 P1,
+7 P2) on the 3TC work; all 8 were verified real against the code. This entry
+covers the first two. **Six remain** — see Pending.
+
+### Completed
+
+**P1 — every 3TC lobby died at squad-source selection.**
+`handlers/threetc.py::source_keyboard` emitted `tc_src_{did}_{src}` while
+`bot.py` registers `tc_source_callback` on `^tc_source_`, so neither button
+reached a handler. Buttons now use the registered prefix.
+
+The deeper problem was the test: `tests/test_threetc_registration.py` routed a
+hand-written tuple of sample callback strings, including a
+`"tc_source_123456_league"` that the code never emitted, so it passed while the
+product was broken. Added `GeneratedKeyboardTests`, which walks every lobby
+keyboard factory (`lobby`, `source`, `team`, `xi_stage`, `pitch`, `ready`,
+`_postselect_keyboard`, plus a lobby with a free slot), harvests the
+`callback_data` those really build, and asserts each is matched by exactly one
+registered pattern and parses back through `_parse_cb`. Confirmed to fail (2
+tests) on the pre-fix source.
+
+**P2 — seeded simulation reseeded the process-wide RNG.**
+`services/threetc_match.py::seeded` used to `random.seed(key)` and restore the
+stdlib generator, because two modules drew from it directly rather than through
+`engine.match_random`. `play_over` runs in a worker thread, so with two matches
+live each could consume the other's stream and either restore could clobber the
+other's progress — breaking seed replay and disturbing concurrent two-sided
+games.
+
+Traced the actual consumers with a stdlib-RNG spy over a real 3TC over rather
+than guessing: `engine/pressure_engine.py` (wicket-cluster rolls, lines
+181/207) and `services/sledging.py` (`maybe_sledge`'s `rng=random` default,
+reached from `cipl_match` without an explicit rng). Both now
+`from engine import match_random as random`. **Behaviour-preserving for every
+two-sided mode**: `match_random` falls through to the process-wide `random`
+when no RNG is bound, and only 3TC and Event Studio bind one. `seeded()` no
+longer touches global state at all, and the spy now reports zero global draws
+in a 3TC over.
+
+Guarded by `RngIsolationTests` in `tests/test_threetc_engine.py`: an over must
+leave `random.getstate()` untouched; consuming 977 global draws beforehand must
+not change the match; and two matches played over-for-over must read exactly as
+they do alone (the concurrency case in miniature). Confirmed to fail with the
+two module changes reverted.
+
+### Test results
+
+`. .venv/bin/activate` then
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+- `tests/test_threetc_registration.py` → **14 passed** (was 11).
+- `tests/test_threetc_engine.py` → **23 passed** (was 20), six consecutive runs,
+  after the determinism test had started failing ~1 run in 3 mid-fix.
+- `test_cipl_approach + test_match_state_cache + test_cipl_duplicate_picker +
+  test_cipl_no_rewind + test_realism_approaches + test_cipl_drama +
+  test_event_studio` → **10 failed, 329 passed**. Nine are the environmental
+  `test_cipl_no_rewind` failures; the tenth,
+  `test_event_studio::test_tied_odi_and_t20_use_competition_points`, was
+  verified pre-existing by `git stash` on this exact tree. So the RNG change
+  moved nothing in CIPL, drama or Event Studio.
+
+### Pending — six Codex findings still open
+
+1. `tc_start_callback` does not recheck chat/captain availability before
+   creating the row, and the `tc_draft_*` draft is invisible to the existing
+   guards, so a captain who joins another game during setup lands in two.
+2. `handlers/h2h.py` (~L97) and `services/rivalry_service.py::_history` select
+   completed matches by `user1_id`/`user2_id` with no `match_type` filter, so a
+   completed 3TC row is read as a p1-vs-p2 head-to-head. Needs a **NULL-safe**
+   exclusion: `match_type` is nullable with no default.
+3. `handlers/match.py::endmatch_handler`'s DB fallback finds the 3TC `playing`
+   row for p1/p2 and runs the ordinary forfeiture (coins + 5 gems) on an
+   unranked mode; p3 is not found at all (`user3_id` missing from the query).
+4. `_snapshot_bowling_team`/`_load_bowling_team` omit `bowl_repeat` and
+   `last_bowl_approach`, so the two bowling captains share one approach-repeat
+   penalty.
+5. `_write_result` swallows its exception while `_finish` cleans up
+   unconditionally: a transient failure leaves the row `playing` with no state,
+   blocking all three captains beyond the reach of `/3tcresume` and `/3tcend`.
+   `_write_forfeit` has the same shape.
+6. `/3tc @ana @bo` feeds the mentions to `_parse_args`, which reads `@ana` as a
+   league key and rejects `@bo`; the reservation loop also handles only
+   `text_mention`, not ordinary `@username` entities.
+
+---
+
 ## 2026-12-20 — 3TC follow-up: closing-over recap, Impact Player, and the slow combined run
 
 Branch `claude/adoring-mccarthy-c2uuk6`. Three late fixes on top of stages 5-7,

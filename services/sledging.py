@@ -21,7 +21,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import random
+# Draw through the task-local RNG. With nothing bound (every two-sided mode)
+# it falls straight through to the process-wide ``random``, so their results are
+# unchanged; a mode that binds one -- 3TC binds a per-match ``SimRng`` -- gets a
+# sledge roll from its own stream, which is what makes the match replayable and
+# keeps concurrent matches out of each other's entropy.
+from engine import match_random as random
 
 logger = logging.getLogger(__name__)
 
