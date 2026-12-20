@@ -485,6 +485,18 @@ def preview_action(session,season,action,*,full=False):
                 ('Status',f'{before["status"]} → {after["status"]}'),
                 ('Eligible players',f'{before["eligible"]} → {after["eligible"]}'),
                 ('Reason',action.reason or 'Setup configuration')])
+    if action.kind in ('retain','unretain','owner_retain','owner_unretain'):
+        payload=json.loads(action.payload_json)
+        A,D=_services()
+        team=session.get(__import__('models').AuctionFranchise,int(payload['team_id']))
+        lot=D.find_player(session,season,payload['player'],available_only=False)
+        old=next(t for t in before['teams'] if t['id']==team.id)
+        new=next(t for t in after['teams'] if t['id']==team.id)
+        card.facts([('Franchise',team.name),('Player',f'{lot.name} · {lot.version or "Base"} · #{lot.id}'),('OVR',str(lot.rating)),('Charge / refund',_money(season,abs(new['purse']-old['purse']))),('Purse after',_money(season,new['purse']))])
+    if action.kind=='retention_bands':
+        opts=after['settings']
+        card.facts([('Previous tournament',str(opts.get('retention_tournament_id','—'))),('Owner window','Open' if opts.get('retention_open') else 'Closed')])
+        card.table(['OVR band','Maximum per team','Price each'],[[f'{b["low"]}–{b["high"]}',str(b['cap']),_money(season,b['price'])] for b in opts.get('retention_bands',[])])
     if action.kind=='finish':card.text('Every franchise meets its minimum squad size and final rules. Confirm to close all remaining optional picks; squads and purses stay unchanged.')
     if action.kind=='autofill':
         payload=json.loads(action.payload_json)
