@@ -1,3 +1,23 @@
+## 2026-12-21 — Classic edge cases and review handoff
+
+- services/cipl_match.py counts a partial first-half over towards a Classic
+  bowler's three-over cap so the second opponent cannot take the bowler past
+  18 legal balls. tests/test_threetc_engine.py checks this and skips the
+  innings of an already dismissed eight. tests/test_tournament_only_guard.py
+  checks the Classic command and typed selection for both squad sources.
+- Same local SQLite and Telegram mock setup as below.
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_engine.py tests/test_tournament_only_guard.py tests/test_cipl_approach.py
+  passed 155 tests. python -P ../eightcheck.py was a temporary smoke test
+  using the lobby fixture trimmed to eight players per franchise, including
+  an overseas minimum and maximum. All three captains confirmed.
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  passed 647 tests, 2 deselected. git diff --check passed.
+  Known menu and Live Event issues are unchanged as documented below.
+- Implementation complete. Next review the development PR. Test on a staging
+  bot with three accounts using /3tcclassic, League teams, /rcl at halftime,
+  /mi and /lsc from the third account. Live Telegram has not been exercised.
+  No production database changes, merge or deployment.
+
 ## 2026-12-21 — Player guide and full match regression run
 
 - BOT_COMMANDS.md, handlers/matchhelp.py and docs/Match-Types-Guide.md

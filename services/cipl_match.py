@@ -889,6 +889,11 @@ def _bowler_legal_balls(state, rid):
 
 def _overs_bowled(state, rid):
     """Units (overs / sets) a bowler has completed so far."""
+    if state.get("threetc_classic"):
+        # A first-half all-out can leave an over unfinished. The next
+        # opponent faces a new full over, so only offer complete overs that
+        # fit in the remaining allowance.
+        return -(-_bowler_legal_balls(state, rid) // balls_per_unit(state))
     return _bowler_legal_balls(state, rid) // balls_per_unit(state)
 
 

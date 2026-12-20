@@ -87,6 +87,17 @@ class ActionClassificationTests(unittest.TestCase):
         self.assertIsNone(gate._text_action(update("hello"), context))
         self.assertIsNone(gate._text_action(update("99"), context))
 
+    def test_classic_command_and_typed_eight_use_the_tournament_guard(self):
+        self.assertIn("3tcclassic", gate.START_COMMANDS)
+        for source in ("roster", "league"):
+            draft = dict(classic=True, phase="xi", squad_source=source,
+                         p3={"tg_id": 1001}, p3_team="Charlies")
+            context = NS(bot_data={"tc_draft_chat_-10": 3, "tc_draft_3": draft})
+            typed = "8,7,6,5,4,3,2,1"
+            self.assertIs(gate._text_action(update(typed), context).record, draft)
+            self.assertIsNone(gate._text_action(update(typed, tg=2), context))
+            self.assertIsNone(gate._text_action(update("8 7 6"), context))
+
     def test_typed_xi_in_official_tournament_stays_open(self):
         context = NS(bot_data={"cl_draft_chat_-10": 7,
                                "challenge_team_draft_7": {

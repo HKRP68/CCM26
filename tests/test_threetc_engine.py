@@ -599,6 +599,28 @@ class ClassicTests(unittest.TestCase):
         self.assertIsNone(state["view"])
         self.assertEqual(cm.balls_bowled(view), 13)
 
+    def test_all_out_skips_return_and_a_partial_over_counts_towards_quota(self):
+        state = self.game()
+        first, attack = tc.classic_period(state)
+        view = tc.start_innings(state)
+        bowler = cm.eligible_bowlers(view)[0]
+        rid = str(bowler["roster_id"])
+        view["bowl_stats"][rid]["balls"] = 13
+        view.update(total_runs=30, total_wickets=8, current_over=5, current_ball=1)
+        tc._classic_period_end(state)
+        for score in (65, 50):
+            self.end_period(state, score)
+        self.assertEqual(tc.classic_period(state)[1], attack)
+        view = tc.start_innings(state)
+        self.assertEqual(cm.overs_left(view, bowler), 0)
+        self.assertNotIn(bowler, cm.eligible_bowlers(view))
+        view.update(total_runs=111, current_over=13, current_ball=0)
+        tc._classic_period_end(state)
+        self.end_period(state, 105)
+        self.assertTrue(tc.is_completed(state))
+        self.assertEqual(state["teams"][first]["bat_balls"], 25)
+        self.assertEqual(state["teams"][first]["bat_runs"], 30)
+
     def test_gold_decider_repeats_and_never_changes_regulation_scores(self):
         state = self.game()
         for runs in (65, 55, 45, 122, 122, 101):
