@@ -674,6 +674,18 @@ class FullMatchTests(unittest.TestCase):
             third = session.get(Match, self.match.mid).user3_id
             self.assertEqual(sd.latest_match_id_for_user(third, session), self.match.mid)
 
+    def test_captain_labels_use_one_at_sign_and_escape_html(self):
+        names = {"user_names": {"1": "@ana", "2": "A&B"}}
+        self.assertIn(">@ana</a>", self.match.play._mention(names, 1))
+        self.assertIn(">@A&amp;B</a>", self.match.play._mention(names, 2))
+
+    def test_a_3tc_archive_cannot_be_imported_as_a_duel(self):
+        from database import get_session
+        from services import scorecard_import as importer
+        with get_session() as session:
+            with self.assertRaisesRegex(importer.ScorecardError, "three-team"):
+                importer.card_text_for_match(session, self.match.mid)
+
     def test_partial_3tc_does_not_invent_a_duel_summary(self):
         from services import scorecard_delivery as sd
         cards = sd.load_cards(self.match.mid)[:2]

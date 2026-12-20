@@ -79,7 +79,8 @@ def _button(mid, action):
 def _mention(state, tg_id):
     """``@name`` for a captain, read from the super-state's own name table."""
     name = (state.get("user_names") or {}).get(str(tg_id)) or "Player"
-    return f'<a href="tg://user?id={tg_id}">@{html.escape(str(name))}</a>'
+    label = html.escape(str(name).lstrip("@"))
+    return f'<a href="tg://user?id={tg_id}">@{label}</a>'
 
 
 def _team_name(state, idx):

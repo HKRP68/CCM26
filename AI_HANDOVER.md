@@ -1,3 +1,20 @@
+## 2026-12-20 — Challenge League playthrough and final 3TC checks
+
+- Local six-over simulation with the lobby and play test fixtures used a host
+  picker, three ChallengeTeam IDs, XI confirmation, pitch, Start and 18 real
+  over callbacks. All four PNGs and a rated MatchPostResult were recorded.
+  The first run exposed doubled @ signs. handlers/threetc_play.py now normalises
+  usernames. The second run showed one prefix for each captain.
+- services/scorecard_import.py rejects three-team archives as input to the
+  two-team fixture importer. tests/test_threetc_play.py verifies both fixes.
+- Same SQLite setup as below. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 441 passes and the same two menu failures.
+  python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py tests/test_season_activity_points.py tests/test_scorecard_import.py tests/test_scorecard_base.py tests/test_scorecard_archive_worker.py tests/test_scorecard_fidelity.py
+  gave 207 passes and the same group-menu failure. 648 passed overall.
+  git diff --check and python -m compileall -q handlers/threetc*.py services/threetc*.py services/ranked_service.py services/referral_service.py services/post_match.py services/scorecard_import.py services/scorecard_delivery.py bot.py passed.
+- Next review the development PR and smoke-test /3tc and /lsc in a staging
+  Telegram group if available. No live database changes, merge or deployment.
+
 ## 2026-12-20 — Rank 3TC once for all three captains
 
 - services/ranked_service.py averages the two pre-match Elo comparisons, applies

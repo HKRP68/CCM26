@@ -1037,6 +1037,10 @@ def _innings_from_cards(rows):
             payload = json.loads(row.payload_json or "{}")
         except (TypeError, ValueError):
             continue
+        if payload.get("mode") == "threetc":
+            raise ScorecardError(
+                "A three-team match cannot fill a two-team fixture. "
+                "Use /lastscorecard to see all three innings.")
         if row.card_type == "summary":
             winner = payload.get("winner_name")
             margin = payload.get("win_margin_text")
