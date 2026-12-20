@@ -746,5 +746,70 @@ class CommandTests(unittest.TestCase):
             session.close()
 
 
+class GenericEndMatchTests(unittest.TestCase):
+    """``/endmatch`` must not charge a captain for an unranked 3TC game.
+
+    The generic command falls back to a DB lookup for matches whose state it
+    cannot find in memory, which is every 3TC match (the super-state nests its
+    CIPL view, so the scan for ``bat_user_tg`` misses it). That fallback used to
+    hand the row to the ordinary forfeiture path: a fine of coins plus five gems
+    for a mode whose own result card says "unranked", and a two-sided result
+    written over a three-sided match. It also never found the third captain,
+    whose id is in ``user3_id``.
+    """
+
+    def _update(self, tg_id):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.text = "/endmatch"
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.message = msg
+        upd.effective_chat.id = CHAT_ID
+        upd.effective_chat.type = "supergroup"
+        upd.effective_user.id = tg_id
+        upd.effective_user.username = NAMES.get(tg_id, "x").lower()
+        upd.effective_user.first_name = NAMES.get(tg_id, "X")
+        return upd, msg
+
+    def _endmatch(self, match, tg_id):
+        from handlers import match as match_mod
+        upd, msg = self._update(tg_id)
+        _run(match_mod.endmatch_handler(upd, match.ctx))
+        return msg, " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
+
+    def test_endmatch_never_offers_to_fine_a_3tc_captain(self):
+        for tg_id in TGS:
+            with self.subTest(captain=tg_id):
+                match = _Match(self)
+                _msg, text = self._endmatch(match, tg_id)
+                self.assertNotIn("fined", text.lower(),
+                                 "3TC is unranked; /endmatch offered a fine")
+                self.assertNotIn("Gems", text)
+
+    def test_endmatch_ends_the_3tc_match_the_unranked_way(self):
+        from database import get_session
+        from models import Match
+        from services.match_outcome import END_ENDED_BY_USER
+
+        match = _Match(self)
+        _msg, text = self._endmatch(match, TGS[0])
+        self.assertIn("abandoned", text)
+        session = get_session()
+        try:
+            row = session.get(Match, match.mid)
+            self.assertEqual(row.status, "completed")
+            self.assertEqual(row.end_reason, END_ENDED_BY_USER)
+        finally:
+            session.close()
+
+    def test_endmatch_finds_the_third_captain(self):
+        """p3 is in ``user3_id`` only, so the pair query never saw them."""
+        match = _Match(self)
+        _msg, text = self._endmatch(match, TGS[2])
+        self.assertNotIn("No active match found", text)
+        self.assertIn("abandoned", text)
+
+
 if __name__ == "__main__":
     unittest.main()

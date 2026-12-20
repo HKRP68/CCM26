@@ -60,10 +60,14 @@ def _history(session, a_id, b_id, exclude_match_id=None):
     """Completed decided/tied matches between the pair, oldest first."""
     from sqlalchemy import and_, or_
     from models import Match
-    from services.match_outcome import END_COMPLETED
+    from services.match_outcome import END_COMPLETED, two_sided_only
     q = (session.query(Match)
          .filter(Match.status == "completed",
                  or_(Match.end_reason == END_COMPLETED, Match.end_reason.is_(None)),
+                 # A three-captain row is not a duel between this pair — see
+                 # match_outcome.two_sided_only. Without this, backfilling counts
+                 # 3TC games toward the rivalry threshold and scores them wrong.
+                 two_sided_only(Match),
                  or_(and_(Match.user1_id == a_id, Match.user2_id == b_id),
                      and_(Match.user1_id == b_id, Match.user2_id == a_id))))
     if exclude_match_id is not None:

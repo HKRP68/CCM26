@@ -1,3 +1,76 @@
+## 2026-12-20 — 3TC: Codex review on PR #662, fixes 3-4 of 8
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **Four of eight done**; four
+remain (see Pending).
+
+### Completed
+
+**The two bowling captains shared one approach-repeat penalty.**
+`cipl_match.approach_context` prices a repeated bowling approach through
+`bowl_repeat`/`last_bowl_approach`, which live on the view — and in 3TC the two
+bowling captains take turns owning the view. `_snapshot_bowling_team` /
+`_load_bowling_team` carried figures, bench and spell state but not those two,
+so one captain's pick reset the other's run and a captain inherited repetitions
+they never chose. Both fields are now pooled (`_fresh_bowl_pool` seeds them, the
+loader `.get`s them so a state saved by the previous build still loads).
+
+Traced live before and after: with each captain sticking to their own approach,
+captain 1 now sees runs 0 → 1 → 2 and captain 2 sees 0 → 1, each shown only
+their own last pick. Guarded by `BowlingPoolTests` in
+`tests/test_threetc_engine.py`, confirmed to fail with the pooling stripped.
+
+**3TC rows were being read as two-player history.** `handlers/h2h.py` (~L97)
+and `services/rivalry_service.py::_history` select completed matches by
+`user1_id`/`user2_id` with no match-type filter. A 3TC row names three captains,
+so `/h2h` counted it as a duel between p1 and p2 — and when p3 won, `winner_id`
+is in neither column, so it scored as a tie; rivalry backfilling also counted
+them toward its threshold.
+
+Added `services/match_outcome.py::two_sided_only(Match)` (plus
+`MULTI_CAPTAIN_TYPES`) and applied it in both queries. **NULL-safe on purpose**:
+`match_type` is nullable with no default, so a bare `match_type != 'threetc'` is
+NULL for every row written before the column existed — not-true in SQL — which
+would have silently dropped the whole back catalogue.
+
+**`/endmatch` charged gems on an unranked 3TC match.** Its DB fallback (which
+every 3TC match reaches, since the in-memory scan looks for a top-level
+`bat_user_tg` and the 3TC super-state nests its view) found the `playing` row
+and ran the ordinary forfeiture: coins plus five gems, and a two-sided result
+over a three-sided match. The same query also never found the third captain,
+whose id is only in `user3_id`, so p3 was told they had no active match while
+one was blocking them. `handlers/match.py::endmatch_handler` now adds
+`user3_id` to that lookup and hands a 3TC match to `threetc_end_handler`, which
+abandons it with no fine. Checked on the live state first, then the row, so it
+holds whether or not the state is in memory.
+
+### Test results
+
+- `tests/test_threetc_engine.py` → **25 passed** (was 23).
+- `tests/test_threetc_unranked_isolation.py` (NEW, 6 tests) → **6 passed**; all
+  six fail with the filter removed.
+- `tests/test_threetc_play.py` → **35 passed** (was 32); the three new
+  `GenericEndMatchTests` all fail without the dispatch.
+- Six 3TC/challenge suites together → **121 passed**.
+- `test_ranked_rivalry_predictions + test_match_controls +
+  test_match_completion_logic` → **62 passed**, nothing disturbed by the new
+  filter or the `/endmatch` branch.
+
+### Pending — four Codex findings still open
+
+1. `tc_start_callback` does not recheck chat/captain availability before
+   creating the row, and the `tc_draft_*` draft is invisible to the existing
+   guards, so a captain who joins another game during setup lands in two.
+2. `_write_result` swallows its exception while `_finish` cleans up
+   unconditionally: a transient failure leaves the row `playing` with no state,
+   blocking all three captains beyond the reach of `/3tcresume` and `/3tcend`.
+   `_write_forfeit` has the same shape.
+3. `/3tc @ana @bo` feeds the mentions to `_parse_args`, which reads `@ana` as a
+   league key and rejects `@bo`; the reservation loop also handles only
+   `text_mention`, not ordinary `@username` entities.
+4. (then) re-run the full guard set and reply on the Codex threads.
+
+---
+
 ## 2026-12-20 — 3TC: Codex review on PR #662, fixes 1-2 of 8
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Codex left 8 findings (1 P1,

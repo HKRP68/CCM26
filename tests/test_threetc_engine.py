@@ -317,6 +317,60 @@ class CardDataTests(unittest.TestCase):
         self.assertTrue(all(l["batted"] for l in data["lines"]))
 
 
+class BowlingPoolTests(unittest.TestCase):
+    """Each bowling captain keeps their own predictability history.
+
+    ``cipl_match.approach_context`` prices a repeated bowling approach through
+    ``bowl_repeat``/``last_bowl_approach``. Those live on the view, which the two
+    bowling captains take turns owning, so the pools have to carry them: without
+    that, one captain's pick resets the other's run and a captain inherits
+    repetitions they never chose.
+    """
+
+    def test_each_bowling_captain_sees_only_their_own_repeat_run(self):
+        state = _build(overs=6, seed=7)
+        tc.start_innings(state)
+        plan = {}                      # captain index → the approach they stick to
+        seen = []                      # (captain, repeat they were shown, last pick)
+        for _ in range(5):
+            if tc.is_completed(state) or state["next_action"] != tc.A_PICK_BOWLER:
+                break
+            tc.set_bowling_team_for_current_over(state)
+            view = state["view"]
+            who = view["threetc"]["bowl_now"]
+            plan.setdefault(who, "Attacking" if len(plan) == 0 else "Defensive")
+            seen.append((who, int(view.get("bowl_repeat") or 0),
+                         view.get("last_bowl_approach")))
+            tc.play_over(state, cm.eligible_bowlers(view)[0],
+                         "Balanced", plan[who])
+
+        self.assertGreaterEqual(len(seen), 5, "need both captains twice over")
+        # Every captain is only ever shown their own last pick, never the other's.
+        for who, _run, last in seen:
+            self.assertIn(last, (None, plan[who]),
+                          f"captain {who} was shown {last!r}, which is the other "
+                          f"captain's approach")
+        # And their run climbs instead of being reset by the other captain's over.
+        first = seen[0][0]
+        runs = [run for who, run, _ in seen if who == first]
+        self.assertEqual(runs, sorted(runs),
+                         f"captain {first}'s repeat run went backwards: {runs}")
+        self.assertGreater(max(runs), 0,
+                           "sticking to one approach never built a repeat run")
+
+    def test_a_pool_saved_before_the_fields_existed_still_loads(self):
+        """An in-flight match saved by the previous build has no pooled run."""
+        state = _build(overs=4, seed=11)
+        tc.start_innings(state)
+        view = state["view"]
+        for pool in view["threetc"]["pools"].values():
+            pool.pop("bowl_repeat", None)
+            pool.pop("last_bowl_approach", None)
+        tc._load_bowling_team(view, view["threetc"]["pair"][1])
+        self.assertEqual(view["bowl_repeat"], 0)
+        self.assertIsNone(view["last_bowl_approach"])
+
+
 class RngIsolationTests(unittest.TestCase):
     """A 3TC over draws from its own stream and nobody else's.
 

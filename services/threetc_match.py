@@ -235,6 +235,11 @@ def _fresh_bowl_pool(team):
         "prev_bowler_rid": None,
         "spell_rid": None,
         "spell_units": 0,
+        # The approach-repeat penalty is this captain's own: cipl_match's
+        # approach_context reads bowl_repeat/last_bowl_approach to price
+        # predictability, so the two bowling captains must not share one run.
+        "bowl_repeat": 0,
+        "last_bowl_approach": None,
         "identity": {
             "team_id": team["team_id"],
             "user_tg": team["user_tg"],
@@ -319,6 +324,8 @@ def _snapshot_bowling_team(view):
     pool["prev_bowler_rid"] = view.get("prev_bowler_rid")
     pool["spell_rid"] = view.get("spell_rid")
     pool["spell_units"] = view.get("spell_units", 0)
+    pool["bowl_repeat"] = int(view.get("bowl_repeat") or 0)
+    pool["last_bowl_approach"] = view.get("last_bowl_approach")
 
 
 def _load_bowling_team(view, team_idx):
@@ -332,6 +339,9 @@ def _load_bowling_team(view, team_idx):
     view["prev_bowler_rid"] = pool["prev_bowler_rid"]
     view["spell_rid"] = pool["spell_rid"]
     view["spell_units"] = pool["spell_units"]
+    # .get for a state saved before these were pooled.
+    view["bowl_repeat"] = int(pool.get("bowl_repeat") or 0)
+    view["last_bowl_approach"] = pool.get("last_bowl_approach")
     view["bowl_team_id"] = ident["team_id"]
     view["bowl_user_tg"] = ident["user_tg"]
     view["bowl_team_name"] = ident["name"]

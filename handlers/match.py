@@ -2242,6 +2242,7 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Find active match for this user
     mid = None
     practice_super_over = False
+    threetc = False
     for k, v in context.bot_data.items():
         if k.startswith("ms_") and isinstance(v, dict):
             if v.get("bat_user_tg") == tg.id or v.get("bowl_user_tg") == tg.id:
@@ -2254,13 +2255,20 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if _u:
                 _m = (_session.query(Match)
                       .filter(Match.status.in_(("playing", "in_progress")),
-                              or_(Match.user1_id == _u.id, Match.user2_id == _u.id))
+                              or_(Match.user1_id == _u.id,
+                                  Match.user2_id == _u.id,
+                                  # 3TC's third captain is in a column of their
+                                  # own; without this they are told they have no
+                                  # active match while one is blocking them.
+                                  Match.user3_id == _u.id))
                       .order_by(Match.id.desc())
                       .first())
                 if _m:
                     mid = _m.id
-                    from services.match_outcome import TYPE_SUPER_OVER
+                    from services.match_outcome import (TYPE_SUPER_OVER,
+                                                        TYPE_THREETC)
                     practice_super_over = _m.match_type == TYPE_SUPER_OVER
+                    threetc = _m.match_type == TYPE_THREETC
         except Exception:
             logger.exception("endmatch DB fallback failed")
         finally:
@@ -2273,6 +2281,16 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     s_prompt = _gs(context, mid)
+    # 3-Team Cricket is unranked and has three captains. The forfeiture path
+    # below charges coins and gems and writes a two-sided result, so it must not
+    # run here: /3tcend abandons the match with no fine, which is what this mode
+    # advertises. Checked on the live state first (a 3TC super-state carries
+    # mode "threetc"), then on the row, because the state may not be in memory.
+    from services.match_outcome import TYPE_THREETC
+    if threetc or (s_prompt or {}).get("mode") == TYPE_THREETC:
+        from handlers.threetc_play import threetc_end_handler
+        await threetc_end_handler(update, context)
+        return
     balls = _match_balls_bowled(s_prompt)
     restored = bool((s_prompt or {}).get("restored_from_forfeit"))
     est_fine = 0 if restored else balls * ENDMATCH_FINE_PER_BALL
