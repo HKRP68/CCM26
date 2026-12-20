@@ -165,6 +165,9 @@ class _NoRewindCase(unittest.TestCase):
         self.db = _DB()
         patches = [
             mock.patch.object(store, "get_session", lambda: _Session(self.db)),
+            # Our fake DB only models MatchState. The lifecycle guard reads
+            # Match separately and must see the live game under test.
+            mock.patch.object(cp, "_match_row_status", return_value="playing"),
             # No real sleeping between save retries / flushes.
             mock.patch.object(cp, "CIPL_SAVE_RETRY_DELAYS", (0,)),
             mock.patch.object(cp, "CIPL_FLUSH_FIRST_DELAY", 0.01),
@@ -651,7 +654,8 @@ class StartupSweepTests(unittest.TestCase):
             (5, A_PICK_BAT_APPROACH, "not json"),
         ]
         session = mock.MagicMock()
-        session.query.return_value.order_by.return_value.all.return_value = rows
+        query = session.query.return_value.join.return_value.filter.return_value
+        query.order_by.return_value.all.return_value = rows
         with mock.patch("database.get_session", lambda: session):
             self.assertEqual(hb._live_cipl_match_ids(), [1])
 

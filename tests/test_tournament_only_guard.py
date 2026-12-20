@@ -333,6 +333,17 @@ class LiveEventExemptionTests(unittest.TestCase):
                 self.assertTrue(self._action(f"/{command} {token}", command).tournament)
         self.assertTrue(self._action("/rcl event-7", "rcl").tournament)
 
+    def test_recovery_checks_the_3tc_row_before_an_unrelated_live_event(self):
+        match = Match(user1_id=71, user2_id=72, user3_id=self.actor.id, status="playing",
+                      chat_id=-10, match_type="threetc")
+        self.session.add(match)
+        self.session.flush()
+        for cmd in ("rcl", "resumecl", "resume", "r", "3tcresume", "r3tc"):
+            action = self._action("/" + cmd, cmd)
+            self.assertEqual(action.match_id, match.id)
+            self.assertFalse(action.tournament)
+        self.assertTrue(self._action("/rcl event-7", "rcl").tournament)
+
     def test_a_plain_match_id_is_still_checked(self):
         """The token exemption must not swallow an ordinary match id."""
         action = self._action("/rcl 55", "rcl")

@@ -411,8 +411,8 @@ async def _prompt_bowler(context, mid, state, first=False):
                                           extra_prompt=_decision_lines(state))
     rows = rows + [[InlineKeyboardButton(
         f"🎳 {_bowl_team_label(state)} bowl this over", callback_data="tcp_noop")]]
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_CIPL_BOWLER)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_CIPL_BOWLER)
 
 
 def _bowl_team_label(state):
@@ -424,8 +424,8 @@ async def _prompt_bowl_approach(context, mid, state):
     text, rows, blocks = cp.approach_prompt(
         view, False, _button(mid, "bowlapp"),
         extra_prompt=_decision_lines(state))
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_BOWL_APPROACH)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_BOWL_APPROACH)
 
 
 async def _prompt_bat_approach(context, mid, state):
@@ -433,16 +433,16 @@ async def _prompt_bat_approach(context, mid, state):
     text, rows, blocks = cp.approach_prompt(
         view, True, _button(mid, "batapp"),
         extra_prompt=_decision_lines(state))
-    await _deliver(context, mid, state, text, rows, blocks,
-                   next_action=A_PICK_BAT_APPROACH)
+    return await _deliver(context, mid, state, text, rows, blocks,
+                          next_action=A_PICK_BAT_APPROACH)
 
 
 async def _prompt_new_batsman(context, mid, state, summary=None):
     view = _sync_view(state)
     text, rows = cp.new_batsman_prompt(view, _button(mid, "newbat"),
                                        summary=summary)
-    await _deliver(context, mid, state, text, rows, None,
-                   next_action=A_PICK_CIPL_NEW_BATSMAN)
+    return await _deliver(context, mid, state, text, rows, None,
+                          next_action=A_PICK_CIPL_NEW_BATSMAN)
 
 
 async def _deliver(context, mid, state, text, rows, blocks, *, next_action):
@@ -461,9 +461,10 @@ async def _deliver(context, mid, state, text, rows, blocks, *, next_action):
     except Exception:
         logger.exception("3tc: could not show the %s prompt for match %s",
                          next_action, mid)
-        return
+        return False
     # The message id lives on the view, which the save above predates.
     await cp._ss(context, mid, state, next_action=next_action)
+    return True
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -673,8 +674,6 @@ async def _say(context, state, text, reply_markup=None):
 # ════════════════════════════════════════════════════════════════════
 
 async def _innings_break(context, mid, state):
-    from telegram import InlineKeyboardMarkup
-
     data = T.innings_break_card_data(state)
     nxt = data["next_bat_idx"]
     next_team = state["teams"][nxt]
@@ -692,10 +691,16 @@ async def _innings_break(context, mid, state):
         + f" — {first} over{'s' if first != 1 else ''} and "
           f"{second} over{'s' if second != 1 else ''}.",
     ]
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(
+    rows = [[InlineKeyboardButton(
         f"▶️ Start innings {data['innings_no']}",
-        callback_data=f"tcp_next_{mid}_0")]])
-    await _say(context, state, "\n".join(lines), reply_markup=keyboard)
+        callback_data=f"tcp_next_{mid}_0")]]
+    try:
+        await cp._edit_action_message(context, state, "\n".join(lines), rows, extras=False)
+    except Exception:
+        logger.exception("3TC break prompt failed for match %s", mid)
+        return False
+    await cp._ss(context, mid, state, next_action=A_BREAK)
+    return True
 
 
 async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -731,6 +736,8 @@ async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 f"{_team_name(state, nxt)} bat next — their captain starts it.",
                 show_alert=True)
             return
+        state.pop("action_msg_id", None)
+        state.pop("over_msg_ids", None)
         T.start_innings(state)
         await query.answer("Let's go.")
         try:
@@ -886,60 +893,87 @@ def _write_result(mid, state):
 # ════════════════════════════════════════════════════════════════════
 
 async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                                 mid=None):
-    """``/3tcresume`` — put the current prompt back on screen.
-
-    CIPL's automatic recovery gates on ``mode == "cipl_approach"``, so a 3TC
-    match that lost its picker (a deleted message, a restart) needs this.
-
-    ``mid`` is for the shared resume commands (``/rcl``, ``/resume``): they
-    resolve the match first — by a typed id, or the one live in this chat — and
-    hand it over here, so ``/rcl <MatchId>`` can reach a 3TC game in another
-    chat that a search of *this* chat never would. Without it the match is
-    resolved from the chat the command was typed in, exactly as ``/3tcresume``
-    always has.
-    """
+                                  *, mid=None):
+    """Re-present a saved 3TC turn, always in the match's original group."""
     message = update.effective_message
     chat = update.effective_chat
-    if message is None or chat is None:
+    user = update.effective_user
+    if message is None or chat is None or user is None:
         return
     if mid is None:
-        mid = await _match_in_chat(chat.id)
+        args = getattr(context, "args", None)
+        if args:
+            mid = cp._parse_match_id(args[0])
+            if mid is None:
+                await message.reply_text("Use /3tcresume or /3tcresume followed by the match ID.")
+                return
+            if not is_threetc_state(await cp._gs(context, mid)):
+                await message.reply_text("No 3-Team Cricket match found for that ID.")
+                return
+        else:
+            mid = await _match_in_chat(chat.id)
     if mid is None:
         await message.reply_text("No 3-Team Cricket match is running here.")
         return
-    async with get_match_lock(mid):
+    lock = get_match_lock(mid)
+    try:
+        await asyncio.wait_for(lock.acquire(), timeout=cp.RCL_LOCK_TIMEOUT)
+    except asyncio.TimeoutError:
+        await message.reply_text(f"3TC #{mid} is still finishing a step. Please retry shortly.")
+        return
+    try:
         state = await cp._gs(context, mid)
         if not is_threetc_state(state):
             await message.reply_text("No 3-Team Cricket match is running here.")
             return
-        if side_for_user(state, update.effective_user.id) is None:
+        if side_for_user(state, user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
             return
-        # Resumed from a different chat (``/rcl <MatchId>``): every prompt below
-        # posts to the match's own chat, so tell the caller where it landed.
-        if int(state.get("chat_id") or 0) != int(chat.id):
-            await message.reply_text(
-                f"🔄 Resuming 3-Team Cricket match #{mid} — the prompt was "
-                "re-sent in that match's chat.")
-        if T.is_completed(state):
-            # Retry a rolled-back outcome through the same archive/delivery path.
-            await _finish(context, mid, state)
+        if await _settled_elsewhere(context, mid):
+            await message.reply_text(f"3TC #{mid} is already over.")
             return
-        if state.get("view") is None:
-            await _innings_break(context, mid, state)
+        wait = cp._rcl_cooldown_left(context, mid)
+        if wait:
+            await message.reply_text(f"Please wait {wait}s before resuming 3TC #{mid} again.")
             return
-        # A fresh message, not an edit: the old one may be gone.
-        state["view"]["action_msg_id"] = None
-        action = state.get("next_action")
-        if action == A_PICK_BOWL_APPROACH:
-            await _prompt_bowl_approach(context, mid, state)
-        elif action == A_PICK_BAT_APPROACH:
-            await _prompt_bat_approach(context, mid, state)
-        elif action == A_PICK_CIPL_NEW_BATSMAN:
-            await _prompt_new_batsman(context, mid, state)
+        try:
+            if T.is_completed(state):
+                # Retry a rolled-back outcome through the same archive/delivery path.
+                await _finish(context, mid, state)
+                return
+            delivered = await _restore_prompt(context, mid, state)
+        except Exception:
+            logger.exception("3TC recovery failed for match %s", mid)
+            delivered = False
+        if not delivered:
+            context.bot_data.pop(f"rcl_cd_{mid}", None)
+            await message.reply_text(f"Could not restore 3TC #{mid}. Please retry /rcl {mid}.")
+            return
+        if chat.id != state["chat_id"]:
+            await message.reply_text(f"3TC #{mid} resumed in that match's chat.")
         else:
-            await _prompt_bowler(context, mid, state, first=True)
+            prompt = (state.get("view") or state).get("action_msg_id")
+            await message.reply_text(f"🏏 3TC #{mid} · Current turn",
+                                     reply_to_message_id=prompt, allow_sending_without_reply=True)
+    finally:
+        lock.release()
+
+
+async def _restore_prompt(context, mid, state):
+    # Keep the saved message ID. The shared editor replaces a deleted picker
+    # and otherwise updates the current one without leaving two live keyboards.
+    if state.get("view") is None:
+        return await _innings_break(context, mid, state)
+    action = state.get("next_action")
+    if action == A_PICK_BOWL_APPROACH:
+        return await _prompt_bowl_approach(context, mid, state)
+    if action == A_PICK_BAT_APPROACH:
+        return await _prompt_bat_approach(context, mid, state)
+    if action == A_PICK_CIPL_NEW_BATSMAN:
+        return await _prompt_new_batsman(context, mid, state)
+    if action == A_PICK_CIPL_BOWLER:
+        return await _prompt_bowler(context, mid, state, first=True)
+    return False
 
 
 def side_for_user(state, tg_id):

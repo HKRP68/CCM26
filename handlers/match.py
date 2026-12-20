@@ -4498,7 +4498,7 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     found_mid = None
     for k, v in list(context.bot_data.items()):
         if (k.startswith("ms_") and isinstance(v, dict) and v.get("chat_id") == cid
-                and v.get("mode") != "cipl_approach"):
+                and v.get("mode") not in ("cipl_approach", "threetc")):
             try:
                 found_mid = int(k.split("_", 1)[1])
                 break

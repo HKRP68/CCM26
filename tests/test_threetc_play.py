@@ -746,13 +746,94 @@ class CommandTests(unittest.TestCase):
         msg = MagicMock()
         msg.text = text
         msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
-        upd.effective_message = msg
+        upd.effective_message = upd.message = msg
         upd.effective_chat.id = CHAT_ID
         upd.effective_chat.type = "supergroup"
         upd.effective_user.id = tg_id
         upd.effective_user.username = NAMES.get(tg_id, "x").lower()
         upd.effective_user.first_name = NAMES.get(tg_id, "X")
         return upd, msg
+
+    def test_rcl_reloads_the_batting_pick_after_a_restart_for_third_captain(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        match = _Match(self)
+        match.play_over()
+        bowl = match.bowl_tg()
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        match.tap("bowlapp", 0, bowl)
+        before = match.view
+        score = before["total_runs"], before["total_wickets"], before["current_over"]
+        match.ctx = _context()
+        upd, msg = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertTrue(match.ctx.bot.sent)
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        after = match.view
+        self.assertEqual(score, (after["total_runs"], after["total_wickets"], after["current_over"]))
+        self.assertEqual(before["action_msg_id"], after["action_msg_id"])
+        self.assertEqual(before["current_bowler"], after["current_bowler"])
+        self.assertEqual(before["bowling_approach"], after["bowling_approach"])
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("wait", msg.reply_text.call_args.args[0].lower())
+        self.assertEqual(len(match.ctx.bot.sent), 1)
+
+    def test_resume_from_dm_by_id_replaces_a_deleted_picker_in_the_group(self):
+        from telegram.error import BadRequest
+        from handlers.match import resume_handler
+        match = _Match(self)
+        prev = match.view["action_msg_id"]
+        match.ctx.bot.edit_message_text = AsyncMock(side_effect=BadRequest("Message to edit not found"))
+        match.ctx.args = [f"M#{match.mid}"]
+        upd, msg = self._update(TGS[1], f"/resume M#{match.mid}")
+        upd.effective_chat.id = TGS[1]
+        upd.effective_chat.type = "private"
+        count = len(match.ctx.bot.to)
+        _run(resume_handler(upd, match.ctx))
+        self.assertEqual(match.ctx.bot.to[count:], [CHAT_ID])
+        self.assertNotEqual(match.view["action_msg_id"], prev)
+        self.assertIn(f"#{match.mid}", msg.reply_text.call_args.args[0])
+
+    def test_bare_resume_restores_break_without_running_the_next_innings(self):
+        from handlers.match import resume_handler
+        match = _Match(self, overs=1)
+        match.play_over()
+        match.ctx = _context()
+        upd, _ = self._update(TGS[0], "/r")
+        _run(resume_handler(upd, match.ctx))
+        self.assertIn("BREAK", match.ctx.bot.sent[-1])
+        self.assertIsNone(match.state["view"])
+        self.assertEqual(match.state["current_innings"], 1)
+        match.next_innings(TGS[1])
+        self.assertEqual(match.bat_tg(), TGS[1])
+
+    def test_rcl_rejects_an_outsider_and_a_stale_checkpoint(self):
+        from database import get_session
+        from models import Match
+        match = _Match(self)
+        match.ctx.args = [str(match.mid)]
+        before = len(match.ctx.bot.sent)
+        upd, msg = self._update(999999, "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+        self.assertNotIn(f"rcl_cd_{match.mid}", match.ctx.bot_data)
+        with get_session() as session:
+            session.get(Match, match.mid).status = "completed"
+            session.commit()
+        upd, msg = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertEqual(len(match.ctx.bot.sent), before)
+        self.assertIn("over", msg.reply_text.call_args.args[0])
+        self.assertIsNone(match.state)
+
+    def test_rcl_reports_delivery_failure_and_allows_retry(self):
+        match = _Match(self)
+        upd, msg = self._update(TGS[0], "/rcl")
+        with patch.object(match.play.cp, "_edit_action_message", side_effect=RuntimeError("network")):
+            _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("retry", msg.reply_text.call_args.args[0].lower())
+        before = len(match.ctx.bot.sent)
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
 
     def test_resume_reprompts_the_pending_pick(self):
         from services.match_state_store import A_PICK_BAT_APPROACH

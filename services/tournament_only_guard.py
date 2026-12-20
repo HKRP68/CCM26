@@ -364,6 +364,16 @@ def _continuation_action(session, update, context, command):
         here = [row for row in rows if row.chat_id == chat_id]
         selected = here if len(here) == 1 else rows if len(rows) == 1 else []
         return Action(match_id=selected[0].match_id if selected else None)
+    def threetc_action():
+        row = (session.query(Match.id)
+               .filter(Match.chat_id == chat_id, Match.match_type == "threetc",
+                       Match.status.in_(("active", "playing", "in_progress")))
+               .order_by(Match.id.desc()).first())
+        return Action(match_id=row[0]) if row else None
+
+    if command in ("3tcresume", "r3tc"):
+        return threetc_action() or Action()
+
     # Mirror the live-match router: its most recent cached CIPL state wins,
     # followed by persisted CIPL states. Never let an unrelated row exempt a
     # command that will actually act on a different casual match.
@@ -377,12 +387,16 @@ def _continuation_action(session, update, context, command):
     rows = (session.query(Match, MatchState)
              .join(MatchState, MatchState.match_id == Match.id)
              .filter(Match.chat_id == chat_id,
-                     Match.status.in_(("playing", "active", "toss", "selecting")))
+                     Match.status.in_(("playing", "active", "in_progress", "toss", "selecting")))
              .order_by(Match.id.desc()).all())
     for match, saved_state in rows:
         state = json.loads(saved_state.state_json)
         if state.get("mode") == "cipl_approach":
             return Action(record=state, match_id=match.id)
+    if command in ("rcl", "resumecl", "resume", "r"):
+        action = threetc_action()
+        if action:
+            return action
     if command in ("resume", "r"):
         for prefix in ("so_", "ms_"):
             for key, state in context.bot_data.items():

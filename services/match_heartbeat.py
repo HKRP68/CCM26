@@ -128,6 +128,10 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             # regular-match logic below doesn't understand their actions, so
             # they get their own recovery — it resumes them exactly the way
             # /rcl does, instead of leaving that to a captain.
+            # A 3TC turn belongs to a specific captain. Its manual /rcl path
+            # owns recovery, including the break between three innings.
+            if mem.get("mode") == "threetc":
+                continue
             if mem.get("mode") == "cipl_approach":
                 await _recover_cipl(context, mid)
                 continue

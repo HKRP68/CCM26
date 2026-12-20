@@ -1,3 +1,28 @@
+## 2026-12-21 — Reliable match controls on top of merged #664
+
+- Based on main 1c399649. handlers/threetc_play.py reuses the saved picker or
+  break, replaces deleted messages, checks captain and lifecycle under a
+  bounded lock, reports failures and shares the /rcl cooldown. handlers/match.py
+  and services/match_heartbeat.py keep 3TC out of the classic renderer and
+  auto-play. services/tournament_only_guard.py checks the actual 3TC row.
+  handlers/cipl_play.py retains the cooldown and safely clears a finished
+  second innings with a stale pointer without paying twice.
+- tests/test_threetc_play.py and tests/test_tournament_only_guard.py check
+  restart, break, cross-chat, failure, stale state, cooldown and permissions.
+  tests/test_cipl_no_rewind.py, tests/test_match_stall_recovery.py and
+  tests/test_over_limit_resume.py now supply live status to their fake
+  databases and model the current heartbeat query. Explicit missing or
+  paused status still blocks a resume.
+- Same local SQLite and PYTHONPATH setup as the league switch entry, plus
+  python -m pip install -q --target ../testdeps socksio --retries 1
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  gave 345 passed and 16 failed on untouched main, 368 passed after changes.
+  The two unrelated Live Event media and browser tests were deselected in both
+  runs after failing in the earlier checkout (media assertion and missing
+  Chromium). No live Telegram or production data used.
+- Next implement the supplied Solidarity Cup format and add three-captain
+  live info and history. Retain the old format for existing saved games.
+
 ## 2026-12-20 — 3TC decision card heading: real innings number
 
 **Completed.** The decision-card heading read "Innings 1 · Powerplay" in every

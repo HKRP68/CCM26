@@ -3440,6 +3440,12 @@ async def _resume_locked(context, mid, only_if_stalled=False, allow_quarantined=
         return False
     # Always confirm persisted lifecycle before resuming, including auto recovery.
     status = await asyncio.to_thread(_match_row_status, mid)
+    if (status == "completed" and state.get("innings") == 2
+            and not _super_over_active(context, mid) and _innings_quota_used(state)
+            and await _get_next_action(context, mid) != A_COMPLETED):
+        # The result landed but the saved pointer still names the last pick.
+        # Only run terminal cleanup. Never settle or pay a completed game twice.
+        return await _resume_finished_innings(context, mid, state, settled_status=status)
     if status not in ("active", "playing", "in_progress") and not (
             status == "completed" and await _get_next_action(context, mid) == A_COMPLETED):
         _cancel_timer(context, mid)
@@ -3537,7 +3543,7 @@ def _rcl_stage(context, mid, stage):
     logger.debug("CIPL recovery match=%s stage=%s", mid, stage)
 
 
-async def _resume_finished_innings(context, mid, state):
+async def _resume_finished_innings(context, mid, state, *, settled_status=None):
     """Resume a match whose innings is over but whose end handler didn't finish.
 
     Innings 1 → run the innings break (which starts the chase from over 1).
@@ -3555,7 +3561,7 @@ async def _resume_finished_innings(context, mid, state):
         return latest.get("prompt_delivered") is not False
 
     _rcl_stage(context, mid, "verify final match status")
-    status = await asyncio.to_thread(_match_row_status, mid)
+    status = settled_status or await asyncio.to_thread(_match_row_status, mid)
     if status in ("completed", "abandoned", "cancelled"):
         if state.get("tournament_id"):
             from handlers.tournament_recovery import has_final_card
@@ -3625,14 +3631,16 @@ def _rcl_cooldown_left(context, mid):
 
 
 def _captain_matches_elsewhere(context, tg_id, cid):
-    """Ids of live /cipl matches in other chats where ``tg_id`` is a captain."""
+    """Live /rcl matches in other chats where ``tg_id`` is a captain."""
     if tg_id is None:
         return []
     mids = []
     for k, v in list(context.bot_data.items()):
         if (isinstance(k, str) and k.startswith("ms_") and isinstance(v, dict)
-                and is_cipl_state(v) and v.get("chat_id") != cid
-                and tg_id in (v.get("bat_user_tg"), v.get("bowl_user_tg"))):
+                and v.get("chat_id") != cid and tg_id is not None
+                and ((is_cipl_state(v) and tg_id in (v.get("bat_user_tg"), v.get("bowl_user_tg")))
+                     or (v.get("mode") == "threetc" and
+                         any(t.get("user_tg") == tg_id for t in v.get("teams", ()))))):
             try:
                 mids.append(int(k.split("_", 1)[1]))
             except (ValueError, IndexError):
@@ -3789,7 +3797,7 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                    lock_timeout=RCL_LOCK_TIMEOUT, allow_quarantined=True)
             if ok is None:
                 await update.message.reply_text(
-                    f"Match #{found_mid}: another match step holds the lock. "
+                    f"Match #{found_mid}: the current match step is still finishing. "
                     "No duplicate recovery was started. Do not clear the match.")
                 return
             if not ok:
@@ -3836,7 +3844,7 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Error type: {type(exc).__name__}\n"
                 "Official accounting may already have committed. Do not clear or replay the match.")
         finally:
-            context.bot_data.pop(f"rcl_cd_{found_mid}",None)
+            # Keep the shared five-second cooldown after a fast recovery.
             context.bot_data.pop(stage_key,None)
 
     task=asyncio.create_task(run_manual_recovery(),name=task_key)
@@ -3886,7 +3894,7 @@ async def _find_cipl_match_in_chat(context, cid):
         try:
             rows = (session.query(Match)
                     .filter(Match.chat_id == cid,
-                            Match.status.in_(("playing", "active", "toss", "selecting")))
+                            Match.status.in_(("playing", "active", "in_progress", "toss", "selecting")))
                     .order_by(Match.id.desc())
                     .all())
             return [m.id for m in rows]
