@@ -2289,7 +2289,10 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from services.match_outcome import TYPE_THREETC
     if threetc or (s_prompt or {}).get("mode") == TYPE_THREETC:
         from handlers.threetc_play import threetc_end_handler
-        await threetc_end_handler(update, context)
+        # Hand over the match this command already resolved: it was found by
+        # user, so it is the right one even when /endmatch was typed in DM,
+        # where a search of the chat would find nothing.
+        await threetc_end_handler(update, context, mid=mid)
         return
     balls = _match_balls_bowled(s_prompt)
     restored = bool((s_prompt or {}).get("restored_from_forfeit"))

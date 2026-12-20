@@ -1,3 +1,107 @@
+## 2026-12-20 — 3TC: CodeRabbit fixes 4-6 of 10 (launch save, cleanup, races)
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Three more of the ten, all
+verified real first and all confirmed to fail their new tests when reverted.
+
+### Completed
+
+**The opening state save was allowed to fail.** `begin_threetc_match` saved with
+`force=True`, which permits the insert but *tolerates* a failed write: `cp._ss`
+schedules a retry and returns, so three captains would be shown a bowler picker
+for a match whose state never reached the database — and the next save would
+come back `SAVE_GONE` and drop the in-memory copy with it. `initial=True` is the
+flag that demands the write succeed (that is what /cipl's own launch passes).
+
+- `initial=True`, inside `get_match_lock(match_id)` as /cipl does, so recovery
+  jobs and captain callbacks cannot see the match before its first picker is up.
+- New `_abandon_unstarted(mid)`: `_build_match` has already committed the row,
+  so a failed save has to release it. Left `playing` it would block all three
+  captains out of every other match, and `_launch_blocker` would refuse the
+  retry `tc_start_callback` offers. Best effort by design — the caller is
+  already handling a failure and must not have its message replaced by a
+  traceback.
+
+**A settled row could still leave its live state behind.** `cp._gs` reconciles
+against `MatchState`, not `Match.status`, so a state that outlives a completed
+row is a match every handler still believes is live. If the abandonment reply
+(or the result card) raised *after* a successful write, `cleanup_state` was
+skipped.
+
+- `_finish`, `threetc_end_handler` and `/3tcresume`'s completed branch now post
+  their card inside `try:` with `cleanup_state` in `finally` — and only on the
+  path where the write **succeeded**. A failed write still keeps the state, as
+  `WriteFailureTests` requires.
+- `/3tcend` from elsewhere now also announces in the match's own chat: ended
+  from a DM, a reply alone left the other two captains watching a finished game.
+
+**`/endmatch` lost the match id on the way to the 3TC handler.** `/endmatch`
+resolves the match by *user*, so in a DM it holds the group's match — but
+`threetc_end_handler` started by re-resolving from the chat it was called in and
+answered "No 3-Team Cricket match is running here".
+
+- `threetc_end_handler(update, context, mid=None)`; `handlers/match.py` passes
+  the id it already resolved. The captain check (`side_for_user`) is unchanged
+  and still the thing that authorises the end.
+
+**Two taps, two turns.** Telegram delivers a double tap as two updates and PTB
+runs them concurrently, so any mutation that decides *whose turn it is* must
+land before the handler's first await.
+
+- `tc_team_callback` wrote the franchise, awaited `query.answer`, and only then
+  advanced the turn — so a second tap still read the turn as that captain's: it
+  could overwrite the franchise just picked, and each tap advanced the turn
+  once, skipping the next captain entirely. The write and the advance are now
+  one synchronous step before any await.
+- `tc_start_callback` left the phase at `READY` across two awaits (the answer and
+  the threaded availability check) and set `PHASE_DONE` only afterwards, so two
+  Start taps could both pass and launch two matches for the same three captains.
+  It now claims the draft (`PHASE_DONE`) immediately and hands it back to
+  `READY` on every path that does not launch.
+
+### Modified files
+
+- `handlers/threetc_play.py` — `initial=True` under the match lock,
+  `_abandon_unstarted`, `finally` cleanup in all three terminal paths, the
+  `mid=` parameter, the match-chat announcement.
+- `handlers/threetc.py` — mutation-before-await in `tc_team_callback` and
+  `tc_start_callback`.
+- `handlers/match.py` — passes the resolved `mid` to `threetc_end_handler`.
+- `tests/test_threetc_play.py` — `_Bot` records the chat of each send; new
+  `LaunchSaveTests` (1) and `TerminalCleanupTests` (3).
+- `tests/test_threetc_lobby.py` — `_both` (concurrent handlers on one loop),
+  `_slow_query` (an `answer` that actually yields), new `DoubleTapTests` (3).
+
+### Test results
+
+```
+. .venv/bin/activate
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_play.py        # 43 passed (was 39)
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_lobby.py       # 44 passed (was 41)
+```
+
+Reverted each fix in turn: `LaunchSaveTests` and
+`TerminalCleanupTests::test_a_failed_reply_still_clears_an_abandoned_match` fail
+with `force=True` / the cleanup outside `finally`; both `DoubleTapTests` races
+fail with the old mutation order (one tap launched twice, one skipped a
+captain). `AsyncMock` does not suspend, which is why `_slow_query` exists — with
+a plain `AsyncMock` the race cannot be reproduced in a test at all.
+
+### Pending
+
+Four CodeRabbit findings remain: the two other two-player history views
+(`handlers/profile.py`, `services/miniapp_clubhouse.py` — already fixed in the
+working tree, tests pending), the "0 runs clear" wording on a win decided by
+wickets or balls (fixed, tests pending), and the weak interleaving test (fixed).
+
+### Exact next implementation step
+
+Add the tests for those three, then run the protected CIPL baseline and the
+broad sweep again before replying on the ten threads.
+
+---
+
 ## 2026-12-20 — 3TC: CodeRabbit review on PR #662, fixes 1-3 of 10 (access + menu)
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. CodeRabbit raised **10 new

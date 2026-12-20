@@ -148,6 +148,7 @@ class _Bot:
 
     def __init__(self):
         self.sent = []
+        self.to = []            # the chat each send_message went to
         self._next_id = 100
         # PTB reads bot.defaults when parsing a Message; the catch-all below
         # would otherwise hand it a function and break the rich-message path.
@@ -156,6 +157,7 @@ class _Bot:
     async def send_message(self, chat_id, text, **kwargs):
         self._next_id += 1
         self.sent.append(text)
+        self.to.append(chat_id)
         return MagicMock(message_id=self._next_id)
 
     async def edit_message_text(self, text, **kwargs):
@@ -954,3 +956,148 @@ class GenericEndMatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LaunchSaveTests(unittest.TestCase):
+    """The opening save must land before any captain is shown a button.
+
+    ``force=True`` permits the insert but tolerates a failed write: it schedules
+    a retry and returns, which would post a bowler picker for a match whose
+    state never reached the database — and the next save would come back
+    SAVE_GONE and take the in-memory copy with it. ``initial=True`` is the flag
+    that demands success, and /cipl's own launch uses it.
+    """
+
+    @staticmethod
+    def _row(mid):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = session.get(Match, mid)
+            return row.status if row else None
+        finally:
+            session.close()
+
+    @staticmethod
+    def _latest_match_id():
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = (session.query(Match).order_by(Match.id.desc()).first())
+            return int(row.id) if row else None
+        finally:
+            session.close()
+
+    def test_a_failed_opening_save_raises_and_releases_the_row(self):
+        from handlers import threetc_play as play
+        from services.match_state_store import SAVE_FAILED
+
+        ctx = _context()
+        draft = _draft()
+        real = play.cp._persist
+
+        async def failing(*_a, **_k):
+            return SAVE_FAILED
+
+        play.cp._persist = failing
+        try:
+            with self.assertRaises(RuntimeError):
+                _run(play.begin_threetc_match(ctx, draft, MagicMock()))
+        finally:
+            play.cp._persist = real
+
+        mid = self._latest_match_id()
+        # _build_match has already committed the row, so leaving it "playing"
+        # would block all three captains out of every other match for good —
+        # and _launch_blocker would then refuse the retry the caller offers.
+        self.assertEqual(self._row(mid), "abandoned")
+        self.assertIsNone(_run(play.cp._gs(ctx, mid)),
+                          "no state should survive a launch that failed")
+        # Nothing was promised to the chat: no picker, no announcement.
+        self.assertFalse([t for t in ctx.bot.sent if "bowler" in t.lower()],
+                         f"a picker was posted anyway: {ctx.bot.sent}")
+
+
+class TerminalCleanupTests(unittest.TestCase):
+    """A settled row must never leave its live state behind.
+
+    ``cp._gs`` reconciles against ``MatchState``, not ``Match.status``, so a
+    state that outlives a completed row is a match every handler still believes
+    is live. Cleanup therefore runs in ``finally`` once the write has landed —
+    and only then: a *failed* write must keep the state, which
+    ``WriteFailureTests`` covers.
+    """
+
+    def _update(self, tg_id, text, chat_id=CHAT_ID, chat_type="supergroup"):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.text = text
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.message = msg
+        upd.effective_chat.id = chat_id
+        upd.effective_chat.type = chat_type
+        upd.effective_user.id = tg_id
+        upd.effective_user.username = NAMES.get(tg_id, "x").lower()
+        upd.effective_user.first_name = NAMES.get(tg_id, "X")
+        return upd, msg
+
+    @staticmethod
+    def _row(mid):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = session.get(Match, mid)
+            return row.status if row else None
+        finally:
+            session.close()
+
+    def test_a_failed_reply_still_clears_an_abandoned_match(self):
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        upd, msg = self._update(TGS[1], "/3tcend")
+        msg.reply_text = AsyncMock(side_effect=RuntimeError("telegram down"))
+
+        with self.assertRaises(RuntimeError):
+            _run(play.threetc_end_handler(upd, match.ctx))
+
+        self.assertEqual(self._row(mid), "completed")
+        self.assertIsNone(_run(play.cp._gs(match.ctx, mid)),
+                          "the state outlived its settled row")
+
+    def test_endmatch_from_a_dm_ends_the_match_it_resolved(self):
+        """/endmatch finds the match by USER, so from a DM it holds the right
+        id while a search of that chat would find nothing. It hands the id
+        over; the handler must use it instead of re-searching."""
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        dm_id = TGS[0]                      # a private chat with the captain
+        upd, msg = self._update(TGS[0], "/endmatch", chat_id=dm_id,
+                                chat_type="private")
+        _run(play.threetc_end_handler(upd, match.ctx, mid=mid))
+
+        self.assertEqual(self._row(mid), "completed")
+        said = " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
+        self.assertIn("abandoned", said)
+        # The other two captains are in the group, not the DM.
+        self.assertIn(CHAT_ID, match.ctx.bot.to,
+                      "the group was never told the match was over")
+
+    def test_without_the_id_a_dm_still_reports_nothing_running(self):
+        """The fallback is unchanged: /3tcend typed in a DM has no match."""
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        upd, msg = self._update(TGS[0], "/3tcend", chat_id=TGS[0],
+                                chat_type="private")
+        _run(play.threetc_end_handler(upd, match.ctx))
+        said = " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
+        self.assertIn("No 3-Team Cricket match", said)
+        self.assertEqual(self._row(match.mid), "playing")

@@ -829,3 +829,126 @@ class LaunchGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+async def _both(first, second):
+    """Run two handler coroutines concurrently on one loop, as PTB would.
+
+    ``_run`` is ``asyncio.run``, so ``gather`` has to be called from inside the
+    coroutine it starts rather than before it.
+    """
+    return await asyncio.gather(first, second)
+
+
+def _slow_query(data, from_id):
+    """A query whose ``answer`` actually yields to the event loop.
+
+    ``AsyncMock`` returns without suspending, so a second tap could never
+    interleave with the first in a test even where the live bot lets it: the
+    real ``answer`` is a network call. One ``sleep(0)`` is the smallest faithful
+    stand-in, and it is enough — a handler that mutates the draft after
+    answering has handed the loop over by then.
+    """
+    q = _query(data, from_id)
+
+    async def answer(*_a, **_k):
+        q.answered.append((_a, _k))
+        await asyncio.sleep(0)
+
+    q.answered = []
+    q.answer = answer
+    return q
+
+
+class DoubleTapTests(unittest.TestCase):
+    """Two taps on one button must not get two turns.
+
+    Telegram will happily deliver a double tap as two updates, and PTB runs
+    them concurrently. Every mutation that decides *whose turn it is* therefore
+    has to land before the handler's first await, or the second tap re-reads
+    the old turn and acts on it.
+    """
+
+    def setUp(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            session.query(Match).delete()
+            session.commit()
+        finally:
+            session.close()
+
+    def test_two_taps_on_the_franchise_picker_do_not_skip_the_next_captain(self):
+        import handlers.threetc as tc
+
+        lobby = _Lobby(self)
+        lobby.join(P2_TG)
+        lobby.join(P3_TG)
+        lobby.source(tc.SRC_LEAGUE)
+        draft = lobby.draft
+        self.assertEqual(draft["turn"], "p1")
+        teams = list(draft["teams"])
+
+        q1 = _slow_query(f"tc_team_{lobby.did}_0", HOST_TG)
+        q2 = _slow_query(f"tc_team_{lobby.did}_1", HOST_TG)
+        _run(_both(
+            tc.tc_team_callback(MagicMock(callback_query=q1), lobby.ctx),
+            tc.tc_team_callback(MagicMock(callback_query=q2), lobby.ctx)))
+
+        # One pick for the host, and the turn moved on exactly once. The old
+        # order — answer, then advance — let the second tap overwrite the
+        # franchise and advance a second time, so p2 never got to pick at all.
+        self.assertEqual(draft["p1_team"], teams[0])
+        self.assertIsNone(draft.get("p2_team"),
+                          "the host's second tap picked for the next captain")
+        self.assertEqual(draft["turn"], "p2",
+                         "the turn skipped a captain on a double tap")
+
+    def test_two_taps_on_start_do_not_launch_two_matches(self):
+        import handlers.threetc as tc
+
+        ctx = _context()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        started = []
+
+        async def fake_begin(_ctx, _draft, _message):
+            started.append(_draft["draft_id"])
+
+        # Patch the launch itself: this is about how many times Start gets
+        # through, not about what it then builds.
+        from handlers import threetc_play as play
+        real = play.begin_threetc_match
+        play.begin_threetc_match = fake_begin
+        try:
+            q1 = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+            q2 = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+            for q in (q1, q2):
+                q.message = _message()
+            _run(_both(
+                tc.tc_start_callback(MagicMock(callback_query=q1), ctx),
+                tc.tc_start_callback(MagicMock(callback_query=q2), ctx)))
+        finally:
+            play.begin_threetc_match = real
+
+        self.assertEqual(len(started), 1,
+                         f"Start ran {len(started)} times for one draft")
+        self.assertEqual(draft["phase"], tc.PHASE_DONE)
+
+    def test_a_blocked_start_hands_the_draft_back(self):
+        """Claiming the draft before the availability check must not strand it:
+        a captain who is busy has to be able to finish and tap Start again."""
+        import handlers.threetc as tc
+
+        ctx = _context()
+        draft, ids = LaunchGuardTests._ready_draft(ctx)
+        LaunchGuardTests._busy(ids[P2_TG], -100999)
+
+        q = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+        q.message = _message()
+        _run(tc.tc_start_callback(MagicMock(callback_query=q), ctx))
+
+        self.assertEqual(draft["phase"], tc.PHASE_READY)
+        said = " ".join(str(c.args[0])
+                        for c in q.message.reply_text.call_args_list)
+        self.assertIn("already in a match", said)

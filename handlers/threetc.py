@@ -780,7 +780,14 @@ async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                            show_alert=True)
         return
 
+    # Claim the franchise AND hand on the turn in one synchronous step, before
+    # the first await. Advancing after ``query.answer`` left a window in which a
+    # second tap still read ``side`` as the current picker: it could overwrite
+    # the franchise just chosen, and each tap then advanced the turn once, so
+    # the captain after them lost their pick entirely.
     draft[f"{side}_team"] = team
+    if _advance_turn(draft) is None:
+        draft["phase"] = PHASE_XI
     session = get_session()
     try:
         # Pin the ChallengeTeam id now, exactly as /cipl does, so every later
@@ -793,8 +800,6 @@ async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         session.close()
 
     await query.answer(f"{team} selected.")
-    if _advance_turn(draft) is None:
-        draft["phase"] = PHASE_XI
     await _render(context, draft, edit_query=query)
 
 
@@ -1183,16 +1188,22 @@ async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                     actor_must_be="p1")
     if not draft:
         return
+    # Claim the draft BEFORE the awaited checks below. _draft_for_cb has just
+    # established the phase is READY, and leaving it READY across an await let a
+    # second Start tap pass the same checks and launch a second match for the
+    # same three captains. PHASE_DONE also stops the expiry job touching it; it
+    # goes back to READY on every path that does not launch.
+    draft["phase"] = PHASE_DONE
     # Re-check now, not just at /3tc and at join: setup is long and nothing is
     # reserved for this draft meanwhile. See _launch_blocker.
     blocker = await asyncio.to_thread(_launch_blocker, draft)
     if blocker:
+        draft["phase"] = PHASE_READY
         await query.answer("Someone is no longer free.", show_alert=True)
         await query.message.reply_text(blocker, parse_mode="HTML",
                                        disable_web_page_preview=True)
         return
     await query.answer("Starting…")
-    draft["phase"] = PHASE_DONE          # stop the expiry job touching it
     try:
         from handlers import threetc_play
         await threetc_play.begin_threetc_match(context, draft, query.message)

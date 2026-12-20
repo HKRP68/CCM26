@@ -133,11 +133,55 @@ async def begin_threetc_match(context, draft, message):
     state["stats_disabled"] = True
 
     T.start_innings(state)
-    await cp._ss(context, match_id, state,
-                 next_action=A_PICK_CIPL_BOWLER, force=True)
+    # ``initial=True``, not merely ``force=True``: force permits the insert but
+    # tolerates a failed write (it schedules a retry and returns), which would
+    # show three captains a bowler picker for a match whose state never reached
+    # the database — and the next save would come back SAVE_GONE and drop the
+    # memory copy with it. initial demands the write succeed, and raises if it
+    # does not. The lock mirrors /cipl's own launch: recovery jobs and captain
+    # callbacks must not see the match before its first picker is in place.
+    #
+    # The Match row is already committed by _build_match at this point, so a
+    # failed save has to put it back: left "playing" it would block all three
+    # captains out of every other match, and _launch_blocker would refuse the
+    # retry the caller offers.
+    try:
+        async with get_match_lock(match_id):
+            await cp._ss(context, match_id, state,
+                         next_action=A_PICK_CIPL_BOWLER, initial=True)
+    except Exception:
+        await asyncio.to_thread(_abandon_unstarted, match_id)
+        raise
     await _clear_setup(context, draft)
     await _announce(context, state)
     await _prompt_bowler(context, match_id, state, first=True)
+
+
+def _abandon_unstarted(mid):
+    """Release a match row whose opening state never saved.
+
+    Best effort by design: the caller is already handling a failure and tells
+    the captains to tap Start again, so a second failure here must not replace
+    that message with a traceback. A row left behind is recoverable by hand
+    (/recovermatch) but blocks the captains meanwhile, which is why this runs
+    at all.
+    """
+    session = get_session()
+    try:
+        match = session.get(Match, mid)
+        if match is None:
+            return
+        match.status = "abandoned"
+        match.completed_at = datetime.utcnow()
+        session.commit()
+    except Exception:
+        logger.exception("3tc: could not release unstarted match %s", mid)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+    finally:
+        session.close()
 
 
 def _build_match(draft):
@@ -588,14 +632,20 @@ async def _finish(context, mid, state):
     :func:`_write_result`.
     """
     saved = await asyncio.to_thread(_write_result, mid, state)
-    await _say(context, state, result_card(state))
     if not saved:
+        await _say(context, state, result_card(state))
         await _say(context, state, _WRITE_FAILED)
         return
+    # Settled, so the state goes whether or not the card is delivered: see
+    # threetc_end_handler for why a state outliving its row is the worse half
+    # of this trade.
     try:
-        cleanup_state(context, mid)
-    except Exception:
-        logger.exception("3tc: could not clear the state of match %s", mid)
+        await _say(context, state, result_card(state))
+    finally:
+        try:
+            cleanup_state(context, mid)
+        except Exception:
+            logger.exception("3tc: could not clear the state of match %s", mid)
 
 
 def result_card(state):
@@ -694,14 +744,19 @@ async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_T
             # the state once it lands — otherwise the row stays "playing" and
             # keeps all three captains out of every other match.
             saved = await asyncio.to_thread(_write_result, mid, state)
-            await message.reply_text(result_card(state), parse_mode="HTML")
             if not saved:
+                await message.reply_text(result_card(state), parse_mode="HTML")
                 await message.reply_text(_WRITE_FAILED, parse_mode="HTML")
                 return
+            # Settled: clear the state even if posting the card fails, for the
+            # reason given in threetc_end_handler.
             try:
-                cleanup_state(context, mid)
-            except Exception:
-                logger.exception("3tc: could not clear the state of match %s", mid)
+                await message.reply_text(result_card(state), parse_mode="HTML")
+            finally:
+                try:
+                    cleanup_state(context, mid)
+                except Exception:
+                    logger.exception("3tc: could not clear the state of match %s", mid)
             return
         if side_for_user(state, update.effective_user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
@@ -730,13 +785,21 @@ def side_for_user(state, tg_id):
     return None
 
 
-async def threetc_end_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """``/3tcend`` — any captain abandons the match."""
+async def threetc_end_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                              mid=None):
+    """``/3tcend`` — any captain abandons the match.
+
+    ``mid`` is for /endmatch, which has already resolved the match the caller is
+    in — and resolves it by *user*, so from a DM it finds the group's match that
+    a search of this chat never would. Without it a captain who typed /endmatch
+    in the bot's DM was told no 3TC match was running.
+    """
     message = update.effective_message
     chat = update.effective_chat
     if message is None or chat is None:
         return
-    mid = await _match_in_chat(chat.id)
+    if mid is None:
+        mid = await _match_in_chat(chat.id)
     if mid is None:
         await message.reply_text("No 3-Team Cricket match is running here.")
         return
@@ -763,14 +826,27 @@ async def threetc_end_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
         state["status"] = "abandoned"
         state["next_action"] = A_COMPLETED
-        await message.reply_text(
-            f"🛑 <b>3TC abandoned.</b> {_mention(state, update.effective_user.id)} "
-            f"ended the match.\n\n{_scoreboard(state)}", parse_mode="HTML",
-            disable_web_page_preview=True)
+        # The row is settled, so the live state MUST go, whatever the telling
+        # of it does: cp._gs reconciles against MatchState rather than
+        # Match.status, so a state left behind by a failed reply is a match the
+        # handlers still believe is live on top of a row that says it is over.
+        # Hence finally — and hence only here, after a write that succeeded.
+        card = (f"🛑 <b>3TC abandoned.</b> "
+                f"{_mention(state, update.effective_user.id)} ended the match."
+                f"\n\n{_scoreboard(state)}")
         try:
-            cleanup_state(context, mid)
-        except Exception:
-            logger.exception("3tc: could not clear the state of match %s", mid)
+            # Always tell the chat the match was being played in — ended from a
+            # DM (via /endmatch), a reply here alone would leave the other two
+            # captains watching a game that is already over.
+            if int(state.get("chat_id") or 0) != int(chat.id):
+                await _say(context, state, card)
+            await message.reply_text(card, parse_mode="HTML",
+                                     disable_web_page_preview=True)
+        finally:
+            try:
+                cleanup_state(context, mid)
+            except Exception:
+                logger.exception("3tc: could not clear the state of match %s", mid)
 
 
 def _write_forfeit(mid, by_tg_id):
