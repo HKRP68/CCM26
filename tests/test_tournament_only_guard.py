@@ -1,6 +1,7 @@
 """Tournament-only access survives alternate commands, buttons and text input."""
 
 import asyncio
+import json
 import sys
 import unittest
 from types import SimpleNamespace as NS
@@ -12,6 +13,7 @@ from telegram.ext import ApplicationHandlerStop
 
 from database import Base
 from models import Bowlout, CLTour, Match, Tour, User
+from models_rewind import RewindGame
 from services import tournament_only_guard as gate
 
 
@@ -162,6 +164,41 @@ class StoredAccessTests(unittest.TestCase):
     def test_both_users_in_server_lobby_are_checked(self):
         action = gate.Action(record={"host_user_id": self.other.id})
         self.assertIsNotNone(gate._check_action(self.session, action, update(data="cric_join")))
+
+    def rewind_game(self, players, status="live"):
+        row = RewindGame(day=1, chat_id=-10, status=status, changed_at=0,
+                         state_json=json.dumps({"players": players}))
+        self.session.add(row)
+        self.session.flush()
+        return row
+
+    def test_rewind_join_is_blocked_when_the_host_is_restricted(self):
+        # A waiting game lists the restricted host and an AI placeholder; an
+        # unrestricted guest taps join. The host's restriction must block it.
+        host = {"tg": self.other.telegram_id, "uid": self.other.id, "name": "host"}
+        row = self.rewind_game([host, {"tg": 0, "name": "CMU AI"}], status="waiting")
+        data = f"rw26:g:{row.id}:1:join"
+        action = gate._callback_action(data, NS(bot_data={}), -10)
+        self.assertEqual(action.rewind_id, row.id)
+        self.assertIsNotNone(
+            gate._check_action(self.session, action, update(data=data, tg=1001)))
+
+    def test_rewind_move_is_blocked_when_a_participant_is_restricted(self):
+        host = {"tg": 1001, "uid": self.actor.id, "name": "host"}
+        guest = {"tg": self.other.telegram_id, "uid": self.other.id, "name": "guest"}
+        row = self.rewind_game([host, guest])
+        data = f"rw26:g:{row.id}:1:Drive"
+        action = gate._callback_action(data, NS(bot_data={}), -10)
+        self.assertIsNotNone(
+            gate._check_action(self.session, action, update(data=data, tg=1001)))
+
+    def test_rewind_play_is_allowed_when_no_participant_is_restricted(self):
+        host = {"tg": 1001, "uid": self.actor.id, "name": "host"}
+        row = self.rewind_game([host, {"tg": 0, "name": "CMU AI"}])
+        data = f"rw26:g:{row.id}:1:Drive"
+        action = gate._callback_action(data, NS(bot_data={}), -10)
+        self.assertIsNone(
+            gate._check_action(self.session, action, update(data=data, tg=1001)))
 
     def test_old_tour_play_buttons_check_both_users(self):
         old = Tour(user1_id=self.actor.id, user2_id=self.other.id,

@@ -8,6 +8,11 @@ from engine.approach_modifiers import BATTING_KEYS, BOWLING_KEYS
 from services import bot_captain, cipl_match as cm, hitfest_engine as hf
 from services.hitfest_players import BAT_CATEGORIES, BOWL_CATEGORIES, MIN_OVR
 
+# Categories eligible for both roles (All-rounder). They are the only flexible
+# supply, so reserve them for whichever role runs short of specialists instead
+# of consuming them on the first pick.
+FLEX_CATEGORIES = frozenset(BAT_CATEGORIES) & frozenset(BOWL_CATEGORIES)
+
 IST = timezone(timedelta(hours=5, minutes=30))
 START = datetime(2026, 12, 22, tzinfo=IST)
 END = datetime(2027, 1, 1, tzinfo=IST)
@@ -78,16 +83,22 @@ def draw(day, cards, seed):
     def team(cap=100, star=False):
         def take(n, categories, minimum=0, *, optional=False):
             picks = []
-            for card in pool:
-                name = card["name"].strip().casefold()
-                if (card["base_id"] not in seen and name not in names
-                        and card["category"] in categories
-                        and minimum <= card["rating"] <= cap):
-                    seen.add(card["base_id"])
-                    names.add(name)
-                    picks.append(card)
-                    if len(picks) == n:
-                        return picks
+            # Consume role specialists before the flexible All-rounders, so the
+            # remaining roles keep enough eligible identities. This covers both
+            # orders: Day 2 bats before it bowls, a regular chapter bowls before
+            # it bats, and either can be the role that is short of specialists.
+            for flexible in (False, True):
+                for card in pool:
+                    name = card["name"].strip().casefold()
+                    if ((card["category"] in FLEX_CATEGORIES) == flexible
+                            and card["base_id"] not in seen and name not in names
+                            and card["category"] in categories
+                            and minimum <= card["rating"] <= cap):
+                        seen.add(card["base_id"])
+                        names.add(name)
+                        picks.append(card)
+                        if len(picks) == n:
+                            return picks
             if optional:
                 return picks
             raise RuleError("Too few eligible CMU players for this chapter. No attempt used.")

@@ -162,3 +162,35 @@ def test_chase_on_the_last_ball_and_a_tie_without_a_win():
     g["innings"][0]["runs"] = 41
     assert G.result(g, 0)["outcome"] == "Lost"
     assert G.result(g, 0)["metric"] is None
+
+
+def roled(cat, rating, start_id, count):
+    return [dict(pid=i, base_id=i, player_id=i, roster_id=i, name=f"{cat} {i}",
+                 rating=rating, bat_rating=rating, bowl_rating=rating,
+                 bowl_style="Fast Bowler", bat_hand="Right", bowl_hand="Right",
+                 version="Base", category=cat)
+            for i in range(start_id, start_id + count)]
+
+
+def test_all_rounders_are_reserved_for_the_role_that_lacks_specialists():
+    # Exactly feasible: ten specialist Bowlers must form both attacks and the
+    # five All-rounders must fill the batting that the seven Batsmen cannot.
+    cards = (roled("All-rounder", 80, 1, 5)
+             + roled("Batsman", 80, 100, 7)
+             + roled("Bowler", 79, 200, 10))
+    for seed in range(20):
+        teams = G.draw(3, cards, f"regular-{seed}")
+        assert [len(t) for t in teams] == [11, 11]
+        ids = [c["base_id"] for t in teams for c in t]
+        assert len(ids) == len(set(ids)) == 22
+
+
+def test_day_two_keeps_a_bowler_when_the_only_bowler_is_an_all_rounder():
+    # Three Batsmen and one All-rounder: the All-rounder must bowl so three
+    # distinct batters remain for the trio.
+    cards = roled("Batsman", 95, 1, 3) + roled("All-rounder", 95, 50, 1)
+    for seed in range(20):
+        (team,) = G.draw(2, cards, f"day2-{seed}")
+        assert len(team) == 4
+        assert team[3]["category"] == "All-rounder"
+        assert [c["category"] for c in team[:3]] == ["Batsman"] * 3
