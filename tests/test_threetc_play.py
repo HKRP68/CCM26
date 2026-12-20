@@ -914,6 +914,8 @@ class DecisionCardContextTests(unittest.TestCase):
         self.assertIn("batting first", card)
         # All three captains' teams appear, two of them still to bat.
         self.assertEqual(card.count("yet to bat"), 2)
+        # The heading counts the 3TC innings, not the view's always-1 innings.
+        self.assertIn("Innings 1 of 3", card)
 
     def test_the_batting_approach_card_carries_the_standings(self):
         from services.match_state_store import A_PICK_BAT_APPROACH
@@ -948,6 +950,10 @@ class DecisionCardContextTests(unittest.TestCase):
         self.assertTrue(any(word in card for word in ("trail", "lead", "level")),
                         card)
         self.assertNotIn("batting first", card)
+        # The heading advances with the 3TC innings instead of the misleading
+        # "Innings 1" the fresh two-team view would otherwise report.
+        self.assertIn("Innings 2 of 3", card)
+        self.assertNotIn("Innings 1 of 3", card)
 
 
 @contextlib.contextmanager

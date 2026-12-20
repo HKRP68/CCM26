@@ -309,6 +309,16 @@ def _sync_view(state):
     view = state.get("view")
     if view is not None:
         view["user_names"] = dict(state.get("user_names") or {})
+        # The borrowed card reads the view's own ``innings`` for its heading,
+        # and that is always 1 — a fresh two-team view is built for each team.
+        # Give it the true 3TC innings so the heading reads "Innings 2 of 3"
+        # instead of a misleading "Innings 1". (cipl_play._approach_innings_label
+        # honours this and still appends the correct phase.)
+        total = len(state.get("bat_order") or []) or T.NUM_TEAMS
+        # current_innings is 0-based (see services.threetc_match); the human
+        # innings number is one more, as innings_break_card_data also does.
+        view["innings_label"] = (
+            f"Innings {state.get('current_innings', 0) + 1} of {total}")
     return view
 
 

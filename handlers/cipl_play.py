@@ -5646,7 +5646,11 @@ def _card_heading_parts(state):
 
 
 def _approach_innings_label(state, innings):
-    label = f"Innings {innings}"
+    # ``innings_label`` lets a caller name the innings itself — 3TC sets
+    # "Innings 2 of 3", because each team bats a fresh two-team view whose own
+    # ``innings`` is always 1. The phase suffix below is still correct, as it is
+    # derived from the over within this innings.
+    label = state.get("innings_label") or f"Innings {innings}"
     if cipl_match.is_innings_over(state):
         return label
     unit = _unit_word(state)

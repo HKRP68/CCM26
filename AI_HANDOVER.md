@@ -1,3 +1,27 @@
+## 2026-12-20 — 3TC decision card heading: real innings number
+
+**Completed.** The decision-card heading read "Innings 1 · Powerplay" in every
+3TC innings, because the card renders the two-team view and 3TC builds a fresh
+view per team (its `innings` is always 1). It now reads "Innings 2 of 3", etc.
+The phase suffix ("Powerplay"/"Death") was already correct (derived from the
+over within the innings) and is kept.
+
+**Modified files**
+- `handlers/cipl_play.py` — `_approach_innings_label` now honours an optional
+  `state["innings_label"]`: `label = state.get("innings_label") or f"Innings
+  {innings}"`. Generic and no-op for CIPL (its states never set the key), so
+  both heading paths (HTML `_card_heading`, the blocks heading) show the caller's
+  label when provided and are otherwise unchanged.
+- `handlers/threetc_play.py` — `_sync_view` sets
+  `view["innings_label"] = f"Innings {current_innings + 1} of {N}"`. Note
+  `current_innings` is 0-based (see `services.threetc_match`; `innings_break_card_data`
+  uses the same `+ 1`), and `N = len(bat_order)` (3).
+- `tests/test_threetc_play.py` — `DecisionCardContextTests` now assert
+  "Innings 1 of 3" on the opening card and "Innings 2 of 3" (and not
+  "Innings 1 of 3") after crossing into the second innings.
+
+**Test results.** `python -m pytest tests/test_threetc_play.py tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_threetc_engine.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py --asyncio-mode=auto -q` → 261 passed. The earlier "Innings 1 · Powerplay" limitation noted below is now resolved.
+
 ## 2026-12-20 — 3TC decision cards: standings strip + 3TC-aware goal
 
 **Completed.** Every 3TC decision card (bowler pick, bowling approach, batting
