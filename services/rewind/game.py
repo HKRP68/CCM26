@@ -29,10 +29,11 @@ class Chapter:
     metric: str
     target: int | None = None
     wickets: int = 10
+    ball_format: str = "T20"
 
     @property
     def balls(self):
-        return 10 if self.wickets == 1 else self.overs * 6
+        return self.overs * cm.FORMAT_SPECS[self.ball_format]["balls_per_unit"]
 
 
 DAYS = {
@@ -41,7 +42,7 @@ DAYS = {
     3: Chapter("The Great Escape", "🩹 Survivor", "Make 42 from 18 balls with three wickets left.", 3, "Balls spared", 42, 3),
     4: Chapter("Secret Santa", "🎅 Christmas Special", "A mystery star opens for you. Set a score and defend it in five overs.", 5, "Star runs"),
     5: Chapter("Boxing Day Battle", "🥊 Fighter", "Two innings of three overs per side. Win on aggregate.", 3, "Aggregate"),
-    6: Chapter("One Last Wicket", "❤️ Never Give Up", "Make 20 from ten balls, one decision per ball. One wicket ends it.", 2, "Balls spared", 20, 1),
+    6: Chapter("One Last Wicket", "❤️ Never Give Up", "Make 20 from two five-ball sets. Pick each delivery. One wicket ends it.", 2, "Balls spared", 20, 1, "The100"),
     7: Chapter("Old Rivals", "⚔️ Rivalry", "Challenge your most frequent 2026 opponent to three overs per side.", 3, "Runs"),
     8: Chapter("The Underdogs", "🤝 Believer", "Five overs per side. Every player in your XI is rated 83 or below.", 5, "Fours"),
     9: Chapter("Brothers in Arms", "🫂 Brotherhood", "Chase 42 together. You captain the first two overs, your partner finishes the last two.", 4, "Balls spared", 42),
@@ -98,7 +99,7 @@ def draw(day, cards, seed):
         keeper = [] if opening and opening[0]["category"] == "Wicket Keeper" else take(
             1, ("Wicket Keeper",), optional=True)
         batters = keeper + take(6 - len(opening) - len(keeper), BAT_CATEGORIES)
-        return opening + sorted(batters, key=lambda p: -p["bat_rating"]) + attack
+        return opening + sorted(batters, key=lambda p: -(p["bat_rating"] or p["rating"])) + attack
 
     if day == 2:
         return [team()]
@@ -151,7 +152,7 @@ def _open_innings(g):
     s = cm.build_cipl_state(
         0, DAYS[day].overs, side, 1 - side, 0, 0,
         deepcopy(teams[side]), deepcopy(teams[1 - side]), "Rewind XI", "Rivals XI",
-        0, pitch_type=g["pitch"])
+        0, pitch_type=g["pitch"], ball_format=DAYS[day].ball_format)
     s.update(target=target, innings=2 if target else 1, inn1_runs=(target or 1) - 1,
              wicket_limit=DAYS[day].wickets, innings_variance=1.0,
              is_bot_match=not g["players"][1]["tg"], bot_user_id=1)
@@ -222,8 +223,7 @@ def _bat(g, pick):
     summary = cm.simulate_over(s, pause_after_delivery=day == 6)
     balls = cm.balls_bowled(s)
     g["last"] = " · ".join(map(str, summary["over_timeline"]))
-    # The ten-ball chapter may finish in the middle of over two.
-    if not cm.is_innings_over(s) and balls < DAYS[day].balls:
+    if not cm.is_innings_over(s):
         if not summary.get("delivery_paused"):
             bot_captain.observe_over(s, summary)
             _prepare(g)
@@ -231,8 +231,6 @@ def _bat(g, pick):
     bat = [dict(name=p["name"], **s["bat_stats"][str(p["roster_id"])])
            for p in s["batting_order"]]
     overs = over_scores(s)
-    if summary.get("delivery_paused"):
-        overs.append([s["total_runs"], s["total_wickets"]])
     g["innings"].append(dict(
         side=s["bat_team_id"], runs=s["total_runs"], wickets=s["total_wickets"],
         balls=balls, fours=sum(b["fours"] for b in bat), sixes=sum(b["sixes"] for b in bat),

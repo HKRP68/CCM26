@@ -1,3 +1,12 @@
+## 2026-12-20 — CMU Rewind 2026 / ten-ball chase and race testing
+
+- services/rewind/game.py uses the existing five-ball set format twice on Day 6, so both the simulation's required rate and the visible countdown use exactly ten balls. Also handle cards without a batting rating. handlers/rewind.py avoids rounding a fractional second down to midnight. tests/test_rewind_game.py adds checks for chase pressure, last-ball results and the two-innings aggregate target.
+- SQLite setup below. `python3 -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short` passed 38. `python3 -m pytest -q --asyncio-mode=auto --tb=short -W ignore::DeprecationWarning tests/test_cipl_approach.py tests/test_cipl_card_rich.py tests/test_hitfest*.py tests/test_hitsix*.py tests/test_button_access.py tests/test_bot_menu_commands.py tests/test_bot_startup.py tests/test_ranked_rivalry_predictions.py tests/test_tournament_only_guard.py tests/test_dm_only_commands.py tests/test_compact_command_text.py tests/test_rich_message*.py tests/test_telegram_rich_http.py tests/test_rewind*.py` yielded 626 passed and 3 failed. The same command without the new tests in a clean archive of 1a99fb1 yielded 588 passed, same three failures (HitFest timing and two bot-menu assertions). Broad full-suite runs never completed, the initial process stopped at 58% and the comparison stopped during an environment restart.
+- Disposable PostgreSQL 16.2 from `python3 -m pip install --target ../pgdeps pgserver`, local scratch harness `bash ../pglocal.sh` (schema created with Base.metadata.create_all, no production access). Unix sockets unavailable, used a password-protected loopback-only process. Six concurrent starts converged on one reservation and six concurrent taps committed once per opening turn. The two-player join race, all ten chapters, private capsule, rival, records and clock queries passed. Local instance shut down.
+- Next document operation, verify final branch and open an unmerged PR.
+
+---
+
 ## 2026-12-20 — CMU Rewind 2026 / personal graphics and squad checks
 
 - services/rewind/artwork.py uses the existing fonts and Pillow to draw Wrapped, the 10/10 Legacy Edition, and the community tree. handlers/rewind.py and services/rewind/views.py expose them, automatically send Wrapped after the final and keep a text fallback. Added tests in tests/test_rewind_telegram.py.

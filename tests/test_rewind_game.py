@@ -130,3 +130,35 @@ def test_refuse_insufficient_pool_and_invalid_picks():
         G.play(start(2), "six")
     with pytest.raises(G.RuleError):
         G.play(start(1), "unknown")
+
+
+def test_last_wicket_pressure_and_clock_are_both_ten_balls():
+    g = start(6)
+    assert G.cm.total_balls(g["live"]) == G.DAYS[6].balls == 10
+    while not g["finished"]:
+        before = G.cm.balls_bowled(g["live"])
+        assert G.cm.chase(g["live"])["balls_remaining"] == 10 - before
+        G.play(g, "balanced")
+        after = g["innings"][0]["balls"] if g["finished"] else G.cm.balls_bowled(g["live"])
+        assert after - before in (0, 1)
+
+
+def test_boxing_day_sets_only_the_aggregate_target():
+    g = start(5)
+    g["innings"] = [dict(side=0, runs=42), dict(side=1, runs=35), dict(side=0, runs=28)]
+    G._open_innings(g)
+    assert g["live"]["target"] == 36
+    g["innings"][1]["runs"] = 71
+    G._open_innings(g)
+    assert g["finished"]
+
+
+def test_chase_on_the_last_ball_and_a_tie_without_a_win():
+    g = start(3)
+    g["innings"] = [dict(side=0, runs=42, balls=18, sixes=1, fours=4, wickets=1,
+                          bat=[{"runs": 12}], target=42)]
+    result = G.result(g, 0)
+    assert result["last_ball"] and result["metric"] == 0
+    g["innings"][0]["runs"] = 41
+    assert G.result(g, 0)["outcome"] == "Lost"
+    assert G.result(g, 0)["metric"] is None

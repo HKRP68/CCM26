@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import logging
+from math import ceil
 import os
 
 from telegram.error import BadRequest, TelegramError
@@ -215,7 +216,7 @@ def _remember_clock(db, chat, message, remaining):
 async def _watch(update, now):
     if now < G.END - timedelta(days=1):
         raise G.RuleError("The live countdown opens on 31 December IST.")
-    remaining = max(0, int((G.END - now).total_seconds()))
+    remaining = max(0, ceil((G.END - now).total_seconds()))
     text = _clock_text(await _db(records.community), remaining)
     sent = await update.effective_message.reply_text(text, parse_mode=None)
     if remaining:
@@ -237,7 +238,7 @@ async def tick(context):
     """Edit opted-in boards only. Missed midnight edits can recover on restart."""
     if not _enabled():
         return
-    remaining = max(0, int((G.END - _now()).total_seconds()))
+    remaining = max(0, ceil((G.END - _now()).total_seconds()))
     clocks, stats = await _db(_due, remaining)
     for chat, mid in clocks:
         try:
