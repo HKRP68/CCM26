@@ -92,6 +92,8 @@ class CallbackRoutingTests(unittest.TestCase):
         "tc_join_123456",
         "tc_source_123456_league",
         "tc_source_123456_roster",
+        "tc_league_123456_9",
+        "tc_league_123456_back",
         "tc_team_123456_2",
         "tc_xi_123456_p1",
         "tc_pick_123456_p2_4096",

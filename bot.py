@@ -2167,7 +2167,7 @@ def main():
         # Unranked in v1: no career stats, no rewards.
         from handlers.threetc import (
             threetc_handler, tc_cancel_callback, tc_join_callback,
-            tc_source_callback, tc_team_callback, tc_xi_callback,
+            tc_source_callback, tc_league_callback, tc_team_callback, tc_xi_callback,
             tc_pick_callback, tc_useprev_callback, tc_clear_callback,
             tc_edit_callback, tc_confirm_callback, tc_pitch_callback,
             tc_start_callback, tc_quickselect,
@@ -2187,6 +2187,7 @@ def main():
         app.add_handler(CallbackQueryHandler(tc_cancel_callback, pattern=r"^tc_cancel_"))
         app.add_handler(CallbackQueryHandler(tc_confirm_callback, pattern=r"^tc_confirm_"))
         app.add_handler(CallbackQueryHandler(tc_useprev_callback, pattern=r"^tc_useprev_"))
+        app.add_handler(CallbackQueryHandler(tc_league_callback, pattern=r"^tc_league_"))
         app.add_handler(CallbackQueryHandler(tc_source_callback, pattern=r"^tc_source_"))
         app.add_handler(CallbackQueryHandler(tc_clear_callback, pattern=r"^tc_clear_"))
         app.add_handler(CallbackQueryHandler(tc_pitch_callback, pattern=r"^tc_pitch_"))

@@ -259,9 +259,7 @@ class _Lobby:
         import handlers.threetc as tc
         self.tc = tc
         self.ctx = _context()
-        # The league is named explicitly: with no argument the handler takes the
-        # first configured league, and the built-in ones sort ahead of the
-        # fixture's. ``mentions`` go in front, as a host would type them.
+        # An explicit league bypasses the host picker.
         self.ctx.args = ([f"@{m}" for m in mentions]
                          + ([str(overs)] if overs else [])
                          + ([league] if league else []))
@@ -478,6 +476,66 @@ class JoinTests(unittest.TestCase):
 # ════════════════════════════════════════════════════════════════════
 # Squad source and the franchise pick
 # ════════════════════════════════════════════════════════════════════
+
+class LeaguePickerTests(unittest.TestCase):
+    def open(self, league=None):
+        self.lobby = _Lobby(self, league=league)
+        self.lobby.join(P2_TG)
+        self.lobby.join(P3_TG)
+        return self.lobby.source("league")
+
+    def choose(self, choice, actor=HOST_TG):
+        q = _query(f"tc_league_{self.lobby.did}_{choice}", actor)
+        _run(self.lobby.tc.tc_league_callback(MagicMock(callback_query=q), self.lobby.ctx))
+        return q
+
+    def test_default_shows_real_leagues_and_only_host_can_choose(self):
+        q = self.open()
+        draft = self.lobby.draft
+        self.assertEqual(draft["phase"], "league")
+        lid, = draft["league_options"]
+        self.assertEqual(draft["league_options"][lid], ("Test League", 4))
+        button = q.edit_message_text.call_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertIn("Test League", button.text)
+        self.assertEqual(button.callback_data, f"tc_league_{self.lobby.did}_{lid}")
+        self.assertTrue(_alerted(self.choose(lid, P2_TG)))
+        self.assertTrue(_alerted(self.choose(-1)))
+        self.choose(lid)
+        self.assertEqual(draft["league_id"], lid)
+        self.assertEqual(draft["turn"], "p1")
+        self.choose("back")
+        self.assertEqual(draft["phase"], "league")
+        self.choose(lid)
+        self.lobby.team("Beta FC", HOST_TG)
+        self.assertTrue(_alerted(self.choose("back")))
+        self.assertEqual(draft["turn"], "p2")
+        self.assertEqual(draft["p1_team_id"], draft["team_ids"]["Beta FC"])
+
+    def test_command_prefix_shortcut_and_unknown_key_recovery(self):
+        self.open("/ctst")
+        self.assertEqual(self.lobby.draft["league_key"], LEAGUE_KEY)
+        self.assertEqual(self.lobby.draft["phase"], "team")
+        self.open("missing")
+        self.assertEqual(self.lobby.draft["phase"], "league")
+        self.choose("squads")
+        self.assertEqual(self.lobby.draft["phase"], "source")
+
+    def test_deactivated_league_is_rechecked_before_entering(self):
+        from database import get_session
+        from models import ChallengeLeague
+        self.open()
+        lid, = self.lobby.draft["league_options"]
+        with get_session() as session:
+            record = session.get(ChallengeLeague, lid)
+            record.is_active = False
+            session.commit()
+            try:
+                self.assertTrue(_alerted(self.choose(lid)))
+                self.assertEqual(self.lobby.draft["phase"], "league")
+            finally:
+                record.is_active = True
+                session.commit()
+
 
 class TeamPickTests(unittest.TestCase):
     def setUp(self):

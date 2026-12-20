@@ -1,3 +1,21 @@
+## 2026-12-20 — 3TC Challenge League selection
+
+- handlers/threetc.py and bot.py now offer a paginated host picker for active
+  Challenge Leagues with three or more active teams of XI size. An explicit
+  command or key can skip it. The picker rechecks availability, pins team and
+  league IDs, and allows changing leagues before the first pick.
+- tests/test_threetc_lobby.py and tests/test_threetc_registration.py exercise
+  the default path, shortcut, disabled league, back, permissions and routing.
+- Local mirror of GitHub main 7751bccb (checked against GitHub blob IDs), Python 3.12, PYTHONPATH=$PWD:/workspace/scratch/fb100f4e4dde/rdeps (cached requirements including pytest 8.4.2 + pytest-asyncio 0.26), BOT_TOKEN=1234:test, DATABASE_URL=sqlite:///$PWD/../test.db. No production connections.
+- Before changes, python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 426 passed and two existing tests/test_bot_menu_commands.py failures
+  (101 private commands and unlisted commands). No menu changes in this branch.
+- python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_challenge_side_generic.py tests/test_tournament_only_guard.py
+  passed all 120.
+- Next implement a 3TC-specific scoreboard using the two bowling pools of each
+  archived innings, persist it for /lastscorecard, then rate three captains
+  together. Keep the existing sequential CIPL format for now.
+
 ## 2026-12-20 — 3TC: CodeRabbit verification pass, the three remaining points
 
 CodeRabbit re-reviewed the ten fixes, confirmed most of them, and raised three
