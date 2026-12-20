@@ -1,3 +1,22 @@
+## 2026-12-21 — Play 3TC Classic from a Telegram group
+
+- bot.py and handlers/threetc.py accept /3tcclassic and /3tc classic.
+  handlers/challenge.py supports an eight-player confirm button. The Classic
+  picker validates each franchise or roster and keeps separate XI memory.
+  services/tournament_only_guard.py gates both the command and typed eight.
+  handlers/threetc_play.py launches the draw, renders the six periods, checks
+  stale break buttons and saves and delivers four final cards.
+- tests/test_threetc_{lobby,play,registration}.py cover both squad sources,
+  aliases, selection order and a restart at halftime via /rcl by captain three.
+  tests/test_bot_menu_commands.py keeps the alias out of the full menu.
+  Same local SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_lobby.py tests/test_threetc_play.py tests/test_threetc_registration.py tests/test_tournament_only_guard.py
+  gave 185 passed after correcting the test to expect over seven on resumption.
+  A separate scratch callback simulation (python -P ../classiccheck.py) also
+  passed from League teams through a ranked 36-over finish and four images.
+  No live Telegram or production data used. Known unrelated issues below.
+- Next add the Classic halftime scores to cards and make /matchinfo,
+  /lastmatch and /recentmatches use all three captain slots.
+
 ## 2026-12-21 — 3TC Classic engine
 
 - services/threetc_match.py adds opt-in Classic play. It preserves team IDs

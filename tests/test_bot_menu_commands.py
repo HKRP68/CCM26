@@ -154,7 +154,7 @@ UNPUBLISHED_ON_PURPOSE = {
     # documented in BOT_COMMANDS.md, docs/Match-Types-Guide.md and /matchhelp;
     # /3tcresume and /3tcend are in-match controls anyway, reached from the
     # match's own cards, exactly like /rcl's relatives.
-    "3tc", "threetc", "3tcresume", "r3tc", "3tcend", "end3tc",
+    "3tc", "threetc", "3tcclassic", "3tcresume", "r3tc", "3tcend", "end3tc",
     # Documented match controls and championship tools reached from the
     # corresponding match or WTC workflow. No additional global menu slots.
     "managebatting", "matchremind", "restorematch", "wtctoday",

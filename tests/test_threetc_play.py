@@ -249,12 +249,17 @@ def _draft(overs=OVERS):
 class _Match:
     """Launches a 3TC match and taps through it as the three captains would."""
 
-    def __init__(self, test=None, overs=OVERS):
+    def __init__(self, test=None, overs=OVERS, *, classic=False):
         from handlers import threetc_play as play
         self.test = test
         self.play = play
         self.ctx = _context()
-        self.draft = _draft(overs)
+        self.draft = _draft(12 if classic else overs)
+        if classic:
+            self.draft["classic"] = True
+            for side, players in self.draft["roster_xi"].items():
+                self.draft["xi_selections"][side] = dict(
+                    confirmed=True, player_ids=[p["roster_id"] for p in players[-8:]])
         _run(play.begin_threetc_match(self.ctx, self.draft, MagicMock()))
         self.mid = self._find_match_id()
         # The last state seen while the match was live. A finished match clears
@@ -308,7 +313,8 @@ class _Match:
         return q
 
     def next_innings(self, tg_id):
-        q = _query(f"tcp_next_{self.mid}_0", tg_id)
+        period = self.state["current_innings"] if self.draft.get("classic") else 0
+        q = _query(f"tcp_next_{self.mid}_{period}", tg_id)
         _run(self.play.next_innings_callback(
             MagicMock(callback_query=q), self.ctx))
         return q
@@ -753,6 +759,41 @@ class CommandTests(unittest.TestCase):
         upd.effective_user.username = NAMES.get(tg_id, "x").lower()
         upd.effective_user.first_name = NAMES.get(tg_id, "X")
         return upd, msg
+
+    def test_classic_restart_at_halftime_and_four_archived_cards(self):
+        from services import threetc_match as T, scorecard_delivery
+        from models import MatchPostResult
+        from database import get_session
+
+        match = _Match(self, classic=True)
+        for period in range(3):
+            if period:
+                match.next_innings(match.state["teams"][T.current_bat_idx(match.state)]["user_tg"])
+            for _ in range(6):
+                match.play_over()
+        self.assertIsNone(match.view)
+        self.assertEqual(match.state["current_innings"], 3)
+        self.assertEqual(match.ctx.bot.photos, [])
+        match.ctx = _context()
+        upd, _ = self._update(TGS[2], "/rcl")
+        _run(match.play.cp.rcl_handler(upd, match.ctx))
+        self.assertIn("Halftime", match.ctx.bot.sent[-1])
+        state = match.state
+        nxt = state["teams"][T.current_bat_idx(state)]
+        stale = _query(f"tcp_next_{match.mid}_1", nxt["user_tg"])
+        _run(match.play.next_innings_callback(MagicMock(callback_query=stale), match.ctx))
+        self.assertTrue(_alerted(stale))
+        match.next_innings(nxt["user_tg"])
+        self.assertEqual(match.view["current_over"], 7)  # next over to bowl
+        self.assertEqual(match.view["total_runs"], nxt["half_runs"])
+        match.play_to_the_end()
+        cards = scorecard_delivery.load_cards(match.mid)
+        self.assertEqual([c["innings"] for c in cards], [1, 2, 3, 0])
+        self.assertEqual(len(match.ctx.bot.photos), 4)
+        self.assertIn("3TC Classic", match.ctx.bot.sent[-1])
+        with get_session() as session:
+            result = session.query(MatchPostResult).filter_by(match_id=match.mid).one()
+            self.assertTrue(result.rated)
 
     def test_rcl_reloads_the_batting_pick_after_a_restart_for_third_captain(self):
         from services.match_state_store import A_PICK_BAT_APPROACH

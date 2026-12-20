@@ -59,7 +59,7 @@ def _commands():
 class CommandRegistrationTests(unittest.TestCase):
     def test_the_three_3tc_commands_are_registered(self):
         names = _commands()
-        for command in ("3tc", "threetc", "3tcresume", "3tcend"):
+        for command in ("3tc", "threetc", "3tcclassic", "3tcresume", "3tcend"):
             self.assertIn(command, names, command)
 
     def test_3tc_is_left_out_of_the_published_slash_menu_on_purpose(self):
@@ -69,7 +69,7 @@ class CommandRegistrationTests(unittest.TestCase):
         retired, and the tests/test_bot_menu_commands allowlist records that."""
         self.assertNotIn('("3tc", ', _bot_source())
         from tests.test_bot_menu_commands import UNPUBLISHED_ON_PURPOSE
-        for name in ("3tc", "threetc", "3tcresume", "r3tc", "3tcend", "end3tc"):
+        for name in ("3tc", "threetc", "3tcclassic", "3tcresume", "r3tc", "3tcend", "end3tc"):
             self.assertIn(name, UNPUBLISHED_ON_PURPOSE)
 
     def test_3tc_is_advertised_where_the_modes_are_listed(self):

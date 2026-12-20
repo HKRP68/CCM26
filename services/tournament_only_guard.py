@@ -26,7 +26,7 @@ botvsbot bvb botmatch spectate cmtours createtour cltour cltours cmulti
 auctionleague al rcpl rcplbid bid alplay simtolast alsim simset alresume skipplayer altrade
 unscramble u ju su lucky7 powerplay pp score21 s21 wordchase wc bluff mole
 cartel fantasy fl ipl160 16o iplsim 16-0ipl wsp wspbot wspb
-3tc threetc
+3tc threetc 3tcclassic
 """.split())
 CONTINUE_COMMANDS = frozenset("""
 rcl resumecl resume r continue unpause playapp appmode playchat chatmode
@@ -272,21 +272,16 @@ def _text_action(update, context):
                 and draft.get("toss_decision") and (draft.get("xi_started") or {}).get(side)
                 and not selection.get("confirmed")):
             return _draft_action(draft)
-    # 3TC's typed XI (handlers.threetc.tc_quickselect): eleven squad numbers in
-    # place of eleven taps. /3tc itself is gated above, but a captain can become
-    # restricted DURING setup — a grace period that expires between the lobby
-    # and the XI step — and this is the one 3TC input that is text rather than a
-    # callback, so without it they could still confirm an XI. The conditions
-    # mirror the handler's own: a live draft in this chat, on the XI step, in
-    # league mode with this captain's franchise already picked, and exactly
-    # eleven numbers.
-    if len(re.findall(r"\d+", text)) == 11 and re.fullmatch(r"[\d,\s]+", text):
+    # Match the live draft's exact selection size, including Classic rosters.
+    if re.fullmatch(r"[\d,\s]+", text):
         tc_draft = bd.get(f"tc_draft_{bd.get(f'tc_draft_chat_{chat.id}')}")
         if isinstance(tc_draft, dict) and tc_draft.get("phase") == "xi":
+            classic = tc_draft.get("classic")
             side = next((k for k in ("p1", "p2", "p3")
                          if (tc_draft.get(k) or {}).get("tg_id") == user.id), None)
-            if (side and tc_draft.get("squad_source") == "league"
-                    and tc_draft.get(f"{side}_team")):
+            if (side and (classic or tc_draft.get("squad_source") == "league")
+                    and tc_draft.get(f"{side}_team")
+                    and len(text.replace(",", " ").split()) == (8 if classic else 11)):
                 return _draft_action(tc_draft)
     wc = sys.modules.get("handlers.wordchase")
     game = getattr(wc, "GAMES", {}).get(chat.id)

@@ -2030,10 +2030,10 @@ def _challenge_match_ready_blocks(draft):
 
 def _challenge_xi_player_keyboard(draft_id, side, players, selected_ids,
                                   saved_available=False, team_code="",
-                                  saved_label=None, *, button=None):
+                                  saved_label=None, *, button=None, team_size=11):
     """Numbered name buttons (2/row), e.g. "1. Dhoni". A ✅ marks picked players;
     the button text carries the roster number + name, the callback carries
-    player_id so the toggle handler is unchanged. Confirm XI shows only at 11.
+    player_id so the toggle handler is unchanged. Confirm appears when the side is full.
 
     When ``saved_available`` is set and nothing is picked yet, a one-tap
     "⚡ Use my last {CODE} XI" button is shown on top — it loads (and, if fully
@@ -2061,8 +2061,8 @@ def _challenge_xi_player_keyboard(draft_id, side, players, selected_ids,
     if row:
         rows.append(row)
     control = []
-    if len(selected_ids) == 11:
-        control.append(button("✅ Confirm XI", "confirm"))
+    if len(selected_ids) == team_size:
+        control.append(button("✅ Confirm eight" if team_size == 8 else "✅ Confirm XI", "confirm"))
     if selected_ids:
         control.append(button("🧹 Clear", "clear"))
     if control:
