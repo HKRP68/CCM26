@@ -1,3 +1,28 @@
+## 2026-12-20 — Rank 3TC once for all three captains
+
+- services/ranked_service.py averages the two pre-match Elo comparisons, applies
+  pair limits across all seats and awards one win, draw or loss per captain.
+  services/post_match.py uses the existing unique MatchPostResult and season
+  award flow, skipping rivalry for 3TC. services/referral_service.py recognises
+  the third player and excludes the inviter even in that seat.
+- handlers/threetc.py and handlers/threetc_play.py show eligibility, record a
+  tie correctly, and commit ranking and scorecards together. The summary in
+  services/threetc_scorecard.py and services/threetc_graphics.py carries rating
+  changes. handlers/match.py and models.py comments reflect new eligibility.
+- tests/test_ranked_rivalry_predictions.py and tests/test_threetc_play.py cover
+  seat three, repeat caps, ties, legacy, abandoned, mismatch and invalid games,
+  referral checks and an archive failure followed by a once-only ranked retry.
+- Updated BOT_COMMANDS.md, handlers/matchhelp.py and docs/Match-Types-Guide.md.
+  python tools/make_match_guide.py rebuilt docs/Match-Types-Guide.pdf. Inspected
+  section 9 via pdftotext and ran a 6-over local match with the third seat winning.
+- Same temporary test environment. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 439 passes and the same two menu failures. python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py tests/test_season_activity_points.py tests/test_scorecard_import.py tests/test_scorecard_base.py tests/test_scorecard_archive_worker.py tests/test_scorecard_fidelity.py
+  gave 207 passes and one menu failure. Confirmed all three on the untouched
+  main snapshot using python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_bot_menu_commands.py
+  (35 passes, 3 failures). No new failures. No live Telegram or PostgreSQL test.
+- Next check the final GitHub diff and validate the full Challenge League path.
+  Keep classic eight-a-side, split innings as a future format decision.
+
 ## 2026-12-20 — 3TC innings scorecards and Match Summary
 
 - services/threetc_scorecard.py and services/threetc_graphics.py build one

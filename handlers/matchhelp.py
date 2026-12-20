@@ -151,7 +151,7 @@ PAGES = [
         "• /letsplay — use your collected squad and equipped traits.\n"
         "• /cipl — play with Challenge League franchise squads.\n"
         "• /lpbot or /ciplbot — unranked practice against the AI.\n"
-        "• /3tc — 3-Team Cricket: three captains, three innings, unranked.\n\n"
+        "• /3tc — three captains, ranked from 5 overs each. Replay with /lsc.\n\n"
         "<b>Start playing</b>\n"
         "Challenge someone, agree on the format, choose your XI and complete the toss. "
         "Each over needs a bowler, a bowling plan and a batting intent.\n\n"

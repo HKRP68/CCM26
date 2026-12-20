@@ -205,6 +205,101 @@ class RankedTests(Case):
         self.assertEqual(live.career_peak, 1400)
 
 
+class ThreeTeamRankedTests(Case):
+    def game(self, users, scores=(48, 42, 59), overs=6):
+        from services.match_outcome import TYPE_THREETC
+        first = max(scores)
+        win = users[scores.index(first)] if scores.count(first) == 1 else None
+        m = self.match(*users[:2], winner=win)
+        m.user3_id = users[2].id
+        m.match_type = TYPE_THREETC
+        m.overs = overs
+        m.loser_id = None
+        self.s.flush()
+        teams = [dict(team_id=800 + idx, user_tg=u.telegram_id, batted=True,
+                      bat_runs=runs, bat_wickets=2, bat_balls=overs * 6,
+                      xi=[{"rating": 80}] * 11)
+                 for idx, (u, runs) in enumerate(zip(users, scores))]
+        state = dict(match_id=m.id, status="completed", mode=TYPE_THREETC,
+                     overs=overs, teams=teams, squad_source="league")
+        return m, state
+
+    def test_third_seat_wins_once_without_creating_a_rivalry(self):
+        from services import post_match, ranked_service as rs
+        from models import MatchPostResult
+        a, b, c = self.user(), self.user(), self.user()
+        m, state = self.game([a, b, c])
+        summary = post_match.process_completed_match(self.s, m, state=state)
+        self.assertIsNone(summary["rivalry"])
+        self.assertEqual(summary["user3_id"], c.id)
+        self.assertTrue(summary["ranked"]["rated"])
+        post_match.process_completed_match(self.s, m, state=state)
+        self.assertEqual(self.s.query(MatchPostResult).filter_by(match_id=m.id).count(), 1)
+        for u, delta, outcome in ((a, 0, "draws"), (b, -20, "losses"), (c, 20, "wins")):
+            row = rs.get_rating(self.s, u.id)
+            self.assertEqual((row.played, row.rating, getattr(row, outcome)), (1, 1000 + delta, 1))
+            self.assertEqual((u.season_points, u.season_wins), (25, 1) if u is c else (0, 0))
+
+    def test_top_tie_and_three_way_tie_are_order_independent(self):
+        from services import post_match, ranked_service as rs
+        for scores, deltas in [((50, 20, 50), (10, -20, 10)), ((50, 50, 50), (0, 0, 0))]:
+            players = [self.user() for _ in range(3)]
+            m, state = self.game(players, scores)
+            info = post_match.process_completed_match(self.s, m, state=state)["ranked"]
+            self.assertTrue(info["rated"])
+            for p, delta in zip(players, deltas):
+                self.assertEqual(info["players"][p.id]["delta"], delta)
+                self.assertEqual(p.season_points, 0)
+                self.assertEqual(rs.get_rating(self.s, p.id).wins, 0)
+
+    def test_repeat_pair_including_third_seat_caps_duel_and_another_trio(self):
+        from services import post_match, ranked_service as rs
+        a, c = self.user(), self.user()
+        for i in range(3):
+            m, state = self.game([a, self.user(), c] if i % 2 == 0 else [c, a, self.user()])
+            out = post_match.process_completed_match(self.s, m, state=state)
+            self.assertTrue(out["ranked"]["rated"])
+        self.assertEqual(rs._pair_games_recent(self.s, c.id, a.id), 3)
+        self.assertFalse(rs.apply_result(self.s, a.id, c.id, winner_id=a.id)["rated"])
+        fresh = self.user()
+        m, state = self.game([fresh, c, a])
+        result = post_match.process_completed_match(self.s, m, state=state)["ranked"]
+        self.assertIn("24 hours", result["reason"])
+        self.assertFalse(result["rated"])
+        self.assertIsNone(rs.get_rating(self.s, fresh.id))
+
+    def test_short_abandoned_legacy_mismatched_and_ineligible_matches_are_unrated(self):
+        from services import post_match, ranked_service as rs
+        for case in ("short", "ended", "legacy", "banned", "wrong seat", "mismatch", "bot"):
+            with self.subTest(case=case):
+                players = [self.user(), self.user(), self.user(tg=-1) if case == "bot" else self.user()]
+                m, state = self.game(players, overs=4 if case == "short" else 6)
+                if case == "ended":
+                    m.end_reason = "ended_by_user"
+                if case == "legacy":
+                    state["unranked"] = state["stats_disabled"] = True
+                if case == "banned":
+                    players[2].is_banned = True
+                if case == "wrong seat":
+                    state["teams"].reverse()
+                if case == "mismatch":
+                    state["squad_source"] = "roster"
+                    state["teams"][2]["xi"] = [{"rating": 55}] * 11
+                result = post_match.process_completed_match(self.s, m, state=state)["ranked"]
+                self.assertFalse(result["rated"])
+                self.assertTrue(all(rs.get_rating(self.s, p.id) is None for p in players))
+
+    def test_referrals_include_third_seat_and_exclude_the_inviter_in_any_seat(self):
+        from services import post_match, referral_service
+        a, b, c, outsider = [self.user() for _ in range(4)]
+        pending = referral_service.record_referral(self.s, c.id, a.id)
+        eligible = referral_service.record_referral(self.s, outsider.id, c.id)
+        m, state = self.game([a, b, c])
+        post_match.process_completed_match(self.s, m, state=state)
+        self.assertIsNone(pending.completed_at)
+        self.assertIsNotNone(eligible.completed_at)
+
+
 class RankedFinalizeRetryTests(Case):
     def test_a_stale_row_is_paid_before_it_is_reset(self):
         from models import RankedRating, RankedSeasonResult

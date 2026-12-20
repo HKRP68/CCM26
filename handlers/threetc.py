@@ -28,6 +28,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import xi_rules
+from services.ranked_service import MIN_RANKED_OVERS
 from services.match_constants import PITCH_TYPES
 from services.telegram_user_service import sync_telegram_user
 from services.xi_memory_service import load_last_xi
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 SIDES = ("p1", "p2", "p3")
 NUM_TEAMS = len(SIDES)
 
-DEFAULT_OVERS = 6          # 6 per innings = an 18-over match, as 3TC is played
+DEFAULT_OVERS = 6          # 6 per innings = an 18-over CMU match
 MIN_OVERS = 1
 MAX_OVERS = 20
 
@@ -189,8 +190,9 @@ def _advance_turn(draft):
 
 def _overs_line(draft):
     overs = draft["overs"]
+    label = "Ranked eligible" if overs >= MIN_RANKED_OVERS else "Unranked"
     return (f"{overs} over{'s' if overs != 1 else ''} each · "
-            f"{overs * NUM_TEAMS} overs total")
+            f"{overs * NUM_TEAMS} overs total · {label}")
 
 
 def lobby_text(draft):
@@ -201,7 +203,7 @@ def lobby_text(draft):
         f"🎯 <b>Format:</b> {_overs_line(draft)}",
         "• Each team bats <b>one innings</b>; the other two <b>share the "
         "bowling</b>, alternating overs.",
-        "• <b>Most runs wins</b> — ties break on fewest wickets.",
+        "• <b>Most runs wins</b> — ties break on fewer wickets, then fewer balls.",
         "• Batting order = the order you join.",
         "",
         "<b>Captains</b>",

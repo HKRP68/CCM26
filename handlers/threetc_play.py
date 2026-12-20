@@ -22,8 +22,8 @@ its own ``/3tcresume`` and ``/3tcend``.
 Callback prefixes are ``tcp_*`` — deliberately distinct from the lobby's
 ``tc_*``, so no prefix of one is a prefix of the other.
 
-**Unranked in v1**: no career stats, no rivalry, no quests, no rewards. The
-match row is written for history and for the busy guards, nothing more.
+Eligible matches update the shared ladder once per captain. Two-player
+rivalries, career stats and match currency payouts stay separate.
 """
 
 import asyncio
@@ -37,7 +37,8 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from models import Match, User
-from services import cipl_picks, scorecard_delivery, threetc_match as T, threetc_scorecard
+from services import (cipl_picks, post_match, ranked_service, scorecard_delivery,
+                      threetc_match as T, threetc_scorecard)
 from services.match_outcome import (
     END_COMPLETED, END_ENDED_BY_USER, TYPE_THREETC, mark_end,
 )
@@ -134,8 +135,8 @@ async def begin_threetc_match(context, draft, message):
     state["league_key"] = draft.get("league_key")
     state["league_name"] = draft.get("league_name")
     state["squad_source"] = draft.get("squad_source")
-    state["unranked"] = True
-    state["stats_disabled"] = True
+    state["unranked_reason"] = ranked_service.threetc_unrated_reason(state)
+    state["unranked"] = bool(state["unranked_reason"])
 
     T.start_innings(state)
     # ``initial=True``, not merely ``force=True``: force permits the insert but
@@ -268,6 +269,10 @@ async def _announce(context, state):
         f"{overs * T.NUM_TEAMS} overs total",
         f"🌱 {html.escape(str(state.get('pitch_type') or 'Hard'))} pitch",
     ]
+    if state.get("unranked_reason"):
+        lines.append(f"Unranked · {html.escape(state['unranked_reason'])}")
+    else:
+        lines.append("📈 Ranked · subject to repeat-opponent limits")
     if state.get("league_name"):
         lines.append(f"🏆 {html.escape(str(state['league_name']))}")
     lines += ["", "<b>Batting order</b>"]
@@ -676,7 +681,7 @@ async def _finish(context, mid, state):
         if result.get("cards"):
             last, summary = result["cards"][-2:]
             await _deliver_scorecard(context, state, last)
-            await _say(context, state, result_card(state))
+            await _say(context, state, result_card(state, result["ranking"]))
             await _deliver_scorecard(context, state, summary)
     finally:
         try:
@@ -685,8 +690,9 @@ async def _finish(context, mid, state):
             logger.exception("3tc: could not clear the state of match %s", mid)
 
 
-def result_card(state):
+def result_card(state, ranking=None):
     """The final standings. Pure, so a test can read it without Telegram."""
+    ranking = ranking or {}
     medals = ("🥇", "🥈", "🥉")
     lines = ["🏆 <b>3-TEAM CRICKET — RESULT</b>", ""]
     for idx, place in T.placements(state).items():
@@ -697,8 +703,20 @@ def result_card(state):
             f"{team['bat_runs']}/{team['bat_wickets']} ({team['bat_overs']}) "
             f"— {_mention(state, team['user_tg'])}")
     lines += ["", f"<b>{html.escape(str(state.get('result_text') or ''))}</b>"]
-    lines.append("<i>Unranked — 3TC does not count toward stats or rewards.</i>")
-    lines.append(f"📋 <code>/lastscorecard {state['match_id']}</code>")
+    if ranking.get("rated"):
+        lines.append("\n📈 <b>Ranked</b> · /rank")
+        for idx, info in ranking["by_team"].items():
+            points = info["season_points"]
+            bonus = f" · +{points} season points" if points else ""
+            lines.append(f"{_mention(state, state['teams'][idx]['user_tg'])}  "
+                         f"{info['after']} ({info['delta']:+d}){bonus}")
+    elif ranking.get("reason") or state.get("unranked"):
+        reason = ranking.get("reason") or state.get("unranked_reason") or "practice match"
+        lines.append(f"<i>Unranked · {html.escape(reason)}</i>")
+    else:
+        lines.append("<i>Ranked result pending</i>")
+    if ranking:
+        lines.append(f"📋 <code>/lastscorecard {state['match_id']}</code>")
     return "\n".join(lines)
 
 
@@ -747,10 +765,24 @@ def _write_result(mid, state):
                       .filter(User.telegram_id == state["teams"][win_idx]["user_tg"])
                       .first())
             match.winner_id = winner.id if winner else None
-        cards = threetc_scorecard.final_cards(state)
+        else:
+            match.margin_type = "tie"
+            match.margin_value = 0
+        summary = post_match.process_completed_match(session, match, state=state)
+        if not summary or not summary.get("ranked"):
+            # A failed savepoint must roll back the finish too, so /3tcresume
+            # can retry without losing the rating or moving it twice.
+            raise RuntimeError("3TC post-match bookkeeping failed")
+        ranking = summary["ranked"]
+        if ranking.get("rated"):
+            ids = (match.user1_id, match.user2_id, match.user3_id)
+            players = ranking["players"]
+            ranking["by_team"] = {idx: players.get(ids[idx]) or players[str(ids[idx])]
+                                  for idx in T.placements(state)}
+        cards = threetc_scorecard.final_cards(state, ranking)
         scorecard_delivery.stage_cards(session, mid, state["chat_id"], cards, keep_existing=True)
         session.commit()
-        return {"cards": cards}
+        return {"cards": cards, "ranking": ranking}
     except Exception:
         logger.exception("3tc: could not write the result of match %s", mid)
         session.rollback()

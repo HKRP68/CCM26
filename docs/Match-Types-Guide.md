@@ -110,7 +110,7 @@ message.
 | Two **different** leagues, or The Hundred | `/cmulti` | league teams | 20 / 1–20 / 100 balls | ✅ | ✅ |
 | Practise league cricket vs the AI | `/ciplbot` | league teams | 20 | ❌ | ❌ |
 | **Draft** both XIs pick by pick | `/cdraft` 👥 | drafted | 20 | ✅ | ✅ |
-| Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ❌ | ❌ |
+| Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ✅ (5+ each) | Season points |
 | Control **every ball** (delivery + shot) | `/playmatch` | your roster | 1–20 (guest picks) | ✅ | ✅ |
 | A quick 2-wicket shoot-out | `/cm` | your roster | up to 2 | — | ✅ |
 | Play inside the **Mini App** | `/wpm`, `/wpmbot` | your roster | 1–20 | `/wpm` ✅ | ✅ |
@@ -310,10 +310,10 @@ leagues, tournaments and CL Tour matches always play full length.
 ## 🔺 9. 3-Team Cricket (3TC)
 <!-- topic: threetc 3tc three-team solidarity -->
 
-**Three captains, one match.** 👥 Group only. Unranked.
+**Three captains, one match.** 👥 Group only. Ranked from 5 overs per team.
 
-The format South Africa played first, in the 2020 Solidarity Cup: three teams
-in one game instead of two.
+CMU adapts South Africa’s 2020 Solidarity Cup for full XIs, with one continuous
+innings per team and alternating bowling captains.
 
 ```text
 /3tc           ← 6 overs each (an 18-over match)
@@ -338,8 +338,10 @@ in one game instead of two.
    order they bat** — the host bats first. There is no toss.
 2. The host chooses where the squads come from: **league franchises** or
    **everyone's own squad**.
-3. League mode: each captain picks a franchise in turn (one franchise each),
-   then picks eleven from it — the same numbered picker and the same league XI
+3. Tap **League teams** to choose a Challenge League with at least three active
+   squads of 11 or more players. A league key such as `bbl` or `cbbl` skips this
+   list. Each captain picks a different franchise in turn, then picks eleven
+   from it using the same numbered picker and the same league XI
    rules as `/cipl` (keeper, five bowling options, overseas cap). Tap the
    numbers or type all eleven at once.
    Own-squad mode skips the picker and uses each captain's current Playing XI.
@@ -357,9 +359,17 @@ team's line, and the next batting captain taps **Start innings**.
 | `/3tcresume` | Put the current picker back on screen (any captain) |
 | `/3tcend` | Abandon the match (any captain) |
 
-**Not ranked.** 3TC does not move your ladder rating, does not count toward
-career stats and pays no rewards. `/pause`, `/endmatch` and `/rcl` are for
-two-sided matches — 3TC has `/3tcresume` and `/3tcend` instead.
+Each innings card shows the batting side and both opponents’ bowling figures.
+The final **Match Summary** shows the podium and each captain’s rating change.
+Use `/lastscorecard` or `/lsc 1234` to replay the images by match ID.
+
+**Ranked play.** A completed match counts once per captain. Elo averages the
+two results against the other captains. A sole first place counts as a win,
+a sole last place as a loss, and second or a shared place as a draw. Only an
+outright winner earns season points. The 24-hour limit applies to every pair.
+If any pair is capped, the entire match is unranked. Short games, abandoned
+matches and own squads with a gap of 10 or more overall also earn no rating.
+3TC does not add head-to-head records, career stats or match coin and gem payouts.
 
 ---
 
@@ -741,7 +751,7 @@ real in-bot performances.
 
 ### Ranked ladder
 
-Eligible completed PvP matches of 5+ overs (Lets Play, CIPL/Challenge League,
+Eligible completed PvP matches of 5+ overs (Lets Play, CIPL/Challenge League, 3TC,
 `/playmatch`, `/wpm`, including their Super Over and bowl-out finishes) affect
 ranked ratings. Beating a stronger player pays more. Standalone Super Over
 practice is unranked.

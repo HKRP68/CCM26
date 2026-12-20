@@ -94,7 +94,17 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                        "innings_owner": _innings_owner(state, match),
                        "ranked": None, "rivalry": None}
 
-            if count_result and _humans(session, match):
+            from services.match_outcome import TYPE_THREETC
+            captains = (match.user1_id, match.user2_id)
+            if match.match_type == TYPE_THREETC:
+                from services import ranked_service
+                captains += (match.user3_id,)
+                summary["user3_id"] = match.user3_id
+                # Never hand a three-team archive to two-sided record readers.
+                row.hof_done = True
+                if count_result:
+                    summary["ranked"] = ranked_service.apply_threetc_result(session, match, state)
+            elif count_result and _humans(session, match):
                 from services import ranked_service, rivalry_service
                 from services.match_outcome import (
                     TYPE_CRIC, TYPE_PLAYMATCH, TYPE_WSP, TYPE_CHALLENGE,
@@ -124,23 +134,22 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                     summary["ranked"] = ranked_service.apply_result(
                         session, match.user1_id, match.user2_id,
                         winner_id=match.winner_id, tie=tie, match_id=match.id)
-                    if summary["ranked"]["rated"]:
-                        from models import User
-                        from services.season_service import add_ranked_season_points
-                        for uid in (match.user1_id, match.user2_id):
-                            add_ranked_season_points(
-                                session, session.get(User, uid),
-                                ranked_result=summary["ranked"])
                 summary["rivalry"] = rivalry_service.record_match(session, match)
 
             row.rated = bool((summary["ranked"] or {}).get("rated"))
+            if row.rated:
+                from models import User
+                from services.season_service import add_ranked_season_points
+                for uid in captains:
+                    add_ranked_season_points(
+                        session, session.get(User, uid), ranked_result=summary["ranked"])
             row.ranked_done = True
             row.payload_json = json.dumps(summary, default=str)
             session.flush()
             if row.rated:
                 from services.referral_service import complete_referral
 
-                for uid in (match.user1_id, match.user2_id):
+                for uid in captains:
                     try:
                         with session.begin_nested():
                             complete_referral(session, uid)
@@ -248,7 +257,7 @@ def _load_card(match_id):
         if row is None or not row.payload_json:
             return ""
         summary = json.loads(row.payload_json)
-        ids = {summary.get("user1_id"), summary.get("user2_id")}
+        ids = {summary.get("user1_id"), summary.get("user2_id"), summary.get("user3_id")}
         for extra in (summary.get("rivalry") or {}).get("streak_user_id"), \
                 ((summary.get("rivalry") or {}).get("win_bonus") or {}).get("user_id"), \
                 ((summary.get("rivalry") or {}).get("round_result") or {}).get("winner_id"):

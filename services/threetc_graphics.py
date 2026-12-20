@@ -48,7 +48,9 @@ def _canvas(data, height, label):
 
 def _summary(data):
     img, d = _canvas(data, 1080, "MATCH SUMMARY")
-    _text(d, 42, 139, data["league"] or "Three-Team Cricket", 34, bold=True, width=680)
+    category = "RANKED" if data.get("ranked") else "UNRANKED"
+    _text(d, 42, 139, f"{category}   /   {data['league'] or 'Three-Team Cricket'}",
+          32, bold=True, width=680)
     _text(d, 1158, 139, f"{data['overs']} overs each   /   {data['pitch']} pitch",
           29, SOFT, right=True, width=415)
     for i, team in enumerate(data["teams"]):
@@ -59,7 +61,12 @@ def _summary(data):
         d.rounded_rectangle((58, y + 22, 139, y + 103), 40, fill=accent)
         _text(d, 83, y + 61, place, 45, NAVY, bold=True)
         _text(d, 164, y + 44, team["name"], 44, bold=True, width=697)
-        _text(d, 165, y + 94, team.get("captain") or "Captain", 30, SOFT, width=645)
+        info = team.get("rating")
+        _text(d, 165, y + 94, team.get("captain") or "Captain", 30, SOFT,
+              width=350 if info else 645)
+        if info:
+            _text(d, 545, y + 94, f"Rating  {info['after']} ({info['delta']:+d})",
+                  27, MINT, bold=True, width=320)
         _text(d, 1134, y + 54, f"{team['runs']}/{team['wickets']}", 69, accent,
               bold=True, right=True)
         _text(d, 1134, y + 108, f"{team['overs']} overs", 28, SOFT, right=True)

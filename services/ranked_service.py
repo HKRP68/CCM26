@@ -1,12 +1,12 @@
-"""Ranked ladder — a 1v1 skill rating that rewards beating strong opponents.
+"""Ranked ladder — a PvP skill rating that rewards beating strong opponents.
 
-Every eligible ranked player-vs-player match moves both captains' rating with an Elo
+Every eligible ranked match moves its captains’ ratings with an Elo
 update: beating a higher-rated side pays more than beating a lower one, and a
 tie moves the two ratings towards each other. The global leaderboard counts
 wins; this counts *who* you beat.
 
 Rules:
-  • Only human-vs-human matches that pay rewards count. A match against the AI,
+  • Only human-vs-human matches count. A match against the AI,
     a /letsplay mismatch flagged for anti stat-farming (``count_result=False``)
     and anything a caller does not hand in are never rated.
   • Anti-boosting: the same pair can only move each other's rating
@@ -24,6 +24,7 @@ transaction, the same contract as ``services.match_rewards``.
 
 import logging
 from datetime import datetime, timedelta
+from itertools import combinations
 
 logger = logging.getLogger(__name__)
 
@@ -200,15 +201,15 @@ def get_rating(session, user_id, create=False, live_key=None):
 def _pair_games_recent(session, a_id, b_id, exclude_match_id=None, now=None):
     """Rated games between this unordered pair in the previous 24 hours."""
     from models import Match, MatchPostResult
-    from sqlalchemy import and_, or_
+    from sqlalchemy import or_
     now = now or datetime.utcnow()
     q = (session.query(Match.id)
          .join(MatchPostResult, MatchPostResult.match_id == Match.id)
          .filter(MatchPostResult.rated.is_(True),
                  Match.completed_at > now - timedelta(hours=24),
                  Match.completed_at <= now,
-                 or_(and_(Match.user1_id == a_id, Match.user2_id == b_id),
-                     and_(Match.user1_id == b_id, Match.user2_id == a_id))))
+                 or_(Match.user1_id == a_id, Match.user2_id == a_id, Match.user3_id == a_id),
+                 or_(Match.user1_id == b_id, Match.user2_id == b_id, Match.user3_id == b_id)))
     if exclude_match_id is not None:
         q = q.filter(Match.id != exclude_match_id)
     return q.count()
@@ -259,34 +260,123 @@ def apply_result(session, user1_id, user2_id, winner_id=None, tie=False,
     for row, delta, score, before, opponent, uid in (
             (r1, d1, s1, before1, before2, user1_id),
             (r2, d2, s2, before2, before1, user2_id)):
-        old_div, _ = division_for(before)
-        row.rating = max(MIN_RATING, before + delta)
-        row.played = (row.played or 0) + 1
-        if score == 1:
-            row.wins = (row.wins or 0) + 1
-        elif score == 0:
-            row.losses = (row.losses or 0) + 1
-        else:
-            row.draws = (row.draws or 0) + 1
-        row.peak_rating = max(row.peak_rating or 0, row.rating)
-        row.career_peak = max(row.career_peak or 0, row.rating)
-        new_div, new_emoji = division_for(row.rating)
-        order = [d[1] for d in DIVISIONS]
-        out["players"][uid] = {
-            "before": before,
-            "after": row.rating,
-            "delta": row.rating - before,
-            "division": new_div,
-            "emoji": new_emoji,
-            "promoted": order.index(new_div) < order.index(old_div),
-            "relegated": order.index(new_div) > order.index(old_div),
-            "season_points": (season_win_points(before, opponent, pair_games)
-                              if score == 1 else 0),
-            "low_opponent": (score == 1 and
-                             before - opponent >= MAX_REWARDED_RATING_GAP),
-        }
+        out["players"][uid] = _apply_change(
+            row, delta, score,
+            season_win_points(before, opponent, pair_games) if score == 1 else 0,
+            score == 1 and before - opponent >= MAX_REWARDED_RATING_GAP)
     out["rated"] = True
     return out
+
+
+def _apply_change(row, delta, score, points, low_opponent=False):
+    """Update a single ladder row once, including peaks and promotion flags."""
+    before = row.rating
+    old_div, _ = division_for(before)
+    row.rating = max(MIN_RATING, before + delta)
+    row.played = (row.played or 0) + 1
+    if score == 1:
+        row.wins = (row.wins or 0) + 1
+    elif score == 0:
+        row.losses = (row.losses or 0) + 1
+    else:
+        row.draws = (row.draws or 0) + 1
+    row.peak_rating = max(row.peak_rating or 0, row.rating)
+    row.career_peak = max(row.career_peak or 0, row.rating)
+    new_div, new_emoji = division_for(row.rating)
+    order = [d[1] for d in DIVISIONS]
+    return {
+        "before": before,
+        "after": row.rating,
+        "delta": row.rating - before,
+        "division": new_div,
+        "emoji": new_emoji,
+        "promoted": order.index(new_div) < order.index(old_div),
+        "relegated": order.index(new_div) > order.index(old_div),
+        "season_points": points,
+        "low_opponent": low_opponent,
+    }
+
+
+def threetc_unrated_reason(state):
+    """The length and own-roster gates can already be shown at launch."""
+    if int(state.get("overs") or 0) < MIN_RANKED_OVERS:
+        return f"under {MIN_RANKED_OVERS} overs per team"
+    if state.get("squad_source") == "roster":
+        from services.player_stats_service import is_stat_farming_mismatch
+        if any(is_stat_farming_mismatch(a["xi"], b["xi"])
+               for a, b in combinations(state["teams"], 2)):
+            return "own squads are too far apart in overall rating"
+    return None
+
+
+def apply_threetc_result(session, match, state):
+    """One placement per human, using the mean of two pre-match Elo deltas.
+
+    A sole first place is a win, sole last is a loss, and the middle or a
+    shared place is a draw for W/D/L. Each opponent still contributes the
+    actual pair outcome to Elo. Only an outright win earns season points.
+    """
+    from models import User
+    from services import threetc_match as tc
+    from services.match_outcome import END_COMPLETED, TYPE_THREETC
+    from services.match_rewards import is_ai_user
+
+    def skip(reason):
+        return {"rated": False, "reason": reason, "players": {}}
+
+    ids = (match.user1_id, match.user2_id, match.user3_id)
+    teams = (state or {}).get("teams") or []
+    if (match.match_type != TYPE_THREETC or match.status != "completed"
+            or match.end_reason != END_COMPLETED or len(teams) != 3
+            or state.get("mode") != tc.MODE or not tc.is_completed(state)
+            or state.get("match_id") != match.id or state.get("overs") != match.overs
+            or not all(t.get("batted") for t in teams)):
+        return skip("three completed innings required")
+    reason = threetc_unrated_reason(state)
+    if reason or state.get("unranked") or state.get("stats_disabled"):
+        return skip(reason or "this match started unranked")
+    if len(set(ids)) != 3 or not all(ids):
+        return skip("three distinct captains required")
+    # Use the match's user IDs, never ChallengeTeam IDs. Check the original
+    # seat assignments before pairing a finish with an account.
+    users = {u.id: u for u in session.query(User).filter(User.id.in_(ids))
+             .order_by(User.id).with_for_update()}
+    if any(is_ai_user(users.get(uid)) or users[uid].is_banned
+           or users[uid].telegram_id != team.get("user_tg")
+           for uid, team in zip(ids, teams)):
+        return skip("three eligible human captains required")
+    places = {ids[idx]: place for idx, place in tc.placements(state).items()}
+    leaders = [uid for uid, place in places.items() if place == 1]
+    if match.winner_id != (leaders[0] if len(leaders) == 1 else None):
+        return skip("winner and standings disagree")
+
+    repeat = {}
+    for a, b in combinations(ids, 2):
+        games = _pair_games_recent(session, a, b, exclude_match_id=match.id)
+        if games >= PAIR_DAILY_CAP:
+            return skip(f"a pair has reached {PAIR_DAILY_CAP} rated games in 24 hours")
+        repeat[a, b] = repeat[b, a] = games
+
+    live_key = _live_key(session)
+    rows = {uid: get_rating(session, uid, create=True, live_key=live_key) for uid in ids}
+    if any(row.season_key != live_key for row in rows.values()):
+        return skip("last season's ranked payout is pending")
+    before = {uid: row.rating for uid, row in rows.items()}
+    players = {}
+    for uid, place in places.items():
+        delta = points = 0
+        for other, other_place in places.items():
+            if uid == other:
+                continue
+            score = 0.5 if place == other_place else float(place < other_place)
+            delta += rating_delta(before[uid], before[other], score,
+                                  rows[uid].played, repeat[uid, other])
+            if uid == match.winner_id:
+                points += season_win_points(before[uid], before[other], repeat[uid, other])
+        result = 1 if uid == match.winner_id else (0 if place == 3 else 0.5)
+        players[uid] = _apply_change(rows[uid], delta // 2, result, points // 2)
+        players[uid]["place"] = place
+    return {"rated": True, "reason": None, "players": players}
 
 
 def leaderboard(session, limit=10):

@@ -31,6 +31,8 @@ _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.challenge", "handlers.match", "handlers.cipl_play",
                  "handlers.threetc", "handlers.threetc_play",
+                 "services.post_match", "services.ranked_service",
+                 "services.season_service", "services.threetc_scorecard",
                  # match_state_store binds ``get_session``/``MatchState`` at import
                  # time, so a suite that imported it (or anything pulling it in,
                  # such as services.threetc_match) before this swap leaves it
@@ -855,6 +857,48 @@ class WriteFailureTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_ranked_finish_rolls_back_with_archive_and_retries_once(self):
+        from database import get_session
+        from models import Match, MatchPostResult, RankedRating, User
+        from services import scorecard_delivery as sd
+        game = _Match(overs=6)
+
+        def totals():
+            with get_session() as session:
+                return {u.telegram_id: (r.played if r else 0, u.season_wins or 0)
+                        for u, r in session.query(User, RankedRating)
+                        .outerjoin(RankedRating, RankedRating.user_id == User.id)
+                        .filter(User.telegram_id.in_(TGS))}
+
+        before = totals()
+        real_stage = sd.stage_cards
+
+        def fail_final(*args, **kwargs):
+            if kwargs.get("keep_existing"):
+                raise RuntimeError("archive temporarily offline")
+            return real_stage(*args, **kwargs)
+
+        with patch.object(sd, "stage_cards", side_effect=fail_final):
+            final = game.play_to_the_end()
+        self.assertEqual(totals(), before)
+        self.assertEqual(self._row(game.mid)[0], "playing")
+        self.assertEqual(len(sd.load_cards(game.mid)), 2)
+        update, _ = self._update(TGS[2])
+        _run(game.play.threetc_resume_handler(update, game.ctx))
+        self.assertIsNone(game.state)
+        self.assertIn("/rank", game.ctx.bot.sent[-1])
+        cards = sd.load_cards(game.mid)
+        self.assertEqual(len(cards), 4)
+        self.assertTrue(cards[-1]["payload"]["ranked"])
+        self.assertTrue(all(t["rating"] for t in cards[-1]["payload"]["teams"]))
+        game.play._write_result(game.mid, final)
+        with get_session() as session:
+            row = session.get(Match, game.mid)
+            winner = session.get(User, row.winner_id).telegram_id
+            self.assertTrue(session.query(MatchPostResult).filter_by(match_id=game.mid).one().rated)
+        self.assertEqual(totals(), {tg: (n + 1, w + int(tg == winner))
+                                    for tg, (n, w) in before.items()})
+
     def test_a_failed_result_write_keeps_the_match_reachable(self):
         from handlers import threetc_play as play
 
@@ -941,13 +985,13 @@ class WriteFailureTests(unittest.TestCase):
 
 
 class GenericEndMatchTests(unittest.TestCase):
-    """``/endmatch`` must not charge a captain for an unranked 3TC game.
+    """``/endmatch`` must not charge a captain for abandoning a 3TC game.
 
     The generic command falls back to a DB lookup for matches whose state it
     cannot find in memory, which is every 3TC match (the super-state nests its
     CIPL view, so the scan for ``bat_user_tg`` misses it). That fallback used to
     hand the row to the ordinary forfeiture path: a fine of coins plus five gems
-    for a mode whose own result card says "unranked", and a two-sided result
+    for a mode with a no-fine abandonment policy, and a two-sided result
     written over a three-sided match. It also never found the third captain,
     whose id is in ``user3_id``.
     """
@@ -978,10 +1022,10 @@ class GenericEndMatchTests(unittest.TestCase):
                 match = _Match(self)
                 _msg, text = self._endmatch(match, tg_id)
                 self.assertNotIn("fined", text.lower(),
-                                 "3TC is unranked; /endmatch offered a fine")
+                                 "3TC abandonment must not offer a fine")
                 self.assertNotIn("Gems", text)
 
-    def test_endmatch_ends_the_3tc_match_the_unranked_way(self):
+    def test_endmatch_ends_the_3tc_match_without_a_duel_result(self):
         from database import get_session
         from models import Match
         from services.match_outcome import END_ENDED_BY_USER

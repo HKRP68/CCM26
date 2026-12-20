@@ -2284,7 +2284,7 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     s_prompt = _gs(context, mid)
-    # 3-Team Cricket is unranked and has three captains. The forfeiture path
+    # 3-Team Cricket has three captains. The forfeiture path
     # below charges coins and gems and writes a two-sided result, so it must not
     # run here: /3tcend abandons the match with no fine, which is what this mode
     # advertises. Checked on the live state first (a 3TC super-state carries

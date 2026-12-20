@@ -48,7 +48,7 @@ def innings_card(state, number):
                         f"{team['bat_runs']}/{team['bat_wickets']} ({team['bat_overs']})")
 
 
-def final_cards(state):
+def final_cards(state, ranking=None):
     """Rebuild all three innings on finish, including any missed at a break."""
     cards = [innings_card(state, i + 1) for i in range(T.NUM_TEAMS)]
     by_team = {c["payload"]["idx"]: c["payload"] for c in cards}
@@ -63,6 +63,7 @@ def final_cards(state):
                 for key in ("balls", "runs", "wickets"):
                     stats[key] += row[key]
 
+    ranking = ranking or {}
     teams = []
     for idx, place in T.placements(state).items():
         inn = by_team[idx]
@@ -72,10 +73,10 @@ def final_cards(state):
         captain = (state.get("user_names") or {}).get(str(state["teams"][idx]["user_tg"]))
         teams.append(dict(name=inn["name"], captain=captain, place=place,
                           runs=inn["runs"], wickets=inn["wickets"], overs=inn["overs"],
-                          bat=bat, bowl=bowl))
+                          bat=bat, bowl=bowl, rating=ranking.get("by_team", {}).get(idx)))
     payload = dict(mode=T.MODE, match_id=state["match_id"], teams=teams,
                    league=state.get("league_name"), pitch=state.get("pitch_type"),
-                   overs=state["overs"], result=state["result_text"])
+                   overs=state["overs"], result=state["result_text"], ranked=ranking.get("rated"))
     cards.append(dict(match_id=state["match_id"], card_type=delivery.CARD_SUMMARY,
                       innings=delivery.WHOLE_MATCH, payload=payload,
                       caption=f"🏆 <b>3TC · Match Summary</b> · #{state['match_id']}"))
@@ -105,6 +106,9 @@ def text_card(data):
         for team in data["teams"]:
             lines.append(f"{team['place']}. {label(team['name'])}  "
                          f"{team['runs']}/{team['wickets']} ({team['overs']})")
+            info = team.get("rating")
+            if info:
+                lines[-1] += f" · {info['after']} ({info['delta']:+d})"
         lines.append(html.escape(data["result"], quote=False))
     else:
         lines = [f"<b>{label(data['name'])} · {data['runs']}/{data['wickets']} "
