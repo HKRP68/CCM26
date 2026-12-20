@@ -1,3 +1,104 @@
+## 2026-12-20 — 3TC: CodeRabbit fixes 7-10 of 10 (all ten closed)
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **All ten CodeRabbit findings
+are now fixed and guarded**, on top of the eight from Codex. Every one was
+verified real against the code before being changed, and every fix was confirmed
+to fail its new tests when reverted.
+
+### Completed
+
+**Two more two-player history views read a 3TC row as a duel.** The earlier
+round fixed `/h2h` and the rivalry history; `handlers/profile._format_results`
+(the `/myprofile` results page) and `services.miniapp_clubhouse.matches` (the
+Mini App clubhouse) select the same way and derive the opponent as "whichever of
+user1/user2 is not me". A 3TC game therefore showed p1 a result *against p2* —
+and since the winner can be p3, a loss to someone who did not win it — while p3,
+in neither column, never saw the match at all.
+
+- `two_sided_only(Match)` added to both queries, with the reason in the code.
+
+**"0 runs clear of Bravo".** `compute_standings` ranks on (most runs, fewest
+wickets, fewest balls), so two of the three orderings are decided *below* the run
+total — where the margin is 0 and the sentence explains nothing.
+
+- The result line now names the tiebreak: "level with Bravo on 80, ahead on
+  wickets lost (2 to 4)", or "…ahead on balls used (30 to 36)". A win on runs
+  and the genuine tie (identical runs, wickets and balls) read as before.
+
+**One of my own tests was vacuous.** `RngIsolationTests::
+test_two_matches_interleaved_do_not_disturb_each_other` compared
+`o.get("runs")` over-by-over, but `simulate_over`'s summary names that key
+`over_runs` — so it collected `[None, None, None, None]` on both sides and the
+score comparison was silently disabled. The scorecards it built were never
+compared either.
+
+- Reads `o["over_runs"]` (subscript, so a renamed key fails loudly instead of
+  quietly), compares the team lines as well, and asserts the totals were
+  actually collected.
+
+### Modified files
+
+- `handlers/profile.py` — `two_sided_only` on the results query.
+- `services/miniapp_clubhouse.py` — `two_sided_only` on the clubhouse query.
+- `services/threetc_match.py` — the tiebreak wording in `_complete_match`.
+- `tests/test_threetc_engine.py` — the interleaving test fixed and strengthened;
+  new `ResultWordingTests` (5).
+- `tests/test_threetc_unranked_isolation.py` — `handlers.profile` and
+  `services.miniapp_clubhouse` added to the module swap; new
+  `RecentResultsTests` (3).
+
+### Test results
+
+All commands under `. .venv/bin/activate`, with
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+| Suites | Result |
+|---|---|
+| the five 3TC suites + side-generic + guide + matchhelp + bot_menu | **3 failed, 199 passed** |
+| `button_access`, `tournament_only_{guard,command,launch}`, `miniapp_clubhouse`, `profile_tabs_messages`, `impact_button_ownership` | **128 passed** |
+| protected CIPL baseline (`cipl_approach`, `match_state_cache`, `cipl_duplicate_picker`, `cipl_no_rewind`, `realism_approaches`) | **9 failed, 201 passed** |
+| broad sweep (`match_controls`, `match_completion_logic`, `ranked_rivalry_predictions`, `cipl_drama`, `event_studio`, `challenge_league_commands`, `tournament_injuries`, `letsplay_stuck_chat`, `database_startup`, `night_outage_fixes`, `bot_startup`) | **5 failed, 354 passed** |
+
+Every failure above is **pre-existing**, unchanged in count and identity from the
+baselines taken for this branch:
+
+- the 9 `test_cipl_no_rewind.py` environmental failures (baseline re-run on
+  `origin/main` in a throwaway `git worktree`: 9 failed, 201 passed, identical);
+- `test_event_studio::test_tied_odi_and_t20_use_competition_points`,
+  `test_challenge_league_commands::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`,
+  `test_tournament_injuries::ImpactBenchTests::test_resume_restores_the_bench_before_rendering_the_impact_button`,
+  `test_night_outage_fixes::MigrationRoundTripTests::test_warm_start_issues_no_add_column_statements`
+  and `::TelegramIdWidthTests::test_every_telegram_id_column_is_bigint`
+  (all five verified pre-existing with `git stash` on this tree);
+- the 3 menu failures (`test_every_scope_fits_telegrams_limit`,
+  `test_every_registered_command_is_published_somewhere`,
+  `test_matchhelp::MenuRegistrationTests::test_neither_menu_overflows`), which
+  are **byte-for-byte main's**: both player menus are one command over
+  Telegram's ceiling on `main` itself.
+
+### Pending
+
+- Reply on the ten PR threads and resolve them.
+- **For the repo owner:** `/3tc` still has no slash-menu slot (both menus are
+  already one over the ceiling). Name an entry in `BOT_MENU_COMMANDS` to retire
+  and it can be swapped in.
+- PR #662 is still titled "3TC stage 1: engine core…" and its description is
+  stage-1 scoped, though the branch now carries the whole mode. Say the word and
+  I will retitle and rewrite it.
+- The mode has still **never run against live Telegram** — there is no bot token
+  in this environment. Everything is verified by the suites and a headless
+  end-to-end driver. Whether Telegram delivers `/3tc` as a `bot_command` entity
+  (a digit-leading name) is also unverified; `/threetc` is registered as an alias
+  either way.
+
+### Exact next implementation step
+
+Nothing is outstanding in the code. If the live test shows `/3tc` is not
+delivered as a command, drop it from the `CommandHandler` list and lead with
+`/threetc` in the docs.
+
+---
+
 ## 2026-12-20 — 3TC: CodeRabbit fixes 4-6 of 10 (launch save, cleanup, races)
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Three more of the ten, all

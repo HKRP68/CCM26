@@ -27,7 +27,8 @@ _TMP = None
 _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.h2h", "services.rivalry_service",
-                 "services.match_outcome", "services.rich_message")
+                 "services.match_outcome", "services.rich_message",
+                 "handlers.profile", "services.miniapp_clubhouse")
 
 ANA, BO, CAL = 7201, 7202, 7203
 NAMES = {ANA: "Ana", BO: "Bo", CAL: "Cal"}
@@ -214,3 +215,57 @@ class H2HCommandTests(_Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecentResultsTests(_Fixture):
+    """``/myprofile``'s results page and the Mini App clubhouse.
+
+    Both read the opponent as "whichever of user1/user2 is not me", which a
+    three-captain match has no answer to: p1 was shown a 3TC game as a result
+    against p2 — a LOSS to someone who may not have won it, since the winner can
+    be p3 — and p3, in neither column, never saw the match at all.
+    """
+
+    def _rows(self):
+        self._match(user1_id=self.ids[ANA], user2_id=self.ids[BO],
+                    winner_id=self.ids[ANA], match_type="cipl_approach",
+                    margin_type="runs", margin_value=9, overs=20)
+        self._match(user1_id=self.ids[ANA], user2_id=self.ids[BO],
+                    user3_id=self.ids[CAL], winner_id=self.ids[CAL],
+                    match_type="threetc", margin_type="runs", margin_value=12,
+                    overs=6)
+
+    def _user(self, tg):
+        from models import User
+        return self.session.query(User).filter(User.telegram_id == tg).first()
+
+    def test_the_profile_results_page_leaves_3tc_out(self):
+        from handlers import profile
+
+        self._rows()
+        text, _buttons = profile._format_results(self.session, self._user(ANA))
+        # The duel is there and the 3TC game is not: with it in, Ana reads a
+        # second line, a loss "to Bo", for a match Cal won.
+        self.assertIn("won by 9 runs", text)
+        self.assertEqual(text.count("🟢"), 1, text)
+        self.assertNotIn("lost", text.lower(), text)
+        self.assertNotIn("12 runs", text, text)
+
+    def test_the_profile_results_page_of_the_third_captain_is_empty(self):
+        """Cal is in neither pair column, so excluding the row costs nothing —
+        and leaving it in would show Cal's own win to Ana and Bo but not Cal."""
+        from handlers import profile
+
+        self._rows()
+        text, _buttons = profile._format_results(self.session, self._user(CAL))
+        self.assertIn("No completed matches yet", text)
+
+    def test_the_clubhouse_leaves_3tc_out(self):
+        from services import miniapp_clubhouse
+
+        self._rows()
+        payload = miniapp_clubhouse.matches(self.session, self._user(ANA), None)
+        self.assertEqual(len(payload["matches"]), 1,
+                         f"3TC reached the clubhouse: {payload['matches']}")
+        self.assertEqual(payload["matches"][0]["result"], "Won")
+        self.assertEqual(payload["matches"][0]["overs"], 20)

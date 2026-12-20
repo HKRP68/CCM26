@@ -437,7 +437,7 @@ class RngIsolationTests(unittest.TestCase):
                 out.append(self._one_over(state))
                 if len(out) >= 4:
                     break
-            return [o.get("runs") for o in out], tc.team_lines(state)
+            return [o["over_runs"] for o in out], tc.team_lines(state)
 
         alone_a, lines_a = solo(111)
         alone_b, lines_b = solo(222)
@@ -449,13 +449,81 @@ class RngIsolationTests(unittest.TestCase):
         mixed_a, mixed_b = [], []
         for _ in range(4):
             if not tc.is_completed(a) and a["next_action"] == tc.A_PICK_BOWLER:
-                mixed_a.append(self._one_over(a).get("runs"))
+                mixed_a.append(self._one_over(a)["over_runs"])
             if not tc.is_completed(b) and b["next_action"] == tc.A_PICK_BOWLER:
-                mixed_b.append(self._one_over(b).get("runs"))
+                mixed_b.append(self._one_over(b)["over_runs"])
 
         self.assertEqual(alone_a, mixed_a, "match A changed when B played alongside")
         self.assertEqual(alone_b, mixed_b, "match B changed when A played alongside")
+        # The runs are the headline; the scorecards catch a divergence that
+        # happens to leave the over totals alone (a different wicket, a
+        # different striker).
+        self.assertEqual(lines_a, tc.team_lines(a),
+                         "match A's scorecard changed when B played alongside")
+        self.assertEqual(lines_b, tc.team_lines(b),
+                         "match B's scorecard changed when A played alongside")
+        self.assertTrue(any(alone_a), "the over totals were never collected")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResultWordingTests(unittest.TestCase):
+    """The result line has to name what actually decided the match.
+
+    ``compute_standings`` ranks on (most runs, fewest wickets, fewest balls), so
+    two of the three orderings are settled below the run total — where
+    "N runs clear" is 0 and explains nothing.
+    """
+
+    def _state(self, figures):
+        """A completed match whose three teams finished on ``figures``.
+
+        ``figures`` is ``(runs, wickets, balls)`` per team in Alpha/Bravo/
+        Charlie order; the match is taken as played so only the result line is
+        under test.
+        """
+        state = _build()
+        for idx, (runs, wkts, balls) in enumerate(figures):
+            team = state["teams"][idx]
+            team.update({"batted": True, "bat_runs": runs, "bat_wickets": wkts,
+                         "bat_balls": balls,
+                         "bat_overs": f"{balls // 6}.{balls % 6}"})
+        return tc._complete_match(state)
+
+    def test_a_win_on_runs_reads_as_runs(self):
+        state = self._state([(120, 4, 36), (99, 6, 36), (80, 8, 36)])
+        self.assertEqual(state["winner_team_idx"], 0)
+        self.assertIn("21 runs clear of Bravo", state["result_text"])
+
+    def test_one_run_is_singular(self):
+        state = self._state([(100, 4, 36), (99, 6, 36), (80, 8, 36)])
+        self.assertIn("1 run clear of Bravo", state["result_text"])
+        self.assertNotIn("1 runs", state["result_text"])
+
+    def test_a_win_on_wickets_says_so(self):
+        """Level on runs, so the margin is 0: "0 runs clear of Bravo" told the
+        captains nothing about why they had lost."""
+        state = self._state([(80, 2, 36), (80, 4, 36), (70, 5, 36)])
+        self.assertEqual(state["winner_team_idx"], 0)
+        text = state["result_text"]
+        self.assertNotIn("0 run", text)
+        self.assertIn("level with Bravo on 80", text)
+        self.assertIn("wickets lost (2 to 4)", text)
+
+    def test_a_win_on_balls_says_so(self):
+        """Level on runs AND wickets: the balls used decided it."""
+        state = self._state([(80, 3, 30), (80, 3, 36), (70, 5, 36)])
+        self.assertEqual(state["winner_team_idx"], 0)
+        text = state["result_text"]
+        self.assertNotIn("0 run", text)
+        self.assertIn("balls used (30 to 36)", text)
+
+    def test_identical_figures_are_still_a_tie(self):
+        """The tie test is unchanged: same runs, wickets and balls."""
+        state = self._state([(80, 3, 36), (80, 3, 36), (70, 5, 36)])
+        self.assertIsNone(state["winner_team_idx"])
+        self.assertIn("Tied", state["result_text"])
+        self.assertIn("Alpha", state["result_text"])
+        self.assertIn("Bravo", state["result_text"])

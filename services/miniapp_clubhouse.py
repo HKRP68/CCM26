@@ -28,8 +28,15 @@ def _page(query, model, before):
 
 
 def matches(session, user, before):
+    # two_sided_only excludes 3-Team Cricket for the reason given in
+    # handlers/profile._format_results: describe() reads the opponent as
+    # whichever of user1/user2 is not this player, which a three-captain match
+    # has no answer to, and its third captain matches neither column.
+    from services.match_outcome import two_sided_only
     participant = or_(Match.user1_id == user.id, Match.user2_id == user.id)
-    base = session.query(Match).options(joinedload(Match.user1), joinedload(Match.user2)).filter(participant)
+    base = (session.query(Match)
+            .options(joinedload(Match.user1), joinedload(Match.user2))
+            .filter(participant, two_sided_only(Match)))
 
     def describe(match):
         opponent = match.user2 if match.user1_id == user.id else match.user1

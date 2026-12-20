@@ -186,8 +186,14 @@ def _format_news(session, user):
 
 
 def _format_results(session, user, page=0):
+    # two_sided_only keeps 3-Team Cricket out: this card names "the other one"
+    # of user1/user2 as the opponent, so a 3TC match would be reported to its
+    # first captain as a result against its second — a loss to someone who may
+    # not even have won it — and its third captain would never see it at all.
+    from services.match_outcome import two_sided_only
     query = (session.query(Match)
                .filter(Match.status == "completed",
+                       two_sided_only(Match),
                        or_(Match.user1_id == user.id, Match.user2_id == user.id))
                .order_by(desc(Match.completed_at), desc(Match.id)))
     if page:

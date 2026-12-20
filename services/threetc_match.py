@@ -529,10 +529,25 @@ def _complete_match(state):
         state["winner_team_idx"] = top
         win = teams[top]
         margin = win["bat_runs"] - b["bat_runs"]
+        runner = teams[ranked[1]]["name"]
+        # compute_standings ranks on (most runs, fewest wickets, fewest balls),
+        # so a win on equal runs was decided further down that list. Saying
+        # "0 runs clear" of a side you are level with explains nothing — name
+        # the tiebreak that actually settled it.
+        if margin > 0:
+            decided = (f"{margin} run{'s' if margin != 1 else ''} clear of "
+                       f"{runner}")
+        elif a["bat_wickets"] != b["bat_wickets"]:
+            decided = (f"level with {runner} on {win['bat_runs']}, ahead on "
+                       f"wickets lost ({a['bat_wickets']} to "
+                       f"{b['bat_wickets']})")
+        else:
+            decided = (f"level with {runner} on {win['bat_runs']} for "
+                       f"{a['bat_wickets']}, ahead on balls used "
+                       f"({a['bat_balls']} to {b['bat_balls']})")
         state["result_text"] = (
             f"{win['name']} win 3TC with {win['bat_runs']}/{win['bat_wickets']} "
-            f"— {margin} run{'s' if margin != 1 else ''} clear of "
-            f"{teams[ranked[1]]['name']}."
+            f"— {decided}."
         )
     return state
 
