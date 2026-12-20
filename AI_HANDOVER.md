@@ -1,3 +1,11 @@
+## 2026-12-20 — CMU Rewind 2026 / saved matches and records
+
+- Added models_rewind.py and a single registration import in database.py for games, per-captain entries, private notes and opt-in countdowns. services/rewind/store.py handles reservation, day and identity checks, year-specific rivalry, AI fallback, revision checks, private reveal and recovery. services/rewind/records.py derives the daily and all-time boards, tree lights and individual event totals. No official Match, roster, currency or activity writes.
+- tests/test_rewind_store.py covers real local SQLite transactions, shared scoring, notes and concurrent writers. Using the local environment below, `python3 -m pytest --asyncio-mode=auto -q tests/test_rewind*.py --tb=short` passed 23 tests. The initial race assertion compared engine tuples to reloaded JSON lists. It now compares the serialized state and proves the stale transaction was rejected. Full main baseline in progress, no additional known blockers.
+- Next implement /rewind Telegram cards, registration, midnight clock, personal graphics, guard coverage and docs.
+
+---
+
 ## 2026-12-20 — CMU Rewind 2026 / cricket and calendar
 
 Branch `codex/cmu-rewind-2026`, from `1a99fb1`. No production changes.
