@@ -1,3 +1,104 @@
+## 2026-12-20 — 3TC league switch regression on PR #663
+
+- Reproduced a delayed franchise button choosing a different team after Back
+  and switching leagues. handlers/threetc.py now validates both the league ID
+  and team ID before claiming a franchise or advancing the turn. Old index
+  buttons expire. tests/test_threetc_lobby.py covers switching between two
+  leagues with identical team names and checks the new pick still works.
+  tests/test_threetc_registration.py uses the updated keyboard fixture and IDs.
+- Local test dependencies in ../deps plus python -m pip install -q --target ../testdeps 'SQLAlchemy>=2.0.40,<2.1' 'pytest-asyncio<1' 'pytest<9' flask flask-wtf bcrypt psycopg2-binary 'apscheduler<3.12' requests --retries 1
+  with export PYTHONPATH=$PWD:$PWD/../testdeps:$PWD/../deps DATABASE_URL=sqlite:///$PWD/../leaguetest.db BOT_TOKEN=1234:test
+- python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_tournament_only_guard.py
+  passed 112 tests before changes. python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py::LeaguePickerTests::test_old_franchise_button_cannot_pick_after_switching_leagues --disable-warnings
+  failed on the stale click before the fix. After adding the IDs missing from
+  the registration fixture, the same three files passed all 113 tests.
+  git diff --check passed. python ../leaguecheck.py (temporary harness from
+  the preceding check) simulated a complete three-franchise match with
+  mocked Telegram, verified four cards and a ranked result.
+- No new known failures. The unrelated menu failures documented below were
+  outside this run. Next, on a test bot, open /3tc with three captains, switch
+  leagues before the first pick and verify the chosen franchises and XIs.
+  Live Telegram is unverified. No merge, deployment or production DB changes.
+
+## 2026-12-20 — Challenge League playthrough and final 3TC checks
+
+- Local six-over simulation with the lobby and play test fixtures used a host
+  picker, three ChallengeTeam IDs, XI confirmation, pitch, Start and 18 real
+  over callbacks. All four PNGs and a rated MatchPostResult were recorded.
+  The first run exposed doubled @ signs. handlers/threetc_play.py now normalises
+  usernames. The second run showed one prefix for each captain.
+- services/scorecard_import.py rejects three-team archives as input to the
+  two-team fixture importer. tests/test_threetc_play.py verifies both fixes.
+- Same SQLite setup as below. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 441 passes and the same two menu failures.
+  python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py tests/test_season_activity_points.py tests/test_scorecard_import.py tests/test_scorecard_base.py tests/test_scorecard_archive_worker.py tests/test_scorecard_fidelity.py
+  gave 207 passes and the same group-menu failure. 648 passed overall.
+  git diff --check and python -m compileall -q handlers/threetc*.py services/threetc*.py services/ranked_service.py services/referral_service.py services/post_match.py services/scorecard_import.py services/scorecard_delivery.py bot.py passed.
+- Next review the development PR and smoke-test /3tc and /lsc in a staging
+  Telegram group if available. No live database changes, merge or deployment.
+
+## 2026-12-20 — Rank 3TC once for all three captains
+
+- services/ranked_service.py averages the two pre-match Elo comparisons, applies
+  pair limits across all seats and awards one win, draw or loss per captain.
+  services/post_match.py uses the existing unique MatchPostResult and season
+  award flow, skipping rivalry for 3TC. services/referral_service.py recognises
+  the third player and excludes the inviter even in that seat.
+- handlers/threetc.py and handlers/threetc_play.py show eligibility, record a
+  tie correctly, and commit ranking and scorecards together. The summary in
+  services/threetc_scorecard.py and services/threetc_graphics.py carries rating
+  changes. handlers/match.py and models.py comments reflect new eligibility.
+- tests/test_ranked_rivalry_predictions.py and tests/test_threetc_play.py cover
+  seat three, repeat caps, ties, legacy, abandoned, mismatch and invalid games,
+  referral checks and an archive failure followed by a once-only ranked retry.
+- Updated BOT_COMMANDS.md, handlers/matchhelp.py and docs/Match-Types-Guide.md.
+  python tools/make_match_guide.py rebuilt docs/Match-Types-Guide.pdf. Inspected
+  section 9 via pdftotext and ran a 6-over local match with the third seat winning.
+- Same temporary test environment. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 439 passes and the same two menu failures. python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py tests/test_season_activity_points.py tests/test_scorecard_import.py tests/test_scorecard_base.py tests/test_scorecard_archive_worker.py tests/test_scorecard_fidelity.py
+  gave 207 passes and one menu failure. Confirmed all three on the untouched
+  main snapshot using python -m pytest -q --asyncio-mode=auto tests/test_matchhelp.py tests/test_bot_menu_commands.py
+  (35 passes, 3 failures). No new failures. No live Telegram or PostgreSQL test.
+- Next check the final GitHub diff and validate the full Challenge League path.
+  Keep classic eight-a-side, split innings as a future format decision.
+
+## 2026-12-20 — 3TC innings scorecards and Match Summary
+
+- services/threetc_scorecard.py and services/threetc_graphics.py build one
+  combined PNG per innings from both bowling pools and one three-team summary.
+  services/threetc_match.py exposes shared places for exact ties.
+- handlers/threetc_play.py archives the innings during breaks and stages all
+  missing cards with the final result transaction. A recovered result uses the
+  same finish path. services/scorecard_delivery.py stages writes in the caller's
+  transaction, renders 3TC images and falls back to one text message per card.
+  handlers/match.py recognises captain three and labels all participants on replay.
+- tests/test_threetc_play.py and tests/test_lastscorecard_command.py exercise PNG
+  output, cached IDs, text fallback, rebuilding and third-captain access.
+- Same temporary setup as the league change. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py
+  passed 287 tests after fixing compatibility with older two-user match doubles
+  and asserting shared silver in the seeded tie. Visually inspected a locally
+  simulated 6-over innings and final PNG. No live Telegram or PostgreSQL test.
+- Next add a single ranked result per captain based on both opponents, with
+  repeat caps including the third captain. The two baseline menu failures remain unrelated.
+
+## 2026-12-20 — 3TC Challenge League selection
+
+- handlers/threetc.py and bot.py now offer a paginated host picker for active
+  Challenge Leagues with three or more active teams of XI size. An explicit
+  command or key can skip it. The picker rechecks availability, pins team and
+  league IDs, and allows changing leagues before the first pick.
+- tests/test_threetc_lobby.py and tests/test_threetc_registration.py exercise
+  the default path, shortcut, disabled league, back, permissions and routing.
+- Local mirror of GitHub main 7751bccb (checked against GitHub blob IDs), Python 3.12, PYTHONPATH=$PWD:/workspace/scratch/fb100f4e4dde/rdeps (cached requirements including pytest 8.4.2 + pytest-asyncio 0.26), BOT_TOKEN=1234:test, DATABASE_URL=sqlite:///$PWD/../test.db. No production connections.
+- Before changes, python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_challenge_side_generic.py tests/test_cipl_multi_league.py tests/test_ranked*.py tests/test_tournament_only_guard.py tests/test_match_guide.py tests/test_bot_menu_commands.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_bot_match_unranked.py
+  gave 426 passed and two existing tests/test_bot_menu_commands.py failures
+  (101 private commands and unlisted commands). No menu changes in this branch.
+- python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_challenge_side_generic.py tests/test_tournament_only_guard.py
+  passed all 120.
+- Next implement a 3TC-specific scoreboard using the two bowling pools of each
+  archived innings, persist it for /lastscorecard, then rate three captains
+  together. Keep the existing sequential CIPL format for now.
+
 ## 2026-12-20 — 3TC: CodeRabbit verification pass, the three remaining points
 
 CodeRabbit re-reviewed the ten fixes, confirmed most of them, and raised three

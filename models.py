@@ -505,7 +505,7 @@ class PlayerGameStats(Base):
         return f"{self.best_bowl_wickets}/{self.best_bowl_runs}"
 
 class Match(Base):
-    """Tracks a match between two users."""
+    """Tracks a match between two users or three 3TC captains."""
     __tablename__ = "matches"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -2713,7 +2713,7 @@ class MatchScorecardImage(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
     chat_id = Column(BigInteger, nullable=True, index=True)
-    # 1 or 2 for an innings card; 0 for a whole-match card (the summary).
+    # Innings number (1–3 for 3TC), or 0 for the match summary.
     innings = Column(Integer, nullable=False, default=0)
     # "batting" | "bowling" | "summary" — see scorecard_delivery.CARD_TYPES.
     card_type = Column(String(20), nullable=False)
@@ -5807,7 +5807,7 @@ class MatchControlAction(Base):
 
 
 class RankedRating(Base):
-    """A user's skill rating on the 1v1 ranked ladder (see services/ranked_service).
+    """A user's skill rating on the PvP ranked ladder (see services/ranked_service).
 
     One row per user. ``season_key`` is the monthly season the numbers belong
     to; when it falls behind the live season the row is soft-reset lazily on

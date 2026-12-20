@@ -16,7 +16,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _module_swap  # noqa: E402  (sibling helper; see its docstring)
@@ -259,9 +259,7 @@ class _Lobby:
         import handlers.threetc as tc
         self.tc = tc
         self.ctx = _context()
-        # The league is named explicitly: with no argument the handler takes the
-        # first configured league, and the built-in ones sort ahead of the
-        # fixture's. ``mentions`` go in front, as a host would type them.
+        # An explicit league bypasses the host picker.
         self.ctx.args = ([f"@{m}" for m in mentions]
                          + ([str(overs)] if overs else [])
                          + ([league] if league else []))
@@ -286,9 +284,11 @@ class _Lobby:
         _run(self.tc.tc_source_callback(MagicMock(callback_query=q), self.ctx))
         return q
 
+    def team_data(self, name):
+        return f"tc_team_{self.did}_{self.draft['league_id']}_{self.draft['team_ids'][name]}"
+
     def team(self, name, tg_id):
-        idx = list(self.draft.get("teams") or []).index(name)
-        q = _query(f"tc_team_{self.did}_{idx}", tg_id)
+        q = _query(self.team_data(name), tg_id)
         _run(self.tc.tc_team_callback(MagicMock(callback_query=q), self.ctx))
         return q
 
@@ -479,6 +479,98 @@ class JoinTests(unittest.TestCase):
 # Squad source and the franchise pick
 # ════════════════════════════════════════════════════════════════════
 
+class LeaguePickerTests(unittest.TestCase):
+    def open(self, league=None):
+        self.lobby = _Lobby(self, league=league)
+        self.lobby.join(P2_TG)
+        self.lobby.join(P3_TG)
+        return self.lobby.source("league")
+
+    def choose(self, choice, actor=HOST_TG):
+        q = _query(f"tc_league_{self.lobby.did}_{choice}", actor)
+        _run(self.lobby.tc.tc_league_callback(MagicMock(callback_query=q), self.lobby.ctx))
+        return q
+
+    def test_default_shows_real_leagues_and_only_host_can_choose(self):
+        q = self.open()
+        draft = self.lobby.draft
+        self.assertEqual(draft["phase"], "league")
+        lid, = draft["league_options"]
+        self.assertEqual(draft["league_options"][lid], ("Test League", 4))
+        button = q.edit_message_text.call_args.kwargs["reply_markup"].inline_keyboard[0][0]
+        self.assertIn("Test League", button.text)
+        self.assertEqual(button.callback_data, f"tc_league_{self.lobby.did}_{lid}")
+        self.assertTrue(_alerted(self.choose(lid, P2_TG)))
+        self.assertTrue(_alerted(self.choose(-1)))
+        self.choose(lid)
+        self.assertEqual(draft["league_id"], lid)
+        self.assertEqual(draft["turn"], "p1")
+        self.choose("back")
+        self.assertEqual(draft["phase"], "league")
+        self.choose(lid)
+        self.lobby.team("Beta FC", HOST_TG)
+        self.assertTrue(_alerted(self.choose("back")))
+        self.assertEqual(draft["turn"], "p2")
+        self.assertEqual(draft["p1_team_id"], draft["team_ids"]["Beta FC"])
+
+    def test_old_franchise_button_cannot_pick_after_switching_leagues(self):
+        import handlers.threetc as tc
+        options = tc._league_options()
+        first, = options
+        other = first + 100
+        # Two leagues can display the same team names in the same order.
+        options[other] = dict(options[first], league_id=other, league_name="Another League",
+                              league_key="alt", team_ids={n: i + 100 for n, i in
+                                                          options[first]["team_ids"].items()})
+        with patch.object(tc, "_league_options", return_value=options):
+            self.open()
+            self.choose(first)
+            draft = self.lobby.draft
+            stale = tc.team_keyboard(draft).inline_keyboard[0][0].callback_data
+            self.choose("back")
+            self.choose(other)
+
+        def tap(data):
+            q = _query(data, HOST_TG)
+            _run(tc.tc_team_callback(MagicMock(callback_query=q), self.lobby.ctx))
+            return q
+
+        self.assertTrue(_alerted(tap(stale)))
+        self.assertTrue(_alerted(tap(f"tc_team_{self.lobby.did}_0")))
+        self.assertEqual(draft["turn"], "p1")
+        self.assertIsNone(draft.get("p1_team"))
+        current = tc.team_keyboard(draft).inline_keyboard[0][0].callback_data
+        self.assertFalse(_alerted(tap(current)))
+        self.assertEqual(draft["p1_league_id"], other)
+        self.assertEqual(draft["p1_team_id"], options[other]["team_ids"][draft["teams"][0]])
+        self.assertEqual(draft["turn"], "p2")
+
+    def test_command_prefix_shortcut_and_unknown_key_recovery(self):
+        self.open("/ctst")
+        self.assertEqual(self.lobby.draft["league_key"], LEAGUE_KEY)
+        self.assertEqual(self.lobby.draft["phase"], "team")
+        self.open("missing")
+        self.assertEqual(self.lobby.draft["phase"], "league")
+        self.choose("squads")
+        self.assertEqual(self.lobby.draft["phase"], "source")
+
+    def test_deactivated_league_is_rechecked_before_entering(self):
+        from database import get_session
+        from models import ChallengeLeague
+        self.open()
+        lid, = self.lobby.draft["league_options"]
+        with get_session() as session:
+            record = session.get(ChallengeLeague, lid)
+            record.is_active = False
+            session.commit()
+            try:
+                self.assertTrue(_alerted(self.choose(lid)))
+                self.assertEqual(self.lobby.draft["phase"], "league")
+            finally:
+                record.is_active = True
+                session.commit()
+
+
 class TeamPickTests(unittest.TestCase):
     def setUp(self):
         self.lobby = _Lobby(self)
@@ -521,8 +613,7 @@ class TeamPickTests(unittest.TestCase):
         # Gone from the next captain's keyboard...
         self.assertNotIn("Alpha FC", "".join(self.lobby.team_buttons()))
         # ...and refused even if the stale button is tapped.
-        idx = self.lobby.draft["teams"].index("Alpha FC")
-        q = _query(f"tc_team_{self.lobby.did}_{idx}", P2_TG)
+        q = _query(self.lobby.team_data("Alpha FC"), P2_TG)
         _run(self.lobby.tc.tc_team_callback(
             MagicMock(callback_query=q), self.lobby.ctx))
         self.assertTrue(_alerted(q))
@@ -890,8 +981,8 @@ class DoubleTapTests(unittest.TestCase):
         self.assertEqual(draft["turn"], "p1")
         teams = list(draft["teams"])
 
-        q1 = _slow_query(f"tc_team_{lobby.did}_0", HOST_TG)
-        q2 = _slow_query(f"tc_team_{lobby.did}_1", HOST_TG)
+        q1 = _slow_query(lobby.team_data(teams[0]), HOST_TG)
+        q2 = _slow_query(lobby.team_data(teams[1]), HOST_TG)
         _run(_both(
             tc.tc_team_callback(MagicMock(callback_query=q1), lobby.ctx),
             tc.tc_team_callback(MagicMock(callback_query=q2), lobby.ctx)))

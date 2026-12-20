@@ -103,8 +103,10 @@ def complete_referral(session, invitee_user_id):
     result = (session.query(Match.id).join(MatchPostResult, MatchPostResult.match_id == Match.id)
               .filter(Match.status == "completed", Match.completed_at >= ref.created_at,
                       MatchPostResult.rated.is_(True),
-                      or_(Match.user1_id == invitee_user_id, Match.user2_id == invitee_user_id),
-                      Match.user1_id != ref.inviter_user_id, Match.user2_id != ref.inviter_user_id)
+                      or_(Match.user1_id == invitee_user_id, Match.user2_id == invitee_user_id,
+                          Match.user3_id == invitee_user_id),
+                      Match.user1_id != ref.inviter_user_id, Match.user2_id != ref.inviter_user_id,
+                      or_(Match.user3_id.is_(None), Match.user3_id != ref.inviter_user_id))
               .first())
     if not result:
         return None

@@ -92,7 +92,9 @@ class CallbackRoutingTests(unittest.TestCase):
         "tc_join_123456",
         "tc_source_123456_league",
         "tc_source_123456_roster",
-        "tc_team_123456_2",
+        "tc_league_123456_9",
+        "tc_league_123456_back",
+        "tc_team_123456_9_2",
         "tc_xi_123456_p1",
         "tc_pick_123456_p2_4096",
         "tc_useprev_123456_p3",
@@ -220,6 +222,9 @@ class GeneratedKeyboardTests(unittest.TestCase):
             "squad_source": tc.SRC_LEAGUE,
             "league_key": "cipl",
             "league_name": "Challenge League",
+            "league_id": 9,
+            "team_ids": {"Alpha Kings": 1, "Bravo Giants": 2,
+                         "Charlie Stars": 3, "Delta Royals": 4},
             "pitch_type": None,
             "teams": ["Alpha Kings", "Bravo Giants", "Charlie Stars",
                       "Delta Royals"],
@@ -373,7 +378,7 @@ class MiddlewareAccessTests(unittest.TestCase):
         from services.tournament_only_guard import _callback_action
         draft = {"p1": {"user_id": 1, "tg_id": 11}}
         ctx = SimpleNamespace(bot_data={"tc_draft_555": draft})
-        action = _callback_action("tc_team_555_2", ctx, -100)
+        action = _callback_action("tc_team_555_9_2", ctx, -100)
         self.assertEqual(action.record, draft)
         action = _callback_action("tcp_bowler_777_3", ctx, -100)
         self.assertEqual(action.match_id, 777)

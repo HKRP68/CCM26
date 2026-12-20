@@ -197,6 +197,17 @@ class CrossChatAccessTests(unittest.TestCase):
             _run(hm.lastscorecard_handler(update, context))
         p.delivered.assert_awaited_once()
 
+    def test_the_third_captain_can_replay_a_three_team_match(self):
+        update, context = _update(chat_id=777, chat_type="private", tg_id=777), _context(["5"])
+        session = _Session(match=_match(user3_id=99), user=SimpleNamespace(id=99))
+        with _Patched(cards=[_card(chat_id=-9999)], session=session) as p, \
+             mock.patch("services.admin_ids.is_admin", return_value=False):
+            _run(hm.lastscorecard_handler(update, context))
+        p.delivered.assert_awaited_once()
+        header = context.bot.send_message.await_args.kwargs["text"]
+        self.assertIn("3TC", header)
+        self.assertEqual(header.count(" vs "), 2)
+
     def test_an_unknown_match_id_says_there_is_nothing_stored(self):
         update, context = _update(), _context(["123456"])
         with _Patched(cards=[]) as p:

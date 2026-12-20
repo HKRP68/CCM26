@@ -28,6 +28,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from services import xi_rules
+from services.ranked_service import MIN_RANKED_OVERS
 from services.match_constants import PITCH_TYPES
 from services.telegram_user_service import sync_telegram_user
 from services.xi_memory_service import load_last_xi
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 SIDES = ("p1", "p2", "p3")
 NUM_TEAMS = len(SIDES)
 
-DEFAULT_OVERS = 6          # 6 per innings = an 18-over match, as 3TC is played
+DEFAULT_OVERS = 6          # 6 per innings = an 18-over CMU match
 MIN_OVERS = 1
 MAX_OVERS = 20
 
@@ -60,6 +61,7 @@ SRC_ROSTER = "roster"
 
 PHASE_LOBBY = "lobby"      # waiting for three captains
 PHASE_SOURCE = "source"    # host choosing where squads come from
+PHASE_LEAGUE = "league"    # host chooses a shared Challenge League
 PHASE_TEAM = "team"        # turn-based franchise pick (league mode only)
 PHASE_XI = "xi"            # each captain picks eleven
 PHASE_PITCH = "pitch"      # host picks the pitch
@@ -188,8 +190,9 @@ def _advance_turn(draft):
 
 def _overs_line(draft):
     overs = draft["overs"]
+    label = "Ranked eligible" if overs >= MIN_RANKED_OVERS else "Unranked"
     return (f"{overs} over{'s' if overs != 1 else ''} each · "
-            f"{overs * NUM_TEAMS} overs total")
+            f"{overs * NUM_TEAMS} overs total · {label}")
 
 
 def lobby_text(draft):
@@ -200,7 +203,7 @@ def lobby_text(draft):
         f"🎯 <b>Format:</b> {_overs_line(draft)}",
         "• Each team bats <b>one innings</b>; the other two <b>share the "
         "bowling</b>, alternating overs.",
-        "• <b>Most runs wins</b> — ties break on fewest wickets.",
+        "• <b>Most runs wins</b> — ties break on fewer wickets, then fewer balls.",
         "• Batting order = the order you join.",
         "",
         "<b>Captains</b>",
@@ -253,22 +256,86 @@ def source_text(draft):
     )
 
 
+def _league_options():
+    """Fetch actual Challenge Data, including stable IDs, in one query.
+
+    A built-in name, a fantasy league, or a team with fewer than eleven
+    assignments cannot fill the Challenge XI picker.
+    """
+    from sqlalchemy import func
+    from models import ChallengeLeague as League, ChallengeTeam as Team, ChallengePlayer
+
+    session = get_session()
+    try:
+        sizes = (session.query(ChallengePlayer.team_id)
+                 .group_by(ChallengePlayer.team_id)
+                 .having(func.count(ChallengePlayer.id) >= 11).subquery())
+        rows = (session.query(League, Team)
+                .join(Team, Team.league_id == League.id)
+                .join(sizes, sizes.c.team_id == Team.id)
+                .filter(League.is_active.is_(True), Team.is_active.is_(True))
+                .order_by(League.sort_order, League.name, League.id,
+                          Team.sort_order, Team.name))
+        options = {}
+        for league, team in rows:
+            if not team.name.strip():
+                continue
+            if league.id not in options:
+                key = ch.normalize_challenge_league(league.short_code or league.name)
+                options[league.id] = dict(
+                    league_key=key, league_id=league.id, league_name=league.name.strip(),
+                    command=ch.normalize_challenge_league(league.command),
+                    teams=[], team_codes={}, team_ids={})
+            item = options[league.id]
+            item["teams"].append(team.name)
+            item["team_ids"][team.name] = team.id
+            item["team_codes"][team.name] = (
+                (team.short_name or "").strip().upper() or ch._team_short_code(team.name))
+        return {k: v for k, v in options.items() if len(v["teams"]) >= NUM_TEAMS}
+    finally:
+        session.close()
+
+
+_LEAGUES_PER_PAGE = 10
+
+
+def league_keyboard(draft):
+    did = draft["draft_id"]
+    options = list(draft["league_options"].items())
+    start = draft["league_page"] * _LEAGUES_PER_PAGE
+    rows = [[InlineKeyboardButton(f"{name[:48]} · {count} teams",
+                                 callback_data=f"tc_league_{did}_{lid}")]
+            for lid, (name, count) in options[start:start + _LEAGUES_PER_PAGE]]
+    nav = []
+    if start:
+        nav.append(InlineKeyboardButton("‹ Previous", callback_data=f"tc_league_{did}_prev"))
+    if start + _LEAGUES_PER_PAGE < len(options):
+        nav.append(InlineKeyboardButton("Next ›", callback_data=f"tc_league_{did}_next"))
+    if nav:
+        rows.append(nav)
+    rows.append([InlineKeyboardButton("‹ Squads", callback_data=f"tc_league_{did}_squads"),
+                 InlineKeyboardButton("❌ Cancel", callback_data=f"tc_cancel_{did}")])
+    return InlineKeyboardMarkup(rows)
+
+
 def team_keyboard(draft):
     """Franchise picker for the captain whose turn it is (3TC callbacks)."""
     did = draft["draft_id"]
     taken = {draft.get(f"{s}_team") for s in SIDES if draft.get(f"{s}_team")}
     codes = draft.get("team_codes") or {}
     rows, row = [], []
-    for idx, team in enumerate(draft.get("teams") or []):
+    for team in draft.get("teams") or []:
         if team in taken:
             continue          # a franchise can only be used once in a 3TC match
-        row.append(InlineKeyboardButton(codes.get(team) or team,
-                                        callback_data=f"tc_team_{did}_{idx}"))
+        data = f"tc_team_{did}_{draft['league_id']}_{draft['team_ids'][team]}"
+        row.append(InlineKeyboardButton(codes.get(team) or team, callback_data=data))
         if len(row) == 2:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
+    if not taken:
+        rows.append([InlineKeyboardButton("‹ Leagues", callback_data=f"tc_league_{did}_back")])
     rows.append([InlineKeyboardButton("❌ Cancel", callback_data=f"tc_cancel_{did}")])
     return InlineKeyboardMarkup(rows)
 
@@ -375,6 +442,11 @@ async def _render(context, draft, message_obj=None, *, edit_query=None):
         text, kb = lobby_text(draft), lobby_keyboard(draft)
     elif phase == PHASE_SOURCE:
         text, kb = source_text(draft), source_keyboard(draft)
+    elif phase == PHASE_LEAGUE:
+        text = ("🏆 <b>3TC · Challenge Leagues</b>\n\n"
+                f"{_side_mention(draft, 'p1')}, choose one league for all three captains. "
+                "Each captain picks a different franchise.")
+        kb = league_keyboard(draft)
     elif phase == PHASE_TEAM:
         text, kb = team_prompt(draft), team_keyboard(draft)
     elif phase == PHASE_XI:
@@ -720,45 +792,88 @@ async def tc_source_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if source not in (SRC_LEAGUE, SRC_ROSTER):
         await query.answer("Invalid choice.", show_alert=True)
         return
-    draft["squad_source"] = source
     if source == SRC_ROSTER:
         ok, problem = _load_roster_squads(draft)
         if not ok:
             await query.answer(problem, show_alert=True)
             return
+        draft["squad_source"] = source
+        draft["league_key"] = None
         draft["phase"] = PHASE_PITCH
         await query.answer("Own squads it is.")
         await _render(context, draft, edit_query=query)
         return
 
-    # League mode: resolve the league and its franchises, then pick in order.
-    session = get_session()
-    try:
-        leagues = ch._challenge_leagues(session)
-        key = draft.get("league_key") or next(iter(leagues), None)
-        if not key or key not in leagues:
-            await query.answer("No challenge league is configured.", show_alert=True)
-            return
-        record = ch._get_challenge_league_record(session, key)
-        teams = ch._league_teams(session, key, record)
-        if len(teams) < NUM_TEAMS:
-            await query.answer(
-                f"{leagues[key]} needs at least {NUM_TEAMS} teams for 3TC.",
-                show_alert=True)
-            return
-        draft["league_key"] = key
-        draft["league_name"] = leagues[key]
-        if record is not None:
-            draft["league_id"] = record.id
-        draft["teams"] = teams
-        draft["team_codes"] = {t: (ch._team_short_code(t, key, session) or t)
-                               for t in teams}
-    finally:
-        session.close()
+    await _choose_league(context, query, draft, shortcut=draft.get("league_key"))
 
-    draft["phase"] = PHASE_TEAM
-    draft["turn"] = filled_sides(draft)[0]
-    await query.answer("Pick your franchises.")
+
+async def tc_league_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    draft, extras = await _draft_for_cb(query, context, phases=(PHASE_LEAGUE, PHASE_TEAM),
+                                        actor_must_be="p1")
+    if not draft:
+        return
+    choice = extras[0] if len(extras) == 1 else ""
+    if draft["phase"] == PHASE_TEAM:
+        if choice != "back" or draft.get("p1_team"):
+            await query.answer("League selection has closed.", show_alert=True)
+            return
+        await _choose_league(context, query, draft)
+        return
+    if choice == "squads":
+        draft.update(phase=PHASE_SOURCE, squad_source=None, league_key=None)
+    elif choice in ("prev", "next"):
+        page = draft["league_page"] + (1 if choice == "next" else -1)
+        if not 0 <= page * _LEAGUES_PER_PAGE < len(draft["league_options"]):
+            await query.answer("Page unavailable.")
+            return
+        draft["league_page"] = page
+    elif choice.isdecimal() and int(choice) in draft["league_options"]:
+        await _choose_league(context, query, draft, selected=int(choice))
+        return
+    else:
+        await query.answer("Invalid league.", show_alert=True)
+        return
+    await query.answer()
+    await _render(context, draft, edit_query=query)
+
+
+async def _choose_league(context, query, draft, *, shortcut=None, selected=None):
+    phase = draft["phase"]
+    try:
+        options = await asyncio.to_thread(_league_options)
+    except Exception:
+        logger.exception("3TC: failed to load Challenge Leagues")
+        await query.answer("Could not load leagues. Tap again to retry.", show_alert=True)
+        return
+    # Another tap, a first franchise pick or a cancellation may have won the race.
+    if (get_draft(context, draft["draft_id"]) is not draft or draft["phase"] != phase
+            or draft.get("p1_team")):
+        await query.answer("This step has closed.")
+        return
+    if not options:
+        await query.answer("3TC needs an active Challenge League with three active "
+                           "teams of at least 11 players each.", show_alert=True)
+        return
+    if shortcut:
+        matches = [lid for lid, opt in options.items()
+                   if shortcut in (opt["league_key"], opt["command"],
+                                   "c" + opt["league_key"], "challenge" + opt["league_key"])]
+        if len(matches) == 1:
+            selected = matches[0]
+    draft["squad_source"] = SRC_LEAGUE
+    if selected in options:
+        opt = options[selected]
+        draft.update({k: v for k, v in opt.items() if k != "command"})
+        draft.update(phase=PHASE_TEAM, turn="p1")
+        await query.answer("Pick your franchises.")
+    else:
+        for key in ("league_name", "league_id", "teams", "team_codes", "team_ids"):
+            draft.pop(key, None)
+        draft.update(phase=PHASE_LEAGUE, league_key=None, turn=None, league_page=0,
+                     league_options={lid: (v["league_name"], len(v["teams"]))
+                                     for lid, v in options.items()})
+        await query.answer("Choose an available league." if shortcut or selected else "Choose a league.")
     await _render(context, draft, edit_query=query)
 
 
@@ -770,10 +885,13 @@ async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not draft:
         return
     side = _turn_side(draft)
-    try:
-        team = (draft.get("teams") or [])[int(extras[0])]
-    except Exception:
-        await query.answer("Invalid team button.", show_alert=True)
+    # A tap from before the host switched leagues may arrive after the new list.
+    team = None
+    if len(extras) == 2 and extras[0] == str(draft["league_id"]):
+        team = next((name for name, tid in draft["team_ids"].items()
+                     if str(tid) == extras[1]), None)
+    if team is None:
+        await query.answer("That team button has expired. Use the current list.", show_alert=True)
         return
     if team in {draft.get(f"{s}_team") for s in SIDES}:
         await query.answer("That franchise is taken — pick another.",
@@ -788,16 +906,8 @@ async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     draft[f"{side}_team"] = team
     if _advance_turn(draft) is None:
         draft["phase"] = PHASE_XI
-    session = get_session()
-    try:
-        # Pin the ChallengeTeam id now, exactly as /cipl does, so every later
-        # lookup resolves by immutable id rather than by a name that can
-        # collide across leagues.
-        ch._pin_team_identity(draft, side, session)
-    except Exception:
-        logger.exception("3TC: could not pin team identity for %s", side)
-    finally:
-        session.close()
+    draft[f"{side}_team_id"] = draft["team_ids"][team]
+    draft[f"{side}_league_id"] = draft["league_id"]
 
     await query.answer(f"{team} selected.")
     await _render(context, draft, edit_query=query)

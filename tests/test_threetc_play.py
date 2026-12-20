@@ -18,7 +18,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _module_swap  # noqa: E402  (sibling helper; see its docstring)
@@ -31,6 +31,8 @@ _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.challenge", "handlers.match", "handlers.cipl_play",
                  "handlers.threetc", "handlers.threetc_play",
+                 "services.post_match", "services.ranked_service",
+                 "services.season_service", "services.threetc_scorecard",
                  # match_state_store binds ``get_session``/``MatchState`` at import
                  # time, so a suite that imported it (or anything pulling it in,
                  # such as services.threetc_match) before this swap leaves it
@@ -148,11 +150,16 @@ class _Bot:
 
     def __init__(self):
         self.sent = []
+        self.photos = []
         self.to = []            # the chat each send_message went to
         self._next_id = 100
         # PTB reads bot.defaults when parsing a Message; the catch-all below
         # would otherwise hand it a function and break the rich-message path.
         self.defaults = None
+
+    async def send_photo(self, chat_id, photo, **kwargs):
+        self.photos.append(photo if isinstance(photo, str) else photo.getvalue())
+        return MagicMock(photo=[MagicMock(file_id=f"photo-{len(self.photos)}")])
 
     async def send_message(self, chat_id, text, **kwargs):
         self._next_id += 1
@@ -630,8 +637,10 @@ class FullMatchTests(unittest.TestCase):
     def test_the_result_card_ranks_every_team(self):
         import html as _html
         card = self.match.play.result_card(self.final)
-        for medal in ("🥇", "🥈", "🥉"):
-            self.assertIn(medal, card)
+        # The seed produces 18/0, 10/0 and 10/0. Share second place.
+        self.assertEqual(card.count("🥇"), 1)
+        self.assertEqual(card.count("🥈"), 2)
+        self.assertNotIn("🥉", card)
         for team in self.final["teams"]:
             # The card is HTML, so a name with an apostrophe arrives escaped.
             self.assertIn(_html.escape(team["name"]), card)
@@ -640,6 +649,62 @@ class FullMatchTests(unittest.TestCase):
         # Best first: the gold line is the top of the standings.
         top = self.final["teams"][(self.final["standings"])[0]]
         self.assertIn(f"🥇 <b>{_html.escape(top['name'])}</b>", card)
+
+    def test_innings_and_podium_survive_cleanup_with_both_bowling_teams(self):
+        from services import scorecard_delivery as sd
+        from database import get_session
+        from models import Match
+        cards = sd.load_cards(self.match.mid)
+        self.assertEqual([c["innings"] for c in cards], [1, 2, 3, 0])
+        self.assertEqual([c["file_id"] for c in cards], [f"photo-{i}" for i in range(1, 5)])
+        self.assertEqual(len(self.match.ctx.bot.photos), 4)
+        for card, photo in zip(cards, self.match.ctx.bot.photos):
+            self.assertTrue(photo.startswith(b"\x89PNG"))
+            self.assertTrue(sd.render_card(card["card_type"], card["payload"]).startswith(b"\x89PNG"))
+        for card in cards[:3]:
+            inn = card["payload"]
+            self.assertEqual(sum(r["runs"] for r in inn["batting"]) + inn["extras"], inn["runs"])
+            self.assertEqual({group["idx"] for group in inn["bowling"]}, {0, 1, 2} - {inn["idx"]})
+            self.assertEqual(sum(r["balls"] for g in inn["bowling"] for r in g["rows"]), inn["balls"])
+        summary = cards[-1]["payload"]
+        self.assertEqual([t["place"] for t in summary["teams"]], [1, 2, 2])
+        for team in summary["teams"]:
+            self.assertEqual(team["bowl"]["balls"], 12)
+        with get_session() as session:
+            third = session.get(Match, self.match.mid).user3_id
+            self.assertEqual(sd.latest_match_id_for_user(third, session), self.match.mid)
+
+    def test_captain_labels_use_one_at_sign_and_escape_html(self):
+        names = {"user_names": {"1": "@ana", "2": "A&B"}}
+        self.assertIn(">@ana</a>", self.match.play._mention(names, 1))
+        self.assertIn(">@A&amp;B</a>", self.match.play._mention(names, 2))
+
+    def test_a_3tc_archive_cannot_be_imported_as_a_duel(self):
+        from database import get_session
+        from services import scorecard_import as importer
+        with get_session() as session:
+            with self.assertRaisesRegex(importer.ScorecardError, "three-team"):
+                importer.card_text_for_match(session, self.match.mid)
+
+    def test_partial_3tc_does_not_invent_a_duel_summary(self):
+        from services import scorecard_delivery as sd
+        cards = sd.load_cards(self.match.mid)[:2]
+        with patch.object(sd, "derive_summary_payload") as derive:
+            self.assertEqual(sd.ensure_summary_card(self.match.mid, cards), cards)
+            derive.assert_not_called()
+
+    def test_render_failure_falls_back_to_text_and_cards_can_be_rebuilt(self):
+        from services import scorecard_delivery as sd
+        game = _Match(overs=1)
+        with patch.object(sd, "render_card", return_value=None):
+            game.play_to_the_end()
+        self.assertEqual(game.ctx.bot.photos, [])
+        self.assertIn("Extras ", " ".join(game.ctx.bot.sent))
+        self.assertIn("3TC · Match Summary", " ".join(game.ctx.bot.sent))
+        cards = sd.load_cards(game.mid)
+        self.assertEqual(len(cards), 4)
+        self.assertTrue(all(not c["delivered"] for c in cards))
+        self.assertEqual(_run(sd.deliver_cards(game.ctx.bot, CHAT_ID, cards)), 4)
 
     def test_the_match_row_records_the_winner_and_how_it_ended(self):
         from database import get_session
@@ -804,6 +869,48 @@ class WriteFailureTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_ranked_finish_rolls_back_with_archive_and_retries_once(self):
+        from database import get_session
+        from models import Match, MatchPostResult, RankedRating, User
+        from services import scorecard_delivery as sd
+        game = _Match(overs=6)
+
+        def totals():
+            with get_session() as session:
+                return {u.telegram_id: (r.played if r else 0, u.season_wins or 0)
+                        for u, r in session.query(User, RankedRating)
+                        .outerjoin(RankedRating, RankedRating.user_id == User.id)
+                        .filter(User.telegram_id.in_(TGS))}
+
+        before = totals()
+        real_stage = sd.stage_cards
+
+        def fail_final(*args, **kwargs):
+            if kwargs.get("keep_existing"):
+                raise RuntimeError("archive temporarily offline")
+            return real_stage(*args, **kwargs)
+
+        with patch.object(sd, "stage_cards", side_effect=fail_final):
+            final = game.play_to_the_end()
+        self.assertEqual(totals(), before)
+        self.assertEqual(self._row(game.mid)[0], "playing")
+        self.assertEqual(len(sd.load_cards(game.mid)), 2)
+        update, _ = self._update(TGS[2])
+        _run(game.play.threetc_resume_handler(update, game.ctx))
+        self.assertIsNone(game.state)
+        self.assertIn("/rank", game.ctx.bot.sent[-1])
+        cards = sd.load_cards(game.mid)
+        self.assertEqual(len(cards), 4)
+        self.assertTrue(cards[-1]["payload"]["ranked"])
+        self.assertTrue(all(t["rating"] for t in cards[-1]["payload"]["teams"]))
+        game.play._write_result(game.mid, final)
+        with get_session() as session:
+            row = session.get(Match, game.mid)
+            winner = session.get(User, row.winner_id).telegram_id
+            self.assertTrue(session.query(MatchPostResult).filter_by(match_id=game.mid).one().rated)
+        self.assertEqual(totals(), {tg: (n + 1, w + int(tg == winner))
+                                    for tg, (n, w) in before.items()})
+
     def test_a_failed_result_write_keeps_the_match_reachable(self):
         from handlers import threetc_play as play
 
@@ -890,13 +997,13 @@ class WriteFailureTests(unittest.TestCase):
 
 
 class GenericEndMatchTests(unittest.TestCase):
-    """``/endmatch`` must not charge a captain for an unranked 3TC game.
+    """``/endmatch`` must not charge a captain for abandoning a 3TC game.
 
     The generic command falls back to a DB lookup for matches whose state it
     cannot find in memory, which is every 3TC match (the super-state nests its
     CIPL view, so the scan for ``bat_user_tg`` misses it). That fallback used to
     hand the row to the ordinary forfeiture path: a fine of coins plus five gems
-    for a mode whose own result card says "unranked", and a two-sided result
+    for a mode with a no-fine abandonment policy, and a two-sided result
     written over a three-sided match. It also never found the third captain,
     whose id is in ``user3_id``.
     """
@@ -927,10 +1034,10 @@ class GenericEndMatchTests(unittest.TestCase):
                 match = _Match(self)
                 _msg, text = self._endmatch(match, tg_id)
                 self.assertNotIn("fined", text.lower(),
-                                 "3TC is unranked; /endmatch offered a fine")
+                                 "3TC abandonment must not offer a fine")
                 self.assertNotIn("Gems", text)
 
-    def test_endmatch_ends_the_3tc_match_the_unranked_way(self):
+    def test_endmatch_ends_the_3tc_match_without_a_duel_result(self):
         from database import get_session
         from models import Match
         from services.match_outcome import END_ENDED_BY_USER
