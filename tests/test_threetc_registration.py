@@ -62,8 +62,25 @@ class CommandRegistrationTests(unittest.TestCase):
         for command in ("3tc", "threetc", "3tcresume", "3tcend"):
             self.assertIn(command, names, command)
 
-    def test_3tc_is_in_the_command_description_list(self):
-        self.assertIn('("3tc", ', _bot_source())
+    def test_3tc_is_left_out_of_the_published_slash_menu_on_purpose(self):
+        """Both player menus are already one over Telegram's 100-per-scope
+        ceiling, and bot._clamped drops the tail — so publishing /3tc silently
+        unpublished /fantasystats and /cartel. It stays out until an entry is
+        retired, and the tests/test_bot_menu_commands allowlist records that."""
+        self.assertNotIn('("3tc", ', _bot_source())
+        from tests.test_bot_menu_commands import UNPUBLISHED_ON_PURPOSE
+        for name in ("3tc", "threetc", "3tcresume", "r3tc", "3tcend", "end3tc"):
+            self.assertIn(name, UNPUBLISHED_ON_PURPOSE)
+
+    def test_3tc_is_advertised_where_the_modes_are_listed(self):
+        """Unpublished in the slash menu is not unadvertised: /matchhelp's
+        first page is where a player looks for the list of modes."""
+        import os
+        with open(os.path.join(ROOT, "handlers", "matchhelp.py"),
+                  encoding="utf-8") as fh:
+            self.assertIn("/3tc", fh.read())
+        with open(os.path.join(ROOT, "BOT_COMMANDS.md"), encoding="utf-8") as fh:
+            self.assertIn("/3tc", fh.read())
 
 
 class CallbackRoutingTests(unittest.TestCase):
@@ -282,3 +299,81 @@ class GeneratedKeyboardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MiddlewareAccessTests(unittest.TestCase):
+    """The two guards that sit *in front of* every 3TC callback.
+
+    The tests above call the handlers and the keyboard factories directly, so
+    they cannot see a button that PTB's middleware rejects before the handler
+    runs — which is exactly how /3tc's Join came to be owner-locked to the host.
+    """
+
+    def _data_from_every_keyboard(self):
+        from tests.test_threetc_registration import GeneratedKeyboardTests as G
+        gen = G("test_every_button_the_lobby_builds_is_routed_exactly_once")
+        out = []
+        for markup in gen._keyboards().values():
+            out.extend(gen._data(markup))
+        return out
+
+    def test_every_lobby_button_is_a_shared_prefix(self):
+        """``button_access`` owner-locks any keyboard sent while handling an
+        update, so a prefix missing from SHARED_CALLBACK_PREFIXES answers the
+        second and third captains with "this button is not for you" before
+        their handler is ever reached."""
+        from services.button_access import is_shared_callback_data
+        for data in self._data_from_every_keyboard():
+            self.assertTrue(
+                is_shared_callback_data(data),
+                f"{data!r} is owner-locked: the lobby card is posted while "
+                f"handling the HOST's /3tc, so only the host could press it")
+
+    def test_the_over_loop_buttons_are_shared_too(self):
+        """Bowling and batting prompts alternate between two captains, neither
+        of whom need be whoever's tap posted the card."""
+        from services.button_access import is_shared_callback_data
+        for data in ("tcp_bowler_12_3", "tcp_bowlapp_12_Yorkers",
+                     "tcp_batapp_12_Balanced", "tcp_newbat_12_4",
+                     "tcp_next_12_0", "tcp_noop"):
+            self.assertTrue(is_shared_callback_data(data), data)
+
+    def test_3tc_is_gameplay_to_the_tournament_only_guard(self):
+        """A tournament-only account may not open a casual match. /3tc starts
+        one, so it has to be classified — an unlisted start command returns
+        early and is allowed through."""
+        from services.tournament_only_guard import (
+            START_COMMANDS, CONTINUE_COMMANDS, GAME_CALLBACK_PREFIXES)
+        for name in ("3tc", "threetc"):
+            self.assertIn(name, START_COMMANDS)
+        for name in ("3tcresume", "r3tc"):
+            self.assertIn(name, CONTINUE_COMMANDS)
+        for data in ("tc_join_1", "tcp_bowler_12_3"):
+            self.assertTrue(data.startswith(GAME_CALLBACK_PREFIXES), data)
+
+    def test_the_guard_reads_all_three_captains_off_a_draft(self):
+        from services.tournament_only_guard import _participants
+        draft = {"p1": {"user_id": 1, "tg_id": 11},
+                 "p2": {"user_id": 2, "tg_id": 22},
+                 "p3": {"user_id": 3, "tg_id": 33}}
+        internal, telegram = _participants(draft)
+        self.assertEqual(internal, {1, 2, 3})
+        self.assertEqual(telegram, {11, 22, 33})
+
+    def test_the_guard_reads_the_third_captain_off_a_match_record(self):
+        from services.tournament_only_guard import _participants
+        internal, _tg = _participants({"user1_id": 7, "user2_id": 8,
+                                       "user3_id": 9})
+        self.assertEqual(internal, {7, 8, 9})
+
+    def test_the_3tc_callbacks_resolve_to_the_right_record(self):
+        """tc_ carries a draft id, tcp_ a match id. Getting this wrong denies
+        the captains their own match rather than letting a stranger in."""
+        from types import SimpleNamespace
+        from services.tournament_only_guard import _callback_action
+        draft = {"p1": {"user_id": 1, "tg_id": 11}}
+        ctx = SimpleNamespace(bot_data={"tc_draft_555": draft})
+        action = _callback_action("tc_team_555_2", ctx, -100)
+        self.assertEqual(action.record, draft)
+        action = _callback_action("tcp_bowler_777_3", ctx, -100)
+        self.assertEqual(action.match_id, 777)

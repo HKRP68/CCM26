@@ -1,3 +1,125 @@
+## 2026-12-20 — 3TC: CodeRabbit review on PR #662, fixes 1-3 of 10 (access + menu)
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. CodeRabbit raised **10 new
+findings** after the Codex round. All ten were read and verified against the
+code before anything was changed; **all ten are real**. This entry covers the
+first three — the ones that affect who can press a button at all. The remaining
+seven (state/row integrity, the two lobby races, the other two-player history
+views, the tie wording, and a weak test of my own) are in the next entry.
+
+### Completed
+
+**P0 — every 3TC button was owner-locked to the host.** `services/button_access.py`
+patches the Bot send methods so any keyboard sent while handling an update is
+registered to that update's user, and `button_access_guard` raises
+`ApplicationHandlerStop` for anyone else — *before* the handler runs. Neither
+`tc_` nor `tcp_` was in `SHARED_CALLBACK_PREFIXES`, so the lobby card posted by
+the host's `/3tc` answered the second and third captains' **Join** with "this
+button is not for you". The mode was unplayable in a real chat and no test saw
+it, because every existing 3TC test calls the handlers and the keyboard
+factories directly, which is downstream of the middleware.
+
+- `"tc_"` and `"tcp_"` added to `SHARED_CALLBACK_PREFIXES`, with the reasoning
+  written out as the neighbouring entries do. Safe because both handler modules
+  authorise every press themselves (`handlers/threetc.py` against the draft's
+  turn and the pressing captain's telegram id; `handlers/threetc_play.py`
+  against the side the presser captains and the action the match is waiting on)
+  — the stronger, restart-proof check, exactly as for `cl_`/`cdj_`.
+- Checked for prefix collisions: every `tc_*` callback in the bot is 3TC's, and
+  `tcfrm_`/`tcancel_` (the /trade buttons) do not start with `tc_`.
+
+**A tournament-only account could run /3tc.** `services/tournament_only_guard.py`
+returns early for any command outside `START_COMMANDS | CONTINUE_COMMANDS`, and
+the 3TC commands were in neither, so a restricted account could open a casual
+unranked match the guard exists to prevent.
+
+- `3tc threetc` → `START_COMMANDS`; `3tcresume r3tc` → `CONTINUE_COMMANDS`.
+  (`3tcend`/`end3tc` stay out deliberately: ending is always permitted, which is
+  why `/endmatch` and the `endmatch_` callbacks are exempt too.)
+- `tc_`/`tcp_` → `GAME_CALLBACK_PREFIXES`, with a `_callback_action` branch that
+  resolves `tc_<verb>_<draft id>` to the draft record in `bot_data` and
+  `tcp_<action>_<match id>_<value>` to the match id. Without the branch the
+  prefixes would fall through to a bare `Action()` and deny the captains their
+  own match.
+- `_participants` now reads `user3_id` and the `p1`/`p2`/`p3` captain dicts, and
+  the `Match` lookup includes `match.user3_id`. Without these the third captain
+  is not recognised as being in their own match.
+
+**The /3tc menu entry cost two existing commands their slot.** Both player menus
+were **already one command over** Telegram's 100-per-scope ceiling on `main`
+(private 101, group 101), and `bot._clamped` drops the tail rather than letting
+`setMyCommands` reject the whole call. Adding `("3tc", …)` took both to 102, so
+the clamp dropped `/fantasystats` (private) and `/cartel` (group) as well as the
+entries already falling off.
+
+- The entry is **removed** from `BOT_MENU_COMMANDS`, following the rule written
+  twice in that file for `/dtrade` and `/pitchstats`: "give it a menu slot by
+  retiring another entry from this list, not by growing it". Which entry to
+  retire is a product call, so it is left to the repo owner — see *Pending*.
+- `3tc threetc 3tcresume r3tc 3tcend end3tc` added to
+  `UNPUBLISHED_ON_PURPOSE` in `tests/test_bot_menu_commands.py` with the reason.
+- `/matchhelp`'s "Choose a mode" page now lists `/3tc`, so the mode is
+  advertised where a player looks for it even without a slash-menu slot.
+
+### Modified files
+
+- `services/button_access.py` — `tc_`, `tcp_` in `SHARED_CALLBACK_PREFIXES`.
+- `services/tournament_only_guard.py` — command classification, the
+  `tc_`/`tcp_` callback branch, `user3_id` and `p1`/`p2`/`p3` participants.
+- `bot.py` — the `("3tc", …)` menu entry removed, with the reason in its place.
+- `handlers/matchhelp.py` — `/3tc` on the modes page.
+- `tests/test_bot_menu_commands.py` — the six command names allowlisted.
+- `tests/test_threetc_registration.py` — new `MiddlewareAccessTests` (7 tests)
+  covering the middleware the other suites cannot see; the old
+  `test_3tc_is_in_the_command_description_list` replaced by
+  `test_3tc_is_left_out_of_the_published_slash_menu_on_purpose` and
+  `test_3tc_is_advertised_where_the_modes_are_listed`.
+
+### Test results
+
+```
+. .venv/bin/activate
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_registration.py            # 21 passed
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_play.py tests/test_threetc_lobby.py \
+  tests/test_threetc_engine.py tests/test_threetc_registration.py \
+  tests/test_threetc_unranked_isolation.py      # 132 passed
+```
+
+Reverted each fix in turn: 6 of the 7 new `MiddlewareAccessTests` fail without
+them (the seventh asserts the menu decision, which is not a code path).
+
+**Menu suites are back to main's exact baseline**, verified in a throwaway
+`git worktree` on `origin/main`:
+
+| | `origin/main` | this branch |
+|---|---|---|
+| private menu | 101, drops `fantasyguide` | 101, drops `fantasyguide` |
+| group menu | 101, drops `fantasy` | 101, drops `fantasy` |
+| `test_bot_menu_commands` | 2 failed, 14 passed | 2 failed, 14 passed |
+| `test_matchhelp` | 1 failed, 21 passed | 1 failed, 30 passed |
+
+Those three failures are **pre-existing** (`test_every_scope_fits_telegrams_limit`,
+`test_every_registered_command_is_published_somewhere`,
+`test_matchhelp::MenuRegistrationTests::test_neither_menu_overflows`) and the
+unpublished-command list they report is byte-for-byte main's 25 admin commands.
+
+### Pending
+
+- The other seven CodeRabbit findings (next entry).
+- **For the repo owner:** `/3tc` has no slash-menu slot. Both menus are one over
+  the ceiling already; to give it one, name an entry in `BOT_MENU_COMMANDS` to
+  retire and it can be swapped in.
+
+### Exact next implementation step
+
+`handlers/threetc_play.begin_threetc_match` saves the opening state with
+`force=True`, which tolerates a failed write; it must use `initial=True` and
+release the already-committed `Match` row when that raises.
+
+---
+
 ## 2026-12-20 — 3TC: Codex review on PR #662, fixes 5-8 of 8 (all closed)
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **All eight Codex findings are

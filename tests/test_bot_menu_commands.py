@@ -147,6 +147,14 @@ def test_no_scope_has_duplicates():
 # This is an allowlist, not an amnesty: a command added without a menu entry
 # and without a line here still fails the test below.
 UNPUBLISHED_ON_PURPOSE = {
+    # 3-Team Cricket. Both player menus are already one command over Telegram's
+    # 100-per-scope ceiling, so adding these three would unpublish three
+    # existing entries from the tail (publishing /3tc alone cost /fantasystats
+    # and /cartel their slots). The mode is reachable by typing and is
+    # documented in BOT_COMMANDS.md, docs/Match-Types-Guide.md and /matchhelp;
+    # /3tcresume and /3tcend are in-match controls anyway, reached from the
+    # match's own cards, exactly like /rcl's relatives.
+    "3tc", "threetc", "3tcresume", "r3tc", "3tcend", "end3tc",
     # Documented match controls and championship tools reached from the
     # corresponding match or WTC workflow. No additional global menu slots.
     "managebatting", "matchremind", "restorematch", "wtctoday",

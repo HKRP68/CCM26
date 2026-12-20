@@ -588,7 +588,15 @@ BOT_MENU_COMMANDS = (
     # the "draft complete" announcement, the footer of /dsquad, /dadmin, and
     # the completed-trade card's own pointer to /dtrades.
     ("ciplbot", "Practice a league match against the bot (unranked)"),
-    ("3tc", "3-Team Cricket — three captains, one match (unranked)"),
+    # /3tc, /3tcresume and /3tcend are deliberately NOT here, for the same
+    # reason as /dtrade above and /pitchstats below: both player menus are
+    # already one command OVER Telegram's 100-per-scope ceiling, and _clamped
+    # drops the tail rather than letting setMyCommands reject the whole call.
+    # Publishing /3tc cost /fantasystats its private-menu slot and /cartel its
+    # group one — a new mode should not quietly unpublish two existing
+    # commands. It is reachable by typing, and documented in
+    # BOT_COMMANDS.md, docs/Match-Types-Guide.md and /matchhelp. Give it a menu
+    # slot by retiring an entry from this list, not by growing it.
     ("change", "Change your XI/batting order during match setup"),
     ("botstatus", "Bot ping, uptime & status"),
     ("lastmatch", "View your last match"),

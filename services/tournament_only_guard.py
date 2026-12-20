@@ -26,10 +26,12 @@ botvsbot bvb botmatch spectate cmtours createtour cltour cltours cmulti
 auctionleague al rcpl rcplbid bid alplay simtolast alsim simset alresume skipplayer altrade
 unscramble u ju su lucky7 powerplay pp score21 s21 wordchase wc bluff mole
 cartel fantasy fl ipl160 16o iplsim 16-0ipl wsp wspbot wspb
+3tc threetc
 """.split())
 CONTINUE_COMMANDS = frozenset("""
 rcl resumecl resume r continue unpause playapp appmode playchat chatmode
 impact ip concussion medicalsub change handover transfermatch
+3tcresume r3tc
 """.split())
 TOURNAMENT_COMMANDS = frozenset(("lptour", "lptplay"))
 
@@ -54,6 +56,8 @@ GAME_CALLBACK_PREFIXES = (
     "botmatch_", "botdiff_", "botplay_", "mtp_", "cltplay_", "al:", "rcpl:",
     "us_ans_", "l7_", "s21_", "bm_", "mh_", "ct_",
     "ctm_", "cto_", "tac_", "clt_acc_", "cltset_",
+    # 3-Team Cricket: the lobby (tc_) and the over loop (tcp_).
+    "tc_", "tcp_",
 )
 MATCH_ID_FIRST_PREFIXES = (
     "matchacc_", "oversset_", "overscustom_", "op1_", "op2_", "selbowl_",
@@ -113,7 +117,7 @@ def _participants(record):
     internal, telegram = set(), set()
     if not isinstance(record, dict):
         return internal, telegram
-    for key in ("user1_id", "user2_id", "host_user_id", "target_user_id",
+    for key in ("user1_id", "user2_id", "user3_id", "host_user_id", "target_user_id",
                 "challenger_user_id", "guest_user_id", "bat_team_id", "bowl_team_id",
                 "host_uid", "guest_uid", "u1_id", "u2_id"):
         value = _int(record.get(key))
@@ -124,7 +128,9 @@ def _participants(record):
         value = _int(record.get(key))
         if value is not None:
             telegram.add(value)
-    for key in ("host", "guest", "target"):
+    # p1/p2/p3 are 3-Team Cricket's three captains on a /3tc draft; they carry
+    # the same {"user_id", "tg_id"} shape as the two-player drafts above.
+    for key in ("host", "guest", "target", "p1", "p2", "p3"):
         value = record.get(key)
         if isinstance(value, dict):
             uid, tid = _int(value.get("user_id")), _int(value.get("tg_id"))
@@ -206,6 +212,14 @@ def _callback_action(data, context, chat_id):
             _, rest = split_owner(prefix, data, separator="_")
             return Action(match_id=_int(rest.split("_", 1)[0]))
         return Action(match_id=_int(at(2)))
+    # 3-Team Cricket. The over loop carries the match id (tcp_<action>_<mid>_…);
+    # the lobby and XI picker carry the draft id (tc_<action>_<draft id>[_…]),
+    # whose record names all three captains. "tcp_" cannot match "tc_", so the
+    # order of these two is immaterial.
+    if data.startswith("tcp_"):
+        return Action(match_id=_int(at(2)))
+    if data.startswith("tc_"):
+        return _draft_action(bd.get(f"tc_draft_{at(2)}"))
     if data.startswith(("so_", "svm_", "ho_", "toss_")):
         return Action(match_id=_int(at(2)))
     if data.startswith(MATCH_ID_FIRST_PREFIXES):
@@ -438,7 +452,10 @@ def _check_action(session, action, update):
         if match is not None:
             if is_tournament_match(session, match):
                 return None
-            internal.update(uid for uid in (match.user1_id, match.user2_id) if uid is not None)
+            # user3_id is 3-Team Cricket's third captain: without it the
+            # guard does not recognise them as being in their own match.
+            internal.update(uid for uid in (match.user1_id, match.user2_id,
+                                           match.user3_id) if uid is not None)
     if action.rewind_id is not None:
         from models_rewind import RewindGame
         game_row = session.get(RewindGame, action.rewind_id)
