@@ -511,6 +511,12 @@ class Match(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user1_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     user2_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # Third captain, for 3-Team Cricket (``match_type`` "threetc") only. NULL on
+    # every two-sided mode, which is every other row. Deliberately NOT a
+    # ForeignKey: the column is added to existing databases by
+    # ``database._migrate_add_columns``, and SQLite cannot add a REFERENCES
+    # column to a populated table.
+    user3_id = Column(Integer, nullable=True)
     status = Column(String(30), default="pending")
     # Which game mode created this row — /cric, /vsbot, CIPL, … See
     # ``services.match_outcome.MATCH_TYPE_LABELS``. NULL on rows written before

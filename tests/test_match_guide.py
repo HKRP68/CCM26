@@ -79,7 +79,7 @@ class MatchGuideTests(unittest.TestCase):
         find = lambda q: mg.find_section(self.sections, q)["keys"][0]
         self.assertEqual(find("letsplay"), "letsplay")
         self.assertEqual(find("LP"), "letsplay")
-        self.assertEqual(find("12"), "sim")
+        self.assertEqual(find("13"), "sim")
         self.assertEqual(find("t10"), "sim")
         self.assertEqual(find("/lptour"), "lpt")
         self.assertEqual(find("simtolast"), "rcpl")

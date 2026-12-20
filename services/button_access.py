@@ -335,6 +335,19 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # CMU News review cards go to every bot admin; handlers/news.py checks
     # is_reviewer() on each press.
     "news:",
+    # /3tc (3-Team Cricket): every button in the mode is pressed by somebody
+    # other than the host whose /3tc posted the first card. The lobby's Join is
+    # tapped by the two OTHER captains; the squad-source, franchise and Playing
+    # XI prompts walk from captain to captain on one message; and in the over
+    # loop the bowling and batting prompts alternate between two different
+    # captains every single over. Owner-locking any of it to the host would
+    # make the mode unplayable at the very first Join. handlers/threetc.py
+    # authorises every press against the draft's own turn and the pressing
+    # captain's telegram id, and handlers/threetc_play.py against the side the
+    # presser captains and the action the match is actually waiting on — the
+    # stronger, restart-proof check, as for the cl_ and cdj_ prefixes above.
+    "tc_",
+    "tcp_",
 )
 
 # ════════════════════════════════════════════════════════════════════

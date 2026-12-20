@@ -107,6 +107,7 @@ TYPE_CHALLENGE = "challenge"
 TYPE_LETSPLAY = "letsplay"
 TYPE_SUPER_OVER = 'super_over_practice'
 TYPE_CIPL = "cipl"
+TYPE_THREETC = "threetc"
 TYPE_VSBOT = "vsbot"
 TYPE_WSPBOT = "wspbot"
 TYPE_WPMBOT = "wpmbot"
@@ -121,6 +122,7 @@ MATCH_TYPE_LABELS = {
     TYPE_LETSPLAY: "Lets Play",
     TYPE_SUPER_OVER: 'Super Over (Unranked)',
     TYPE_CIPL: "CIPL",
+    TYPE_THREETC: "3-Team Cricket",
     TYPE_VSBOT: "vs AI",
     TYPE_WSPBOT: "WSP vs AI",
     TYPE_WPMBOT: "Mini App vs AI",
@@ -138,6 +140,7 @@ MATCH_TYPE_FAMILY = {
     TYPE_LETSPLAY: "pvp",
     TYPE_SUPER_OVER: 'pvp',
     TYPE_CIPL: "pvp",
+    TYPE_THREETC: "pvp",
     TYPE_VSBOT: "ai",
     TYPE_WSPBOT: "ai",
     TYPE_WPMBOT: "ai",
@@ -233,6 +236,30 @@ def match_type_family(match, opponent_is_bot=False, both_bots=False):
 # ══════════════════════════════════════════════════════════════════════
 # QUERYING
 # ══════════════════════════════════════════════════════════════════════
+
+# Modes with more than two captains. They are written to the same ``matches``
+# table, with the extra captains in their own columns (3TC: ``user3_id``), so
+# any query that reads a row as "the match between user1 and user2" has to leave
+# them out or it will invent a head-to-head that was never played.
+MULTI_CAPTAIN_TYPES = (TYPE_THREETC,)
+
+
+def two_sided_only(Match):
+    """A SQLAlchemy clause dropping matches with more than two captains.
+
+    For the pair queries — head-to-head, rivalry history — where a row means
+    "user1 played user2". A 3TC row names three captains and its ``winner_id``
+    can be the third, so counted as a pair it reads as a win for someone who was
+    not in that duel, or as a tie when the third captain won.
+
+    NULL-safe on purpose: ``match_type`` is nullable with no default, so every
+    row written before the column existed carries NULL, and a bare
+    ``match_type != 'threetc'`` is NULL for those — which SQL treats as not-true
+    and silently drops the entire history.
+    """
+    return or_(Match.match_type.is_(None),
+               Match.match_type.notin_(MULTI_CAPTAIN_TYPES))
+
 
 def end_reason_filter(Match, reason):
     """A SQLAlchemy clause selecting matches that ended for ``reason``.

@@ -18,6 +18,7 @@ from sqlalchemy import or_, and_
 from database import get_session
 from models import User, Match
 from services.telegram_user_service import resolve_command_target
+from services.match_outcome import two_sided_only
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,10 @@ async def h2h_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         matches = (session.query(Match)
                    .filter(Match.status == "completed",
+                           # 3TC and anything else with a third captain is not a
+                           # duel: its winner can be a player who is in neither
+                           # of these two columns.
+                           two_sided_only(Match),
                            or_(and_(Match.user1_id == me.id, Match.user2_id == target.id),
                                and_(Match.user1_id == target.id, Match.user2_id == me.id)))
                    .order_by(Match.completed_at.desc().nullslast(), Match.id.desc())
