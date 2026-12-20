@@ -1,3 +1,18 @@
+## 2026-12-21 — 3TC Classic engine
+
+- services/threetc_match.py adds opt-in Classic play. It preserves team IDs
+  through the draw and half-time sort, carries batting state into the second
+  half, tracks each attack's quota, handles shared medals and schedules
+  interactive gold Super Overs. services/cipl_match.py applies the quota and
+  last-batter rules to Classic. Existing games retain their sequential format.
+- tests/test_threetc_engine.py covers a JSON round trip across every period,
+  the opposite attacks, 72 balls per team, three overs per bowler, seventh and
+  eighth wickets, extras, shared medals and a tied Super Over replay.
+  Same SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_engine.py tests/test_cipl_approach.py tests/test_over_limit_resume.py
+  gave 135 passed. git diff --check passed.
+- Next wire /3tcclassic and /3tc classic to eight-player selection, the new
+  engine, period breaks and scorecards. Known unrelated issues as below.
+
 ## 2026-12-21 — Reliable match controls on top of merged #664
 
 - Based on main 1c399649. handlers/threetc_play.py reuses the saved picker or

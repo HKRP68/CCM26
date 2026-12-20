@@ -527,3 +527,103 @@ class ResultWordingTests(unittest.TestCase):
         self.assertIn("Tied", state["result_text"])
         self.assertIn("Alpha", state["result_text"])
         self.assertIn("Bravo", state["result_text"])
+
+
+class ClassicTests(unittest.TestCase):
+    def game(self, seed=424242):
+        state = _build(12, seed=seed)
+        for team in state["teams"]:
+            team["xi"] = team["xi"][-8:]
+        tc.classic_draw(state)
+        return state
+
+    def end_period(self, state, runs, wickets=1):
+        view = tc.start_innings(state)
+        n = state["current_innings"]
+        view.update(total_runs=runs, total_wickets=wickets,
+                    current_over=7 if n < 3 else 13 if n < 6 else 2, current_ball=0)
+        tc._classic_period_end(state)
+
+    def test_draw_opponents_and_first_half_tie(self):
+        state = self.game()
+        a, b, c = state["bat_order"]
+        self.assertNotEqual([a, b, c], [0, 1, 2])
+        self.assertEqual(state["periods"], [[a, c], [b, a], [c, b]])
+        for runs in (70, 78, 70):
+            self.end_period(state, runs)
+        self.assertEqual(state["periods"][3:], [[b, c], [c, a], [a, b]])
+
+    def test_full_match_roundtrips_with_same_batters_and_strict_shared_quota(self):
+        state = self.game()
+        seen = {}
+        for n in range(6):
+            state = json.loads(json.dumps(state))
+            bat, bowl = tc.classic_period(state)
+            view = tc.start_innings(state)
+            if n >= 3:
+                for key, value in seen[bat].items():
+                    self.assertEqual(view[key], value, key)
+            for _ in range(6):
+                self.assertEqual(tc.set_bowling_team_for_current_over(state), bowl)
+                elig = cm.eligible_bowlers(view)
+                self.assertTrue(elig)
+                self.assertTrue(all(cm.overs_left(view, p) > 0 for p in elig))
+                tc.play_over(state, elig[0], "Balanced", "Balanced")
+            self.assertIsNone(state["view"])
+            if n < 3:
+                seen[bat] = {k: view[k] for k in ("bat_stats", "striker_idx", "non_striker_idx",
+                                                   "total_runs", "total_wickets", "current_over")}
+        self.assertTrue(tc.is_completed(state))
+        for balls in state["attack_balls"].values():
+            self.assertEqual(sum(balls.values()), 72)
+            self.assertLessEqual(max(balls.values()), 18)
+        self.assertEqual([t["bat_balls"] for t in state["teams"]], [72] * 3)
+
+    def test_last_batter_scores_pairs_extras_still_count_and_eighth_wicket_ends_it(self):
+        from unittest.mock import patch
+        state = self.game()
+        view = tc.start_innings(state)
+        wicket = dict(type="wicket", how="Bowled")
+        outcomes = [wicket] * 7 + [dict(type="wide")] + [
+            dict(type="runs", runs=r) for r in (1, 3, 2, 4, 6)] + [wicket]
+        with patch.object(cm, "calculate_outcome", side_effect=outcomes):
+            for _ in range(2):
+                tc.play_over(state, cm.eligible_bowlers(view)[0], "Balanced", "Balanced")
+            self.assertTrue(view["last_man"])
+            self.assertEqual(view["total_wickets"], 7)
+            self.assertEqual(view["total_runs"], 15)
+            self.assertEqual(view["extras_total"], 1)
+            self.assertEqual(view["striker_idx"], view["non_striker_idx"])
+            tc.play_over(state, cm.eligible_bowlers(view)[0], "Balanced", "Balanced")
+        self.assertEqual(view["total_wickets"], 8)
+        self.assertIsNone(state["view"])
+        self.assertEqual(cm.balls_bowled(view), 13)
+
+    def test_gold_decider_repeats_and_never_changes_regulation_scores(self):
+        state = self.game()
+        for runs in (65, 55, 45, 122, 122, 101):
+            self.end_period(state, runs, wickets=runs % 3)
+        self.assertFalse(tc.is_completed(state))
+        bat, bowl = tc.classic_period(state)
+        self.end_period(state, 11)
+        self.end_period(state, 11)
+        self.assertEqual(tc.classic_period(state), [bowl, bat])
+        self.end_period(state, 10)
+        second = tc.start_innings(state)
+        self.assertEqual((second["target"], second["wicket_limit"]), (11, 2))
+        second.update(total_runs=11, current_ball=5)
+        tc._classic_period_end(state)
+        self.assertTrue(tc.is_completed(state))
+        self.assertEqual(state["winner_team_idx"], bat)
+        self.assertEqual(tc.placements(state)[bowl], 2)
+        self.assertEqual([state["teams"][i]["bat_runs"] for i in (bat, bowl)], [122, 122])
+        self.assertEqual(len(state["innings_archive"]), 3)
+
+    def test_medals_ignore_wickets_and_balls(self):
+        for scores, places in [((150, 100, 100), [1, 2, 2]), ((99, 99, 99), [1, 1, 1])]:
+            state = self.game()
+            for i, score in enumerate((70, 60, 50, *scores)):
+                self.end_period(state, score, i)
+            self.assertTrue(tc.is_completed(state))
+            self.assertEqual(list(tc.placements(state).values()), places)
+            self.assertFalse(state["shootouts"])
