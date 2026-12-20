@@ -46,6 +46,24 @@ def lock_captains(session, ids):
     session.query(User.id).filter(User.id.in_(ids)).order_by(User.id).with_for_update().all()
 
 
+def lock_chat_slot(session, chat_id):
+    """Serialize group admission through commit/rollback on both databases.
+
+    SQLite must acquire its write reservation before any admission reads.
+    Call once, on a fresh transaction, before checking the two slot tables.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    elif dialect == "postgresql":
+        import hashlib
+        from sqlalchemy import text
+        key = int.from_bytes(hashlib.blake2b(
+            f"cmu:hitfest-chat:{chat_id}".encode(), digest_size=8).digest(),
+            "big", signed=True)
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
 def _live_battles(session):
     """Rows still holding a group slot, across all groups."""
     from models_hitfest import HitFestBattle
@@ -75,6 +93,11 @@ def active_battle_for_user(session, user_id):
             for row in _live_battles(session):
                 if user_id in _participant_ids(row):
                     return row
+            from models_hitsix import HitSixTournament
+            for row in session.query(HitSixTournament).filter(
+                    HitSixTournament.active_slot.isnot(None)).all():
+                if user_id in _participant_ids(row):
+                    return row
     except Exception:
         logger.exception("hitfest lock: user lookup failed for %s", user_id)
     return None
@@ -87,7 +110,11 @@ def active_battle_in_chat(session, chat_id):
     try:
         from models_hitfest import HitFestBattle
         with session.no_autoflush, _optional_read(session):
-            return session.query(HitFestBattle).filter_by(active_slot=chat_id).first()
+            row = session.query(HitFestBattle).filter_by(active_slot=chat_id).first()
+            if row is not None:
+                return row
+            from models_hitsix import HitSixTournament
+            return session.query(HitSixTournament).filter_by(active_slot=chat_id).first()
     except Exception:
         logger.exception("hitfest lock: chat lookup failed for %s", chat_id)
         return None

@@ -36,7 +36,9 @@ _current_button_owner: contextvars.ContextVar[Optional[int]] = contextvars.Conte
 # second participant, and match-control buttons where the match state itself
 # validates whose turn/action it is.
 SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
+    "rw26:g:", "rw26:mine",  # Game checks chat, controller and revision. Mine posts a new personal view.
     "hf:",  # HitFest validates active batter/creator and revision in its own handler.
+    "hxt:",  # HitSix validates chat, sequence, role and invite recipient.
     # Group RCPL checks room, host and franchise ownership for each action.
     "rcpl:",
     # Live Events checks group/invite access, lobby host and each fixture's
@@ -359,6 +361,8 @@ OWNER_TAG = "u"
 _MAX_OWNER_DIGITS = 16
 
 OWNER_RULES: dict[str, str] = {
+    "cts:": "Only the admin who opened /ctstrict can use this panel.",
+    "ctd:": "This daily match centre belongs to another user. Send /cttoday for your own.",
     # Tournament Draft. The pool browser re-filters *in place*, so a second
     # pair of hands on it genuinely fights the first — two owners three seconds
     # before a pick, one flipping to Gold while the other is mid-page. The

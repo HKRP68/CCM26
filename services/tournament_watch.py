@@ -475,6 +475,29 @@ def tick(session, tour, now=None):
         if not tour.round_tracked:
             # A tournament with no league rounds at all: mark it seen anyway.
             tour.round_tracked = rnd or -1
+    if getattr(tour, "strict_daily_enabled", False):
+        try:
+            from services import tournament_strict_days
+            with session.begin_nested():
+                daily_posts = tournament_strict_days.tick(session, tour, now)
+                from services import tournament_daily_notices
+                notices = tournament_daily_notices.tick(session, tour, now)
+            posts += [Post(chat_id=tour.announce_chat_id, text=body,
+                           kind="strict_daily") for body in daily_posts]
+            posts += notices
+        except Exception:
+            logger.exception("Strict daily monitor failed for %s", tour.id)
+    if getattr(tour, "workload_injuries_enabled", False):
+        try:
+            from services import injury_service
+            with session.begin_nested():
+                healed = injury_service.recover_due(session, tour, now)
+                if healed:
+                    report = injury_service.render_report(session, tour.id, {"recovered": healed})
+                    if report:
+                        posts.append(Post(chat_id=tour.announce_chat_id, text=report, kind="injury_recovery"))
+        except Exception:
+            logger.exception("Timed workload recovery failed for %s", tour.id)
     posts += _deadline_posts(session, tour, now)
     posts += _extra_posts(session, tour, now, first_look)
     session.flush()

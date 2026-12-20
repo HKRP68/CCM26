@@ -68,6 +68,26 @@ one loop for the process, so it was never affected.
   3TC work.
 - `tests/test_match_guide.py` → **9 passed**, unchanged.
 
+### Merged `main` in (2026-12-20)
+
+`origin/main` had moved on (through PR #660), so it was merged into the branch
+to clear a conflict GitHub flagged. **The only conflict was this file** — both
+sides had prepended a newest entry — resolved by keeping both streams whole and
+contiguous (3TC first, then the Rewind/PR-660 entries), losing nothing.
+`BOT_COMMANDS.md`, `bot.py`, `database.py` and `models.py` auto-merged; checked
+afterwards that the 3TC wiring survived (`user3_id` in `models.py`,
+`database.py`'s `new_match_cols` and both `handlers/match.py` busy guards; the
+`tc_quickselect` text handler still alone in PTB group 12) and that every
+touched module compiles.
+
+Post-merge tests: the four 3TC suites plus `test_challenge_side_generic` and
+`test_match_guide` → **113 passed**. Protected CIPL baseline → **9 failed, 201
+passed**, which is *exactly* what plain `origin/main` gives for the same five
+suites (verified in a throwaway `git worktree` on `origin/main`): all nine are
+`tests/test_cipl_no_rewind.py` environmental failures, so the merge adds none.
+`test_database_startup + test_night_outage_fixes + test_bot_startup` → 2
+failed, 27 passed, both failures the documented pre-existing ones.
+
 ### Pending
 
 Nothing outstanding in the code. **`/3tc` has never run against live Telegram**:
@@ -674,6 +694,71 @@ JSON-safe). Register `/3tc` in `bot.py`. Model the lobby/toss/announce flow on
 `handlers/cipl_play.py` (`cipl_coin_callback`, `_launch_after_toss`,
 `begin_cipl_match`). Study `handlers/cipl_play.py:_prompt_bowler` /
 `bowler_prompt` for the keyboards to reuse.
+
+---
+
+## 2026-12-20 — PR #660 review fixes / role allocation and Rewind guard
+
+- Addressed the two CodeRabbit findings on PR #660 (Codex review had none).
+- **services/rewind/game.py** (Minor, correctness): `draw().team().take()` was greedy over `pool`, so a card whose category is in both `BAT_CATEGORIES` and `BOWL_CATEGORIES` (All-rounder) could be consumed for the first role and starve the second, failing admission for a catalogue that is actually feasible. Added `FLEX_CATEGORIES = frozenset(BAT_CATEGORIES) & frozenset(BOWL_CATEGORIES)` and made `take` run two passes — specialists first, then the flexible All-rounders. This reserves All-rounders for whichever role lacks specialists and covers both orders (Day 2 bats-then-bowls; regular chapters bowl-then-bat). Behaviour is unchanged when the catalogue has no All-rounders (the existing test catalogue), so prior tests are unaffected.
+- **services/tournament_only_guard.py** (Major, security/privacy): every `rw26:g:` tap (join, move, idle cover) fell through to a bare `Action()`, so `_check_action` only checked the tapping user. A restricted host could not block an unrestricted guest's join or moves. Added `Action.rewind_id`; `_callback_action` now parses the game id from `rw26:g:{id}:{rev}:{move}` (no DB on the event loop), and `_check_action` loads `RewindGame` on the worker thread and adds both participants' Telegram ids and internal uids (AI `tg<=0` skipped) to the restriction query. `rw26:invite:`/`rw26:play:` are left as bare `Action()` because they only act on the tapping user's own calendar.
+- Tests: tests/test_rewind_game.py adds `test_all_rounders_are_reserved_for_the_role_that_lacks_specialists` and `test_day_two_keeps_a_bowler_when_the_only_bowler_is_an_all_rounder`; tests/test_tournament_only_guard.py adds join/move/allowed cases (imports `models_rewind` so the table registers for `create_all`). All four fail on the pre-fix source and pass after. `python3 -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind_game.py tests/test_rewind_store.py tests/test_rewind_telegram.py tests/test_tournament_only_guard.py` → 72 passed. A broader run (bot_startup, dm_only, bot_menu, hitfest, hitfest_lifecycle, cipl_approach) → 285 passed, 3 failed, and those 3 are the documented pre-existing failures (`test_turn_timing_constants` 40≠20, `test_every_scope_fits_telegrams_limit`, `test_every_registered_command_is_published_somewhere`). `git diff --check` and `py_compile` clean.
+- Env for tests: `pip install -r requirements.txt --ignore-installed blinker` then `pip install "pytest-asyncio<1"`, run with `--asyncio-mode=auto`.
+- Next: staging smoke test of the Rewind callback edits, protected note delivery and scheduled updates still pending before any separately approved release.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / player and operator guide
+
+- Added docs/CMU_REWIND_2026.md with the calendar, scoring, private capsule, eligibility, partner recovery, archive, schema and runtime switches. Linked from BOT_COMMANDS.md. All implementation steps and targeted tests are complete.
+- `git diff 1a99fb1 --check` and `python3 -m compileall -q handlers/rewind.py services/rewind models_rewind.py` succeeded. The failure-name diff of the clean 588-pass baseline and final 626-pass run was empty. Remaining caveats are the three existing test failures, incomplete repository-wide suite and no live Telegram transport test.
+- Next review the PR against main, then smoke-test the Telegram presentation in a staging bot before any separately approved release. No merge, production data changes or deployment in this session.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / ten-ball chase and race testing
+
+- services/rewind/game.py uses the existing five-ball set format twice on Day 6, so both the simulation's required rate and the visible countdown use exactly ten balls. Also handle cards without a batting rating. handlers/rewind.py avoids rounding a fractional second down to midnight. tests/test_rewind_game.py adds checks for chase pressure, last-ball results and the two-innings aggregate target.
+- SQLite setup below. `python3 -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short` passed 38. `python3 -m pytest -q --asyncio-mode=auto --tb=short -W ignore::DeprecationWarning tests/test_cipl_approach.py tests/test_cipl_card_rich.py tests/test_hitfest*.py tests/test_hitsix*.py tests/test_button_access.py tests/test_bot_menu_commands.py tests/test_bot_startup.py tests/test_ranked_rivalry_predictions.py tests/test_tournament_only_guard.py tests/test_dm_only_commands.py tests/test_compact_command_text.py tests/test_rich_message*.py tests/test_telegram_rich_http.py tests/test_rewind*.py` yielded 626 passed and 3 failed. The same command without the new tests in a clean archive of 1a99fb1 yielded 588 passed, same three failures (HitFest timing and two bot-menu assertions). Broad full-suite runs never completed, the initial process stopped at 58% and the comparison stopped during an environment restart.
+- Disposable PostgreSQL 16.2 from `python3 -m pip install --target ../pgdeps pgserver`, local scratch harness `bash ../pglocal.sh` (schema created with Base.metadata.create_all, no production access). Unix sockets unavailable, used a password-protected loopback-only process. Six concurrent starts converged on one reservation and six concurrent taps committed once per opening turn. The two-player join race, all ten chapters, private capsule, rival, records and clock queries passed. Local instance shut down.
+- Next document operation, verify final branch and open an unmerged PR.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / personal graphics and squad checks
+
+- services/rewind/artwork.py uses the existing fonts and Pillow to draw Wrapped, the 10/10 Legacy Edition, and the community tree. handlers/rewind.py and services/rewind/views.py expose them, automatically send Wrapped after the final and keep a text fallback. Added tests in tests/test_rewind_telegram.py.
+- Seeded a disposable database with `DATABASE_URL=sqlite:///$PWD/../seeded.db python3 seed_players.py` (1,329 cards). Real catalogue inspection exposed identical opposing XIs. Updated services/rewind/game.py and tests/test_rewind_game.py to draw 22 distinct identities, prefer a keeper and stronger players, and still enforce Day 8's cap. An ad hoc SQLite exercise (`PYTHONPATH=$PWD/../rdeps:$PWD DATABASE_URL=sqlite:///$PWD/../seeded.db python3 ../season_exercise.py`, scratch-only script) completed all ten real-engine chapters, 68 inputs, 10 entries, 10 lights and no Match writes. The committed reproducible equivalent is test_ten_chapters_no_economy_or_standard_results with a fixture catalogue.
+- `python3 -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short` passed 35 tests. Inspected sample PNGs for both cards and the tree. Broad related tests are running. Next review score and concurrency edge cases, document operation and open the unmerged PR.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / Telegram play and countdown
+
+- handlers/rewind.py, services/rewind/views.py, bot.py and services/command_catalog.py register /rewind, private time-capsule deep link, chat-bound invitations and turn controls, rich scorecards with HTML fallback, progress, records and opt-in countdown edits. services/button_access.py makes only game controls and the new-dashboard action shared. services/tournament_only_guard.py classifies all Rewind play/invite/game mutations as casual gameplay.
+- Added tests/test_rewind_telegram.py. Fixed an initial pitch key mismatch found by rendering every screen. `python3 -m pytest -q --asyncio-mode=auto tests/test_rewind*.py tests/test_bot_startup.py tests/test_tournament_only_guard.py tests/test_dm_only_commands.py --tb=short` passed 89 tests with the SQLite setup below. Mock transport only. Full main baseline process was killed at 58%, so it cannot establish a full-suite comparison. An isolated comparison run is still in progress.
+- Next implement services/rewind/artwork.py for the Wrapped and Legacy image path (currently falls back to text), verify both renders and event rules, document rollout and run related regressions.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / saved matches and records
+
+- Added models_rewind.py and a single registration import in database.py for games, per-captain entries, private notes and opt-in countdowns. services/rewind/store.py handles reservation, day and identity checks, year-specific rivalry, AI fallback, revision checks, private reveal and recovery. services/rewind/records.py derives the daily and all-time boards, tree lights and individual event totals. No official Match, roster, currency or activity writes.
+- tests/test_rewind_store.py covers real local SQLite transactions, shared scoring, notes and concurrent writers. Using the local environment below, `python3 -m pytest --asyncio-mode=auto -q tests/test_rewind*.py --tb=short` passed 23 tests. The initial race assertion compared engine tuples to reloaded JSON lists. It now compares the serialized state and proves the stale transaction was rejected. Full main baseline in progress, no additional known blockers.
+- Next implement /rewind Telegram cards, registration, midnight clock, personal graphics, guard coverage and docs.
+
+---
+
+## 2026-12-20 — CMU Rewind 2026 / cricket and calendar
+
+Branch `codex/cmu-rewind-2026`, from `1a99fb1`. No production changes.
+- Added services/rewind/__init__.py and game.py. IST calendar, ten chapters, real-card snapshots, HitFest V4 shots, CIPL approach play, two innings per side, relay, AI and final chase against saved overs. Added tests/test_rewind_game.py.
+- Local setup uses Python 3.12.16 and `python3 -m pip install --target ../rdeps -r requirements.txt "pytest-asyncio<1" "pytest<9"`. For tests `export PYTHONPATH=$PWD/../rdeps DATABASE_URL=sqlite:///$PWD/../check.db; unset ALL_PROXY all_proxy` (the workspace SOCKS proxy otherwise breaks PTB startup).
+- Before edits, `python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_approach.py tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_button_access.py tests/test_bot_menu_commands.py tests/test_bot_startup.py tests/test_ranked_rivalry_predictions.py` had 330 passes and three failures on main (HitFest prep timing expects 20 vs 40, private menu has 101 entries, commands missing from menus). Full baseline also started before edits with `DATABASE_URL=sqlite:///$PWD/../baseline.db python3 -m pytest -q --asyncio-mode=auto --continue-on-collection-errors`, proxy still set, in progress.
+- `python3 -m pytest --asyncio-mode=auto -q tests/test_rewind_game.py --tb=short` passed 15 tests, including reloading between actions.
+- Next add Rewind-only tables and atomic admission/turn handling, private notes and record queries. Then wire Telegram, countdown, Wrapped/Legacy graphics, documentation and regression checks. No known engine blocker.
+
+---
 
 ## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
 

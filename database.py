@@ -216,6 +216,8 @@ def _create_missing_tables():
 def init_db():
     import models_universe  # noqa: F401 — register additive competition tables
     import models_events  # noqa: F401 — register additive Events Studio tables
+    import models_cmu_emoji  # noqa: F401 — register per-bot custom emoji registry
+    import models_rewind  # noqa: F401 — isolated 2026 year-end event
     from models import (  # noqa: F401
         User, UserWarning, Player, UserRoster, UserStats, Trade, ActivityLog,
         PlayerGameStats, Match, AdminLog,
@@ -958,6 +960,12 @@ def _migrate_add_columns():
     # create_all above; these are the per-tournament switches).
     _try_add("tournaments", "injuries_enabled", "BOOLEAN DEFAULT FALSE")
     _try_add("tournaments", "injury_chance", "INTEGER DEFAULT 12")
+    _try_add("tournaments", "workload_injuries_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
+    _try_add("tournaments", "strict_daily_enabled", "BOOLEAN NOT NULL DEFAULT FALSE")
+    _try_add("tournament_strict_days", "decided_by_web", "VARCHAR(150)")
+    _try_add("tournament_strict_days", "reminder_sent_at", "TIMESTAMP")
+    _try_add("tournament_strict_days", "schedule_sent_at", "TIMESTAMP")
+    _try_add("tournament_strict_days", "early_reminder_sent_at", "TIMESTAMP")
     _try_add("tournaments", "injury_max_matches", "INTEGER DEFAULT 3")
     _try_add("tournaments", "mid_match_injury_chance", "INTEGER NOT NULL DEFAULT 5")
     _try_add("tournament_teams", "home_pitch", "VARCHAR(20)")

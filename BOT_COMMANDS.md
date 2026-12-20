@@ -14,6 +14,15 @@ the exact ones the bot answers to.
 
 ---
 
+## CMU Rewind 2026
+
+Send `/rewind` for the **22–31 December** calendar or `/rewind 1` through
+`/rewind 10` to open a chapter. After Day 1, send `/rewind note` **privately**
+to leave yourself a message. The event also includes `/rewind top`,
+`/rewind hall`, `/rewind tree`, `/rewind lights`, `/rewind wrapped`,
+`/rewind legacy` and `/rewind midnight`.
+See [the ten matches, keepsakes and deadlines](docs/CMU_REWIND_2026.md).
+
 ## Contents
 
 | # | Section |

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t.name }} — Schedule{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {# Follow the tournament's kind back to its own list page: a Lets Play
@@ -68,6 +68,10 @@
 {% set is_ko_only = (t.knockout_type == 'pure_knockout') %}
 {% set is_series = (t.format == 'Custom Series') %}
 
+{% set studio_page = 'schedule' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
 <div class="tour-page">
   <div class="breadcrumbs">
     <a href="{{ url_for(list_ep) }}">{{ list_label }}</a><span>›</span>
@@ -130,11 +134,7 @@
         {% endif %}
       </div>
     </div>
-    <div class="tour-tabs">
-      <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}"><i class="fas fa-chart-line"></i> Overview</a>
-      <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}"><i class="fas fa-sliders-h"></i> Manage</a>
-      <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}" class="active"><i class="fas fa-calendar-week"></i> Schedule</a>
-    </div>
+    
   </div>
 
   {{ stage_filter(t, stages, stage, 'admin_tournament_schedule') }}
@@ -197,7 +197,7 @@
         {% for tt in teams %}<option value="{{ tt.id }}" {{ 'selected' if selected_team == tt.id else '' }}>{{ tt.name }}</option>{% endfor %}
       </select><button class="action-btn" type="submit">Filter</button>
     </form>
-    <div class="fixtures-grid">
+    <div class="studio-fixture-toolbar"><label>Search fixtures <input type="search" data-studio-fixture-search placeholder="Match number or team"></label><label>Status <select data-studio-fixture-status><option value="">All statuses</option><option value="scheduled">Scheduled / open</option><option value="locked">Locked</option><option value="live">Live</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></label><span data-studio-fixture-count aria-live="polite"></span></div><div class="fixtures-grid studio-fixtures">
       {% for rno, fxs in rounds %}
       {% set summary = round_summaries.get(rno) %}
       <div class="round-head">Round {{ rno }}{% if summary.phase %} · Phase {{ summary.phase }}{% endif %} · {{ summary.status }} · {{ summary.played }}/{{ summary.total }} played{% if summary.pitch %} · 🌱 {{ summary.pitch }}{% endif %}</div>
@@ -216,7 +216,8 @@
       {% for fx in fxs %}
       {% set t1 = tt_map.get(fx.team1_id) %}
       {% set t2 = tt_map.get(fx.team2_id) %}
-      <div class="fixture-card {{ fx.status }} {{ 'locked' if summary.status == 'Locked' else '' }}">
+      <details class="studio-fixture" data-studio-fixture data-status="{{ 'locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}" data-search="{{ fx.match_no }} {{ t1.name if t1 else 'TBD' }} {{ t2.name if t2 else 'TBD' }}"><summary><span class="studio-match-number">#{{ fx.match_no }}</span><strong>{{ t1.name if t1 else 'TBD' }} vs {{ t2.name if t2 else 'TBD' }}</strong><span class="status-badge {{ fx.status }}">{{ 'Locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}</span><small>{{ fx.pitch_type or '—' }}</small></summary>
+<div class="fixture-card {{ fx.status }} {{ 'locked' if summary.status == 'Locked' else '' }}">
         <div class="fixture-header">
           <span class="round-badge">{% if fx.group_id and g_map.get(fx.group_id) %}{{ g_map[fx.group_id].name }}{% else %}Match {{ fx.match_no }}{% endif %}</span>
           <span class="status-badge {{ fx.status }}">{{ fx.status }}{% if fx.pitch_type %} · 🌱 {{ fx.pitch_type }}{% endif %}{% if fx.venue %} · 🏟️ {{ fx.venue }}{% endif %}</span>
@@ -284,7 +285,7 @@
             {% endif %}
           </div>
         {% endif %}
-      </div>
+      </div></details>
       {% endfor %}
       {% endfor %}
     </div>
@@ -368,4 +369,5 @@
   </section>
   {% endif %}
 </div>
+</div></div>
 {% endblock %}

@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from telegram.ext import (
+    Application,
     ApplicationBuilder,
     ApplicationHandlerStop,
     CommandHandler,
@@ -888,6 +889,10 @@ async def start_handler(update, context):
         if replayed:
             return
 
+    if payload == "rewindnote":
+        from handlers.rewind import private_link
+        return await private_link(update, context)
+
     if re.fullmatch(r"eventlobby_[a-f0-9]{24}", payload):
         from handlers.event_competitions import deep_link
         await deep_link(update, context, payload.removeprefix("eventlobby_"))
@@ -1254,7 +1259,15 @@ def main():
         concurrent_updates = int(os.getenv("BOT_CONCURRENT_UPDATES", "16"))
         connection_pool_size = int(os.getenv("BOT_CONNECTION_POOL_SIZE", "32"))
         pool_timeout = float(os.getenv("BOT_POOL_TIMEOUT", "10"))
+        class _ReadyApplication(Application):
+            async def start(self):
+                await super().start()
+                if not forward_only_mode:
+                    from services import hitsix_tournament_service
+                    hitsix_tournament_service.mark_ready()
+
         app = (ApplicationBuilder()
+               .application_class(_ReadyApplication)
                .token(BOT_TOKEN)
                .post_init(register_bot_menu)
                .post_shutdown(flush_live_matches)
@@ -1804,6 +1817,17 @@ def main():
         app.add_handler(CallbackQueryHandler(clsquad_callback, pattern=r"^clsq_"))
         app.add_handler(CommandHandler(["ctinjuries", "ctinjury"],
                                        ctinjuries_handler))
+        from handlers.tournament_professionalism import ctactivity_handler, ctfitness_handler, ctstrict_handler
+        app.add_handler(CommandHandler("ctactivity", ctactivity_handler))
+        from handlers.tournament_today import cttoday_handler, cttoday_callback
+        app.add_handler(CommandHandler("cttoday", cttoday_handler))
+        from handlers.tournament_daily_schedule import ctschedule_handler
+        app.add_handler(CommandHandler("ctschedule", ctschedule_handler))
+        app.add_handler(CallbackQueryHandler(cttoday_callback, pattern=r"^ctd:"))
+        app.add_handler(CommandHandler("ctfitness", ctfitness_handler))
+        app.add_handler(CommandHandler("ctstrict", ctstrict_handler))
+        from handlers.tournament_strict_panel import strict_panel_callback
+        app.add_handler(CallbackQueryHandler(strict_panel_callback, pattern=r"^cts:"))
         app.add_handler(CallbackQueryHandler(ct_view_callback, pattern=r"^ctv_"))
         from handlers.t20_championship import fixture_page_callback, today_handler
         from handlers.t20_championship import leaderboard_callback as wt20_leaderboard_callback
@@ -2848,8 +2872,14 @@ def main():
             bluff_answer_message,
         ), group=2)
 
+        from handlers.rewind import register as register_rewind
+        register_rewind(app)
         from handlers.hitfest import register as register_hitfest
         register_hitfest(app)
+        from handlers.hitsix import register as register_hitsix
+        register_hitsix(app)
+        from handlers.hitsix_tournament import register as register_hitsix_tournament
+        register_hitsix_tournament(app)
 
         # ── CMU Community Arena ──────────────────────────────────────
         app.add_handler(CommandHandler("community", gc_community_handler))
@@ -2870,6 +2900,10 @@ def main():
             filters.TEXT & ~filters.COMMAND & filters.ChatType.GROUPS,
             community_game_answer_handler,
         ), group=11)
+
+        # Private owner-only delivery emoji pack manager.
+        from handlers.emojipack import register as register_emojipack
+        register_emojipack(app)
 
         # /setmilestone — admin-configured in-match milestone messages + media.
         # Capture active editor replies in private chats and groups before

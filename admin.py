@@ -18111,6 +18111,8 @@ def admin_tournaments_list():
                             enforce_team_owner=_checked("enforce_team_owner"),
                             fixtures_all_at_once=_checked("fixtures_all_at_once"),
                             injuries_enabled=_checked("injuries_enabled"),
+                            workload_injuries_enabled=_checked("workload_injuries_enabled"),
+                            strict_daily_enabled=_checked("strict_daily_enabled"),
                             injury_chance=max(0, min(100, _int_form("injury_chance", 12))),
                             injury_max_matches=max(1, min(5, _int_form("injury_max_matches", 3))),
                             mid_match_injury_chance=max(0, min(100, _int_form("mid_match_injury_chance", 5))),
@@ -18451,6 +18453,10 @@ def admin_tournament_detail(tournament_id):
                     else:
                         t.fixtures_all_at_once = _checked("fixtures_all_at_once")
                     t.injuries_enabled = _checked("injuries_enabled")
+                    if request.form.get("workload_injuries_present"):
+                        t.workload_injuries_enabled = _checked("workload_injuries_enabled")
+                    if request.form.get("strict_daily_present"):
+                        t.strict_daily_enabled = _checked("strict_daily_enabled")
                     t.injury_chance = max(0, min(100, _int_form(
                         "injury_chance", t.injury_chance if t.injury_chance
                         is not None else 12)))
@@ -18879,6 +18885,23 @@ def admin_tournament_detail(tournament_id):
                         flash(f"✅ {tt.name}: "
                               + (f"{len(ids)} co-owner(s) set." if ids
                                  else "co-owners cleared."), "success")
+                elif action in ("strict_confirm", "strict_excuse"):
+                    from services import tournament_strict_days as strict_days
+                    mode = action.removeprefix("strict_")
+                    if request.form.get("strict_verified") != "on":
+                        raise ValueError("Confirm that you independently verified the reason.")
+                    version = request.form.get("strict_version")
+                    if not version:
+                        raise ValueError("Refresh the disciplinary centre.")
+                    strict_days.adjudicate(
+                        db, t, request.form.get("strict_day", ""), _int_form("team_id"),
+                        None, mode, (request.form.get("strict_note") or "").strip(),
+                        _int_form("strict_manager") if mode == "confirm" else None,
+                        expected_version=version, web_actor=session.get("admin_user") or "admin",
+                        expected_prior=_int_form("strict_prior") if mode == "confirm" else None)
+                    db.commit()
+                    flash("Disciplinary decision recorded.", "success")
+                    return redirect(url_for("admin_tournament_detail", tournament_id=t.id, _anchor="strict-centre"))
                 elif action == "heal_injury":
                     from services import injury_service
                     row = db.get(TournamentInjury, _int_form("injury_id"))
@@ -19351,7 +19374,18 @@ def admin_tournament_detail(tournament_id):
         from models import TournamentDynamicsConfig as _TDCrow
         _dynrow = db.query(_TDCrow).order_by(_TDCrow.id).first()
         dynamics_master = bool(_dynrow.enabled) if _dynrow else False
+        strict_panel = None
+        strict_cases = []
+        from services import tournament_strict_days as strict_days, tournament_strict_panel as strict_ui
+        if strict_days.enabled(t):
+            strict_view = request.args.get("strict_view", "review")
+            if strict_view not in strict_ui.VIEWS:
+                strict_view = "review"
+            strict_panel = strict_ui.panel_data(db, t, strict_view, request.args.get("strict_page", 0, type=int))
+            strict_cases = [strict_ui.case_data(db, t, entry["day"], entry["team_id"])
+                            for entry in strict_panel["entries"]]
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               strict_panel=strict_panel, strict_cases=strict_cases,
                                dynamics_master=dynamics_master,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
                                stage_fixtures=stage_fixtures, stage_history=stage_history,
@@ -29422,6 +29456,9 @@ try:
                       log_admin=log_admin)
 except Exception:
     logger.exception("HitFest admin routes failed to register")
+
+from admin_hitsix_tournaments import register as _register_hitsix_tournaments
+_register_hitsix_tournaments(app, login_required=login_required, log_admin=log_admin)
 
 
 if __name__ == "__main__":

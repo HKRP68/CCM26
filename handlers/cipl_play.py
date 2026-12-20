@@ -439,20 +439,26 @@ async def _persist(ctx, mid, s, next_action=None, last_prompt_msg_id=None,
 
 
 async def _ss(ctx, mid, s, next_action=None, last_prompt_msg_id=None,
-              force=False):
+              force=False, initial=False):
     """Save the match. Raises StaleMatchState rather than overwrite a newer one.
 
     ``force`` is for terminal writes (the match is finished): there is nothing
-    newer left for them to protect.
+    newer left for them to protect. ``initial`` creates the row and requires
+    a successful save before any buttons can be shown.
     """
     status = await _persist(ctx, mid, s, next_action=next_action,
-                            last_prompt_msg_id=last_prompt_msg_id, force=force)
+                            last_prompt_msg_id=last_prompt_msg_id,
+                            force=force or initial)
     if status == SAVE_GONE:
         raise MatchCleared(mid)
     if status == SAVE_STALE:
         _schedule_cipl_recovery(ctx, mid, force=True)
         raise StaleMatchState(mid)
     if status == SAVE_FAILED:
+        if initial:
+            ctx.bot_data.pop(_mem_key(mid), None)
+            ctx.bot_data.pop(_dirty_key(mid), None)
+            raise RuntimeError(f"Could not save the starting state for match {mid}")
         _schedule_cipl_flush(ctx, mid)
 
 
@@ -902,8 +908,9 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
                 return await _edit_action_message(context, state, text, keyboard,
                                                   extras=extras, blocks=blocks)
         except Exception:
-            # Never post a second live picker after an uncertain deletion.
-            raise
+            # Require confirmation that the old buttons are gone before replacing them.
+            await context.bot.edit_message_reply_markup(
+                state["chat_id"], prev, reply_markup=None)
         try:
             (state.get("over_msg_ids") or []).remove(prev)
         except ValueError:
@@ -913,13 +920,21 @@ async def _new_action_message(context, state, text, keyboard, extras=True,
     if extras:
         blocks, text = _with_match_controls(state, text, blocks)
     markup = InlineKeyboardMarkup(kb) if kb else None
-    if blocks and R.rich_text_enabled():
-        # ``text`` is the HTML twin: send_rich_message falls back to it.
-        sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
-                                         text, reply_markup=markup, strict_transport=True)
-    else:
-        sent = await context.bot.send_message(
-            state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
+    from services.cmu_emoji_studio import plain_markup
+    try:
+        if blocks and R.rich_text_enabled():
+            sent = await R.send_rich_message(context.bot, state["chat_id"], blocks,
+                                             text, reply_markup=markup, strict_transport=True)
+        else:
+            sent = await context.bot.send_message(
+                state["chat_id"], text, parse_mode="HTML", reply_markup=markup)
+    except BadRequest:
+        plain = plain_markup(markup)
+        if plain is markup:
+            raise
+        # A definite rejection is safe to retry; never retry uncertain transport.
+        sent = await context.bot.send_message(state["chat_id"], text,
+                                               parse_mode="HTML", reply_markup=plain)
     if sent and getattr(sent, "message_id", None):
         state["action_msg_id"] = sent.message_id
         state.setdefault("over_msg_ids", []).append(sent.message_id)
@@ -935,6 +950,7 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
         blocks, text = _with_match_controls(state, text, blocks)
     markup = InlineKeyboardMarkup(kb) if kb else None
     if mid_msg:
+        from services.cmu_emoji_studio import plain_markup
         if blocks and await R.edit_rich_message(
                 context.bot, state["chat_id"], mid_msg, blocks,
                 reply_markup=markup, fallback_text=text, strict_transport=True):
@@ -942,7 +958,7 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
         try:
             await context.bot.edit_message_text(
                 text, chat_id=state["chat_id"], message_id=mid_msg,
-                parse_mode="HTML", reply_markup=markup)
+                parse_mode="HTML", reply_markup=plain_markup(markup))
             return
         except BadRequest as exc:
             detail = str(exc).lower()
@@ -2020,7 +2036,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
     # false until the Match row actually commits. The in-progress flag is cleared
     # in `finally`, so a failed/aborted launch can be retried.
     draft["launch_in_progress"] = True
-    launch_committed = False
+    handoff_ready = False
     # Acquire the session INSIDE the try so that if get_session() itself fails the
     # finally still runs and releases launch_in_progress — otherwise the draft
     # would be stuck rejecting every retry.
@@ -2357,7 +2373,6 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
                 await _fail(str(exc))
                 return
         session.commit()
-        launch_committed = True
         # The live Match row now exists — only now does the chat belong to an
         # active match rather than to setup, so flip `match_launched` (the flag
         # the draft expiry job keys off) here, not before the commit.
@@ -2368,6 +2383,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         draft["tournament_season_number"] = season_number
         match_obj = SimpleMatch(match.id, match.overs, match.stadium, match.tournament_id)
         pitch_type = match.pitch_type
+        handoff_ready = True
     except Exception:
         if session is not None:
             session.rollback()
@@ -2377,71 +2393,73 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
     finally:
         if session is not None:
             session.close()
-        # Always release the synchronous double-tap lock. On success the match is
-        # now guarded by `match_launched`; on failure (validation rejected it, a
-        # player vanished, an exception, …) clearing it lets the toss winner tap
-        # again instead of being stuck behind "Match already started".
+        if not handoff_ready:
+            draft["launch_in_progress"] = False
+
+    # Keep duplicate Start Match taps from treating the committed row as
+    # an orphan while the opening board is still being prepared.
+    try:
+        # The live Match row now exists, so the chat is guarded by the active-match
+        # checks. Release the team-selection lock here (held through the toss) so the
+        # hand-off is seamless and the chat isn't double-locked.
+        try:
+            from handlers.challenge import _release_draft_chat_lock
+            _release_draft_chat_lock(context.bot_data, draft)
+        except Exception:
+            logger.debug("challenge draft lock release failed", exc_info=True)
+        try:
+            # The bot-elects path already answered this query during the coin flip,
+            # and a second answer on the same query is rejected.
+            await q.answer()
+        except Exception:
+            logger.debug("toss callback answer failed (already answered)", exc_info=True)
+        winner_name = (draft.get(winner_side) or {}).get("name", "Winner")
+        if ball_format == "The100":
+            fmt_label = "The Hundred (100 balls)"
+        elif ball_format == "ODI":
+            fmt_label = cipl_match.format_label({"ball_format": "ODI",
+                                                 "overs": match_obj.overs})
+        else:
+            fmt_label = f"{match_obj.overs} overs"
+        unit_flow = "set by set" if ball_format == "The100" else "over by over"
+        if draft.get("standalone_super_over"):
+            fmt_label = "Unranked Super Over · 6 balls · 2 wickets"
+            unit_flow = "ball by ball"
+        # The toss-result edit is cosmetic. If Telegram rejects it (the message was
+        # deleted, a network blip, an "unmodified" reply) the match must still start
+        # — an unguarded edit here used to abort the launch AFTER the Match row had
+        # committed, which is exactly how a match ended up "already started" with no
+        # board anywhere.
+        try:
+            await q.edit_message_text(
+                f"✅ {_mention(winner_tg_val, winner_name)} "
+                f"elected to <b>{'BAT' if decision == 'bat' else 'BOWL'}</b> first.\n"
+                f"🏟️ {match_obj.stadium} • {pitch_type} pitch • {fmt_label}\n\n"
+                f"The match begins below — play {unit_flow}!",
+                parse_mode="HTML")
+            # The toss-result message (this one) is kept; every other setup message is
+            # swept away when the match starts.
+            if getattr(q, "message", None) is not None:
+                draft["toss_result_msg_id"] = q.message.message_id
+        except Exception:
+            logger.warning("/cipl toss result edit failed for match %s — "
+                           "starting the match anyway", match_obj.id, exc_info=True)
+
+        try:
+            await begin_cipl_match(context, draft["chat_id"], match_obj, bat_info, bowl_info,
+                                   bat_xi, bowl_xi, bat_team_name, bowl_team_name,
+                                   pitch_type,
+                                   bat_team_code=bat_team_code, bowl_team_code=bowl_team_code,
+                                   bat_team_emoji=bat_team_emoji, bowl_team_emoji=bowl_team_emoji,
+                                   draft=draft, ball_format=ball_format,
+                                   odi_settings=odi_settings,
+                                   bat_bench=bat_bench, bowl_bench=bowl_bench)
+        except Exception:
+            logger.exception("/cipl match hand-off failed for match %s", match_obj.id)
+            await _recover_failed_handoff(context, draft, draft_id,
+                                          winner_side, winner_tg_val, winner_name)
+    finally:
         draft["launch_in_progress"] = False
-
-    # The live Match row now exists, so the chat is guarded by the active-match
-    # checks. Release the team-selection lock here (held through the toss) so the
-    # hand-off is seamless and the chat isn't double-locked.
-    try:
-        from handlers.challenge import _release_draft_chat_lock
-        _release_draft_chat_lock(context.bot_data, draft)
-    except Exception:
-        logger.debug("challenge draft lock release failed", exc_info=True)
-    try:
-        # The bot-elects path already answered this query during the coin flip,
-        # and a second answer on the same query is rejected.
-        await q.answer()
-    except Exception:
-        logger.debug("toss callback answer failed (already answered)", exc_info=True)
-    winner_name = (draft.get(winner_side) or {}).get("name", "Winner")
-    if ball_format == "The100":
-        fmt_label = "The Hundred (100 balls)"
-    elif ball_format == "ODI":
-        fmt_label = cipl_match.format_label({"ball_format": "ODI",
-                                             "overs": match_obj.overs})
-    else:
-        fmt_label = f"{match_obj.overs} overs"
-    unit_flow = "set by set" if ball_format == "The100" else "over by over"
-    if draft.get("standalone_super_over"):
-        fmt_label = "Unranked Super Over · 6 balls · 2 wickets"
-        unit_flow = "ball by ball"
-    # The toss-result edit is cosmetic. If Telegram rejects it (the message was
-    # deleted, a network blip, an "unmodified" reply) the match must still start
-    # — an unguarded edit here used to abort the launch AFTER the Match row had
-    # committed, which is exactly how a match ended up "already started" with no
-    # board anywhere.
-    try:
-        await q.edit_message_text(
-            f"✅ {_mention(winner_tg_val, winner_name)} "
-            f"elected to <b>{'BAT' if decision == 'bat' else 'BOWL'}</b> first.\n"
-            f"🏟️ {match_obj.stadium} • {pitch_type} pitch • {fmt_label}\n\n"
-            f"The match begins below — play {unit_flow}!",
-            parse_mode="HTML")
-        # The toss-result message (this one) is kept; every other setup message is
-        # swept away when the match starts.
-        if getattr(q, "message", None) is not None:
-            draft["toss_result_msg_id"] = q.message.message_id
-    except Exception:
-        logger.warning("/cipl toss result edit failed for match %s — "
-                       "starting the match anyway", match_obj.id, exc_info=True)
-
-    try:
-        await begin_cipl_match(context, draft["chat_id"], match_obj, bat_info, bowl_info,
-                               bat_xi, bowl_xi, bat_team_name, bowl_team_name,
-                               pitch_type,
-                               bat_team_code=bat_team_code, bowl_team_code=bowl_team_code,
-                               bat_team_emoji=bat_team_emoji, bowl_team_emoji=bowl_team_emoji,
-                               draft=draft, ball_format=ball_format,
-                               odi_settings=odi_settings,
-                               bat_bench=bat_bench, bowl_bench=bowl_bench)
-    except Exception:
-        logger.exception("/cipl match hand-off failed for match %s", match_obj.id)
-        await _recover_failed_handoff(context, draft, draft_id,
-                                      winner_side, winner_tg_val, winner_name)
 
 
 async def _recover_failed_handoff(context, draft, draft_id, winner_side,
@@ -2675,14 +2693,15 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         state["auction_league"] = dict(draft["auction_league"])
         if state["auction_league"].get("room_id"):
             state["stats_disabled"] = True
-    await _ss(context, match.id, state, next_action=A_PICK_CIPL_BOWLER,
-              force=True)
-    # Clear the pre-match setup chatter (keep the toss result) and pin a polished
-    # announcement carrying the Watch Match button.
-    await _cleanup_setup_and_announce(context, state, draft)
-    from services.tournament_director_delivery import schedule_preview
-    schedule_preview(context, state)
-    await _prompt_bowler(context, match.id, state, first=True)
+    # Recovery and captain callbacks can see the match as soon as it is saved.
+    # Keep them out until the opening picker and its timer are in place.
+    async with get_match_lock(match.id):
+        await _ss(context, match.id, state, next_action=A_PICK_CIPL_BOWLER,
+                  initial=True)
+        await _cleanup_setup_and_announce(context, state, draft)
+        from services.tournament_director_delivery import schedule_preview
+        schedule_preview(context, state)
+        await _prompt_bowler(context, match.id, state, first=True)
 
 
 async def _cleanup_setup_and_announce(context, state, draft):
@@ -2888,7 +2907,7 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button):
+def bowler_prompt(state, button, *, emoji_registry=None):
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -2913,7 +2932,7 @@ def bowler_prompt(state, button):
                f"{state['current_over']}:"]]
     if only_part_timers:
         prompt.append(R.italic(emergency))
-    text, blocks = _approach_card_renderings(state, prompt)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
 
@@ -2961,7 +2980,8 @@ async def _prompt_bowler(context, mid, state=None, first=False):
                              state["bowl_user_tg"], fresh=True)
         return
     text, rows, blocks = bowler_prompt(
-        state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"))
+        state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"),
+        emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         if first and state.get("action_msg_id"):
             await _edit_action_message(context, state, text, rows, blocks=blocks)
@@ -3044,13 +3064,13 @@ async def _bot_take_the_ball(context, mid, state):
         await asyncio.sleep(BOT_THINK_DELAY)
         await _prompt_bowl_approach(context, mid, state)
         return
-    text, blocks = bot_bowler_card(state)
+    text, blocks = bot_bowler_card(state, emoji_registry=await _live_emoji_registry(context.bot, state))
     await _new_action_message(context, state, text, None, extras=False, blocks=blocks)
     await asyncio.sleep(BOT_THINK_DELAY)
     await _prompt_bowl_approach(context, mid, state)
 
 
-def bot_bowler_card(state):
+def bot_bowler_card(state, *, emoji_registry=None):
     """The AI captain's chosen bowler, before the human's batting options."""
     bowler = state["current_bowler"]
     advice = ""
@@ -3064,12 +3084,14 @@ def bot_bowler_card(state):
         " hands the ball to ", R.bold(str(bowler['name'])),
         f" ({cipl_match.display_rating(bowler, 'bowl_rating')}) for "
         f"{_unit_word(state)} {state['current_over']}…"]
-        ] + ([[advice]] if advice else []))
+        ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
 
 
-def approach_prompt(state, batting, button, *, auto=False):
+def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
-    rows = [[button(f"{emoji} {label}", idx)] for idx, (_, emoji, label) in enumerate(options)]
+    from services.cmu_emoji_studio import approach_button
+    rows = [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
+            for idx, (key, emoji, label) in enumerate(options)]
     bowler = str(state["current_bowler"]["name"])
     note = R.italic(" (auto-picked bowler)") if auto and not batting else ""
     actor = state["bat_user_tg"] if batting else state["bowl_user_tg"]
@@ -3089,7 +3111,7 @@ def approach_prompt(state, batting, button, *, auto=False):
                        f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
         prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
                        f"{metrics['wicketRisk']}% chance of a wicket"])
-    text, blocks = _approach_card_renderings(state, prompt)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
 
@@ -3109,7 +3131,7 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         return
     text, rows, blocks = approach_prompt(
         state, False, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowlapp_{mid}_{value}"),
-        auto=auto)
+        auto=auto, emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -3138,7 +3160,8 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
             lead=(f"🎳 {html.escape(str(state['current_bowler']['name']))} to bowl.\n"))
         return
     text, rows, blocks = approach_prompt(
-        state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"))
+        state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"),
+        emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -3551,8 +3574,7 @@ async def _resume_finished_innings(context, mid, state):
     logger.info("cipl resume: innings 2 quota used for match %s — posting the "
                 "result instead of another over", mid)
     _rcl_stage(context, mid, "finalize decided match")
-    await _complete_match(context, mid, state)
-    return True
+    return await _complete_match(context, mid, state) is not False
 
 
 RCL_LOCK_TIMEOUT = 15  # seconds /rcl waits for a busy match before saying so
@@ -3885,7 +3907,7 @@ def _pick_actor_error(state, kind, actor_tg):
 
 
 async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
-                      source="chat"):
+                      source="chat", prompt=None):
     """Validate and apply one pick of the over flow, then carry the match on.
 
     ``kind`` is one of PICK_BOWLER (``value`` = roster id), PICK_BOWL_APPROACH /
@@ -3896,7 +3918,8 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
 
     ``source`` is ``"chat"`` (a button) or ``"app"`` (the Mini App). A bot match
     is played on the surface it was started for (``/lpbot chat`` / ``app``); a
-    pick from the other one is refused.
+    pick from the other one is refused. Chat callbacks carry the chat and message
+    ids in ``prompt`` so a replaced card cannot act on a later turn.
 
     Returns ``(True, None)`` when the pick was taken, else ``(False, reason)``.
     """
@@ -3930,6 +3953,8 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
             selected = validate_cipl_pick(state, await _get_next_action(context, mid), kind, value)
         except ValueError as exc:
             return False, str(exc)
+        if prompt is not None and prompt != (state["chat_id"], state.get("action_msg_id")):
+            return False, "This card was replaced. Use the latest match card."
 
         _cancel_timer(context, mid)
         if state.get("cipl_turn_id"):
@@ -3964,7 +3989,7 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
                     logger.debug("decision capture failed", exc_info=True)
         if kind == PICK_BOWLER:
             try:
-                await _ss(context, mid, state)
+                await _ss(context, mid, state, next_action=A_PICK_BOWL_APPROACH)
                 await _prompt_bowl_approach(context, mid, state)
             except Exception:
                 await _recover_from_error(context, mid, "bowling-approach prompt")
@@ -4005,8 +4030,10 @@ async def _run_pick_callback(update, context, kind):
     if parsed is None:
         return
     q, mid, value = parsed
+    message = q.message
+    prompt = (message.chat_id, message.message_id) if message is not None else None
     ok, reason = await submit_pick(context, mid, q.from_user.id, kind, value,
-                                   on_accept=q.answer)
+                                   on_accept=q.answer, prompt=prompt)
     if not ok:
         await q.answer(reason, show_alert=True)
 
@@ -5393,6 +5420,24 @@ def _over_emoji_strip(state):
     return "".join(cipl_match._SYM.get(_sym_key(s), str(s)) for s in tl)
 
 
+async def _live_emoji_registry(bot, state):
+    """Optional cosmetic lookup; never block a match on missing emoji data."""
+    from services.cmu_emoji_studio import gameplay_registry
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(gameplay_registry, bot.id), timeout=0.5)
+    except Exception:
+        logger.debug("Delivery emoji registry unavailable", exc_info=True)
+        return {}
+
+
+def _over_emoji_nodes(state, registry=None):
+    if not registry:
+        return [_over_emoji_strip(state)]
+    from services.cmu_emoji_pack import delivery_rich_node
+    return [delivery_rich_node(s, registry, cipl_match._SYM.get(_sym_key(s), str(s)))
+            for s in state.get("last_over_timeline") or []] or ["—"]
+
+
 def _verified_last_over(state):
     """Return only the recorded unit represented by last_over_timeline.
 
@@ -5975,7 +6020,7 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     return card
 
 
-def _approach_card_renderings(state, prompt):
+def _approach_card_renderings(state, prompt, *, emoji_registry=None):
     """Build both send paths from one live probability snapshot."""
     win_probability = _approach_win_probability(state)
     commentary_rows = _commentary_rows(state)
@@ -5983,14 +6028,14 @@ def _approach_card_renderings(state, prompt):
     if prompt:
         text += "\n\n" + "\n".join(rich_inline_html(line) for line in prompt if line)
     return text, _approach_card_blocks(state, prompt, win_probability=win_probability,
-                                       commentary_rows=commentary_rows)
+                                       commentary_rows=commentary_rows, emoji_registry=emoji_registry)
 
 
-def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None):
+def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None, emoji_registry=None):
     """Return native Approach blocks, or None so the sender can use HTML."""
     try:
         return _build_approach_card_blocks(state, prompt, win_probability=win_probability,
-                                           commentary_rows=commentary_rows)
+                                           commentary_rows=commentary_rows, emoji_registry=emoji_registry)
     except Exception:
         logger.exception("cipl approach card blocks failed to build")
         return None
@@ -6011,7 +6056,8 @@ def _approach_table_player_names(state):
             for (key, player), label in zip(players.items(), labels)}
 
 
-def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None):
+def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None, emoji_registry=None):
+    from services.cmu_emoji_studio import node as studio_node
     inn = state.get("innings", 1)
     bat_name = str(state["bat_team_name"])
     bat_emoji = state.get("bat_team_emoji", "🏏")
@@ -6103,15 +6149,16 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
             R.cell(f"{runs / balls * 100:.0f}" if balls else "—", align="right"),
         ])
     blocks.append(R.table(bat_rows, bordered=True, compact=True,
-                          caption=R.bold(f"{bat_emoji} {bat_code} · Bat")))
+                          caption=[studio_node("franchise", bat_code.lower(), emoji_registry, bat_emoji), R.bold(f" {bat_code} · Bat")]))
     p_runs, p_balls = _partnership(state)
     partnership = ["🤝 ", R.bold("Partnership"), "  ",
                    R.bold(str(p_runs)), f" ({p_balls}){_partnership_bonus_suffix(state)}"]
     blocks.append(R.paragraph(partnership))
 
     # ── The attack: the last two bowlers used (current marked 🎯). ──
-    bowl_caption = [R.bold(f"{bowl_emoji} {bowl_code} · Bowl"),
-                    f"   Last {unit.lower()}: {_over_emoji_strip(state)}"]
+    bowl_caption = [studio_node("franchise", bowl_code.lower(), emoji_registry, bowl_emoji),
+                    R.bold(f" {bowl_code} · Bowl"),
+                    f"   Last {unit.lower()}: ", *_over_emoji_nodes(state, emoji_registry)]
     recent_rows = _recent_bowler_table_rows(state, player_names)
     if recent_rows:
         blocks.append(R.table(recent_rows, bordered=True, compact=True,
@@ -6491,21 +6538,23 @@ async def _complete_match(context, mid, state, *, recovery=False):
         reset_attempt = False
         session = get_session()
         try:
+            match = session.get(Match, mid, with_for_update=True)
             if state.get("tournament_id"):
                 from models import TournamentMatch
-                current = session.get(Match, mid, with_for_update=True)
-                if current is None:
+                if match is None:
                     raise RuntimeError(f"Tournament match {mid} is missing")
                 from services.tournament_live_reset import was_reset_attempt
                 reset_attempt = was_reset_attempt(session, state.get("reserved_fixture_id"), mid)
                 if session.query(TournamentMatch).filter_by(
                         match_id=mid, status="completed").first() is not None:
                     from services.match_webapp_service import load_final_scorecard
-                    if current.status != "completed" or not load_final_scorecard(session, mid):
+                    if match.status != "completed" or not load_final_scorecard(session, mid):
                         raise RuntimeError(f"Partially committed result for match {mid}; use /recovermatch")
                     return None, ""
-                if current.status not in ("active", "playing", "in_progress"):
+                if match.status not in ("active", "playing", "in_progress"):
                     raise RuntimeError(f"Match {mid} is not active; use /recovermatch")
+            elif match and match.status in ("completed", "abandoned", "cancelled"):
+                return prize, injury_news
             try:
                 from services.player_stats_service import persist_player_game_stats
                 persist_player_game_stats(session, state)
@@ -6532,7 +6581,6 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 if state.get("tournament_id"):
                     raise
 
-            match = session.get(Match, mid)
             if match:
                 match.status = "completed"
                 match.completed_at = datetime.utcnow()
@@ -6723,10 +6771,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 state.pop("reserved_fixture_id", None)
         except Exception:
             session.rollback()
-            prize, injury_news = None, ""
-            logger.exception("cipl match finalization failed for match %s", mid)
-            if state.get("tournament_id"):
-                raise
+            raise
         finally:
             session.close()
         return prize, injury_news
@@ -6775,8 +6820,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
         except BaseException:
             await asyncio.gather(render_task, return_exceptions=True)
             raise
-    sent_summary = None
     channel_summary_image = None
+    finalized = False
     try:
         try:
             # Pillow rendering is CPU-bound and synchronous — run it off the event
@@ -6794,12 +6839,15 @@ async def _complete_match(context, mid, state, *, recovery=False):
             from services import scorecard_delivery as _sd
             # The Spectate / View Match button rides on the scorecard image too,
             # so anyone can open this exact match in the Mini App.
-            sent_summary = await _sd.send_summary_card(
-                context.bot, state["chat_id"], mid, img,
-                payload=state.pop("_summary_payload", None), cache_file_id=False,
-                caption=_summary_caption(state, result_line),
-                reply_markup=InlineKeyboardMarkup(miniapp_row)
-                if miniapp_row else None)
+            summary_payload = state.pop("_summary_payload", None)
+            if not state.get("summary_delivered"):
+                sent_summary = await _sd.send_summary_card(
+                    context.bot, state["chat_id"], mid, img,
+                    payload=summary_payload, cache_file_id=False,
+                    caption=_summary_caption(state, result_line),
+                    reply_markup=InlineKeyboardMarkup(miniapp_row)
+                    if miniapp_row else None)
+                state["summary_delivered"] = sent_summary is not None
             if not img:
                 logger.warning("cipl match summary image came back empty for match %s", mid)
         except Exception:
@@ -6810,8 +6858,17 @@ async def _complete_match(context, mid, state, *, recovery=False):
         # consume the renderer before this handler releases its live state.
         try:
             prize_info, injury_news = await finalize_task
+            finalized = True
+        except Exception:
+            logger.exception("cipl match finalization failed for match %s", mid)
         finally:
             await asyncio.gather(render_task, return_exceptions=True)
+
+    if not finalized:
+        # The played innings can be recovered until its result commits.
+        state["prompt_delivered"] = False
+        _schedule_cipl_recovery(context, mid)
+        return False
 
     # Add rewards/news after finalization to the result already visible in chat. A failed
     # initial send gets another chance here without preventing finalization.
@@ -6915,7 +6972,7 @@ async def _complete_match(context, mid, state, *, recovery=False):
         logger.exception("cipl match analysis failed for match %s", mid)
 
     # Collectible artwork is optional and follows the scorecard and analysis.
-    if sent_summary is not None:
+    if state.get("summary_delivered"):
         try:
             from services import scorecard_delivery as _sd
             award = state.get("_summary_potm") or {}

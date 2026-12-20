@@ -127,6 +127,9 @@ class EndOfMatchDeliveryTests(unittest.TestCase):
         cp.release_match_lock = lambda mid: None
         cp._team_user_mentions = lambda s: {}
         cp._innings_scorecard = lambda s, innings_label="": "scorecard"
+        milestones = mock.patch.object(cp, "_fire_milestones_async")
+        milestones.start()
+        self.addCleanup(milestones.stop)
 
         async def _noop(*args, **kwargs):
             return None
@@ -234,6 +237,25 @@ class EndOfMatchDeliveryTests(unittest.TestCase):
         self.ctx.bot.edit_message_text.assert_awaited_once()
         self.assertEqual(
             self.ctx.bot.edit_message_text.await_args.kwargs["message_id"], 704)
+
+    def test_a_failed_result_commit_keeps_the_match_for_recovery(self):
+        self.ctx.bot.send_message.return_value = SimpleNamespace(message_id=706)
+        finalize = AsyncMock(side_effect=[RuntimeError("commit failed"), (None, "")])
+        with mock.patch.object(cp, "cleanup_state") as cleanup, \
+                mock.patch.object(cp, "_schedule_cipl_recovery") as retry, \
+                mock.patch.object(cp, "_ss", new_callable=AsyncMock) as save:
+            self._run(finalize)
+            cleanup.assert_not_called()
+            retry.assert_called_once_with(self.ctx, 42)
+            self.assertFalse(self.state["prompt_delivered"])
+            self.assertFalse(any(call.kwargs.get("next_action") == cp.A_COMPLETED
+                                 for call in save.await_args_list))
+
+            self._run(finalize)
+            cleanup.assert_called_once_with(self.ctx, 42)
+            self.assertEqual(save.await_args.kwargs["next_action"], cp.A_COMPLETED)
+        self.ctx.bot.send_message.assert_awaited_once()
+        self.ctx.bot.send_photo.assert_awaited_once()
 
     def test_a_failed_result_edit_sends_the_enriched_result(self):
         self.ctx.bot.send_message.return_value = SimpleNamespace(message_id=705)

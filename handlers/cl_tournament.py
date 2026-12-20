@@ -98,7 +98,21 @@ def _keyboard(tour, active="overview", *, stages=(), owner=None):
     if active == "table" and owner is not None:
         from handlers.qualification_race import button
         rows.append([button(owner, tour.id)])
+    if owner is not None and getattr(tour, "strict_daily_enabled", False):
+        from handlers.tournament_today import hub_button
+        rows.append([hub_button(owner, tour.id)])
     return InlineKeyboardMarkup(rows)
+
+
+def _with_deadlines(session, tour, view, text, blocks):
+    if view not in ("overview", "fixtures", "table") or not getattr(tour, "strict_daily_enabled", False):
+        return text, blocks
+    from services import tournament_daily_notices as notices
+    from datetime import datetime
+    lines = notices.current_deadline_lines(session, tour, datetime.utcnow())
+    lines.append(f"/ctschedule #{tour.id} · /cttoday #{tour.id}")
+    return ("\n".join(escape(line) for line in lines) + "\n\n" + text,
+            [R.paragraph(line) for line in lines] + blocks if blocks else None)
 
 
 async def _reply(update, text, reply_markup=None, blocks=None):
@@ -144,7 +158,7 @@ async def _show(update, view, league_id=None, args=()):
             from services import ctour_management as M
             data = M.load(session, tour, viewer)
             await _reply(update, M.html(tour, data),
-                         reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)),
+                         reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans, owner=viewer)),
                          blocks=ctr.management_blocks(session, tour, viewer_tg_id=viewer, data=data))
             return
         text, blocks = None, None
@@ -163,6 +177,7 @@ async def _show(update, view, league_id=None, args=()):
         if text is None:
             text = ctv.render(session, tour, view, viewer_tg_id=viewer)
             blocks = ctr.render_blocks(session, tour, view, viewer_tg_id=viewer)
+        text, blocks = _with_deadlines(session, tour, view, text, blocks)
         await _reply(update, text, reply_markup=_keyboard(tour, view, stages=plans, owner=viewer),
                      blocks=blocks)
     except Exception:
@@ -727,7 +742,7 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer()
             await R.edit_rich(q, ctr.management_blocks(session, tour, viewer_tg_id=q.from_user.id, data=data),
                               M.html(tour, data),
-                              reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans)))
+                              reply_markup=M.keyboard(tour, data, _keyboard(tour, view, stages=plans, owner=q.from_user.id)))
             return
         position = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else None
         text = ctv.render_studio(session, tour, view, position=position) if plans else None
@@ -741,6 +756,7 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer()
         # Tapping the view you are already on is a no-op edit, which Telegram
         # rejects — ``edit_rich`` reads that as "already drawn", not an error.
+        text, blocks = _with_deadlines(session, tour, view, text, blocks)
         await R.edit_rich(q, blocks, text, reply_markup=_keyboard(tour, view, stages=plans, owner=q.from_user.id))
     except Exception:
         logger.exception("/ctour view callback failed")

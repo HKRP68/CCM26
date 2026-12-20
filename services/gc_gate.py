@@ -56,8 +56,11 @@ HITFEST_GROUP_COMMANDS = frozenset({
     "hitfest", "batbattle", "hitlive", "hitcancel", "hitrules", "hittime",
     "hitrecords", "hittop", "hitstats", "hitvs", "hitranked", "hittitles",
     "hitchallenges", "hitchampions", "hitweekly", "hitpredictstats", "hitreplay",
+    "hitsix", "hitcareer", "hitday", "hitcareertop", "hittrain", "hitpitch",
+    "hitleague", "htjoin", "htleave", "htstart", "htlive", "htcancel", "httable", "htrecord",
+    "htcaptain", "htpick", "htcupjoin", "htcupleave",
 })
-HITFEST_CALLBACK_PREFIXES = ("hf:", "hfr:")
+HITFEST_CALLBACK_PREFIXES = ("hf:", "hfr:", "hxt:")
 
 # ChatMember statuses that count as "in the group". ``restricted`` counts only
 # while ``is_member`` is true (a muted member is still a member).

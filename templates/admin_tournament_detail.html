@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from '_overseas_rule_settings.html' import overseas_settings %}
 {% block title %}{{ t.name }} — Manage{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script>{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_tournament.css') }}"><script src="{{ url_for('static', filename='js/overseas_rule_settings.js') }}" defer></script><link rel="stylesheet" href="{{ url_for('static', filename='css/tournament_studio_v2.css') }}"><script src="{{ url_for('static', filename='js/tournament_studio_v2.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 {% from "_tournament_macros.html" import release_controls %}
@@ -39,6 +39,10 @@
    tournament's kind rather than assume the league page. #}
 {% set list_ep = 'admin_lp_tournaments_list' if is_lp else 'admin_tournaments_list' %}
 {% set list_label = 'Lets Play Tournaments' if is_lp else 'Tournaments' %}
+{% set studio_page = 'settings' %}
+<div class="studio-layout" data-studio-workspace>
+{% include '_tournament_studio_nav.html' %}
+<div class="studio-main">
 <div class="tour-shell">
   <div class="breadcrumbs">
     <a class="btn" href="{{ url_for('admin_tournament_intelligence', tournament_id=t.id) }}">Tournament Intelligence</a>
@@ -65,13 +69,10 @@
         <a href="{{ url_for(list_ep) }}" class="back-btn"><i class="fas fa-arrow-left"></i> Back</a>
       </div>
     </div>
-    <div class="tour-tabs">
-      <a href="{{ url_for('admin_tournament_dashboard', tournament_id=t.id) }}"><i class="fas fa-chart-line"></i> Overview</a>
-      <a href="{{ url_for('admin_tournament_detail', tournament_id=t.id) }}" class="active"><i class="fas fa-sliders-h"></i> Manage</a>
-      <a href="{{ url_for('admin_tournament_schedule', tournament_id=t.id) }}"><i class="fas fa-calendar-week"></i> Schedule</a>
-    </div>
+    
   </div>
 
+<section class="studio-panel" data-studio-panel id="lifecycle">
   <!-- Lifecycle -->
   <section class="tour-card">
     <h3 style="margin-top:0;">Status & lifecycle</h3>
@@ -106,7 +107,8 @@
     </form>
   </section>
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="graphics">
   <section class="tour-card" id="match-summary-graphics">
     <h3 style="margin-top:0;">Match-summary graphics</h3>
     <p style="color:var(--muted);font-size:.88rem;">Special tournament graphics use your original CMU HTML design: angled team panels, stadium artwork, a gold result banner and the slim POTM strip. Team colours and readable text are applied automatically.</p>
@@ -143,10 +145,11 @@
   </section>
 
   <script src="{{ url_for('static', filename='js/admin-captain-broadcast.js') }}" defer></script>
-
+</section>
+<section class="studio-panel" data-studio-panel id="settings">
   <!-- Settings -->
   <section class="tour-card">
-    <h3 style="margin-top:0;">Settings</h3>
+    <h3 style="margin-top:0;">Tournament settings</h3><p class="studio-muted">Match regulations, competition points, pitches, medical rules and scheduling. Save all settings together.</p>
     <form method="POST">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="action" value="save_settings">
@@ -240,9 +243,12 @@
             Players can be ruled out of matches
           </label>
         </div>
+        <div><label>Strict daily participation (IST)</label><input type="hidden" name="strict_daily_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="strict_daily_enabled" {{ 'checked' if t.strict_daily_enabled else '' }}> One released fixture per day; verified fault required for discipline</label><small>/ctactivity #{{ t.id }} · Admin: /ctstrict help</small></div>
+        <div><label>Workload-based injury risk</label><input type="hidden" name="workload_injuries_present" value="1"><label style="text-transform:none;letter-spacing:0;"><input type="checkbox" name="workload_injuries_enabled" {{ 'checked' if t.workload_injuries_enabled else '' }}> Balanced fatigue, fewer injuries and faster automatic recovery (requires injuries enabled)</label></div>
         <div><label>Post-match injury chance (% per team, per match)</label>
           <input type="number" name="injury_chance" min="0" max="100"
-                 value="{{ t.injury_chance if t.injury_chance is not none else 12 }}"></div>
+                 value="{{ t.injury_chance if t.injury_chance is not none else 12 }}">
+          <small>Workload mode: fresh teams use 35% of this reference chance (12% → 4% actual); fatigue increases it. 0% and 100% are explicit overrides.</small></div>
         <div><label>Max matches out</label>
           <input type="number" name="injury_max_matches" min="1" max="5"
                  value="{{ t.injury_max_matches if t.injury_max_matches is not none else 3 }}"></div>
@@ -286,6 +292,12 @@
                  value="{{ t.round_hours or '' }}" placeholder="blank = no deadline">
           <small style="color:var(--muted);">Reminders 24h &amp; 2h before; admins are alerted when time runs out — nothing is simulated automatically.
             {% if t.round_deadline_at %}Current deadline {{ t.round_deadline_at|ist('%d %b %Y, %H:%M') }}.{% endif %}</small></div>
+        {% if t.strict_daily_enabled %}
+        <div><label>Daily matchday alerts</label>
+          <p>Daily deadline: midnight IST. Pending teams are notified 6h and 2h before.</p>
+          <small>{% if t.announce_chat_id %}Announcement group ID: {{ t.announce_chat_id }}{% else %}No announcement group configured.{% endif %} Run <code>/tsetchat #{{ t.id }}</code> in the tournament group. Schedule: <code>/ctschedule #{{ t.id }}</code>.</small>
+        </div>
+        {% endif %}
       </div>
       <div style="margin-top:.6rem;">
         <label>⭐ Rating rule — every XI must include at least N players rated X or lower</label>
@@ -317,7 +329,7 @@
           <input id="mid-match-injury-chance" type="number" name="mid_match_injury_chance" min="0" max="100" step="1"
                  value="{{ t.mid_match_injury_chance if t.mid_match_injury_chance is not none else 5 }}">
           <small style="color:var(--muted);">0% disables new mid-match injuries; 5% is the default. Applies to new matches.
-            A legal like-for-like reserve is still required, including at 100%. Each team keeps one medical substitute.</small>
+            Workload mode uses 40% of the configured chance (5% → 2% actual); 0 and 100 are preserved. A legal like-for-like reserve is still required, including at 100%. Each team keeps one medical substitute.</small>
         </div>
       </div>
       <div style="margin-top:.6rem;">
@@ -327,7 +339,8 @@
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save settings</button>
     </form>
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="dynamics-panel">
   <section class="tour-card" id="dynamics">
     <h3 style="margin-top:0;">📊 Team Management (Tournament Dynamics)
       {% if not dynamics_master %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
@@ -355,7 +368,8 @@
       <button class="btn btn-primary" type="submit" style="margin-top:.7rem;">Save Team Management</button>
     </form>
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="awards">
   <section class="tour-card" id="prize-sharing">
     <h3 style="margin-top:0;">Prize sharing</h3>
     <p style="color:var(--muted);font-size:.88rem;">Owner and co-owners share every prize earned by their team, including Orange Cap, MVP and Winning Captain. Equal shares are the default. Percentages lock when the tournament starts; admins can reopen them to correct the distribution. Whole coins and gems are divided so every share adds up to the full prize.</p>
@@ -518,7 +532,8 @@
     </div>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="teams">
   <!-- Participating teams -->
   <section class="tour-card">
     <h3 style="margin-top:0;">{% if is_lp %}Players ({{ teams|length }}{% if t.max_teams %}/{{ t.max_teams }}{% endif %}){% else %}Participating teams ({{ teams|length }}){% endif %}</h3>
@@ -531,9 +546,9 @@
     </p>
     {% endif %}
     {% if teams %}
-    <div class="team-list">
+    <label class="studio-search">Find a franchise <input type="search" data-studio-team-search placeholder="Search teams"></label><div class="team-list">
       {% for tt in teams %}
-      <div class="team-pill">
+      <details class="studio-team" data-studio-team="{{ tt.name }}"><summary>{{ tt.name }}</summary><div class="team-pill">
         {% if is_lp %}
         {% set u = lp_users.get(tt.user_tg_id) %}
         <span style="min-width:0;">
@@ -618,7 +633,7 @@
         {% if not stages %}<form method="POST" style="display:inline;" onsubmit='return confirm("Remove " + {{ tt.name|tojson }} + " from the tournament?");'><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove_team"><input type="hidden" name="team_id" value="{{ tt.id }}"><button class="btn danger" type="submit">Remove</button></form>{% endif %}
         </span>
         {% endif %}
-      </div>
+      </div></details>
       {% endfor %}
     </div>
     {% else %}
@@ -665,14 +680,61 @@
     </p>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="discipline">
+  {% if not strict_panel %}<div class="tour-card"><h3>Disciplinary centre</h3><p>Strict daily participation is not active or no review data is available. Configure the rule in <a href="#settings">Tournament settings</a>.</p></div>{% endif %}
+  {% if strict_panel %}
+  <section class="tour-card" id="strict-centre">
+    <h3 style="margin-top:0;">🛡 Disciplinary Centre</h3>
+    <p>Review missed matchdays, choose the responsible manager or grant an exemption. A missed deadline alone is not evidence of fault.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0;">
+      {% for key, label in [('review','Pending reviews'),('warnings','Warnings / history'),('restricted','Restricted'),('today','Today')] %}
+      <a class="btn {{ 'btn-primary' if strict_panel.view == key else '' }}" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=key, _anchor='strict-centre') }}">{{ label }} ({{ strict_panel.counts[key] }})</a>
+      {% endfor %}
+    </div>
+    {% for c in strict_cases %}
+    <details style="border-top:1px solid var(--border);padding:.6rem 0;">
+      <summary><strong>{{ c.team }}</strong> · {{ c.day }} IST · {{ c.status|replace('_',' ') }}{% if c.card != 'none' %} · {{ c.card|replace('_',' ') }}{% endif %}</summary>
+      <p>{{ c.prior }} confirmed offence(s). {% if c.card == 'tournament_only' %}Restriction {{ 'active' if c.restricted else 'inactive' }}.{% endif %}</p>
+      {% if c.fixtures %}<ul>{% for fx in c.fixtures %}<li>{{ fx.name }} — {{ fx.status }}</li>{% endfor %}</ul>{% endif %}
+      {% if c.can_confirm or c.can_excuse %}
+      <form method="POST" style="display:grid;gap:.45rem;max-width:640px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="team_id" value="{{ c.team_id }}">
+        <input type="hidden" name="strict_day" value="{{ c.day }}">
+        <input type="hidden" name="strict_version" value="{{ c.version }}">
+        <input type="hidden" name="strict_prior" value="{{ c.prior }}">
+        {% if c.can_confirm %}
+        <label>Responsible manager<select name="strict_manager"><option value="">Select verified manager</option>{% for m in c.managers %}<option value="{{ m.id }}">{{ m.name }} · {{ m.role }}</option>{% endfor %}</select></label>
+        {% endif %}
+        <label>Evidence / exemption reason<textarea name="strict_note" rows="2" maxlength="500" required placeholder="What did you independently verify?"></textarea></label>
+        <label><input type="checkbox" name="strict_verified" required> I independently verified the reason.</label>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap;">
+          {% if c.can_confirm %}<button class="btn danger" name="action" value="strict_confirm" type="submit" onclick="return confirm('Record verified responsibility and the next disciplinary card?')">Confirm responsibility</button>{% endif %}
+          {% if c.can_excuse %}<button class="btn" name="action" value="strict_excuse" type="submit" onclick="return confirm('Grant exemption and clear any daily penalty?')">Grant exemption</button>{% endif %}
+        </div>
+      </form>
+      {% endif %}
+    </details>
+    {% else %}<p>No entries in this view.</p>{% endfor %}
+    <div style="display:flex;align-items:center;gap:.5rem;">
+      {% if strict_panel.page > 0 %}<a class="btn" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=strict_panel.view, strict_page=strict_panel.page-1, _anchor='strict-centre') }}">Previous</a>{% endif %}
+      <span>Page {{ strict_panel.page+1 }}/{{ strict_panel.pages }}</span>
+      {% if strict_panel.page+1 < strict_panel.pages %}<a class="btn" href="{{ url_for('admin_tournament_detail', tournament_id=t.id, strict_view=strict_panel.view, strict_page=strict_panel.page+1, _anchor='strict-centre') }}">Next</a>{% endif %}
+    </div>
+  </section>
+  {% endif %}
+</section>
+<section class="studio-panel" data-studio-panel id="medical">
   <!-- Treatment room -->
   {% if not is_lp %}
   <section class="tour-card">
     <h3 style="margin-top:0;">🚑 Injuries {% if not t.injuries_enabled %}<span style="color:var(--muted); font-size:.8rem; font-weight:400;">— system off</span>{% endif %}</h3>
     <p style="color:var(--muted); font-size:.84rem; margin:.1rem 0 .7rem;">
       An injured player is removed from their team's XI picker until they are fit. The count comes
-      down by one every time that team plays another tournament match. Players see this list with
+      down by one every time that team plays another tournament match. With workload mode enabled,
+      automatic injuries may also clear after 1, 2 or 4 hours depending on severity; manual injuries
+      keep their chosen match duration. Players see this list with
       <code>/ctinjuries</code>.
     </p>
     {% if injuries %}
@@ -742,7 +804,8 @@
     {% endif %}
   </section>
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="stages">
   <!-- Groups (only meaningful for the groups league format) -->
   {% if t.tiebreak == 'nrr_wins_h2h' or t.league_format == 'cross_group_rr' %}
   <section class="tour-card">
@@ -928,7 +991,8 @@
   </section>
 
   {% endif %}
-
+</section>
+<section class="studio-panel" data-studio-panel id="history">
   <!-- Next season -->
   {% if follows %}
   <section class="tour-card">
@@ -991,10 +1055,11 @@
     <p style="color:var(--muted); font-size:.85rem;">No other seasons yet — this is the first.</p>
     {% endif %}
   </section>
-
+</section>
+<section class="studio-panel" data-studio-panel id="data">
   <!-- Data management -->
-  <section class="tour-card">
-    <h3 style="margin-top:0;">Data management</h3>
+  <section class="tour-card studio-danger">
+    <h3 style="margin-top:0;">Data management &amp; danger zone</h3>
     <div class="lifecycle">
       <form method="POST" style="display:inline;"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="recompute_stats"><button class="btn" type="submit">📊 Recompute stats</button></form>
       <form method="POST" style="display:inline;" onsubmit="return confirm('Reset ALL match records, player stats and standings? Team list and settings are kept.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reset"><button class="btn" type="submit">♻️ Reset tournament data</button></form>
@@ -1005,7 +1070,8 @@
         <button class="btn danger" type="submit">🗑️ Delete tournament</button></form>
     </div>
   </section>
-</div>
+</section>
+<section class="studio-panel" data-studio-panel id="venues">
 <section class="section-card">
   <h2>Playoff pitches and stadiums</h2>
   <p>Choose these before the tournament. Playoffs always take place at night. Empty selections use the tournament defaults.</p>
@@ -1021,6 +1087,8 @@
     <button class="btn" type="submit">Save playoff conditions</button>
   </form>
 </section>
+</section>
+<section class="studio-panel" data-studio-panel id="broadcast">
 <section class="section-card">
   <h2>📣 Match results and ceremony channels</h2>
   <p>Each result is a scorecard photo with its text as the caption. Super Over scorecards are included in the same media group. Ceremony awards are shared here too.</p>
@@ -1034,4 +1102,7 @@
   {% if channel_posts %}<details><summary>Recent channel deliveries</summary><ul>{% for post in channel_posts %}<li>{{ post.chat_id }} · {{ post.kind }} · {{ post.status }}{% if post.last_error %} — {{ post.last_error }}{% endif %}</li>{% endfor %}</ul></details>
   <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="retry_channel_posts"><button class="btn" type="submit">Retry pending posts</button></form>{% endif %}
 </section>
+</section>
+</div>
+</div></div>
 {% endblock %}

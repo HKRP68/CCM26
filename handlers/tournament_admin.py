@@ -1264,7 +1264,8 @@ async def tsetchat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         session.commit()
         await _reply(update, f"📣 <b>{html.escape(tour.name)}</b> — round recaps, "
                              "deadline alerts, the bracket and the awards "
-                             "ceremony will be posted here.")
+                             "ceremony will be posted here. Strict daily matchday schedules "
+                             "and deadline reminders will also be posted here when enabled.")
     finally:
         session.close()
 
