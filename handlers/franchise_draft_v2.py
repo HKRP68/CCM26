@@ -2,7 +2,7 @@
 import re
 from telegram import InlineKeyboardButton,InlineKeyboardMarkup
 from services import auction_service as A,franchise_draft as D,franchise_draft_rich as R
-from services import franchise_draft_admin as M
+from services import franchise_draft_admin as M, franchise_draft_retention as RET
 
 COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','dremoveteam','dautofill','autodraft')
 
@@ -10,7 +10,7 @@ COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dre
 def action_packet(db,season,actor,kind,payload,reason=''):
     action=M.prepare(db,season,actor,kind,payload,reason)
     blocks,text=R.preview_action(db,season,action)
-    label={'adminpick':'✅ Confirm Signing','adminskip':'⏭ Confirm Team Skip','removeteam':'🚪 Confirm Team Removal','autofill':'🤖 Confirm Auto Draft'}.get(kind,'✅ Apply configuration')
+    label={'adminpick':'✅ Confirm Signing','adminskip':'⏭ Confirm Team Skip','removeteam':'🚪 Confirm Team Removal','autofill':'🤖 Confirm Auto Draft','owner_retain':'🔒 Confirm Retention','owner_unretain':'↩️ Confirm Release'}.get(kind,'✅ Apply configuration')
     rows=[[
         InlineKeyboardButton(label,callback_data=f'fd_c_y_{action.token}'),
         InlineKeyboardButton('❌ Cancel',callback_data=f'fd_c_n_{action.token}')]]
@@ -103,7 +103,36 @@ def route(db,season,actor,command,raw):
     if command=='dpurse' and '|' in raw:
         team,amount=[p.strip() for p in raw.split('|',1)]
         return action_packet(db,season,actor,'purse',{'team':team,'amount':amount},reason)
-    if command=='dretention':return action_packet(db,season,actor,'retention',{'maximum':H._whole(raw)},reason)
+    if command=='dretention':
+        if raw.strip().casefold() in ('open','close'):
+            return action_packet(db,season,actor,'retention_bands',{'mode':raw.strip().casefold()})
+        lines=raw.strip().splitlines()
+        match=re.fullmatch(r'tournament\s+(\d+)',lines[0],re.IGNORECASE) if lines else None
+        if match:
+            return action_packet(db,season,actor,'retention_bands',{'tournament_id':match[1],'text':'\n'.join(lines[1:])})
+        return action_packet(db,season,actor,'retention',{'maximum':H._whole(raw)},reason)
+    if command in ('dretain','dunretain') and not raw.strip():
+        room=RET.room(db,season,actor)
+        card=R.Card('🛡 Franchise Retention',season.name)
+        card.text('Retention window open' if room['open'] else 'Retention window closed')
+        for band in room['bands']:
+            card.text(f'{band["low"]}–{band["high"]} OVR · max {band["cap"]} · {R._money(season,band["price"])} each')
+        for team in room['teams']:
+            card.section(team['name'])
+            card.text('Purse: '+R._money(season,team['purse']))
+            if team['players']:
+                card.table(['Player / pool ID','OVR','Cost','Status'],[[f'{p["name"]} · {p["version"]} · #{p["id"]}',str(p['rating']),R._money(season,p['price']), 'Retained' if p['retained'] else 'Available' if p['allowed'] else 'Locked'] for p in team['players']])
+            else:card.text('No eligible cards in the pool.')
+        if not room['teams']:card.text('No assigned owner/co-owner franchise.')
+        card.footer('Use /dretain #PoolID or /dunretain #PoolID. If you own multiple teams, use Team | #PoolID.')
+        blocks,text=card.pair()
+        return dict(text=text,blocks=blocks,markup=H._keyboard(db,season,actor),sid=season.id)
+    if command in ('dretain','dunretain'):
+        parts=[p.strip() for p in raw.split('|')]
+        if len(parts)==1 or (len(parts)==2 and (command=='dretain' or not D.is_draft_admin(db,actor))):
+            team=H._team(db,season,parts[0] if len(parts)==2 else '',actor)
+            if team is None:raise A.AuctionError('Select your franchise with Team | #PoolID.')
+            return action_packet(db,season,actor,'owner_retain' if command=='dretain' else 'owner_unretain',{'team_id':team.id,'player':parts[-1]})
     if command=='dretain':
         parts=[p.strip() for p in raw.split('|')]
         if len(parts)!=3:raise A.AuctionError('Use /dretain Team | #PoolID or pPlayerID | 10cr. Configure /dretention first.')
