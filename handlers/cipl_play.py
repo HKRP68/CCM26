@@ -3652,12 +3652,23 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await handle_match_command(update, context, "recover"):
         return
 
+    # 3-Team Cricket keeps its state out of the CIPL machinery (its mode is
+    # "threetc", which is_cipl_state rejects), so the lookups below would never
+    # find it and /rcl would wrongly report "no match". Hand a 3TC game — named
+    # by a typed id, or the one live in this chat — to its own resume path,
+    # which re-renders the current picker under the 3TC lock. Imported inside
+    # the function: threetc_play imports this module at load time.
+    from handlers import threetc_play
+
     if args:
         found_mid = _parse_match_id(args[0])
         if found_mid is None:
             await update.message.reply_text(RCL_USAGE, parse_mode="HTML")
             return
         found_state = await _gs(context, found_mid)
+        if threetc_play.is_threetc_state(found_state):
+            await threetc_play.threetc_resume_handler(update, context, mid=found_mid)
+            return
         if not is_cipl_state(found_state):
             await update.message.reply_text(
                 f"⚠️ No playable Challenge League state found for match #{found_mid}. "
@@ -3667,6 +3678,19 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         found_mid, found_state = await _find_cipl_match_in_chat(context, cid)
         if found_mid is None:
+            # No Challenge League / Lets Play match here — but a 3TC match (its
+            # own state) might be, so try it before giving up. Only reached once
+            # the CIPL lookup is empty, so a normal match never pays for this.
+            # Fails open: an unreachable database must not turn /rcl into a
+            # crash, exactly as the rest of the resume path treats it.
+            try:
+                tc_mid = await threetc_play._match_in_chat(cid)
+            except Exception:
+                logger.exception("rcl: 3TC in-chat lookup failed for chat %s", cid)
+                tc_mid = None
+            if tc_mid is not None:
+                await threetc_play.threetc_resume_handler(update, context, mid=tc_mid)
+                return
             # Nothing in this chat: now the caller's own Live Event fixture,
             # with no id to look up. The in-chat match always wins, so this can
             # only run once that lookup came back empty.

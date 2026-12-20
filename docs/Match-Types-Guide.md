@@ -357,7 +357,8 @@ team's line, and the next batting captain taps **Start innings**.
 | Command | What it does |
 |---------|--------------|
 | `/3tcresume` | Put the current picker back on screen (any captain) |
-| `/3tcend` | Abandon the match (any captain) |
+| `/rcl` · `/resume` | Also resume a stuck 3TC match — the general resume commands reach it too (`/rcl <MatchId>` works from any chat) |
+| `/3tcend` · `/endmatch` | Abandon the match (any captain), with no fine |
 
 Each innings card shows the batting side and both opponents’ bowling figures.
 The final **Match Summary** shows the podium and each captain’s rating change.

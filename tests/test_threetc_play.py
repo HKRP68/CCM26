@@ -814,6 +814,89 @@ class CommandTests(unittest.TestCase):
             session.close()
 
 
+class SharedResumeCommandTests(unittest.TestCase):
+    """The general resume commands (/rcl, /resume) reach a 3TC match too.
+
+    3TC keeps its state out of the CIPL resume machinery (mode "threetc", which
+    ``is_cipl_state`` rejects), so the documented "buttons vanished → /rcl"
+    promise silently failed for a 3TC game: /rcl reported "no match". These
+    drive the real ``cipl_play.rcl_handler`` and ``match.resume_handler`` against
+    a live match and check the picker comes back.
+    """
+
+    def _update(self, tg_id, chat_id=CHAT_ID):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.message = msg
+        upd.effective_chat.id = chat_id
+        upd.effective_chat.type = "supergroup"
+        upd.effective_user.id = tg_id
+        return upd, msg
+
+    @contextlib.contextmanager
+    def _no_event_bridge(self):
+        # A bare resume command declines at the Live Event bridge anyway, but
+        # pinning it keeps these tests about the 3TC routing, not the bridge.
+        with patch("handlers.event_studio.handle_match_command",
+                   new=AsyncMock(return_value=False)):
+            yield
+
+    def test_rcl_with_no_args_resumes_the_in_chat_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        # A fresh picker went out, and the match is still the live 3TC game.
+        self.assertGreater(len(match.ctx.bot.sent), before)
+        self.assertTrue(match.play.is_threetc_state(match.state))
+
+    def test_rcl_by_match_id_resumes_a_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = [str(match.mid)]
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
+
+    def test_rcl_by_id_from_another_chat_tells_the_caller_where_it_landed(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, msg = self._update(match.bat_tg(), chat_id=-100424242)
+        match.ctx.args = [str(match.mid)]
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        # The picker goes to the match's own chat; the caller is told so.
+        self.assertGreater(len(match.ctx.bot.sent), before)
+        self.assertIn("that match's chat", msg.reply_text.call_args.args[0])
+
+    def test_resume_command_resumes_the_in_chat_3tc_match(self):
+        from handlers import match as match_handlers
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(match_handlers.resume_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
+
+    def test_rcl_only_a_captain_may_resume_a_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        upd, msg = self._update(999999)
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+
+
 @contextlib.contextmanager
 def _db_failing(play):
     """Break the outcome write from inside its own transaction.

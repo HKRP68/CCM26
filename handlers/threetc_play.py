@@ -796,17 +796,26 @@ def _write_result(mid, state):
 # Commands — 3TC has no heartbeat in v1, so resume is manual
 # ════════════════════════════════════════════════════════════════════
 
-async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                 mid=None):
     """``/3tcresume`` — put the current prompt back on screen.
 
     CIPL's automatic recovery gates on ``mode == "cipl_approach"``, so a 3TC
     match that lost its picker (a deleted message, a restart) needs this.
+
+    ``mid`` is for the shared resume commands (``/rcl``, ``/resume``): they
+    resolve the match first — by a typed id, or the one live in this chat — and
+    hand it over here, so ``/rcl <MatchId>`` can reach a 3TC game in another
+    chat that a search of *this* chat never would. Without it the match is
+    resolved from the chat the command was typed in, exactly as ``/3tcresume``
+    always has.
     """
     message = update.effective_message
     chat = update.effective_chat
     if message is None or chat is None:
         return
-    mid = await _match_in_chat(chat.id)
+    if mid is None:
+        mid = await _match_in_chat(chat.id)
     if mid is None:
         await message.reply_text("No 3-Team Cricket match is running here.")
         return
@@ -818,6 +827,12 @@ async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_T
         if side_for_user(state, update.effective_user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
             return
+        # Resumed from a different chat (``/rcl <MatchId>``): every prompt below
+        # posts to the match's own chat, so tell the caller where it landed.
+        if int(state.get("chat_id") or 0) != int(chat.id):
+            await message.reply_text(
+                f"🔄 Resuming 3-Team Cricket match #{mid} — the prompt was "
+                "re-sent in that match's chat.")
         if T.is_completed(state):
             # Retry a rolled-back outcome through the same archive/delivery path.
             await _finish(context, mid, state)

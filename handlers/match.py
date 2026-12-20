@@ -4461,9 +4461,20 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cipl_play = None
     if cipl_play is not None:
         cipl_mid = None
+        tc_mid = None
         if not getattr(context, "args", None):
             cipl_mid, _ = await cipl_play._find_cipl_match_in_chat(context, cid)
-        if getattr(context, "args", None) or cipl_mid is not None:
+            if cipl_mid is None:
+                # A 3TC match keeps its own state (invisible to the CIPL resume
+                # path), so probe for one in this chat. rcl_handler now routes a
+                # 3TC match — by id or in-chat — to /3tcresume's handler, so the
+                # delegation below covers both modes.
+                try:
+                    from handlers import threetc_play
+                    tc_mid = await threetc_play._match_in_chat(cid)
+                except Exception:
+                    tc_mid = None
+        if getattr(context, "args", None) or cipl_mid is not None or tc_mid is not None:
             await cipl_play.rcl_handler(update, context)
             return
 

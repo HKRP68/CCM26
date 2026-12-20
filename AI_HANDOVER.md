@@ -1,3 +1,57 @@
+## 2026-12-20 — /rcl and /resume reach a 3TC match
+
+**Completed.** The shared resume commands now recover a 3-Team Cricket match.
+Before this, 3TC kept its state out of the CIPL resume machinery (mode
+`"threetc"`, which `cipl_play.is_cipl_state` rejects), so `/rcl`, `/resumecl`,
+`/resume` and `/r` all reported "no active match" while a 3TC game was live —
+breaking the documented "buttons vanished → /rcl" promise. Only `/3tcresume`
+reached it. (`/endmatch` already routed to 3TC via `handlers/match.py`.)
+
+**Modified files**
+- `handlers/threetc_play.py` — `threetc_resume_handler(update, context, mid=None)`
+  gained the optional `mid`, mirroring `threetc_end_handler`, so the shared
+  commands can resolve the match (by typed id or in-chat) and hand it over.
+  Added a cross-chat note: when `/rcl <MatchId>` is run from a different chat,
+  the caller is told the picker was re-sent in the match's own chat (every
+  prompt already posts to `state["chat_id"]`).
+- `handlers/cipl_play.py` — `rcl_handler` now, after the Live Event bridge
+  check, detects a 3TC match (a typed id whose `_gs` state is a 3TC super-state,
+  or `threetc_play._match_in_chat(cid)` for the no-arg case, probed only once the
+  CIPL in-chat lookup is empty so a normal match pays nothing) and delegates to
+  `threetc_resume_handler`. Deferred import (threetc_play imports cipl_play at
+  load).
+- `handlers/match.py` — `resume_handler` probes for an in-chat 3TC match when no
+  CIPL match is found and routes through `rcl_handler` (which now handles 3TC),
+  so `/resume` and `/r` work uniformly for both modes.
+- `bot.py`, `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` — `/rcl` menu text and
+  docs now name 3TC; §9 table notes `/rcl`·`/resume` resume a stuck 3TC game.
+- `tests/test_threetc_play.py` — new `SharedResumeCommandTests` (5 tests):
+  `/rcl` no-arg in-chat resume, `/rcl <id>` resume, `/rcl <id>` cross-chat note,
+  `/resume` in-chat resume, and the non-captain rejection. The Live Event bridge
+  is patched to an AsyncMock returning False to pin the tests to 3TC routing.
+
+**Not changed (deliberate).** `/matchinfo` and `/clearmatches` operate on the
+two-sided `ms_*` state shape and would need separate 3TC-specific rendering /
+teardown; clearing 3TC state is also dangerous (the row must be settled first —
+see the forfeit-write notes below), so they were left out of scope.
+
+**Known bugs / baseline.** Pre-existing, NOT from this change: the two
+`tests/test_bot_menu_commands.py` failures (`test_every_scope_fits_telegrams_limit`
+— private menu already 101/100 commands; `test_every_registered_command_is_published_somewhere`).
+Verified pre-existing: both failed on the untouched tree before any edit. This
+change adds no new published command (only `/rcl`'s description text changed),
+so the count is unchanged.
+
+**Test results.** `pip install "pytest-asyncio<1"` and
+`pip install -r requirements.txt --ignore-installed blinker` first.
+`python -m pytest tests/test_threetc_play.py::SharedResumeCommandTests tests/test_threetc_play.py::CommandTests --asyncio-mode=auto -q` → 10 passed.
+Broader run: `python -m pytest tests/test_threetc_play.py tests/test_threetc_registration.py tests/test_threetc_lobby.py tests/test_threetc_engine.py tests/test_match_resolver.py tests/test_bot_menu_commands.py tests/test_cipl_no_rewind.py --asyncio-mode=auto -q` → see below, only the two pre-existing menu failures.
+
+**Exact next step if continuing.** If `/matchinfo` for 3TC is wanted, add a 3TC
+branch in `handlers/match.py::info_handler` that reads the super-state's `view`
+(the live CIPL view) plus `T.team_lines(state)` for the three-team board, rather
+than the two-sided `ms_*` fields it uses today.
+
 ## 2026-12-20 — 3TC league switch regression on PR #663
 
 - Reproduced a delayed franchise button choosing a different team after Back
