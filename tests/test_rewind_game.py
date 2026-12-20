@@ -1,0 +1,130 @@
+"""Use the actual CMU engines and round-trip JSON after every interaction."""
+from datetime import timedelta, timezone
+import json
+
+import pytest
+
+from services.rewind import game as G
+
+HOST = {"tg": 101, "name": "Captain"}
+PARTNER = {"tg": 202, "name": "Guest"}
+
+
+def catalogue():
+    return [dict(pid=i, base_id=i, player_id=i, roster_id=i, name=f"Player {i}",
+                 rating=r, bat_rating=r, bowl_rating=r, bowl_style="Fast Bowler",
+                 bat_hand="Right", bowl_hand="Right", version="Base",
+                 category="Batsman" if i % 2 else "Bowler")
+            for i, r in enumerate([80] * 16 + [96] * 16, 1)]
+
+
+def start(day, second=G.AI, past=None):
+    teams = G.draw(day, catalogue(), "test") if day != 10 else None
+    return G.new_game(day, [HOST, second], teams, 100, past)
+
+
+def finish(g):
+    for _ in range(200):
+        g = json.loads(json.dumps(g))
+        if g["finished"]:
+            return g
+        index, role = G.turn(g)
+        assert g["players"][index]["tg"]
+        G.play(g, "Drive" if role == "shot" else "balanced")
+    pytest.fail("stalled")
+
+
+def test_dates_catch_up_and_close():
+    tick = timedelta(microseconds=1)
+    assert G.unlocked(G.START - tick) == 0
+    assert G.unlocked(G.START.astimezone(timezone.utc)) == 1
+    assert G.unlocked(G.END - tick) == 10
+    for day in G.DAYS:
+        G.check_day(day, G.END - tick)
+        with pytest.raises(G.RuleError):
+            G.check_day(day, G.START + timedelta(days=day - 1) - tick)
+        with pytest.raises(G.RuleError):
+            G.check_day(day, G.END)
+
+
+@pytest.mark.parametrize("day", range(1, 10))
+def test_play_through(day):
+    g = finish(start(day))
+    result = G.result(g, 0)
+    assert len(g["innings"]) in ({3, 4} if day == 5 else {2} if day in (2, 4, 7, 8) else {1})
+    for i in g["innings"]:
+        assert i["balls"] <= G.DAYS[day].balls
+        assert i["wickets"] <= G.DAYS[day].wickets
+        assert i["overs"][-1] == [i["runs"], i["wickets"]]
+        assert i["runs"] >= sum(b["runs"] for b in i["bat"])
+    if day == 1:
+        assert result["outcome"] == "Set"
+    if day in (3, 6, 9):
+        assert (result["outcome"] == "Won") == (result["runs"] >= G.DAYS[day].target)
+    if day == 4:
+        assert g["teams"][0][0]["rating"] >= 95
+        assert result["metric"] == g["innings"][0]["bat"][0]["runs"]
+    if day == 5:
+        assert result["runs"] == g["innings"][0]["runs"] + g["innings"][2]["runs"]
+    if day == 8:
+        assert max(p["rating"] for p in g["teams"][0]) <= 83
+    with pytest.raises(G.RuleError):
+        G.play(g, "balanced")
+
+
+def test_replay_preserves_opening_even_when_first_day_was_missed():
+    with pytest.raises(G.RuleError):
+        start(10)
+    past = finish(start(1))
+    chase = start(10, past=past)
+    assert chase["target"] == past["innings"][0]["runs"] + 1
+    assert chase["ghost"] == past["innings"][0]["overs"]
+    assert chase["teams"] == past["teams"] and chase["pitch"] == past["pitch"]
+    assert not G.reveal(chase)
+    while not chase["finished"]:
+        s = chase["live"]
+        idx = s["current_over"] - 1
+        assert s["current_bowler"] == past["teams"][1][6 + idx]
+        assert s["bowling_approach"] == past["plans"][idx]
+        assert G.reveal(chase) == (idx == 4)
+        G.play(chase, "aggressive")
+    assert G.reveal(chase)
+    assert (G.result(chase, 0)["outcome"] == "Won") == (
+        chase["innings"][0]["runs"] >= chase["target"])
+
+
+@pytest.mark.parametrize("day", G.SHARED)
+def test_two_human_controllers(day):
+    g = start(day, PARTNER)
+    if day == 2:
+        assert G.turn(g) == (0, "shot")
+        G.play(g, "Drive")
+        assert len(g["hit"]["players"][0]["deliveries"]) == 1
+        assert not g["hit"]["players"][1]["deliveries"]
+    if day == 7:
+        assert G.turn(g) == (1, "bowl")
+        G.play(g, "mixed")
+        assert G.turn(g) == (0, "bat")
+        assert g["live"]["total_runs"] == 0
+    if day == 9:
+        g["target"] = g["live"]["target"] = 100
+        G.play(g, "defensive")
+        assert G.turn(g) == (0, "bat")
+        G.play(g, "defensive")
+        assert G.turn(g) == (1, "bat")
+    g = finish(g)
+    a, b = G.result(g, 0), G.result(g, 1)
+    if day == 9:
+        assert a == b
+    else:
+        assert sorted([a["outcome"], b["outcome"]]) in (["Lost", "Won"], ["Tied", "Tied"])
+
+
+def test_refuse_insufficient_pool_and_invalid_picks():
+    for day in [2, 4, 8]:
+        with pytest.raises(G.RuleError):
+            G.draw(day, catalogue()[12:18], "small")
+    with pytest.raises(G.RuleError):
+        G.play(start(2), "six")
+    with pytest.raises(G.RuleError):
+        G.play(start(1), "unknown")

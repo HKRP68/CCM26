@@ -1,3 +1,14 @@
+## 2026-12-20 — CMU Rewind 2026 / cricket and calendar
+
+Branch `codex/cmu-rewind-2026`, from `1a99fb1`. No production changes.
+- Added services/rewind/__init__.py and game.py. IST calendar, ten chapters, real-card snapshots, HitFest V4 shots, CIPL approach play, two innings per side, relay, AI and final chase against saved overs. Added tests/test_rewind_game.py.
+- Local setup uses Python 3.12.16 and `python3 -m pip install --target ../rdeps -r requirements.txt "pytest-asyncio<1" "pytest<9"`. For tests `export PYTHONPATH=$PWD/../rdeps DATABASE_URL=sqlite:///$PWD/../check.db; unset ALL_PROXY all_proxy` (the workspace SOCKS proxy otherwise breaks PTB startup).
+- Before edits, `python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_approach.py tests/test_hitfest.py tests/test_hitfest_lifecycle.py tests/test_button_access.py tests/test_bot_menu_commands.py tests/test_bot_startup.py tests/test_ranked_rivalry_predictions.py` had 330 passes and three failures on main (HitFest prep timing expects 20 vs 40, private menu has 101 entries, commands missing from menus). Full baseline also started before edits with `DATABASE_URL=sqlite:///$PWD/../baseline.db python3 -m pytest -q --asyncio-mode=auto --continue-on-collection-errors`, proxy still set, in progress.
+- `python3 -m pytest --asyncio-mode=auto -q tests/test_rewind_game.py --tb=short` passed 15 tests, including reloading between actions.
+- Next add Rewind-only tables and atomic admission/turn handling, private notes and record queries. Then wire Telegram, countdown, Wrapped/Legacy graphics, documentation and regression checks. No known engine blocker.
+
+---
+
 ## 2026-12-13 — HitFest 2.0 (topics 46–47): final delivery — phasing, docs, command guide, PR
 
 Branch `ccr-a2dc84c0-w782o7`. Documentation + delivery only; no code change.
