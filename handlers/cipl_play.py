@@ -2907,7 +2907,7 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button, *, emoji_registry=None):
+def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -2932,6 +2932,11 @@ def bowler_prompt(state, button, *, emoji_registry=None):
                f"{state['current_over']}:"]]
     if only_part_timers:
         prompt.append(R.italic(emergency))
+    # extra_prompt lets a caller lead the prompt block with its own lines — 3TC
+    # puts the three-team standings and goal there, which the two-team card body
+    # cannot show. They flow into both the HTML text and the native blocks.
+    if extra_prompt:
+        prompt = list(extra_prompt) + prompt
     text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
@@ -3087,7 +3092,8 @@ def bot_bowler_card(state, *, emoji_registry=None):
         ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
 
 
-def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
+def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
+                    extra_prompt=None):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
     from services.cmu_emoji_studio import approach_button
     rows = [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
@@ -3111,6 +3117,9 @@ def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
                        f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
         prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
                        f"{metrics['wicketRisk']}% chance of a wicket"])
+    # See bowler_prompt: a 3TC caller leads with its standings/goal lines.
+    if extra_prompt:
+        prompt = list(extra_prompt) + prompt
     text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 

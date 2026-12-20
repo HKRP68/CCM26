@@ -1,3 +1,50 @@
+## 2026-12-20 — 3TC decision cards: standings strip + 3TC-aware goal
+
+**Completed.** Every 3TC decision card (bowler pick, bowling approach, batting
+approach) now leads with a three-team standings strip and a 3TC-aware goal line.
+The cards are borrowed from the two-team CIPL renderers, whose body shows only
+the batting side and the one team bowling *this* over — so a captain was
+choosing an approach blind to the other two teams and to whether they led or
+trailed. The three-team scoreboard previously appeared only on the *recap* card
+after the over, never at the decision.
+
+Rendered example (own-squad match, innings 2):
+```
+📊 🥇 Ana's XI 18/0 · 🥈 Bo's XI 0/0 (0.0) ⏳ · ⚪ Cal's XI — yet to bat
+🎯 Most runs wins · Bo's XI trail Ana's XI by 18 (2.0 ov left).
+```
+Innings 1 (no finished total yet): `🎯 Most runs wins · Ana's XI batting first — post a total (2.0 ov left).`
+
+**Modified files**
+- `handlers/cipl_play.py` — `bowler_prompt` and `approach_prompt` gained a
+  generic `extra_prompt=None` kwarg: caller-supplied prompt lines are prepended
+  to the prompt block, so they flow into BOTH the HTML `text` and the native
+  `blocks` (both consume `prompt` via `_approach_card_renderings`). Default None,
+  so CIPL/Lets Play behaviour is unchanged.
+- `handlers/threetc_play.py` — new `_decision_lines(state)` (with `_goal_line`
+  and `_overs_left_text`) builds the two lines from the super-state via
+  `T.team_lines`: a standings strip ranked by runs (medals, ⏳ for the team
+  batting, "yet to bat" last, tiebreak fewer wickets then fewer balls) and a
+  goal line phrased by team name (not "you" — the card is group-visible and
+  seen by the bowling side too). A benchmark is a team with a *finished* total;
+  a team yet to bat is not one. Best-effort: any failure yields no lines rather
+  than breaking the card. Wired into `_prompt_bowler`, `_prompt_bowl_approach`,
+  `_prompt_bat_approach` via `extra_prompt=`.
+- `tests/test_threetc_play.py` — new `DecisionCardContextTests` (3 tests):
+  the first bowler card shows the strip + "batting first" goal + two "yet to
+  bat"; the batting-approach card carries the strip; a later innings frames the
+  gap ("trail"/"lead"/"level") against the finished team, ranks with 🥇, and
+  drops "batting first".
+
+**Known cosmetic limitation (not addressed, out of scope).** The borrowed
+two-team card *body* still prints "Innings 1 · Powerplay" and a single "vs <one
+opponent> — Yet to bat" line, because each team's innings is a fresh CIPL view.
+The new strip now supplies the correct three-team context above it; fully
+reskinning the body would mean a bespoke 3TC card (the thing the reuse design
+set out to avoid). Flag for a future pass if desired.
+
+**Test results.** `python -m pytest tests/test_threetc_play.py::DecisionCardContextTests --asyncio-mode=auto -q` → 3 passed. Broader run across 3TC + CIPL card + resolver + menu suites below.
+
 ## 2026-12-20 — /rcl and /resume reach a 3TC match
 
 **Completed.** The shared resume commands now recover a 3-Team Cricket match.

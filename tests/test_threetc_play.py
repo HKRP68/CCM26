@@ -579,10 +579,11 @@ class OverLoopTests(unittest.TestCase):
             match.play_over()
         posted = match.ctx.bot.sent[before:]
         self.assertIsNone(match.state.get("view"), "the innings did not close")
-        # Exactly one recap per over bowled. A recap is a card carrying the
-        # running 3TC scoreboard that is not the break card — the pickers show
-        # the innings header instead, so they do not count.
-        recaps = [t for t in posted if "yet to bat" in t and "BREAK" not in t]
+        # Exactly one recap per over bowled. A recap is an over card ("End of
+        # Over …") carrying the running 3TC scoreboard. The decision cards now
+        # lead with a compact standings strip that also names the teams "yet to
+        # bat", so the "End of Over" header is what tells a recap from a picker.
+        recaps = [t for t in posted if "End of Over" in t and "yet to bat" in t]
         self.assertEqual(len(recaps), OVERS, recaps)
 
     def test_the_over_card_does_not_offer_an_impact_player(self):
@@ -895,6 +896,58 @@ class SharedResumeCommandTests(unittest.TestCase):
         with self._no_event_bridge():
             _run(cipl_play.rcl_handler(upd, match.ctx))
         self.assertIn("captain", msg.reply_text.call_args.args[0])
+
+
+class DecisionCardContextTests(unittest.TestCase):
+    """Every decision card carries the three-team standings and a 3TC-aware
+    goal — the two-team card body it borrows shows only the batting side and
+    the one team bowling this over, so without these a captain picks blind to
+    the other two.
+    """
+
+    def test_first_bowler_card_shows_standings_and_batting_first_goal(self):
+        match = _Match(self)
+        card = "\n".join(match.ctx.bot.sent)
+        self.assertIn("📊", card)
+        self.assertIn("Most runs wins", card)
+        # Nobody has a finished total yet, so the goal is to post one.
+        self.assertIn("batting first", card)
+        # All three captains' teams appear, two of them still to bat.
+        self.assertEqual(card.count("yet to bat"), 2)
+
+    def test_the_batting_approach_card_carries_the_standings(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        match = _Match(self)
+        bowl = match.bowl_tg()
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        match.tap("bowlapp", 0, bowl)
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        self.assertIn("📊", match.ctx.bot.sent[-1])
+        self.assertIn("Most runs wins", match.ctx.bot.sent[-1])
+
+    def test_a_later_innings_frames_the_gap_against_the_finished_team(self):
+        from services import threetc_match as T
+        match = _Match(self)
+        # Play the first innings to its break.
+        for _ in range(40):
+            state = match.state
+            if state is None or state.get("view") is None:
+                break
+            match.play_over()
+        state = match.state
+        self.assertIsNotNone(state)
+        nxt = T.current_bat_idx(state)
+        self.assertIsNotNone(nxt)
+        before = len(match.ctx.bot.sent)
+        match.next_innings(state["teams"][nxt]["user_tg"])
+        card = "\n".join(match.ctx.bot.sent[before:])
+        # The first team's total is now a benchmark, so the card frames a gap,
+        # ranks the teams, and no longer says "batting first".
+        self.assertIn("📊", card)
+        self.assertIn("🥇", card)
+        self.assertTrue(any(word in card for word in ("trail", "lead", "level")),
+                        card)
+        self.assertNotIn("batting first", card)
 
 
 @contextlib.contextmanager
