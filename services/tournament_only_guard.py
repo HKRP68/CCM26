@@ -272,6 +272,22 @@ def _text_action(update, context):
                 and draft.get("toss_decision") and (draft.get("xi_started") or {}).get(side)
                 and not selection.get("confirmed")):
             return _draft_action(draft)
+    # 3TC's typed XI (handlers.threetc.tc_quickselect): eleven squad numbers in
+    # place of eleven taps. /3tc itself is gated above, but a captain can become
+    # restricted DURING setup — a grace period that expires between the lobby
+    # and the XI step — and this is the one 3TC input that is text rather than a
+    # callback, so without it they could still confirm an XI. The conditions
+    # mirror the handler's own: a live draft in this chat, on the XI step, in
+    # league mode with this captain's franchise already picked, and exactly
+    # eleven numbers.
+    if len(re.findall(r"\d+", text)) == 11 and re.fullmatch(r"[\d,\s]+", text):
+        tc_draft = bd.get(f"tc_draft_{bd.get(f'tc_draft_chat_{chat.id}')}")
+        if isinstance(tc_draft, dict) and tc_draft.get("phase") == "xi":
+            side = next((k for k in ("p1", "p2", "p3")
+                         if (tc_draft.get(k) or {}).get("tg_id") == user.id), None)
+            if (side and tc_draft.get("squad_source") == "league"
+                    and tc_draft.get(f"{side}_team")):
+                return _draft_action(tc_draft)
     wc = sys.modules.get("handlers.wordchase")
     game = getattr(wc, "GAMES", {}).get(chat.id)
     if game and game.get("guessing_enabled") and game.get("host_id") != user.id:

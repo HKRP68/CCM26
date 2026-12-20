@@ -377,3 +377,83 @@ class MiddlewareAccessTests(unittest.TestCase):
         self.assertEqual(action.record, draft)
         action = _callback_action("tcp_bowler_777_3", ctx, -100)
         self.assertEqual(action.match_id, 777)
+
+
+class TypedXiGateTests(unittest.TestCase):
+    """The one 3TC input that is text, not a callback.
+
+    /3tc and every 3TC button are classified for the tournament-only gate, but
+    a captain can become restricted *during* setup — a grace period that expires
+    between the lobby and the XI step. ``tc_quickselect`` takes eleven typed
+    squad numbers, so without classifying it that captain could still confirm
+    an XI. The guard must recognise the same input the handler consumes, and no
+    more: a stray row of numbers in a busy chat is not gameplay.
+    """
+
+    @staticmethod
+    def _ctx(draft, chat_id=-1001):
+        from types import SimpleNamespace
+        bot_data = {}
+        if draft is not None:
+            bot_data[f"tc_draft_chat_{chat_id}"] = 909
+            bot_data["tc_draft_909"] = draft
+        return SimpleNamespace(bot_data=bot_data)
+
+    @staticmethod
+    def _update(text, tg_id=4242, chat_id=-1001):
+        from types import SimpleNamespace
+        message = SimpleNamespace(text=text, web_app_data=None)
+        return SimpleNamespace(effective_message=message,
+                               effective_user=SimpleNamespace(id=tg_id),
+                               effective_chat=SimpleNamespace(id=chat_id))
+
+    @staticmethod
+    def _draft(**over):
+        draft = {"phase": "xi", "squad_source": "league",
+                 "p1": {"user_id": 1, "tg_id": 4242}, "p1_team": "Mumbai",
+                 "p2": {"user_id": 2, "tg_id": 4243},
+                 "p3": {"user_id": 3, "tg_id": 4244}}
+        draft.update(over)
+        return draft
+
+    def _action(self, text, draft, **kw):
+        from services.tournament_only_guard import _text_action
+        return _text_action(self._update(text, **kw), self._ctx(draft))
+
+    XI = "1 2 3 4 5 6 7 8 9 10 11"
+
+    def test_the_literals_match_the_handler(self):
+        """The guard cannot import the handler at request time, so it carries
+        the two values as literals. If either is renamed, this fails here
+        rather than silently opening the gate again."""
+        from handlers import threetc as tc
+        self.assertEqual(tc.PHASE_XI, "xi")
+        self.assertEqual(tc.SRC_LEAGUE, "league")
+        self.assertEqual(tc.SIDES, ("p1", "p2", "p3"))
+        self.assertEqual(tc._chat_key(-1001), "tc_draft_chat_-1001")
+        self.assertEqual(tc._draft_key(909), "tc_draft_909")
+
+    def test_a_captains_typed_xi_is_gameplay(self):
+        action = self._action(self.XI, self._draft())
+        self.assertIsNotNone(action, "the typed XI bypassed the gate")
+        self.assertEqual(action.record["p1_team"], "Mumbai")
+
+    def test_a_stranger_typing_eleven_numbers_is_not(self):
+        self.assertIsNone(self._action(self.XI, self._draft(), tg_id=9999))
+
+    def test_numbers_typed_outside_the_xi_step_are_not(self):
+        self.assertIsNone(self._action(self.XI, self._draft(phase="ready")))
+
+    def test_own_squad_mode_has_no_typed_xi(self):
+        """Quick-select is league-mode only — the handler returns early."""
+        self.assertIsNone(self._action(self.XI, self._draft(squad_source="roster")))
+
+    def test_a_captain_without_a_franchise_yet_is_not(self):
+        self.assertIsNone(self._action(self.XI, self._draft(p1_team=None)))
+
+    def test_the_wrong_number_of_numbers_is_not(self):
+        for text in ("1 2 3", "1 2 3 4 5 6 7 8 9 10 11 12"):
+            self.assertIsNone(self._action(text, self._draft()), text)
+
+    def test_chat_with_no_3tc_draft_is_not(self):
+        self.assertIsNone(self._action(self.XI, None))

@@ -1,3 +1,101 @@
+## 2026-12-20 — 3TC: CodeRabbit verification pass, the three remaining points
+
+CodeRabbit re-reviewed the ten fixes, confirmed most of them, and raised three
+points it explicitly refused to mark addressed. All three were real; all three
+are fixed here, and each fix was reverted and re-run to confirm its new tests
+fail without it.
+
+### Completed work
+
+**1. `tc_start_callback` could strand a draft in `PHASE_DONE` (a regression I
+introduced).** The reservation added in the double-tap fix sets
+`draft["phase"] = PHASE_DONE` before the awaited checks, but `_launch_blocker`
+and `query.answer("Starting…")` sat *outside* the `try`. If either raised, the
+draft stayed `PHASE_DONE` for good: Start could not be retried, Cancel was
+rejected, and expiry skips a done draft — three captains stuck with a dead card.
+Everything from the claim to a successful launch is now inside one `try`, with a
+`launched` flag and a `finally` that hands the draft back to `PHASE_READY` on
+every failure path. `_release` still runs only after a real launch.
+
+**2. The launch lock did not actually cover the first picker.** CodeRabbit
+corrected my own comment: the lock was released before `_prompt_bowler` posted
+the opening card, so between the save and the picker the match was live in the
+store with no captain told whose turn it is — a `/3tcresume` or a stray tap in
+that window would act on a half-launched match. The lock now spans
+`_clear_setup`, `_announce` and `_prompt_bowler`, matching `/cipl`'s own launch.
+Verified `_deliver` → `cp._ss` does not re-acquire it (`get_match_lock` is not
+reentrant). The `_abandon_unstarted` compensation is scoped to the save alone,
+so a later failure no longer abandons a match that is already live.
+
+**3. A typed XI could still bypass the tournament-only gate.** Every 3TC button
+is classified, but `tc_quickselect` accepts eleven typed squad numbers, and
+`_text_action` did not recognise them. A captain who became restricted *during*
+setup — a grace period expiring between the lobby and the XI step — could still
+confirm an XI by typing it. `_text_action` now classifies that input against the
+`tc_draft_*` record, mirroring `tc_quickselect`'s own conditions exactly: XI
+phase, league source, the sender is one of the three captains, and that captain
+has a franchise. A stray row of numbers in a busy chat is still not gameplay.
+
+The guard deliberately does not import handler modules, so it carries `"xi"` and
+`"league"` as literals; `TypedXiGateTests::test_the_literals_match_the_handler`
+fails loudly if `PHASE_XI`, `SRC_LEAGUE`, `SIDES`, `_chat_key` or `_draft_key`
+are ever renamed.
+
+### Modified files
+
+- `handlers/threetc.py` — `tc_start_callback`: single `try`, `launched` flag,
+  `finally` restoring `PHASE_READY`.
+- `handlers/threetc_play.py` — `begin_threetc_match`: lock extended over the
+  announcement and the first picker; compensation narrowed to the save.
+- `services/tournament_only_guard.py` — `_text_action` gained the 3TC typed-XI
+  branch, before the wordchase block.
+- `tests/test_threetc_lobby.py` — `LaunchFailureTests` (4): a failed
+  `query.answer`, a failed `_launch_blocker`, a failed launch, and a successful
+  launch keeping `PHASE_DONE`.
+- `tests/test_threetc_play.py` — `LaunchSaveTests` gained
+  `test_the_match_lock_is_still_held_when_the_first_picker_goes_out`, which
+  patches `_prompt_bowler` and reads `get_match_lock(mid).locked()`.
+- `tests/test_threetc_registration.py` — `TypedXiGateTests` (8): the literal
+  drift guard plus the captain, stranger, wrong-phase, own-squad, no-franchise,
+  wrong-length and no-draft cases.
+
+### Test results
+
+`. .venv/bin/activate && python -m pytest --asyncio-mode=auto -q -p no:cacheprovider …`
+
+| Target | Result |
+|---|---|
+| five 3TC suites + `test_challenge_side_generic.py` | **174 passed** |
+| `tournament_only_{guard,command,launch}` + `button_access` | **85 passed** |
+| protected CIPL baseline (`cipl_approach`, `match_state_cache`, `cipl_duplicate_picker`, `cipl_no_rewind`, `realism_approaches`) | **9 failed, 201 passed** — identical to `origin/main` |
+
+Revert checks, each with `git stash push -q <file>`:
+
+- guard reverted → `TypedXiGateTests::test_a_captains_typed_xi_is_gameplay` fails
+  (1 failed, 28 passed).
+- `handlers/threetc.py` reverted → both strand tests fail (2 failed, 46 passed).
+- `handlers/threetc_play.py` reverted → the lock-span test fails
+  (1 failed, 47 passed).
+
+### Known bugs — pre-existing, not this session's
+
+The 9 failures in `tests/test_cipl_no_rewind.py` are environmental and were
+confirmed byte-for-byte identical on `origin/main` in a throwaway
+`git worktree`. Also still failing on main: `test_event_studio::
+test_tied_odi_and_t20_use_competition_points`, `test_challenge_league_commands::
+CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`,
+`test_tournament_injuries::ImpactBenchTests::
+test_resume_restores_the_bench_before_rendering_the_impact_button`, two in
+`test_night_outage_fixes`, and the three menu-ceiling failures.
+
+### Next step
+
+Reply on PR #662 threads `4992383056` (typed XI) and `4992383073` (launch
+strand) — the two CodeRabbit left open — with the required footer, then resolve
+both. Two items still need the user's call: whether to retitle PR #662 (it still
+reads "3TC stage 1: engine core"), and whether to retire a `BOT_MENU_COMMANDS`
+entry so `/3tc` can take a published slash-menu slot.
+
 ## 2026-12-20 — 3TC: CodeRabbit architecture review (the Major + the Rewind one)
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Separately from the ten inline

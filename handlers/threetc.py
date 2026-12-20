@@ -1194,22 +1194,28 @@ async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # same three captains. PHASE_DONE also stops the expiry job touching it; it
     # goes back to READY on every path that does not launch.
     draft["phase"] = PHASE_DONE
-    # Re-check now, not just at /3tc and at join: setup is long and nothing is
-    # reserved for this draft meanwhile. See _launch_blocker.
-    blocker = await asyncio.to_thread(_launch_blocker, draft)
-    if blocker:
-        draft["phase"] = PHASE_READY
-        await query.answer("Someone is no longer free.", show_alert=True)
-        await query.message.reply_text(blocker, parse_mode="HTML",
-                                       disable_web_page_preview=True)
-        return
-    await query.answer("Starting…")
+    # Everything from here to a successful launch is inside the try, and the
+    # finally hands the draft back. PHASE_DONE is a claim, not a conclusion: a
+    # draft left in it without a match is beyond rescue — Start is refused
+    # ("that step is already done"), so is Cancel, and the expiry job skips it,
+    # so the lobby sits in the chat for ever. query.answer and the availability
+    # read below are both network/DB calls that can raise.
+    launched = False
     try:
+        # Re-check now, not just at /3tc and at join: setup is long and nothing
+        # is reserved for this draft meanwhile. See _launch_blocker.
+        blocker = await asyncio.to_thread(_launch_blocker, draft)
+        if blocker:
+            await query.answer("Someone is no longer free.", show_alert=True)
+            await query.message.reply_text(blocker, parse_mode="HTML",
+                                           disable_web_page_preview=True)
+            return
+        await query.answer("Starting…")
         from handlers import threetc_play
         await threetc_play.begin_threetc_match(context, draft, query.message)
+        launched = True
     except Exception:
         logger.exception("3TC: launch failed for draft %s", draft.get("draft_id"))
-        draft["phase"] = PHASE_READY
         try:
             await query.message.reply_text(
                 "⚠️ The 3TC match could not be started. Tap Start Match again, "
@@ -1217,6 +1223,9 @@ async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         return
+    finally:
+        if not launched:
+            draft["phase"] = PHASE_READY
     _release(context, draft)
 
 

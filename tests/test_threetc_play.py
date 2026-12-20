@@ -1019,6 +1019,33 @@ class LaunchSaveTests(unittest.TestCase):
         self.assertFalse([t for t in ctx.bot.sent if "bowler" in t.lower()],
                          f"a picker was posted anyway: {ctx.bot.sent}")
 
+    def test_the_match_lock_is_still_held_when_the_first_picker_goes_out(self):
+        """/cipl holds the lock across the announcement and the opening picker,
+        and 3TC must too: between the save and the picker the match is live in
+        the store but no captain has been told whose turn it is, so a /3tcresume
+        or a stray tap arriving in that window would act on a half-launched
+        match."""
+        from handlers import threetc_play as play
+        from services.match_state_store import get_match_lock
+
+        ctx = _context()
+        held = {}
+        real = play._prompt_bowler
+
+        async def watching(context, mid, state, first=False):
+            held[mid] = get_match_lock(mid).locked()
+            return await real(context, mid, state, first=first)
+
+        play._prompt_bowler = watching
+        try:
+            _run(play.begin_threetc_match(ctx, _draft(), MagicMock()))
+        finally:
+            play._prompt_bowler = real
+
+        self.assertTrue(held, "the opening picker was never posted")
+        for mid, locked in held.items():
+            self.assertTrue(locked, f"match {mid} was unlocked before its picker")
+
 
 class TerminalCleanupTests(unittest.TestCase):
     """A settled row must never leave its live state behind.

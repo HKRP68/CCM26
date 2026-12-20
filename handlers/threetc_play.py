@@ -143,23 +143,30 @@ async def begin_threetc_match(context, draft, message):
     # show three captains a bowler picker for a match whose state never reached
     # the database — and the next save would come back SAVE_GONE and drop the
     # memory copy with it. initial demands the write succeed, and raises if it
-    # does not. The lock mirrors /cipl's own launch: recovery jobs and captain
-    # callbacks must not see the match before its first picker is in place.
+    # does not.
     #
     # The Match row is already committed by _build_match at this point, so a
     # failed save has to put it back: left "playing" it would block all three
     # captains out of every other match, and _launch_blocker would refuse the
-    # retry the caller offers.
-    try:
-        async with get_match_lock(match_id):
+    # retry the caller offers. Only the save gets that compensation — once the
+    # state is durable the match is recoverable with /3tcresume, so a failure
+    # to announce it must not abandon the row.
+    #
+    # The lock is held across the announcement and the first picker, as /cipl's
+    # own launch holds it: a recovery job or a captain's callback that reaches
+    # the match between the save and the picker would act on a state with no
+    # prompt behind it. Nothing in here re-acquires it (cp._ss expects its
+    # caller to hold it), so this cannot deadlock.
+    async with get_match_lock(match_id):
+        try:
             await cp._ss(context, match_id, state,
                          next_action=A_PICK_CIPL_BOWLER, initial=True)
-    except Exception:
-        await asyncio.to_thread(_abandon_unstarted, match_id)
-        raise
-    await _clear_setup(context, draft)
-    await _announce(context, state)
-    await _prompt_bowler(context, match_id, state, first=True)
+        except Exception:
+            await asyncio.to_thread(_abandon_unstarted, match_id)
+            raise
+        await _clear_setup(context, draft)
+        await _announce(context, state)
+        await _prompt_bowler(context, match_id, state, first=True)
 
 
 def _abandon_unstarted(mid):

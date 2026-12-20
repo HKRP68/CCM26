@@ -952,3 +952,109 @@ class DoubleTapTests(unittest.TestCase):
         said = " ".join(str(c.args[0])
                         for c in q.message.reply_text.call_args_list)
         self.assertIn("already in a match", said)
+
+
+class LaunchFailureTests(unittest.TestCase):
+    """PHASE_DONE is a claim, not a conclusion.
+
+    Claiming the draft before the availability check is what stops a double tap
+    launching twice — but a draft left claimed with no match behind it is beyond
+    rescue: Start is refused ("that step is already done"), so is Cancel, and
+    the expiry job skips it, so the lobby sits in the chat for ever. Everything
+    between the claim and a successful launch therefore has to hand the draft
+    back, including the two calls that are easy to forget: the threaded
+    availability read and ``query.answer`` itself.
+    """
+
+    def setUp(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            session.query(Match).delete()
+            session.commit()
+        finally:
+            session.close()
+
+    def _tap(self, ctx, draft, *, answer_raises=False, blocker_raises=False,
+             launch_raises=False):
+        import handlers.threetc as tc
+        from handlers import threetc_play
+
+        q = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+        q.message = _message()
+        if answer_raises:
+            async def boom(*_a, **_k):
+                raise RuntimeError("answerCallbackQuery timed out")
+            q.answer = boom
+
+        real_blocker = tc._launch_blocker
+        real_begin = threetc_play.begin_threetc_match
+        if blocker_raises:
+            def blocker_boom(_draft):
+                raise RuntimeError("db down")
+            tc._launch_blocker = blocker_boom
+        if launch_raises:
+            async def begin_boom(*_a, **_k):
+                raise RuntimeError("launch failed")
+            threetc_play.begin_threetc_match = begin_boom
+        try:
+            _run(tc.tc_start_callback(MagicMock(callback_query=q), ctx))
+        finally:
+            tc._launch_blocker = real_blocker
+            threetc_play.begin_threetc_match = real_begin
+        return q
+
+    def test_a_failed_answer_does_not_strand_the_draft(self):
+        import handlers.threetc as tc
+
+        ctx = _context()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        self._tap(ctx, draft, answer_raises=True)
+        self.assertEqual(draft["phase"], tc.PHASE_READY,
+                         "the draft was left claimed after a failed answer")
+
+    def test_a_failed_availability_check_does_not_strand_the_draft(self):
+        import handlers.threetc as tc
+
+        ctx = _context()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        self._tap(ctx, draft, blocker_raises=True)
+        self.assertEqual(draft["phase"], tc.PHASE_READY)
+
+    def test_a_failed_launch_still_hands_the_draft_back(self):
+        """Already covered by the caller's except; pinned here so the finally
+        that now owns it cannot regress."""
+        import handlers.threetc as tc
+
+        ctx = _context()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        q = self._tap(ctx, draft, launch_raises=True)
+        self.assertEqual(draft["phase"], tc.PHASE_READY)
+        said = " ".join(str(c.args[0])
+                        for c in q.message.reply_text.call_args_list)
+        self.assertIn("could not be started", said)
+
+    def test_a_successful_launch_keeps_the_draft_claimed(self):
+        """The other half: a launch that worked must NOT be handed back, or a
+        second tap would start a second match."""
+        import handlers.threetc as tc
+        from handlers import threetc_play
+
+        ctx = _context()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        started = []
+
+        async def fake_begin(_ctx, _draft, _message):
+            started.append(_draft["draft_id"])
+
+        real = threetc_play.begin_threetc_match
+        threetc_play.begin_threetc_match = fake_begin
+        try:
+            q = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+            q.message = _message()
+            _run(tc.tc_start_callback(MagicMock(callback_query=q), ctx))
+        finally:
+            threetc_play.begin_threetc_match = real
+        self.assertEqual(started, [draft["draft_id"]])
+        self.assertEqual(draft["phase"], tc.PHASE_DONE)
