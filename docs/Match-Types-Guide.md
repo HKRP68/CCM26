@@ -110,6 +110,7 @@ message.
 | Two **different** leagues, or The Hundred | `/cmulti` | league teams | 20 / 1–20 / 100 balls | ✅ | ✅ |
 | Practise league cricket vs the AI | `/ciplbot` | league teams | 20 | ❌ | ❌ |
 | **Draft** both XIs pick by pick | `/cdraft` 👥 | drafted | 20 | ✅ | ✅ |
+| Play **3TC Classic** | `/3tcclassic` 👥 | three squads of eight | 6 + 6 each | ✅ | Season points |
 | Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ✅ (5+ each) | Season points |
 | Control **every ball** (delivery + shot) | `/playmatch` | your roster | 1–20 (guest picks) | ✅ | ✅ |
 | A quick 2-wicket shoot-out | `/cm` | your roster | up to 2 | — | ✅ |
@@ -308,12 +309,35 @@ leagues, tournaments and CL Tour matches always play full length.
 ---
 
 ## 🔺 9. 3-Team Cricket (3TC)
-<!-- topic: threetc 3tc three-team solidarity -->
+<!-- topic: threetc 3tc 3tcclassic classic three-team solidarity -->
 
 **Three captains, one match.** 👥 Group only. Ranked from 5 overs per team.
 
-CMU adapts South Africa’s 2020 Solidarity Cup for full XIs, with one continuous
-innings per team and alternating bowling captains.
+### 3TC Classic
+
+Start with `/3tcclassic` or `/3tc classic` for the format played in South
+Africa’s 2020 Solidarity Cup. Invite two captains or let them tap **Join**.
+Select **League teams** for a Challenge League with at least three eligible
+franchises, or **Our own squads** for personal rosters. Each captain taps
+eight names in batting order or types eight squad numbers. The host chooses
+the pitch and starts the draw.
+
+* **36 overs.** A draw sets who bats, who bowls and who waits in the dugout.
+  Rotate after six overs. Every team bats once in each 18-over half.
+* **Halftime.** The leading team bats first. Tied teams reverse their original
+  order. Each team resumes its innings against the other opponent, keeping
+  its runs, wickets and batters. Each bowler gets up to three overs in total.
+* **Last batter.** After seven wickets the remaining player bats alone and can
+  score only even runs. The eighth wicket ends that team’s innings.
+* **Medals.** A two-way tie for gold goes to a Super Over. Captains pick the
+  bowler and approaches. A tied decider repeats with the order reversed.
+  Teams tied for silver share silver. Three equal totals mean shared gold.
+* **Scorecards.** At the finish you get three team cards and one match
+  summary with halftime scores, final totals and any rating changes.
+
+### Standard 3TC
+
+Choose an over count for three full XIs. Each side bats one continuous innings.
 
 ```text
 /3tc           ← 6 overs each (an 18-over match)
@@ -322,7 +346,7 @@ innings per team and alternating bowling captains.
 /3tc @ana @bo  ← reserve the two open slots for these players
 ```
 
-### How it works
+### Standard rules
 
 * **Three innings.** Each team bats **once**, for the full over count.
 * While one team bats, the **other two share the bowling, alternating overs** —
@@ -332,7 +356,7 @@ innings per team and alternating bowling captains.
 * **Most runs wins.** A tie on runs is broken by **fewest wickets**, then by
   **fewest balls faced**.
 
-### Setting up
+### Standard setup
 
 1. `/3tc` posts a lobby with two open slots. **The order players join is the
    order they bat** — the host bats first. There is no toss.
@@ -347,18 +371,21 @@ innings per team and alternating bowling captains.
    Own-squad mode skips the picker and uses each captain's current Playing XI.
 4. The host picks the pitch, then taps **Start Match**.
 
-### Playing
+### Controls for both modes
 
-Each over: the captain of the team **bowling that over** picks the bowler and
+Each over, the captain of the team **bowling that over** picks the bowler and
 the bowling approach, then the **batting** captain picks the batting approach.
 The third captain sits that over out. Between innings a break card shows every
-team's line, and the next batting captain taps **Start innings**.
+team’s score. The next batting captain starts play.
 
 | Command | What it does |
 |---------|--------------|
-| `/3tcresume` | Put the current picker back on screen (any captain) |
-| `/rcl` · `/resume` | Also resume a stuck 3TC match — the general resume commands reach it too (`/rcl <MatchId>` works from any chat) |
-| `/3tcend` · `/endmatch` | Abandon the match (any captain), with no fine |
+| `/matchinfo` · `/mi` | See the three scores and who acts next |
+| `/3tcresume` · `/r3tc` | Restore the saved turn or break (any captain) |
+| `/lastmatch` · `/lm` | See the most recent result |
+| `/recentmatches` | Find match IDs in a private chat |
+| `/rcl` · `/resumecl` · `/resume` · `/r` | Restore the controls in the original group. From a DM use `/rcl 1234` with the match ID |
+| `/3tcend` · `/end3tc` · `/endmatch` · `/em` | Abandon the match (any captain), with no fine |
 
 Each innings card shows the batting side and both opponents’ bowling figures.
 The final **Match Summary** shows the podium and each captain’s rating change.

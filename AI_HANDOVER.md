@@ -1,3 +1,20 @@
+## 2026-12-21 — Player guide and full match regression run
+
+- BOT_COMMANDS.md, handlers/matchhelp.py and docs/Match-Types-Guide.md
+  explain /3tcclassic, the alternate /3tc classic spelling, the existing
+  /3tc mode and common recovery and score commands. Rebuilt the tracked
+  docs/Match-Types-Guide.pdf with python tools/make_match_guide.py and checked
+  the Classic section with pdftotext -layout docs/Match-Types-Guide.pdf ../pdfclassic.txt.
+  tests/test_match_guide.py checks the new topic.
+- Same local SQLite setup. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  gave 645 passed, 2 deselected. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_matchhelp.py tests/test_bot_menu_commands.py
+  gave 35 passed and the same three failures as the untouched pre-change
+  checkout (101 slash commands in each scope and existing unpublished commands).
+  The Classic alias is registered but intentionally omitted from both menus.
+  No new failures. git diff --check passed.
+- Next cover a first-half all-out with an incomplete bowling over and verify
+  the typed-eight access guard. Then open the branch for GitHub review.
+
 ## 2026-12-21 — Three-captain match commands and Classic cards
 
 - handlers/threetc_play.py reads a captain's durable live state for /mi,
