@@ -574,10 +574,24 @@ async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TY
 # Result
 # ════════════════════════════════════════════════════════════════════
 
+# Said when the DB would not take the outcome. The state is deliberately kept,
+# so the match is still reachable and /3tcresume can write it again.
+_WRITE_FAILED = ("⚠️ <b>The result could not be saved just now.</b>\n"
+                 "The match is held exactly as it is — run <code>/3tcresume</code> "
+                 "to record it again.")
+
+
 async def _finish(context, mid, state):
-    """The three-team result card, the match row, and the state cleared."""
-    await asyncio.to_thread(_write_result, mid, state)
+    """The three-team result card, the match row, and the state cleared.
+
+    The state is cleared only once the row is settled: see
+    :func:`_write_result`.
+    """
+    saved = await asyncio.to_thread(_write_result, mid, state)
     await _say(context, state, result_card(state))
+    if not saved:
+        await _say(context, state, _WRITE_FAILED)
+        return
     try:
         cleanup_state(context, mid)
     except Exception:
@@ -602,14 +616,25 @@ def result_card(state):
 
 
 def _write_result(mid, state):
-    """Record the outcome on the match row. No stats, rewards or rivalry: v1
-    3TC is unranked, which is also what keeps the two-player-only systems out
-    of a three-captain match."""
+    """Record the outcome on the match row. Returns True once it is settled.
+
+    No stats, rewards or rivalry: v1 3TC is unranked, which is also what keeps
+    the two-player-only systems out of a three-captain match.
+
+    The return value matters. If this fails and the caller clears the state
+    anyway, the row stays ``playing`` with nothing behind it: all three captains
+    stay blocked by the active-match guards, and neither ``/3tcresume`` nor
+    ``/3tcend`` can reach the match to close it. So a failure is reported, the
+    state is kept, and ``/3tcresume`` retries the write. A row that has gone
+    missing counts as settled — there is nothing left to write, and holding the
+    state would block the captains for no one's benefit.
+    """
     session = get_session()
     try:
         match = session.get(Match, mid)
         if match is None:
-            return
+            logger.warning("3tc: match %s has no row to record a result on", mid)
+            return True
         match.status = "completed"
         match.completed_at = datetime.utcnow()
         mark_end(match, END_COMPLETED)
@@ -631,9 +656,11 @@ def _write_result(mid, state):
                       .first())
             match.winner_id = winner.id if winner else None
         session.commit()
+        return True
     except Exception:
         logger.exception("3tc: could not write the result of match %s", mid)
         session.rollback()
+        return False
     finally:
         session.close()
 
@@ -662,7 +689,19 @@ async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_T
             await message.reply_text("No 3-Team Cricket match is running here.")
             return
         if T.is_completed(state):
+            # A finished match whose state is still here means the outcome never
+            # reached the DB (see _write_result). Write it again, and only clear
+            # the state once it lands — otherwise the row stays "playing" and
+            # keeps all three captains out of every other match.
+            saved = await asyncio.to_thread(_write_result, mid, state)
             await message.reply_text(result_card(state), parse_mode="HTML")
+            if not saved:
+                await message.reply_text(_WRITE_FAILED, parse_mode="HTML")
+                return
+            try:
+                cleanup_state(context, mid)
+            except Exception:
+                logger.exception("3tc: could not clear the state of match %s", mid)
             return
         if side_for_user(state, update.effective_user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
@@ -710,9 +749,20 @@ async def threetc_end_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
         if quitter is None:
             await message.reply_text("Only a captain in this match can end it.")
             return
+        # Write first, mark second. Marking the state completed before the row
+        # is settled would leave a match that no command can reach: the row says
+        # "playing" and blocks all three captains, while the state says the
+        # match is over and every handler bows out. Failing here changes
+        # nothing, so the captain simply runs /3tcend again.
+        if not await asyncio.to_thread(_write_forfeit, mid,
+                                       update.effective_user.id):
+            await message.reply_text(
+                "⚠️ <b>That could not be saved just now.</b>\nThe match is "
+                "untouched — try <code>/3tcend</code> again in a moment.",
+                parse_mode="HTML")
+            return
         state["status"] = "abandoned"
         state["next_action"] = A_COMPLETED
-        await asyncio.to_thread(_write_forfeit, mid, update.effective_user.id)
         await message.reply_text(
             f"🛑 <b>3TC abandoned.</b> {_mention(state, update.effective_user.id)} "
             f"ended the match.\n\n{_scoreboard(state)}", parse_mode="HTML",
@@ -724,11 +774,17 @@ async def threetc_end_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 
 def _write_forfeit(mid, by_tg_id):
+    """Record the abandonment. Returns True once the row is settled.
+
+    Same contract as :func:`_write_result`: the caller must not clear the state
+    on a failure, or the match is wedged beyond the reach of every command.
+    """
     session = get_session()
     try:
         match = session.get(Match, mid)
         if match is None:
-            return
+            logger.warning("3tc: match %s has no row to record a forfeit on", mid)
+            return True
         user = (session.query(User)
                 .filter(User.telegram_id == by_tg_id).first())
         match.status = "completed"
@@ -737,9 +793,11 @@ def _write_forfeit(mid, by_tg_id):
         match.margin_value = 0
         mark_end(match, END_ENDED_BY_USER, by_user_id=user.id if user else None)
         session.commit()
+        return True
     except Exception:
         logger.exception("3tc: could not record the forfeit of match %s", mid)
         session.rollback()
+        return False
     finally:
         session.close()
 

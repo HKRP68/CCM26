@@ -1,3 +1,80 @@
+## 2026-12-20 — 3TC: Codex review on PR #662, fixes 5-8 of 8 (all closed)
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **All eight Codex findings are
+now fixed and guarded.** Each verified real against the code first; each fix
+confirmed to fail its new tests when reverted.
+
+### Completed
+
+**A failed outcome write stranded the match.** `_write_result` logged its
+exception and returned nothing while `_finish` cleared the state regardless, so
+a transient failure left the row `playing` with nothing behind it: the
+active-match guards kept all three captains out of every other match, and
+neither `/3tcresume` nor `/3tcend` could reach this one to close it.
+
+- `_write_result` and `_write_forfeit` now return whether the row is settled. A
+  row that has gone missing counts as settled — there is nothing left to write,
+  and holding the state would block the captains for nobody.
+- `_finish` keeps the state on a failure and says so, naming `/3tcresume`.
+- `/3tcresume` is the retry: on a completed state whose row never landed it
+  writes again, and clears the state only once that lands.
+- `threetc_end_handler` **writes before it marks**. Marking the state completed
+  first was the trap that made the forfeit path unrecoverable — the row says
+  "playing" and blocks everyone while the state says the match is over and every
+  handler bows out. Failing now changes nothing, so the captain just runs
+  `/3tcend` again.
+
+**`/3tc @ana @bo` could never open a lobby.** The mentions went into
+`_parse_args`, which read `@ana` as a league key and rejected `@bo` with "Name
+one league" — and adding a real league argument failed the same way. The
+reservation loop also handled only `text_mention` (someone with no username),
+not the ordinary `@username`, which Telegram delivers as plain text.
+`_split_mention_args` now separates them before parsing, and
+`_resolve_mentions` looks each username up case-insensitively, dropping the host
+(they already hold p1). An unknown username is reported rather than swallowed,
+with the lobby opened unreserved.
+
+**Start Match did not recheck availability.** Picking three XIs takes as long as
+three people take, and nothing is reserved meanwhile — the busy guards read the
+`matches` table and a `tc_draft_*` is not in it. A captain who joined a /cipl
+game during setup was handed a second active match, each blocking the other's
+commands. `_launch_blocker(draft)` now re-runs the chat guard and all three
+captain guards on a worker thread immediately before the row is created, names
+who is busy, and leaves the draft at the ready step so Start can be tapped again.
+
+### Test results
+
+`. .venv/bin/activate` then
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+- All seven 3TC/challenge/guide suites together → **142 passed**.
+  `tests/test_threetc_play.py` 39, `tests/test_threetc_lobby.py` 41,
+  `tests/test_threetc_engine.py` 25, `tests/test_threetc_registration.py` 14,
+  `tests/test_threetc_unranked_isolation.py` 6.
+- Each new group confirmed to fail with its fix reverted: 3 `WriteFailureTests`,
+  5 mention tests, 3 `LaunchGuardTests`.
+- Protected CIPL baseline → **9 failed, 201 passed** — byte-identical to plain
+  `origin/main` for the same five suites (checked in a throwaway worktree
+  earlier today); all nine are the environmental `test_cipl_no_rewind` failures.
+- Broad sweep (`match_controls`, `match_completion_logic`,
+  `ranked_rivalry_predictions`, `cipl_drama`, `event_studio`,
+  `challenge_league_commands`, `tournament_injuries`, `letsplay_stuck_chat`,
+  `database_startup`, `night_outage_fixes`, `bot_startup`) → **5 failed, 354
+  passed**. All five were re-verified pre-existing by `git stash` on this tree:
+  `event_studio::test_tied_odi_and_t20_use_competition_points`,
+  `challenge_league_commands::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`,
+  `tournament_injuries::ImpactBenchTests::test_resume_restores_the_bench_before_rendering_the_impact_button`,
+  and the two `night_outage_fixes` ones.
+
+### Pending
+
+Nothing outstanding on the review. Still unexercised against live Telegram:
+there is no bot token in this environment, so whether Telegram delivers `/3tc`
+as a `bot_command` entity (the name leads with a digit) remains unverified —
+`/threetc`, `/r3tc` and `/end3tc` are registered as aliases either way.
+
+---
+
 ## 2026-12-20 — 3TC: Codex review on PR #662, fixes 3-4 of 8
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **Four of eight done**; four

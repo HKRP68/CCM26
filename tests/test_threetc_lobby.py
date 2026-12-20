@@ -254,21 +254,27 @@ def _run(coro):
 class _Lobby:
     """Drives `/3tc` through the lobby for a test, exposing the live draft."""
 
-    def __init__(self, test, *, overs=None, entities=None, league=LEAGUE_KEY):
+    def __init__(self, test, *, overs=None, entities=None, league=LEAGUE_KEY,
+                 mentions=(), expect=True):
         import handlers.threetc as tc
         self.tc = tc
         self.ctx = _context()
         # The league is named explicitly: with no argument the handler takes the
         # first configured league, and the built-in ones sort ahead of the
-        # fixture's.
-        self.ctx.args = ([str(overs)] if overs else []) + ([league] if league else [])
-        msg = _message()
+        # fixture's. ``mentions`` go in front, as a host would type them.
+        self.ctx.args = ([f"@{m}" for m in mentions]
+                         + ([str(overs)] if overs else [])
+                         + ([league] if league else []))
+        self.msg = _message()
         if entities:
-            msg.entities = entities
-        _run(tc.threetc_handler(_update(msg), self.ctx))
+            self.msg.entities = entities
+        _run(tc.threetc_handler(_update(self.msg), self.ctx))
+        self.said = " ".join(str(c.args[0])
+                             for c in self.msg.reply_text.call_args_list)
         self.draft = tc.active_draft_in_chat(self.ctx, CHAT_ID)
-        test.assertIsNotNone(self.draft, "the /3tc lobby was not created")
-        self.did = self.draft["draft_id"]
+        if expect:
+            test.assertIsNotNone(self.draft, "the /3tc lobby was not created")
+            self.did = self.draft["draft_id"]
 
     def join(self, tg_id):
         q = _query(f"tc_join_{self.did}", tg_id)
@@ -407,6 +413,46 @@ class JoinTests(unittest.TestCase):
         lobby.join(P3_TG)
         self.assertEqual(lobby.draft["p3"]["tg_id"], P3_TG)
         self.assertEqual(lobby.draft["phase"], tc.PHASE_SOURCE)
+
+    def test_an_at_username_invitation_reserves_the_slots(self):
+        """The documented ``/3tc @bo @cal`` opens a lobby for those two.
+
+        The mentions used to be fed to the argument parser, which read the first
+        as a league key and rejected the second with "Name one league." — so the
+        advertised invitation never created a lobby at all.
+        """
+        lobby = _Lobby(self, overs=6, mentions=("bo", "cal"))
+        self.assertEqual(sorted(lobby.draft["reserved"]), sorted([P2_TG, P3_TG]))
+        self.assertEqual(lobby.draft["overs"], 6)
+        self.assertEqual(lobby.draft["league_key"], LEAGUE_KEY)
+        self.assertNotIn("league", lobby.said.lower())
+        # The reservation is honoured: an outsider cannot take a held slot.
+        self.assertTrue(_alerted(lobby.join(OUTSIDER_TG)))
+        lobby.join(P2_TG)
+        lobby.join(P3_TG)
+        self.assertEqual(lobby.draft["p2"]["tg_id"], P2_TG)
+        self.assertEqual(lobby.draft["p3"]["tg_id"], P3_TG)
+
+    def test_one_mention_reserves_one_slot_and_leaves_the_other_open(self):
+        lobby = _Lobby(self, mentions=("bo",))
+        self.assertEqual(lobby.draft["reserved"], [P2_TG])
+
+    def test_the_host_mentioning_themselves_is_ignored(self):
+        lobby = _Lobby(self, mentions=("ana", "bo"))
+        self.assertEqual(lobby.draft["reserved"], [P2_TG])
+
+    def test_an_unknown_username_is_reported_not_swallowed(self):
+        lobby = _Lobby(self, mentions=("bo", "nobodyhere"))
+        self.assertEqual(lobby.draft["reserved"], [P2_TG])
+        self.assertIn("nobodyhere", lobby.said)
+        self.assertIn("/debut", lobby.said)
+
+    def test_a_mention_and_both_format_arguments_coexist(self):
+        """Codex's other half: a real league argument failed too."""
+        lobby = _Lobby(self, overs=3, league=LEAGUE_KEY, mentions=("cal",))
+        self.assertEqual(lobby.draft["overs"], 3)
+        self.assertEqual(lobby.draft["league_key"], LEAGUE_KEY)
+        self.assertEqual(lobby.draft["reserved"], [P3_TG])
 
     def test_a_second_lobby_in_the_same_chat_is_refused(self):
         lobby = _Lobby(self)
@@ -657,6 +703,128 @@ class CardTests(unittest.TestCase):
         # No toss: the card says so by naming the order outright.
         self.assertIn("Batting order", text)
         self.assertNotIn("toss", text.lower())
+
+
+class LaunchGuardTests(unittest.TestCase):
+    """Availability is re-checked when Start is tapped, not only at setup.
+
+    Picking three XIs takes as long as three people take, and nothing is
+    reserved for the draft while they do it: the busy guards read the
+    ``matches`` table and a ``tc_draft_*`` is not in it. A captain who starts a
+    /cipl game in the meantime would otherwise end up in two live matches, each
+    blocking the other's commands.
+    """
+
+    def setUp(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            session.query(Match).delete()
+            session.commit()
+        finally:
+            session.close()
+
+    @staticmethod
+    def _ready_draft(ctx):
+        """A draft parked at the ready step, as the pitch choice leaves it."""
+        import handlers.threetc as tc
+        from database import get_session
+        from models import User
+
+        session = get_session()
+        try:
+            ids = {tg: session.query(User)
+                   .filter(User.telegram_id == tg).first().id
+                   for tg in (HOST_TG, P2_TG, P3_TG)}
+        finally:
+            session.close()
+        draft = {
+            "draft_id": 515151, "chat_id": CHAT_ID, "overs": 6,
+            "phase": tc.PHASE_READY, "squad_source": tc.SRC_ROSTER,
+            "pitch_type": tc.PITCH_TYPES[0], "conditions": None,
+            "league_key": None, "reserved": [], "turn": None,
+            "xi_selections": {}, "setup_msg_ids": [],
+            "roster_xi": {}, "roster_bench": {},
+        }
+        for side, tg in (("p1", HOST_TG), ("p2", P2_TG), ("p3", P3_TG)):
+            draft[side] = {"user_id": ids[tg], "tg_id": tg, "name": NAMES[tg]}
+            draft[f"{side}_team"] = f"{NAMES[tg]}'s XI"
+        ctx.bot_data[tc._draft_key(draft["draft_id"])] = draft
+        ctx.bot_data[tc._chat_key(CHAT_ID)] = draft["draft_id"]
+        return draft, ids
+
+    @staticmethod
+    def _busy(user_id, chat_id):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            session.add(Match(user1_id=user_id, user2_id=user_id,
+                              status="playing", chat_id=chat_id))
+            session.commit()
+        finally:
+            session.close()
+
+    def _tap_start(self, ctx, draft):
+        import handlers.threetc as tc
+        q = _query(f"tc_start_{draft['draft_id']}", HOST_TG)
+        q.message = _message()
+        _run(tc.tc_start_callback(MagicMock(callback_query=q), ctx))
+        said = " ".join(str(c.args[0])
+                        for c in q.message.reply_text.call_args_list)
+        return q, said
+
+    @staticmethod
+    def _match_count():
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            return session.query(Match).count()
+        finally:
+            session.close()
+
+    def test_a_captain_who_joined_another_match_blocks_the_start(self):
+        ctx = _context()
+        draft, ids = self._ready_draft(ctx)
+        self._busy(ids[P2_TG], -100888)      # Bo slipped into another game
+        before = self._match_count()
+
+        q, said = self._tap_start(ctx, draft)
+        self.assertTrue(_alerted(q), "Start was accepted while a captain was busy")
+        self.assertIn("Bo", said)
+        self.assertIn("already in a match", said)
+        self.assertEqual(self._match_count(), before,
+                         "a second active match was created for a busy captain")
+        # The draft survives, so they can finish that game and tap Start again.
+        import handlers.threetc as tc
+        self.assertEqual(draft["phase"], tc.PHASE_READY)
+
+    def test_a_match_that_started_in_this_chat_blocks_the_start(self):
+        ctx = _context()
+        draft, _ids = self._ready_draft(ctx)
+        from database import get_session
+        from models import User
+        session = get_session()
+        try:
+            outsider = session.query(User).filter(
+                User.telegram_id == OUTSIDER_TG).first().id
+        finally:
+            session.close()
+        self._busy(outsider, CHAT_ID)
+        before = self._match_count()
+
+        q, said = self._tap_start(ctx, draft)
+        self.assertTrue(_alerted(q))
+        self.assertEqual(self._match_count(), before)
+        self.assertTrue(said.strip(), "the chat-busy reason was never given")
+
+    def test_with_everyone_free_the_blocker_stands_aside(self):
+        import handlers.threetc as tc
+        ctx = _context()
+        draft, _ids = self._ready_draft(ctx)
+        self.assertIsNone(tc._launch_blocker(draft))
 
 
 if __name__ == "__main__":

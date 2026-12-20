@@ -13,6 +13,7 @@ back.
 """
 
 import asyncio
+import contextlib
 import os
 import sys
 import tempfile
@@ -744,6 +745,146 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(session.get(Match, match.mid).status, "playing")
         finally:
             session.close()
+
+
+@contextlib.contextmanager
+def _db_failing(play):
+    """Break the outcome write from inside its own transaction.
+
+    ``mark_end`` is called between opening the session and committing, so
+    raising there is what a transient DB failure looks like to
+    ``_write_result`` / ``_write_forfeit``: their ``except`` runs, the session
+    is rolled back, and they report the failure to their caller.
+    """
+    real = play.mark_end
+
+    def boom(*_a, **_k):
+        raise RuntimeError("db down")
+
+    play.mark_end = boom
+    try:
+        yield
+    finally:
+        play.mark_end = real
+
+
+class WriteFailureTests(unittest.TestCase):
+    """A failed outcome write must not strand the match.
+
+    ``_write_result`` used to swallow its exception while ``_finish`` cleared the
+    state regardless. The row then stayed ``playing`` with nothing behind it:
+    the active-match guards kept all three captains out of every other match,
+    and neither ``/3tcresume`` nor ``/3tcend`` could reach this one to close it.
+    """
+
+    def _update(self, tg_id, text="/3tcresume"):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.text = text
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.message = msg
+        upd.effective_chat.id = CHAT_ID
+        upd.effective_chat.type = "supergroup"
+        upd.effective_user.id = tg_id
+        upd.effective_user.username = NAMES.get(tg_id, "x").lower()
+        upd.effective_user.first_name = NAMES.get(tg_id, "X")
+        return upd, msg
+
+    @staticmethod
+    def _row(mid):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = session.get(Match, mid)
+            return (row.status, row.end_reason) if row else (None, None)
+        finally:
+            session.close()
+
+    def test_a_failed_result_write_keeps_the_match_reachable(self):
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        # A real finish: play it out with the write failing inside its own
+        # transaction, so the rollback-and-report path runs for real.
+        with _db_failing(play):
+            match.play_to_the_end()
+
+        # The row never completed, so the state has to still be there.
+        self.assertEqual(self._row(mid)[0], "playing")
+        self.assertTrue(play.is_threetc_state(_run(play.cp._gs(match.ctx, mid))),
+                        "the state was cleared over a row that is still playing")
+        said = " ".join(match.ctx.bot.sent)
+        self.assertIn("could not be saved", said)
+        self.assertIn("/3tcresume", said)
+
+    def test_resume_writes_the_result_the_failed_attempt_could_not(self):
+        from handlers import threetc_play as play
+        from services.match_outcome import END_COMPLETED
+
+        match = _Match(self)
+        mid = match.mid
+        with _db_failing(play):
+            match.play_to_the_end()
+        self.assertEqual(self._row(mid)[0], "playing")
+
+        # The DB is back: /3tcresume is the retry path.
+        upd, msg = self._update(TGS[0])
+        _run(play.threetc_resume_handler(upd, match.ctx))
+        self.assertEqual(self._row(mid), ("completed", END_COMPLETED))
+        said = " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
+        self.assertNotIn("could not be saved", said)
+        self.assertIsNone(_run(play.cp._gs(match.ctx, mid)),
+                          "the state should be cleared once the row is settled")
+
+    def test_a_failed_forfeit_leaves_the_match_exactly_as_it_was(self):
+        """/3tcend writes before it marks, so a failure costs nothing."""
+        from handlers import threetc_play as play
+        from services.match_state_store import A_PICK_CIPL_BOWLER
+
+        match = _Match(self)
+        mid = match.mid
+        upd, msg = self._update(TGS[1], text="/3tcend")
+        with _db_failing(play):
+            _run(play.threetc_end_handler(upd, match.ctx))
+
+        self.assertEqual(self._row(mid)[0], "playing")
+        said = " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
+        self.assertIn("could not be saved", said)
+        self.assertNotIn("abandoned", said)
+        # The match is untouched: still live, still waiting on the same pick.
+        state = _run(play.cp._gs(match.ctx, mid))
+        self.assertTrue(play.is_threetc_state(state))
+        self.assertEqual(state.get("next_action"), A_PICK_CIPL_BOWLER)
+        self.assertNotEqual(state.get("status"), "abandoned")
+
+        # And simply running it again closes the match.
+        upd2, msg2 = self._update(TGS[1], text="/3tcend")
+        _run(play.threetc_end_handler(upd2, match.ctx))
+        self.assertEqual(self._row(mid)[0], "completed")
+        self.assertIn("abandoned",
+                      " ".join(str(c.args[0]) for c in msg2.reply_text.call_args_list))
+
+    def test_a_vanished_row_does_not_hold_the_state_forever(self):
+        """Nothing left to write — the captains must not stay blocked."""
+        from database import get_session
+        from models import Match
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        session = get_session()
+        try:
+            session.query(Match).filter(Match.id == mid).delete()
+            session.commit()
+        finally:
+            session.close()
+
+        match.play_to_the_end()
+        self.assertIsNone(_run(play.cp._gs(match.ctx, mid)))
+        self.assertNotIn("could not be saved", " ".join(match.ctx.bot.sent))
 
 
 class GenericEndMatchTests(unittest.TestCase):

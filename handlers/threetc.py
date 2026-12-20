@@ -17,6 +17,7 @@ rather than reimplemented. Only the things that are two-team *by nature* — the
 readiness check, the status card, the turn pointer — are written here.
 """
 
+import asyncio
 import logging
 import os
 import random
@@ -433,6 +434,48 @@ def _arm_expiry(context, draft):
 # /3tc
 # ════════════════════════════════════════════════════════════════════
 
+def _resolve_mentions(session, names, host_tg):
+    """``(telegram_ids, unknown_names)`` for ``@username`` arguments.
+
+    Case-insensitive, because Telegram usernames are, and the host is dropped:
+    they already hold slot p1.
+    """
+    from sqlalchemy import func
+    from models import User
+
+    found, unknown = [], []
+    for name in names:
+        user = (session.query(User)
+                .filter(func.lower(User.username) == name)
+                .first())
+        if user is None:
+            unknown.append(name)
+        elif user.telegram_id != host_tg and user.telegram_id not in found:
+            found.append(user.telegram_id)
+    return found, unknown
+
+
+def _split_mention_args(args):
+    """``(mentions, words)`` — the ``@username`` arguments, and the rest.
+
+    ``/3tc @ana @bo`` is the documented way to reserve the two open slots, but
+    the mentions arrive in ``context.args`` alongside the overs and the league
+    key. Left in, the first was read as a league key and the second rejected
+    ("Name one league"), so the advertised invitation never opened a lobby.
+    Usernames come back lowercased and without the ``@``.
+    """
+    mentions, words = [], []
+    for raw in (args or []):
+        token = (raw or "").strip()
+        if token.startswith("@") and len(token) > 1:
+            name = token[1:].lower()
+            if name not in mentions:
+                mentions.append(name)
+        elif token:
+            words.append(token)
+    return mentions, words
+
+
 def _parse_args(words):
     """``(overs, league_key, error)`` from the command's arguments.
 
@@ -476,7 +519,7 @@ async def threetc_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Start it in the group with /3tc.")
         return
 
-    words = [a for a in (context.args or [])]
+    mention_names, words = _split_mention_args(context.args)
     overs, league_key, error = _parse_args(words)
     if error:
         await message.reply_text(f"⚠️ {error}")
@@ -509,15 +552,29 @@ async def threetc_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         host_name = _user_label(host)
         host_uid, host_tg = host.id, host.telegram_id
+        # ``@username`` arrives as a plain string: Telegram only attaches a user
+        # to a ``text_mention`` (someone with no username, mentioned by name), so
+        # the ordinary form has to be looked up here.
+        named, unknown = _resolve_mentions(session, mention_names, host_tg)
     finally:
         session.close()
 
-    # Mentioned users reserve the two open slots.
-    reserved = []
+    # Mentioned users reserve the two open slots. Both forms count: a
+    # ``text_mention`` carries its user, an ``@username`` was resolved above.
+    reserved = list(named)
     for ent in (message.entities or []):
         if ent.type == "text_mention" and ent.user and ent.user.id != host_tg:
-            reserved.append(ent.user.id)
+            if ent.user.id not in reserved:
+                reserved.append(ent.user.id)
     reserved = reserved[:NUM_TEAMS - 1]
+    if unknown:
+        # Say so rather than quietly opening an unreserved lobby: the host asked
+        # for specific people.
+        await message.reply_text(
+            "⚠️ I don't know " + ", ".join(f"@{ch._esc(n)}" for n in unknown)
+            + " yet — they need to send /debut once. "
+            "Opening the lobby for anyone in the group to join.",
+            parse_mode="HTML")
 
     draft_id = random.randint(100000, 999999)
     while context.bot_data.get(_draft_key(draft_id)):
@@ -1085,12 +1142,54 @@ async def tc_pitch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _render(context, draft, edit_query=query)
 
 
+def _launch_blocker(draft):
+    """A message naming what stops this draft becoming a match, or None.
+
+    Setup takes as long as three people take to pick three XIs, and nothing is
+    held for them meanwhile: the guards read the ``matches`` table, and a
+    ``tc_draft_*`` is not in it. So a captain can join a /cipl game — or another
+    chat can start one — between opening this lobby and tapping Start. Checking
+    only at /3tc and at join would then hand that captain a second active match
+    and leave both wedged, since each blocks the other's commands.
+
+    Runs on a worker thread: it is several DB reads.
+    """
+    session = get_session()
+    try:
+        chat_busy = (_active_match_in_chat(session, draft["chat_id"])
+                     or _active_cric_match_in_chat(session, draft["chat_id"]))
+        if chat_busy:
+            return _chat_busy_message(chat_busy)
+        for side in SIDES:
+            who = draft.get(side) or {}
+            uid = who.get("user_id")
+            if uid is None:
+                continue
+            busy = _active_match_for_user(session, uid, include_events=True)
+            if busy:
+                name = ch._esc(who.get("name") or side_label(draft, side))
+                return (f"🔒 <b>{name} is already in a match.</b>\n"
+                        "3TC needs all three captains free. Finish that one "
+                        "first, then tap Start Match again.")
+        return None
+    finally:
+        session.close()
+
+
 async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """``tc_start_{draft}`` — create the match row and hand over to the play loop."""
     query = update.callback_query
     draft, _ = await _draft_for_cb(query, context, phases=(PHASE_READY,),
                                     actor_must_be="p1")
     if not draft:
+        return
+    # Re-check now, not just at /3tc and at join: setup is long and nothing is
+    # reserved for this draft meanwhile. See _launch_blocker.
+    blocker = await asyncio.to_thread(_launch_blocker, draft)
+    if blocker:
+        await query.answer("Someone is no longer free.", show_alert=True)
+        await query.message.reply_text(blocker, parse_mode="HTML",
+                                       disable_web_page_preview=True)
         return
     await query.answer("Starting…")
     draft["phase"] = PHASE_DONE          # stop the expiry job touching it
