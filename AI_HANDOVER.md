@@ -1,3 +1,25 @@
+## 2026-12-20 — 3TC league switch regression on PR #663
+
+- Reproduced a delayed franchise button choosing a different team after Back
+  and switching leagues. handlers/threetc.py now validates both the league ID
+  and team ID before claiming a franchise or advancing the turn. Old index
+  buttons expire. tests/test_threetc_lobby.py covers switching between two
+  leagues with identical team names and checks the new pick still works.
+  tests/test_threetc_registration.py uses the updated keyboard fixture and IDs.
+- Local test dependencies in ../deps plus python -m pip install -q --target ../testdeps 'SQLAlchemy>=2.0.40,<2.1' 'pytest-asyncio<1' 'pytest<9' flask flask-wtf bcrypt psycopg2-binary 'apscheduler<3.12' requests --retries 1
+  with export PYTHONPATH=$PWD:$PWD/../testdeps:$PWD/../deps DATABASE_URL=sqlite:///$PWD/../leaguetest.db BOT_TOKEN=1234:test
+- python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_tournament_only_guard.py
+  passed 112 tests before changes. python -m pytest -q --asyncio-mode=auto tests/test_threetc_lobby.py::LeaguePickerTests::test_old_franchise_button_cannot_pick_after_switching_leagues --disable-warnings
+  failed on the stale click before the fix. After adding the IDs missing from
+  the registration fixture, the same three files passed all 113 tests.
+  git diff --check passed. python ../leaguecheck.py (temporary harness from
+  the preceding check) simulated a complete three-franchise match with
+  mocked Telegram, verified four cards and a ranked result.
+- No new known failures. The unrelated menu failures documented below were
+  outside this run. Next, on a test bot, open /3tc with three captains, switch
+  leagues before the first pick and verify the chosen franchises and XIs.
+  Live Telegram is unverified. No merge, deployment or production DB changes.
+
 ## 2026-12-20 — Challenge League playthrough and final 3TC checks
 
 - Local six-over simulation with the lobby and play test fixtures used a host

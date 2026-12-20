@@ -324,11 +324,11 @@ def team_keyboard(draft):
     taken = {draft.get(f"{s}_team") for s in SIDES if draft.get(f"{s}_team")}
     codes = draft.get("team_codes") or {}
     rows, row = [], []
-    for idx, team in enumerate(draft.get("teams") or []):
+    for team in draft.get("teams") or []:
         if team in taken:
             continue          # a franchise can only be used once in a 3TC match
-        row.append(InlineKeyboardButton(codes.get(team) or team,
-                                        callback_data=f"tc_team_{did}_{idx}"))
+        data = f"tc_team_{did}_{draft['league_id']}_{draft['team_ids'][team]}"
+        row.append(InlineKeyboardButton(codes.get(team) or team, callback_data=data))
         if len(row) == 2:
             rows.append(row)
             row = []
@@ -885,12 +885,13 @@ async def tc_team_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not draft:
         return
     side = _turn_side(draft)
-    try:
-        if not extras[0].isdecimal():
-            raise ValueError
-        team = draft["teams"][int(extras[0])]
-    except Exception:
-        await query.answer("Invalid team button.", show_alert=True)
+    # A tap from before the host switched leagues may arrive after the new list.
+    team = None
+    if len(extras) == 2 and extras[0] == str(draft["league_id"]):
+        team = next((name for name, tid in draft["team_ids"].items()
+                     if str(tid) == extras[1]), None)
+    if team is None:
+        await query.answer("That team button has expired. Use the current list.", show_alert=True)
         return
     if team in {draft.get(f"{s}_team") for s in SIDES}:
         await query.answer("That franchise is taken — pick another.",
