@@ -1638,7 +1638,7 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
             return
         matches = (session.query(Match)
                    .filter(Match.status == "completed",
-                           or_(Match.user1_id == u.id, Match.user2_id == u.id))
+                           or_(Match.user1_id == u.id, Match.user2_id == u.id, Match.user3_id == u.id))
                    .order_by(Match.completed_at.desc().nullslast(), Match.id.desc())
                    .limit(8).all())
         if not matches:
@@ -1659,6 +1659,9 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
         lines = ["🏏 <b>YOUR RECENT MATCHES</b>", "━━━━━━━━━━━━━━━━━━━"]
         btns = []
         for m in matches:
+            if m.user3_id:
+                lines.append(_three_team_history(session, m, compact=True))
+                continue
             opp_id = m.user2_id if m.user1_id == u.id else m.user1_id
             opp = _label(opp_id)
             won = (m.winner_id == u.id)
@@ -1714,7 +1717,7 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Most recent completed match this user was in
         m = (session.query(Match)
              .filter(Match.status == "completed",
-                     or_(Match.user1_id == u.id, Match.user2_id == u.id))
+                     or_(Match.user1_id == u.id, Match.user2_id == u.id, Match.user3_id == u.id))
              .order_by(Match.completed_at.desc().nullslast(),
                        Match.id.desc())
              .first())
@@ -1723,6 +1726,10 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "🏏 <b>No completed matches yet.</b>\n\n"
                 "Play one with <code>/playmatch @user</code> or "
                 "<code>/vsbot</code>.", parse_mode="HTML")
+            return
+
+        if m.user3_id:
+            await update.message.reply_text(_three_team_history(session, m), parse_mode="HTML")
             return
 
         # Build a compact recap. Re-fetch user labels.
@@ -1812,6 +1819,36 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # upload; letting a second tap run alongside it doubles the flood-control
 # pressure that made the cards go missing in the first place.
 _SCORECARD_REPLAYS_IN_FLIGHT = set()
+
+
+def _three_team_history(session, match, *, compact=False):
+    """The two score columns store only the leaders. Read the actual podium."""
+    from services import threetc_scorecard
+
+    header = _describe_scorecard_match(session, match.id)
+    when = match.completed_at.strftime("%d %b") if match.completed_at else ""
+    lines = [f"<b>#{match.id}</b> · {header}  <i>{when}</i>"]
+    if match.margin_type == "forfeit":
+        lines.append("Abandoned · Unranked")
+    else:
+        if not compact:
+            cards = scorecard_delivery.load_cards(match.id, session=session)
+            summary = next((c["payload"] for c in cards if c["card_type"] ==
+                            scorecard_delivery.CARD_SUMMARY and c.get("payload", {}).get("teams")), None)
+            if summary:
+                lines.append(threetc_scorecard.text_card(summary))
+                lines.append(f"Full cards · <code>/lsc {match.id}</code>")
+                return "\n".join(lines)
+        winner = session.get(User, match.winner_id) if match.winner_id else None
+        if winner:
+            name = f"@{winner.username}" if winner.username else winner.first_name or "Captain"
+            result = f"🏆 {html.escape(name)}"
+            if match.margin_type == "super_over":
+                result += " · Super Over"
+        else:
+            result = "Shared first place" if match.margin_type == "tie" else "Completed"
+        lines.append(f"{result} · <code>/lsc {match.id}</code>")
+    return "\n".join(lines)
 
 
 def _describe_scorecard_match(session, match_id):
@@ -2165,8 +2202,13 @@ async def info_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 s = v
                 break
 
-    # Fallback: load from DB if nothing in memory but the user thinks they're in a match
+    # 3TC stores all three captains on the outer state. A break has no live view.
     if not s:
+        from handlers.threetc_play import live_info_for
+        info = await live_info_for(context, tg.id)
+        if info:
+            await update.message.reply_text(info, parse_mode="HTML")
+            return
         await update.message.reply_text(
             "ℹ️ <b>No active match.</b>\n\n"
             "Use <code>/playerinfo @player_name</code> to look up a specific player, "

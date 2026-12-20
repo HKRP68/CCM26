@@ -5253,9 +5253,9 @@ def _render_over_summary(state, summary):
         f"🏏 <b>{batting_team}</b> {cipl_match.format_score(state)} "
         f"({_progress(state)})",
         f"• {s_line}",
-        f"• {n_line}",
+        "Last batter · even runs only" if state.get("last_man") else f"• {n_line}",
     ]
-    if _partnership_bonus(state):
+    if not state.get("last_man") and _partnership_bonus(state):
         lines.append(_partnership_line(state))
     lines.extend([f"🎳 {bowler_name}: {summary['bowler_figures']}",
                   f"{arrow} Momentum: {batting_team}"])
@@ -5992,6 +5992,8 @@ def _vs_line_html(state):
         return (f"<i>vs {bowl_emoji} {bowl_code}</i>  "
                 f"{state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
                 f"({state.get('inn1_overs', '')})")
+    if state.get("threetc_classic"):
+        return f"<i>vs {bowl_emoji} {bowl_code} · Bowling</i>"
     return f"<i>vs {bowl_emoji} {bowl_code} — Yet to bat</i>"
 
 
@@ -6052,8 +6054,8 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     lines += [
         rule,
         f"🔹 {_compact_bat_line(striker, bs)}",
-        f"      {_compact_bat_line(non_striker, bs)}",
-        _partnership_line(state),
+        "" if state.get("last_man") else f"      {_compact_bat_line(non_striker, bs)}",
+        "Last batter · even runs only" if state.get("last_man") else _partnership_line(state),
         rule,
         f"{bowl_emoji} <b>{bowl_code}</b> Bowl  ·  "
         f"Last {_unit_word(state)}: {_over_emoji_strip(state)}",
@@ -6131,6 +6133,8 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
         opp = [R.bold(f"vs {bowl_emoji} {bowl_code}"),
                f"  {state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
                f"({state.get('inn1_overs', '')})"]
+    elif state.get("threetc_classic"):
+        opp = [R.italic(f"vs {bowl_emoji} {bowl_code} · Bowling")]
     else:
         opp = [R.italic(f"vs {bowl_emoji} {bowl_code} — Yet to bat")]
     blocks.append(R.table(
@@ -6180,6 +6184,8 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
                  R.cell(R.bold("6s"), header=True, align="right"),
                  R.cell(R.bold("SR"), header=True, align="right")]]
     for idx_key, on_strike in (("striker_idx", True), ("non_striker_idx", False)):
+        if not on_strike and state.get("last_man"):
+            continue
         player = state["batting_order"][state[idx_key]]
         rid = str(player["roster_id"])
         st = bs.get(rid, {})
@@ -6198,6 +6204,8 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
     p_runs, p_balls = _partnership(state)
     partnership = ["🤝 ", R.bold("Partnership"), "  ",
                    R.bold(str(p_runs)), f" ({p_balls}){_partnership_bonus_suffix(state)}"]
+    if state.get("last_man"):
+        partnership = [R.bold("Last batter"), " · even runs only"]
     blocks.append(R.paragraph(partnership))
 
     # ── The attack: the last two bowlers used (current marked 🎯). ──

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from services.threetc_scorecard import bat_line, bowl_line, overs
+from services.threetc_scorecard import bat_line, bowl_line, overs, half_line
 
 NAVY, PANEL, INK = "#081729", "#112941", "#F5F8F9"
 MINT, SOFT, RULE = "#5CF1CA", "#B6CBDD", "#29405A"
@@ -41,7 +41,9 @@ def _canvas(data, height, label):
     for x in (167, 193, 219):
         d.polygon([(x, 0), (x + 13, 0), (x - 30, 90), (x - 43, 90)], fill=NAVY)
     _text(d, 40, 45, "3TC", 44, NAVY, bold=True)
-    _text(d, 254, 45, label, 33, NAVY, bold=True)
+    if data.get("classic"):
+        label = "CLASSIC   /   " + label
+    _text(d, 254, 45, label, 33, NAVY, bold=True, width=614)
     _text(d, 1158, 45, f"CMU  /  #{data['match_id']}", 28, NAVY, right=True, bold=True)
     return img, d
 
@@ -69,7 +71,10 @@ def _summary(data):
                   27, MINT, bold=True, width=320)
         _text(d, 1134, y + 54, f"{team['runs']}/{team['wickets']}", 69, accent,
               bold=True, right=True)
-        _text(d, 1134, y + 108, f"{team['overs']} overs", 28, SOFT, right=True)
+        if data.get("classic"):
+            _text(d, 1134, y + 108, half_line(team), 25, SOFT, right=True, width=246)
+        else:
+            _text(d, 1134, y + 108, f"{team['overs']} overs", 28, SOFT, right=True)
         d.line((65, y + 139, 1135, y + 139), fill=RULE, width=2)
         for key, x, title, fmt in (("bat", 66, "BAT", bat_line), ("bowl", 619, "BOWL", bowl_line)):
             row = team[key]
@@ -102,7 +107,10 @@ def _innings(data):
     img, d = _canvas(data, height, f"INNINGS  {data['number']} / 3")
     _text(d, 42, 159, data["name"], 49, bold=True, width=758)
     _text(d, 1158, 157, f"{data['runs']}/{data['wickets']}", 72, MINT, right=True, bold=True)
-    _text(d, 44, 219, f"{data['overs']} overs    /    Extras  {data['extras']}", 31, SOFT)
+    detail = f"{data['overs']} overs    /    Extras  {data['extras']}"
+    if data.get("classic"):
+        detail += "    /    " + half_line(data)
+    _text(d, 44, 219, detail, 31, SOFT, width=792)
     _text(d, 1158, 219, "Run rate  " + _rate(data["runs"] * 6, data["balls"]),
           31, SOFT, right=True)
 

@@ -1,3 +1,23 @@
+## 2026-12-21 — Three-captain match commands and Classic cards
+
+- handlers/threetc_play.py reads a captain's durable live state for /mi,
+  and keeps normal stale-write protection on nonterminal breaks. handlers/match.py
+  handles all three slots in /matchinfo, /lastmatch and /recentmatches.
+  handlers/cipl_play.py shows one remaining batter and labels the current attack.
+  services/threetc_{scorecard,graphics}.py label Classic, show halftime totals
+  and keep the regulation totals when a Super Over settles gold.
+- tests/test_threetc_play.py now drives /mi during a break and after resuming,
+  third-captain DM history and image replay, and a 144–144 tie followed by a
+  captain-controlled gold chase. Same SQLite setup as below. Ran
+  python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc*.py tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py tests/test_over_limit_resume.py tests/test_tournament_only_guard.py tests/test_rcl_terminal_transition.py tests/test_match_resolver.py tests/test_live_event_gameplay_registration.py tests/test_cipl_approach.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py tests/test_match_guide.py tests/test_saved_matches.py tests/test_match_controls.py tests/test_match_tools_menu.py -k 'not test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart and not test_miniapp_renders_saved_cipl_over_on_mobile_and_desktop'
+  with 644 passed and 2 deselected (known independent Live Event issues).
+  Then python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_threetc_play.py -k classic
+  passed both tests with the added gold decider and the guarded break save.
+  Verified the generated scorecard and summary visually from the scratch
+  League teams simulation (python -P ../classicimg.py). git diff --check passed.
+- Next document both modes in /matchhelp and /matchguide, rebuild the tracked
+  PDF, and run final regression checks before opening the review PR.
+
 ## 2026-12-21 — Play 3TC Classic from a Telegram group
 
 - bot.py and handlers/threetc.py accept /3tcclassic and /3tc classic.

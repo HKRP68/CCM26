@@ -655,7 +655,7 @@ async def _after_over(context, mid, state, summary, closed):
     # view also covers Super Overs, which never replace regulation archives.
     done = T.is_completed(state)
     await cp._ss(context, mid, state, next_action=A_COMPLETED if done else A_BREAK,
-                 force=True)
+                 force=done)
     await _post_over_card(context, state, closed, summary)
     if done:
         await _finish(context, mid, state)
@@ -1186,6 +1186,59 @@ async def _settled_elsewhere(context, mid):
     except Exception:
         logger.exception("3tc: could not clear the stale state of match %s", mid)
     return True
+
+
+async def live_info_for(context, tg_id):
+    """Read the three-team checkpoint even after a restart or during a break."""
+    from sqlalchemy import or_
+
+    def find():
+        with get_session() as session:
+            return (session.query(Match.id)
+                    .join(User, or_(User.id == Match.user1_id, User.id == Match.user2_id,
+                                    User.id == Match.user3_id))
+                    .filter(User.telegram_id == tg_id, Match.match_type == TYPE_THREETC,
+                            Match.status.in_(LIVE_STATUSES))
+                    .order_by(Match.id.desc()).limit(1).scalar())
+
+    mid = await asyncio.to_thread(find)
+    if mid is None:
+        return None
+    async with get_match_lock(mid):
+        state = await cp._gs(context, mid)
+        if not is_threetc_state(state) or side_for_user(state, tg_id) is None:
+            return None
+        if T.is_completed(state):
+            return result_card(state) + f"\nUse <code>/rcl {mid}</code> to retry saving."
+        view = state.get("view")
+        label = (T.classic_label(state) if state.get("classic") else
+                 f"3TC · Innings {state['current_innings'] + 1} of 3")
+        lines = [f"<b>{label} · #{mid}</b>", _scoreboard(state), ""]
+        if state.get("classic"):
+            lines.append(html.escape(_classic_roles(state)))
+        if not view:
+            actor = state["teams"][T.current_bat_idx(state)]["user_tg"]
+            action = "start play"
+        else:
+            if not state.get("classic"):
+                lines.append(f"🎳 {html.escape(_bowl_team_label(state))} bowling")
+            if view.get("classic_super"):
+                lines.append(f"Super Over · {view['total_runs']}/{view['total_wickets']}")
+                if view.get("target"):
+                    lines.append(f"Target · {view['target']}")
+            striker = view["batting_order"][view["striker_idx"]]
+            lines.append(f"On strike · {html.escape(striker['name'])}")
+            if view.get("last_man"):
+                lines.append("Last batter · even runs only")
+            step = state.get("next_action")
+            batting = step in (A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN)
+            actor = T.batting_captain_tg(state) if batting else T.bowling_captain_tg(state)
+            action = {A_PICK_CIPL_BOWLER: "pick a bowler",
+                      A_PICK_BOWL_APPROACH: "pick a bowling approach",
+                      A_PICK_BAT_APPROACH: "pick a batting approach",
+                      A_PICK_CIPL_NEW_BATSMAN: "pick a batter"}.get(step, "play")
+        lines += [f"{_mention(state, actor)} to {action}", f"Restore controls · <code>/rcl {mid}</code>"]
+        return "\n".join(lines)
 
 
 async def _match_in_chat(chat_id):
