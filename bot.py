@@ -888,6 +888,10 @@ async def start_handler(update, context):
         if replayed:
             return
 
+    if payload == "rewindnote":
+        from handlers.rewind import private_link
+        return await private_link(update, context)
+
     if re.fullmatch(r"eventlobby_[a-f0-9]{24}", payload):
         from handlers.event_competitions import deep_link
         await deep_link(update, context, payload.removeprefix("eventlobby_"))
@@ -2814,6 +2818,8 @@ def main():
             bluff_answer_message,
         ), group=2)
 
+        from handlers.rewind import register as register_rewind
+        register_rewind(app)
         from handlers.hitfest import register as register_hitfest
         register_hitfest(app)
         from handlers.hitsix import register as register_hitsix

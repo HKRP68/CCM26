@@ -45,6 +45,7 @@ SAFE_CALLBACK_PREFIXES = (
 )
 SAFE_CALLBACKS = frozenset(("cric_cancel_lobby", "svm_list"))
 GAME_CALLBACK_PREFIXES = (
+    "rw26:g:", "rw26:invite:", "rw26:play:",
     "lp_", "lpm_", "cl_", "cipl_", "cm_", "so_", "sop_", "sos_",
     "svm_", "ho_", "cric_", "cric_traits:", "cric_coin:", "cric_decision:",
     "matchacc_", "oversset_", "overscustom_", "toss_", "op1_", "op2_",

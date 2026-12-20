@@ -1,3 +1,11 @@
+## 2026-12-20 — CMU Rewind 2026 / Telegram play and countdown
+
+- handlers/rewind.py, services/rewind/views.py, bot.py and services/command_catalog.py register /rewind, private time-capsule deep link, chat-bound invitations and turn controls, rich scorecards with HTML fallback, progress, records and opt-in countdown edits. services/button_access.py makes only game controls and the new-dashboard action shared. services/tournament_only_guard.py classifies all Rewind play/invite/game mutations as casual gameplay.
+- Added tests/test_rewind_telegram.py. Fixed an initial pitch key mismatch found by rendering every screen. `python3 -m pytest -q --asyncio-mode=auto tests/test_rewind*.py tests/test_bot_startup.py tests/test_tournament_only_guard.py tests/test_dm_only_commands.py --tb=short` passed 89 tests with the SQLite setup below. Mock transport only. Full main baseline process was killed at 58%, so it cannot establish a full-suite comparison. An isolated comparison run is still in progress.
+- Next implement services/rewind/artwork.py for the Wrapped and Legacy image path (currently falls back to text), verify both renders and event rules, document rollout and run related regressions.
+
+---
+
 ## 2026-12-20 — CMU Rewind 2026 / saved matches and records
 
 - Added models_rewind.py and a single registration import in database.py for games, per-captain entries, private notes and opt-in countdowns. services/rewind/store.py handles reservation, day and identity checks, year-specific rivalry, AI fallback, revision checks, private reveal and recovery. services/rewind/records.py derives the daily and all-time boards, tree lights and individual event totals. No official Match, roster, currency or activity writes.
