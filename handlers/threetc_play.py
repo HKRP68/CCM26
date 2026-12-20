@@ -37,7 +37,7 @@ from telegram.ext import ContextTypes
 
 from database import get_session
 from models import Match, User
-from services import cipl_picks, threetc_match as T
+from services import cipl_picks, scorecard_delivery, threetc_match as T, threetc_scorecard
 from services.match_outcome import (
     END_COMPLETED, END_ENDED_BY_USER, TYPE_THREETC, mark_end,
 )
@@ -524,6 +524,12 @@ async def _after_over(context, mid, state, summary):
         await _finish(context, mid, state)
         return
     await cp._ss(context, mid, state, next_action=A_BREAK)
+    try:
+        card = threetc_scorecard.innings_card(state, state["current_innings"])
+        await asyncio.to_thread(scorecard_delivery.record_cards, mid, state["chat_id"], [card])
+        await _deliver_scorecard(context, state, card)
+    except Exception:
+        logger.exception("3TC: innings card failed for %s", mid)
     await _innings_break(context, mid, state)
 
 
@@ -651,22 +657,27 @@ _WRITE_FAILED = ("⚠️ <b>The result could not be saved just now.</b>\n"
                  "to record it again.")
 
 
-async def _finish(context, mid, state):
-    """The three-team result card, the match row, and the state cleared.
+async def _deliver_scorecard(context, state, card):
+    try:
+        if not await scorecard_delivery.deliver_card(context.bot, state["chat_id"], card):
+            await scorecard_delivery.send_text_fallback(context.bot, state["chat_id"], [card])
+    except Exception:
+        logger.exception("3TC: delivery failed for match %s", state["match_id"])
 
-    The state is cleared only once the row is settled: see
-    :func:`_write_result`.
-    """
-    saved = await asyncio.to_thread(_write_result, mid, state)
-    if not saved:
+
+async def _finish(context, mid, state):
+    """Settle once, then deliver the last innings and podium from committed data."""
+    result = await asyncio.to_thread(_write_result, mid, state)
+    if not result:
         await _say(context, state, result_card(state))
         await _say(context, state, _WRITE_FAILED)
         return
-    # Settled, so the state goes whether or not the card is delivered: see
-    # threetc_end_handler for why a state outliving its row is the worse half
-    # of this trade.
     try:
-        await _say(context, state, result_card(state))
+        if result.get("cards"):
+            last, summary = result["cards"][-2:]
+            await _deliver_scorecard(context, state, last)
+            await _say(context, state, result_card(state))
+            await _deliver_scorecard(context, state, summary)
     finally:
         try:
             cleanup_state(context, mid)
@@ -676,26 +687,23 @@ async def _finish(context, mid, state):
 
 def result_card(state):
     """The final standings. Pure, so a test can read it without Telegram."""
-    ranked = state.get("standings") or T.compute_standings(state)
     medals = ("🥇", "🥈", "🥉")
     lines = ["🏆 <b>3-TEAM CRICKET — RESULT</b>", ""]
-    for place, idx in enumerate(ranked):
+    for idx, place in T.placements(state).items():
         team = state["teams"][idx]
         lines.append(
-            f"{medals[place] if place < len(medals) else '  '} "
+            f"{medals[place - 1]} "
             f"<b>{html.escape(team['name'])}</b> "
             f"{team['bat_runs']}/{team['bat_wickets']} ({team['bat_overs']}) "
             f"— {_mention(state, team['user_tg'])}")
     lines += ["", f"<b>{html.escape(str(state.get('result_text') or ''))}</b>"]
     lines.append("<i>Unranked — 3TC does not count toward stats or rewards.</i>")
+    lines.append(f"📋 <code>/lastscorecard {state['match_id']}</code>")
     return "\n".join(lines)
 
 
 def _write_result(mid, state):
-    """Record the outcome on the match row. Returns True once it is settled.
-
-    No stats, rewards or rivalry: v1 3TC is unranked, which is also what keeps
-    the two-player-only systems out of a three-captain match.
+    """Return the committed cards, a settled marker, or None for a retry.
 
     The return value matters. If this fails and the caller clears the state
     anyway, the row stays ``playing`` with nothing behind it: all three captains
@@ -707,10 +715,10 @@ def _write_result(mid, state):
     """
     session = get_session()
     try:
-        match = session.get(Match, mid)
+        match = session.get(Match, mid, with_for_update=True)
         if match is None:
             logger.warning("3tc: match %s has no row to record a result on", mid)
-            return True
+            return {"settled": True}
         if match.status not in LIVE_STATUSES:
             # Already settled — by /3tcend, or by an earlier write of this very
             # result. The row is the durable record of how the match ended, and
@@ -718,7 +726,7 @@ def _write_result(mid, state):
             # because a stale checkpoint let play continue past it.
             logger.warning("3tc: match %s is already %s; leaving its recorded "
                            "outcome alone", mid, match.status)
-            return True
+            return {"settled": True}
         match.status = "completed"
         match.completed_at = datetime.utcnow()
         mark_end(match, END_COMPLETED)
@@ -739,12 +747,14 @@ def _write_result(mid, state):
                       .filter(User.telegram_id == state["teams"][win_idx]["user_tg"])
                       .first())
             match.winner_id = winner.id if winner else None
+        cards = threetc_scorecard.final_cards(state)
+        scorecard_delivery.stage_cards(session, mid, state["chat_id"], cards, keep_existing=True)
         session.commit()
-        return True
+        return {"cards": cards}
     except Exception:
         logger.exception("3tc: could not write the result of match %s", mid)
         session.rollback()
-        return False
+        return None
     finally:
         session.close()
 
@@ -772,28 +782,12 @@ async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_T
         if not is_threetc_state(state):
             await message.reply_text("No 3-Team Cricket match is running here.")
             return
-        if T.is_completed(state):
-            # A finished match whose state is still here means the outcome never
-            # reached the DB (see _write_result). Write it again, and only clear
-            # the state once it lands — otherwise the row stays "playing" and
-            # keeps all three captains out of every other match.
-            saved = await asyncio.to_thread(_write_result, mid, state)
-            if not saved:
-                await message.reply_text(result_card(state), parse_mode="HTML")
-                await message.reply_text(_WRITE_FAILED, parse_mode="HTML")
-                return
-            # Settled: clear the state even if posting the card fails, for the
-            # reason given in threetc_end_handler.
-            try:
-                await message.reply_text(result_card(state), parse_mode="HTML")
-            finally:
-                try:
-                    cleanup_state(context, mid)
-                except Exception:
-                    logger.exception("3tc: could not clear the state of match %s", mid)
-            return
         if side_for_user(state, update.effective_user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
+            return
+        if T.is_completed(state):
+            # Retry a rolled-back outcome through the same archive/delivery path.
+            await _finish(context, mid, state)
             return
         if state.get("view") is None:
             await _innings_break(context, mid, state)
@@ -891,9 +885,11 @@ def _write_forfeit(mid, by_tg_id):
     """
     session = get_session()
     try:
-        match = session.get(Match, mid)
+        match = session.get(Match, mid, with_for_update=True)
         if match is None:
             logger.warning("3tc: match %s has no row to record a forfeit on", mid)
+            return True
+        if match.status not in LIVE_STATUSES:
             return True
         user = (session.query(User)
                 .filter(User.telegram_id == by_tg_id).first())

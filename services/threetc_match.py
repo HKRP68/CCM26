@@ -492,19 +492,22 @@ def innings_break_card_data(state):
 def compute_standings(state):
     """Teams ranked best-first by (most runs, fewest wickets, fewest balls).
 
-    Returns a list of ``(team_idx, rank)`` plus the sortable key, so callers can
-    render a table and detect ties. Only teams that have batted are ranked with
-    real figures; a team yet to bat sorts last.
+    Return team indices, keeping unplayed teams last.
     """
-    def key(idx):
-        t = _team(state, idx)
-        if not t["batted"]:
-            return (-1, 1 << 30, 1 << 30)
-        # Higher runs better → negate; fewer wickets better; fewer balls better.
-        return (t["bat_runs"], -t["bat_wickets"], -t["bat_balls"])
+    return sorted(range(NUM_TEAMS), key=lambda i: _score(_team(state, i)), reverse=True)
 
-    ranked = sorted(range(NUM_TEAMS), key=key, reverse=True)
-    return ranked
+
+def _score(team):
+    if not team["batted"]:
+        return (-1, 0, 0)
+    return (team["bat_runs"], -team["bat_wickets"], -team["bat_balls"])
+
+
+def placements(state):
+    """Team index → competition place in standings order, preserving ties."""
+    scores = {}
+    return {idx: scores.setdefault(_score(_team(state, idx)), pos)
+            for pos, idx in enumerate(compute_standings(state), 1)}
 
 
 def _complete_match(state):
@@ -514,16 +517,13 @@ def _complete_match(state):
     top = ranked[0]
     # A genuine tie: identical runs AND wickets AND balls as the runner-up.
     a, b = _team(state, ranked[0]), _team(state, ranked[1])
-    tied = (a["bat_runs"], a["bat_wickets"], a["bat_balls"]) == \
-           (b["bat_runs"], b["bat_wickets"], b["bat_balls"])
+    tied = _score(a) == _score(b)
     state["status"] = "completed"
     state["next_action"] = A_COMPLETED
     if tied:
         state["winner_team_idx"] = None
         names = " & ".join(teams[i]["name"] for i in ranked
-                           if (_team(state, i)["bat_runs"], _team(state, i)["bat_wickets"],
-                               _team(state, i)["bat_balls"]) ==
-                              (a["bat_runs"], a["bat_wickets"], a["bat_balls"]))
+                           if _score(_team(state, i)) == _score(a))
         state["result_text"] = f"Tied — {names} finished level."
     else:
         state["winner_team_idx"] = top

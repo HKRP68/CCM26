@@ -18,7 +18,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _module_swap  # noqa: E402  (sibling helper; see its docstring)
@@ -148,11 +148,16 @@ class _Bot:
 
     def __init__(self):
         self.sent = []
+        self.photos = []
         self.to = []            # the chat each send_message went to
         self._next_id = 100
         # PTB reads bot.defaults when parsing a Message; the catch-all below
         # would otherwise hand it a function and break the rich-message path.
         self.defaults = None
+
+    async def send_photo(self, chat_id, photo, **kwargs):
+        self.photos.append(photo if isinstance(photo, str) else photo.getvalue())
+        return MagicMock(photo=[MagicMock(file_id=f"photo-{len(self.photos)}")])
 
     async def send_message(self, chat_id, text, **kwargs):
         self._next_id += 1
@@ -630,8 +635,10 @@ class FullMatchTests(unittest.TestCase):
     def test_the_result_card_ranks_every_team(self):
         import html as _html
         card = self.match.play.result_card(self.final)
-        for medal in ("🥇", "🥈", "🥉"):
-            self.assertIn(medal, card)
+        # The seed produces 18/0, 10/0 and 10/0. Share second place.
+        self.assertEqual(card.count("🥇"), 1)
+        self.assertEqual(card.count("🥈"), 2)
+        self.assertNotIn("🥉", card)
         for team in self.final["teams"]:
             # The card is HTML, so a name with an apostrophe arrives escaped.
             self.assertIn(_html.escape(team["name"]), card)
@@ -640,6 +647,50 @@ class FullMatchTests(unittest.TestCase):
         # Best first: the gold line is the top of the standings.
         top = self.final["teams"][(self.final["standings"])[0]]
         self.assertIn(f"🥇 <b>{_html.escape(top['name'])}</b>", card)
+
+    def test_innings_and_podium_survive_cleanup_with_both_bowling_teams(self):
+        from services import scorecard_delivery as sd
+        from database import get_session
+        from models import Match
+        cards = sd.load_cards(self.match.mid)
+        self.assertEqual([c["innings"] for c in cards], [1, 2, 3, 0])
+        self.assertEqual([c["file_id"] for c in cards], [f"photo-{i}" for i in range(1, 5)])
+        self.assertEqual(len(self.match.ctx.bot.photos), 4)
+        for card, photo in zip(cards, self.match.ctx.bot.photos):
+            self.assertTrue(photo.startswith(b"\x89PNG"))
+            self.assertTrue(sd.render_card(card["card_type"], card["payload"]).startswith(b"\x89PNG"))
+        for card in cards[:3]:
+            inn = card["payload"]
+            self.assertEqual(sum(r["runs"] for r in inn["batting"]) + inn["extras"], inn["runs"])
+            self.assertEqual({group["idx"] for group in inn["bowling"]}, {0, 1, 2} - {inn["idx"]})
+            self.assertEqual(sum(r["balls"] for g in inn["bowling"] for r in g["rows"]), inn["balls"])
+        summary = cards[-1]["payload"]
+        self.assertEqual([t["place"] for t in summary["teams"]], [1, 2, 2])
+        for team in summary["teams"]:
+            self.assertEqual(team["bowl"]["balls"], 12)
+        with get_session() as session:
+            third = session.get(Match, self.match.mid).user3_id
+            self.assertEqual(sd.latest_match_id_for_user(third, session), self.match.mid)
+
+    def test_partial_3tc_does_not_invent_a_duel_summary(self):
+        from services import scorecard_delivery as sd
+        cards = sd.load_cards(self.match.mid)[:2]
+        with patch.object(sd, "derive_summary_payload") as derive:
+            self.assertEqual(sd.ensure_summary_card(self.match.mid, cards), cards)
+            derive.assert_not_called()
+
+    def test_render_failure_falls_back_to_text_and_cards_can_be_rebuilt(self):
+        from services import scorecard_delivery as sd
+        game = _Match(overs=1)
+        with patch.object(sd, "render_card", return_value=None):
+            game.play_to_the_end()
+        self.assertEqual(game.ctx.bot.photos, [])
+        self.assertIn("Extras ", " ".join(game.ctx.bot.sent))
+        self.assertIn("3TC · Match Summary", " ".join(game.ctx.bot.sent))
+        cards = sd.load_cards(game.mid)
+        self.assertEqual(len(cards), 4)
+        self.assertTrue(all(not c["delivered"] for c in cards))
+        self.assertEqual(_run(sd.deliver_cards(game.ctx.bot, CHAT_ID, cards)), 4)
 
     def test_the_match_row_records_the_winner_and_how_it_ended(self):
         from database import get_session

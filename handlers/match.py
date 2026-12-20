@@ -1828,6 +1828,9 @@ def _describe_scorecard_match(session, match_id):
             return "🤖 Bot"
         return f"@{usr.username}" if usr.username else (usr.first_name or "Player")
 
+    if getattr(m, "user3_id", None):
+        return "3TC · " + " vs ".join(html.escape(_label(uid)) for uid in
+                                      (m.user1_id, m.user2_id, m.user3_id))
     parts = [f"{_label(m.user1_id)} vs {_label(m.user2_id)}"]
     if m.inn1_runs is not None and m.inn2_runs is not None:
         parts.append(f"{m.inn1_runs}/{m.inn1_wickets or 0} vs "
@@ -1914,7 +1917,7 @@ async def lastscorecard_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 u = session.query(User).filter(User.telegram_id == tg.id).first()
                 m = session.get(Match, match_id)
                 played_in_it = bool(
-                    u and m and u.id in (m.user1_id, m.user2_id))
+                    u and m and u.id in (m.user1_id, m.user2_id, getattr(m, "user3_id", None)))
                 if not played_in_it and not _is_bot_admin(tg.id):
                     await reply(
                         f"❌ Match <b>{match_id}</b> wasn't played here.",

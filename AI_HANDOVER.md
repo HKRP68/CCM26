@@ -1,3 +1,22 @@
+## 2026-12-20 — 3TC innings scorecards and Match Summary
+
+- services/threetc_scorecard.py and services/threetc_graphics.py build one
+  combined PNG per innings from both bowling pools and one three-team summary.
+  services/threetc_match.py exposes shared places for exact ties.
+- handlers/threetc_play.py archives the innings during breaks and stages all
+  missing cards with the final result transaction. A recovered result uses the
+  same finish path. services/scorecard_delivery.py stages writes in the caller's
+  transaction, renders 3TC images and falls back to one text message per card.
+  handlers/match.py recognises captain three and labels all participants on replay.
+- tests/test_threetc_play.py and tests/test_lastscorecard_command.py exercise PNG
+  output, cached IDs, text fallback, rebuilding and third-captain access.
+- Same temporary setup as the league change. python -m pytest -q --asyncio-mode=auto tests/test_threetc*.py tests/test_lastscorecard_command.py tests/test_scorecard_delivery.py
+  passed 287 tests after fixing compatibility with older two-user match doubles
+  and asserting shared silver in the seeded tie. Visually inspected a locally
+  simulated 6-over innings and final PNG. No live Telegram or PostgreSQL test.
+- Next add a single ranked result per captain based on both opponents, with
+  repeat caps including the third captain. The two baseline menu failures remain unrelated.
+
 ## 2026-12-20 — 3TC Challenge League selection
 
 - handlers/threetc.py and bot.py now offer a paginated host picker for active

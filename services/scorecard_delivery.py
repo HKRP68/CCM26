@@ -382,6 +382,9 @@ def render_card(card_type, payload, *, capture_broadcast=False):
     try:
         archive_payload = payload if capture_broadcast else None
         payload = dict(payload or {})
+        if payload.get("mode") == "threetc":
+            from services.threetc_graphics import render
+            return render(payload)
         if card_type in (CARD_BATTING, CARD_BOWLING):
             from services.scorecard_card import (generate_batting_scorecard,
                                                  generate_bowling_scorecard)
@@ -493,7 +496,7 @@ def invalidate_challenge_broadcast_cache(session, league_id):
 
 def _restore_summary_season(session, match_id, payload):
     """Fill the season of an older or innings-derived summary from its match."""
-    if "season_number" in payload:
+    if "season_number" in payload or payload.get("mode") == "threetc":
         return
     from models import Match, TournamentMatch
     match = session.get(Match, match_id)
@@ -513,6 +516,47 @@ def _restore_summary_season(session, match_id, payload):
         season = season if season is not None else LEGACY_TOURNAMENT_SEASON
     if season is not None:
         payload["season_number"] = season
+
+
+def stage_cards(session, match_id, chat_id, cards, *, keep_existing=False):
+    """Stage cards in a caller-owned transaction without committing or sending.
+
+    3TC stores the final cards and match outcome atomically. Preserve Telegram
+    file IDs for innings that were already delivered at a break.
+    """
+    from models import MatchScorecardImage
+    for card in cards or []:
+        card_type = card.get("card_type")
+        if card_type not in CARD_TYPES:
+            logger.error("refusing to record unknown card_type %r", card_type)
+            continue
+        innings = int(card.get("innings", WHOLE_MATCH) or WHOLE_MATCH)
+        row = (session.query(MatchScorecardImage)
+               .filter(MatchScorecardImage.match_id == match_id,
+                       MatchScorecardImage.innings == innings,
+                       MatchScorecardImage.card_type == card_type)
+               .first())
+        if row is not None and keep_existing:
+            continue
+        payload = dict(card.get("payload") or {})
+        if card_type == CARD_SUMMARY:
+            _restore_summary_season(session, match_id, payload)
+        payload_json = json.dumps(payload, separators=(",", ":"), default=str)
+        caption = _fit_caption(card.get("caption"))
+        order = _sort_key(card)
+        sort_order = order[0] * 10 + order[1]
+        if row is None:
+            row = MatchScorecardImage(
+                match_id=match_id, innings=innings, card_type=card_type)
+            session.add(row)
+        row.chat_id = chat_id
+        row.caption = caption
+        row.payload_json = payload_json
+        row.sort_order = sort_order
+        # A re-recorded payload invalidates the cached image: the values
+        # changed, so the old file_id would re-send a stale card.
+        row.file_id = None
+        row.delivered = False
 
 
 def record_cards(match_id, chat_id, cards):
@@ -535,37 +579,7 @@ def record_cards(match_id, chat_id, cards):
     from database import get_session
     session = get_session()
     try:
-        from models import MatchScorecardImage
-        for card in cards or []:
-            card_type = card.get("card_type")
-            if card_type not in CARD_TYPES:
-                logger.error("refusing to record unknown card_type %r", card_type)
-                continue
-            innings = int(card.get("innings", WHOLE_MATCH) or WHOLE_MATCH)
-            row = (session.query(MatchScorecardImage)
-                   .filter(MatchScorecardImage.match_id == match_id,
-                           MatchScorecardImage.innings == innings,
-                           MatchScorecardImage.card_type == card_type)
-                   .first())
-            payload = dict(card.get("payload") or {})
-            if card_type == CARD_SUMMARY:
-                _restore_summary_season(session, match_id, payload)
-            payload_json = json.dumps(payload, separators=(",", ":"), default=str)
-            caption = _fit_caption(card.get("caption"))
-            order = _sort_key(card)
-            sort_order = order[0] * 10 + order[1]
-            if row is None:
-                row = MatchScorecardImage(
-                    match_id=match_id, innings=innings, card_type=card_type)
-                session.add(row)
-            row.chat_id = chat_id
-            row.caption = caption
-            row.payload_json = payload_json
-            row.sort_order = sort_order
-            # A re-recorded payload invalidates the cached image: the values
-            # changed, so the old file_id would re-send a stale card.
-            row.file_id = None
-            row.delivered = False
+        stage_cards(session, match_id, chat_id, cards)
         session.commit()
         return True
     except Exception:
@@ -721,7 +735,8 @@ def latest_match_id_for_user(user_id, session=None):
         from models import Match, MatchScorecardImage
         row = (session.query(MatchScorecardImage.match_id)
                .join(Match, Match.id == MatchScorecardImage.match_id)
-               .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id))
+               .filter(or_(Match.user1_id == user_id, Match.user2_id == user_id,
+                           Match.user3_id == user_id))
                .order_by(MatchScorecardImage.match_id.desc())
                .first())
         return row[0] if row else None
@@ -887,7 +902,9 @@ def ensure_summary_card(match_id, cards, **result):
     cannot be derived leaves the innings cards to go out on their own.
     """
     cards = list(cards or [])
-    if not cards or any(c.get("card_type") == CARD_SUMMARY for c in cards):
+    if (not cards or any(c.get("card_type") == CARD_SUMMARY for c in cards)
+            or (cards[0].get("payload") or {}).get("mode") == "threetc"):
+        # A partial three-team archive is still in play, never a two-team result.
         return cards
     try:
         payload = derive_summary_payload(cards, **result)
@@ -1183,6 +1200,10 @@ def text_scorecard(cards):
     for card in sorted(cards or [], key=_sort_key):
         payload = card.get("payload") or {}
         card_type = card.get("card_type")
+        if payload.get("mode") == "threetc":
+            from services.threetc_scorecard import text_card
+            blocks.append(text_card(payload))
+            continue
         if card_type == CARD_BATTING:
             team = payload.get("team_name", "Team")
             head = (f"🏏 <b>{team}</b> — "
@@ -1333,6 +1354,16 @@ def scorecard_blocks(cards):
 
 async def send_text_fallback(bot, chat_id, cards):
     """Post :func:`text_scorecard` when no image could be delivered."""
+    if cards and (cards[0].get("payload") or {}).get("mode") == "threetc":
+        # A complete 3TC scorebook can exceed Telegram's single-message limit.
+        sent = False
+        for card in cards:
+            try:
+                await bot.send_message(chat_id, text_scorecard([card]), parse_mode="HTML")
+                sent = True
+            except Exception:
+                logger.exception("3TC fallback failed for %s", card.get("match_id"))
+        return sent
     text = text_scorecard(cards)
     if not text:
         return False
