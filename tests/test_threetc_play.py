@@ -1101,3 +1101,110 @@ class TerminalCleanupTests(unittest.TestCase):
         said = " ".join(str(c.args[0]) for c in msg.reply_text.call_args_list)
         self.assertIn("No 3-Team Cricket match", said)
         self.assertEqual(self._row(match.mid), "playing")
+
+
+class DurableEndTests(unittest.TestCase):
+    """The row decides, not the checkpoint.
+
+    Every terminal path commits the ``Match`` row and *then* clears the state,
+    so a cleanup that fails — or a process that stops between the two — leaves a
+    live-looking checkpoint over a settled row. The state's own ``status`` is no
+    help: it is exactly what was not saved. Without a row check, the next pick
+    resumed a match that a captain had already ended, and the result writer
+    replaced the forfeit with a played-out result.
+    """
+
+    @staticmethod
+    def _row(mid):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        try:
+            row = session.get(Match, mid)
+            return (row.status, row.margin_type, row.end_reason) if row else None
+        finally:
+            session.close()
+
+    @staticmethod
+    def _settle(mid, margin_type="forfeit"):
+        """Complete the row behind the state's back, as /3tcend does."""
+        from database import get_session
+        from models import Match
+        from services.match_outcome import END_ENDED_BY_USER, mark_end
+        session = get_session()
+        try:
+            row = session.get(Match, mid)
+            row.status = "completed"
+            row.margin_type = margin_type
+            mark_end(row, END_ENDED_BY_USER)
+            session.commit()
+        finally:
+            session.close()
+
+    def test_a_pick_is_refused_once_the_row_says_the_match_ended(self):
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        self._settle(mid)
+
+        # The state is still live — this is the stale checkpoint.
+        self.assertTrue(play.is_threetc_state(_run(play.cp._gs(match.ctx, mid))))
+
+        q = _query(f"tcp_bowler_{mid}_0", TGS[1])
+        _run(play.submit_pick(MagicMock(callback_query=q), match.ctx))
+
+        self.assertTrue(_alerted(q), "the pick was accepted on an ended match")
+        self.assertIn("already over", str(q.answer.call_args.args[0]))
+        # And the stale checkpoint is gone, which is what unblocks the captains.
+        self.assertIsNone(_run(play.cp._gs(match.ctx, mid)))
+
+    def test_the_innings_break_button_is_refused_too(self):
+        from handlers import threetc_play as play
+
+        match = _Match(self)
+        mid = match.mid
+        self._settle(mid)
+
+        q = _query(f"tcp_next_{mid}_0", TGS[0])
+        _run(play.next_innings_callback(MagicMock(callback_query=q), match.ctx))
+        self.assertTrue(_alerted(q))
+        self.assertIsNone(_run(play.cp._gs(match.ctx, mid)))
+
+    def test_a_forfeit_is_not_rewritten_as_a_played_out_result(self):
+        """The half that made the stale checkpoint costly: even if play did
+        continue, the recorded outcome must stay the one that settled it."""
+        from handlers import threetc_play as play
+
+        from services.match_outcome import END_ENDED_BY_USER
+
+        match = _Match(self)
+        mid = match.mid
+        # A finished state with a winner, which is what the writer acts on —
+        # played out with the DB write failing, so the state stays and the row
+        # does not. Then the row is settled behind its back, as /3tcend does.
+        with _db_failing(play):
+            match.play_to_the_end()
+        state = match.state
+        self.assertIsNotNone(state.get("winner_team_idx"),
+                             "the state must carry a winner to be a real test")
+        self._settle(mid)
+
+        saved = play._write_result(mid, state)
+        self.assertTrue(saved, "a settled row counts as settled")
+        status, margin, reason = self._row(mid)
+        self.assertEqual(status, "completed")
+        self.assertEqual(margin, "forfeit",
+                         "the forfeit margin was overwritten by a result")
+        self.assertEqual(reason, END_ENDED_BY_USER,
+                         "the forfeit's end reason was overwritten")
+
+    def test_a_live_row_is_still_written_normally(self):
+        """The guard must not block the ordinary finish."""
+        from handlers import threetc_play as play
+        from services.match_outcome import END_COMPLETED
+
+        match = _Match(self)
+        match.play_to_the_end()
+        status, _margin, reason = self._row(match.mid)
+        self.assertEqual((status, reason), ("completed", END_COMPLETED))

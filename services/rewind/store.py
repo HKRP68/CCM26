@@ -53,7 +53,14 @@ def rival(db, uid, now):
                        Match.completed_at < stop, Match.user1_id != Match.user2_id,
                        match_outcome.end_reason_filter(Match, match_outcome.END_COMPLETED),
                        or_(Match.match_type.is_(None), Match.match_type.notin_(non_human)),
-                       or_(Match.margin_type.is_(None), Match.margin_type != "forfeit"))
+                       or_(Match.margin_type.is_(None), Match.margin_type != "forfeit"),
+                       # 3TC is pvp (so MATCH_TYPE_FAMILY keeps it out of
+                       # ``non_human``) but it is not a MEETING: ``other``
+                       # reads user2_id as the opponent, which in a
+                       # three-captain match is simply the second captain, and
+                       # the third is invisible. Counting it would inflate a
+                       # rivalry those two never played.
+                       match_outcome.two_sided_only(Match))
                 .group_by(other).subquery())
     row = db.execute(select(User.telegram_id, User.username, User.first_name, User.team_name,
                             meetings.c.played).join(meetings, meetings.c.uid == User.id)

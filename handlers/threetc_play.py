@@ -50,6 +50,11 @@ from handlers import cipl_play as cp
 
 logger = logging.getLogger(__name__)
 
+# The row statuses that mean "this match is still being played". The Match row,
+# not the saved state, is the durable record of a match having ended: see
+# _settled_elsewhere.
+LIVE_STATUSES = ("playing", "active", "in_progress")
+
 # The engine's own break pointer: unlike a two-sided match, "innings over" here
 # may mean two more innings are still to come.
 A_BREAK = T.A_INNINGS_BREAK
@@ -407,6 +412,13 @@ async def submit_pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not is_threetc_state(state) or T.is_completed(state):
             await query.answer("This 3TC match is over.", show_alert=True)
             return
+        # The checkpoint can outlive the decision that ended the match: see
+        # _settled_elsewhere. One primary-key read, on a tap that is about to
+        # write the state anyway.
+        if await _settled_elsewhere(context, mid):
+            await query.answer("This 3TC match is already over.",
+                               show_alert=True)
+            return
         view = state.get("view")
         if view is None:
             await query.answer("The innings break is still on — tap Continue.",
@@ -592,6 +604,13 @@ async def next_innings_callback(update: Update, context: ContextTypes.DEFAULT_TY
         if not is_threetc_state(state) or T.is_completed(state):
             await query.answer("This 3TC match is over.", show_alert=True)
             return
+        # The checkpoint can outlive the decision that ended the match: see
+        # _settled_elsewhere. One primary-key read, on a tap that is about to
+        # write the state anyway.
+        if await _settled_elsewhere(context, mid):
+            await query.answer("This 3TC match is already over.",
+                               show_alert=True)
+            return
         if state.get("view") is not None:
             await query.answer("The innings is already under way.", show_alert=True)
             return
@@ -684,6 +703,14 @@ def _write_result(mid, state):
         match = session.get(Match, mid)
         if match is None:
             logger.warning("3tc: match %s has no row to record a result on", mid)
+            return True
+        if match.status not in LIVE_STATUSES:
+            # Already settled — by /3tcend, or by an earlier write of this very
+            # result. The row is the durable record of how the match ended, and
+            # a forfeit must not be rewritten as a played-out result just
+            # because a stale checkpoint let play continue past it.
+            logger.warning("3tc: match %s is already %s; leaving its recorded "
+                           "outcome alone", mid, match.status)
             return True
         match.status = "completed"
         match.completed_at = datetime.utcnow()
@@ -878,6 +905,43 @@ def _write_forfeit(mid, by_tg_id):
         session.close()
 
 
+def _row_status(mid):
+    """The match row's status, or None when the row is gone. Thread-run."""
+    session = get_session()
+    try:
+        row = session.query(Match.status).filter(Match.id == mid).first()
+        return row[0] if row else None
+    finally:
+        session.close()
+
+
+async def _settled_elsewhere(context, mid):
+    """True when the ROW says this match is over, whatever the state says.
+
+    Every terminal path commits the row before clearing the state, so the two
+    can disagree: a cleanup that itself failed, or a process that stopped
+    between the two, leaves a live-looking checkpoint over a settled row. The
+    state's own ``status`` is no help here — it is precisely the thing that was
+    not saved. Without this check a captain's /3tcend could be undone by the
+    next pick: play would carry on from the stale checkpoint and the result
+    writer would replace the forfeit. Worse, neither /3tcresume nor /3tcend
+    could reach the match to put it right, because both look for a live row.
+
+    So the row decides, and the stale checkpoint is cleared here — which is also
+    what unblocks the three captains.
+    """
+    status = await asyncio.to_thread(_row_status, mid)
+    if status in LIVE_STATUSES:
+        return False
+    logger.warning("3tc: match %s has a live state over a %s row — clearing it",
+                   mid, status or "missing")
+    try:
+        cleanup_state(context, mid)
+    except Exception:
+        logger.exception("3tc: could not clear the stale state of match %s", mid)
+    return True
+
+
 async def _match_in_chat(chat_id):
     """The live 3TC match id in this chat, newest first, or None."""
     def query():
@@ -886,7 +950,7 @@ async def _match_in_chat(chat_id):
             row = (session.query(Match.id)
                    .filter(Match.chat_id == chat_id,
                            Match.match_type == TYPE_THREETC,
-                           Match.status.in_(("playing", "active", "in_progress")))
+                           Match.status.in_(LIVE_STATUSES))
                    .order_by(Match.id.desc())
                    .first())
             return int(row[0]) if row else None

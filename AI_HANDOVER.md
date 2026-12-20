@@ -1,3 +1,110 @@
+## 2026-12-20 — 3TC: CodeRabbit architecture review (the Major + the Rewind one)
+
+Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. Separately from the ten inline
+comments, CodeRabbit posted an **architecture review** (review 6429520664) with
+six findings. Two are real defects and are fixed here; the other four are design
+observations, answered on the review rather than coded — see *Deliberately not
+changed* below.
+
+### Completed
+
+**Major — the terminal decision was not durable.** Every terminal path commits
+the `Match` row and *then* clears the state. The previous round put the clear in
+`finally`, which covers "the reply raised" — but not "`cleanup_state` itself
+failed" or "the process stopped between the two". In those cases a live-looking
+checkpoint survives over a settled row, and the state's own `status` is no help:
+it is precisely what was not saved. The consequences were real:
+
+- the next pick resumed from the stale checkpoint, so a captain's `/3tcend`
+  could be undone by whoever tapped next;
+- `_write_result` then **overwrote the forfeit** — its `margin_type`,
+  `end_reason` and winner — with a played-out result;
+- and neither `/3tcresume` nor `/3tcend` could reach the match to put it right,
+  because `_match_in_chat` only matches a *live* row.
+
+Fixed with the row as the authority, in three places:
+
+- `LIVE_STATUSES` named once at module level, and used by `_match_in_chat`.
+- `_settled_elsewhere(context, mid)` — one primary-key read of `Match.status`;
+  when the row is settled (or gone) it clears the stale checkpoint and says so.
+  Consulted by `submit_pick` and by the innings-break Continue button, both of
+  which are about to write the state anyway.
+- `_write_result` refuses to overwrite a row that is no longer live, logs it,
+  and reports settled — so the recorded outcome stays the one that ended the
+  match.
+
+**Minor (security) — Rewind counted a 3TC game as a duel.** `services/rewind/
+store.rival` reads `case((Match.user1_id == uid, Match.user2_id), …)` as "the
+other player". 3TC is correctly `pvp` in `MATCH_TYPE_FAMILY` (it *is* three
+humans), so the family filter does not exclude it — and the query would then
+credit p1 and p2 with a meeting they never played, while p3 is invisible.
+`two_sided_only(Match)` added, same treatment as `/h2h`, the rivalry history,
+`/myprofile` and the clubhouse.
+
+### Deliberately not changed (answered on the review)
+
+- **Reservation before a recoverable game** — now largely covered:
+  `_abandon_unstarted` releases the row when the opening save fails, and
+  `_settled_elsewhere` clears a checkpoint stranded the other way. A process
+  killed between the commit and the first save still leaves a `playing` row with
+  no state; that is the shared `/cipl` launch shape, and changing it means a
+  single transaction across two stores — a repo-wide change, not a 3TC one.
+- **Availability is checked but not reserved through launch** — true, and the
+  same for every mode here. `_launch_blocker` re-checks at Start, and the row is
+  the reservation; a true reservation needs a shared lock table.
+- **Binary rollback against the same database** — inherent to adding a column
+  and a type, not specific to this PR. `user3_id` is nullable and `match_type`
+  identifies the rows.
+- **Three participants in an ops dashboard** — cosmetic; the dashboard shows two
+  of three names for a 3TC row. Noted for whoever extends it.
+
+### Modified files
+
+- `handlers/threetc_play.py` — `LIVE_STATUSES`, `_row_status`,
+  `_settled_elsewhere`, the two callback guards, the `_write_result` guard.
+- `services/rewind/store.py` — `two_sided_only` in `rival`.
+- `tests/test_threetc_play.py` — new `DurableEndTests` (4).
+- `tests/test_threetc_unranked_isolation.py` — `services.rewind.store` added to
+  the module swap; new `RewindRivalTests` (2).
+
+### Test results
+
+```
+. .venv/bin/activate
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_play.py                    # 47 passed (was 43)
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_threetc_unranked_isolation.py      # 11 passed (was 9)
+python -m pytest --asyncio-mode=auto -q -p no:cacheprovider \
+  tests/test_rewind_store.py tests/test_rewind_game.py \
+  tests/test_rewind_telegram.py                 # 40 passed
+# the five 3TC suites + three rewind suites + cipl_no_rewind
+                                                # 9 failed, 218 passed
+```
+
+The 9 are the known pre-existing `test_cipl_no_rewind.py` environmental
+failures, unchanged in count and identity.
+
+Each fix was reverted to check its tests bite: without the row guards the pick
+and the Continue button are both accepted on an ended match; without the
+`_write_result` guard the forfeit's margin and end reason are overwritten;
+without `two_sided_only` Rewind reports a rival from a 3TC row. The forfeit test
+needed strengthening first — on a mid-match state the writer never sets
+`margin_type`, so the original assertion passed either way (the same vacuous
+shape CodeRabbit caught in the RNG test); it now plays the match out under
+`_db_failing` and checks `end_reason` too.
+
+### Pending
+
+Unchanged from the previous entry: the `/3tc` slash-menu slot and the PR title
+are the repo owner's calls, and the mode has never run against live Telegram.
+
+### Exact next implementation step
+
+None outstanding. Both review rounds are closed.
+
+---
+
 ## 2026-12-20 — 3TC: CodeRabbit fixes 7-10 of 10 (all ten closed)
 
 Branch `claude/adoring-mccarthy-c2uuk6`, PR #662. **All ten CodeRabbit findings

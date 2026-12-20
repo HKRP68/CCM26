@@ -28,7 +28,8 @@ _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.h2h", "services.rivalry_service",
                  "services.match_outcome", "services.rich_message",
-                 "handlers.profile", "services.miniapp_clubhouse")
+                 "handlers.profile", "services.miniapp_clubhouse",
+                 "services.rewind.store")
 
 ANA, BO, CAL = 7201, 7202, 7203
 NAMES = {ANA: "Ana", BO: "Bo", CAL: "Cal"}
@@ -269,3 +270,47 @@ class RecentResultsTests(_Fixture):
                          f"3TC reached the clubhouse: {payload['matches']}")
         self.assertEqual(payload["matches"][0]["result"], "Won")
         self.assertEqual(payload["matches"][0]["overs"], 20)
+
+
+class RewindRivalTests(_Fixture):
+    """Rewind's "rival" is the player you met most often in the year.
+
+    3TC is correctly registered as ``pvp`` in ``MATCH_TYPE_FAMILY`` — it is
+    three humans — so the family filter does not exclude it. But it is not a
+    *meeting*: the query reads ``user2_id`` as the opponent, which in a
+    three-captain match is simply the second captain, and the third is
+    invisible. Counting it would credit two players with a duel they never
+    played.
+    """
+
+    def _meeting(self, **kw):
+        from datetime import datetime
+        return self._match(completed_at=datetime(2026, 6, 1), **kw)
+
+    def _rival_of(self, tg):
+        from database import get_session
+        from models import User
+        from datetime import datetime, timezone
+        from services.rewind import store
+        session = get_session()
+        try:
+            user = session.query(User).filter(User.telegram_id == tg).first()
+            now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+            return store.rival(session, user.id, now)
+        finally:
+            session.close()
+
+    def test_a_3tc_game_is_not_a_meeting(self):
+        self._meeting(user1_id=self.ids[ANA], user2_id=self.ids[BO],
+                      user3_id=self.ids[CAL], winner_id=self.ids[CAL],
+                      match_type="threetc")
+        self.assertIsNone(self._rival_of(ANA),
+                          "a 3TC game was counted as a duel with p2")
+
+    def test_a_real_duel_is_still_a_meeting(self):
+        """The filter must only remove the three-captain rows."""
+        self._meeting(user1_id=self.ids[ANA], user2_id=self.ids[BO],
+                      winner_id=self.ids[ANA], match_type="cipl_approach")
+        rival = self._rival_of(ANA)
+        self.assertIsNotNone(rival, "the duel stopped counting")
+        self.assertEqual(rival.get("played"), 1)
