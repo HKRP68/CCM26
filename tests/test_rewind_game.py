@@ -57,6 +57,8 @@ def test_play_through(day):
         assert i["wickets"] <= G.DAYS[day].wickets
         assert i["overs"][-1] == [i["runs"], i["wickets"]]
         assert i["runs"] >= sum(b["runs"] for b in i["bat"])
+    if day != 2:
+        assert len({p["base_id"] for team in g["teams"] for p in team}) == 22
     if day == 1:
         assert result["outcome"] == "Set"
     if day in (3, 6, 9):

@@ -163,3 +163,34 @@ async def test_kill_switch(rooms, monkeypatch):
     await H.command(update, _context())
     assert "paused" in update.callback_query.answer.await_args.args[0]
     assert not S.run(records.calendar, 100)
+
+
+async def test_personal_artwork_and_legacy_gate(rooms, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr(H, "_now", lambda: NOW)
+    complete(S.run(S.start, 100, -1, 1, False, NOW))
+    u = _update()
+    await H.command(u, _context("legacy"))
+    u.effective_message.reply_photo.assert_not_awaited()
+    assert "ten memories" in u.effective_message.reply_text.await_args.args[0]
+    for day in range(2, 11):
+        complete(S.run(S.start, 100, -1, day, False, NOW))
+    for mode in ("wrapped", "legacy", "lights"):
+        u = _update()
+        await H.command(u, _context(mode))
+        u.effective_message.reply_photo.assert_awaited_once()
+        data = u.effective_message.reply_photo.await_args.args[0]
+        with Image.open(data) as image:
+            assert image.format == "PNG"
+            assert image.size == (1080, 1080 if mode == "lights" else 1350)
+            image.verify()
+
+
+async def test_broken_image_uses_saved_text(rooms, monkeypatch):
+    from services.rewind import artwork
+    monkeypatch.setattr(artwork, "render", Mock(side_effect=OSError("font error")))
+    complete(S.run(S.start, 100, -1, 1, False, NOW))
+    update = _update()
+    await H.command(update, _context("wrapped"))
+    assert "1/10 memories" in update.effective_message.reply_text.await_args.args[0]

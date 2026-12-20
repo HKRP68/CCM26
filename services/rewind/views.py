@@ -207,6 +207,9 @@ def match(view, tg, now, bot_name=""):
         c.line("Joining uses your chapter for today. Both captains earn a memory.")
         c.keys = [[button("🤝 Join match", "join")], [button("Host · play with AI", "ai")]]
         return c
+    if day in G.SHARED:
+        divider = "+" if day == 9 else "vs"
+        c.line(f'{a["name"]} {divider} {b["name"]}')
     if day == 4:
         star = g["teams"][0][0]
         c.line(f'🎁 Your guest opener  ·  {star["name"]}  ·  {star["rating"]} OVR')
@@ -286,5 +289,6 @@ def tree(tg, stats, now):
         c.line("Happy 2027, CMU!", True)
     elif G.unlocked(now) == 10:
         c.line("Open /rewind midnight for a live countdown.")
+    c.keys.append([personal(tg, "✨ See the lights", "lights")])
     c.keys.append([personal(tg, "Refresh", "tree"), personal(tg, "Hall of Memories", "hall")])
     return c.back(tg)

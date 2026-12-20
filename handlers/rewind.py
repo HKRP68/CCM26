@@ -66,7 +66,7 @@ def _command(args, now):
             return key, G.unlocked(now) or 1
         if len(args) == 2 and args[1].isascii() and args[1].isdecimal() and len(args[1]) <= 2:
             return key, int(args[1])
-    if key in ("hall", "tree", "wrapped", "legacy", "note", "midnight"):
+    if key in ("hall", "tree", "lights", "wrapped", "legacy", "note", "midnight"):
         return key, 0
     raise G.RuleError("Use /rewind, /rewind 1–10, or /rewind top, hall, tree, note, wrapped, legacy or midnight.")
 
@@ -80,7 +80,7 @@ def _callback(data, tg):
         if gid.isdecimal() and rev.isdecimal() and len(gid) <= 10 and len(rev) <= 6:
             return "g", (int(gid), int(rev), move)
     if len(parts) == 4 and parts[0] == "rw26" and parts[1] in (
-            "day", "play", "invite", "home", "top", "hall", "tree", "wrapped", "legacy"):
+            "day", "play", "invite", "home", "top", "hall", "tree", "lights", "wrapped", "legacy"):
         if parts[2] != str(tg):
             raise G.RuleError("Open your own calendar with /rewind.")
         if parts[3].isdecimal() and len(parts[3]) <= 7:
@@ -136,11 +136,17 @@ async def _handle(update, context, *, note_link=False):
         if route == "midnight":
             await _watch(update, now)
             return
-        if route in ("wrapped", "legacy"):
+        if route in ("wrapped", "legacy", "lights"):
             if query:
                 await query.answer()
                 answered = True
-            await _picture(update, tg, now, route == "legacy")
+            if route == "lights":
+                from services.rewind.artwork import tree
+                stats = await _db(records.community)
+                photo = await asyncio.to_thread(tree, stats)
+                await update.effective_message.reply_photo(photo, caption="One light for every finished match.")
+            else:
+                await _picture(update, tg, now, route == "legacy")
             return
         if route == "g":
             page = await _db(S.act, tg, chat, *arg, now)
@@ -152,6 +158,9 @@ async def _handle(update, context, *, note_link=False):
             except TelegramError:
                 pass  # An expired spinner must never suppress the committed score.
             answered = True
+        # Only the successful, terminal action sends a keepsake. Reopening
+        # the scorecard never sends another photo.
+        finished_final = route == "g" and page["day"] == 10 and page["status"] == "done"
         if isinstance(page, dict):
             if page["newly_revealed"]:
                 try:
@@ -160,6 +169,8 @@ async def _handle(update, context, *, note_link=False):
                     logger.warning("Rewind private delivery unavailable (%s)", type(exc).__name__)
             page = V.match(page, tg, now, context.bot.username)
         await _show(update, page, fresh=route == "mine")
+        if finished_final:
+            await _picture(update, tg, now, legacy=False)
     except G.RuleError as exc:
         error = str(exc)
     except Exception as exc:

@@ -70,25 +70,34 @@ def draw(day, cards, seed):
     pool = list(cards)
     rng.shuffle(pool)
 
-    def team(cap=100, star=False):
-        seen = set()
+    # Prefer strong event XIs, with the wider pool available on small databases.
+    pool.sort(key=lambda c: c["rating"] < (75 if day == 8 else 80))
+    seen, names = set(), set()
 
-        def take(n, categories, minimum=0, maximum=cap):
+    def team(cap=100, star=False):
+        def take(n, categories, minimum=0, *, optional=False):
             picks = []
             for card in pool:
-                if (card["base_id"] not in seen and card["category"] in categories
-                        and minimum <= card["rating"] <= maximum):
+                name = card["name"].strip().casefold()
+                if (card["base_id"] not in seen and name not in names
+                        and card["category"] in categories
+                        and minimum <= card["rating"] <= cap):
                     seen.add(card["base_id"])
+                    names.add(name)
                     picks.append(card)
                     if len(picks) == n:
                         return picks
+            if optional:
+                return picks
             raise RuleError("Too few eligible CMU players for this chapter. No attempt used.")
 
         if day == 2:
             return take(3, BAT_CATEGORIES, MIN_OVR) + take(1, BOWL_CATEGORIES, MIN_OVR)
         opening = take(1, BAT_CATEGORIES, 95) if star else []
         attack = take(5, BOWL_CATEGORIES)
-        batters = take(6 - len(opening), BAT_CATEGORIES)
+        keeper = [] if opening and opening[0]["category"] == "Wicket Keeper" else take(
+            1, ("Wicket Keeper",), optional=True)
+        batters = keeper + take(6 - len(opening) - len(keeper), BAT_CATEGORIES)
         return opening + sorted(batters, key=lambda p: -p["bat_rating"]) + attack
 
     if day == 2:

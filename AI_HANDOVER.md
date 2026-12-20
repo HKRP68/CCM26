@@ -1,3 +1,11 @@
+## 2026-12-20 — CMU Rewind 2026 / personal graphics and squad checks
+
+- services/rewind/artwork.py uses the existing fonts and Pillow to draw Wrapped, the 10/10 Legacy Edition, and the community tree. handlers/rewind.py and services/rewind/views.py expose them, automatically send Wrapped after the final and keep a text fallback. Added tests in tests/test_rewind_telegram.py.
+- Seeded a disposable database with `DATABASE_URL=sqlite:///$PWD/../seeded.db python3 seed_players.py` (1,329 cards). Real catalogue inspection exposed identical opposing XIs. Updated services/rewind/game.py and tests/test_rewind_game.py to draw 22 distinct identities, prefer a keeper and stronger players, and still enforce Day 8's cap. An ad hoc SQLite exercise (`PYTHONPATH=$PWD/../rdeps:$PWD DATABASE_URL=sqlite:///$PWD/../seeded.db python3 ../season_exercise.py`, scratch-only script) completed all ten real-engine chapters, 68 inputs, 10 entries, 10 lights and no Match writes. The committed reproducible equivalent is test_ten_chapters_no_economy_or_standard_results with a fixture catalogue.
+- `python3 -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short` passed 35 tests. Inspected sample PNGs for both cards and the tree. Broad related tests are running. Next review score and concurrency edge cases, document operation and open the unmerged PR.
+
+---
+
 ## 2026-12-20 — CMU Rewind 2026 / Telegram play and countdown
 
 - handlers/rewind.py, services/rewind/views.py, bot.py and services/command_catalog.py register /rewind, private time-capsule deep link, chat-bound invitations and turn controls, rich scorecards with HTML fallback, progress, records and opt-in countdown edits. services/button_access.py makes only game controls and the new-dashboard action shared. services/tournament_only_guard.py classifies all Rewind play/invite/game mutations as casual gameplay.
