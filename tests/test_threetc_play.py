@@ -579,10 +579,11 @@ class OverLoopTests(unittest.TestCase):
             match.play_over()
         posted = match.ctx.bot.sent[before:]
         self.assertIsNone(match.state.get("view"), "the innings did not close")
-        # Exactly one recap per over bowled. A recap is a card carrying the
-        # running 3TC scoreboard that is not the break card — the pickers show
-        # the innings header instead, so they do not count.
-        recaps = [t for t in posted if "yet to bat" in t and "BREAK" not in t]
+        # Exactly one recap per over bowled. A recap is an over card ("End of
+        # Over …") carrying the running 3TC scoreboard. The decision cards now
+        # lead with a compact standings strip that also names the teams "yet to
+        # bat", so the "End of Over" header is what tells a recap from a picker.
+        recaps = [t for t in posted if "End of Over" in t and "yet to bat" in t]
         self.assertEqual(len(recaps), OVERS, recaps)
 
     def test_the_over_card_does_not_offer_an_impact_player(self):
@@ -812,6 +813,147 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(session.get(Match, match.mid).status, "playing")
         finally:
             session.close()
+
+
+class SharedResumeCommandTests(unittest.TestCase):
+    """The general resume commands (/rcl, /resume) reach a 3TC match too.
+
+    3TC keeps its state out of the CIPL resume machinery (mode "threetc", which
+    ``is_cipl_state`` rejects), so the documented "buttons vanished → /rcl"
+    promise silently failed for a 3TC game: /rcl reported "no match". These
+    drive the real ``cipl_play.rcl_handler`` and ``match.resume_handler`` against
+    a live match and check the picker comes back.
+    """
+
+    def _update(self, tg_id, chat_id=CHAT_ID):
+        upd = MagicMock()
+        msg = MagicMock()
+        msg.reply_text = AsyncMock(return_value=MagicMock(message_id=9))
+        upd.effective_message = msg
+        upd.message = msg
+        upd.effective_chat.id = chat_id
+        upd.effective_chat.type = "supergroup"
+        upd.effective_user.id = tg_id
+        return upd, msg
+
+    @contextlib.contextmanager
+    def _no_event_bridge(self):
+        # A bare resume command declines at the Live Event bridge anyway, but
+        # pinning it keeps these tests about the 3TC routing, not the bridge.
+        with patch("handlers.event_studio.handle_match_command",
+                   new=AsyncMock(return_value=False)):
+            yield
+
+    def test_rcl_with_no_args_resumes_the_in_chat_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        # A fresh picker went out, and the match is still the live 3TC game.
+        self.assertGreater(len(match.ctx.bot.sent), before)
+        self.assertTrue(match.play.is_threetc_state(match.state))
+
+    def test_rcl_by_match_id_resumes_a_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = [str(match.mid)]
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
+
+    def test_rcl_by_id_from_another_chat_tells_the_caller_where_it_landed(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, msg = self._update(match.bat_tg(), chat_id=-100424242)
+        match.ctx.args = [str(match.mid)]
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        # The picker goes to the match's own chat; the caller is told so.
+        self.assertGreater(len(match.ctx.bot.sent), before)
+        self.assertIn("that match's chat", msg.reply_text.call_args.args[0])
+
+    def test_resume_command_resumes_the_in_chat_3tc_match(self):
+        from handlers import match as match_handlers
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        upd, _msg = self._update(match.bat_tg())
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(match_handlers.resume_handler(upd, match.ctx))
+        self.assertGreater(len(match.ctx.bot.sent), before)
+
+    def test_rcl_only_a_captain_may_resume_a_3tc_match(self):
+        from handlers import cipl_play
+        match = _Match(self)
+        upd, msg = self._update(999999)
+        match.ctx.args = []
+        with self._no_event_bridge():
+            _run(cipl_play.rcl_handler(upd, match.ctx))
+        self.assertIn("captain", msg.reply_text.call_args.args[0])
+
+
+class DecisionCardContextTests(unittest.TestCase):
+    """Every decision card carries the three-team standings and a 3TC-aware
+    goal — the two-team card body it borrows shows only the batting side and
+    the one team bowling this over, so without these a captain picks blind to
+    the other two.
+    """
+
+    def test_first_bowler_card_shows_standings_and_batting_first_goal(self):
+        match = _Match(self)
+        card = "\n".join(match.ctx.bot.sent)
+        self.assertIn("📊", card)
+        self.assertIn("Most runs wins", card)
+        # Nobody has a finished total yet, so the goal is to post one.
+        self.assertIn("batting first", card)
+        # All three captains' teams appear, two of them still to bat.
+        self.assertEqual(card.count("yet to bat"), 2)
+        # The heading counts the 3TC innings, not the view's always-1 innings.
+        self.assertIn("Innings 1 of 3", card)
+
+    def test_the_batting_approach_card_carries_the_standings(self):
+        from services.match_state_store import A_PICK_BAT_APPROACH
+        match = _Match(self)
+        bowl = match.bowl_tg()
+        match.tap("bowler", match.first_eligible_bowler(), bowl)
+        match.tap("bowlapp", 0, bowl)
+        self.assertEqual(match.action(), A_PICK_BAT_APPROACH)
+        self.assertIn("📊", match.ctx.bot.sent[-1])
+        self.assertIn("Most runs wins", match.ctx.bot.sent[-1])
+
+    def test_a_later_innings_frames_the_gap_against_the_finished_team(self):
+        from services import threetc_match as T
+        match = _Match(self)
+        # Play the first innings to its break.
+        for _ in range(40):
+            state = match.state
+            if state is None or state.get("view") is None:
+                break
+            match.play_over()
+        state = match.state
+        self.assertIsNotNone(state)
+        nxt = T.current_bat_idx(state)
+        self.assertIsNotNone(nxt)
+        before = len(match.ctx.bot.sent)
+        match.next_innings(state["teams"][nxt]["user_tg"])
+        card = "\n".join(match.ctx.bot.sent[before:])
+        # The first team's total is now a benchmark, so the card frames a gap,
+        # ranks the teams, and no longer says "batting first".
+        self.assertIn("📊", card)
+        self.assertIn("🥇", card)
+        self.assertTrue(any(word in card for word in ("trail", "lead", "level")),
+                        card)
+        self.assertNotIn("batting first", card)
+        # The heading advances with the 3TC innings instead of the misleading
+        # "Innings 1" the fresh two-team view would otherwise report.
+        self.assertIn("Innings 2 of 3", card)
+        self.assertNotIn("Innings 1 of 3", card)
 
 
 @contextlib.contextmanager

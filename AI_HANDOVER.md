@@ -1,3 +1,128 @@
+## 2026-12-20 — 3TC decision card heading: real innings number
+
+**Completed.** The decision-card heading read "Innings 1 · Powerplay" in every
+3TC innings, because the card renders the two-team view and 3TC builds a fresh
+view per team (its `innings` is always 1). It now reads "Innings 2 of 3", etc.
+The phase suffix ("Powerplay"/"Death") was already correct (derived from the
+over within the innings) and is kept.
+
+**Modified files**
+- `handlers/cipl_play.py` — `_approach_innings_label` now honours an optional
+  `state["innings_label"]`: `label = state.get("innings_label") or f"Innings
+  {innings}"`. Generic and no-op for CIPL (its states never set the key), so
+  both heading paths (HTML `_card_heading`, the blocks heading) show the caller's
+  label when provided and are otherwise unchanged.
+- `handlers/threetc_play.py` — `_sync_view` sets
+  `view["innings_label"] = f"Innings {current_innings + 1} of {N}"`. Note
+  `current_innings` is 0-based (see `services.threetc_match`; `innings_break_card_data`
+  uses the same `+ 1`), and `N = len(bat_order)` (3).
+- `tests/test_threetc_play.py` — `DecisionCardContextTests` now assert
+  "Innings 1 of 3" on the opening card and "Innings 2 of 3" (and not
+  "Innings 1 of 3") after crossing into the second innings.
+
+**Test results.** `python -m pytest tests/test_threetc_play.py tests/test_threetc_lobby.py tests/test_threetc_registration.py tests/test_threetc_engine.py tests/test_cipl_approach.py tests/test_ciplbot_team_pick.py --asyncio-mode=auto -q` → 261 passed. The earlier "Innings 1 · Powerplay" limitation noted below is now resolved.
+
+## 2026-12-20 — 3TC decision cards: standings strip + 3TC-aware goal
+
+**Completed.** Every 3TC decision card (bowler pick, bowling approach, batting
+approach) now leads with a three-team standings strip and a 3TC-aware goal line.
+The cards are borrowed from the two-team CIPL renderers, whose body shows only
+the batting side and the one team bowling *this* over — so a captain was
+choosing an approach blind to the other two teams and to whether they led or
+trailed. The three-team scoreboard previously appeared only on the *recap* card
+after the over, never at the decision.
+
+Rendered example (own-squad match, innings 2):
+```
+📊 🥇 Ana's XI 18/0 · 🥈 Bo's XI 0/0 (0.0) ⏳ · ⚪ Cal's XI — yet to bat
+🎯 Most runs wins · Bo's XI trail Ana's XI by 18 (2.0 ov left).
+```
+Innings 1 (no finished total yet): `🎯 Most runs wins · Ana's XI batting first — post a total (2.0 ov left).`
+
+**Modified files**
+- `handlers/cipl_play.py` — `bowler_prompt` and `approach_prompt` gained a
+  generic `extra_prompt=None` kwarg: caller-supplied prompt lines are prepended
+  to the prompt block, so they flow into BOTH the HTML `text` and the native
+  `blocks` (both consume `prompt` via `_approach_card_renderings`). Default None,
+  so CIPL/Lets Play behaviour is unchanged.
+- `handlers/threetc_play.py` — new `_decision_lines(state)` (with `_goal_line`
+  and `_overs_left_text`) builds the two lines from the super-state via
+  `T.team_lines`: a standings strip ranked by runs (medals, ⏳ for the team
+  batting, "yet to bat" last, tiebreak fewer wickets then fewer balls) and a
+  goal line phrased by team name (not "you" — the card is group-visible and
+  seen by the bowling side too). A benchmark is a team with a *finished* total;
+  a team yet to bat is not one. Best-effort: any failure yields no lines rather
+  than breaking the card. Wired into `_prompt_bowler`, `_prompt_bowl_approach`,
+  `_prompt_bat_approach` via `extra_prompt=`.
+- `tests/test_threetc_play.py` — new `DecisionCardContextTests` (3 tests):
+  the first bowler card shows the strip + "batting first" goal + two "yet to
+  bat"; the batting-approach card carries the strip; a later innings frames the
+  gap ("trail"/"lead"/"level") against the finished team, ranks with 🥇, and
+  drops "batting first".
+
+**Known cosmetic limitation (not addressed, out of scope).** The borrowed
+two-team card *body* still prints "Innings 1 · Powerplay" and a single "vs <one
+opponent> — Yet to bat" line, because each team's innings is a fresh CIPL view.
+The new strip now supplies the correct three-team context above it; fully
+reskinning the body would mean a bespoke 3TC card (the thing the reuse design
+set out to avoid). Flag for a future pass if desired.
+
+**Test results.** `python -m pytest tests/test_threetc_play.py::DecisionCardContextTests --asyncio-mode=auto -q` → 3 passed. Broader run across 3TC + CIPL card + resolver + menu suites below.
+
+## 2026-12-20 — /rcl and /resume reach a 3TC match
+
+**Completed.** The shared resume commands now recover a 3-Team Cricket match.
+Before this, 3TC kept its state out of the CIPL resume machinery (mode
+`"threetc"`, which `cipl_play.is_cipl_state` rejects), so `/rcl`, `/resumecl`,
+`/resume` and `/r` all reported "no active match" while a 3TC game was live —
+breaking the documented "buttons vanished → /rcl" promise. Only `/3tcresume`
+reached it. (`/endmatch` already routed to 3TC via `handlers/match.py`.)
+
+**Modified files**
+- `handlers/threetc_play.py` — `threetc_resume_handler(update, context, mid=None)`
+  gained the optional `mid`, mirroring `threetc_end_handler`, so the shared
+  commands can resolve the match (by typed id or in-chat) and hand it over.
+  Added a cross-chat note: when `/rcl <MatchId>` is run from a different chat,
+  the caller is told the picker was re-sent in the match's own chat (every
+  prompt already posts to `state["chat_id"]`).
+- `handlers/cipl_play.py` — `rcl_handler` now, after the Live Event bridge
+  check, detects a 3TC match (a typed id whose `_gs` state is a 3TC super-state,
+  or `threetc_play._match_in_chat(cid)` for the no-arg case, probed only once the
+  CIPL in-chat lookup is empty so a normal match pays nothing) and delegates to
+  `threetc_resume_handler`. Deferred import (threetc_play imports cipl_play at
+  load).
+- `handlers/match.py` — `resume_handler` probes for an in-chat 3TC match when no
+  CIPL match is found and routes through `rcl_handler` (which now handles 3TC),
+  so `/resume` and `/r` work uniformly for both modes.
+- `bot.py`, `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` — `/rcl` menu text and
+  docs now name 3TC; §9 table notes `/rcl`·`/resume` resume a stuck 3TC game.
+- `tests/test_threetc_play.py` — new `SharedResumeCommandTests` (5 tests):
+  `/rcl` no-arg in-chat resume, `/rcl <id>` resume, `/rcl <id>` cross-chat note,
+  `/resume` in-chat resume, and the non-captain rejection. The Live Event bridge
+  is patched to an AsyncMock returning False to pin the tests to 3TC routing.
+
+**Not changed (deliberate).** `/matchinfo` and `/clearmatches` operate on the
+two-sided `ms_*` state shape and would need separate 3TC-specific rendering /
+teardown; clearing 3TC state is also dangerous (the row must be settled first —
+see the forfeit-write notes below), so they were left out of scope.
+
+**Known bugs / baseline.** Pre-existing, NOT from this change: the two
+`tests/test_bot_menu_commands.py` failures (`test_every_scope_fits_telegrams_limit`
+— private menu already 101/100 commands; `test_every_registered_command_is_published_somewhere`).
+Verified pre-existing: both failed on the untouched tree before any edit. This
+change adds no new published command (only `/rcl`'s description text changed),
+so the count is unchanged.
+
+**Test results.** `pip install "pytest-asyncio<1"` and
+`pip install -r requirements.txt --ignore-installed blinker` first.
+`python -m pytest tests/test_threetc_play.py::SharedResumeCommandTests tests/test_threetc_play.py::CommandTests --asyncio-mode=auto -q` → 10 passed.
+Broader run: `python -m pytest tests/test_threetc_play.py tests/test_threetc_registration.py tests/test_threetc_lobby.py tests/test_threetc_engine.py tests/test_match_resolver.py tests/test_bot_menu_commands.py tests/test_cipl_no_rewind.py --asyncio-mode=auto -q` → see below, only the two pre-existing menu failures.
+
+**Exact next step if continuing.** If `/matchinfo` for 3TC is wanted, add a 3TC
+branch in `handlers/match.py::info_handler` that reads the super-state's `view`
+(the live CIPL view) plus `T.team_lines(state)` for the three-team board, rather
+than the two-sided `ms_*` fields it uses today.
+
 ## 2026-12-20 — 3TC league switch regression on PR #663
 
 - Reproduced a delayed franchise button choosing a different team after Back

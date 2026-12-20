@@ -2907,7 +2907,7 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button, *, emoji_registry=None):
+def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -2932,6 +2932,11 @@ def bowler_prompt(state, button, *, emoji_registry=None):
                f"{state['current_over']}:"]]
     if only_part_timers:
         prompt.append(R.italic(emergency))
+    # extra_prompt lets a caller lead the prompt block with its own lines — 3TC
+    # puts the three-team standings and goal there, which the two-team card body
+    # cannot show. They flow into both the HTML text and the native blocks.
+    if extra_prompt:
+        prompt = list(extra_prompt) + prompt
     text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
@@ -3087,7 +3092,8 @@ def bot_bowler_card(state, *, emoji_registry=None):
         ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
 
 
-def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
+def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
+                    extra_prompt=None):
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
     from services.cmu_emoji_studio import approach_button
     rows = [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
@@ -3111,6 +3117,9 @@ def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None):
                        f"BAT {bat_rating} / BOWL {bowl_rating} · {info['oversLeft']} overs left"])
         prompt.append([f"{label} rates best · {metrics['runs']:.1f} expected runs · "
                        f"{metrics['wicketRisk']}% chance of a wicket"])
+    # See bowler_prompt: a 3TC caller leads with its standings/goal lines.
+    if extra_prompt:
+        prompt = list(extra_prompt) + prompt
     text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
     return text, rows, blocks
 
@@ -3652,12 +3661,23 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await handle_match_command(update, context, "recover"):
         return
 
+    # 3-Team Cricket keeps its state out of the CIPL machinery (its mode is
+    # "threetc", which is_cipl_state rejects), so the lookups below would never
+    # find it and /rcl would wrongly report "no match". Hand a 3TC game — named
+    # by a typed id, or the one live in this chat — to its own resume path,
+    # which re-renders the current picker under the 3TC lock. Imported inside
+    # the function: threetc_play imports this module at load time.
+    from handlers import threetc_play
+
     if args:
         found_mid = _parse_match_id(args[0])
         if found_mid is None:
             await update.message.reply_text(RCL_USAGE, parse_mode="HTML")
             return
         found_state = await _gs(context, found_mid)
+        if threetc_play.is_threetc_state(found_state):
+            await threetc_play.threetc_resume_handler(update, context, mid=found_mid)
+            return
         if not is_cipl_state(found_state):
             await update.message.reply_text(
                 f"⚠️ No playable Challenge League state found for match #{found_mid}. "
@@ -3667,6 +3687,19 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         found_mid, found_state = await _find_cipl_match_in_chat(context, cid)
         if found_mid is None:
+            # No Challenge League / Lets Play match here — but a 3TC match (its
+            # own state) might be, so try it before giving up. Only reached once
+            # the CIPL lookup is empty, so a normal match never pays for this.
+            # Fails open: an unreachable database must not turn /rcl into a
+            # crash, exactly as the rest of the resume path treats it.
+            try:
+                tc_mid = await threetc_play._match_in_chat(cid)
+            except Exception:
+                logger.exception("rcl: 3TC in-chat lookup failed for chat %s", cid)
+                tc_mid = None
+            if tc_mid is not None:
+                await threetc_play.threetc_resume_handler(update, context, mid=tc_mid)
+                return
             # Nothing in this chat: now the caller's own Live Event fixture,
             # with no id to look up. The in-chat match always wins, so this can
             # only run once that lookup came back empty.
@@ -5613,7 +5646,11 @@ def _card_heading_parts(state):
 
 
 def _approach_innings_label(state, innings):
-    label = f"Innings {innings}"
+    # ``innings_label`` lets a caller name the innings itself — 3TC sets
+    # "Innings 2 of 3", because each team bats a fresh two-team view whose own
+    # ``innings`` is always 1. The phase suffix below is still correct, as it is
+    # derived from the over within this innings.
+    label = state.get("innings_label") or f"Innings {innings}"
     if cipl_match.is_innings_over(state):
         return label
     unit = _unit_word(state)

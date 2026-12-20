@@ -309,7 +309,93 @@ def _sync_view(state):
     view = state.get("view")
     if view is not None:
         view["user_names"] = dict(state.get("user_names") or {})
+        # The borrowed card reads the view's own ``innings`` for its heading,
+        # and that is always 1 — a fresh two-team view is built for each team.
+        # Give it the true 3TC innings so the heading reads "Innings 2 of 3"
+        # instead of a misleading "Innings 1". (cipl_play._approach_innings_label
+        # honours this and still appends the correct phase.)
+        total = len(state.get("bat_order") or []) or T.NUM_TEAMS
+        # current_innings is 0-based (see services.threetc_match); the human
+        # innings number is one more, as innings_break_card_data also does.
+        view["innings_label"] = (
+            f"Innings {state.get('current_innings', 0) + 1} of {total}")
     return view
+
+
+def _overs_left_text(state, bat_line):
+    """``3.2 ov`` — overs still available to the batting side this innings.
+
+    Falls back to a dash rather than raise: this rides on a decision card and
+    must never be the thing that stops it rendering.
+    """
+    try:
+        total_balls = int(state["overs"]) * 6
+        remaining = max(0, total_balls - int(bat_line.get("balls") or 0))
+        return f"{remaining // 6}.{remaining % 6} ov"
+    except Exception:
+        return "—"
+
+
+def _goal_line(state, lines, bat_idx):
+    """The 3TC-aware framing the borrowed two-team card can't give.
+
+    Phrased by team name, not "you": a decision card is edited in place and
+    seen by every captain, so "you" would be wrong on the bowling side's card.
+    A benchmark is a team with a *finished* total; a team yet to bat is not one.
+    """
+    bat = next((l for l in lines if l["idx"] == bat_idx), None)
+    if bat is None:
+        return "🎯 Most runs wins across the three innings."
+    left = _overs_left_text(state, bat)
+    done = [l for l in lines if l["idx"] != bat_idx and l["batted"]]
+    if not done:
+        return (f"🎯 Most runs wins · {bat['name']} batting first — "
+                f"post a total ({left} left).")
+    leader = max(done, key=lambda l: (l["runs"], -l["wickets"], -l["balls"]))
+    diff = bat["runs"] - leader["runs"]
+    if diff > 0:
+        return f"🎯 Most runs wins · {bat['name']} lead by {diff} ({left} left)."
+    if diff == 0:
+        return (f"🎯 Most runs wins · {bat['name']} level with "
+                f"{leader['name']} ({left} left).")
+    return (f"🎯 Most runs wins · {bat['name']} trail {leader['name']} "
+            f"by {-diff} ({left} left).")
+
+
+def _decision_lines(state):
+    """Two prompt lines for a decision card: the three-team standings, then the
+    goal. The two-team card body shows only the batting side and the one team
+    bowling this over, so without these a captain picks blind to the other two.
+
+    Each line is a one-element list so it is a valid prompt line for both the
+    HTML and the native-blocks renderings (see cipl_play._approach_card_*).
+    Best-effort: any failure yields no lines rather than breaking the card.
+    """
+    try:
+        view = state.get("view")
+        if not view:
+            return []
+        bat_idx = (view.get("threetc") or {}).get("bat_idx")
+        lines = T.team_lines(state)
+        scored = [l for l in lines if l["batted"] or l["is_batting"]]
+        scored.sort(key=lambda l: (-l["runs"], l["wickets"], l["balls"]))
+        pending = [l for l in lines if not (l["batted"] or l["is_batting"])]
+        medals = ("🥇", "🥈", "🥉")
+        parts = []
+        for rank, l in enumerate(scored):
+            score = f"{l['runs']}/{l['wickets']}"
+            if l["is_batting"]:
+                score += f" ({l['overs']}) ⏳"
+            medal = medals[rank] if rank < len(medals) else "•"
+            parts.append(f"{medal} {l['emoji']} {l['name']} {score}")
+        for l in pending:
+            parts.append(f"⚪ {l['emoji']} {l['name']} — yet to bat")
+        strip = "📊 " + " · ".join(parts)
+        return [[strip], [_goal_line(state, lines, bat_idx)]]
+    except Exception:
+        logger.debug("3tc: could not build the decision context lines",
+                     exc_info=True)
+        return []
 
 
 async def _prompt_bowler(context, mid, state, first=False):
@@ -321,7 +407,8 @@ async def _prompt_bowler(context, mid, state, first=False):
             await cp._delete_prev_over(context, view, retain_commentary=True)
         except Exception:
             logger.debug("3tc: could not tidy the previous over", exc_info=True)
-    text, rows, blocks = cp.bowler_prompt(view, _button(mid, "bowler"))
+    text, rows, blocks = cp.bowler_prompt(view, _button(mid, "bowler"),
+                                          extra_prompt=_decision_lines(state))
     rows = rows + [[InlineKeyboardButton(
         f"🎳 {_bowl_team_label(state)} bowl this over", callback_data="tcp_noop")]]
     await _deliver(context, mid, state, text, rows, blocks,
@@ -335,7 +422,8 @@ def _bowl_team_label(state):
 async def _prompt_bowl_approach(context, mid, state):
     view = _sync_view(state)
     text, rows, blocks = cp.approach_prompt(
-        view, False, _button(mid, "bowlapp"))
+        view, False, _button(mid, "bowlapp"),
+        extra_prompt=_decision_lines(state))
     await _deliver(context, mid, state, text, rows, blocks,
                    next_action=A_PICK_BOWL_APPROACH)
 
@@ -343,7 +431,8 @@ async def _prompt_bowl_approach(context, mid, state):
 async def _prompt_bat_approach(context, mid, state):
     view = _sync_view(state)
     text, rows, blocks = cp.approach_prompt(
-        view, True, _button(mid, "batapp"))
+        view, True, _button(mid, "batapp"),
+        extra_prompt=_decision_lines(state))
     await _deliver(context, mid, state, text, rows, blocks,
                    next_action=A_PICK_BAT_APPROACH)
 
@@ -796,17 +885,26 @@ def _write_result(mid, state):
 # Commands — 3TC has no heartbeat in v1, so resume is manual
 # ════════════════════════════════════════════════════════════════════
 
-async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                 mid=None):
     """``/3tcresume`` — put the current prompt back on screen.
 
     CIPL's automatic recovery gates on ``mode == "cipl_approach"``, so a 3TC
     match that lost its picker (a deleted message, a restart) needs this.
+
+    ``mid`` is for the shared resume commands (``/rcl``, ``/resume``): they
+    resolve the match first — by a typed id, or the one live in this chat — and
+    hand it over here, so ``/rcl <MatchId>`` can reach a 3TC game in another
+    chat that a search of *this* chat never would. Without it the match is
+    resolved from the chat the command was typed in, exactly as ``/3tcresume``
+    always has.
     """
     message = update.effective_message
     chat = update.effective_chat
     if message is None or chat is None:
         return
-    mid = await _match_in_chat(chat.id)
+    if mid is None:
+        mid = await _match_in_chat(chat.id)
     if mid is None:
         await message.reply_text("No 3-Team Cricket match is running here.")
         return
@@ -818,6 +916,12 @@ async def threetc_resume_handler(update: Update, context: ContextTypes.DEFAULT_T
         if side_for_user(state, update.effective_user.id) is None:
             await message.reply_text("Only a captain in this match can resume it.")
             return
+        # Resumed from a different chat (``/rcl <MatchId>``): every prompt below
+        # posts to the match's own chat, so tell the caller where it landed.
+        if int(state.get("chat_id") or 0) != int(chat.id):
+            await message.reply_text(
+                f"🔄 Resuming 3-Team Cricket match #{mid} — the prompt was "
+                "re-sent in that match's chat.")
         if T.is_completed(state):
             # Retry a rolled-back outcome through the same archive/delivery path.
             await _finish(context, mid, state)
