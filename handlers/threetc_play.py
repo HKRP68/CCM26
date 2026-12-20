@@ -108,7 +108,11 @@ async def begin_threetc_match(context, draft, message):
     """Create the match row, build the state and ask for the first bowler.
 
     Called by ``handlers.threetc.tc_start_callback`` once all three XIs and the
-    pitch are settled. Raises on failure so the caller can re-offer Start.
+    pitch are settled. Raises only while the match can still be taken back —
+    up to and including the opening save, which is compensated by abandoning
+    the row — so the caller can re-offer Start. Once the state is durable this
+    returns normally whatever else fails, because the match exists and Start is
+    no longer a retry the captains can make.
     """
     from handlers import threetc as lobby
 
@@ -166,9 +170,38 @@ async def begin_threetc_match(context, draft, message):
         except Exception:
             await asyncio.to_thread(_abandon_unstarted, match_id)
             raise
-        await _clear_setup(context, draft)
-        await _announce(context, state)
-        await _prompt_bowler(context, match_id, state, first=True)
+        try:
+            await _clear_setup(context, draft)
+            await _announce(context, state)
+            await _prompt_bowler(context, match_id, state, first=True)
+        except Exception:
+            # Past this point the match is real: the row is committed and the
+            # state is durable. Raising would send the caller down its retry
+            # path, and that retry cannot work — _launch_blocker sees three
+            # captains in a live match and refuses, so they would be left with
+            # a Start button that never fires and a match nobody mentioned.
+            # Point them at /3tcresume instead and let the launch stand.
+            logger.exception("3tc: match %s launched but its opening card failed",
+                             match_id)
+            await _recovery_notice(context, state, message)
+
+
+async def _recovery_notice(context, state, message):
+    """Tell the chat a live match needs /3tcresume to show its picker."""
+    text = ("⚠️ The 3TC match started, but its first card could not be posted.\n"
+            "Use /3tcresume in this chat to bring the picker back — the match "
+            "itself is safe.")
+    try:
+        if message is not None:
+            await message.reply_text(text)
+            return
+    except Exception:
+        logger.exception("3tc: could not reply with the recovery notice")
+    try:
+        await context.bot.send_message(int(state["chat_id"]), text)
+    except Exception:
+        logger.exception("3tc: could not post the recovery notice to chat %s",
+                         state.get("chat_id"))
 
 
 def _abandon_unstarted(mid):

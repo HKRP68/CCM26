@@ -1153,6 +1153,39 @@ class LaunchSaveTests(unittest.TestCase):
         for mid, locked in held.items():
             self.assertTrue(locked, f"match {mid} was unlocked before its picker")
 
+    def test_a_failure_after_the_save_keeps_the_match_and_points_at_resume(self):
+        """The opposite of the save failing: once the state is durable the match
+        is real, so raising would be wrong. The caller's retry path offers Start
+        again, and that Start cannot work — _launch_blocker sees three captains
+        in a live match and refuses — leaving a dead button and a match nobody
+        was told about. The launch stands and the chat is sent to /3tcresume.
+        """
+        from handlers import threetc_play as play
+
+        ctx = _context()
+        message = MagicMock()
+        message.reply_text = AsyncMock(return_value=MagicMock(message_id=7))
+        real = play._prompt_bowler
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("telegram timed out")
+
+        play._prompt_bowler = boom
+        try:
+            _run(play.begin_threetc_match(ctx, _draft(), message))
+        finally:
+            play._prompt_bowler = real
+
+        mid = LaunchSaveTests._latest_match_id()
+        self.assertEqual(LaunchSaveTests._row(mid), "playing",
+                         "a live match was abandoned over a failed card")
+        self.assertIsNotNone(_run(play.cp._gs(ctx, mid)),
+                             "the durable state was thrown away")
+        said = " ".join(str(c.args[0])
+                        for c in message.reply_text.call_args_list)
+        self.assertIn("3tcresume", said.lower(),
+                      f"the chat was not pointed at recovery: {said}")
+
 
 class TerminalCleanupTests(unittest.TestCase):
     """A settled row must never leave its live state behind.

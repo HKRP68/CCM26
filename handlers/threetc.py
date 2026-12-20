@@ -492,12 +492,28 @@ async def _expire_draft(ctx):
 
 
 def _arm_expiry(context, draft):
+    """(Re)arm the one-shot job that frees an abandoned draft.
+
+    Idempotent, because it is armed twice: once when the draft is created, and
+    again whenever a launch attempt fails. ``_expire_draft`` returns without
+    releasing anything while the draft is PHASE_DONE, so an expiry that fires
+    during a launch is spent — and if that launch then fails, the draft would
+    go back to PHASE_READY with nothing left to free it, holding the chat lock
+    for the life of the process. Re-arming covers that; dropping the job of the
+    same name first stops repeated Start taps from stacking them up.
+    """
+    name = f"tc_draft_{draft['draft_id']}"
     try:
-        if context.job_queue:
-            context.job_queue.run_once(
-                _expire_draft, DRAFT_EXPIRE,
-                name=f"tc_draft_{draft['draft_id']}",
-                data={"draft_id": draft["draft_id"], "chat_id": draft["chat_id"]})
+        if not context.job_queue:
+            return
+        for job in context.job_queue.get_jobs_by_name(name) or ():
+            try:
+                job.schedule_removal()
+            except Exception:
+                logger.exception("3TC: could not drop the old expiry job %s", name)
+        context.job_queue.run_once(
+            _expire_draft, DRAFT_EXPIRE, name=name,
+            data={"draft_id": draft["draft_id"], "chat_id": draft["chat_id"]})
     except Exception:
         logger.exception("3TC: could not schedule draft expiry")
 
@@ -1336,6 +1352,10 @@ async def tc_start_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     finally:
         if not launched:
             draft["phase"] = PHASE_READY
+            # The expiry job may have fired while the draft sat in PHASE_DONE,
+            # in which case it returned without freeing anything. Arm a fresh
+            # one, or an abandoned draft holds this chat's lock for good.
+            _arm_expiry(context, draft)
     _release(context, draft)
 
 

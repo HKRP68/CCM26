@@ -261,6 +261,118 @@ class MiddlewareTests(unittest.IsolatedAsyncioTestCase):
                 await gate.tournament_only_guard(update("/sim"), self.context())
 
 
+class ThreeTcSetupRestrictionTests(unittest.IsolatedAsyncioTestCase):
+    """A restriction that lands *during* 3TC setup must still bite.
+
+    Every 3TC button is classified, but ``tc_quickselect`` also accepts eleven
+    typed squad numbers. A captain who is free when the lobby opens and
+    restricted by the time the XI step arrives — a grace period expiring
+    mid-setup — would otherwise confirm an XI by typing it, with no callback for
+    the gate to catch. These tests apply the restriction after the draft reaches
+    the XI phase and check the guard stops the message before anything is saved.
+    """
+
+    CHAT = -10
+
+    @classmethod
+    def setUpClass(cls):
+        # _decision runs under asyncio.to_thread, so the session is touched
+        # from a worker thread: a default in-memory SQLite refuses that, and
+        # the guard would then deny on the exception path instead of on the
+        # restriction — passing for the wrong reason.
+        from sqlalchemy.pool import StaticPool
+        cls.engine = create_engine("sqlite:///:memory:", poolclass=StaticPool,
+                                   connect_args={"check_same_thread": False})
+        Base.metadata.create_all(cls.engine)
+        cls.factory = sessionmaker(bind=cls.engine)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+
+    def setUp(self):
+        self.session = self.factory()
+        self.captain = User(telegram_id=1001, username="captain",
+                            tournament_only=False)
+        self.session.add(self.captain)
+        self.session.flush()
+
+    def tearDown(self):
+        self.session.rollback()
+        self.session.close()
+
+    def _draft(self):
+        """A draft that has reached the XI step, as /3tc leaves it."""
+        return {"draft_id": 77, "chat_id": self.CHAT, "phase": "xi",
+                "squad_source": "league", "p1_team": "Mumbai",
+                "xi_selections": {},
+                "p1": {"user_id": self.captain.id, "tg_id": 1001},
+                "p2": {"user_id": 2, "tg_id": 1002},
+                "p3": {"user_id": 3, "tg_id": 1003}}
+
+    def _context(self, draft):
+        return NS(bot_data={f"tc_draft_chat_{self.CHAT}": 77, "tc_draft_77": draft},
+                  bot=NS(username="TestBot"),
+                  application=NS(handlers={0: [NS(commands={"start"})]}))
+
+    XI = "1 2 3 4 5 6 7 8 9 10 11"
+
+    def test_a_restriction_applied_during_setup_blocks_the_typed_xi(self):
+        draft = self._draft()
+        incoming = update(self.XI, tg=1001)
+        action = gate._text_action(incoming, self._context(draft))
+        self.assertIsNotNone(action, "the typed XI was never classified")
+
+        # Free while the lobby filled: the XI would have gone through.
+        self.assertIsNone(gate._check_action(self.session, action, incoming))
+
+        # The grace period expires mid-setup.
+        self.captain.tournament_only = True
+        self.session.flush()
+        self.assertIsNotNone(gate._check_action(self.session, action, incoming),
+                             "a restricted captain could still type an XI")
+
+    async def test_the_guard_stops_the_message_before_the_xi_is_saved(self):
+        import database
+
+        draft = self._draft()
+        self.captain.tournament_only = True
+        self.session.flush()
+
+        session = self.session
+        class _Keep:                      # _decision closes what it is given
+            def __getattr__(self, name):
+                return getattr(session, name)
+            def close(self):
+                pass
+
+        incoming = update(self.XI, tg=1001)
+        with patch.object(database, "get_session", lambda: _Keep()):
+            with self.assertRaises(ApplicationHandlerStop):
+                await gate.tournament_only_guard(incoming, self._context(draft))
+        said = str(incoming.effective_message.reply_text.call_args.args[0])
+        self.assertNotIn("Unable to verify", said,
+                         f"denied on an error, not on the restriction: {said}")
+        # ApplicationHandlerStop is raised from group 0, so tc_quickselect in a
+        # later group never runs — the draft is untouched.
+        self.assertEqual(draft["xi_selections"], {})
+
+    async def test_an_unrestricted_captain_is_not_stopped(self):
+        import database
+
+        session = self.session
+        class _Keep:
+            def __getattr__(self, name):
+                return getattr(session, name)
+            def close(self):
+                pass
+
+        incoming = update(self.XI, tg=1001)
+        with patch.object(database, "get_session", lambda: _Keep()):
+            await gate.tournament_only_guard(incoming, self._context(self._draft()))
+        incoming.effective_message.reply_text.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
 

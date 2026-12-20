@@ -1149,3 +1149,132 @@ class LaunchFailureTests(unittest.TestCase):
             threetc_play.begin_threetc_match = real
         self.assertEqual(started, [draft["draft_id"]])
         self.assertEqual(draft["phase"], tc.PHASE_DONE)
+
+
+class _Job:
+    """The slice of a PTB job the expiry code touches."""
+
+    def __init__(self, queue, callback, data, name):
+        self.queue, self.callback, self.data, self.name = queue, callback, data, name
+        self.removed = False
+
+    def schedule_removal(self):
+        self.removed = True
+        self.queue.jobs = [j for j in self.queue.jobs if j is not self]
+
+
+class _JobQueue:
+    def __init__(self):
+        self.jobs = []
+        self.scheduled = []
+
+    def run_once(self, callback, _when, name=None, data=None):
+        job = _Job(self, callback, data, name)
+        self.jobs.append(job)
+        self.scheduled.append(name)
+        return job
+
+    def get_jobs_by_name(self, name):
+        return tuple(j for j in self.jobs if j.name == name)
+
+
+class DraftExpiryTests(unittest.TestCase):
+    """An expiry that fires mid-launch is spent, and the launch may still fail.
+
+    ``_expire_draft`` deliberately returns without freeing anything while the
+    draft is PHASE_DONE — expiring a draft whose match is being created would
+    pull the lobby out from under it. But the job is one-shot, so if the launch
+    then fails and hands the draft back to PHASE_READY, nothing is left to free
+    it: ``active_draft_in_chat`` keeps refusing /3tc for the life of the
+    process. Every failure path therefore re-arms the job, and arming is
+    idempotent so repeated Start taps cannot stack jobs up.
+    """
+
+    def _draft(self):
+        ctx = _context()
+        ctx.job_queue = _JobQueue()
+        draft, _ids = LaunchGuardTests._ready_draft(ctx)
+        import handlers.threetc as tc
+        tc._arm_expiry(ctx, draft)          # as /3tc does when it posts the card
+        return ctx, draft
+
+    @staticmethod
+    def _fire(ctx, job):
+        """Run the job as PTB would — and then drop it, because run_once is
+        one-shot: this is the whole point. A spent job cannot free anything
+        later, so the queue must be empty afterwards or the test proves
+        nothing."""
+        job_ctx = MagicMock()
+        job_ctx.job = job
+        job_ctx.bot_data = ctx.bot_data
+        job_ctx.bot = ctx.bot
+        import handlers.threetc as tc
+        try:
+            _run(tc._expire_draft(job_ctx))
+        finally:
+            ctx.job_queue.jobs = [j for j in ctx.job_queue.jobs if j is not job]
+
+    def test_an_expiry_spent_during_a_failed_launch_is_rearmed(self):
+        import handlers.threetc as tc
+
+        ctx, draft = self._draft()
+        name = f"tc_draft_{draft['draft_id']}"
+        armed = ctx.job_queue.get_jobs_by_name(name)[0]
+
+        # The job fires while the launch holds the draft — it returns untouched.
+        draft["phase"] = tc.PHASE_DONE
+        self._fire(ctx, armed)
+        self.assertIn(tc._chat_key(draft["chat_id"]), ctx.bot_data,
+                      "expiry freed a draft that was mid-launch")
+
+        # …and then the launch fails.
+        draft["phase"] = tc.PHASE_READY
+        LaunchFailureTests._tap(self, ctx, draft, launch_raises=True)
+
+        fresh = ctx.job_queue.get_jobs_by_name(name)
+        self.assertEqual(len(fresh), 1, f"expiry not re-armed: {ctx.job_queue.scheduled}")
+        # And it works: the draft and its chat lock go when the new job fires.
+        self._fire(ctx, fresh[0])
+        self.assertNotIn(tc._chat_key(draft["chat_id"]), ctx.bot_data,
+                         "the chat stayed locked to an abandoned draft")
+        self.assertNotIn(tc._draft_key(draft["draft_id"]), ctx.bot_data)
+
+    def test_repeated_failures_do_not_stack_expiry_jobs(self):
+        import handlers.threetc as tc
+
+        ctx, draft = self._draft()
+        name = f"tc_draft_{draft['draft_id']}"
+        for _ in range(3):
+            draft["phase"] = tc.PHASE_READY
+            LaunchFailureTests._tap(self, ctx, draft, launch_raises=True)
+        # Each failure armed one (1 from /3tc + 3 retries)…
+        self.assertEqual(len(ctx.job_queue.scheduled), 4,
+                         f"a failed Start did not re-arm expiry: {ctx.job_queue.scheduled}")
+        # …but only the newest is live.
+        self.assertEqual(len(ctx.job_queue.get_jobs_by_name(name)), 1,
+                         f"jobs piled up: {ctx.job_queue.scheduled}")
+
+    def test_a_successful_launch_leaves_no_expiry_behind(self):
+        """The draft is released on launch, so a surviving job is harmless —
+        but it must not resurrect a message about an expired setup."""
+        import handlers.threetc as tc
+        from handlers import threetc_play
+
+        ctx, draft = self._draft()
+        async def fake_begin(*_a, **_k):
+            pass
+        real = threetc_play.begin_threetc_match
+        threetc_play.begin_threetc_match = fake_begin
+        try:
+            q = _slow_query(f"tc_start_{draft['draft_id']}", HOST_TG)
+            q.message = _message()
+            _run(tc.tc_start_callback(MagicMock(callback_query=q), ctx))
+        finally:
+            threetc_play.begin_threetc_match = real
+
+        self.assertEqual(draft["phase"], tc.PHASE_DONE)
+        for job in ctx.job_queue.get_jobs_by_name(f"tc_draft_{draft['draft_id']}"):
+            before = len(ctx.bot.sent)
+            self._fire(ctx, job)
+            self.assertEqual(len(ctx.bot.sent), before,
+                             "a spent expiry announced an expiry anyway")

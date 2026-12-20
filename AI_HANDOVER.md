@@ -1,3 +1,106 @@
+## 2026-12-20 — 3TC: two recovery gaps after the merge of #662
+
+PR #662 merged into `main` at 12:00 UTC (merge `7751bcc`), and #663
+(`codex/3tc-leagues-scorecards-ranked`, merge `56993f0`) landed on top of it —
+leagues, scorecards, graphics and ranked 3TC finishes. Before #662 merged,
+CodeRabbit's last pass confirmed the launch-strand and lock-span fixes
+("✅ Addressed in commits d3271ff to 6c4104b") but raised two recovery gaps and
+asked for one more test. All three are done here, on a branch restarted from the
+new `main`, so the work sits on top of #663 rather than beside it. The four
+hunks auto-merged with #663's rewrite of both handlers; everything was re-run on
+the new base.
+
+### Completed work
+
+**1. A spent expiry job left the chat locked for ever.** `_expire_draft`
+deliberately returns without freeing anything while the draft is `PHASE_DONE` —
+expiring a lobby whose match is being created would pull it out from under the
+captains. But `run_once` is one-shot. If the job fired during a launch attempt
+that then failed, the draft went back to `PHASE_READY` with nothing left to free
+it, and `active_draft_in_chat` refused `/3tc` in that group for the life of the
+process. `_arm_expiry` is now idempotent (it drops any live job of the same name
+first, via `get_jobs_by_name`) and the `finally` in `tc_start_callback` re-arms
+it on every failure path, so repeated Start taps cannot stack jobs either.
+
+**2. A failure after the opening save sent captains down a retry that cannot
+work.** Once `cp._ss(initial=True)` succeeds the match is real: the row is
+committed and the state is durable. A raise from `_clear_setup`, `_announce` or
+`_prompt_bowler` propagated to `tc_start_callback`, which restored `PHASE_READY`
+and offered Start again — and that Start is refused by `_launch_blocker`,
+because all three captains are now in a live match. The result was a dead button
+and a live match nobody had been told about. `begin_threetc_match` now catches
+failures past the save, logs them, and posts a recovery notice pointing at
+`/3tcresume` (`_recovery_notice`, falling back from `message.reply_text` to the
+match chat), then returns normally so the draft is released. It still raises for
+failures up to and including the save, which `_abandon_unstarted` compensates —
+that boundary is now stated in the docstring, which previously claimed it always
+raises.
+
+**3. The restriction-during-setup test CodeRabbit asked for.** The typed-XI
+classification shipped in #662 with unit coverage, but nothing applied an actual
+restriction mid-setup. `ThreeTcSetupRestrictionTests` now takes a captain who is
+free while the lobby fills, flips `tournament_only` once the draft has reached
+the XI phase, and drives the real `tournament_only_guard`: it raises
+`ApplicationHandlerStop`, replies with the restriction message, and leaves
+`xi_selections` untouched.
+
+### Modified files
+
+- `handlers/threetc.py` — `_arm_expiry` idempotent and documented; the `finally`
+  in `tc_start_callback` re-arms it.
+- `handlers/threetc_play.py` — `begin_threetc_match` keeps a live match on a
+  post-save failure; new `_recovery_notice`; docstring corrected.
+- `tests/test_threetc_lobby.py` — `DraftExpiryTests` (3) with a `_JobQueue`
+  stub whose `_fire` removes the job, as PTB does for `run_once`.
+- `tests/test_threetc_play.py` — `LaunchSaveTests` gained
+  `test_a_failure_after_the_save_keeps_the_match_and_points_at_resume`.
+- `tests/test_tournament_only_guard.py` — `ThreeTcSetupRestrictionTests` (3).
+
+### Test results
+
+`. .venv/bin/activate && python -m pytest --asyncio-mode=auto -q -p no:cacheprovider …`,
+all on the new `main` (`56993f0`):
+
+| Target | Result |
+|---|---|
+| five 3TC suites + `test_tournament_only_guard.py` | **215 passed** |
+| `test_ranked_rivalry_predictions`, `test_lastscorecard_command`, `test_challenge_side_generic`, `test_button_access`, `tournament_only_{command,launch}` | **129 passed** |
+| protected CIPL baseline | **9 failed, 201 passed** — unchanged |
+
+Revert checks, each confirming its tests fail without the fix:
+
+- `handlers/threetc.py` reverted → both expiry tests fail.
+- `handlers/threetc_play.py` reverted → the post-save test fails.
+- the guard's typed-XI branch stripped → both end-to-end restriction tests fail.
+
+**Two tests of mine were vacuous before these checks and were fixed, not
+deleted.** `DraftExpiryTests` left the fired job in the queue, so the original
+job satisfied the "re-armed" assertion; `_fire` now removes it, as `run_once`
+does. `ThreeTcSetupRestrictionTests` used a default in-memory SQLite, which
+refuses the worker thread `_decision` runs on — the guard denied on its
+exception path, so the test passed without the restriction mattering. It now
+uses `StaticPool` with `check_same_thread=False`, and asserts the reply is not
+the "Unable to verify" fallback.
+
+### Known bugs — pre-existing, not this session's
+
+The 9 `tests/test_cipl_no_rewind.py` failures are environmental and identical on
+`origin/main`. Also still failing on main: `test_event_studio::
+test_tied_odi_and_t20_use_competition_points`, `test_challenge_league_commands::
+CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`,
+`test_tournament_injuries::ImpactBenchTests::
+test_resume_restores_the_bench_before_rendering_the_impact_button`, two in
+`test_night_outage_fixes`, and the three menu-ceiling failures.
+
+### Next step
+
+Nothing outstanding in the code. PR #662 is merged and this session is
+unsubscribed from it; no new PR has been opened for these fixes, because none
+was asked for. If one is wanted, it should go from this branch against the
+current `main`. Still unanswered: whether `/3tc` should take a published
+slash-menu slot by retiring a `BOT_MENU_COMMANDS` entry (it is reachable today
+via `/matchhelp` and the `/threetc` alias).
+
 ## 2026-12-20 — 3TC league switch regression on PR #663
 
 - Reproduced a delayed franchise button choosing a different team after Back
