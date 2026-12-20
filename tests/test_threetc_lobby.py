@@ -28,6 +28,13 @@ _TMP = None
 _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.challenge", "handlers.match", "handlers.threetc",
+                 # match_state_store binds ``get_session``/``MatchState`` at import
+                 # time, so a suite that imported it (or anything pulling it in,
+                 # such as services.threetc_match) before this swap leaves it
+                 # pointed at the wrong engine: every state save then fails and
+                 # the dirty-flush retries drag the suite out to minutes.
+                 "services.match_state_store", "services.cipl_match",
+                 "services.cipl_picks", "services.threetc_match",
                  # rich_message holds a module reference to config, so it has to
                  # be reloaded against the fresh one or RICH_TEXT=0 below is
                  # ignored when another suite imported it first.

@@ -29,6 +29,7 @@ match row is written for history and for the busy guards, nothing more.
 import asyncio
 import html
 import logging
+import re
 from datetime import datetime
 
 from telegram import InlineKeyboardButton, Update
@@ -446,7 +447,15 @@ async def _after_over(context, mid, state, summary):
         await _prompt_bowler(context, mid, state)
         return
 
-    # The innings ended inside play_over, which archived the view.
+    # The innings ended inside play_over, which archived the view and cleared
+    # state["view"]. Post that last over's recap anyway — it is the over that
+    # ended the innings, so it is the one nobody should miss — reading the view
+    # back out of the archive.
+    closed = (state.get("innings_archive") or {}).get(
+        str(state["bat_order"][state["current_innings"] - 1]))
+    if closed is not None:
+        await _post_over_card(context, state, closed, summary)
+
     if T.is_completed(state):
         await cp._ss(context, mid, state, next_action=A_COMPLETED, force=True)
         await _finish(context, mid, state)
@@ -455,9 +464,24 @@ async def _after_over(context, mid, state, summary):
     await _innings_break(context, mid, state)
 
 
+# The Challenge League over card offers an Impact Player; 3TC does not have one
+# (no engine support for a third side, and the cipl_imp* callbacks are not
+# registered for this mode), so the line is dropped rather than advertised. Done
+# here, in 3TC's own renderer, rather than by marking the swaps "used" on the
+# view — that would be telling the engine something untrue.
+_IMPACT_LINE = "🔄 <i>Impact Player"
+
+
+def _strip_impact(text):
+    kept = [l for l in text.split("\n") if not l.startswith(_IMPACT_LINE)]
+    # The block carries a blank line of its own, so dropping it would otherwise
+    # leave a double gap in the card.
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept))
+
+
 async def _post_over_card(context, state, view, summary):
     try:
-        text = cp.completed_over_card(view, summary)
+        text = _strip_impact(cp.completed_over_card(view, summary))
     except Exception:
         logger.exception("3tc: could not render the over card for match %s",
                          state["match_id"])

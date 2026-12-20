@@ -30,6 +30,13 @@ _ENGINE = None
 _MODULE_NAMES = ("database", "models", "models_events", "config",
                  "handlers.challenge", "handlers.match", "handlers.cipl_play",
                  "handlers.threetc", "handlers.threetc_play",
+                 # match_state_store binds ``get_session``/``MatchState`` at import
+                 # time, so a suite that imported it (or anything pulling it in,
+                 # such as services.threetc_match) before this swap leaves it
+                 # pointed at the wrong engine: every state save then fails and
+                 # the dirty-flush retries drag the suite out to minutes.
+                 "services.match_state_store", "services.cipl_match",
+                 "services.cipl_picks", "services.threetc_match",
                  # rich_message holds a module reference to config, so it has to
                  # be reloaded against the fresh one or RICH_TEXT=0 below is
                  # ignored when another suite imported it first.
@@ -62,6 +69,10 @@ def setUpModule():
     _ENGINE = engine
     Base.metadata.create_all(bind=engine)
 
+    global _LOOP
+    _LOOP = asyncio.new_event_loop()
+    asyncio.set_event_loop(_LOOP)
+
     from database import get_session
     from models import User
     session = get_session()
@@ -75,6 +86,15 @@ def setUpModule():
 
 
 def tearDownModule():
+    global _LOOP
+    if _LOOP is not None:
+        # Drop anything the handlers scheduled and never awaited, so the loop
+        # closes cleanly instead of warning.
+        for task in asyncio.all_tasks(_LOOP):
+            task.cancel()
+        _LOOP.close()
+        _LOOP = None
+    asyncio.set_event_loop(None)
     if _ENGINE is not None:
         _ENGINE.dispose()
     if _PREV_DATABASE_URL is None:
@@ -169,8 +189,18 @@ def _alerted(q):
     return bool(q.answer.call_args and q.answer.call_args.kwargs.get("show_alert"))
 
 
+# ── One event loop for the whole module ─────────────────────────────
+# NOT asyncio.run() per call. ``match_state_store`` keeps a process-global
+# ``asyncio.Lock`` per match, and the play loop takes it on every pick; a lock
+# touched from one loop and then awaited from a fresh one can wait on a future
+# nothing will ever resolve, which deadlocks the suite (seen: both the main
+# thread and the executor idle, no progress). The real bot runs every handler
+# on a single loop, so the tests do too.
+_LOOP = None
+
+
 def _run(coro):
-    return asyncio.run(coro)
+    return _LOOP.run_until_complete(coro)
 
 
 def _draft(overs=OVERS):
@@ -528,6 +558,33 @@ class OverLoopTests(unittest.TestCase):
         self.assertFalse(_alerted(q))
         self.assertIsNotNone(match.state["view"])
         self.assertEqual(match.bat_tg(), TGS[1])
+
+    def test_the_innings_closing_over_still_gets_its_recap(self):
+        """The over that ends an innings clears the view, so its card has to be
+        rendered from the archive — otherwise the most interesting over of the
+        innings is the one nobody sees."""
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        for _ in range(OVERS):
+            match.play_over()
+        posted = match.ctx.bot.sent[before:]
+        self.assertIsNone(match.state.get("view"), "the innings did not close")
+        # Exactly one recap per over bowled. A recap is a card carrying the
+        # running 3TC scoreboard that is not the break card — the pickers show
+        # the innings header instead, so they do not count.
+        recaps = [t for t in posted if "yet to bat" in t and "BREAK" not in t]
+        self.assertEqual(len(recaps), OVERS, recaps)
+
+    def test_the_over_card_does_not_offer_an_impact_player(self):
+        """3TC has no Impact Player — no engine support for a third side, and
+        the cipl_imp* callbacks are not registered — so the Challenge League
+        card's offer of one must not reach a 3TC chat."""
+        match = _Match(self)
+        before = len(match.ctx.bot.sent)
+        match.play_over()
+        posted = "\n".join(match.ctx.bot.sent[before:])
+        self.assertIn("End of Over", posted, "no over card was posted")
+        self.assertNotIn("Impact Player", posted)
 
     def test_a_pick_during_the_break_is_refused(self):
         match = _Match(self)

@@ -1,3 +1,83 @@
+## 2026-12-20 — 3TC follow-up: closing-over recap, Impact Player, and the slow combined run
+
+Branch `claude/adoring-mccarthy-c2uuk6`. Three late fixes on top of stages 5-7,
+plus the test-harness bug that was making combined runs look like a deadlock.
+
+### Completed
+
+- **The innings-closing over had no recap** (`handlers/threetc_play.py`) — see
+  the stage 5-7 entry below for the detail. Guarded by
+  `test_the_innings_closing_over_still_gets_its_recap`.
+- **The over card advertised an Impact Player 3TC does not have** — stripped in
+  3TC's own `_post_over_card`. Guarded by
+  `test_the_over_card_does_not_offer_an_impact_player`.
+- **One event loop per test module** (`tests/test_threetc_play.py`) — replaced
+  `asyncio.run()` per tap. `match_state_store` keeps a process-global
+  `asyncio.Lock` per match and the play loop takes it on every pick; a lock
+  touched from one loop and then awaited from a fresh one waits on a future
+  nothing resolves. The real bot runs every handler on one loop, so the tests
+  do too.
+
+### Known bugs — fixed here
+
+**A combined run of the 3TC suites took minutes and looked like a deadlock.**
+`tests/test_threetc_play.py` + `tests/test_threetc_engine.py` took **68 s** for
+28 tests (either order) where each suite alone takes seconds, and the 4-suite
+run exceeded a 100 s timeout. It was *not* a deadlock: `PYTHONFAULTHANDLER=1`
+plus `kill -ABRT` showed the main thread parked in `selectors.select` under
+`run_until_complete` with both executor threads idle — a backoff sleep, not a
+stuck future — and instrumenting `_run` with a 20 s `wait_for` let the run
+finish in 68 s rather than trip the guard.
+
+Cause: **`services/match_state_store.py` binds `get_session` and `MatchState`
+at import time** (lines 39-40). `tests/test_threetc_engine.py` imports
+`services.threetc_match` at collection time, which pulls
+`services.match_state_store` in **before** the play suite's `setUpModule` swaps
+modules — and the swap list did not name it. The store was therefore left
+pointed at the pre-swap engine, so every state save in the play suite failed,
+`cp._ss` marked the match dirty, and `cipl_play._schedule_cipl_flush` retried
+on a 2 → 60 s backoff for the rest of the run (visible as `cipl_flush_1` …
+`cipl_flush_8` tasks destroyed while pending).
+
+Fix: `services.match_state_store`, `services.cipl_match`, `services.cipl_picks`
+and `services.threetc_match` added to `_MODULE_NAMES` in **both**
+`tests/test_threetc_play.py` and `tests/test_threetc_lobby.py`, so the whole
+graph is reloaded against the fresh `database`/`models` whatever another suite
+imported first — the same reasoning as the `services.rich_message` entry
+already there. **Test-only**: the live bot imports each module once and runs
+one loop for the process, so it was never affected.
+
+### Test results
+
+`. .venv/bin/activate` then
+`python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
+
+- `tests/test_threetc_play.py tests/test_threetc_engine.py` → **52 passed in
+  3.4 s** (was 68 s).
+- All four 3TC suites (`play + lobby + engine + registration`) → **96 passed in
+  ~6.3 s**, three consecutive runs identical (was: exceeded a 100 s timeout).
+- `tests/test_threetc_lobby.py` alone → **33 passed**.
+- `test_cipl_duplicate_picker + the four 3TC suites + test_match_guide +
+  test_challenge_side_generic` → **1 failed, 116 passed in 7.3 s** (was 7 m
+  39 s). The one failure is the pre-existing
+  `test_cipl_duplicate_picker::EditActionMessageTests::test_edit_failure_falls_back_without_duplicate`,
+  verified pre-existing earlier in this work with `git stash`.
+- Protected CIPL baseline (`test_cipl_approach + test_match_state_cache +
+  test_cipl_duplicate_picker + test_cipl_no_rewind + test_realism_approaches`)
+  → **10 failed, 195 passed** — unchanged from the baseline taken before any
+  3TC work.
+- `tests/test_match_guide.py` → **9 passed**, unchanged.
+
+### Pending
+
+Nothing outstanding in the code. **`/3tc` has never run against live Telegram**:
+this environment has no bot token, so everything is verified by the four suites
+and the headless engine driver. In particular, whether Telegram delivers `/3tc`
+as a `bot_command` entity (the name leads with a digit) is **unverified** — a
+web search was inconclusive — which is why `/threetc`, `/r3tc` and `/end3tc`
+are registered as aliases. The first live check should be plain `/3tc` in a
+group, to settle it.
+
 ## 2026-12-14 — 3TC stages 5-7: the play loop, the result, wiring and docs
 
 Branch `claude/adoring-mccarthy-c2uuk6`. Finishes the approved full-mode plan:
@@ -86,6 +166,23 @@ card cannot afford. Fixed with `_sync_view(state)`, called before every prompt.
 Guarded by `test_every_prompt_names_the_captain_it_is_waiting_on`, which was
 confirmed to fail when `_sync_view`'s body is removed.
 
+**The innings-closing over had no recap.** When the last over of an innings
+ended it, `play_over` archived the view and cleared `state["view"]`, so
+`_after_over` went straight to the break card — losing the card for the most
+interesting over of the innings. Now read back out of `innings_archive` and
+posted. Guarded by `test_the_innings_closing_over_still_gets_its_recap`, which
+counts exactly one recap per over bowled and was confirmed to fail (1 != 2)
+with the fix removed.
+
+**The over card offered an Impact Player 3TC does not have.** The borrowed
+Challenge League card appends "Impact Player still available: …" (and named the
+*third* team, which is not even in the over). 3TC has no Impact Player — no
+engine support for a third side, and the `cipl_imp*` callbacks are not
+registered for this mode — so the lines are stripped in 3TC's own
+`_post_over_card`, rather than by marking the swaps "used" on the view, which
+would be telling the engine something untrue. Guarded by
+`test_the_over_card_does_not_offer_an_impact_player`.
+
 **`pause_on_wicket` was wrong.** The first draft passed
 `pause_on_wicket=True` to `play_over`, which stopped mid-over for the batting
 captain to choose the incoming batter — and then the next tap was refused
@@ -104,7 +201,7 @@ the fix and 0 in 6 after.
 `. .venv/bin/activate` then
 `python -m pytest --asyncio-mode=auto -q -p no:cacheprovider`:
 
-- **`tests/test_threetc_play.py` (NEW, 30 tests)** → **30 passed**, confirmed
+- **`tests/test_threetc_play.py` (NEW, 32 tests)** → **32 passed**, confirmed
   stable over 5 consecutive runs. Drives real callbacks from all three captains:
   the match row carrying three captains, the opening pointer, pick order being
   batting order, `is_threetc_state` vs `is_cipl_state`, the announcement;
@@ -129,6 +226,11 @@ the fix and 0 in 6 after.
 - Protected CIPL baseline (`test_cipl_approach + test_match_state_cache +
   test_cipl_duplicate_picker + test_cipl_no_rewind + test_realism_approaches`)
   → **10 failed, 195 passed**, unchanged from the recorded baseline.
+- Broader sweep (`test_challenge_league_commands + test_challenge_squad +
+  test_cipl_launch_recovery + test_match_completion_logic + test_match_controls
+  + test_letsplay_stuck_chat + test_tournament_injuries`) → **2 failed, 186
+  passed**; both failures are on the pre-existing list recorded in the stage-2
+  entry below.
 - Cross-suite check (`test_cipl_duplicate_picker + test_threetc_play +
   test_threetc_lobby + test_threetc_engine + test_threetc_registration +
   test_match_guide + test_challenge_side_generic`) → **1 failed, 96 passed**;
