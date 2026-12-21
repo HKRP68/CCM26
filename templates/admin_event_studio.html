@@ -149,6 +149,45 @@
       </form>
     </section>
   {% elif not event %}
+    <form class="studio-panel" id="quick-tour" method="post" action="{{ url_for('admin_event_quick_tour') }}" hidden>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h3>Quick Tour</h3>
+      <p>Personal campaign · Three goals per match · One star per goal</p>
+      <div class="studio-grid">
+        <label>Tour name<input name="name" required maxlength="120" placeholder="Road to Glory"></label>
+        <label>Challenge League<select name="league" required>
+          <option value="">Choose a league</option>
+          {% for league in leagues %}<option value="{{ league.id }}">{{ league.name }}</option>{% endfor %}
+        </select></label>
+        <label>Format<select name="format"><option>T20</option><option>ODI</option></select></label>
+      </div>
+      <button type="button" class="btn btn-ghost" data-reload hidden>Reload teams</button>
+      <div data-setup hidden>
+        <h4>Team numbers</h4>
+        <p>Use these numbers in your schedule. Move teams before uploading.</p>
+        <div data-teams></div>
+        <label>Schedule<select name="mode">
+          <option value="single">Single round-robin</option>
+          <option value="double">Double round-robin</option>
+          <option value="json">Upload or paste JSON</option>
+        </select></label>
+        <div data-custom hidden>
+          <div class="studio-toolbar">
+            <label>Schedule file<input type="file" accept=".json,application/json"></label>
+            <button type="button" class="btn btn-ghost" data-template>Download example</button>
+          </div>
+          <label>Schedule JSON<textarea name="schedule" spellcheck="false" maxlength="300000"
+            placeholder='[{"home":1,"away":2}]'></textarea></label>
+          <p>Optional per match <code>"objectives": ["win","boundaries:6","wickets:4"]</code>.
+          You can also use <code>"runs:150"</code>. Use three different goals.</p>
+        </div>
+        <p data-summary></p>
+        <p>Starts tomorrow at 09:00 IST. Review dates, fixtures and rewards before publishing.</p>
+        <button class="btn btn-primary" type="submit">Save draft &amp; review</button>
+      </div>
+      <p role="status" aria-live="polite"></p>
+    </form>
+    <script defer src="{{ url_for('static', filename='js/event_quick_tour.js') }}"></script>
     <form class="studio-panel" method="post" id="create-event">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Create New Event</h3>

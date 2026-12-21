@@ -1,3 +1,8 @@
+## 2026-12-21 Quick Tour review
+- templates/admin_event_studio.html and static/js/event_quick_tour.js add league preview, reorder, example download, schedule upload and review. tests/test_event_quick_tour.py checks scheduling, errors and scoring.
+- python -m unittest discover -s tests -p test_event_quick_tour.py passed 3. node --check static/js/event_quick_tour.js and /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed. node /tmp/check.cjs used local mocked DOM and fetch. python /tmp/ui.py blocked by missing Chromium executable. No live database writes.
+- Next verify in staging with authenticated Flask, choose a real league, submit schedule and validate draft. No known new failures. No changes to shared multiplayer or reward settlement.
+
 ## 2026-12-21 Quick Tour draft creation
 - services/event_quick_tour.py validates team order, schedules and three goals per match. services/event_studio_admin.py previews the league and saves a fixture-scored draft only after checking the snapshot.
 - Baseline python -m compileall -q services && node --check static/js/event_studio_admin.js passed on GitHub-fetched modules. After changes compileall passed. PYTHONPATH=/tmp python inline smoke using extracted studio.defaults and actual schedule.generate produced 6/12/1 fixtures for four teams single/double/custom. No known new bugs. Flask, SQLAlchemy and pytest unavailable for integration here.
