@@ -2686,7 +2686,7 @@ def approach_scorecard(state, *, official_event=False):
 
 def save_final_scorecard(session, match_id, result_text=None, extra_innings=None,
                          super_over=None, potm=None, archive_loop=None,
-                         arena_state=None, archive=True):
+                         arena_state=None, archive=True, record=True):
     """Snapshot the final scorecard from live state into MatchScorecard so it
     can be viewed read-only after the match. Idempotent. Call at completion,
     BEFORE the live state is cleaned up.
@@ -2735,9 +2735,10 @@ def save_final_scorecard(session, match_id, result_text=None, extra_innings=None
         result_text=(result_text or "")[:300] or None,
     )
     session.add(row)
-    from services.match_recorder import capture_card
-    capture_card(session,match_id,arena_state if arena_state is not None else mwa.get_state(match_id),
-                 all_innings,result_text,super_over,potm)
+    if record:
+        from services.match_recorder import capture_card
+        capture_card(session, match_id, arena_state if arena_state is not None else mwa.get_state(match_id),
+                     all_innings, result_text, super_over, potm)
 
     # Archive a human-readable text scorecard (MatchNo<id>.txt) to the Telegram
     # storage channel — once, on first save — for every match that flows through
@@ -2932,6 +2933,62 @@ def load_final_scorecard(session, match_id):
     data["result_text"] = row.result_text
     data["completed"] = True
     return data
+
+
+def recover_casual_final_scorecard(match_id, state):
+    """Allow cleanup only after preserving an Approach result's usable card.
+
+    This repairs legacy result-only commits, not accounting. A row lock orders
+    restart and /rcl attempts; no result, rewards, or Telegram archive is replayed.
+    """
+    from database import get_session
+    from models import Match
+    from services import cipl_match
+    from services.match_outcome import END_COMPLETED
+
+    session = get_session()
+    try:
+        match = session.get(Match, match_id, with_for_update=True)
+        if not match or match.status != "completed":
+            return False
+        if load_final_scorecard(session, match_id):
+            return True
+        if match.end_reason not in (None, END_COMPLETED):
+            return True  # explicit forfeit/clear, not a played result to reconstruct
+        if (match.tournament_id or state.get("tournament_id")
+                or state.get("mode") != "cipl_approach"
+                or state.get("match_id") != match_id
+                or state.get("innings") != 2 or not cipl_match.is_innings_over(state)):
+            return False
+        if (match.inn1_runs, match.inn1_wickets, match.inn2_runs, match.inn2_wickets) != (
+                state.get("inn1_runs"), state.get("inn1_wickets"),
+                state.get("total_runs"), state.get("total_wickets")):
+            return False
+        result = cipl_match.compute_result(state)
+        if result["tie"]:
+            if match.winner_id is not None or match.margin_type not in (None, "tie"):
+                return False
+            result_text = "Match Tied"
+        else:
+            chaser, defender = state.get("bat_team_id"), state.get("bowl_team_id")
+            sides = (chaser, defender) if result["margin_type"] == "wickets" else (defender, chaser)
+            if (None in sides or (match.winner_id, match.loser_id) != sides
+                    or match.margin_type != result["margin_type"]
+                    or match.margin_value != result["margin"]):
+                return False
+            result_text = (f"{result['winner']} beat {result['loser']} by "
+                           f"{result['margin']} {result['margin_type']}")
+        if not save_final_scorecard(session, match_id, result_text=result_text,
+                                    arena_state=state, archive=False, record=False):
+            return False
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        logger.exception("Could not recover casual final scorecard for %s", match_id)
+        return False
+    finally:
+        session.close()
 
 
 def get_scorecard_any(session, match_id, user_id):
@@ -3793,6 +3850,9 @@ def restore_active_matches(session):
             if (state and state.get("tournament_id") and
                     state.get("mode") == "cipl_approach" and
                     not load_final_scorecard(session, mid)):
+                continue
+            if (state and state.get("mode") == "cipl_approach" and not state.get("tournament_id")
+                    and not recover_casual_final_scorecard(mid, state)):
                 continue
             try:
                 from services.match_state_store import cleanup_state
