@@ -109,7 +109,11 @@
     }
   };
   find('[data-template]').onclick = () => {
-    const rows = teams.slice(1).map((_, i) => ({match: i + 1, home: 1, away: i + 2}));
+    const today = new Date(Date.now() + 330 * 60000); // IST calendar, independent of browser timezone.
+    const rows = teams.slice(1).map((_, i) => {
+      const day = new Date(today.getTime() + (i + 1) * 86400000).toISOString().slice(0, 10);
+      return {match: i + 1, home: 1, away: i + 2, start: day + ' 18:00', end: day + ' 21:00'};
+    });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], {type:'application/json'}));
     link.download = 'tour-schedule.json';

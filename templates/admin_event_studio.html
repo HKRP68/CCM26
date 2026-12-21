@@ -178,11 +178,14 @@
           </div>
           <label>Schedule JSON<textarea name="schedule" spellcheck="false" maxlength="300000"
             placeholder='[{"home":1,"away":2}]'></textarea></label>
+          <p>Set both <code>"start": "2027-01-01 18:00"</code> and <code>"end": "2027-01-01 21:00"</code>
+          for a fixed match window in IST. Play stops at the end time, with no extra grace.
+          Omit both for automatic timing.</p>
           <p>Optional per match <code>"objectives": ["win","boundaries:6","wickets:4"]</code>.
           You can also use <code>"runs:150"</code>. Use three different goals.</p>
         </div>
         <p data-summary></p>
-        <p>Starts tomorrow at 09:00 IST. Review dates, fixtures and rewards before publishing.</p>
+        <p>The earliest specified start sets the tour opening. Without dates, it starts tomorrow at 09:00 IST. Review before publishing.</p>
         <button class="btn btn-primary" type="submit">Save draft &amp; review</button>
       </div>
       <p role="status" aria-live="polite"></p>

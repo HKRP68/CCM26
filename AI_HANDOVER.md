@@ -1,3 +1,8 @@
+## 2026-12-21 Quick Tour match dates
+- services/event_quick_tour.py reads optional start/end pairs (IST or explicit offset), computes tour bounds and sets zero grace for fixed deadlines. Existing automatic fixtures retain their grace. templates/admin_event_studio.html and static/js/event_quick_tour.js explain the fields and generate dated examples. tests/test_event_quick_tour.py covers invalid times, overlap, mixed timing and contiguous matches.
+- python -m unittest discover -s tests -p test_event_quick_tour.py passed 6. node --check static/js/event_quick_tour.js && node /tmp/check.cjs passed with mocked DOM. /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed.
+- Next verify uploaded times in the authenticated staging review screen. No known new bugs. Full browser and Flask checks still unavailable as above.
+
 ## 2026-12-21 Quick Tour review
 - templates/admin_event_studio.html and static/js/event_quick_tour.js add league preview, reorder, example download, schedule upload and review. tests/test_event_quick_tour.py checks scheduling, errors and scoring.
 - python -m unittest discover -s tests -p test_event_quick_tour.py passed 3. node --check static/js/event_quick_tour.js and /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed. node /tmp/check.cjs used local mocked DOM and fetch. python /tmp/ui.py blocked by missing Chromium executable. No live database writes.

@@ -23,6 +23,16 @@ def _goals(values, config):
     return goals
 
 
+def _match_time(value, field, zone):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?", value):
+        raise ValueError(f"Use YYYY-MM-DD HH:MM for {field} (IST unless an offset is supplied).")
+    try:
+        return schedule.utc_instant(value, zone)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"Invalid {field} date or time.") from exc
+
+
 def _fixtures(config, raw):
     try:
         rows = json.loads(raw)
@@ -35,8 +45,8 @@ def _fixtures(config, raw):
     seen = set()
     for i, row in enumerate(rows, 1):
         try:
-            if not isinstance(row, dict) or set(row) - {"match", "home", "away", "objectives"}:
-                raise ValueError("Use home, away and optional match and objectives fields.")
+            if not isinstance(row, dict) or set(row) - {"match", "home", "away", "objectives", "start", "end"}:
+                raise ValueError("Use home, away and optional match, start, end and objectives fields.")
             number = rules.integer(row.get("match", i), "Match number", 1, 999999)
             if number in seen:
                 raise ValueError(f"Duplicate match number {number}.")
@@ -46,6 +56,15 @@ def _fixtures(config, raw):
                 raise ValueError("Choose different teams.")
             key = f"match-{number}"
             fixtures.append({"key": key, "home": teams[home-1]["key"], "away": teams[away-1]["key"]})
+            if "start" in row or "end" in row:
+                if not {"start", "end"} <= row.keys():
+                    raise ValueError("Provide both start and end, or omit both for automatic timing.")
+                opens = _match_time(row["start"], "start", config["timezone"])
+                end = _match_time(row["end"], "end", config["timezone"])
+                if end <= opens:
+                    raise ValueError("Match end must be after start.")
+                # An explicit end is a hard cutoff, including for games in progress.
+                fixtures[-1].update(opens_at=schedule.utc_text(opens), deadline=schedule.utc_text(end), grace=0)
             if "objectives" in row:
                 config["fixture_overrides"][key] = {"objectives": _goals(row["objectives"], config)}
         except ValueError as exc:
@@ -69,12 +88,22 @@ def prepare(config, copied, order, mode, raw, fmt, start=None):
         raise ValueError("Too many matches. Choose a shorter schedule.")
     config["objectives"] = rules.auto_objectives(config)
     zone = ZoneInfo(config["timezone"])
+    timed = [row for row in settings.get("json_fixtures", []) if "opens_at" in row]
+    if timed:
+        first = min(schedule.utc_instant(row["opens_at"], config["timezone"]) for row in timed)
+        last = max(schedule.utc_instant(row["deadline"], config["timezone"]) for row in timed)
+        if last - first > timedelta(days=365):
+            raise ValueError("Match windows must fit within 365 days.")
+        start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
     if start is None:
         start = datetime.combine(datetime.now(zone).date() + timedelta(days=1), datetime.min.time()).replace(hour=9)
     config["opens_at"] = start.isoformat(timespec="minutes")
     # Dry-run the real calendar so the saved end includes every grace period.
-    config["closes_at"] = (start + timedelta(days=365)).isoformat(timespec="minutes")
-    rows = schedule.generate(config)
+    try:
+        config["closes_at"] = (start + timedelta(days=365)).isoformat(timespec="minutes")
+        rows = schedule.generate(config)
+    except OverflowError as exc:
+        raise ValueError("Schedule dates are out of range.") from exc
     end = max(schedule.utc_instant(row["deadline"], config["timezone"]) +
               timedelta(minutes=row["grace"]) for row in rows)
     config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).strftime("%Y-%m-%dT%H:%M")

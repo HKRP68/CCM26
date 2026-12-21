@@ -45,3 +45,34 @@ class QuickTourTests(unittest.TestCase):
                 self.build(rows)
         with self.assertRaises(ValueError):
             self.build([valid], order="aab")
+
+    def test_explicit_times_override_automatic_dates_and_grace(self):
+        config = self.build([
+            dict(home=1, away=2, start="2027-02-02 00:00", end="2027-02-02 01:00"),
+            dict(home=2, away=3, start="2027-02-01T17:30Z", end="2027-02-02T00:00+05:30"),
+        ])
+        self.assertEqual(config["opens_at"], "2027-02-01T23:00")
+        self.assertEqual(config["closes_at"], "2027-02-02T01:00")
+        first, second = schedule.generate(config)
+        self.assertEqual(first["opens_at"], second["deadline"])
+        self.assertEqual(first["deadline"], "2027-02-01T19:30:00+00:00")
+        self.assertEqual((first["grace"], second["grace"]), (0, 0))
+
+    def test_mixed_schedule(self):
+        config = self.build([dict(home=1, away=2, start="2027-03-01 09:00", end="2027-03-01 11:00"),
+                             dict(home=2, away=3)])
+        first, second = schedule.generate(config)
+        self.assertEqual(second["grace"], 30)
+        self.assertEqual(config["closes_at"], "2027-03-03T05:30")
+        self.assertEqual(first["deadline"], "2027-03-01T05:30:00+00:00")
+
+    def test_invalid_times_and_conflicts(self):
+        match = dict(home=1, away=2, start="2027-01-01 18:00", end="2027-01-01 21:00")
+        for change in (dict(end=None), dict(end="2027-01-01 18:00"), dict(start="2027-02-30 18:00"),
+                       dict(start="2027-01-01"), dict(end="2027-01-01 17:59"), dict(end="2029-01-01 21:00")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.build([dict(match, **change)])
+        with self.assertRaisesRegex(ValueError, "both start and end"):
+            self.build([dict(home=1, away=2, start=match["start"])])
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            self.build([match, dict(match, away=3)])
