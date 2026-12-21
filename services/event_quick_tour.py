@@ -89,22 +89,36 @@ def prepare(config, copied, order, mode, raw, fmt, start=None):
     config["objectives"] = rules.auto_objectives(config)
     zone = ZoneInfo(config["timezone"])
     timed = [row for row in settings.get("json_fixtures", []) if "opens_at" in row]
-    if timed:
-        first = min(schedule.utc_instant(row["opens_at"], config["timezone"]) for row in timed)
-        last = max(schedule.utc_instant(row["deadline"], config["timezone"]) for row in timed)
-        if last - first > timedelta(days=365):
-            raise ValueError("Match windows must fit within 365 days.")
-        start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
-    if start is None:
-        start = datetime.combine(datetime.now(zone).date() + timedelta(days=1), datetime.min.time()).replace(hour=9)
-    config["opens_at"] = start.isoformat(timespec="minutes")
-    # Dry-run the real calendar so the saved end includes every grace period.
     try:
+        if timed:
+            first = min(schedule.utc_instant(row["opens_at"], config["timezone"]) for row in timed)
+            last = max(schedule.utc_instant(row["deadline"], config["timezone"]) for row in timed)
+            if last - first > timedelta(days=365):
+                raise ValueError("Match windows must fit within 365 days.")
+            start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
+        if start is None:
+            start = datetime.combine(datetime.now(zone).date() + timedelta(days=1), datetime.min.time()).replace(hour=9)
+        config["opens_at"] = start.isoformat(timespec="minutes")
+        # Dry-run the real calendar so the saved end includes every grace period.
         config["closes_at"] = (start + timedelta(days=365)).isoformat(timespec="minutes")
         rows = schedule.generate(config)
+        windows = [(row, schedule.utc_instant(row["opens_at"], config["timezone"]),
+                    schedule.utc_instant(row["deadline"], config["timezone"]) +
+                    timedelta(minutes=row["grace"])) for row in rows]
+        end = max(settles for _, _, settles in windows)
+        config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None).isoformat(timespec="minutes")
     except OverflowError as exc:
         raise ValueError("Schedule dates are out of range.") from exc
-    end = max(schedule.utc_instant(row["deadline"], config["timezone"]) +
-              timedelta(minutes=row["grace"]) for row in rows)
-    config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+
+    if mode == "json":
+        # Gameplay requires pending earlier-round games for this team to finish.
+        # An inverted yet non-overlapping window passes the shared calendar validator.
+        previous = {}
+        for row, opens, settles in sorted(windows, key=lambda window: window[0]["round"]):
+            for team in (row["home"], row["away"]):
+                if team in previous and opens < previous[team][1]:
+                    earlier = previous[team][0]
+                    raise ValueError(f"{row['key']} opens before {earlier} can finish. "
+                                     "List fixtures sharing a team in chronological order.")
+                previous[team] = (row["key"], settles)
     return config
