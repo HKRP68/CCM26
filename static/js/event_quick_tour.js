@@ -33,7 +33,10 @@
     schedule.disabled = !custom;
     let count = teams.length * (teams.length - 1) / (mode.value === 'double' ? 1 : 2);
     if (custom) {
-      try { count = JSON.parse(schedule.value)?.length; } catch { count = 0; }
+      try {
+        const rows = JSON.parse(schedule.value);
+        count = Array.isArray(rows) ? rows.length : 0;
+      } catch { count = 0; }
     }
     const goals = format.value === 'ODI' ? '12 boundaries, 4 wickets' : '5 boundaries, 3 wickets';
     find('[data-summary]').textContent = (count ? count + (count === 1 ? ' match · ' : ' matches · ') : '') + 'Default goals — win, ' + goals;
@@ -52,7 +55,7 @@
         button.className = 'btn btn-ghost btn-sm';
         button.textContent = delta < 0 ? '↑' : '↓';
         button.setAttribute('aria-label', 'Move ' + name + (delta < 0 ? ' up' : ' down'));
-        button.disabled = !teams[i + delta] || Boolean(schedule.value.trim() || schedule.readOnly);
+        button.disabled = !teams[i + delta] || (mode.value === 'json' && Boolean(schedule.value.trim() || schedule.readOnly));
         button.onclick = () => {
           teams.splice(i + delta, 0, ...teams.splice(i, 1));
           draw();

@@ -48,14 +48,14 @@ class QuickTourTests(unittest.TestCase):
 
     def test_explicit_times_override_automatic_dates_and_grace(self):
         config = self.build([
-            dict(home=1, away=2, start="2027-02-02 00:00", end="2027-02-02 01:00"),
             dict(home=2, away=3, start="2027-02-01T17:30Z", end="2027-02-02T00:00+05:30"),
+            dict(home=1, away=2, start="2027-02-02 00:00", end="2027-02-02 01:00"),
         ])
         self.assertEqual(config["opens_at"], "2027-02-01T23:00")
         self.assertEqual(config["closes_at"], "2027-02-02T01:00")
         first, second = schedule.generate(config)
-        self.assertEqual(first["opens_at"], second["deadline"])
-        self.assertEqual(first["deadline"], "2027-02-01T19:30:00+00:00")
+        self.assertEqual(first["deadline"], second["opens_at"])
+        self.assertEqual(second["deadline"], "2027-02-01T19:30:00+00:00")
         self.assertEqual((first["grace"], second["grace"]), (0, 0))
 
     def test_mixed_schedule(self):
@@ -76,3 +76,27 @@ class QuickTourTests(unittest.TestCase):
             self.build([dict(home=1, away=2, start=match["start"])])
         with self.assertRaisesRegex(ValueError, "overlapping"):
             self.build([match, dict(match, away=3)])
+
+    def test_out_of_order_windows_for_a_shared_team_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "chronological order"):
+            self.build([
+                dict(home=1, away=2, start="2027-02-02 00:00", end="2027-02-02 01:00"),
+                dict(home=2, away=3, start="2027-02-01 23:00", end="2027-02-02 00:00"),
+            ])
+
+    def test_independent_teams_need_not_be_in_date_order(self):
+        config = dict(kind="live", timezone="Asia/Kolkata", fixture_overrides={},
+                      schedule=dict(preset="round_robin", seed=None, round_spacing_days=1,
+                                    window_hours=20, grace=30, fixtures_per_day=24,
+                                    playing_days=list(range(1, 8)), blackouts=[]))
+        copied = {"teams": [dict(key=k, name=k.upper(), players=[i]) for i, k in enumerate("abcd", 1)]}
+        rows = [
+            dict(home=1, away=2, start="2027-02-02 18:00", end="2027-02-02 21:00"),
+            dict(home=3, away=4, start="2027-02-01 18:00", end="2027-02-01 21:00"),
+        ]
+        prepared = prepare(config, copied, list("abcd"), "json", json.dumps(rows), "T20")
+        self.assertEqual([f["round"] for f in schedule.generate(prepared)], [1, 1])
+
+    def test_extreme_offset_reports_validation_error(self):
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            self.build([dict(home=1, away=2, start="9999-12-31T23:00Z", end="9999-12-31T23:01Z")])
