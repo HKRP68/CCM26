@@ -361,6 +361,41 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                 message = str(exc) if isinstance(exc, ValueError) else "Check the event fields and ensure the slug is unique."
                 return _screen(db, error=message), 400
 
+    @app.route("/events/studio/quick-tour", methods=["POST"])
+    @login_required
+    def admin_event_quick_tour():
+        from secrets import token_hex
+        from services.event_quick_tour import prepare
+
+        if request.content_length and request.content_length > MAX_CONFIG * 4:
+            abort(413)
+        with get_session() as db:
+            try:
+                form = request.form
+                league = form.get("league", type=int)
+                if not league or not 0 < league <= 2147483647:
+                    raise ValueError("Select a Challenge League.")
+                copied = studio.copied_teams(db, league)
+                if len(copied["teams"]) < 2:
+                    raise ValueError("Select a league with at least two active teams.")
+                if form.get("action") == "teams":
+                    return {"teams": [{"key": t["key"], "name": t["name"], "count": len(t["players"])}
+                                      for t in copied["teams"]], "snapshot": studio.digest(copied)}
+                if form.get("action") != "draft" or form.get("snapshot") != studio.digest(copied):
+                    raise ValueError("League data changed. Reload the teams and check their order.")
+                config = prepare(studio.defaults(), copied, form.getlist("order"), form.get("mode"),
+                                 form.get("schedule", ""), form.get("format"))
+                config = studio.generate(studio.normalize(config), "schedule")
+                if len(json.dumps(config)) > MAX_CONFIG:
+                    raise ValueError("Tour exceeds the editor size limit. Try fewer matches.")
+                event = studio.create(db, form.get("name"), "tour-" + token_hex(6), _actor(), config)
+                target = url_for("admin_event_studio_detail", event_id=event.id, step="publish")
+                db.commit()
+                return {"url": target}
+            except (ValueError, IntegrityError) as exc:
+                db.rollback()
+                return {"error": str(exc) if isinstance(exc, ValueError) else "Could not save this draft."}, 400
+
     @app.route("/events/studio/players")
     @login_required
     def admin_event_studio_players():

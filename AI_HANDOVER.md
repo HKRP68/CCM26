@@ -1,3 +1,8 @@
+## 2026-12-21 Quick Tour draft creation
+- services/event_quick_tour.py validates team order, schedules and three goals per match. services/event_studio_admin.py previews the league and saves a fixture-scored draft only after checking the snapshot.
+- Baseline python -m compileall -q services && node --check static/js/event_studio_admin.js passed on GitHub-fetched modules. After changes compileall passed. PYTHONPATH=/tmp python inline smoke using extracted studio.defaults and actual schedule.generate produced 6/12/1 fixtures for four teams single/double/custom. No known new bugs. Flask, SQLAlchemy and pytest unavailable for integration here.
+- Next add the creation panel, JS and regression tests.
+
 ## 2026-12-21 — Classic edge cases and review handoff
 
 - services/cipl_match.py counts a partial first-half over towards a Classic
