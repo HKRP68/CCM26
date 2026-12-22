@@ -837,6 +837,9 @@ async def _switch_mode(update, context, mode):
     if cp._super_over_active(context, mid):
         await msg.reply_text("🔥 A Super Over is on — finish it where it is.")
         return
+    if mode == "app" and state.get("ispl"):
+        await msg.reply_text("ISPL captain decisions are played in Telegram chat.")
+        return
     if mode == "app" and not cp._miniapp_row(state):
         await msg.reply_text("📱 The Mini App isn't available on this bot right now.")
         return

@@ -1267,6 +1267,8 @@ async def _recover_from_error(context, mid, where):
 def _idle_actor(state, expected):
     """Return (idle_uid, idle_tg, idle_name, win_uid, win_tg, win_name) for a
     live-match timeout, based on whose turn it is to act."""
+    if expected == A_PICK_CIPL_BOWLER and state.get("ispl") and cipl_match.ispl.needs_call(state):
+        expected = A_PICK_BAT_APPROACH
     if expected == A_PICK_CONCUSSION:
         incident = medical.pending(state) or {}
         if str(incident.get("user_id")) == str(state.get("bat_team_id")):
@@ -1420,6 +1422,13 @@ async def _on_timeout(context):
             except Exception:
                 logger.exception("cipl timeout re-prompt failed for match %s", mid)
                 _arm_timer(context, mid, expected)
+            return
+        if expected == A_PICK_CIPL_BOWLER and state.get("ispl") and cipl_match.ispl.needs_call(state):
+            try:
+                cipl_match.ispl.call(state)
+                await _prompt_bowler(context, mid, state, first=True)
+            except Exception:
+                await _recover_from_error(context, mid, "ISPL default challenge")
             return
         if expected == A_PICK_CONCUSSION:
             try:
@@ -2930,6 +2939,9 @@ def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
     prompt = [["🎳 ", _rich_mention(state, state['bowl_user_tg']),
                f", pick your bowler for {_unit_word(state)} "
                f"{state['current_over']}:"]]
+    if state.get("ispl"):
+        from handlers.ispl import status
+        prompt.extend(status(state))
     if only_part_timers:
         prompt.append(R.italic(emergency))
     # extra_prompt lets a caller lead the prompt block with its own lines — 3TC
@@ -2971,6 +2983,10 @@ async def _prompt_bowler(context, mid, state=None, first=False):
             logger.exception("Could not schedule optional record watch for %s",mid)
     if not first:
         await _delete_prev_over(context, state, retain_commentary=True)
+    if state.get("ispl"):
+        from handlers.ispl import before_bowler
+        if await before_bowler(context, mid, state):
+            return
     if (cipl_match.odi_approach.is_odi(state) and not cipl_match.eligible_bowlers(state)):
         await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
         await context.bot.send_message(
@@ -3049,6 +3065,10 @@ async def _bot_take_the_ball(context, mid, state):
     # loop while every other live match waits its turn.
     await _bot_consider_impact(context, mid, state)
     bowler = await asyncio.to_thread(bot_captain.pick_bowler, state)
+    if state.get("ispl"):
+        legal = cipl_match.eligible_bowlers(state)
+        if bowler not in legal:
+            bowler = legal[0] if legal else None
     if bowler is None and cipl_match.odi_approach.is_odi(state):
         await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
         await context.bot.send_message(
@@ -3107,6 +3127,12 @@ def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
         ["🎳 Bowler: ", R.bold(bowler), note],
         [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"],
     ]
+    if state.get("ispl"):
+        from handlers.ispl import button as street_button, status
+        prompt.extend(status(state))
+        if cipl_match.ispl.available(state, batting):
+            label = "Use batting powerplay" if batting else "Use tape ball"
+            rows.insert(0, [street_button(state, label, "pp" if batting else "tape")])
     info = cipl_match.odi_approach.advice(state, batting)
     if info:
         plan = info["recommended"]
@@ -3197,7 +3223,7 @@ async def _maybe_rain(context, mid, state):
     surface — the chase, the phases, the quota, the par curve — follows from
     it.
     """
-    if not rain.due(state):
+    if state.get("ispl") or not rain.due(state):
         return None
     try:
         from engine.sim.rng import SimRng
@@ -5336,6 +5362,10 @@ def _render_over_summary(state, summary):
 def completed_over_card(state, summary, *, commentary=None):
     """The recap shown between Approach pickers in both competitions."""
     lines = [_render_over_summary(state, summary), _rate_line_html(state)]
+    if state.get("ispl"):
+        data = cipl_match.ispl.innings(state)
+        if data["challenge"].get("over") == summary["over_no"] or "9" in summary["over_timeline"]:
+            lines.append(cipl_match.ispl.recap(data))
     comparison = _comparison_collapsible_html(state)
     if comparison:
         lines.append(comparison)
@@ -6480,6 +6510,8 @@ def _captain_review_card_line(session, tm):
 
 def _completion_text(state, result, result_line, prize_info=None, injury_news=""):
     body = _innings_scorecard(state, innings_label='2nd Innings')
+    if state.get("ispl"):
+        body += "\n" + cipl_match.ispl.report(state["street"])
     costly = _costliest_drop_line(state)
     if costly:
         body += f"\n{costly}"
@@ -7397,6 +7429,8 @@ def _summary_caption(state, result_line):
     match. Never raises: a caption is not worth losing the card over.
     """
     lines = [f"🏆 <b>Match Summary</b> — {result_line}"]
+    if state.get("ispl"):
+        lines.append(cipl_match.ispl.report(state["street"]))
     try:
         stadium = state.get("stadium")
         if stadium:
@@ -7596,6 +7630,10 @@ def cipl_summary_payload(state, result):
         "inn1_logo_url": crests.get(inn1_team),
         "inn2_logo_url": crests.get(inn2_team),
     }
+    if state.get("ispl"):
+        payload["ispl"] = state["street"]
+        payload["inn1_user_id"] = state.get("inn1_bat_team_id")
+        payload["inn2_user_id"] = state.get("bat_team_id")
     payload.update(state.get("broadcast_event") or {})
     if payload["tournament_id"] or payload.get("broadcast_tournament_id"):
         payload.update(state.get("broadcast_captains") or {})

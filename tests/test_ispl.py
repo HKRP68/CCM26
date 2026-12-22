@@ -106,3 +106,50 @@ def test_live_engine():
         assert sum(b["runs"] for b in s["bat_stats"].values()) + s["extras_total"] == s["total_runs"]
         if i == 1:
             cm.end_first_innings(s)
+
+
+def test_decisions_and_restart():
+    from handlers import ispl as ui
+    from handlers import cipl_play as cp
+    from services import cipl_picks
+    s = match()
+    s.update(current_over=6)
+    assert cp._idle_actor(s, cp.A_PICK_CIPL_BOWLER)[1] == 101
+    with pytest.raises(ValueError, match="batting captain"):
+        cipl_picks.validate(s, cp.A_PICK_CIPL_BOWLER, cipl_picks.PICK_BOWLER, 40)
+    for action, value in (("over", 6), ("bowler", 40), ("target", 20)):
+        _, rows = ui.challenge_card(s)
+        assert any(b.callback_data.endswith(f"_{action}_{value}") for row in rows for b in row)
+        ui.decide(s, action, value)
+        s = json.loads(json.dumps(s))
+    assert cp._idle_actor(s, cp.A_PICK_CIPL_BOWLER)[1] == 102
+    assert ispl.pending(s)
+    with pytest.raises(ValueError):
+        ui.decide(s, "tape", 1)
+    s["current_bowler"] = cm.eligible_bowlers(s)[0]
+    from telegram import InlineKeyboardButton
+    for bat in (True, False):
+        text, rows, _ = cp.approach_prompt(s, bat, lambda l, v: InlineKeyboardButton(l, callback_data=str(v)))
+        assert ("cipl_isp_" in rows[0][0].callback_data) == bat
+        assert "ISPL" in text
+    assert "ISPL" in cp._summary_caption(s, "Test")
+
+
+async def test_bot_and_timeout_card():
+    from handlers import cipl_play as cp, ispl as ui
+    from unittest.mock import AsyncMock
+    s = match()
+    s.update(current_over=6)
+    with patch.object(cp, "_mark_prompt_delivered", new_callable=AsyncMock) as mark, \
+            patch.object(cp, "_edit_action_message", new_callable=AsyncMock):
+        await cp._prompt_bowler(None, 42, s, first=True)
+        mark.assert_awaited_once_with(None, 42, s, True, cp.A_PICK_CIPL_BOWLER)
+    with patch.object(cp, "_bot_bats", return_value=True):
+        assert not await ui.before_bowler(None, 42, s)
+        assert ispl.innings(s)["challenge"]["over"] == 7
+
+
+def test_super_over_replayed_despite_boundaries():
+    from handlers import super_over as so
+    with patch.object(so, "_innings_totals", side_effect=[(6, 0, 1, 0), (6, 0, 0, 1)]):
+        assert so._decide_super_over({"main_state": match()}, 1, 2) == (None, None, "tie")

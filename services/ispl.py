@@ -131,3 +131,8 @@ def recap(data):
         line += (f' · 50/50 O{c["over"]} · {c["actual"]}/{c["target"]}'
                  f' ({c["adjustment"]:+d}) → {c["actual"] + c["adjustment"]}')
     return line
+
+
+def report(street):
+    return "ISPL · Street T10\n" + "\n".join(
+        f'Innings {i} · {recap(street[i])}' for i in ("1", "2") if i in street)

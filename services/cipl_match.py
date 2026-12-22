@@ -132,6 +132,8 @@ def uses_t20_realism(state, engine_format):
 
 
 def format_label(state):
+    if state.get("ispl"):
+        return "ISPL · Street T10"
     if odi_approach.is_odi(state):
         overs = int(state.get("overs") or FORMAT_SPECS["ODI"]["units"])
         if overs == FORMAT_SPECS["ODI"]["units"]:

@@ -153,6 +153,7 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "odirec_",
     "cipl_coin_",
     "cipl_toss_",
+    "cipl_isp_",
     "cipl_bowler_",
     "cipl_bowlapp_",
     "cipl_batapp_",

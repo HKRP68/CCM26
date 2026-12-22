@@ -40,6 +40,8 @@ def validate(state, next_action, kind, value):
             and cipl_match.awaiting_new_batsman(state)):
         raise ValueError("The over is already in progress.")
     if kind == PICK_BOWLER:
+        if state.get("ispl") and cipl_match.ispl.needs_call(state):
+            raise ValueError("The batting captain is calling the 50/50 over.")
         for player in cipl_match.eligible_bowlers(state):
             if player["roster_id"] == value:
                 return player

@@ -2035,6 +2035,8 @@ def _decide_super_over(so, first_uid, second_uid, chase_won=False):
         return first_uid, second_uid, "runs"
     if int(so.get('main_state', {}).get('_planned_super_overs') or 0) >= 2 and so.get('so_number') == 1:
         return None, None, "tie"
+    if (so.get("main_state") or {}).get("ispl"):
+        return None, None, "tie"
     if f_six != s_six:
         return ((first_uid, second_uid, "sixes") if f_six > s_six
                 else (second_uid, first_uid, "sixes"))

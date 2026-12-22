@@ -1,3 +1,8 @@
+## 2026-12-23 — ISPL captain decisions and recovery
+- handlers/ispl.py, bot.py, services/button_access.py add captain-only match callbacks. handlers/cipl_play.py and services/cipl_picks.py gate the timeout, reserve the challenge turn and save each choice. handlers/cipl_pause.py keeps play in chat. services/ispl.py and services/cipl_match.py label the cards and recap. handlers/super_over.py replays tied ISPL rounds. tests/test_ispl.py covers cards, decisions and ties.
+- Same local SQLite and pytest-asyncio setup below. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_ispl.py tests/test_cipl_approach.py tests/test_scorecard_delivery.py passed 190. python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_ispl.py tests/test_super_over_boundaries_v3.py passed 19.
+- No known new failures. Not live-tested. Next register start commands in bot.py, thread ISPL into the two draft types, then add rankings and test launch paths.
+
 ## 2026-12-23 — ISPL engine
 - services/ispl.py stores each innings' tape, PP and 50/50 decisions. services/cipl_match.py applies them, accounts for crowd nines and defers chase settlement. tests/test_ispl.py checks scoring, saves, quotas and a full simulation.
 - Local only. pip install 'pytest-asyncio<1' 'pytest<9' with project dependencies. export PYTHONPATH=$PWD:$PWD/../deps DATABASE_URL=sqlite:///$PWD/../ispl.db BOT_TOKEN=1234:test
