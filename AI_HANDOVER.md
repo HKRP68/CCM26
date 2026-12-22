@@ -6010,3 +6010,45 @@ that raises it after over 5 of each ISPL innings; handler UI in
 `handlers/cipl_play.py`; store `state["fifty50"]`; resolve with
 `ispl_rules.fifty50_adjustment(...)` as team extras after the chosen over, with
 the challenged bowler forced and tape suppressed for that over.
+
+### ISPL step 3 — 50-50 over engine resolution + ISPL match state
+
+The faithful 50-50 resolution now runs in the interactive engine; the UI to
+*capture* the challenge is the next step. `build_cipl_state(..., ispl=True)`
+makes a 10-over Approach match an ISPL match.
+
+- `services/cipl_match.py`:
+  - `build_cipl_state` gains `ispl=False`; when true the state carries
+    `ispl=True`, `match_format="ISPL"`, and the per-innings ISPL decision state
+    `tape_overs=[]`, `fifty50=None`, `batting_pp=None` (ball_format stays "T20"
+    for the ordinary 6-ball over structure).
+  - After an over completes, if it was the designated 50-50 over
+    (`state["fifty50"]["over"] == current_over`), apply
+    `ispl_rules.fifty50_adjustment(over_runs, target)` to `total_runs` and
+    `extras_total` (clamped ≥0), mark it resolved and record
+    over_runs/adjustment/met. Personal batting/bowling figures are untouched.
+  - Tape hook now also excludes the 50-50 over (§59a-iii).
+  - Over summary carries `fifty50` / `tape_ball` / `nines` for the card.
+- `tests/test_ispl_engine.py` — **new**, 7 integration tests driving
+  `simulate_over`: 50-50 met (+10 extras, personal untouched), miss (-6),
+  1-run→0, resolve only on the designated over, 6→9 upgrade (credits batter,
+  nines tally, no strike change, not a six), tape over flagged, tape suppressed
+  on the 50-50 over.
+
+NOTE on the innings break: `tape_overs`/`fifty50`/`batting_pp` must be RESET for
+innings 2 — not yet done (the innings-break reset lives in handlers/cipl_play.py
+transition code, wired in the handler step). The engine reads these keys; a
+fresh innings 2 needs them cleared.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_cipl_approach.py tests/test_cipl_drama.py
+tests/test_batting_milestone_balls.py tests/test_sim_match.py
+--asyncio-mode=auto` → 169 passed.
+
+**Next step (exact).** Batting-powerplay phase effect (over scores as a
+powerplay over when `batting_pp == current_over`), then the interactive handler
+UI in handlers/cipl_play.py: the strategic-timeout 50-50 screen (target + bowler
++ over 6/7/8, forced over 8 if declined), the tape-over toggle on the bowler
+screen (min1/max2, auto-force), and the batting-PP toggle on the batting screen
+(overs 3-9, forced over 9). Reset the ISPL per-innings state at the innings
+break. Then AI decisions, /ispl + /isplbot + /sim ISPL, and surfacing.
