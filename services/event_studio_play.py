@@ -581,11 +581,7 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
         reward_config = rules.fixture_rules(config, game.fixture_key)["rewards"]
         bundle = reward_config.get(game.tier, {}).get(source_outcome, {})
         _entitle(db, entry, game, game.fixture_key, bundle, expires, track_zero=config["kind"] != "live")
-    if config.get("event_missions"):
-        studio.lock(db, StudioEnrollment, entry.id)
-        for mission in missions.event_progress(config, entry.team_key, _game_rows(db, entry)):
-            if mission["met"] and mission.get("reward"):
-                _entitle(db, entry, game, "mission:" + mission["id"], mission["reward"], expires)
+    _entitle_missions(db, entry, config, expires)
     if config["milestones"]:
         studio.lock(db, StudioEnrollment, entry.id)
         earned_stars = _stars(db, entry, config)
@@ -593,6 +589,24 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
             if earned_stars >= row["stars"]:
                 _entitle(db, entry, game, f'milestone:{row["stars"]}', row.get(game.tier, {}), expires,
                          track_zero=True)
+
+
+def _entitle_missions(db, entry, config, expires):
+    if not config.get("event_missions"):
+        return
+    studio.lock(db, StudioEnrollment, entry.id)
+    db.flush()
+    rows = _game_rows(db, entry)
+    # Use a completed personal game for provenance and its pinned reward tier,
+    # including when the last playoff slot resolves without this user.
+    last = next((game for game, result in reversed(rows)
+                 if entry.team_key in (game.home, game.away)
+                 and result is not None and result.kind == "completed"), None)
+    if last is None:
+        return
+    for mission in missions.event_progress(config, entry.team_key, rows):
+        if mission["met"] and mission.get("reward"):
+            _entitle(db, entry, last, "mission:" + mission["id"], mission["reward"], expires)
 
 
 def _entitle(db, entry, game, source, bundle, expires, *, track_zero=False):
@@ -926,6 +940,8 @@ def run_due(db, game_id, now, *, over_budget=8):
         game.due_at = game.deadline if entry.team_key in slots else game.opens_at
         if entry.team_key in slots:
             notices.enqueue(db, game, config, now)
+        elif config.get("event_missions"):
+            _entitle_missions(db, entry, config, event.closes_at + timedelta(days=config["claim_days"]))
     if entry.team_key in (game.home, game.away):
         if _ladder(config) and _earlier_pending(db, entry, config, _fixture(config, game.fixture_key)):
             game.retry_at = now + timedelta(seconds=20)

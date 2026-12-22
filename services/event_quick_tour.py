@@ -191,7 +191,10 @@ def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=Non
         last = max(schedule.utc_instant(row["deadline"], config["timezone"]) for row in timed)
         if last - first > timedelta(days=365):
             raise ValueError("Match windows must fit within 365 days.")
-        start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
+        try:
+            start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
+        except OverflowError as exc:
+            raise ValueError("Schedule dates are out of range.") from exc
     if start is None:
         start = datetime.combine(datetime.now(zone).date() + timedelta(days=1), datetime.min.time()).replace(hour=9)
     config["opens_at"] = start.isoformat(timespec="minutes")
@@ -201,7 +204,17 @@ def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=Non
         rows = schedule.generate(config)
     except OverflowError as exc:
         raise ValueError("Schedule dates are out of range.") from exc
-    end = max(schedule.utc_instant(row["deadline"], config["timezone"]) +
-              timedelta(minutes=row["grace"]) for row in rows)
-    config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    previous = {}
+    for row in sorted(rows, key=lambda row: (row["round"], row["key"])):
+        opens = schedule.utc_instant(row["opens_at"], config["timezone"])
+        for team in (row["home"], row["away"]):
+            if team in previous and opens < previous[team][0]:
+                raise ValueError(f'{row["key"]}: match window precedes {previous[team][1]} for {team}. Put earlier matches first.')
+            previous[team] = (opens, row["key"])
+    try:
+        end = max(schedule.utc_instant(row["deadline"], config["timezone"]) +
+                  timedelta(minutes=row["grace"]) for row in rows)
+        config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    except OverflowError as exc:
+        raise ValueError("Schedule dates are out of range.") from exc
     return config

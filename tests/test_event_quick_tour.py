@@ -48,14 +48,14 @@ class QuickTourTests(unittest.TestCase):
 
     def test_explicit_times_override_automatic_dates_and_grace(self):
         config = self.build([
-            dict(home=1, away=2, start="2027-02-02 00:00", end="2027-02-02 01:00"),
-            dict(home=2, away=3, start="2027-02-01T17:30Z", end="2027-02-02T00:00+05:30"),
+            dict(home=1, away=2, start="2027-02-01T17:30Z", end="2027-02-02T00:00+05:30"),
+            dict(home=2, away=3, start="2027-02-02 00:00", end="2027-02-02 01:00"),
         ])
         self.assertEqual(config["opens_at"], "2027-02-01T23:00")
         self.assertEqual(config["closes_at"], "2027-02-02T01:00")
         first, second = schedule.generate(config)
-        self.assertEqual(first["opens_at"], second["deadline"])
-        self.assertEqual(first["deadline"], "2027-02-01T19:30:00+00:00")
+        self.assertEqual(first["deadline"], second["opens_at"])
+        self.assertEqual(second["deadline"], "2027-02-01T19:30:00+00:00")
         self.assertEqual((first["grace"], second["grace"]), (0, 0))
 
     def test_mixed_schedule(self):
@@ -76,3 +76,12 @@ class QuickTourTests(unittest.TestCase):
             self.build([dict(home=1, away=2, start=match["start"])])
         with self.assertRaisesRegex(ValueError, "overlapping"):
             self.build([match, dict(match, away=3)])
+
+    def test_inverted_shared_team_windows(self):
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            self.build([dict(home=1, away=2, start="2027-02-02 10:00", end="2027-02-02 11:00"),
+                        dict(home=2, away=3, start="2027-02-01 10:00", end="2027-02-01 11:00")])
+
+    def test_timezone_overflow_is_validation_error(self):
+        with self.assertRaises(ValueError):
+            self.build([dict(home=1, away=2, start="9999-12-31T23:00Z", end="9999-12-31T23:01Z")])
