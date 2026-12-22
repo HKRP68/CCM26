@@ -112,3 +112,34 @@ async def test_prize_command(entrants):
     text = update.effective_message.reply_text.await_args.args[0]
     assert "Ultimate Legend Pack" in text and "Mixed Pack" in text
     assert H._callback("rw26:prizes:1001:0", 1001) == ("prizes", 0)
+
+
+async def test_frozen_prize_command_pending_then_paid(entrants, monkeypatch):
+    from handlers import rewind as H
+    from test_rewind_telegram import _update, _context
+    monkeypatch.setattr(H, "_now", lambda: CLOSE)
+    assert S.run(P.settle, CLOSE) == list(range(1, 9))
+    update = _update(tg=1009)
+    await H.command(update, _context("prizes"))
+    text = update.effective_message.reply_text.await_args.args[0]
+    assert "Mixed Pack (pending)" in text
+    assert "Some prizes are still pending." in text
+    assert "Open paid prizes using /openpack." in text
+    assert "Awarded to pack inventory." not in text
+    with entrants.begin() as db:
+        db.add(Pack(slot_number=6, name="Mixed Pack"))
+    assert S.run(P.settle, CLOSE) == [9, 10]
+    update = _update(tg=1009)
+    await H.command(update, _context("prizes"))
+    text = update.effective_message.reply_text.await_args.args[0]
+    assert "Some prizes are still pending." not in text
+    assert "Awarded to pack inventory." in text
+    assert "Open paid prizes using /openpack." in text
+
+
+@pytest.mark.parametrize("rows", [[], [(1, "Captain", 9, 25, "Ultimate Legend Pack", False)]])
+def test_frozen_prize_board_without_paid_winners(rows):
+    card = V.prizes(1001, True, rows, CLOSE)
+    assert "/openpack" not in card.html
+    assert "Awarded to pack inventory." not in card.html
+    assert ("Some prizes are still pending." in card.html) == bool(rows)
