@@ -11,6 +11,7 @@ from engine.approach_modifiers import BATTING_APPROACHES, BOWLING_APPROACHES
 from services import bot_captain as captain, cipl_match as match, cipl_picks as picks, pitch_report
 from services.match_state_store import A_INNINGS_BREAK
 from services.event_studio_rules import FORMATS, evaluate
+from services import event_studio_missions as missions
 
 
 class EventMatchContext(TypedDict):
@@ -466,7 +467,10 @@ def news_facts(state):
             "hat_tricks": hat_tricks}
 
 
-def objective_progress(config, state, team, *, won=False):
+def objective_progress(config, state, team, *, won=False, final=False):
+    if any(row["key"] in missions.MATCH for row in config["objectives"]):
+        return missions.game_values(config["objectives"], state, team, won, final,
+                                    match.balls_bowled(state), match.total_balls(state))
     moment = state.get("event_moment")
     if moment:
         inclusive = moment.get("objective_baseline") == "inclusive"
@@ -493,7 +497,7 @@ def objective_progress(config, state, team, *, won=False):
 def objectives(config, state, team, status, winner):
     moment = state.get("event_moment")
     values = objective_progress(config, state, team,
-                                won=status == "success" if moment else winner == team)
+                                won=status == "success" if moment else winner == team, final=True)
     stars = (1 if moment and status == "success" else 0) + sum(value["met"] for value in values)
     return {"objectives": values, "stars": 0 if moment and status != "success" else stars}
 

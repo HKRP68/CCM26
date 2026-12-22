@@ -1,3 +1,8 @@
+## 2026-12-22 — Quick Tour missions (implementation checkpoint)
+- Added pure mission validation and match/campaign evaluators in services/event_studio_missions.py, extended rules and fixture-specific team selection, integrated official match scoring and publish squad checks.
+- Baseline six Quick Tour unittest tests, Python compile, Jinja parse and JS syntax passed on fetched PR branch. After checkpoint python -m compileall -q services and python -m unittest discover -s tests -p test_event_quick_tour.py passed 6. Flask and SQLAlchemy unavailable here. No live DB writes.
+- Next: wire Quick Tour JSON and difficulty, event reward entitlements, progress UI and focused tests. No production merge/deploy. No known new failures.
+
 ## 2026-12-21 Quick Tour match dates
 - services/event_quick_tour.py reads optional start/end pairs (IST or explicit offset), computes tour bounds and sets zero grace for fixed deadlines. Existing automatic fixtures retain their grace. templates/admin_event_studio.html and static/js/event_quick_tour.js explain the fields and generate dated examples. tests/test_event_quick_tour.py covers invalid times, overlap, mixed timing and contiguous matches.
 - python -m unittest discover -s tests -p test_event_quick_tour.py passed 6. node --check static/js/event_quick_tour.js && node /tmp/check.cjs passed with mocked DOM. /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed.

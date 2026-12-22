@@ -2,6 +2,8 @@
 
 from math import floor
 
+from services import event_studio_missions as missions
+
 ASSETS = {"coins": "total_coins", "gems": "total_gems", "quest_points": "quest_points"}
 STUDIO_ENGINE = "approach-t20-v1"
 FORMATS = {"T20": {"overs": 20, "engine": STUDIO_ENGINE},
@@ -13,6 +15,7 @@ OBJECTIVES = {
     "wickets": ("Take wickets", 10),
     "runs": ("Score runs", 600),
 }
+OBJECTIVES.update(missions.MATCH)
 RESULTS = ("win", "loss", "tie", "success")
 TIERS = ("free", "diamond")
 
@@ -44,10 +47,15 @@ def validate_objectives(config):
         raise ValueError("Choose up to four Moment extras or five full-match objectives.")
     seen = set()
     for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("key"), str):
+            raise ValueError("Invalid objective.")
         key = row["key"]
-        if key not in OBJECTIVES or key in seen:
+        identity = (key, row.get("player_id")) if key in missions.PLAYER and type(row.get("player_id")) is int else key
+        if key not in OBJECTIVES or identity in seen:
             raise ValueError(f"Unsupported or duplicate objective {key}.")
-        integer(row["threshold"], key, 1, OBJECTIVES[key][1])
+        integer(row.get("threshold"), key, 1, OBJECTIVES[key][1])
+        if key in missions.MATCH:
+            missions.validate_match(row, config)
         moment = config["moment"] if is_moment(config) else None
         inclusive = moment and moment.get("objective_baseline") == "inclusive"
         window = ((moment["overs"] + (moment["start_over"] if inclusive else 0)) * 6
@@ -63,7 +71,7 @@ def validate_objectives(config):
                      "boundaries": window, "wickets": 10}
             if not inclusive and row["threshold"] > reach[key]:
                 raise ValueError(f"{key} exceeds the Moment's configured opportunity.")
-        seen.add(key)
+        seen.add(identity)
 
 
 def evaluate(assignments, metrics, opportunities):
@@ -104,7 +112,7 @@ def fixture_rows(config):
     return {row["key"]: row for row in config["fixtures"] if isinstance(row.get("key"), str)}
 
 
-def fixture_rules(config, key, rows=None):
+def fixture_rules(config, key, rows=None, *, team=None):
     """The event's rules as they apply to one fixture.
 
     A fixture row carries its own drawn or authored ground, and an explicit
@@ -117,7 +125,10 @@ def fixture_rules(config, key, rows=None):
     overrides = config["fixture_overrides"].get(key)
     if not conditions and not overrides:
         return config
-    return {**config, **conditions, **(overrides or {})}
+    effective = {**config, **conditions, **(overrides or {})}
+    if team is not None and team in (overrides or {}).get("objectives_by_team", {}):
+        effective["objectives"] = overrides["objectives_by_team"][team]
+    return effective
 
 
 def liability(config):
@@ -133,7 +144,8 @@ def liability(config):
 
 def milestone_liability(config, asset):
     return sum(max(row.get(tier, {}).get(asset, 0) for tier in TIERS)
-               for row in config["milestones"])
+               for row in config["milestones"]) + sum(
+                   row.get("reward", {}).get(asset, 0) for row in config.get("event_missions", []))
 
 
 def _validate_bundle(bundle):
@@ -161,6 +173,7 @@ def _validate_tracks(rewards):
 
 
 def validate_rewards(config, *, require_budget=True):
+    missions.validate_events(config)
     for asset, limit in config["budget"].items():
         if asset not in ASSETS:
             raise ValueError(f"Unsupported reward asset {asset}.")
