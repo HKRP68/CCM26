@@ -220,7 +220,10 @@ def event_progress(config, team, rows):
     wins, scheduled, runs, wickets = set(), set(), Counter(), Counter()
     streak = best = centuries = sixes = perfect = team_runs = 0
     fifties = set()
-    undefeated = bool(personal)
+    # Locked playoff slots may still add a personal match. A finished league
+    # stage alone is not evidence that the campaign is undefeated.
+    bracket_pending = any((g.home is None or g.away is None) and r is None for g, r in rows)
+    undefeated = bool(personal) and not bracket_pending
     for game, result in personal:
         opponent = game.away if game.home == team else game.home
         scheduled.add(opponent)

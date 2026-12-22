@@ -7,7 +7,7 @@ from collections import defaultdict
 
 
 def phase(state):
-    if state.get("event_match_key"):
+    if state.get("event_match_key") or state.get("official_event"):
         from services.cipl_match import approach_phase
         return approach_phase(state)
     total = max(1, int(state.get('overs') or 20))

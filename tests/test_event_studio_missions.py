@@ -119,3 +119,27 @@ class TestMissions(unittest.TestCase):
         self.assertTrue(all(x["met"] for x in missions.event_progress(c,"mi",[(game,result)])))
         self.assertEqual(len(missions.event_progress(c,"csk",[(game,result)])),1)
         self.assertEqual(missions.catalog(c)[0]["team_name"],"Mumbai")
+
+    def test_undefeated_waits_for_bracket_and_ignores_nonparticipant(self):
+        config = self.build([{"home":1,"away":2}], ["undefeated"])
+        win = SimpleNamespace(kind="completed",winner="mi",detail={})
+        loss = SimpleNamespace(kind="completed",winner="csk",detail={})
+        games = [(SimpleNamespace(home="mi",away="csk"),win)]
+        playoff = SimpleNamespace(home=None,away=None)
+        games.append((playoff,None))
+        self.assertFalse(missions.event_progress(config,"mi",games)[0]["met"])
+        playoff.home,playoff.away="csk","rcb"
+        self.assertTrue(missions.event_progress(config,"mi",games)[0]["met"])
+        playoff.home="mi"
+        self.assertFalse(missions.event_progress(config,"mi",games)[0]["met"])
+        games[-1]=(playoff,loss)
+        self.assertFalse(missions.event_progress(config,"mi",games)[0]["met"])
+        games[-1]=(playoff,win)
+        self.assertTrue(missions.event_progress(config,"mi",games)[0]["met"])
+
+    def test_personal_odi_telemetry_powerplay_phase(self):
+        from services.record_telemetry import phase
+        state = dict(official_event=True, ball_format="ODI", overs=50, current_over=10)
+        self.assertEqual(phase(state), "powerplay")
+        state["current_over"] = 11
+        self.assertEqual(phase(state), "middle")

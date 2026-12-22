@@ -34,7 +34,7 @@
     schedule.disabled = !custom;
     let count = teams.length * (teams.length - 1) / (mode.value === 'double' ? 1 : 2);
     if (custom) {
-      try { const data = JSON.parse(schedule.value); count = (Array.isArray(data) ? data : data.matches)?.length; } catch { count = 0; }
+      try { const data = JSON.parse(schedule.value); const rows = Array.isArray(data) ? data : data?.matches; count = Array.isArray(rows) ? rows.length : 0; } catch { count = 0; }
     }
     const targets = format.value === 'ODI' ? {easy:[220,4], medium:[275,7], hard:[330,12]} :
       {easy:[140,4], medium:[170,7], hard:[200,12]};
@@ -56,7 +56,7 @@
         button.className = 'btn btn-ghost btn-sm';
         button.textContent = delta < 0 ? '↑' : '↓';
         button.setAttribute('aria-label', 'Move ' + name + (delta < 0 ? ' up' : ' down'));
-        button.disabled = !teams[i + delta] || Boolean(schedule.value.trim() || schedule.readOnly || event_missions.value.trim());
+        button.disabled = !teams[i + delta] || Boolean((mode.value === "json" && (schedule.value.trim() || schedule.readOnly)) || event_missions.value.trim());
         button.onclick = () => {
           teams.splice(i + delta, 0, ...teams.splice(i, 1));
           draw();
