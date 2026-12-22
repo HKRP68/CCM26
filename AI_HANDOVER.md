@@ -6150,3 +6150,47 @@ same no-fine treatment the new-batsman pick already gets).
 `tests/test_ispl_picks.py` +5 tests, including one that walks overs 1-10 and
 asserts every AI choice passes `validate()` — the property the timeout path
 depends on. 21 passed.
+
+### ISPL step 7 — interactive handler UI (the three special-over screens)
+
+The decision layer from step 5 is now driven by the live Approach handler, so a
+human captain actually sees and taps the ISPL choices in `/cipl`-style matches.
+
+- `handlers/cipl_play.py` — new ISPL section (after `_prompt_bat_approach`):
+  - Prompt builders `_prompt_f50_over`, `_prompt_f50_bowler`, `_prompt_tape_over`,
+    `_prompt_batting_pp`, each following the house pattern — bot-owned turns are
+    answered instantly with no keyboard and no timer, human turns render the
+    rows, `_edit_action_message`, then `_mark_prompt_delivered` (which sets
+    `next_action` and arms the inactivity clock). ISPL prompts always render in
+    chat: the Mini App has no screens for them yet.
+  - Flow glue `_ispl_before_over` / `_ispl_after_bowler` /
+    `_ispl_after_bowl_approach` inserted at the three seams of the per-over
+    chain, so the ISPL order is: over start → (50-50 strategic timeout before
+    over 6) → (challenged bowler forced on the 50-50 over) → bowler pick →
+    tape ball? → bowling plan → batting power-play? → batting plan → over.
+  - `_ispl_advance` resumes exactly where the chain was interrupted, so answering
+    a special-over prompt never re-asks an earlier one or skips a later one.
+  - `_ispl_auto` applies `services/ispl_ai` on timeout — no fine, no forfeit,
+    the same treatment the new-batsman pick gets.
+  - `_idle_actor` / `_pick_actor_error` / `_APP_TURN_TEXT` extended so the right
+    captain is named as on the clock and the wrong captain gets a clear refusal.
+  - Four callbacks: `cipl_f50over_callback` (`cipl_f50ov_`),
+    `cipl_f50bowler_callback` (`cipl_f50bw_`), `cipl_tape_callback`
+    (`cipl_tape_`), `cipl_battingpp_callback` (`cipl_bpp_`).
+- `bot.py` — registers those four `CallbackQueryHandler`s.
+- `services/cipl_match.py` — calls `ispl_rules.reset_innings_state` at the
+  innings break, so the second innings starts with its own 50-50 challenge, its
+  own tape-ball quota and its own batting power-play.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_cipl_approach.py
+tests/test_cipl_impact_player.py tests/test_cipl_no_rewind.py
+tests/test_match_stall_recovery.py tests/test_saved_matches.py
+--asyncio-mode=auto` → **253 passed**, 0 failed.
+
+**Next step (exact).** End-to-end interactive flow test modelled on
+`tests/test_bot_match_flow.py` (fake state store + fake Telegram bot, real
+`handlers.cipl_play` functions): assert the full ISPL chain stops at each human
+prompt and never runs the over early, that the bot answers its own side with no
+keyboard and no armed timer, and that the timeout path applies the AI default.
+Then `/ispl` + `/isplbot` entry points, `/sim ISPL`, and card surfacing.

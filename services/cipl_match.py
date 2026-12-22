@@ -3818,6 +3818,10 @@ def end_first_innings(state):
     state["bowl_stats"] = {str(p["roster_id"]): _new_bowl_stat() for p in state["bowl_xi"]}
 
     state["innings"] = 2
+    # ISPL: the 50-50 challenge, the tape-ball overs and the batting powerplay
+    # are per-innings, so the chasing side gets its own set (§55/§59).
+    if ispl_rules.is_ispl(state):
+        ispl_rules.reset_innings_state(state)
     state["current_over"] = 1
     state["current_ball"] = 0
     state["total_runs"] = 0

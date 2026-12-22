@@ -57,9 +57,15 @@ from services.match_state_store import (
     A_PICK_BAT_APPROACH,
     A_PICK_CIPL_NEW_BATSMAN,
     A_PICK_CONCUSSION,
+    A_PICK_F50_OVER,
+    A_PICK_F50_BOWLER,
+    A_PICK_TAPE_OVER,
+    A_PICK_BATTING_PP,
     A_COMPLETED,
 )
 from services import cipl_match
+from services import ispl_rules
+from services import ispl_ai
 from services import rain_interruption as rain
 from services import score_projection
 from services import impact_player
@@ -69,6 +75,7 @@ from services.cipl_picks import (
     PICK_ACTION as _PICK_ACTION, PICK_BAT_APPROACH, PICK_BOWL_APPROACH,
     PICK_BOWLER, PICK_NEW_BATSMAN, apply as apply_cipl_pick,
     human_picks_batsman as _human_picks_batsman, validate as validate_cipl_pick,
+    PICK_F50_OVER, PICK_F50_BOWLER, PICK_TAPE_OVER, PICK_BATTING_PP,
 )
 from services import rich_message as R
 from services.player_name_display import compact_match_player_names
@@ -1271,7 +1278,11 @@ def _idle_actor(state, expected):
         incident = medical.pending(state) or {}
         if str(incident.get("user_id")) == str(state.get("bat_team_id")):
             expected = A_PICK_BAT_APPROACH
-    if expected in (A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN):
+    if expected in (A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN,
+                    # ISPL: the batting captain owns the 50-50 challenge and
+                    # the batting powerplay (the tape ball is the bowling
+                    # side's, so it falls through to the default below).
+                    A_PICK_F50_OVER, A_PICK_F50_BOWLER, A_PICK_BATTING_PP):
         return (state.get("bat_team_id"), state.get("bat_user_tg"),
                 state.get("bat_team_name", "Batting side"),
                 state.get("bowl_team_id"), state.get("bowl_user_tg"),
@@ -1438,6 +1449,19 @@ async def _on_timeout(context):
                 await _send_in_batsman(context, mid, state, None)
             except Exception:
                 await _recover_from_error(context, mid, "auto new batsman")
+            return
+        if expected in _ISPL_ACTIONS:
+            # An ISPL tactical toggle. Nobody forfeits a match for not answering
+            # one: the AI's choice is applied and the over carries on.
+            _kind = {A_PICK_F50_OVER: PICK_F50_OVER,
+                     A_PICK_F50_BOWLER: PICK_F50_BOWLER,
+                     A_PICK_TAPE_OVER: PICK_TAPE_OVER,
+                     A_PICK_BATTING_PP: PICK_BATTING_PP}[expected]
+            try:
+                await _clear_action_reminder(context, state)
+                await _ispl_auto(context, mid, state, _kind)
+            except Exception:
+                await _recover_from_error(context, mid, "auto ISPL decision")
             return
         if turn is not None:
             try:
@@ -2882,7 +2906,17 @@ _APP_TURN_TEXT = {
     A_PICK_BOWL_APPROACH: "choose your bowling plan",
     A_PICK_BAT_APPROACH: "choose your batting plan",
     A_PICK_CIPL_NEW_BATSMAN: "pick your next batsman",
+    A_PICK_F50_OVER: "set your 50-50 over",
+    A_PICK_F50_BOWLER: "choose the bowler you challenge",
+    A_PICK_TAPE_OVER: "decide the tape-ball over",
+    A_PICK_BATTING_PP: "decide your batting powerplay",
 }
+
+#: The ISPL special-over decisions. They are always made in the chat — the Mini
+#: App has no screens for them — so an app-mode ISPL match drops to the chat
+#: card for these four turns only, and goes back to the app afterwards.
+_ISPL_ACTIONS = (A_PICK_F50_OVER, A_PICK_F50_BOWLER,
+                 A_PICK_TAPE_OVER, A_PICK_BATTING_PP)
 
 
 async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
@@ -2971,6 +3005,10 @@ async def _prompt_bowler(context, mid, state=None, first=False):
             logger.exception("Could not schedule optional record watch for %s",mid)
     if not first:
         await _delete_prev_over(context, state, retain_commentary=True)
+    # ISPL: the strategic timeout before over 6, and the forced bowler on the
+    # 50-50 over, both come before the ordinary bowler pick (§59b).
+    if ispl_rules.is_ispl(state) and await _ispl_before_over(context, mid, state):
+        return
     if (cipl_match.odi_approach.is_odi(state) and not cipl_match.eligible_bowlers(state)):
         await _ss(context, mid, state, next_action=A_PICK_CIPL_BOWLER)
         await context.bot.send_message(
@@ -3181,6 +3219,289 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
         delivered = False
     await _mark_prompt_delivered(context, mid, state, delivered,
                                  A_PICK_BAT_APPROACH)
+
+
+# ════════════════════════════════════════════════════════════════════
+# ISPL special overs — the 50-50 challenge, the tape-ball over and the
+# batting powerplay (services/ispl_rules.py, rulebook §55 / §59).
+#
+# These slot into the ordinary over flow:
+#
+#   over start ─┬─ 50-50 strategic timeout (once, before over 6)
+#               ├─ the 50-50 over: the challenged bowler is forced
+#               └─ bowler pick ─ tape-ball? ─ bowling plan ─ batting PP? ─
+#                  batting plan ─ the over is bowled
+#
+# Each helper returns True when it has taken the flow over, so the ordinary
+# step it displaced simply returns. The AI answers its own side's prompts, and
+# an unanswered prompt resolves the same way on the clock (see _on_timeout):
+# nobody forfeits a match over a tactical toggle.
+# ════════════════════════════════════════════════════════════════════
+
+
+def _ispl_find_player(xi, rid):
+    for player in (xi or []):
+        if player.get("roster_id") == rid:
+            return player
+    return None
+
+
+def _ispl_bot_owns(state, kind):
+    """True when the AI, not a human, answers this ISPL decision."""
+    from services.cipl_picks import ISPL_PICK_SIDE
+    side = ISPL_PICK_SIDE.get(kind)
+    return _bot_bats(state) if side == "bat" else _bot_bowls(state)
+
+
+def _ispl_ai_value(state, kind):
+    if kind == PICK_F50_OVER:
+        return ispl_ai.choose_fifty50_over(state)
+    if kind == PICK_F50_BOWLER:
+        return ispl_ai.choose_fifty50_bowler(state)
+    if kind == PICK_TAPE_OVER:
+        return ispl_ai.choose_tape_over(state)
+    return ispl_ai.choose_batting_pp(state)
+
+
+async def _ispl_auto(context, mid, state, kind):
+    """Apply the AI's choice for ``kind`` and carry the over flow on.
+
+    Used both for the bot's own turns and as the timeout default, so a human
+    who runs out of clock gets the move the AI would have played.
+    """
+    value = _ispl_ai_value(state, kind)
+    if kind == PICK_F50_BOWLER:
+        if value is None:
+            # Nobody left to challenge — treat it as a decline so the rulebook's
+            # forced over-8 challenge stands rather than stalling the match.
+            apply_cipl_pick(state, PICK_F50_OVER, 0)
+            await _ss(context, mid, state)
+            await _ispl_advance(context, mid, state, PICK_F50_OVER)
+            return
+        apply_cipl_pick(state, kind, value)
+    else:
+        apply_cipl_pick(state, kind, value)
+    await _ss(context, mid, state)
+    await _ispl_advance(context, mid, state, kind)
+
+
+async def _ispl_advance(context, mid, state, kind):
+    """Continue the over flow once an ISPL decision has been applied."""
+    if kind == PICK_F50_OVER:
+        f50 = state.get("fifty50") or {}
+        if not f50.get("forced") and f50.get("bowler_rid") is None:
+            await _ss(context, mid, state, next_action=A_PICK_F50_BOWLER)
+            await _prompt_f50_bowler(context, mid, state)
+            return
+        await _ispl_resume_over(context, mid, state)
+        return
+    if kind == PICK_F50_BOWLER:
+        await _ispl_resume_over(context, mid, state)
+        return
+    if kind == PICK_TAPE_OVER:
+        await _ss(context, mid, state, next_action=A_PICK_BOWL_APPROACH)
+        await _prompt_bowl_approach(context, mid, state)
+        return
+    if kind == PICK_BATTING_PP:
+        await _ss(context, mid, state)
+        await _prompt_bat_approach(context, mid, state)
+        return
+
+
+async def _ispl_resume_over(context, mid, state):
+    """Start the over proper once the 50-50 timeout has been dealt with."""
+    if await _ispl_force_fifty50_bowler(context, mid, state):
+        return
+    await _prompt_bowler(context, mid, state)
+
+
+async def _ispl_force_fifty50_bowler(context, mid, state):
+    """On the 50-50 over, put the challenged bowler on without asking (§59b).
+
+    Returns True when the bowler was forced and the flow moved on. If the named
+    bowler cannot legally bowl this over after all (they bowled the previous
+    one, or were replaced), the bowling captain picks as usual — the over still
+    carries the 50-50.
+    """
+    f50 = state.get("fifty50") or {}
+    rid = f50.get("bowler_rid")
+    if rid is None or not ispl_rules.is_fifty50_over(state):
+        return False
+    if state.get("current_bowler"):
+        return False
+    player = _ispl_find_player(cipl_match.eligible_bowlers(state), rid)
+    if player is None:
+        return False
+    state["current_bowler"] = player
+    await _ss(context, mid, state)
+    try:
+        await context.bot.send_message(
+            state["chat_id"],
+            f"🎯 <b>50-50 OVER</b> — over {f50.get('over')}. "
+            f"{html.escape(str(player.get('name')))} was challenged and must bowl it. "
+            f"Target: <b>{f50.get('target')}</b> runs.",
+            parse_mode="HTML")
+    except Exception:
+        logger.debug("ispl: 50-50 forced-bowler note failed", exc_info=True)
+    if await _ispl_after_bowler(context, mid, state):
+        return True
+    await _ss(context, mid, state, next_action=A_PICK_BOWL_APPROACH)
+    await _prompt_bowl_approach(context, mid, state)
+    return True
+
+
+async def _ispl_before_over(context, mid, state):
+    """The over-start gate: the strategic timeout, then the forced 50-50 bowler."""
+    if ispl_rules.fifty50_due(state):
+        await _ss(context, mid, state, next_action=A_PICK_F50_OVER)
+        await _prompt_f50_over(context, mid, state)
+        return True
+    return await _ispl_force_fifty50_bowler(context, mid, state)
+
+
+async def _ispl_after_bowler(context, mid, state):
+    """After the bowler is set: the tape-ball decision, if one is due."""
+    if not ispl_rules.is_ispl(state) or not ispl_rules.tape_due(state):
+        return False
+    if _ispl_bot_owns(state, PICK_TAPE_OVER):
+        await _ispl_auto(context, mid, state, PICK_TAPE_OVER)
+        return True
+    await _ss(context, mid, state, next_action=A_PICK_TAPE_OVER)
+    await _prompt_tape_over(context, mid, state)
+    return True
+
+
+async def _ispl_after_bowl_approach(context, mid, state):
+    """After the bowling plan: the batting-powerplay decision, if one is due."""
+    if not ispl_rules.is_ispl(state) or not ispl_rules.batting_pp_due(state):
+        return False
+    if _ispl_bot_owns(state, PICK_BATTING_PP):
+        await _ispl_auto(context, mid, state, PICK_BATTING_PP)
+        return True
+    await _ss(context, mid, state, next_action=A_PICK_BATTING_PP)
+    await _prompt_batting_pp(context, mid, state)
+    return True
+
+
+async def _ispl_send_prompt(context, mid, state, text, rows, action):
+    """Render one ISPL decision card in the chat and arm its clock.
+
+    Always the chat, even for an app-mode match: the Mini App has no screens
+    for these turns.
+    """
+    try:
+        await _edit_action_message(context, state, text, rows)
+        delivered = True
+    except Exception as exc:
+        _flag_chat_unreachable(state, exc)
+        logger.exception("ispl: %s prompt send failed for match %s", action, mid)
+        delivered = False
+    await _mark_prompt_delivered(context, mid, state, delivered, action)
+
+
+async def _prompt_f50_over(context, mid, state):
+    """Strategic timeout: which over carries the 50-50, or decline (§59b)."""
+    if _ispl_bot_owns(state, PICK_F50_OVER):
+        await _ispl_auto(context, mid, state, PICK_F50_OVER)
+        return
+    overs = ispl_rules.fifty50_selectable_overs(state)
+    rows = [[InlineKeyboardButton(f"Over {o}", callback_data=f"cipl_f50ov_{mid}_{o}")
+             for o in overs]]
+    rows.append([InlineKeyboardButton("✖️ Decline (over 8 is forced)",
+                                      callback_data=f"cipl_f50ov_{mid}_0")])
+    text = (
+        "⏱ <b>STRATEGIC TIMEOUT — 50-50 OVER</b>\n\n"
+        f"{_mention(state['bat_user_tg'], state.get('bat_team_name', 'Batting side'))}, "
+        "choose the over you take the 50-50 in, then the bowler you challenge.\n\n"
+        f"• Score <b>{ispl_rules.FIFTY50_MIN_TARGET}+</b> in that over and your side "
+        "gains <b>half the over's runs</b> on top.\n"
+        "• Fall short and you <b>lose half</b> of them.\n"
+        "• Either way it is team extras — nobody's personal figures change.\n\n"
+        "<i>Decline and over 8 becomes a compulsory 50-50 with the bowling "
+        "captain choosing who bowls it.</i>")
+    await _ispl_send_prompt(context, mid, state, text, rows, A_PICK_F50_OVER)
+
+
+async def _prompt_f50_bowler(context, mid, state):
+    """Which bowler is challenged for the 50-50 over (§59b)."""
+    if _ispl_bot_owns(state, PICK_F50_BOWLER):
+        await _ispl_auto(context, mid, state, PICK_F50_BOWLER)
+        return
+    eligible = ispl_rules.fifty50_eligible_bowlers(state)
+    if not eligible:
+        # Nobody eligible — fall back to the forced over-8 challenge.
+        apply_cipl_pick(state, PICK_F50_OVER, 0)
+        await _ss(context, mid, state)
+        await _ispl_advance(context, mid, state, PICK_F50_OVER)
+        return
+    rows, row = [], []
+    for player in eligible:
+        row.append(InlineKeyboardButton(
+            str(player.get("name")),
+            callback_data=f"cipl_f50bw_{mid}_{player['roster_id']}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    f50 = state.get("fifty50") or {}
+    text = (
+        f"🎯 <b>50-50 OVER — over {f50.get('over')}</b>\n\n"
+        f"{_mention(state['bat_user_tg'], state.get('bat_team_name', 'Batting side'))}, "
+        "challenge a bowler. Only bowlers who have bowled <b>at most one over</b> "
+        "(and no U19 player) can be challenged — they must bowl that over.\n\n"
+        f"Target: <b>{f50.get('target', ispl_rules.FIFTY50_MIN_TARGET)}</b> runs.")
+    await _ispl_send_prompt(context, mid, state, text, rows, A_PICK_F50_BOWLER)
+
+
+async def _prompt_tape_over(context, mid, state):
+    """Bowl this over with the tape ball? (§59a)"""
+    if _ispl_bot_owns(state, PICK_TAPE_OVER):
+        await _ispl_auto(context, mid, state, PICK_TAPE_OVER)
+        return
+    due = ispl_rules.tape_due(state)
+    used = ispl_rules.tape_overs_used(state)
+    rows = [[InlineKeyboardButton("🎾 Tape ball this over",
+                                  callback_data=f"cipl_tape_{mid}_1")]]
+    if due != "forced":
+        rows.append([InlineKeyboardButton("🏏 Normal ball",
+                                          callback_data=f"cipl_tape_{mid}_0")])
+    bowler = (state.get("current_bowler") or {}).get("name", "your bowler")
+    forced_line = ("\n\n<b>This is your last chance</b> — the tape-ball over is "
+                   "compulsory, so it has to be this one."
+                   if due == "forced" else "")
+    text = (
+        f"🎾 <b>TAPE-BALL OVER?</b> — over {ispl_rules.current_over(state)}\n\n"
+        f"{_mention(state['bowl_user_tg'], state.get('bowl_team_name', 'Bowling side'))}, "
+        f"{html.escape(str(bowler))} is bowling. The tape ball comes off the pitch "
+        "quicker — harder to time, but it carries when they connect.\n\n"
+        f"Used: <b>{used}/{ispl_rules.TAPE_MAX}</b> "
+        f"(at least {ispl_rules.TAPE_MIN} is compulsory).{forced_line}")
+    await _ispl_send_prompt(context, mid, state, text, rows, A_PICK_TAPE_OVER)
+
+
+async def _prompt_batting_pp(context, mid, state):
+    """Take the batting powerplay this over? (§55)"""
+    if _ispl_bot_owns(state, PICK_BATTING_PP):
+        await _ispl_auto(context, mid, state, PICK_BATTING_PP)
+        return
+    due = ispl_rules.batting_pp_due(state)
+    rows = [[InlineKeyboardButton("🚀 Take the batting powerplay",
+                                  callback_data=f"cipl_bpp_{mid}_1")]]
+    if due != "forced":
+        rows.append([InlineKeyboardButton("⏭ Not this over",
+                                          callback_data=f"cipl_bpp_{mid}_0")])
+    lo, hi = ispl_rules.BATTING_PP_WINDOW
+    forced_line = ("\n\n<b>Last chance</b> — the batting powerplay is compulsory "
+                   "in this over if it is not taken earlier."
+                   if due == "forced" else "")
+    text = (
+        f"🚀 <b>BATTING POWERPLAY?</b> — over {ispl_rules.current_over(state)}\n\n"
+        f"{_mention(state['bat_user_tg'], state.get('bat_team_name', 'Batting side'))}, "
+        f"you get <b>one</b> batting powerplay, in overs {lo}-{hi}. Take it and only "
+        "three fielders may stand outside the circle for this over."
+        f"{forced_line}")
+    await _ispl_send_prompt(context, mid, state, text, rows, A_PICK_BATTING_PP)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -3935,7 +4256,9 @@ def _pick_surface_error(state, source):
 
 def _pick_actor_error(state, kind, actor_tg):
     """The refusal for a pick made by the wrong captain, or None."""
-    if kind in (PICK_BOWLER, PICK_BOWL_APPROACH):
+    # PICK_TAPE_OVER is the bowling side's call (ISPL §59a); the other three
+    # ISPL decisions belong to the batting captain and fall through below.
+    if kind in (PICK_BOWLER, PICK_BOWL_APPROACH, PICK_TAPE_OVER):
         if actor_tg != state.get("bowl_user_tg"):
             return ("Only the bowling captain picks the bowler."
                     if kind == PICK_BOWLER else
@@ -4028,14 +4351,27 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
                     captain_review.capture_decision(state, kind, selected, actor_tg)
                 except Exception:
                     logger.debug("decision capture failed", exc_info=True)
-        if kind == PICK_BOWLER:
+        if kind in (PICK_F50_OVER, PICK_F50_BOWLER, PICK_TAPE_OVER, PICK_BATTING_PP):
             try:
+                await _ss(context, mid, state)
+                await _ispl_advance(context, mid, state, kind)
+            except Exception:
+                await _recover_from_error(context, mid, "ISPL special-over prompt")
+        elif kind == PICK_BOWLER:
+            try:
+                # ISPL: the tape-ball decision sits between the bowler and the
+                # bowling plan.
+                if await _ispl_after_bowler(context, mid, state):
+                    return True, None
                 await _ss(context, mid, state, next_action=A_PICK_BOWL_APPROACH)
                 await _prompt_bowl_approach(context, mid, state)
             except Exception:
                 await _recover_from_error(context, mid, "bowling-approach prompt")
         elif kind == PICK_BOWL_APPROACH:
             try:
+                # ISPL: the batting powerplay is decided before the batting plan.
+                if await _ispl_after_bowl_approach(context, mid, state):
+                    return True, None
                 await _ss(context, mid, state)
                 await _prompt_bat_approach(context, mid, state)
             except Exception:
@@ -4094,6 +4430,28 @@ async def cipl_batapp_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 async def cipl_newbat_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """``cipl_newbat_<mid>_<rid>`` — the batting captain sends in a batsman."""
     await _run_pick_callback(update, context, PICK_NEW_BATSMAN)
+
+
+# ── ISPL special-over buttons (services/ispl_rules.py) ──
+
+async def cipl_f50over_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """``cipl_f50ov_<mid>_<over>`` — 0 declines, else the over (6/7/8)."""
+    await _run_pick_callback(update, context, PICK_F50_OVER)
+
+
+async def cipl_f50bowler_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """``cipl_f50bw_<mid>_<rid>`` — the bowler challenged for the 50-50 over."""
+    await _run_pick_callback(update, context, PICK_F50_BOWLER)
+
+
+async def cipl_tape_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """``cipl_tape_<mid>_<0|1>`` — bowl this over with the tape ball?"""
+    await _run_pick_callback(update, context, PICK_TAPE_OVER)
+
+
+async def cipl_battingpp_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """``cipl_bpp_<mid>_<0|1>`` — take the batting powerplay this over?"""
+    await _run_pick_callback(update, context, PICK_BATTING_PP)
 
 
 

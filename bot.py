@@ -2136,6 +2136,8 @@ def main():
         from handlers.cipl_play import (
             cipl_coin_callback, cipl_toss_callback, cipl_bowler_callback,
             cipl_bowlapp_callback, cipl_batapp_callback, cipl_newbat_callback,
+            cipl_f50over_callback, cipl_f50bowler_callback,
+            cipl_tape_callback, cipl_battingpp_callback,
             rcl_handler,
             cipl_impact_callback, cipl_impact_out_callback,
             cipl_impact_in_callback, cipl_impact_pos_callback,
@@ -2148,6 +2150,12 @@ def main():
         app.add_handler(CallbackQueryHandler(cipl_bowlapp_callback, pattern=r"^cipl_bowlapp_"))
         app.add_handler(CallbackQueryHandler(cipl_batapp_callback, pattern=r"^cipl_batapp_"))
         app.add_handler(CallbackQueryHandler(cipl_newbat_callback, pattern=r"^cipl_newbat_"))
+        # ISPL special overs — the 50-50 challenge, the tape-ball over and the
+        # batting powerplay (services/ispl_rules.py).
+        app.add_handler(CallbackQueryHandler(cipl_f50over_callback, pattern=r"^cipl_f50ov_"))
+        app.add_handler(CallbackQueryHandler(cipl_f50bowler_callback, pattern=r"^cipl_f50bw_"))
+        app.add_handler(CallbackQueryHandler(cipl_tape_callback, pattern=r"^cipl_tape_"))
+        app.add_handler(CallbackQueryHandler(cipl_battingpp_callback, pattern=r"^cipl_bpp_"))
         # Impact Player — one swap per side, between overs or at the innings
         # break. Shared by /letsplay and every Challenge League mode, since both
         # run on the same over-by-over engine. Longer prefixes are registered
