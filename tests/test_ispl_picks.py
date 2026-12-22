@@ -152,3 +152,53 @@ class PickOwnershipTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IsplAiDecisionTests(unittest.TestCase):
+    """The AI choices double as the live handler's timeout defaults, so they
+    must always be values validate() accepts."""
+
+    def test_challenges_the_weakest_eligible_bowler(self):
+        from services import ispl_ai
+        st = _at_over(6)
+        chosen = ispl_ai.choose_fifty50_bowler(st)
+        self.assertIsNotNone(chosen)
+        weakest = min(R.fifty50_eligible_bowlers(st),
+                      key=lambda p: p.get("bowl_rating", 50))
+        self.assertEqual(chosen["roster_id"], weakest["roster_id"])
+        # And it picks the earliest over still available.
+        self.assertEqual(ispl_ai.choose_fifty50_over(st), 6)
+
+    def test_declines_when_nobody_is_eligible(self):
+        from services import ispl_ai
+        st = _at_over(6)
+        for p in st["bowl_xi"]:
+            st["bowl_stats"][str(p["roster_id"])]["overs_done"] = 2
+        self.assertIsNone(ispl_ai.choose_fifty50_bowler(st))
+        self.assertEqual(ispl_ai.choose_fifty50_over(st), 0)
+
+    def test_tape_is_taken_when_forced_and_refused_when_not_due(self):
+        from services import ispl_ai
+        self.assertEqual(ispl_ai.choose_tape_over(_at_over(10)), 1)   # forced
+        st = _at_over(5, tape_overs=[1, 2])                            # quota full
+        self.assertEqual(ispl_ai.choose_tape_over(st), 0)
+
+    def test_batting_pp_forced_on_over_nine(self):
+        from services import ispl_ai
+        self.assertEqual(ispl_ai.choose_batting_pp(_at_over(9)), 1)
+        # Three down early: hold it.
+        self.assertEqual(ispl_ai.choose_batting_pp(_at_over(5, total_wickets=3)), 0)
+
+    def test_ai_choices_always_validate(self):
+        from services import ispl_ai
+        for over in range(1, 11):
+            st = _at_over(over)
+            if R.tape_due(st):
+                picks.validate(st, A_PICK_TAPE_OVER, picks.PICK_TAPE_OVER,
+                               ispl_ai.choose_tape_over(st))
+            if R.batting_pp_due(st):
+                picks.validate(st, A_PICK_BATTING_PP, picks.PICK_BATTING_PP,
+                               ispl_ai.choose_batting_pp(st))
+            if R.fifty50_due(st):
+                picks.validate(st, A_PICK_F50_OVER, picks.PICK_F50_OVER,
+                               ispl_ai.choose_fifty50_over(st))

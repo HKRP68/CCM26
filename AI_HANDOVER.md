@@ -6129,3 +6129,24 @@ over-start path (`_prompt_bowler`) must first offer the 50-50 timeout when
 `ispl_rules.fifty50_due(state)`, and on the 50-50 over force the challenged
 bowler instead of asking; (f) call `ispl_rules.reset_innings_state` at the
 innings break. Then AI (bot_captain), /ispl + /isplbot, /sim ISPL, surfacing.
+
+### ISPL step 6 — AI decisions for the special overs (also the timeout defaults)
+
+`services/ispl_ai.py` — **new**, pure heuristics over the match state, returning
+exactly the values `services/cipl_picks.validate` accepts, shared by three
+callers so they can never disagree: the AI captain in `/isplbot`, the instant
+sim, and the live handler's **timeout defaults** (a captain who doesn't answer
+"tape ball?" must not forfeit a match — the clock applies the AI's choice, the
+same no-fine treatment the new-batsman pick already gets).
+
+- `choose_fifty50_bowler` — the weakest eligible bowler; None if nobody is.
+- `choose_fifty50_over` — earliest selectable over, or 0 (decline) when there is
+  nobody worth challenging; declining concedes the forced over-8 challenge.
+- `choose_tape_over` — compulsory when forced, else spends it on a pace bowler
+  in the powerplay.
+- `choose_batting_pp` — compulsory on over 9, else takes it once set (holds it
+  at 3+ down early).
+
+`tests/test_ispl_picks.py` +5 tests, including one that walks overs 1-10 and
+asserts every AI choice passes `validate()` — the property the timeout path
+depends on. 21 passed.
