@@ -121,6 +121,106 @@ class DeleteKeepsStatsTests(SeasonCase):
         self.assertEqual(500, self.total().bat_runs)
 
 
+class PotmTotalsTests(SeasonCase):
+
+    def set_awards(self, first, second, current):
+        from models import TournamentPlayerStats
+        for tour, count in zip((self.s1, self.s2, self.s3),
+                               (first, second, current)):
+            row = self.session.query(TournamentPlayerStats).filter_by(
+                tournament_id=tour.id).one()
+            row.potm = count
+        self.session.commit()
+
+    def test_exact_total_and_zero(self):
+        self.set_awards(2, 0, 5)
+        total = self.total()
+        self.assertEqual(7, total.potm)
+        self.assertEqual({}, total.recorded_counts)
+        self.set_awards(0, 0, 0)
+        self.assertEqual(0, self.total().potm)
+
+    def test_missing_old_awards_do_not_hide_confirmed_awards(self):
+        self.set_awards(None, 2, 5)
+        total = self.total()
+        self.assertIsNone(total.potm)
+        self.assertEqual(7, total.recorded_counts["potm"])
+        self.assertEqual(600, total.bat_runs)
+        self.set_awards(2, 5, None)
+        self.assertEqual(7, self.total().recorded_counts["potm"])
+        self.set_awards(None, 0, 0)
+        self.assertIsNone(self.total().potm)
+        self.assertEqual({}, self.total().recorded_counts)
+
+    def test_saved_season_keeps_known_awards(self):
+        self.set_awards(3, 2, 5)
+        self.SA.delete_tournament(self.session, self.s1)
+        self.session.commit()
+        self.assertEqual(10, self.total().potm)
+
+    def test_archived_match_figures_recover_exact_awards(self):
+        import json
+        self.set_awards(None, 2, 5)
+        saved = self.SA.delete_tournament(self.session, self.s1)
+        self.session.flush()
+        row = saved.players[0]
+        row.bat_innings = 5
+        row.bowl_innings = 5
+        matches = []
+        for i in range(5):
+            full = dict(player_id=row.player_id, name=row.name,
+                        team_name=row.team_name, matches=1, bat_innings=1,
+                        bat_runs=20, bat_balls=20, bat_outs=int(i == 0),
+                        bowl_innings=1, bowl_wickets=int(i == 0), bowl_balls=6,
+                        potm=int(i < 3))
+            matches.append({"players": [{"full": full}]})
+        saved.player_match_stats_json = json.dumps(matches)
+        self.session.commit()
+        self.assertEqual(10, self.total().potm)
+        self.assertIsNone(row.potm, "recovery must not mutate archived rows")
+
+        # Missing or incomplete evidence cannot become an exact count.
+        matches[0]["players"][0]["full"]["potm"] = None
+        saved.player_match_stats_json = json.dumps(matches)
+        self.session.commit()
+        self.assertIsNone(self.total().potm)
+        self.assertEqual(7, self.total().recorded_counts["potm"])
+
+        saved.player_match_stats_json = json.dumps(matches[1:])
+        self.session.commit()
+        self.assertIsNone(self.total().potm)
+
+    def test_archived_full_scorecards_recover_awards(self):
+        import json
+        from models import LeagueSeries, LeagueSeason, LeagueRecordConfig
+        self.set_awards(None, 2, 5)
+        saved = self.SA.delete_tournament(self.session, self.s1)
+        self.session.flush()
+        row = saved.players[0]
+        row.bat_innings = row.bowl_innings = 5
+        series = LeagueSeries(name=f"Archive POTM {saved.id}")
+        self.session.add(series)
+        self.session.flush()
+        season = LeagueSeason(series_id=series.id, season_no=1,
+                              stats_season_id=saved.id)
+        self.session.add(season)
+        self.session.flush()
+        matches = []
+        for i in range(5):
+            player = dict(player_id=row.player_id, name=row.name,
+                          team_name=row.team_name, batted=True, bowled=True,
+                          bat_runs=20, bat_balls=20, bat_out=i == 0,
+                          bowl_wickets=int(i == 0), bowl_balls=6, bowl_runs=8)
+            opponent = dict(name="Opponent", team_name="Other", batted=True)
+            player["match_potm"] = dict(name=row.name if i < 3 else "Opponent",
+                                        team=row.team_name if i < 3 else "Other")
+            matches.append({"lines": [player, opponent]})
+        self.session.add(LeagueRecordConfig(season_id=season.id,
+                                           archive_json=json.dumps(matches)))
+        self.session.commit()
+        self.assertEqual(10, self.total().potm)
+
+
 class LinkTests(SeasonCase):
 
     def test_explicit_links_replace_the_league_default(self):
