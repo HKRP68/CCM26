@@ -5926,3 +5926,46 @@ Baseline: env -u ALL_PROXY -u all_proxy PYTHONPATH=../rdeps DATABASE_URL=sqlite:
 Owner selected ranks 1–3 Ultimate Legend Pack, 4–8 Legend Pack, 9–10 Mixed Pack. Added the /rewind prizes screen, a calendar button and reward copy in the automatic reminders. The standalone prize board qualifies 10/10 finishers only, sorted by wins, successful Day 10 target, earliest full completion and Telegram ID as exact tie fallback. The inclusive Hall of Memories stays unchanged. Two additive tables freeze ranks and record payouts, serialized with one settlement row. The main bot checks settlement every five minutes, starting after 00:05 IST on January 1, and removes that job once all rewards are paid. Existing pack_service.grant_pack adds unopened inventory with source rewind_2026; no balance deductions or repeat rewards if opened. Missing or ambiguous active pack names leave the affected ranks pending (Mixed Pack is not a default pack; verify live catalogue before release). Other eligible ranks still receive their exact packs. Currency rewards previously proposed are not added. No production DB access, Telegram send, merge or deployment.
 
 Baseline 55 Rewind tests passed from reminder change. Command: env -u ALL_PROXY -u all_proxy PYTHONPATH=../rdeps DATABASE_URL=sqlite:///../rewind-prizes.db python -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short — 61 passed, including rank, freeze, missing/duplicate catalogue name, concurrent payouts, re-run after opening, completion marker and command coverage. git diff --check passed. Next: review PR, verify exact active Mixed Pack exists and test January settlement on staging before authorized deployment.
+
+## 2026-12-22 — ISPL T10 street-cricket format, Phase 1 foundation
+
+Adding ISPL (Indian Street Premier League) T10 as a new format, per the user's
+ISPL T10 Rulebook 2024. Plan: phased build, interactive over-by-over first,
+faithful 50-50 challenge. Full plan in the session's plan file.
+
+**Baseline (clean tree, before any ISPL change).** Deps installed per CLAUDE.md
+(`pip install -r requirements.txt --ignore-installed blinker`, `pip install
+"pytest-asyncio<1"`). `python -m pytest tests/test_sim_match.py
+tests/test_sim_engine.py tests/test_match_dynamics.py tests/test_cipl_approach.py
+tests/test_sim_handler.py --asyncio-mode=auto` → **190 passed, 2 failed**. Both
+failures are pre-existing and unrelated to ISPL: `test_match_dynamics.py::
+test_level_scores_go_to_sixes_before_fours` and `::test_a_replay_swaps_who_bats_
+first_and_carries_the_restrictions` — the super-over `fake_innings` test helper
+in those tests omits the `bat_form`/`bowl_form` kwargs that
+`services/match_dynamics.py::simulate_super_over_innings` now passes
+(`TypeError: ... unexpected keyword argument 'bat_form'`). Verified pre-existing
+by running on the untouched tree. "No new failures" from here means against this
+baseline.
+
+**Completed this step (format foundation).**
+- `services/match_formats.py` — new `FORMATS["ISPL"]` (overs 10, max 2/bowler,
+  powerplay_end 2 = the mandatory bowling PP, death_start 8, `ispl: True`) and
+  aliases ISPL / STREET / STREETCRICKET.
+- `services/ispl_rules.py` — **new**, single source of truth for every ISPL
+  tunable + pure helpers: `is_ispl`, `fifty50_adjustment`/`fifty50_credit_runs`/
+  `fifty50_target_met`/`normalize_fifty50_target` (±50% team extras, .5 rounds
+  down, 1-run/maiden→0), `fifty50_bowler_eligible`/`is_u19` (≤1 prior over, not
+  U19), `nine_run_probability` (conditional upgrade of a six), power-play window
+  helpers (bowling PP 1-2, batting PP 3-9 forced over 9), tape min 1/max 2.
+- `tests/test_ispl_rules.py` — **new**, 17 tests incl. the rulebook's own 50-50
+  worked examples (20→+10, 21→+10, 12→-6, 13→-6, 1/maiden→0). All pass.
+
+Verify: `python -m pytest tests/test_ispl_rules.py --asyncio-mode=auto` → 17
+passed.
+
+**Next step (exact).** Engine hooks in the ISPL over wrapper: (1) tape-ball
+`weight_hook` tilt and (2) post-outcome 6→9 upgrade, in `services/cipl_match.py`
+(and `services/sim_match.py`). First grep `== 6`, `"Six"`, `sixes`, `fours` in
+`services/cipl_match.py`, `services/sim_match.py` and the scorecard renderers to
+confirm `runs=9` flows to batter+team totals and renders, then add the 9-run
+branch. No handlers/commands wired yet; nothing is user-reachable so far.
