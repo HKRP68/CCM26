@@ -47,7 +47,7 @@ from engine import approach_modifiers
 from engine import momentum as momentum_engine
 from engine import pitch_state
 from engine import batter_confidence
-from services import impact_player
+from services import impact_player, ispl
 from services import match_drama
 from services import odi_approach
 from engine.realism import odi
@@ -174,6 +174,8 @@ def approach_phase(state):
     """
     total = max(1, int((state or {}).get("overs") or 20))
     over = max(1, int((state or {}).get("current_over") or 1))
+    if state.get("ispl"):
+        return ispl.phase(state)
     if odi_approach.is_odi(state):
         from engine.realism.phases import phase_for_ball
         return phase_for_ball((over - 1) * 6, total_balls(state), "ODI")
@@ -914,6 +916,8 @@ def quota_for(state, p):
     part-timers are capped at PART_TIME_MAX_OVERS (and never more than a
     specialist could bowl)."""
     base = max_bowler_overs(state)
+    if state.get("ispl"):
+        return 2
     if state.get("threetc_classic"):
         return 1 if state.get("classic_super") else 3
     if is_part_time_bowler(p):
@@ -978,6 +982,10 @@ def eligible_bowlers(state):
 
     def _sorted(pool):
         return sorted(pool, key=lambda p: p.get("bowl_rating", 0), reverse=True)
+
+    if state.get("ispl"):
+        legal = ispl.restrict(state, _avail(xi))
+        return _sorted([p for p in legal if not is_part_time_bowler(p)] or legal)
 
     specialists = [p for p in xi if p.get("category") in ("Bowler", "All-rounder")]
     part_timers = [p for p in xi if is_part_time_bowler(p)]
@@ -2105,7 +2113,7 @@ def chase(state):
 
 def is_innings_over(state):
     c = chase(state)
-    if c and c["runs_required"] == 0:
+    if c and c["runs_required"] == 0 and not ispl.pending(state):
         return True
     if state["total_wickets"] >= state.get("wicket_limit", WICKET_LIMIT):
         return True
@@ -2193,7 +2201,17 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     overs_total = state["overs"]
     over_idx = state["current_over"] - 1
     innings = state["innings"]
-    target = state.get("target")
+    street_hook = None
+    if state.get("ispl"):
+        if ispl.needs_call(state):
+            ispl.call(state)
+        ispl.prepare(state)
+        if not state.get("over_in_progress") and bowler["roster_id"] not in {
+                p["roster_id"] for p in eligible_bowlers(state)}:
+            raise ValueError("Illegal ISPL bowler.")
+        street_hook = _mult_hook(ispl.modifiers(state))
+    # A penalty can undo a provisional win. Finish the challenge before deciding.
+    target = None if ispl.pending(state) else state.get("target")
     # ── Format ──────────────────────────────────────────────────────
     bpu = balls_per_unit(state)            # 6 (over) or 5 (Hundred set)
     innings_balls = total_balls(state)     # 120 or 100
@@ -2645,7 +2663,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          confidence_hook,
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
                                          clutch_hook, chase_hook, finisher_hook,
-                                         dynamics_hook)
+                                         dynamics_hook, street_hook)
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.
@@ -2730,6 +2748,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 wicket_limit=state.get('wicket_limit', WICKET_LIMIT),
                 innings_balls=total_balls(state),
                 force_legal=deliveries + bpu - balls_this_over > 30)
+        if state.get("ispl"):
+            oc = ispl.delivery(state, oc, _ball_rng or random)
         if state.get("last_man"):
             # Only completed pairs count off the bat. The automatic wide or
             # no-ball extra is applied separately below. There is no runner.
@@ -2968,7 +2988,10 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             bs["runs"] += runs
             bws["runs"] += runs
             bws["this_over_runs"] += runs
-            if runs == 4:
+            if runs == 9:
+                bs["nines"] = bs.get("nines", 0) + 1
+                streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
+            elif runs == 4:
                 bs["fours"] += 1
                 streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
             elif runs == 6:
@@ -3033,7 +3056,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                  fh_prefix + (_ec(is_maiden=_maiden)
                                               or _run_text(runs, striker_name, bowler["name"])),
                                  runs=runs, event_key=_run_key)
-            if runs % 2 == 1:
+            if runs % 2 == 1 and runs != 9:
                 _swap_strike(state)
 
         from services.batting_milestones import capture
@@ -3095,6 +3118,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         return summary
 
     # ── End of over bookkeeping ──
+    if ispl.pending(state):
+        ispl.settle(state, state["total_runs"] - runs_before)
+        chased = bool(state.get("target")) and state["total_runs"] >= state["target"]
     over_runs = state["total_runs"] - runs_before
     over_wkts = state["total_wickets"] - wkts_before
     if balls_this_over >= bpu and bws["this_over_runs"] == 0:
@@ -3410,6 +3436,8 @@ def _run_event(runs):
 
 
 def _run_text(runs, batsman, bowler):
+    if runs == 9:
+        return f"NINE! {batsman} sends it straight into the crowd!"
     if runs == 0:
         return f"Dot ball. {bowler} to {batsman}."
     if runs == 4:
@@ -3658,7 +3686,7 @@ def end_first_innings(state):
         raise ValueError("Resolve the concussion substitute before the innings break.")
     state["inn1_runs"] = state["total_runs"]
     state["inn1_wickets"] = state["total_wickets"]
-    if odi_approach.is_odi(state) or state.get("official_event"):
+    if odi_approach.is_odi(state) or state.get("official_event") or state.get("ispl"):
         state["inn1_extras"] = state["extras_total"]
     state["inn1_overs"] = format_overs(state)
     # The same figure as a ball count. ``inn1_overs`` is a display string

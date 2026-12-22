@@ -1,3 +1,10 @@
+## 2026-12-23 — ISPL engine
+- services/ispl.py stores each innings' tape, PP and 50/50 decisions. services/cipl_match.py applies them, accounts for crowd nines and defers chase settlement. tests/test_ispl.py checks scoring, saves, quotas and a full simulation.
+- Local only. pip install 'pytest-asyncio<1' 'pytest<9' with project dependencies. export PYTHONPATH=$PWD:$PWD/../deps DATABASE_URL=sqlite:///$PWD/../ispl.db BOT_TOKEN=1234:test
+- Before editing main 3ae1d5b, python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_cipl_approach.py tests/test_threetc_lobby.py tests/test_threetc_play.py tests/test_tournament_only_guard.py tests/test_scorecard_delivery.py passed 335. No known baseline failures.
+- python -m pytest -q --asyncio-mode=auto --disable-warnings tests/test_ispl.py tests/test_cipl_approach.py tests/test_threetc_engine.py passed 132.
+- Pending Telegram, result and command integration. Next add the captain prompts at _prompt_bowler in handlers/cipl_play.py. CMU estimates crowd landings from clean sixes. Existing squads have no guaranteed age/zone metadata.
+
 ## 2026-12-21 — Classic edge cases and review handoff
 
 - services/cipl_match.py counts a partial first-half over towards a Classic
