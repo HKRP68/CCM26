@@ -35,6 +35,8 @@ import random as _random
 FORMAT_KEY = "ISPL"
 
 # ── 50-50 over ────────────────────────────────────────────────────────────
+# The strategic timeout falls after this over; the challenge is set then.
+FIFTY50_TIMEOUT_AFTER_OVER = 5
 FIFTY50_MIN_TARGET = 16            # the challenge is for "at least 16 runs"
 FIFTY50_OVERS = (6, 7, 8)          # 1-based overs the challenge may be set for
 FIFTY50_FORCED_OVER = 8            # if the batting captain declines, over 8 is it
@@ -251,6 +253,146 @@ def batting_pp_forced(over_1based: int, already_taken: bool) -> bool:
     return (not already_taken) and int(over_1based) == BATTING_PP_FORCED_OVER
 
 
+# ── Live-match flow helpers (which ISPL decision is due) ──────────────────
+#
+# These drive the over-by-over handler and the AI captain from one definition,
+# so a bot and a human are offered exactly the same choices.
+
+#: Categories that may bowl, matching the rest of the codebase's convention.
+_BOWLING_CATEGORIES = ("Bowler", "All-rounder")
+
+
+def _can_bowl(player) -> bool:
+    return isinstance(player, dict) and player.get("category") in _BOWLING_CATEGORIES
+
+
+def _overs_bowled(state, player) -> int:
+    stats = (state or {}).get("bowl_stats") or {}
+    rid = str((player or {}).get("roster_id"))
+    entry = stats.get(rid) or {}
+    try:
+        return int(entry.get("overs_done", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def total_overs(state) -> int:
+    try:
+        return max(1, int((state or {}).get("overs") or 10))
+    except (TypeError, ValueError):
+        return 10
+
+
+def current_over(state) -> int:
+    try:
+        return max(1, int((state or {}).get("current_over") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def fifty50_due(state) -> bool:
+    """True when the 50-50 strategic timeout should be offered.
+
+    Offered to the batting captain once per innings, at the start of the over
+    right after the timeout over (§59b: "after the last ball of the 5th over").
+    """
+    return (is_ispl(state)
+            and (state or {}).get("fifty50") is None
+            and current_over(state) == FIFTY50_TIMEOUT_AFTER_OVER + 1)
+
+
+def fifty50_eligible_bowlers(state):
+    """Opposition bowlers the batting captain may challenge (§59b).
+
+    Able to bowl, not a U19 player, and having bowled at most one over.
+    """
+    out = []
+    for player in ((state or {}).get("bowl_xi") or []):
+        if not _can_bowl(player):
+            continue
+        if fifty50_bowler_eligible(player, _overs_bowled(state, player)):
+            out.append(player)
+    return out
+
+
+def fifty50_selectable_overs(state):
+    """Which of overs 6/7/8 are still ahead and so may carry the challenge."""
+    now = current_over(state)
+    return [o for o in FIFTY50_OVERS if o >= now]
+
+
+def declined_fifty50(state):
+    """The forced 50-50 the rulebook imposes when the captain declines (§59b-iii).
+
+    Over 8, and the batting captain gets no say in the bowler.
+    """
+    return {"over": FIFTY50_FORCED_OVER, "target": FIFTY50_MIN_TARGET,
+            "bowler_rid": None, "bowler_name": None,
+            "forced": True, "resolved": False}
+
+
+def fifty50_over_of(state):
+    """The over carrying the 50-50 challenge, or None."""
+    return ((state or {}).get("fifty50") or {}).get("over")
+
+
+def is_fifty50_over(state, over_1based=None) -> bool:
+    over = current_over(state) if over_1based is None else int(over_1based)
+    return fifty50_over_of(state) == over
+
+
+def tape_overs_used(state) -> int:
+    return len((state or {}).get("tape_overs") or [])
+
+
+def tape_due(state):
+    """Whether the bowling captain must decide the tape ball for this over.
+
+    Returns ``"forced"`` (the mandatory tape over has to be bowled now because
+    this is the last over that can carry it), ``"optional"`` (they may take it),
+    or ``None`` (quota full, or this is the 50-50 over, which may never be a
+    tape over per §59a-iii).
+    """
+    if not is_ispl(state):
+        return None
+    now = current_over(state)
+    if is_fifty50_over(state, now):
+        return None
+    used = tape_overs_used(state)
+    if now in ((state or {}).get("tape_overs") or []):
+        return None                      # already taken for this over
+    if now in ((state or {}).get("tape_declined") or []):
+        return None                      # already declined for this over
+    if used >= TAPE_MAX:
+        return None
+    # Overs from this one to the end that could still carry a tape over.
+    f50 = fifty50_over_of(state)
+    remaining = [o for o in range(now, total_overs(state) + 1) if o != f50]
+    if used < TAPE_MIN and len(remaining) <= 1:
+        return "forced"
+    return "optional"
+
+
+def batting_pp_due(state):
+    """Whether the batting captain must decide the batting powerplay this over.
+
+    ``"forced"`` on over 9 when it is still untaken, ``"optional"`` in overs 3-9,
+    else ``None`` (already taken, or outside the window).
+    """
+    if not is_ispl(state):
+        return None
+    if (state or {}).get("batting_pp") is not None:
+        return None
+    now = current_over(state)
+    if batting_pp_forced(now, already_taken=False):
+        return "forced"
+    if now in ((state or {}).get("batting_pp_declined") or []):
+        return None                      # already declined for this over
+    if batting_pp_selectable(now):
+        return "optional"
+    return None
+
+
 def reset_innings_state(state) -> None:
     """Clear the per-innings ISPL decision state for a fresh innings.
 
@@ -262,3 +404,5 @@ def reset_innings_state(state) -> None:
         state["tape_overs"] = []
         state["fifty50"] = None
         state["batting_pp"] = None
+        state["tape_declined"] = []
+        state["batting_pp_declined"] = []

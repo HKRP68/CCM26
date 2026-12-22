@@ -63,6 +63,13 @@ A_PICK_BOWL_APPROACH = "PICK_BOWL_APPROACH"  # bowling side picks bowling approa
 A_PICK_BAT_APPROACH = "PICK_BAT_APPROACH"    # batting side picks batting approach
 # batting side picks the new batsman after a mid-over wicket (bot matches)
 A_PICK_CIPL_NEW_BATSMAN = "PICK_CIPL_NEW_BATSMAN"
+
+# ISPL (Indian Street Premier League) T10 special-over decisions. See
+# services/ispl_rules.py for the rules each one carries.
+A_PICK_F50_OVER = "PICK_F50_OVER"        # batting side: which over carries the 50-50 (or decline)
+A_PICK_F50_BOWLER = "PICK_F50_BOWLER"    # batting side: which bowler is challenged
+A_PICK_TAPE_OVER = "PICK_TAPE_OVER"      # bowling side: bowl this over with the tape ball?
+A_PICK_BATTING_PP = "PICK_BATTING_PP"    # batting side: take the batting powerplay this over?
 # A tournament medical assessment pauses play for the affected captain.
 A_PICK_CONCUSSION = "PICK_CONCUSSION"
 

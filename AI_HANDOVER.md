@@ -6081,3 +6081,51 @@ large and forks by surface:
   4. `/sim ISPL` (port the per-ball hooks + 50-50 forced-bowler/resolution into
      the separate `services/sim_match.py` loop).
   5. Over-card / scorecard surfacing of the special-over results.
+
+### ISPL step 5 — the special-over decision layer (pure, pre-UI)
+
+The server-side rules for the three interactive ISPL decisions, ready for the
+handler to drive. All pure (no Telegram/DB) and fully tested.
+
+- `services/match_state_store.py` — four new actions: `A_PICK_F50_OVER`,
+  `A_PICK_F50_BOWLER`, `A_PICK_TAPE_OVER`, `A_PICK_BATTING_PP`.
+- `services/cipl_picks.py` — four new pick kinds with validation + apply:
+  `PICK_F50_OVER` (0 = decline, else over 6/7/8), `PICK_F50_BOWLER` (roster id),
+  `PICK_TAPE_OVER` (0/1), `PICK_BATTING_PP` (0/1), plus `ISPL_PICK_SIDE` saying
+  which captain owns each. Declining the 50-50 writes the forced over-8
+  challenge with no bowler choice; a forced tape over / forced over-9 batting PP
+  cannot be declined.
+- `services/ispl_rules.py` — flow helpers used by BOTH the handler and the AI so
+  a bot and a human get identical choices: `fifty50_due` (offered once, at the
+  start of over 6), `fifty50_eligible_bowlers` (can bowl, not U19, ≤1 over),
+  `fifty50_selectable_overs`, `declined_fifty50`, `is_fifty50_over`, `tape_due`
+  ("forced"/"optional"/None, never on the 50-50 over, forced on the last over
+  that can still carry the mandatory tape), `batting_pp_due` ("forced" on over
+  9), and decline memories so a resume does not re-prompt in the same over.
+
+**Design note.** The 50-50 target is fixed at the rulebook minimum of 16. The
+bonus/penalty is ±50% of the over's runs *regardless of the target*, so naming a
+higher target is strictly worse for the batting side — it cannot pay more. The
+engine still takes an arbitrary target, so a target picker can be added later
+without touching the engine; fixing it keeps the challenge to two taps
+(which over, which bowler).
+
+- `tests/test_ispl_picks.py` — **new**, 16 tests over the flow helpers and
+  pick validation/apply.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_cipl_approach.py
+tests/test_cipl_impact_player.py tests/test_captain_review.py
+--asyncio-mode=auto` → 182 passed.
+
+**Next step (exact).** Handler UI in `handlers/cipl_play.py`. The per-over
+transitions are explicit in `submit_pick` (PICK_BOWLER → A_PICK_BOWL_APPROACH →
+_prompt_bowl_approach, etc.), so add: (a) prompt builders `_prompt_f50_over`,
+`_prompt_f50_bowler`, `_prompt_tape_over`, `_prompt_batting_pp`; (b) callbacks
+`cipl_f50over_callback` etc. via the existing `_run_pick_callback` +
+`_pick_from_callback` (`cipl_<x>_<mid>_<value>`); (c) `submit_pick` branches for
+the four kinds; (d) `_pick_actor_error` must honour `ISPL_PICK_SIDE`; (e) the
+over-start path (`_prompt_bowler`) must first offer the 50-50 timeout when
+`ispl_rules.fifty50_due(state)`, and on the 50-50 over force the challenged
+bowler instead of asking; (f) call `ispl_rules.reset_innings_state` at the
+innings break. Then AI (bot_captain), /ispl + /isplbot, /sim ISPL, surfacing.
