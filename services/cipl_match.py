@@ -18,6 +18,7 @@ import os
 from engine import match_random as random
 
 from engine.ball_outcome import calculate_outcome
+from services import ispl_rules
 from engine.delivery_extras import extra_marker, extra_kind
 from engine.realism import integration as realism_integration
 from engine.sim.rng import SimRng, ENGINE_VERSION
@@ -727,7 +728,7 @@ def _save_scenario_engine(state, eng):
 # ════════════════════════════════════════════════════════════════════
 
 def _new_bat_stat():
-    return {"runs": 0, "balls": 0, "fours": 0, "sixes": 0, "dots": 0,
+    return {"runs": 0, "balls": 0, "fours": 0, "sixes": 0, "nines": 0, "dots": 0,
             "out": False, "how_out": "", "bowled_by": "",
             "confidence": batter_confidence.NEUTRAL}
 
@@ -2169,6 +2170,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     if state.get("concussion_pending"):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
+    _ispl = ispl_rules.is_ispl(state)
     if is_odi:
         odi.validate_reference(odi.settings(state))
     if is_odi and is_innings_over(state):
@@ -2637,6 +2639,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                            extra_free_ball_share=sum(split[:2]))
                           if chase_active else None)
             dynamics_hook = _make_dynamics_hook(state)
+            # ISPL tape-ball over (§59a): the current over was designated a
+            # tape-ball over (never the 50-50 over). Tilt the per-ball weights
+            # toward the extra pace off the pitch.
+            tape_hook = (ispl_rules.tape_ball_weight_hook()
+                         if _ispl and (over_idx + 1) in (state.get("tape_overs") or [])
+                         else None)
             weight_hook = _compose_hooks(trait_hook, env_hook,
                                          wicket_hook, drama_hook,
                                          floor_hook, corridor_hook, variance_hook,
@@ -2645,7 +2653,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          confidence_hook,
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
                                          clutch_hook, chase_hook, finisher_hook,
-                                         dynamics_hook)
+                                         dynamics_hook, tape_hook)
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.
@@ -2707,6 +2715,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # Batting side under the pump: the odd wicket becomes a mix-up.
             if not official and (not _realism_live or _drama("wicket_mixup")):
                 oc = match_drama.maybe_mixup(oc, bat_p, free_hit=is_free_hit_ball)
+            # ISPL nine street runs (§59c): a clean six into the crowd is worth
+            # nine, credited to the batter. Rare, gated by power + intent.
+            if _ispl:
+                oc = ispl_rules.maybe_upgrade_six_to_nine(
+                    oc, batting_rating=batter_adapted.get("batting_rating", 50.0),
+                    batting_approach=bat_app, rng=_ball_rng)
             if official or not (state.get('_planned_super_overs') or state.get('_planned_winner_user_id')):
                 oc = _resolve_running_wicket(oc, runs_needed)
 
@@ -2974,6 +2988,11 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             elif runs == 6:
                 bs["sixes"] += 1
                 streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
+            elif runs == ispl_rules.NINE_RUNS:
+                # ISPL nine street runs (§59c): a boundary-and-then-some, not a
+                # six (kept out of the six tally), credited to the batter.
+                bs["nines"] = bs.get("nines", 0) + 1
+                streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
             else:
                 streaks[srid] = {"boundaries": 0}
             if not runs:
@@ -3033,7 +3052,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                  fh_prefix + (_ec(is_maiden=_maiden)
                                               or _run_text(runs, striker_name, bowler["name"])),
                                  runs=runs, event_key=_run_key)
-            if runs % 2 == 1:
+            # Nine street runs is a boundary into the crowd — no running, so no
+            # change of strike, even though 9 is odd.
+            if runs % 2 == 1 and runs != ispl_rules.NINE_RUNS:
                 _swap_strike(state)
 
         from services.batting_milestones import capture
@@ -3416,6 +3437,8 @@ def _run_text(runs, batsman, bowler):
         return f"FOUR! {batsman} finds the boundary."
     if runs == 6:
         return f"SIX! {batsman} goes big off {bowler}!"
+    if runs == ispl_rules.NINE_RUNS:
+        return f"NINE STREET RUNS! {batsman} smashes {bowler} clean into the crowd! 💥"
     return f"{runs} run(s), {batsman}."
 
 

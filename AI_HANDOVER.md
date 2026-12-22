@@ -5969,3 +5969,44 @@ passed.
 `services/cipl_match.py`, `services/sim_match.py` and the scorecard renderers to
 confirm `runs=9` flows to batter+team totals and renders, then add the 9-run
 branch. No handlers/commands wired yet; nothing is user-reachable so far.
+
+### ISPL step 2 — special-over engine hooks in the interactive (over-by-over) engine
+
+Added the two per-ball ISPL mechanics to the shared rules module and wired them
+into `services/cipl_match.py` (the /cipl-style Approach engine). The instant
+`/sim` engine (`services/sim_match.py`) is wired in the /sim ISPL step, reusing
+the same helpers.
+
+- `services/ispl_rules.py` — added `maybe_upgrade_six_to_nine(oc, rating,
+  approach, rng)` (6→9 only on a clean legal six off the bat; returns a copy
+  with `runs=9, nine_run=True`), `tape_ball_weight_hook()` (returns a
+  weights→weights hook applying `TAPE_WEIGHT_TILT`), and `TAPE_WEIGHT_TILT`.
+- `services/cipl_match.py`:
+  - import `ispl_rules`; `_ispl = ispl_rules.is_ispl(state)` in `simulate_over`.
+  - `_new_bat_stat()` gains a `"nines"` counter.
+  - tape hook composed into `weight_hook` when `(over_idx+1) in state["tape_overs"]`.
+  - 6→9 upgrade applied right after the drama mix-up (inside the outcome-compute
+    block, using the seeded `_ball_rng` and `batter_adapted` rating).
+  - normal-run branch counts `bs["nines"]` for a 9 (kept OUT of the six tally);
+    strike does NOT swap on a 9 (crowd boundary, no running) — the only odd run
+    value that doesn't rotate.
+  - `_run_text` has a NINE STREET RUNS commentary line.
+
+The six→nine upgrade is gated on `oc.type=="run"`, not an extra, so a six off a
+no-ball/free-hit is never upgraded (keeps the no-ball branches untouched).
+Nothing designates tape overs yet (that's the tape-ball-selection step), so
+`state["tape_overs"]` is empty and the tape hook is dormant until then.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_cipl_approach.py
+tests/test_cipl_drama.py --asyncio-mode=auto` → 142 passed.
+Regression: `... tests/test_sim_match.py tests/test_sim_engine.py
+tests/test_cipl_approach.py tests/test_match_dynamics.py` → 189 passed, 2 failed
+(the same two pre-existing match_dynamics super-over helper failures from the
+baseline; no new failures).
+
+**Next step (exact).** 50-50 over faithful challenge: new `A_PICK_FIFTY50_
+CHALLENGE` action in `services/match_state_store.py` + a `get_next_action` branch
+that raises it after over 5 of each ISPL innings; handler UI in
+`handlers/cipl_play.py`; store `state["fifty50"]`; resolve with
+`ispl_rules.fifty50_adjustment(...)` as team extras after the chosen over, with
+the challenged bowler forced and tape suppressed for that over.

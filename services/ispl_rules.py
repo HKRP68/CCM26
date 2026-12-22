@@ -29,6 +29,7 @@ Rulebook reference — *ISPL T10 Cricketing Rulebook 2024*, §55 (Power Play) an
 """
 
 import math
+import random as _random
 
 # The format key this module governs (see services.match_formats.FORMATS).
 FORMAT_KEY = "ISPL"
@@ -47,6 +48,14 @@ FIFTY50_MAX_PRIOR_OVERS = 1
 # ── Tape-ball over ────────────────────────────────────────────────────────
 TAPE_MIN = 1                       # the bowling side MUST bowl this many
 TAPE_MAX = 2                       # and may bowl up to this many
+# The tape ball comes off the pitch quicker (§59a): harder to time, so more
+# carry on the mishit (boundaries + wickets up, comfortable rotation down).
+# Multipliers on the engine's per-ball outcome weights; modest and symmetric
+# enough not to move the format's overall par by much.
+TAPE_WEIGHT_TILT = {
+    "Six": 1.12, "Four": 1.10, "Wicket": 1.15,
+    "Dot": 1.08, "Single": 0.90, "Double": 0.88,
+}
 
 # ── Nine street runs ──────────────────────────────────────────────────────
 NINE_RUNS = 9
@@ -180,6 +189,47 @@ def nine_run_probability(batting_rating=50.0, batting_approach=None) -> float:
     if batting_approach in NINE_AGGRESSIVE_APPROACHES:
         p += NINE_INTENT_BONUS
     return max(0.0, min(NINE_P_CAP, p))
+
+
+def maybe_upgrade_six_to_nine(oc, batting_rating=50.0, batting_approach=None, rng=None):
+    """Possibly turn a clean six off the bat into a nine (§59c).
+
+    ``oc`` is a ball-outcome dict from ``engine.ball_outcome.calculate_outcome``.
+    Only a genuine six off the bat (``type == "run"``, ``runs == 6``, not an
+    extra) is eligible.  On an upgrade a *copy* is returned with ``runs == 9``
+    and ``nine_run == True``; otherwise ``oc`` is returned unchanged.  ``rng`` is
+    an optional object exposing ``random()`` (e.g. the match's seeded stream);
+    the global ``random`` module is used when it is None.
+    """
+    if not isinstance(oc, dict):
+        return oc
+    if oc.get("type") != "run" or oc.get("is_extra"):
+        return oc
+    if int(oc.get("runs") or 0) != 6:
+        return oc
+    draw = rng.random() if rng is not None else _random.random()
+    if draw < nine_run_probability(batting_rating, batting_approach):
+        upgraded = dict(oc)
+        upgraded["runs"] = NINE_RUNS
+        upgraded["nine_run"] = True
+        return upgraded
+    return oc
+
+
+def tape_ball_weight_hook():
+    """A weight hook (``weights -> weights``) applying the tape-ball tilt (§59a).
+
+    Matches the engine's hook contract in ``services.cipl_match``: takes the raw
+    per-ball outcome weights, returns a new dict with the tape multipliers
+    applied to any keys present.
+    """
+    def _hook(raw_weights):
+        rw = dict(raw_weights)
+        for key, factor in TAPE_WEIGHT_TILT.items():
+            if key in rw:
+                rw[key] *= factor
+        return rw
+    return _hook
 
 
 # ── Power play (§55) ──────────────────────────────────────────────────────

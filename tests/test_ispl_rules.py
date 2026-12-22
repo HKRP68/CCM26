@@ -65,6 +65,48 @@ def test_nine_run_probability_bounds_and_monotonic():
     assert low < high <= R.NINE_P_CAP
 
 
+# ── six -> nine upgrade ───────────────────────────────────────────────────
+
+class _FixedRng:
+    def __init__(self, value):
+        self._value = value
+
+    def random(self):
+        return self._value
+
+
+def test_upgrade_six_to_nine_fires_and_skips():
+    six = {"type": "run", "runs": 6, "is_extra": False}
+    # rng draw below the probability -> upgrade
+    up = R.maybe_upgrade_six_to_nine(six, batting_rating=95, batting_approach="Aggressive",
+                                     rng=_FixedRng(0.0))
+    assert up["runs"] == R.NINE_RUNS and up["nine_run"] is True
+    assert six["runs"] == 6  # original untouched (copy returned)
+    # rng draw at 1.0 -> never upgrades
+    same = R.maybe_upgrade_six_to_nine(six, batting_rating=95, batting_approach="Aggressive",
+                                       rng=_FixedRng(1.0))
+    assert same["runs"] == 6 and "nine_run" not in same
+
+
+def test_upgrade_only_clean_legal_six():
+    # a four is never upgraded
+    assert R.maybe_upgrade_six_to_nine({"type": "run", "runs": 4}, rng=_FixedRng(0.0))["runs"] == 4
+    # a six off an extra (no-ball/free-hit) is never upgraded
+    assert R.maybe_upgrade_six_to_nine(
+        {"type": "run", "runs": 6, "is_extra": True}, rng=_FixedRng(0.0))["runs"] == 6
+    # a wicket is never upgraded
+    assert R.maybe_upgrade_six_to_nine({"type": "wicket", "runs": 0}, rng=_FixedRng(0.0))["runs"] == 0
+
+
+def test_tape_ball_weight_hook_tilts_known_keys():
+    hook = R.tape_ball_weight_hook()
+    out = hook({"Dot": 1.0, "Single": 1.0, "Four": 1.0, "Six": 1.0, "Wicket": 1.0})
+    assert out["Six"] == pytest.approx(R.TAPE_WEIGHT_TILT["Six"])
+    assert out["Single"] == pytest.approx(R.TAPE_WEIGHT_TILT["Single"])
+    # keys not in the tilt are untouched; unknown keys don't raise
+    assert R.tape_ball_weight_hook()({"Three": 1.0}) == {"Three": 1.0}
+
+
 # ── power play windows ────────────────────────────────────────────────────
 
 def test_powerplay_windows():
