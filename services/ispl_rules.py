@@ -249,3 +249,16 @@ def batting_pp_forced(over_1based: int, already_taken: bool) -> bool:
     """True if the batting powerplay must fall on this over because it is the
     last chance (over 9) and was not taken earlier."""
     return (not already_taken) and int(over_1based) == BATTING_PP_FORCED_OVER
+
+
+def reset_innings_state(state) -> None:
+    """Clear the per-innings ISPL decision state for a fresh innings.
+
+    The 50-50 challenge, the tape-ball over designations and the chosen batting
+    powerplay all belong to one innings; call this at the innings break (and at
+    the start of each sim innings) so innings 2 starts clean.
+    """
+    if isinstance(state, dict):
+        state["tape_overs"] = []
+        state["fifty50"] = None
+        state["batting_pp"] = None

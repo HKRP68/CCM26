@@ -6052,3 +6052,32 @@ UI in handlers/cipl_play.py: the strategic-timeout 50-50 screen (target + bowler
 screen (min1/max2, auto-force), and the batting-PP toggle on the batting screen
 (overs 3-9, forced over 9). Reset the ISPL per-innings state at the innings
 break. Then AI decisions, /ispl + /isplbot + /sim ISPL, and surfacing.
+
+### ISPL step 4 — ISPL power-play phase + per-innings reset helper
+
+- `services/cipl_match.py::approach_phase` now treats ISPL specially: overs 1-2
+  (mandatory bowling PP) and the over the batting side takes its batting PP
+  (`state["batting_pp"] == over`) both return "powerplay"; last ~20% is death;
+  else middle. This is the one shared phase definition the engine AND the AI
+  captain read, so a batting-PP over scores and is reasoned about as a PP over.
+- `services/ispl_rules.py::reset_innings_state(state)` clears
+  `tape_overs/fifty50/batting_pp` — call at the innings break and at each sim
+  innings start.
+- `tests/test_ispl_engine.py` +2 tests (phase, reset). Full file: 9 passed.
+
+**Status / remaining Phase 1 work.** The ISPL *rules engine* is complete and
+tested for the interactive (over-by-over) path: format, tape-ball physics, nine
+street runs, the faithful 50-50 resolution, and the ISPL power play all work in
+`services/cipl_match.py` and are covered by `tests/test_ispl_rules.py` (20) and
+`tests/test_ispl_engine.py` (9). What remains is the *surfacing* layer, which is
+large and forks by surface:
+  1. Interactive handler UI in `handlers/cipl_play.py` (7.6k lines, shared with
+     live ranked /cipl): three new decision screens (50-50 strategic timeout;
+     tape-over toggle on the bowler screen; batting-PP toggle on the batting
+     screen), their Mini App parity, resume/recovery and callback routing, plus
+     the innings-break reset call. This is the bulk of the interactive work.
+  2. AI ISPL decisions (shared by /isplbot and /sim).
+  3. `/ispl` + `/isplbot` command entry points (model: letsplay.py / lpbot.py).
+  4. `/sim ISPL` (port the per-ball hooks + 50-50 forced-bowler/resolution into
+     the separate `services/sim_match.py` loop).
+  5. Over-card / scorecard surfacing of the special-over results.

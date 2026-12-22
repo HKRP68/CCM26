@@ -178,6 +178,15 @@ def approach_phase(state):
     if odi_approach.is_odi(state):
         from engine.realism.phases import phase_for_ball
         return phase_for_ball((over - 1) * 6, total_balls(state), "ODI")
+    # ISPL (§55): the mandatory bowling powerplay is overs 1-2, and the over the
+    # batting side takes its one batting powerplay (3-9) also plays under field
+    # restrictions — so both score as a powerplay phase.
+    if ispl_rules.is_ispl(state):
+        if ispl_rules.is_bowling_pp_over(over) or (state or {}).get("batting_pp") == over:
+            return "powerplay"
+        if over > total - max(1, round(total * 0.2)):
+            return "death"
+        return "middle"
     if total >= 20:
         pp, death = _spec(state)["powerplay_units"], DEATH_UNITS
     else:

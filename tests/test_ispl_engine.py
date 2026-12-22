@@ -90,6 +90,33 @@ class Fifty50EngineTests(unittest.TestCase):
         self.assertFalse(st["fifty50"]["resolved"])
 
 
+class IsplPhaseTests(unittest.TestCase):
+    def test_bowling_pp_and_batting_pp_over_are_powerplay(self):
+        st = _ispl_state()
+        # Overs 1-2 are the mandatory bowling powerplay.
+        st["current_over"] = 1
+        self.assertEqual(cm.approach_phase(st), "powerplay")
+        st["current_over"] = 2
+        self.assertEqual(cm.approach_phase(st), "powerplay")
+        # Over 5 with no batting PP taken is the middle.
+        st["current_over"] = 5
+        st["batting_pp"] = None
+        self.assertEqual(cm.approach_phase(st), "middle")
+        # Taking the batting PP in over 5 makes it a powerplay over.
+        st["batting_pp"] = 5
+        self.assertEqual(cm.approach_phase(st), "powerplay")
+
+    def test_reset_innings_state(self):
+        st = _ispl_state()
+        st["tape_overs"] = [1, 2]
+        st["fifty50"] = {"over": 6}
+        st["batting_pp"] = 4
+        ispl_rules.reset_innings_state(st)
+        self.assertEqual(st["tape_overs"], [])
+        self.assertIsNone(st["fifty50"])
+        self.assertIsNone(st["batting_pp"])
+
+
 class NineRunEngineTests(unittest.TestCase):
     def test_six_upgrades_to_nine_and_credits_batter(self):
         st = _ispl_state()
