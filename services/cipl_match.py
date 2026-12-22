@@ -141,6 +141,10 @@ def format_label(state):
     if is_hundred(state):
         return _spec(state)["label"]
     overs = int(state.get("overs") or 20)
+    if ispl_rules.is_ispl(state):
+        # Street cricket: the special overs matter more than the length, so the
+        # label names the format rather than just "10 Overs".
+        return f"ISPL Street T10 · {overs} overs"
     return f"{overs} Over{'s' if overs != 1 else ''}"
 
 

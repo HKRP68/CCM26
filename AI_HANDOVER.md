@@ -6246,3 +6246,73 @@ into `services/sim_match.py` — note its `_new_bat_stat` needs `nines` and its
 `runs % 2 == 1` strike swap needs the same nine-run guard the Approach engine
 got), then over-card/scorecard surfacing of `fifty50` / `tape_ball` / `nines`,
 then docs and a final regression against the recorded baseline.
+
+### ISPL step 9 — /ispl and /isplbot
+
+Neither command is a new flow. Both open the existing Lets Play flows with one
+switch set, so the invitation, roster checks, pitch, toss, lineup cards,
+over-by-over board, Mini App bridge, saving and resuming all behave exactly as
+they already do:
+
+- `handlers/ispl.py` — **new**, the two entry points. `/ispl` (alias
+  `/streetcricket`) → `letsplay_handler(street=True)`; `/isplbot` (alias
+  `/isplb`) → `lpbot_handler(street=True)`. The module docstring is the short
+  statement of the format for whoever reads it next.
+- `handlers/letsplay.py` — `letsplay_handler` takes `street=False`; when set the
+  length is the rulebook's ten overs and no format token is parsed off the
+  command. New `is_ispl_draft(draft)` (a draft carries `ball_format == "ISPL"`),
+  used by `draft_format_label`, the lineup and toss cards, and `_launch_match`,
+  which passes `ispl=True` to `build_cipl_state`.
+- `handlers/lpbot.py` — `lpbot_handler` takes `street=False`: same guards, ISPL
+  draft, ISPL heading and a `STREET_RULES_LINE` so a first-time captain knows
+  what they are about to be asked. Its rematch button routes `mode == "ispl"`.
+- `handlers/botlevel.py` — the difficulty prompt's `"ispl"` mode restarts
+  `/isplbot`, and `length_banner` names the format.
+- `handlers/cipl_play.py` — `_rematch_row` returns `botmatch_again_ispl` for an
+  ISPL state (checked before `is_letsplay`, which an /ispl match also is).
+- `services/cipl_match.py` — `format_label` names ISPL rather than "10 Overs".
+- `bot.py` — registers both commands and publishes them in the slash menu.
+- `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (new section 29 + Contents) and
+  the rebuilt `docs/Match-Types-Guide.pdf` (`python tools/make_match_guide.py`,
+  which `tests/test_match_guide.py` enforces).
+
+**The Match row's `ball_format` is deliberately left at T20.** ISPL overs are
+ordinary six-ball overs; the street rules live on the match state
+(`ispl: True`), which is what every resume path reads. Nothing downstream has to
+learn a new `ball_format` value.
+
+- `tests/test_ispl_commands.py` — **new**, 10 tests pinning the whole chain:
+  command → handler (with `street=True`) → draft (recognised, labelled, ten
+  overs) → state (ISPL, six-ball overs, 2 overs a bowler, empty street slate) →
+  rematch button. A break anywhere in it is silent — the match would simply play
+  as an ordinary ten-over Lets Play — so it is worth pinning at every link.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_ispl_flow.py tests/test_ispl_commands.py
+tests/test_match_guide.py tests/test_letsplay_*.py tests/test_lpmulti.py
+tests/test_bot_match_flow.py tests/test_cipl_approach.py --asyncio-mode=auto`
+→ **284 passed**, 0 failed.
+
+**Pre-existing failures confirmed around this step** (verified by
+`git stash push -u`, i.e. with all of this work removed):
+
+- `tests/test_match_summary_delivery.py` — 4 failures
+  (`test_the_match_analysis_file_is_sent_too` and three siblings). Fail alone
+  and with the tree clean.
+- `tests/test_bot_menu_commands.py` — 2 failures, both pre-existing:
+  `test_every_registered_command_is_published_somewhere` lists 26 unrelated
+  admin commands, and `test_every_scope_fits_telegrams_limit` reports the
+  private slash menu **already over Telegram's 100-command ceiling (101)**
+  before this work. ⚠️ **Publishing `/ispl` and `/isplbot` takes it to 103**, so
+  `bot._clamped` drops three entries off the tail of the DM menu instead of one
+  (currently the `fantasy*` block). The commands themselves work everywhere —
+  only their slash-menu listing is affected. Deciding what to unpublish is a
+  product call, so it was left alone rather than quietly trimmed.
+
+**Next step (exact).** `/sim ISPL`: add the token to the `/sim` resolver
+(`handlers/sim.py`) and port the per-ball and per-over hooks into
+`services/sim_match.py` — `nines` in its `_new_bat_stat` (~line 163), the
+nine-run guard on its `runs % 2 == 1` strike swap (~line 843), the tape-ball
+weight hook, and the 50-50 forced bowler + resolution, with
+`services/ispl_ai.py` making all four decisions. Then surface `fifty50` /
+`tape_ball` / `nines` on the over card and the scorecard.

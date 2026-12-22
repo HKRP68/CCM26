@@ -569,6 +569,8 @@ BOT_MENU_COMMANDS = (
     ("rcl", "Resume a stuck Challenge League, Lets Play, Live Event or 3TC match"),
     ("letsplay", "Challenge a user with your own roster (20 overs)"),
     ("lpbot", "Practice a 20-over Lets Play against the bot (unranked)"),
+    ("ispl", "ISPL street cricket T10 — 50-50 over, tape ball, 9 street runs 🎾"),
+    ("isplbot", "ISPL street cricket T10 against the bot (unranked) 🎾"),
     ("lptour", "Play your Lets Play Tournament fixture 🏆"),
     ("lpt", "Lets Play Tournament — table, fixtures & teams 🏆"),
     ("lptable", "Lets Play Tournament points table"),
@@ -2311,6 +2313,13 @@ def main():
                                        ciplbot_handler))
         app.add_handler(CallbackQueryHandler(botmatch_again_callback,
                                              pattern=r"^botmatch_again_"))
+        # ── /ispl + /isplbot — ISPL street cricket (T10) ─────────────
+        # The same two flows with the street rules switched on, so they reuse
+        # every callback registered above; only the three special-over screens
+        # of handlers/cipl_play.py are their own.
+        from handlers.ispl import ispl_handler, isplbot_handler
+        app.add_handler(CommandHandler(["ispl", "streetcricket"], ispl_handler))
+        app.add_handler(CommandHandler(["isplbot", "isplb"], isplbot_handler))
         # /lpmulti — your roster vs a Challenge League team (AI or a user).
         # Its pickers use the ``lpm_`` prefix (clear of /letsplay's ``lp_``).
         from handlers.lpmulti import lpmulti_handler, lpmulti_callback

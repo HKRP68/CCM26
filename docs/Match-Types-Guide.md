@@ -44,6 +44,7 @@ chat with `/matchguide <topic>` — e.g. `/matchguide letsplay`.
 | 26 | [Ranked ladder, rivalries & rewards](#-26-ranked-ladder-rivalries--rewards) | `ranked` |
 | 27 | [During a match — pause, resume, fix](#-27-during-a-match--pause-resume-fix) | `controls` |
 | 28 | [Troubleshooting & FAQ](#-28-troubleshooting--faq) | `faq` |
+| 29 | [ISPL Street Cricket (T10)](#-29-ispl-street-cricket-t10) | `ispl` |
 
 ---
 
@@ -876,6 +877,78 @@ and the 4th+ match of the day between the same pair are not rated.
 
 **Something else?** `/report <message>` or `/feedback <message>` reaches the
 admins.
+
+
+## 🎾 29. ISPL Street Cricket (T10)
+<!-- topic: ispl isplbot street streetcricket tapeball fifty50 -->
+
+Ten overs a side, two overs a bowler, and three special overs that exist in no
+other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
+the street rules sit on top.
+
+| Command | What it is |
+|---|---|
+| `/ispl [@user]` | Challenge a player to an ISPL T10 with your own roster |
+| `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
+
+Aliases: `/streetcricket`, `/isplb`.
+
+### The 50-50 over
+
+After over 5 the batting captain is offered a **strategic timeout**. Take it
+and you choose **which of overs 6, 7 or 8** carries the 50-50, and **which
+bowler** you challenge to bowl it — only a bowler who has bowled **at most one
+over** so far, and no U19 player.
+
+- Score **16 or more** in that over → your side gains **half the over's runs**
+  on top.
+- Fall short → you **lose half** of them.
+- A half run rounds **down**; a **1-run over or a maiden counts as 0**, so
+  there is nothing to lose and nothing to gain from one.
+- The swing is **team extras**. No batter's and no bowler's personal figures
+  move, however it goes.
+
+**Decline** and over 8 becomes a **compulsory** 50-50 — with the bowling
+captain choosing who bowls it, not you.
+
+> 21 runs in the over → **+10** → the over is worth **31**.
+> 12 runs in the over → **−6** → the over is worth **6**.
+
+### The tape-ball over
+
+The bowling captain **must** bowl **one** tape-ball over and may bowl **two**,
+anywhere in the innings. The tape ball comes off the pitch quicker: harder to
+time, but it flies when the batter connects. You are asked before the over,
+once the bowler is set. If you reach the last over that could still carry it,
+it is bowled with the tape ball whether you like it or not. It is **never** the
+50-50 over.
+
+### Nine street runs
+
+A ball hit clean over the fence into the crowd is **9 runs**, credited to the
+**batter**. It needs power, timing and intent — play aggressively and you will
+see more of them. A nine is a crowd boundary: nobody runs, so the strike does
+not change.
+
+### The tactical power-play
+
+Overs **1-2** are the bowling power-play. The batting captain takes **one more**
+power-play in overs **3-9**, asked before each over; untaken by over 9, it is
+compulsory there. Only three fielders may stand outside the circle in it.
+
+### Playing one
+
+```
+/isplbot          ← practise against the AI first
+/ispl @friend     ← then the real thing
+```
+
+Per over you answer: your bowler → tape ball? → bowling plan → power-play? →
+batting plan. The AI answers whichever of those belong to it, instantly. Leave
+a street decision unanswered and the clock plays the AI's choice for you — a
+tactical toggle never costs you the match.
+
+**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/lpbot`.
 
 ---
 

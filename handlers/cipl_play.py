@@ -751,6 +751,9 @@ def _rematch_row(state):
     if state.get("lpmulti"):
         overs = str(state.get("lpmulti_overs") or "")
         data = f"botmatch_again_lpm_{overs}" if overs else "botmatch_again_lpm"
+    elif ispl_rules.is_ispl(state):
+        # ISPL has one length, so there is nothing to bank in the token.
+        data = "botmatch_again_ispl"
     elif state.get("is_letsplay"):
         data = "botmatch_again_lp_ODI" if cipl_match.odi_approach.is_odi(state) else "botmatch_again_lp"
     else:

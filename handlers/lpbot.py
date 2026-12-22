@@ -42,9 +42,23 @@ logger = logging.getLogger(__name__)
 
 BOT_TEAM_NAME = "Bot XI"
 
+#: The three special overs, named up front so a first-time ISPL captain knows
+#: what they are about to be asked (full rules in services/ispl_rules.py).
+STREET_RULES_LINE = (
+    "🎾 <b>Street rules:</b> one 50-50 over you challenge after over 5 · "
+    "1-2 tape-ball overs · 9 runs into the crowd · "
+    "your own power-play from over 3\n"
+    "━━━━━━━━━━━━━━━━━━━\n")
 
-async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/lpbot — start an unranked Lets Play match against the bot."""
+
+async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                        street=False):
+    """/lpbot — start an unranked Lets Play match against the bot.
+
+    ``street`` is set by /isplbot (handlers/ispl.py): the same roster checks,
+    pitch and toss, played as ISPL street cricket. Its length is fixed by the
+    rulebook, so no format token is parsed off the command.
+    """
     msg = update.effective_message
     tg = update.effective_user
     chat = update.effective_chat
@@ -59,11 +73,19 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from services.match_formats import extract_approach_format
 
     play_mode, tokens = split_play_mode(getattr(context, "args", None))
-    ball_format, overs, remaining, error = extract_approach_format(tokens)
+    if street:
+        from services import ispl_rules
+        from services.match_formats import FORMATS
+        ball_format = ispl_rules.FORMAT_KEY
+        overs, remaining, error = int(FORMATS[ball_format]["overs"]), [], None
+    else:
+        ball_format, overs, remaining, error = extract_approach_format(tokens)
     from handlers.botlevel import prompt_difficulty, take_pending_choice
     answered = take_pending_choice(context)
     if error or remaining:
-        await msg.reply_text(error or "Use /lpbot [ODI or 50] [app or chat].")
+        await msg.reply_text(
+            error or ("Use /isplbot [app or chat]." if street
+                      else "Use /lpbot [ODI or 50] [app or chat]."))
         return
     try:
         odi_settings = odi.new_settings() if ball_format == "ODI" else None
@@ -77,6 +99,9 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # match: "ODI" for a full fifty, otherwise the bare over count (which
         # extract_approach_format reads back as an ODI above 20 overs).
         from services.match_formats import ODI_OVERS
+        if street:
+            await prompt_difficulty(update, context, "ispl")
+            return
         await prompt_difficulty(
             update, context, "lp",
             "ODI" if (ball_format == "ODI" and overs == ODI_OVERS) else str(overs or ""))
@@ -111,7 +136,7 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if _cric_lobby_for_user(context.bot_data, host.id):
             await msg.reply_text(
                 "⚠️ You're already in a match lobby. Finish or cancel it first, "
-                "then try /lpbot again.")
+                f"then try /{'isplbot' if street else 'lpbot'} again.")
             return
 
         host_pairs = _get_ordered_roster(session, host.id)
@@ -127,7 +152,8 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await msg.reply_text(
                 "❌ <b>Your Playing XI is not valid:</b>\n"
                 + "\n".join(f"• {e}" for e in host_errs)
-                + "\n\nFix it with /autobuild or /swap, then try /lpbot again.",
+                + "\n\nFix it with /autobuild or /swap, then try "
+                + f"/{'isplbot' if street else 'lpbot'} again.",
                 parse_mode="HTML")
             return
 
@@ -151,6 +177,8 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "is_private": chat.id > 0,
         "status": "pitch",
         "vs_bot": True, "overs": overs or 20, "ball_format": ball_format,
+        # ISPL writes nothing else here: the street rules ride on ball_format,
+        # which handlers/letsplay.py reads at launch (``is_ispl_draft``).
         **({"odi_settings": odi_settings} if odi_settings is not None else {}),
         "host": host_info, "guest": guest_info,
         "host_preview": None,
@@ -161,16 +189,19 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.bot_data[_dkey(invite_id)] = draft
 
     await msg.reply_text(
-        "🤖 <b>LETS PLAY vs BOT</b>\n"
-        "━━━━━━━━━━━━━━━━━━━\n"
+        ("🎾 <b>ISPL STREET CRICKET vs BOT</b>\n" if street
+         else "🤖 <b>LETS PLAY vs BOT</b>\n")
+        + "━━━━━━━━━━━━━━━━━━━\n"
         f"👤 <b>You:</b> {html.escape(host_info['name'])}\n"
         f"🤖 <b>Opponent:</b> {BOT_TEAM_NAME} <i>(auto-picked XI)</i>\n"
         f"⏱️ <b>Format:</b> {draft_format_label(draft)} • Own Roster\n"
         "🎯 <b>Unranked practice</b> — no stats, coins, gems or Win/Loss\n"
         f"🕹️ <b>Play in:</b> {PLAY_LABELS[play_mode_for(context.bot_data, tg.id)]}"
-        " <i>(/lpbot chat · /lpbot app)</i>\n"
-        "━━━━━━━━━━━━━━━━━━━\n"
-        "Pick the pitch below to get started.",
+        + (" <i>(/isplbot chat · /isplbot app)</i>\n" if street
+           else " <i>(/lpbot chat · /lpbot app)</i>\n")
+        + "━━━━━━━━━━━━━━━━━━━\n"
+        + (STREET_RULES_LINE if street else "")
+        + "Pick the pitch below to get started.",
         parse_mode="HTML")
     _rearm_setup_timeout(context, invite_id)
     await _prompt_pitch(context, draft)
@@ -210,6 +241,10 @@ async def botmatch_again_callback(update: Update, context: ContextTypes.DEFAULT_
         # Reopen the same league the finished match was played in.
         context.args = [league] if league else []
         await ciplbot_handler(update, context)
+    elif mode == "ispl":
+        from handlers.ispl import isplbot_handler
+        context.args = []
+        await isplbot_handler(update, context)
     else:
         context.args = [league] if league else []
         await lpbot_handler(update, context)

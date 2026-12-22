@@ -270,6 +270,8 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/vsbot` | `/vsb` | Play a bot opponent in chat |
 | `/wpmbot` | `/wpmb` | Play a bot opponent in the Mini App |
 | `/lpbot` | `/lpb` `/letsplaybot` | Unranked Lets Play practice vs the bot — `/lpbot chat` plays it here, `/lpbot app` in the Mini App (remembered); pick your new batsman after a wicket |
+| `/ispl` | `/streetcricket` | **ISPL street cricket T10** — 10 overs, 2 an over per bowler, with the 50-50 over, 1-2 tape-ball overs, 9 street runs and your own power-play. Challenge a player with your own roster |
+| `/isplbot` | `/isplb` | Unranked ISPL street-cricket practice vs the bot — `/isplbot chat` plays it here, `/isplbot app` in the Mini App |
 | `/ciplbot` | `/ciplb` `/challengeiplbot` | Unranked league practice vs the bot — add `chat` or `app` (e.g. `/ciplbot bbl app`) to choose where it is played; pick your new batsman after a wicket |
 | `/botvsbot` | `/bvb` | Configure a bot-versus-bot match |
 | `/botmatch` | `/spectate` | Spectate a bot-versus-bot match |
@@ -925,6 +927,8 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/vsbot <overs 1-20>` *(default 5)* | `/vsbot 10` |
 | `/wpmbot <overs 1-20>` | `/wpmbot 20` |
 | `/lpbot [chat\|app]` | `/lpbot app` |
+| `/ispl [@user]` *(or reply)* | `/ispl @rahul` |
+| `/isplbot [chat\|app]` | `/isplbot app` |
 | `/lpmulti AI [overs] [chat\|app]` | `/lpmulti AI` · `/lpm AI 10` |
 | `/lpmulti [overs] @username` *(or reply)* | `/lpmulti @rahul` |
 | `/ciplbot [league] [chat\|app]` | `/ciplbot ipl app` |
@@ -1395,6 +1399,8 @@ admin panel, but the commands are not registered.
 | `/ladder`, `/rladder` | `/ranked` |
 | `/lb`, `/top`, `/leaderboard` | `/cmuleaderboard` |
 | `/letsplaybot`, `/lpb` | `/lpbot` |
+| `/isplb` | `/isplbot` |
+| `/streetcricket` | `/ispl` |
 | `/lm` | `/lastmatch` |
 | `/lp` | `/letsplay` |
 | `/lpm`, `/letsplaymulti` | `/lpmulti` |
@@ -1492,6 +1498,7 @@ admin panel, but the commands are not registered.
 | `/gspin` | Every 8h |
 | `/cmuweekly` | Every 7 days (Platinum / Diamond) |
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
+| `/ispl`, `/isplbot` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
 | `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test` five days) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |

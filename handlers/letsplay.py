@@ -111,7 +111,19 @@ def _tournament_format(session, tour_ctx):
         return {}
     return keys
 
+def is_ispl_draft(draft):
+    """True for an ISPL street-cricket draft (/ispl, /isplbot).
+
+    The draft carries ``ball_format == "ISPL"``; the match state it launches
+    keeps six-ball overs and flags ISPL separately (see
+    ``cipl_match.build_cipl_state(ispl=True)`` and ``services/ispl_rules.py``).
+    """
+    return (draft or {}).get("ball_format") == "ISPL"
+
+
 def draft_format_label(draft):
+    if is_ispl_draft(draft):
+        return cipl_match.format_label({"ispl": True, "overs": draft_overs(draft)})
     return cipl_match.format_label({"ball_format": draft.get("ball_format"),
                                     "overs": draft_overs(draft)})
 
@@ -547,7 +559,7 @@ def _xi_preview(pairs):
 # ════════════════════════════════════════════════════════════════════
 
 async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                           tour_ctx=None, multi=False):
+                           tour_ctx=None, multi=False, street=False):
     """/letsplay — invite another player to a 20-over match with your own roster.
 
     ``tour_ctx`` is set only when /lptour re-enters here to play an official Lets
@@ -560,6 +572,11 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     their own roster, but the guest captains a Challenge League team they pick
     after accepting (League → Team). The guest's own roster is never used, so
     it isn't checked, and the match is unranked practice.
+
+    ``street`` is set by /ispl (handlers/ispl.py): the same invitation, roster
+    and toss flow, played as ISPL street cricket — a fixed ten overs with the
+    three special overs of the 2024 rulebook. The length is not negotiable, so
+    no over count is parsed off the command.
     """
     msg = update.effective_message
     tg = update.effective_user
@@ -571,7 +588,13 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     # fixture plays the length its tournament was created at, whatever was
     # typed — resolved below, once there is a session to read it with.
     overs, ball_format, odi_settings = LETSPLAY_OVERS, "T20", None
-    if not tour_ctx:
+    if street:
+        # ISPL is a fixed ten overs a side (rulebook §26) — nothing to parse.
+        from services import ispl_rules
+        from services.match_formats import FORMATS
+        overs = int(FORMATS[ispl_rules.FORMAT_KEY]["overs"])
+        ball_format = ispl_rules.FORMAT_KEY
+    elif not tour_ctx:
         from services.match_formats import (
             ball_format_for_overs, extract_approach_format, extract_overs_arg)
         if multi:
@@ -1401,7 +1424,8 @@ def _show_xi_text(draft, host_pairs, guest_pairs,
         title,
         "━━━━━━━━━━━━━━━━━━━",
         f"🌱 <b>Pitch:</b> {_PITCH_EMOJI.get(pitch, '🏏')} {pitch} • "
-        + (draft_format_label(draft) if draft.get("ball_format") == "ODI"
+        + (draft_format_label(draft)
+           if draft.get("ball_format") in ("ODI", "ISPL")
            else f"{draft_overs(draft)} overs"),
         (f"<b>{html.escape(toss_line)}</b>" if toss_line else ""),
         # Only when the captains actually answered the question — a match that
@@ -2043,7 +2067,7 @@ async def _start_toss(context, draft):
         InlineKeyboardButton("⬇️ Tails", callback_data=f"lp_coin_tails_{draft['invite_id']}"),
     ]])
     blocks = lpr.toss_call_blocks(caller, vs_bot=bool(draft.get("vs_bot")))
-    if draft.get("ball_format") == "ODI":
+    if draft.get("ball_format") in ("ODI", "ISPL"):
         label = draft_format_label(draft)
         text += "\n" + label
         if blocks:
@@ -2540,7 +2564,8 @@ async def _launch_match(context, draft, decision, winner_side):
         bat_team_code=_team_code(bat_team_name), bowl_team_code=_team_code(bowl_team_name),
         bat_team_emoji="🏏", bowl_team_emoji="🏏", conditions=conditions,
         bat_bench=bat_bench, bowl_bench=bowl_bench,
-        **({"ball_format": "ODI", "odi_settings": draft["odi_settings"]} if is_odi else {}))
+        **({"ball_format": "ODI", "odi_settings": draft["odi_settings"]} if is_odi else {}),
+        **({"ispl": True} if is_ispl_draft(draft) else {}))
     state["user_names"] = {
         str(bat_info["tg_id"]): bat_team_name,
         str(bowl_info["tg_id"]): bowl_team_name,
