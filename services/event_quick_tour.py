@@ -5,22 +5,81 @@ import re
 from zoneinfo import ZoneInfo
 
 from services import event_studio_rules as rules, event_studio_schedule as schedule
+from services import event_studio_missions as missions
 
 
-def _goals(values, config):
+def _goals(values, config, own=None, opponent=None, cards=None):
     if not isinstance(values, list) or len(values) != 3:
         raise ValueError("Provide exactly three objectives or omit objectives for automatic goals.")
     goals = []
     for value in values:
-        if value == "win":
-            goals.append({"key": "win", "threshold": 1})
-        elif isinstance(value, str) and re.fullmatch(r"(runs|boundaries|wickets):[1-9][0-9]{0,2}", value):
-            key, number = value.split(":")
-            goals.append({"key": key, "threshold": int(number)})
+        if not isinstance(value, str):
+            raise ValueError("Use simple objective strings.")
+        parts = value.split(":")
+        key = parts[0]
+        if key in ("win", "powerplay_no_wickets") and len(parts) == 1:
+            goal = {"key": key, "threshold": 1}
+        elif key in missions.PLAYER and len(parts) == 3 and parts[2].isdigit():
+            side = opponent if key == "dismiss_under" else own
+            if side is None:
+                raise ValueError("Assign player objectives separately to a team.")
+            name = parts[1].strip()
+            matches = [pid for pid in side["players"] if (cards or {}).get(pid, {}).get("name", "").casefold() == name.casefold()]
+            if len(matches) != 1:
+                raise ValueError(f"{name}: choose an unambiguous player from {side['name']}.")
+            goal = {"key": key, "threshold": int(parts[2]), "player_id": matches[0],
+                    "player_name": cards[matches[0]]["name"]}
+        elif key == "allrounder" and len(parts) == 3 and all(re.fullmatch(r"[0-9]{1,3}", p) for p in parts[1:]):
+            goal = {"key": key, "threshold": int(parts[1]), "wickets": int(parts[2])}
+        elif key == "beat" and len(parts) == 2 and parts[1].isdigit():
+            target = rules.integer(int(parts[1]), "Opponent", 1, len(config["teams"]))
+            if opponent is None or config["teams"][target-1]["key"] != opponent["key"]:
+                raise ValueError("Beat objective must target this team's opponent.")
+            goal = {"key": "win", "threshold": 1}
+        elif key in rules.OBJECTIVES and key not in missions.PLAYER | {"win", "allrounder", "powerplay_no_wickets"} and len(parts) == 2 and re.fullmatch(r"[0-9]{1,3}", parts[1]):
+            goal = {"key": key, "threshold": int(parts[1])}
         else:
-            raise ValueError("Use win, runs:150, boundaries:6 or wickets:4.")
+            raise ValueError(f"Unknown or invalid objective: {value}.")
+        goals.append(goal)
     rules.validate_objectives({**config, "objectives": goals})
     return goals
+
+
+def _event_goals(raw, config, cards=None):
+    if not isinstance(raw, list) or len(raw) > 20:
+        raise ValueError("Enter up to 20 event missions.")
+    teams = config["teams"]
+    def key(number):
+        return teams[rules.integer(number, "Mission team number", 1, len(teams))-1]["key"]
+    output = []
+    for i, item in enumerate(raw, 1):
+        if isinstance(item, str):
+            item = {"goal": item}
+        if not isinstance(item, dict) or set(item) - {"goal", "team", "reward"} or not isinstance(item.get("goal"), str):
+            raise ValueError(f"Invalid event mission {i}.")
+        parts = item["goal"].split(":")
+        kind = parts[0]
+        row = {"id": f"mission-{i}", "key": kind, "reward": item.get("reward", {})}
+        if "team" in item:
+            row["team"] = key(item["team"])
+        if kind in ("player_runs", "player_wickets") and len(parts) == 3 and re.fullmatch(r"[0-9]{1,5}", parts[2]):
+            candidates = [(team, pid) for team in teams if row.get("team", team["key"]) == team["key"]
+                          for pid in team["players"] if (cards or {}).get(pid, {}).get("name", "").casefold() == parts[1].strip().casefold()]
+            if len(candidates) != 1:
+                raise ValueError(f"{parts[1]}: choose a unique player in the imported squads.")
+            team, pid = candidates[0]
+            row.update(team=team["key"], player_id=pid, player_name=cards[pid]["name"], target=int(parts[2]))
+        elif kind == "beat" and len(parts) == 2 and re.fullmatch(r"[0-9]{1,3}(,[0-9]{1,3})*", parts[1]):
+            row["opponents"] = [key(int(x)) for x in parts[1].split(",")]
+            row["target"] = len(row["opponents"])
+        elif kind in ("beat_all", "undefeated") and len(parts) == 1:
+            row["target"] = 1
+        elif kind in missions.EVENT and kind not in ("beat", "beat_all", "undefeated") and len(parts) == 2 and re.fullmatch(r"[0-9]{1,5}", parts[1]):
+            row["target"] = int(parts[1])
+        else:
+            raise ValueError(f"Invalid event mission: {item['goal']}.")
+        output.append(row)
+    return output
 
 
 def _match_time(value, field, zone):
@@ -33,9 +92,11 @@ def _match_time(value, field, zone):
         raise ValueError(f"Invalid {field} date or time.") from exc
 
 
-def _fixtures(config, raw):
+def _fixtures(config, raw, cards=None):
     try:
         rows = json.loads(raw)
+        if isinstance(rows, dict):
+            rows = rows.get("matches")
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Check the schedule JSON. Expected a list of matches.") from exc
     if not isinstance(rows, list) or not 1 <= len(rows) <= schedule.MAX_FIXTURES:
@@ -66,13 +127,27 @@ def _fixtures(config, raw):
                 # An explicit end is a hard cutoff, including for games in progress.
                 fixtures[-1].update(opens_at=schedule.utc_text(opens), deadline=schedule.utc_text(end), grace=0)
             if "objectives" in row:
-                config["fixture_overrides"][key] = {"objectives": _goals(row["objectives"], config)}
+                values = row["objectives"]
+                home_team, away_team = teams[home-1], teams[away-1]
+                if isinstance(values, dict):
+                    if not values or set(values)-{"home", "away"}:
+                        raise ValueError("Use home and/or away for team-specific objectives.")
+                    config["fixture_overrides"][key] = {"objectives_by_team": {
+                        team["key"]: _goals(values[side], config, team, opponent, cards)
+                        for side, team, opponent in (("home", home_team, away_team), ("away", away_team, home_team))
+                        if side in values}}
+                elif isinstance(values, list) and any(isinstance(v, str) and v.split(":")[0] in missions.PLAYER | {"beat"} for v in values):
+                    # A flat named mission list describes the home team's campaign.
+                    config["fixture_overrides"][key] = {"objectives_by_team": {
+                        home_team["key"]: _goals(values, config, home_team, away_team, cards)}}
+                else:
+                    config["fixture_overrides"][key] = {"objectives": _goals(values, config)}
         except ValueError as exc:
             raise ValueError(f"Schedule row {i}: {exc}") from exc
     return fixtures
 
 
-def prepare(config, copied, order, mode, raw, fmt, start=None):
+def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=None, cards=None, event_goals=None):
     teams = {team["key"]: team for team in copied["teams"]}
     if len(teams) < 2 or sorted(order) != sorted(teams):
         raise ValueError("League teams changed or missing. Select the league again.")
@@ -82,11 +157,33 @@ def prepare(config, copied, order, mode, raw, fmt, start=None):
     config.update(teams=[teams[key] for key in order], format=fmt, objective_scope="fixture")
     settings = config["schedule"]
     settings.update(playoffs="none", legs=2 if mode == "double" else 1)
+    if difficulty not in (None, "", "easy", "medium", "hard"):
+        raise ValueError("Choose Easy, Medium or Hard objective difficulty.")
+    config["objectives"] = missions.preset(fmt, difficulty) if difficulty else rules.auto_objectives(config)
+    config["objectives_locked"] = True
     if mode == "json":
-        settings.update(preset="json", json_fixtures=_fixtures(config, raw))
+        try:
+            payload = json.loads(raw)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("Check the schedule JSON.") from exc
+        if isinstance(payload, dict):
+            if set(payload)-{"matches", "event_missions"}:
+                raise ValueError("Use matches and optional event_missions.")
+            if "event_missions" in payload:
+                if event_goals:
+                    raise ValueError("Enter event missions in one place.")
+                event_goals = payload["event_missions"]
+        settings.update(preset="json", json_fixtures=_fixtures(config, raw, cards))
     elif len(order) * (len(order)-1) * settings["legs"] // 2 > schedule.MAX_FIXTURES:
         raise ValueError("Too many matches. Choose a shorter schedule.")
-    config["objectives"] = rules.auto_objectives(config)
+    config["event_missions"] = _event_goals(event_goals if event_goals is not None else [], config, cards)
+    missions.validate_events(config)
+    # Reserve only the explicitly authored mission rewards. Review shows maximum total cost.
+    if config["event_missions"]:
+        budget = config.setdefault("budget", {})
+        for asset in rules.ASSETS:
+            needed = config["max_users"] * sum(row["reward"].get(asset, 0) for row in config["event_missions"])
+            budget[asset] = max(budget.get(asset, 0), needed)
     zone = ZoneInfo(config["timezone"])
     timed = [row for row in settings.get("json_fixtures", []) if "opens_at" in row]
     if timed:

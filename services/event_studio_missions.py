@@ -22,7 +22,8 @@ MATCH = {
 }
 PLAYER = {"player_runs", "player_wickets", "dismiss_under"}
 EVENT = {
-    "beat": "Defeat specified opponents", "single_batter_runs": "Runs by one batter",
+    "beat": "Defeat specified opponents", "runs": "Total team runs", "player_runs": "Player total runs",
+    "player_wickets": "Player total wickets", "single_batter_runs": "Runs by one batter",
     "single_bowler_wickets": "Wickets by one bowler", "win_streak": "Consecutive wins",
     "sixes": "Total sixes", "centuries": "Individual centuries", "different_fifties": "Different players scoring 50+",
     "beat_all": "Beat every scheduled opponent", "three_star_matches": "Three-star matches",
@@ -51,6 +52,12 @@ def title(row):
     return OBJECTIVES[key][0]
 
 
+def describe(row):
+    return {**row, "title": title(row),
+            "comparator": "<" if row["key"] == "dismiss_under" else
+            "<=" if row["key"] in ("restrict", "economy") else ">="}
+
+
 def validate_match(row, config):
     from services.event_studio_rules import integer
     key = row["key"]
@@ -65,6 +72,8 @@ def validate_match(row, config):
     if key == "allrounder":
         fields.add("wickets")
         integer(row.get("wickets"), "All-rounder wickets", 1, 10)
+    if key == "win_balls_left" and row["threshold"] >= (300 if config["format"] == "ODI" else 120):
+        raise ValueError("Balls remaining must be less than the innings length.")
     if set(row) - fields:
         raise ValueError(f"{key}: unsupported mission fields.")
 
@@ -112,6 +121,8 @@ def game_values(assignments, state, team, won, final, balls, total_balls):
             measured = int(won)
         elif key in ("runs", "chase_runs"):
             measured = runs
+            if key == "runs" and final and won and current_own and second and threshold > runs:
+                ready = False
             if key == "chase_runs" and current_own and second and state.get("target"):
                 threshold = min(threshold, state["target"])
         elif key == "boundaries":
@@ -171,10 +182,12 @@ def validate_events(config):
         raise ValueError("Choose up to 20 event missions.")
     if rows and (config["kind"] != "live" or config.get("objective_scope") != "fixture"):
         raise ValueError("Event missions require a personal fixture-scored campaign.")
+    if not rows:
+        return
     keys = {team["key"] for team in config["teams"]}
     seen = set()
     for row in rows:
-        if not isinstance(row, dict) or set(row)-{"id","key","target","team","opponents","reward"}:
+        if not isinstance(row, dict) or set(row)-{"id","key","target","team","opponents","reward","player_id","player_name"}:
             raise ValueError("Invalid event mission.")
         ident, key = row.get("id"), row.get("key")
         if not isinstance(ident, str) or not re.fullmatch(r"[a-z0-9_-]{1,32}", ident) or ident in seen or key not in EVENT:
@@ -183,6 +196,12 @@ def validate_events(config):
         integer(row.get("target"), "Mission target", 1, 100000)
         if "team" in row and row["team"] not in keys:
             raise ValueError("Choose an imported team for the mission.")
+        if key in ("player_runs", "player_wickets"):
+            integer(row.get("player_id"), "Mission player ID", 1, 2147483647)
+            if "team" not in row or not isinstance(row.get("player_name"), str) or not 1 <= len(row["player_name"]) <= 120:
+                raise ValueError("A named event mission needs the player's imported team.")
+        elif "player_id" in row or "player_name" in row:
+            raise ValueError("Player fields require a named player mission.")
         if key == "beat":
             opponents = row.get("opponents")
             if not isinstance(opponents, list) or not opponents or any(x not in keys for x in opponents) or len(set(opponents)) != len(opponents):
@@ -199,26 +218,24 @@ def event_progress(config, team, rows):
     personal = [(g,r) for g,r in rows if team in (g.home,g.away)]
     # A missing/failed/forfeited fixture breaks a streak. AI-v-AI results are ignored.
     wins, scheduled, runs, wickets = set(), set(), Counter(), Counter()
-    streak = best = centuries = sixes = perfect = 0
+    streak = best = centuries = sixes = perfect = team_runs = 0
     fifties = set()
-    completed = 0
     undefeated = bool(personal)
     for game, result in personal:
         opponent = game.away if game.home == team else game.home
         scheduled.add(opponent)
         valid = result is not None and result.kind == "completed"
-        if valid:
-            completed += 1
         if valid and result.winner == team:
             wins.add(opponent)
             streak += 1
             best = max(best, streak)
         else:
             streak = 0
-        undefeated = undefeated and valid and result.winner == team
+        undefeated = undefeated and valid and result.winner in (team, None)
         if not valid:
             continue
         perfect += result.detail.get("stars", 0) == 3
+        team_runs += sum(i["runs"] for i in result.detail.get("innings", []) if i["team"] == team)
         for line in result.detail.get("performance", []):
             pid = line["player_id"]
             bat, bowl = line.get("batting", {}), line.get("bowling", {})
@@ -229,7 +246,7 @@ def event_progress(config, team, rows):
             centuries += score >= 100
             if score >= 50:
                 fifties.add(pid)
-    values = {"single_batter_runs":max(runs.values(),default=0), "single_bowler_wickets":max(wickets.values(),default=0),
+    values = {"runs":team_runs, "single_batter_runs":max(runs.values(),default=0), "single_bowler_wickets":max(wickets.values(),default=0),
               "win_streak":best, "sixes":sixes, "centuries":centuries, "different_fifties":len(fifties),
               "beat_all":int(bool(scheduled) and wins >= scheduled), "three_star_matches":perfect,
               "undefeated":int(undefeated)}
@@ -238,8 +255,15 @@ def event_progress(config, team, rows):
         if row.get("team", team) != team or team in row.get("opponents", []):
             continue
         key = row["key"]
-        measured = len(wins.intersection(row["opponents"])) if key == "beat" else values[key]
+        if key == "beat":
+            measured = len(wins.intersection(row["opponents"]))
+        elif key in ("player_runs", "player_wickets"):
+            measured = (runs if key == "player_runs" else wickets)[row["player_id"]]
+        else:
+            measured = values[key]
         label = EVENT[key]
+        if key in ("player_runs", "player_wickets"):
+            label = f'{row["player_name"]} total {"runs" if key == "player_runs" else "wickets"}' 
         if key == "beat":
             names = {t["key"]:t["name"] for t in config["teams"]}
             label = "Beat " + ", ".join(names[k] for k in row["opponents"])
@@ -268,6 +292,9 @@ def validate_published(config, frozen):
             check(goals, team, away if team == home else home)
     # Restrict explicit beat lists to real, scheduled opponents for that team.
     for mission in config.get("event_missions", []):
+        if mission["key"] in ("player_runs", "player_wickets"):
+            if mission["player_id"] not in {p["player_id"] for p in frozen[mission["team"]]["squad"]}:
+                raise ValueError("Named event mission player is no longer in the selected squad.")
         if mission["key"] != "beat" or "team" not in mission:
             continue
         team = mission["team"]
@@ -275,3 +302,18 @@ def validate_published(config, frozen):
                      if team in (f["home"], f["away"])}
         if not set(mission["opponents"]) <= opponents:
             raise ValueError("A beat mission includes opponents outside the team's schedule.")
+
+
+
+def catalog(config):
+    teams = {t["key"]: t["name"] for t in config["teams"]}
+    result = []
+    for row in config.get("event_missions", []):
+        key = row["key"]
+        label = EVENT[key]
+        if key == "beat":
+            label = "Beat " + ", ".join(teams[k] for k in row["opponents"])
+        elif key in ("player_runs", "player_wickets"):
+            label = f'{row["player_name"]} total {"runs" if key == "player_runs" else "wickets"}'
+        result.append({**row, "title": label, "team_name": teams.get(row.get("team"))})
+    return result

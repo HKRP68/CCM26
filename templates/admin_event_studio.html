@@ -160,6 +160,8 @@
           {% for league in leagues %}<option value="{{ league.id }}">{{ league.name }}</option>{% endfor %}
         </select></label>
         <label>Format<select name="format"><option>T20</option><option>ODI</option></select></label>
+        <label>Objective difficulty<select name="difficulty"><option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
       </div>
       <button type="button" class="btn btn-ghost" data-reload hidden>Reload teams</button>
       <div data-setup hidden>
@@ -182,15 +184,36 @@
           for a fixed match window in IST. Play stops at the end time, with no extra grace.
           Omit both for automatic timing.</p>
           <p>Optional per match <code>"objectives": ["win","boundaries:6","wickets:4"]</code>.
-          You can also use <code>"runs:150"</code>. Use three different goals.</p>
+          Use three goals. For players use <code>"player_runs:Virat Kohli:50"</code> or
+          <code>"player_wickets:Jasprit Bumrah:3"</code>. A flat list with a named player applies to the home team.
+          To set both teams' missions, use <code>"objectives": {"home":["win","runs:150","sixes:6"],"away":["win","wickets:4","batter_runs:50"]}</code>.</p>
+          <details><summary>All match goal codes</summary>
+            <p><code>win</code>, <code>beat:2</code> (team-specific), <code>runs:180</code>,
+            <code>chase_runs:180</code>, <code>boundaries:10</code>, <code>sixes:8</code>,
+            <code>wickets:6</code>, <code>batter_runs:50</code>, <code>bowler_wickets:3</code>,
+            <code>powerplay_runs:60</code>, <code>death_runs:50</code>, <code>partnership:100</code>,
+            <code>restrict:150</code> (at most), <code>win_balls_left:12</code>,
+            <code>economy:25</code> (full bowling quota, at most 25 conceded),
+            <code>dismiss_under:Rohit Sharma:20</code>, <code>allrounder:30:2</code>,
+            <code>powerplay_no_wickets</code>, <code>finisher_runs:30</code>.</p>
+          </details>
         </div>
+        <details><summary>Optional event-wide missions</summary>
+          <label>Event missions JSON<textarea name="event_missions" spellcheck="false" maxlength="30000"
+           placeholder='["win_streak:5", {"goal":"beat:2,3","team":1,"reward":{"coins":100}}]'></textarea></label>
+          <p>Goal examples <code>runs:1500</code>, <code>player_runs:Virat Kohli:500</code>, <code>player_wickets:Jasprit Bumrah:20</code>, <code>single_batter_runs:500</code>, <code>single_bowler_wickets:20</code>,
+          <code>sixes:100</code>, <code>centuries:3</code>, <code>different_fifties:5</code>,
+          <code>beat_all</code>, <code>three_star_matches:10</code>, <code>undefeated</code>.
+          Optional rewards are claimable once and included in the budget. The schedule can also contain
+          <code>{"matches":[...],"event_missions":[...]}</code>.</p>
+        </details>
         <p data-summary></p>
         <p>The earliest specified start sets the tour opening. Without dates, it starts tomorrow at 09:00 IST. Review before publishing.</p>
         <button class="btn btn-primary" type="submit">Save draft &amp; review</button>
       </div>
       <p role="status" aria-live="polite"></p>
     </form>
-    <script defer src="{{ url_for('static', filename='js/event_quick_tour.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/event_quick_tour.js', v='2') }}"></script>
     <form class="studio-panel" method="post" id="create-event">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h3>Create New Event</h3>
@@ -755,6 +778,7 @@
           <div data-legacy-objectives>
             <h4>Per match objectives</h4>
             <label>Objective assignments<textarea data-config-path="objectives" data-value-type="json" spellcheck="false"></textarea></label>
+        <label>Event missions<textarea data-config-path="event_missions" data-value-type="json" spellcheck="false"></textarea></label>
             {{ json_example('[\n  { "key": "win", "threshold": 1 },\n  { "key": "boundaries", "threshold": 4, "min_balls": 12 },\n  { "key": "wickets", "threshold": 3 },\n  { "key": "runs", "threshold": 40 }\n]',
                'One entry per star. Keys are win, boundaries, wickets and runs.') }}
           </div>
@@ -1189,5 +1213,5 @@
     </section>
   {% endif %}
 </div>
-<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='4') }}"></script>
+<script src="{{ url_for('static', filename='js/event_studio_admin.js', v='5') }}"></script>
 {% endblock %}

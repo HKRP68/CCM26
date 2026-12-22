@@ -383,8 +383,14 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                                       for t in copied["teams"]], "snapshot": studio.digest(copied)}
                 if form.get("action") != "draft" or form.get("snapshot") != studio.digest(copied):
                     raise ValueError("League data changed. Reload the teams and check their order.")
+                cards = _card_rows(db, [pid for t in copied["teams"] for pid in t["players"]])
+                try:
+                    event_goals = json.loads(form.get("event_missions") or "[]")
+                except (json.JSONDecodeError, RecursionError) as exc:
+                    raise ValueError("Check the event missions JSON.") from exc
                 config = prepare(studio.defaults(), copied, form.getlist("order"), form.get("mode"),
-                                 form.get("schedule", ""), form.get("format"))
+                                 form.get("schedule", ""), form.get("format"), difficulty=form.get("difficulty"),
+                                 cards=cards, event_goals=event_goals)
                 config = studio.generate(studio.normalize(config), "schedule")
                 if len(json.dumps(config)) > MAX_CONFIG:
                     raise ValueError("Tour exceeds the editor size limit. Try fewer matches.")

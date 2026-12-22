@@ -2,7 +2,7 @@
   const form = document.getElementById('quick-tour');
   if (!form) return;
   const find = selector => form.querySelector(selector);
-  const {league, mode, format, schedule} = form.elements;
+  const {league, mode, format, schedule, difficulty, event_missions} = form.elements;
   const status = find('[role=status]');
   const setup = find('[data-setup]');
   const upload = find('[type=file]');
@@ -14,6 +14,7 @@
     const body = new FormData(form);
     body.set('action', action);
     if (action === 'teams' || mode.value !== 'json') body.delete('schedule');
+    if (action === 'teams') body.delete('event_missions');
     if (action === 'draft') {
       body.set('snapshot', snapshot);
       teams.forEach(team => body.append('order', team.key));
@@ -33,9 +34,12 @@
     schedule.disabled = !custom;
     let count = teams.length * (teams.length - 1) / (mode.value === 'double' ? 1 : 2);
     if (custom) {
-      try { count = JSON.parse(schedule.value)?.length; } catch { count = 0; }
+      try { const data = JSON.parse(schedule.value); count = (Array.isArray(data) ? data : data.matches)?.length; } catch { count = 0; }
     }
-    const goals = format.value === 'ODI' ? '12 boundaries, 4 wickets' : '5 boundaries, 3 wickets';
+    const targets = format.value === 'ODI' ? {easy:[220,4], medium:[275,7], hard:[330,12]} :
+      {easy:[140,4], medium:[170,7], hard:[200,12]};
+    const [runs, sixes] = targets[difficulty.value];
+    const goals = runs + ' runs (or chase target), ' + sixes + ' sixes';
     find('[data-summary]').textContent = (count ? count + (count === 1 ? ' match · ' : ' matches · ') : '') + 'Default goals — win, ' + goals;
   }
 
@@ -52,7 +56,7 @@
         button.className = 'btn btn-ghost btn-sm';
         button.textContent = delta < 0 ? '↑' : '↓';
         button.setAttribute('aria-label', 'Move ' + name + (delta < 0 ? ' up' : ' down'));
-        button.disabled = !teams[i + delta] || Boolean(schedule.value.trim() || schedule.readOnly);
+        button.disabled = !teams[i + delta] || Boolean(schedule.value.trim() || schedule.readOnly || event_missions.value.trim());
         button.onclick = () => {
           teams.splice(i + delta, 0, ...teams.splice(i, 1));
           draw();
@@ -68,7 +72,7 @@
     const current = ++revision;
     reading++;
     setup.hidden = true;
-    upload.value = schedule.value = status.textContent = '';
+    upload.value = schedule.value = event_missions.value = status.textContent = '';
     schedule.readOnly = save.disabled = false;
     find('[data-reload]').hidden = !league.value;
     if (!league.value) return;
@@ -86,7 +90,8 @@
   }
   league.onchange = find('[data-reload]').onclick = loadTeams;
   mode.onchange = schedule.oninput = draw;
-  format.onchange = summarize;
+  format.onchange = difficulty.onchange = summarize;
+  event_missions.oninput = draw;
   upload.onchange = async () => {
     const file = upload.files[0];
     if (!file) return;
@@ -112,7 +117,7 @@
     const today = new Date(Date.now() + 330 * 60000); // IST calendar, independent of browser timezone.
     const rows = teams.slice(1).map((_, i) => {
       const day = new Date(today.getTime() + (i + 1) * 86400000).toISOString().slice(0, 10);
-      return {match: i + 1, home: 1, away: i + 2, start: day + ' 18:00', end: day + ' 21:00'};
+      return {match: i + 1, home: 1, away: i + 2, start: day + ' 18:00', end: day + ' 21:00', objectives: ['win','batter_runs:50','bowler_wickets:2']};
     });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], {type:'application/json'}));
