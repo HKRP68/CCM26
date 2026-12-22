@@ -10,7 +10,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from models_rewind import RewindClock
 from services import rich_message as R
-from services.rewind import game as G, records, store as S, views as V
+from services.rewind import game as G, records, reminders, store as S, views as V
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +259,10 @@ def register(app):
     app.add_handler(CommandHandler("rewind", command))
     app.add_handler(CallbackQueryHandler(command, pattern=r"^rw26:"))
     now = _now()
+    if app.job_queue and reminders.enabled() and now < G.END:
+        app.job_queue.run_repeating(reminders.tick, interval=reminders.INTERVAL, first=20,
+                                    name="rewind_daily_reminders",
+                                    job_kwargs={"max_instances": 1, "coalesce": True})
     if app.job_queue and _enabled() and now < G.END + timedelta(days=1):
         for seconds in (3600, 600, 60, 10, 0, -60, -300):
             when = G.END - timedelta(seconds=seconds)

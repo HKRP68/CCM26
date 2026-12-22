@@ -57,11 +57,28 @@ Wrapped uses your Rewind team totals, including the shared partnership. It count
 
 - The bot registers `/rewind` and the time-capsule deep link at startup. The catalogue lists it under **Events** in `/commands`. The existing Telegram slash-menu slots stay unchanged.
 - The server clock gates starts, joins and every turn. `CMU_REWIND_ENABLED` defaults to `1`. Set it to `0` and restart to pause the feature and its scheduled edits. To leave the archive available after January 1, keep the flag on.
-- Normal `database.init_db()` creates four additive tables on a future deployment. They are `rewind_2026_games`, `rewind_2026_entries`, `rewind_2026_notes` and `rewind_2026_clocks`. No backfill or destructive migration is needed. A unique captain/day reservation and a revision check protect results across workers. An edit failure can be recovered with `/rewind N`.
+- Normal `database.init_db()` creates five additive tables on a future deployment. They are `rewind_2026_games`, `rewind_2026_entries`, `rewind_2026_notes`, `rewind_2026_clocks` and `rewind_2026_reminders`. No backfill or destructive migration is needed. A unique captain/day reservation and a revision check protect results across workers. An edit failure can be recovered with `/rewind N`.
 - Use the existing active, non-career player catalogue. Regular chapters draw two distinct XIs. Day 2 needs three 92+ batters and one 92+ bowler. Day 4 needs a 95+ batting option. Day 8 needs a legal XI within the cap. Insufficient cards prevent admission without committing a score. A shared lobby can retry after the pool is fixed.
-- The bot edits only requested countdown messages. The job queue retries missed final edits at one and five minutes past midnight and on startup during January 1. Chat permissions, Telegram rate limits and connection delays can affect update timing. There is no global broadcast.
+- The bot edits only requested countdown messages. The job queue retries missed final edits at one and five minutes past midnight and on startup during January 1. Chat permissions, Telegram rate limits and connection delays can affect update timing. Daily Rewind reminders are separate from these countdown boards.
 - For local checks use a disposable SQLite database, project requirements, pytest and `pytest-asyncio<1`. The tests drive the event calendar with injected dates. No bot token or calendar override is needed for the event suites.
 
 ```sh
 DATABASE_URL=sqlite:///rewind-test.db python3 -m pytest --asyncio-mode=auto -q tests/test_rewind*.py
 ```
+
+### Daily push reminders
+
+Eligible registered captains receive an automatic Telegram DM in the 09:00 and
+20:00 IST slots (21:00 for the evening slot on December 31) if any unlocked
+chapter is unfinished. The button opens their calendar. No completion or
+subscription is needed to receive the first reminder; captains with all
+unlocked chapters finished, muted notifications, blocked DMs, banned or
+restricted accounts are skipped. The final quiet period starts at 23:00 IST.
+Telegram device settings and whether the user has started a private bot chat
+determine whether the push reaches their device.
+
+`CMU_REWIND_REMINDERS_ENABLED=0` pauses reminders independently of gameplay.
+The worker uses bounded batches and persistent per-captain slot reservations
+to avoid duplicate messages across restarts. Only the current slot is sent
+after downtime; explicit Telegram rate limits are retried, ambiguous network
+failures wait for the next normal slot. No messages are sent after the event.

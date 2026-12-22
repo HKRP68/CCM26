@@ -47,3 +47,11 @@ class RewindClock(Base):
     chat_id = Column(BigInteger, primary_key=True, autoincrement=False)
     message_id = Column(BigInteger, nullable=False)
     remaining = Column(Integer, nullable=False)
+
+
+class RewindReminder(Base):
+    """One durable delivery reservation per captain, chapter date and slot."""
+    __tablename__ = "rewind_2026_reminders"
+    tg = Column(BigInteger, primary_key=True, autoincrement=False)
+    day = Column(Integer, primary_key=True, autoincrement=False)
+    slot = Column(Integer, primary_key=True, autoincrement=False)
