@@ -35,7 +35,7 @@ def _status_text(enabled: bool) -> str:
         return (
             "🔔 <b>Notifications are ON</b>\n\n"
             "You'll receive reminders when your rewards are ready "
-            "(daily, spin, claim, free pack) plus occasional updates.\n\n"
+            "(daily, spin, claim, free pack), Rewind reminders during the event and occasional updates.\n\n"
             "Tap the button below or send <code>/notifications off</code> to "
             "stop these messages."
         )

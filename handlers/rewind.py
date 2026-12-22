@@ -10,7 +10,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler
 
 from models_rewind import RewindClock
 from services import rich_message as R
-from services.rewind import game as G, records, store as S, views as V
+from services.rewind import game as G, prizes, records, reminders, store as S, views as V
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,8 @@ def _screen(db, tg, chat, route, n, now):
         return V.top(tg, n, records.leaderboard(db, n))
     if route == "hall":
         return V.hall(tg, n, records.hall(db, n))
+    if route == "prizes":
+        return V.prizes(tg, *prizes.board(db), now)
     if route == "tree":
         return V.tree(tg, records.community(db), now)
     raise G.RuleError("Try /rewind or /rewind followed by a day from 1 to 10.")
@@ -67,9 +69,9 @@ def _command(args, now):
             return key, G.unlocked(now) or 1
         if len(args) == 2 and args[1].isascii() and args[1].isdecimal() and len(args[1]) <= 2:
             return key, int(args[1])
-    if key in ("hall", "tree", "lights", "wrapped", "legacy", "note", "midnight"):
+    if key in ("hall", "tree", "lights", "wrapped", "legacy", "note", "midnight", "prizes"):
         return key, 0
-    raise G.RuleError("Use /rewind, /rewind 1–10, or /rewind top, hall, tree, note, wrapped, legacy or midnight.")
+    raise G.RuleError("Use /rewind, /rewind 1–10, or /rewind top, hall, prizes, tree, note, wrapped, legacy or midnight.")
 
 
 def _callback(data, tg):
@@ -81,7 +83,7 @@ def _callback(data, tg):
         if gid.isdecimal() and rev.isdecimal() and len(gid) <= 10 and len(rev) <= 6:
             return "g", (int(gid), int(rev), move)
     if len(parts) == 4 and parts[0] == "rw26" and parts[1] in (
-            "day", "play", "invite", "home", "top", "hall", "tree", "lights", "wrapped", "legacy"):
+            "day", "play", "invite", "home", "top", "hall", "tree", "lights", "wrapped", "legacy", "prizes"):
         if parts[2] != str(tg):
             raise G.RuleError("Open your own calendar with /rewind.")
         if parts[3].isdecimal() and len(parts[3]) <= 7:
@@ -259,6 +261,14 @@ def register(app):
     app.add_handler(CommandHandler("rewind", command))
     app.add_handler(CallbackQueryHandler(command, pattern=r"^rw26:"))
     now = _now()
+    if app.job_queue and prizes.enabled():
+        app.job_queue.run_repeating(prizes.tick, interval=300, first=35,
+                                    name="rewind_prizes",
+                                    job_kwargs={"max_instances": 1, "coalesce": True})
+    if app.job_queue and reminders.enabled() and now < G.END:
+        app.job_queue.run_repeating(reminders.tick, interval=reminders.INTERVAL, first=20,
+                                    name="rewind_daily_reminders",
+                                    job_kwargs={"max_instances": 1, "coalesce": True})
     if app.job_queue and _enabled() and now < G.END + timedelta(days=1):
         for seconds in (3600, 600, 60, 10, 0, -60, -300):
             when = G.END - timedelta(seconds=seconds)
