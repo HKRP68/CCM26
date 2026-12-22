@@ -6194,3 +6194,55 @@ tests/test_match_stall_recovery.py tests/test_saved_matches.py
 prompt and never runs the over early, that the bot answers its own side with no
 keyboard and no armed timer, and that the timeout path applies the AI default.
 Then `/ispl` + `/isplbot` entry points, `/sim ISPL`, and card surfacing.
+
+### ISPL step 8 — end-to-end flow test (and two bugs it caught)
+
+`tests/test_ispl_flow.py` — **new**, 16 tests. Modelled on
+`tests/test_bot_match_flow.py`: the real `handlers.cipl_play` functions run
+against a fake state store and a fake Telegram bot, so the wiring under test is
+the shipped code. It asserts the four properties the chain must have: it stops
+at whichever link the human owns and never bowls the over early; AI-owned links
+are answered instantly with no keyboard and no armed timer; answering a tactical
+turn resumes exactly where the chain was interrupted; and an unanswered turn is
+settled by the AI's choice rather than a fine or a forfeit. Also covers the
+rulebook edges from the handler's side — the timeout is offered once and only at
+over 6, declining forces over 8 with no bowler pick, the challenged bowler is put
+on without asking, the 50-50 over is never a tape over, forced links cannot be
+declined, and the wrong captain cannot answer.
+
+**Two bugs found and fixed in `handlers/cipl_play.py`.** The bot's own bowling
+path does not go through `submit_pick`, so it bypassed both ISPL seams:
+
+- `_bot_take_the_ball` went straight to the bowling plan, so **no tape-ball over
+  was ever designated when the AI was bowling** — the mandatory tape over of
+  §59a simply never happened in a `/isplbot` innings.
+- the `_bot_bowls` branch of `_prompt_bowl_approach` went straight to the
+  batting plan, so **the human batting captain was never offered the batting
+  powerplay** when the AI was bowling.
+
+Both now call the same `_ispl_after_bowler` / `_ispl_after_bowl_approach` gates
+the human path uses. Verified by `git stash` of the handler: with the fix
+reverted, exactly the two tests covering those paths fail
+(`test_the_bot_bowling_still_bowls_its_mandatory_tape_over`,
+`test_the_bot_answers_its_own_tactical_turns_instantly`) and the other 14 pass.
+
+*Test-harness note.* `cipl_match.balls_bowled` is derived from `current_over`,
+so a test that fast-forwards the over counter must assert `current_ball == 0`,
+not `balls_bowled == 0`, to mean "this over has not started".
+`cipl_picks.validate(state, next_action, kind, value)` **raises** on a bad pick,
+it does not return `(ok, msg)`.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_ispl_flow.py tests/test_bot_match_flow.py
+tests/test_cipl_approach.py tests/test_cipl_impact_player.py
+tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py
+tests/test_saved_matches.py --asyncio-mode=auto` → **276 passed**, 0 failed.
+
+**Next step (exact).** `/ispl` and `/isplbot` entry points. Model `/ispl` on
+`handlers/letsplay.py` (own squads, human vs human) and `/isplbot` on
+`handlers/lpbot.py`, both launching `cipl_match.build_cipl_state(..., overs=10,
+ispl=True)`. Then `/sim ISPL` (port the per-ball hooks and the 50-50 resolution
+into `services/sim_match.py` — note its `_new_bat_stat` needs `nines` and its
+`runs % 2 == 1` strike swap needs the same nine-run guard the Approach engine
+got), then over-card/scorecard surfacing of `fifty50` / `tape_ball` / `nines`,
+then docs and a final regression against the recorded baseline.

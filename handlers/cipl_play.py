@@ -3105,11 +3105,17 @@ async def _bot_take_the_ball(context, mid, state):
     if _app_mode(state):
         # The Mini App shows the bowler; the chat stays quiet between overs.
         await asyncio.sleep(BOT_THINK_DELAY)
+        # ISPL: the tape-ball decision sits between the bowler and the plan on
+        # the bot's path too, or the mandatory tape over would never be bowled.
+        if await _ispl_after_bowler(context, mid, state):
+            return
         await _prompt_bowl_approach(context, mid, state)
         return
     text, blocks = bot_bowler_card(state, emoji_registry=await _live_emoji_registry(context.bot, state))
     await _new_action_message(context, state, text, None, extras=False, blocks=blocks)
     await asyncio.sleep(BOT_THINK_DELAY)
+    if await _ispl_after_bowler(context, mid, state):
+        return
     await _prompt_bowl_approach(context, mid, state)
 
 
@@ -3170,6 +3176,10 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         state["bowling_approach"] = await asyncio.to_thread(
             bot_captain.pick_bowling_approach, state)
         await _ss(context, mid, state)
+        # ISPL: the batting powerplay is offered between the bowling plan and
+        # the batting plan, on this path as well as the human bowler's.
+        if await _ispl_after_bowl_approach(context, mid, state):
+            return
         await _prompt_bat_approach(context, mid, state)
         return
     if _app_mode(state):
