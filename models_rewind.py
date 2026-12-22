@@ -55,3 +55,23 @@ class RewindReminder(Base):
     tg = Column(BigInteger, primary_key=True, autoincrement=False)
     day = Column(Integer, primary_key=True, autoincrement=False)
     slot = Column(Integer, primary_key=True, autoincrement=False)
+
+
+class RewindPrizeSettlement(Base):
+    """Single transaction marker for the frozen overall standings."""
+    __tablename__ = "rewind_2026_prize_settlement"
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    frozen_at = Column(BigInteger, nullable=False)
+
+
+class RewindPrize(Base):
+    """The award survives opening the pack, so it can never be granted twice."""
+    __tablename__ = "rewind_2026_prizes"
+    rank = Column(Integer, primary_key=True, autoincrement=False)
+    tg = Column(BigInteger, nullable=False, unique=True)
+    name = Column(String(80), nullable=False)
+    wins = Column(Integer, nullable=False)
+    target = Column(Integer, nullable=False)
+    pack_name = Column(String(100), nullable=False)
+    inventory_id = Column(Integer, nullable=True)
+    paid_at = Column(BigInteger, nullable=True)

@@ -81,6 +81,8 @@ def home(tg, days, now):
     c.keys.extend(_rows(buttons))
     c.keys += [[personal(tg, "🎄 Tree", "tree"), personal(tg, "🏛 Hall of Memories", "hall")],
                [personal(tg, "📊 Daily top", "top", current or 1), personal(tg, "🎨 Wrapped", "wrapped")]]
+    c.line("Finish all 10 chapters to qualify for top-ten pack prizes.", True)
+    c.keys.append([personal(tg, "🎁 Rewind prizes & standings", "prizes")])
     if count == 10:
         c.keys.append([personal(tg, "🏅 2026 Legacy Edition", "legacy")])
     if current == 10 and not end:
@@ -291,4 +293,26 @@ def tree(tg, stats, now):
         c.line("Open /rewind midnight for a live countdown.")
     c.keys.append([personal(tg, "✨ See the lights", "lights")])
     c.keys.append([personal(tg, "Refresh", "tree"), personal(tg, "Hall of Memories", "hall")])
+    return c.back(tg)
+
+
+def prizes(tg, frozen, rows, now):
+    c = Card("🎁 CMU REWIND 2026 · Prize standings")
+    c.line("1–3 · Ultimate Legend Pack")
+    c.line("4–8 · Legend Pack")
+    c.line("9–10 · Mixed Pack")
+    c.line("Complete 10/10 chapters to qualify.")
+    c.line("Order: wins, highest successful final target, earliest 10/10 completion.", True)
+    if not frozen:
+        c.line("Provisional until the event closes and results settle.")
+    if rows:
+        c.table(["#", "Captain", "Wins / final target", "Prize"], [
+            [rank, name, f"{wins} / {target or '—'}", label + (" ✓" if paid else " (pending)" if frozen else "")]
+            for rank, name, wins, target, label, paid in rows])
+    else:
+        c.line("No eligible finishers yet.")
+    if frozen:
+        c.line("✓ Awarded to pack inventory. Open using /openpack.")
+    else:
+        c.line("Final awards start after 00:05 IST on 1 January 2027.")
     return c.back(tg)

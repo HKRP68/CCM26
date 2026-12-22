@@ -111,7 +111,8 @@ def message(day, slot, pending):
         lines.append("Your first score sets your target for One Last Chase.")
     elif day == 10:
         lines.append("Beat your Day 1 score in the final chase.")
-    lines.append("Finish all 10 memories to unlock your gold Legacy card.")
+    lines.append("Finish all 10 to qualify for pack prizes and your gold Legacy card.")
+    lines.append("Top 3: Ultimate Legend Pack · 4–8: Legend Pack · 9–10: Mixed Pack")
     lines.extend(["Complete any remaining chapters by 31 December, 23:59 IST.",
                   "", "Tap below to play. /notifications off stops reminders."])
     return "\n".join(lines)

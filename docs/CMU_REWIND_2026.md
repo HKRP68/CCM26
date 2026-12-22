@@ -44,6 +44,7 @@ You can seal one line of up to 180 characters before starting the final. The bot
 | `/rewind` | Calendar, earned memories and remaining chapters |
 | `/rewind 3` | Day 3 preview, saved turn or result. Use any number from 1 to 10. |
 | `/rewind top 3` | Day 3 leaders. Omit the number for today's board. |
+| `/rewind prizes` | Overall top-ten pack rewards, standings and payout status |
 | `/rewind hall` | The Hall of Memories, including captains who completed just one chapter |
 | `/rewind tree` | Community totals. Each completed match adds one light, including shared games. |
 | `/rewind lights` | Shareable tree image with the current light count |
@@ -57,7 +58,7 @@ Wrapped uses your Rewind team totals, including the shared partnership. It count
 
 - The bot registers `/rewind` and the time-capsule deep link at startup. The catalogue lists it under **Events** in `/commands`. The existing Telegram slash-menu slots stay unchanged.
 - The server clock gates starts, joins and every turn. `CMU_REWIND_ENABLED` defaults to `1`. Set it to `0` and restart to pause the feature and its scheduled edits. To leave the archive available after January 1, keep the flag on.
-- Normal `database.init_db()` creates five additive tables on a future deployment. They are `rewind_2026_games`, `rewind_2026_entries`, `rewind_2026_notes`, `rewind_2026_clocks` and `rewind_2026_reminders`. No backfill or destructive migration is needed. A unique captain/day reservation and a revision check protect results across workers. An edit failure can be recovered with `/rewind N`.
+- Normal `database.init_db()` creates seven additive tables on a future deployment. They are `rewind_2026_games`, `rewind_2026_entries`, `rewind_2026_notes`, `rewind_2026_clocks` `rewind_2026_reminders`, `rewind_2026_prize_settlement` and `rewind_2026_prizes`. No backfill or destructive migration is needed. A unique captain/day reservation and a revision check protect results across workers. An edit failure can be recovered with `/rewind N`.
 - Use the existing active, non-career player catalogue. Regular chapters draw two distinct XIs. Day 2 needs three 92+ batters and one 92+ bowler. Day 4 needs a 95+ batting option. Day 8 needs a legal XI within the cap. Insufficient cards prevent admission without committing a score. A shared lobby can retry after the pool is fixed.
 - The bot edits only requested countdown messages. The job queue retries missed final edits at one and five minutes past midnight and on startup during January 1. Chat permissions, Telegram rate limits and connection delays can affect update timing. Daily Rewind reminders are separate from these countdown boards.
 - For local checks use a disposable SQLite database, project requirements, pytest and `pytest-asyncio<1`. The tests drive the event calendar with injected dates. No bot token or calendar override is needed for the event suites.
@@ -82,3 +83,25 @@ The worker uses bounded batches and persistent per-captain slot reservations
 to avoid duplicate messages across restarts. Only the current slot is sent
 after downtime; explicit Telegram rate limits are retried, ambiguous network
 failures wait for the next normal slot. No messages are sent after the event.
+
+
+### Overall pack prizes
+
+The prize board requires **10/10 completed chapters**. Rank by most wins,
+then highest successfully chased Day 10 target (zero if unsuccessful),
+then earliest completion of all ten chapters. Telegram ID is the stable
+fallback for an exact tie. Banned/reset accounts are ineligible. The Hall
+of Memories stays inclusive; the prize board is separate.
+
+- 1–3: one Ultimate Legend Pack each
+- 4–8: one Legend Pack each
+- 9–10: one Mixed Pack each
+
+At 00:05 IST on 1 January 2027 or the next available worker tick, standings
+freeze. Pack rewards appear in the winners’ unopened inventory; /openpack
+opens them. The settlement transaction serializes across processes and
+keeps a durable paid marker even after opening. Exact active pack names
+must resolve uniquely. Mixed Pack is admin-configured, not seeded by the
+default catalogue; any absent or ambiguous pack stays pending until the
+catalogue is corrected. Other packs are granted normally. No payment,
+random substitute, coins or gems. `CMU_REWIND_PRIZES_ENABLED=0` pauses payout.
