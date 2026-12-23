@@ -172,6 +172,12 @@ def _all_time(session, scope, limit):
                  for p in pool[:limit]]
         if table:
             boards.append(dict(key=key, label=label, unit=unit, needs=needs, rows=table))
+    from models import Player
+    seen = {row["pid"] for board in boards for row in board["rows"] if row["pid"]}
+    faces = {pid for pid, url in session.query(Player.id, Player.image_url).filter(Player.id.in_(seen)) if (url or "").strip()}
+    for board in boards:
+        for row in board["rows"]:
+            row["face"] = row["pid"] in faces
     ids = {t.id for t in B.visible_query(session) if (t.league_id == league if league else tournament_kind(t) == scope)}
     honours = defaultdict(dict)
     if ids:

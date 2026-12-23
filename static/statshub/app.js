@@ -1,0 +1,218 @@
+/* Stats HQ: addresses, frame, Telegram and start-up. */
+(function () {
+  "use strict";
+  const { h, icon, get, link, T, crest, avatar, empty, plural, store, pages } = HQ;
+  const main = document.getElementById("main"), top = document.getElementById("top"), tabs = document.getElementById("tabs"), sheet = document.getElementById("sheet");
+  const TABS = [["", "Home", "home"], ["table", "Table", "table"], ["matches", "Matches", "matches"], ["stats", "Stats", "stats"], ["media", "Media", "media"]];
+  const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
+  const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
+  HQ.initData = launch.get("tgWebAppData") || "";
+  let home = null, depth = 0, turn = 0, timer = 0;
+
+  /* ── Addresses ─────────────────────────────────────────────────── */
+  function read(path) {
+    const parts = String(path || "").split("/").filter(Boolean);
+    if (parts[0] === "news" && parts[1]) return { name: "article", args: parts.slice(1), path };
+    if (parts[0] !== "t" || !/^\d+$/.test(parts[1] || "")) return { name: "", args: [], path: "" };
+    const name = parts[2] || "home";
+    return { name: Object.hasOwn(pages, name) ? name : "home", tid: +parts[1], args: parts.slice(3), path };
+  }
+  /* t12-p-r55 in a Telegram link is /t/12/p/r55 here. */
+  const fromToken = (token) => { const m = /^t(\d+)(?:-([A-Za-z0-9-]+))?$/.exec(token || ""); if (m) return `/t/${m[1]}${m[2] ? "/" + m[2].replace(/-/g, "/") : ""}`; const n = /^news-(\d+)$/.exec(token || ""); return n ? "/news/" + n[1] : null; };
+  const toToken = (path) => path.replace(/^\/t\//, "t").replace(/^\//, "").replace(/\//g, "-");
+  const query = new URLSearchParams(location.search);
+  const first = () => query.get("p") || fromToken(launch.get("tgWebAppStartParam") || query.get("tgWebAppStartParam") || query.get("start"));
+
+  HQ.go = (path, given) => {
+    given = given || {};
+    if (path === HQ.route.path) return scrollTo({ top: 0, behavior: "smooth" });
+    history.replaceState(Object.assign({}, history.state, { y: scrollY }), "");
+    if (given.replace) history.replaceState({ depth }, "", "?p=" + encodeURI(path) + hash);
+    else history.pushState({ depth: ++depth }, "", "?p=" + encodeURI(path) + hash);
+    render(path, given.same ? "stay" : 0);
+  };
+  addEventListener("popstate", (e) => { depth = (e.state && e.state.depth) || 0; close(true); render(new URLSearchParams(location.search).get("p"), (e.state && e.state.y) || 0); });
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-go]");
+    if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault(); close(); HQ.go(a.dataset.go, { same: a.hasAttribute("data-same") });
+  });
+  history.scrollRestoration = "manual";
+
+  /* ── Drawing a screen ──────────────────────────────────────────── */
+  const waiting = () => h("div", { "aria-label": "Loading", role: "status" }, h("div", { class: "sk tall" }), h("div", { class: "sk" }), h("div", { class: "sk" }));
+  async function render(path, y, quiet) {
+    const mark = ++turn, route = read(path || "");
+    HQ.charts.hideTip();
+    let slow = 0;
+    try {
+      if (!home) { slow = setTimeout(() => main.replaceChildren(waiting()), 80); home = await get("/api/home"); }
+      if (!route.name) {
+        const known = home.tournaments.find((t) => String(t.id) === store.get("t")) || home.tournaments[0];
+        if (!known) { clearTimeout(slow); HQ.route = { name: "none", args: [], path: "/" }; frame(null); return main.replaceChildren(await pages.none()); }
+        clearTimeout(slow);
+        return render("/t/" + known.id, y);
+      }
+      if (route.name === "article") route.tid = HQ.tid || (home.tournaments[0] || {}).id;
+      const moved = route.tid !== HQ.tid;
+      HQ.tid = route.tid; HQ.route = route;
+      if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160);
+      const ov = route.tid ? await get("/api/t/" + route.tid, quiet) : null;
+      if (mark !== turn) return clearTimeout(slow);
+      if (ov) { HQ.teams = Object.fromEntries(ov.teams.map((t) => [t.id, t])); if (route.name !== "article") store.set("t", route.tid); }
+      if (moved || !top.firstChild) frame(ov); else frame(ov);
+      HQ.refresh = !!quiet;
+      const body = await pages[route.name](route, ov);
+      HQ.refresh = false;
+      clearTimeout(slow);
+      if (mark !== turn) return;
+      const page = h("div", { class: "page" }, body), keep = scrollY;
+      main.replaceChildren(page);
+      const title = main.querySelector("h1");
+      document.title = [title && title.textContent, ov && ov.tournament.name, "Stats HQ"].filter(Boolean).join(" · ");
+      if (quiet) scrollTo(0, keep); else if (y === "stay") scrollTo(0, Math.min(keep, 0 + keep)); else scrollTo(0, y || 0);
+      if (!quiet && y !== "stay" && depth) main.focus({ preventScroll: true });
+    } catch (error) {
+      clearTimeout(slow); HQ.refresh = false;
+      if (mark !== turn || quiet) return;
+      if (!error.message) throw error;
+      if (!error.status && !/connection/.test(error.message)) console.error(error);
+      frame(null);
+      const gone = error.status === 404;
+      main.replaceChildren(empty(gone ? "Page not found" : "Something went wrong", gone ? "This tournament, player or match isn't available any more." : error.status || /connection/.test(error.message) ? error.message : "This page couldn't be drawn. Try again.",
+        h("div", { class: "actions", style: { "justify-content": "center" } }, gone ? h("a", { class: "btn", href: "/", onclick: (e) => { e.preventDefault(); store.set("t", ""); HQ.go("/"); } }, "Go to the current tournament") : h("button", { type: "button", class: "btn", onclick: () => { turn++; render(path, y); } }, "Try again"))));
+    }
+    back();
+    schedule();
+  }
+
+  function frame(ov) {
+    const r = HQ.route, t = ov && ov.tournament, many = home && home.tournaments.length > 1;
+    top.replaceChildren(h("div", { class: "top-in" },
+      h("button", { type: "button", class: "pick", onclick: picker, disabled: !home || !home.tournaments.length, "aria-label": t ? `${t.name}. Change tournament` : "Stats HQ" }, h("b", null, t ? t.name : "Stats HQ"), many ? icon("down") : null),
+      h("button", { type: "button", class: "tool", "aria-label": "Search", onclick: search }, icon("search")),
+      HQ.tid && link(T("guide"), { class: "tool", "aria-label": "Help" }, icon("help"))));
+    const now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name;
+    tabs.replaceChildren(...(HQ.tid ? TABS.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
+    tabs.hidden = !HQ.tid;
+  }
+
+  /* ── Live scores ───────────────────────────────────────────────── */
+  function schedule() {
+    clearTimeout(timer);
+    const on = main.querySelector(".live-board"), r = HQ.route, open = r.name === "m" && main.querySelector(".live-slot");
+    if (on || open) timer = setTimeout(tick, on ? 8000 : 25000);
+    else if (["home", "table", "matches"].includes(r.name) && home && home.tournaments.some((t) => t.id === HQ.tid && t.status === "active")) timer = setTimeout(tick, 60000);
+  }
+  async function tick() {
+    if (document.hidden) return schedule();
+    const slot = main.querySelector(".live-slot"), at = HQ.route.path;
+    try {
+      const data = await get("/api/live", true);
+      if (at !== HQ.route.path) return;
+      const mine = data.matches.filter((m) => m.tournament_id === HQ.tid), held = HQ.cached("/api/home"), id = slot && slot.dataset.m;
+      if (held) held.live = data;
+      const m = id ? mine.find((x) => String(x.fixture) === id) : mine.find((x) => x.fixture), shown = slot && slot.querySelector(".live-board");
+      if (slot && m && shown) {
+        const old = [...shown.querySelectorAll(".plates")].map((p) => p.textContent), board = HQ.liveBoard(m);
+        board.querySelectorAll(".plates").forEach((p, i) => { if (p.textContent !== old[i]) p.classList.add("flip"); });
+        slot.replaceChildren(board);
+        const cards = main.querySelector(".live-cards"); if (cards) cards.replaceChildren(HQ.liveCards(m));
+      } else if (!sheet.firstChild) return render(at, 0, true);
+    } catch (e) { /* the next tick tries again */ }
+    schedule();
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && timer) { clearTimeout(timer); tick(); } });
+
+  /* ── Sheets ────────────────────────────────────────────────────── */
+  let before = null;
+  function open(title, ...kids) {
+    before = document.activeElement;
+    const box = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title }, h("div", { class: "sheet-head" }, h("h2", null, title), h("button", { type: "button", class: "tool", "aria-label": "Close", onclick: () => close() }, icon("close"))), ...kids);
+    sheet.replaceChildren(h("div", { class: "veil", onclick: (e) => { if (e.target.classList.contains("veil")) close(); } }, box));
+    document.body.style.overflow = "hidden";
+    (box.querySelector("input") || box.querySelector("button")).focus();
+    back();
+  }
+  function close(silent) {
+    if (!sheet.firstChild) return;
+    sheet.replaceChildren(); document.body.style.overflow = "";
+    if (!silent && before && before.isConnected) before.focus({ preventScroll: true });
+    back();
+  }
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") return close();
+    if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search(); }
+    if (e.key === "Tab" && sheet.firstChild) { const all = [...sheet.querySelectorAll("a,button,input,select")], end = e.shiftKey ? all[0] : all.at(-1); if (document.activeElement === end) { e.preventDefault(); (e.shiftKey ? all.at(-1) : all[0]).focus(); } }
+  });
+  function picker() {
+    const group = (title, rows) => rows.length > 0 && [h("p", { class: "day" }, title), h("div", { class: "list" }, rows.map((t) => link("/t/" + t.id, { class: "row", "aria-current": t.id === HQ.tid ? "page" : null }, h("span", { class: "who" }, h("b", null, t.name), h("small", null, t.champion ? `Won by ${t.champion.name}` : [t.kind_label, t.total ? `${t.played} of ${t.total} played` : null].filter(Boolean).join(", "))), t.live && h("em", { class: "live" }, "Live"), t.id === HQ.tid && icon("check"))))];
+    const all = home.tournaments, list = h("div"), draw = (text) => { const q = text.trim().toLowerCase(), rows = all.filter((t) => t.name.toLowerCase().includes(q)); list.replaceChildren(...[group("On now", rows.filter((t) => t.status !== "completed")), group("Finished", rows.filter((t) => t.status === "completed"))].flat().filter(Boolean)); if (!list.firstChild) list.append(empty("No tournament by that name")); };
+    draw("");
+    open("Tournaments", all.length > 8 && h("div", { class: "search" }, h("input", { type: "search", placeholder: "Find a tournament", "aria-label": "Find a tournament", oninput: (e) => draw(e.target.value) })), list);
+  }
+  function search() {
+    const out = h("div", { "aria-live": "polite" }, h("p", { class: "note" }, "Players, teams and tournaments, past and present.")); let wait = 0, last = "";
+    const run = async (text) => {
+      last = text;
+      if (text.length < 2) return out.replaceChildren(h("p", { class: "note" }, "Type at least two letters."));
+      try {
+        const r = await get("/api/search?q=" + encodeURIComponent(text));
+        if (last !== text) return;
+        const block = (title, rows, draw) => rows.length > 0 && [h("p", { class: "day" }, title), h("div", { class: "list" }, rows.map(draw))];
+        const parts = [block("Players", r.players, (p) => link(`/t/${p.t}/p/${p.key}`, { class: "row" }, avatar(p), h("span", { class: "who" }, h("b", null, p.name), h("small", null, `${p.team}, ${p.tournament}`)), h("span", { class: "muted" }, [p.r ? plural(p.r, "run") : null, p.w ? `${p.w} wkts` : null].filter(Boolean).join(", ")))),
+          block("Teams", r.teams, (t) => link(`/t/${t.t}/team/${t.id}`, { class: "row" }, crest(t), h("span", { class: "who" }, h("b", null, t.name), h("small", null, t.tournament)))),
+          block("Tournaments", r.tournaments, (t) => link("/t/" + t.id, { class: "row" }, h("b", null, t.name)))].flat().filter(Boolean);
+        out.replaceChildren(...(parts.length ? parts : [empty("Nothing found", `No player, team or tournament matches “${text}”.`)]));
+      } catch (e) { if (last === text) out.replaceChildren(h("p", { class: "note" }, e.message)); }
+    };
+    open("Search", h("div", { class: "search" }, h("input", { type: "search", placeholder: "Name of a player or team", "aria-label": "Search", autocomplete: "off", oninput: (e) => { clearTimeout(wait); const v = e.target.value.trim(); wait = setTimeout(() => run(v), 220); } })), out);
+  }
+  HQ.view = (url, title) => open(title.length > 60 ? "Picture" : title, h("div", { class: "view" }, HQ.picture(url, title)), h("div", { class: "actions" }, h("a", { class: "btn soft", href: url, target: "_blank", rel: "noopener" }, "Open full size")));
+
+  /* ── Sharing ───────────────────────────────────────────────────── */
+  HQ.share = async (path, text) => {
+    const bot = (home || {}).bot, url = bot && bot.name ? `https://t.me/${bot.name}?${bot.app ? "startapp" : "start"}=${toToken(path)}` : `${location.origin}/?p=${path}`;
+    const tg = HQ.tg;
+    if (tg && tg.openTelegramLink) return tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
+    try { if (navigator.share) return await navigator.share({ url, text }); await navigator.clipboard.writeText(url); toast("Link copied"); } catch (e) { if (e.name !== "AbortError") toast("The link couldn't be copied"); }
+  };
+  function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
+
+  /* ── Colours and Telegram ──────────────────────────────────────── */
+  function paint() {
+    const kept = store.get("theme"), tg = HQ.tg, scheme = kept === "dark" || kept === "light" ? kept : tg ? tg.colorScheme : hashScheme() || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    document.documentElement.dataset.theme = scheme === "light" ? "light" : "dark";
+    document.querySelector('meta[name="theme-color"]').content = "#12332a";
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.1")) { try { tg.setHeaderColor(tg.isVersionAtLeast("6.9") ? "#12332a" : "secondary_bg_color"); tg.setBackgroundColor(scheme === "light" ? "#edf1ec" : "#0b1511"); } catch (e) { /* older app */ } }
+  }
+  /* Telegram puts its colours in the address, so the first paint is right. */
+  function hashScheme() { try { const c = JSON.parse(launch.get("tgWebAppThemeParams") || "null"); return c && c.bg_color ? (HQ.inkOn(c.bg_color) === "#fff" ? "dark" : "light") : null; } catch (e) { return null; } }
+  HQ.setTheme = (key) => { store.set("theme", key); paint(); };
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", paint);
+  function back() {
+    const b = HQ.tg && HQ.tg.BackButton;
+    if (!b || !HQ.tg.isVersionAtLeast("6.1")) return;
+    const r = HQ.route; if (sheet.firstChild || depth > 0 || (r.name && r.name !== "home" && r.name !== "none")) b.show(); else b.hide();
+  }
+  function telegram() {
+    const script = h("script", { src: "https://telegram.org/js/telegram-web-app.js", async: true });
+    script.addEventListener("load", () => {
+      const tg = window.Telegram && window.Telegram.WebApp;
+      if (!tg || !tg.platform || tg.platform === "unknown") return;
+      HQ.tg = tg; tg.ready(); tg.expand();
+      HQ.initData = tg.initData || HQ.initData;
+      tg.onEvent("themeChanged", paint);
+      tg.BackButton.onClick(() => { if (sheet.firstChild) close(); else if (depth > 0) history.back(); else HQ.go(T(), { replace: true }); });
+      paint(); back();
+    });
+    document.head.append(script);
+  }
+
+  /* ── Start ─────────────────────────────────────────────────────── */
+  paint();
+  history.replaceState({ depth: 0 }, "", (first() ? "?p=" + encodeURI(first()) : location.pathname) + hash);
+  render(first());
+  if (HQ.initData) get("/api/me").then((me) => { HQ.mine = me.teams; if (me.teams.length && ["home", "table"].includes(HQ.route.name) && scrollY < 40) render(HQ.route.path, 0, true); }).catch(() => {});
+  if (launch.has("tgWebAppData") || launch.has("tgWebAppVersion")) telegram();
+})();

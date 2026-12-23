@@ -1,0 +1,229 @@
+/* Stats HQ: leaderboards, every player, teams, compare, lab, records and grounds. */
+(function () {
+  "use strict";
+  const { h, icon, show, signed, plural, when, link, T, crest, avatar, section, more, empty, note, segments, choice, select, person, grid, asTable, get, pages, best } = HQ;
+  const C = HQ.charts;
+  const api = (rest) => `/api/t/${HQ.tid}/${rest}`;
+  const VIEWS = [["", "Leaders"], ["players", "All players"], ["compare", "Compare"], ["teams", "Teams"], ["records", "Records"], ["grounds", "Grounds"], ["lab", "Lab"]];
+  const bar = (key) => segments(VIEWS.map(([k, t]) => [T("stats" + (k ? "/" + k : "")), t, k]), key, "Stats views");
+
+  /* Who is ranked for a stat: the same limits as the bot's own lists. */
+  function counts(d, p, metric) {
+    const v = p[metric.key];
+    if (v == null || v === "") return false;
+    if (["bf"].includes(metric.key)) return p.w > 0;
+    if (metric.needs === "bat") return p.b >= d.min_bat;
+    if (metric.needs === "bowl") return p.bb >= d.min_bowl;
+    if (metric.needs === "out") return p.out > 0;
+    if (metric.needs === "wkt") return p.w > 0;
+    if (metric.needs) return p[metric.needs] >= d.min_phase;
+    return v !== 0;
+  }
+  const needText = (d, metric) => metric.needs === "bat" ? `Minimum ${d.min_bat} balls faced.` : metric.needs === "bowl" ? `Minimum ${d.min_bowl} balls bowled.` : metric.needs === "wkt" ? "Players with at least one wicket." : metric.needs === "out" ? "Players dismissed at least once." : metric.needs ? `Minimum ${d.min_phase} balls in that part of the innings. Uses matches with a ball-by-ball record: ${d.recorded} of ${d.matches}.` : "";
+  const TIE = { r: ["s6"], w: ["rc", -1], bf: null };
+  function ranked(d, metric) {
+    const key = metric.key === "bf" ? "bfv" : metric.key, way = metric.better < 0 ? 1 : -1, tie = TIE[metric.key];
+    return d.players.filter((p) => counts(d, p, metric)).sort((a, b) => way * (a[key] - b[key]) || (tie ? (tie[1] || 1) * (b[tie[0]] - a[tie[0]]) : 0) || b.mvp - a.mvp);
+  }
+  /* Level players share a place. */
+  function places(rows, key) { let at = 0; return rows.map((p, i) => { if (!i || p[key] !== rows[i - 1][key]) at = i + 1; return at; }); }
+  const reason = (p, key) => {
+    if (key === "sr" || key.startsWith("sr_")) { const part = key.slice(3); return part ? `${p["r_" + part]} off ${p["b_" + part]}` : `${p.r} off ${p.b}`; }
+    if (key.startsWith("ec_")) return `${p["wr_" + key.slice(3)]} runs, ${p["wk_" + key.slice(3)]} wkts`;
+    if (["econ", "bavg", "bsr", "wdp"].includes(key)) return `${p.w} for ${p.rc}`;
+    if (["avg", "bdp", "bpb", "dtp"].includes(key)) return plural(p.r, "run");
+    if (["r", "hs", "f50", "f100", "s4", "s6"].includes(key)) return plural(p.bi, "innings", "innings");
+    if (["w", "bf", "w3", "w5", "ht"].includes(key)) return plural(p.wi, "innings", "innings");
+    return plural(p.m, "match", "matches");
+  };
+  HQ.ranked = ranked; HQ.places = places;
+
+  const CARDS = [["Batting", ["r", "hs", "avg", "sr", "s6", "s4", "f50", "f100"]], ["Bowling", ["w", "bf", "econ", "bavg", "bsr", "wdp", "w3", "w5"]], ["Impact and fielding", ["mvp", "potm", "ct", "st", "ro"]], ["Parts of the innings", ["sr_pp", "sr_mid", "sr_dth", "ec_pp", "ec_mid", "ec_dth"]]];
+
+  pages.stats = async (route, ov) => {
+    const [view, a, b] = route.args;
+    if (view === "teams") return [bar("teams"), teams(ov)];
+    if (view === "grounds") return [bar("grounds"), grounds(ov)];
+    if (view === "records") return records(route);
+    const d = await get(api("players"));
+    d.by = d.by || Object.fromEntries(d.players.map((p) => [p.key, p])); d.metric = d.metric || Object.fromEntries(d.metrics.map((m) => [m.key, m]));
+    if (!d.players.length) return [bar(view === "board" ? "" : view || ""), empty("No stats yet", "They appear after the first finished match.")];
+    if (view === "board" && d.metric[a]) return board(d, d.metric[a]);
+    if (view === "players") return [bar("players"), everyone(d, ov)];
+    if (view === "compare") return [bar("compare"), await compare(d, ov, a, b)];
+    if (view === "lab") return [bar("lab"), lab(d, ov, a, b)];
+    let group = 0;
+    const box = h("div");
+    const draw = () => box.replaceChildren(h("div", { class: "boards" }, CARDS[group][1].map((key) => {
+      const m = d.metric[key], rows = m && ranked(d, m);
+      if (!rows || !rows.length) return null;
+      const place = places(rows, key === "bf" ? "bfv" : key);
+      return h("section", null, h("div", { class: "block-head" }, h("h2", null, m.label), more(T("stats/board/" + key), "All")), h("div", { class: "list" }, rows.slice(0, 3).map((p, i) => person(p, best(p, key), m.unit, place[i], `${p.team}, ${reason(p, key)}`))));
+    }).filter(Boolean)));
+    draw();
+    return [bar(""), h("div", { style: { "margin-bottom": "18px" } }, choice(CARDS.map((c, i) => [i, c[0]]), 0, (i) => { group = i; draw(); }, "Kind of stat")), box];
+  };
+
+  function board(d, metric) {
+    const key = metric.key, rows = ranked(d, metric), place = places(rows, key === "bf" ? "bfv" : key), groups = [...new Set(d.metrics.map((m) => m.group))];
+    let shown = 50;
+    const list = h("div", { class: "list" }), rest = h("div", { class: "actions" });
+    const draw = () => { list.replaceChildren(...rows.slice(0, shown).map((p, i) => person(p, best(p, key), metric.unit, place[i], `${p.team}, ${reason(p, key)}`))); rest.replaceChildren(rows.length > shown ? h("button", { class: "btn soft", type: "button", onclick: () => { shown += 100; draw(); } }, `Show more of ${rows.length}`) : ""); };
+    draw();
+    const mine = rows.findIndex((p) => (HQ.mine || []).some((m) => m.id === p.tid));
+    return [bar(""), h("h1", null, metric.label), h("div", { class: "filters", style: { "margin-top": "14px" } }, select("Another list", groups.map((g) => ({ group: g, items: d.metrics.filter((m) => m.group === g).map((m) => [m.key, m.label]) })), key, (v) => HQ.go(T("stats/board/" + v), { same: true }))),
+      rows.length ? [list, rest, needText(d, metric) && note(needText(d, metric)), mine > 9 && note(`Your best: ${rows[mine].name}, ${HQ.ordinal(place[mine])}.`)] : empty("Nobody on this list yet", needText(d, metric))];
+  }
+
+  /* ── Every player, any column ──────────────────────────────────── */
+  const SETS = { Batting: ["m", "bi", "r", "hs", "avg", "sr", "f50", "f100", "s4", "s6", "dtp", "bdp"], Bowling: ["m", "wi", "w", "bf", "econ", "bavg", "bsr", "w3", "w5", "wdp", "rc"], Impact: ["m", "mvp", "mvp_bat", "mvp_bowl", "potm", "ct", "st", "ro"], Phases: ["sr_pp", "sr_mid", "sr_dth", "ec_pp", "ec_mid", "ec_dth"] };
+  const HEADS = { m: "Mat", bi: "Inns", r: "Runs", hs: "HS", avg: "Avg", sr: "SR", f50: "50s", f100: "100s", s4: "4s", s6: "6s", dtp: "Dot %", bdp: "Bdry %", wi: "Inns", w: "Wkts", bf: "Best", econ: "Econ", bavg: "Avg", bsr: "SR", w3: "3w", w5: "5w", wdp: "Dot %", rc: "Runs", mvp: "MVP", mvp_bat: "Bat", mvp_bowl: "Bowl", potm: "POTM", ct: "Ct", st: "St", ro: "RO", sr_pp: "PP SR", sr_mid: "Mid SR", sr_dth: "Death SR", ec_pp: "PP econ", ec_mid: "Mid econ", ec_dth: "Death econ" };
+  const look = { set: "Batting", team: "", role: "", text: "", key: "r", up: false };
+  function everyone(d, ov) {
+    if (look.team && !HQ.teams[look.team]) look.team = "";
+    const out = h("div"), roles = [...new Set(d.players.map((p) => p.role).filter(Boolean))].sort();
+    let shown = 60;
+    const draw = () => {
+      const cols = SETS[look.set], field = look.key === "bf" ? "bfv" : look.key, needle = look.text.trim().toLowerCase();
+      const rows = d.players.filter((p) => (!look.team || p.tid === +look.team) && (!look.role || p.role === look.role) && (!needle || p.name.toLowerCase().includes(needle)));
+      rows.sort((a, b) => a[field] == null ? 1 : b[field] == null ? -1 : (look.up ? 1 : -1) * (a[field] - b[field]) || b.mvp - a.mvp);
+      const heads = cols.map((key) => [h("button", { type: "button", onclick: () => { look.up = look.key === key ? !look.up : d.metric[key].better < 0; look.key = key; draw(); } }, HEADS[key], look.key === key ? (look.up ? " ↑" : " ↓") : ""), (p) => best(p, key), null, d.metric[key].label]);
+      const table = grid([["Player", (p) => link(T("p/" + p.key), { class: "cell" }, avatar(p, "s"), h("span", { style: { "max-width": "36vw" } }, p.name, h("small", null, (HQ.teams[p.tid] || {}).short || p.team)))], ...heads], rows.slice(0, shown));
+      table.querySelectorAll("thead th").forEach((th, i) => { if (i && cols[i - 1] === look.key) th.setAttribute("aria-sort", look.up ? "ascending" : "descending"); });
+      const old = out.querySelector(".scroll"), left = old ? old.scrollLeft : 0;
+      out.replaceChildren(rows.length ? table : empty("No players match", "Clear a filter or try another name."), h("div", { class: "actions" }, h("span", { class: "muted", style: { flex: 1 } }, plural(rows.length, "player")), rows.length > shown && h("button", { type: "button", class: "btn soft", onclick: () => { shown += 200; draw(); } }, "Show more")));
+      if (rows.length) table.scrollLeft = left;
+    };
+    draw();
+    return [h("div", { class: "filters" }, h("label", { class: "field" }, h("span", null, "Name"), h("input", { type: "search", value: look.text, placeholder: "Find a player", oninput: (e) => { look.text = e.target.value; draw(); } })),
+      select("Team", [["", "All teams"], ...ov.teams.map((t) => [t.id, t.name])], look.team, (v) => { look.team = v; draw(); }), roles.length > 1 && select("Role", [["", "All roles"], ...roles.map((r) => [r, r])], look.role, (v) => { look.role = v; draw(); })),
+      h("div", { style: { "margin-bottom": "12px" } }, choice(Object.keys(SETS).map((k) => [k, k]), look.set, (k) => { look.set = k; look.key = { Batting: "r", Bowling: "w", Impact: "mvp", Phases: "sr_pp" }[k]; look.up = false; draw(); }, "Columns")), out, note("Tap a column to sort by it. This list has no minimums, so short samples can top a rate.")];
+  }
+
+  /* ── Teams side by side ────────────────────────────────────────── */
+  function teams(ov) {
+    const rows = ov.table, tr = ov.trends;
+    if (!rows.length) return empty("No team stats yet", "They appear after the first finished match.");
+    return [h("div", { class: "list" }, ov.teams.slice().sort((a, b) => (b.points - a.points) || (b.won - a.won)).map((t) => link(T("team/" + t.id), { class: "row" }, crest(t), h("span", { class: "who" }, h("b", null, t.name), h("small", null, t.manager ? `Run by ${t.manager}` : t.stadium || "")), h("span", { class: "val" }, h("b", null, `${t.won}/${t.played}`), h("small", null, "won"))))),
+      ov.teams.length > 1 && section("Head to head", null, h("div", { class: "panel" }, rivalPicker(ov))),
+      tr && tr.m > 0 && h("p", { class: "note" }, `Teams average ${tr.first} batting first in this tournament.`)];
+  }
+  function rivalPicker(ov) {
+    const box = h("div"), order = ov.teams.slice().sort((a, b) => b.points - a.points);
+    let l = order[0].id, r = order[1].id;
+    const draw = async () => {
+      if (+l === +r) return box.replaceChildren(note("Pick two different teams."));
+      const a = HQ.teams[l], b = HQ.teams[r], mark = [l, r].join();
+      try {
+        const v = await get(api(`rivalry?a=${l}&b=${r}`));
+        if (mark !== [l, r].join()) return;
+        if (!v.total) return box.replaceChildren(note("These two haven't met yet."));
+        box.replaceChildren(h("div", { class: "versus", style: { margin: "14px 0" } }, vs("Wins", v.tally.l, v.tally.r), vs("Average score", v.average.l, v.average.r), vs("Highest score", v.high.l, v.high.r)),
+          h("ul", null, v.meetings.slice(0, 8).map((m) => h("li", { style: { padding: "8px 0", "border-top": "1px solid var(--line)" } }, link(`/t/${m.t}/m/${m.match}`, null, h("b", null, m.result || "Completed"), h("small", { class: "muted", style: { display: "block" } }, `${a.short} ${m.l || HQ.DASH}, ${b.short} ${m.r || HQ.DASH}. ${m.tournament}, ${when(m.date)}`))))),
+          note("Counts every tournament where these two teams have met."));
+      } catch (e) { box.replaceChildren(note(e.message)); }
+    };
+    draw();
+    const list = order.map((t) => [t.id, t.name]);
+    return [h("div", { class: "filters" }, select("Team", list, l, (v) => { l = v; draw(); }), select("Against", list, r, (v) => { r = v; draw(); })), box];
+  }
+
+  /* ── Compare two players ───────────────────────────────────────── */
+  function vs(label, a, b, better, key) {
+    const x = typeof a === "number" ? a : 0, y = typeof b === "number" ? b : 0, top = Math.max(Math.abs(x), Math.abs(y)) || 1, way = better == null ? 1 : better;
+    const win = a == null || b == null || a === b || !way ? 0 : (way > 0 ? a > b : a < b) ? 1 : 2;
+    return h("div", { class: "vs" }, h("b", { class: win === 1 ? "up" : null }, show(a, key)), h("div", null, h("small", null, label), h("div", { class: "duo" }, h("span", null, h("i", { style: { width: (Math.abs(x) / top) * 100 + "%" } })), h("span", null, h("i", { style: { width: (Math.abs(y) / top) * 100 + "%" } })))), h("b", { class: win === 2 ? "up" : null }, show(b, key)));
+  }
+  HQ.vs = vs;
+  async function compare(d, ov, a, b) {
+    const top = d.players.slice().sort((x, y) => y.mvp - x.mvp), one = d.by[a] || top[0], two = d.by[b] && b !== one.key ? d.by[b] : top.find((p) => p.key !== one.key);
+    if (!two) return empty("Two players are needed", "Come back after the first finished match.");
+    const groups = ov.teams.map((t) => ({ group: t.name, items: d.players.filter((p) => p.tid === t.id).sort((x, y) => x.name.localeCompare(y.name)).map((p) => [p.key, p.name]) })).filter((g) => g.items.length);
+    const go = (x, y) => HQ.go(T(`stats/compare/${x}/${y}`), { same: true, replace: true });
+    const face = (p, n) => link(T("p/" + p.key), { style: { display: "grid", "justify-items": "center", "text-align": "center", gap: "4px" } }, avatar(p, "l"), h("b", null, p.name), h("small", { class: "muted" }, p.team));
+    const line = (key) => { const m = d.metric[key]; return one[key] || two[key] ? vs(m.label, one[key], two[key], m.better, key) : null; };
+    const block = (title, keys) => { const rows = keys.map(line).filter(Boolean); return rows.length > 0 && h("div", { class: "panel" }, h("h3", null, title), h("div", { class: "versus" }, rows)); };
+    const duel = await get(api(`duel?a=${one.key}&b=${two.key}`)).catch(() => null);
+    return [h("div", { class: "filters" }, select("First player", groups, one.key, (v) => go(v, two.key)), select("Second player", groups, two.key, (v) => go(one.key, v))),
+      h("div", { class: "panel", style: { display: "grid", "grid-template-columns": "1fr 1fr", gap: "12px" } }, face(one), face(two)),
+      C && h("div", { style: { margin: "14px 0 0" } }, C.legend([[one.name, 1], [two.name, 2]])),
+      duel && duel.duels.map((x) => { const bat = d.by[x.batter], bowl = d.by[x.bowler]; return h("div", { class: "panel" }, h("h3", null, `${bat.name} facing ${bowl.name}`), h("div", { class: "pair" }, [["Runs", x.r], ["Balls", x.b], ["Out", x.w], ["Strike rate", show(x.sr, "sr")], ["Dot balls", x.dots], ["Fours, sixes", `${x.s4}, ${x.s6}`]].map(([k, v]) => h("div", null, h("b", null, v), h("small", null, k))))); }),
+      block("Overall", ["mvp", "m", "potm"]), block("Batting", ["r", "avg", "sr", "f50", "f100", "s4", "s6", "bdp", "dtp"]), block("Bowling", ["w", "econ", "bavg", "bsr", "wdp"]), block("Fielding", ["ct", "st", "ro"]),
+      note("The brighter number is the better one. For economy, bowling average and dot balls faced, lower is better.")];
+  }
+
+  /* ── Lab: any stat against any other ───────────────────────────── */
+  const IDEAS = [["avg", "sr", "Who scores big and quickly?"], ["econ", "bsr", "Who keeps it tight and takes wickets?"], ["dtp", "bdp", "Who hides dot balls with boundaries?"], ["mvp_bat", "mvp_bowl", "Who does both jobs?"]];
+  let labTeam = "";
+  function lab(d, ov, x, y) {
+    const mx = d.metric[x] || d.metric.avg, my = d.metric[y] || d.metric.sr, skip = new Set(["bf"]);
+    const rows = d.players.filter((p) => typeof p[mx.key] === "number" && typeof p[my.key] === "number" && (!mx.needs || counts(d, p, mx)) && (!my.needs || counts(d, p, my)) && (mx.needs || my.needs || p[mx.key] || p[my.key]));
+    const go = (a, b) => HQ.go(T(`stats/lab/${a}/${b}`), { same: true, replace: true });
+    const items = [...new Set(d.metrics.map((m) => m.group))].map((g) => ({ group: g, items: d.metrics.filter((m) => m.group === g && !skip.has(m.key)).map((m) => [m.key, m.label]) }));
+    const box = h("div", { class: "panel" });
+    if (labTeam && !HQ.teams[labTeam]) labTeam = "";
+    const draw = () => {
+      const z = (key) => { const v = rows.map((p) => p[key]), mean = v.reduce((s, q) => s + q, 0) / v.length, sd = Math.sqrt(v.reduce((s, q) => s + (q - mean) ** 2, 0) / v.length) || 1; return (q) => (q - mean) / sd; };
+      if (rows.length < 3) return box.replaceChildren(empty("Not enough players yet", "This chart needs at least three who qualify for both stats."));
+      const zx = z(mx.key), zy = z(my.key);
+      box.replaceChildren(labTeam ? C.legend([[HQ.teams[labTeam].name, 1, true], ["Everyone else", "m", true]]) : "", C.scatter(rows.map((p) => ({ key: p.key, name: p.name, last: p.name.split(" ").at(-1), x: p[mx.key], y: p[my.key], on: labTeam ? p.tid === +labTeam : true, edge: Math.hypot(zx(p[mx.key]), zy(p[my.key])), lines: [p.team, `${mx.label}: ${best(p, mx.key)}`, `${my.label}: ${best(p, my.key)}`] })), { xLabel: mx.label, yLabel: my.label, open: (p) => HQ.go(T("p/" + p.key)) }));
+    };
+    draw();
+    const needs = [...new Set([needText(d, mx), needText(d, my)].filter(Boolean))].join(" ");
+    return [h("div", { class: "filters" }, select("Up the side", items, my.key, (v) => go(mx.key, v)), select("Along the bottom", items, mx.key, (v) => go(v, my.key)), select("Pick out a team", [["", "Nobody"], ...ov.teams.map((t) => [t.id, t.name])], labTeam, (v) => { labTeam = v; draw(); })),
+      h("h2", { style: { "margin-bottom": "8px" } }, `${my.label} up, ${mx.label.toLowerCase()} along`), box, needs && note(needs),
+      rows.length > 2 && asTable([["Player", (p) => link(T("p/" + p.key), null, p.name)], [mx.label, (p) => best(p, mx.key)], [my.label, (p) => best(p, my.key)]], rows.slice().sort((a, b) => b[my.key] - a[my.key])),
+      section("Questions to ask", null, h("div", { class: "list" }, IDEAS.map(([a, b, text]) => link(T(`stats/lab/${a}/${b}`), { class: "row", "data-same": "1" }, h("span", { class: "who" }, h("b", null, text), h("small", null, `${d.metric[b].label} against ${d.metric[a].label.toLowerCase()}`)), icon("right")))))];
+  }
+
+  /* ── Records ───────────────────────────────────────────────────── */
+  async function records(route) {
+    const scope = route.args[1] || "", d = scope ? null : await get(api("players")), all = await get("/api/records" + (scope ? "?scope=" + scope : ""));
+    const picks = h("div", { class: "filters" }, select("Records from", [["", "This tournament"], ...all.scopes.map((s) => [s.key, "All time: " + s.label])], scope, (v) => HQ.go(T("stats/records" + (v ? "/" + v : "")), { same: true })));
+    if (!scope) {
+      const boards = d.innings.filter((b) => b.rows.length);
+      return [bar("records"), picks, boards.length ? h("div", { class: "boards" }, boards.map(inningsBoard)) : empty("No records yet", "They are set by the first finished match.")];
+    }
+    const boards = all.boards.filter((b) => b.rows.length);
+    if (!boards.length) return [bar("records"), picks, empty("No records here yet", "They build up as tournaments of this kind are played.")];
+    const box = h("div"), pick = (key) => { const b = boards.find((x) => x.key === key); const list = h("div", { class: "list" }); list.replaceChildren(...b.rows.slice(0, 25).map((p, i) => (p.key ? (...kids) => link(`/t/${p.t}/p/${p.key}`, { class: "row person" }, ...kids) : (...kids) => h("div", { class: "row person" }, ...kids))(h("span", { class: "rank" }, i + 1), avatar(p), h("span", { class: "who" }, h("b", null, p.name), h("small", null, [p.team, plural(p.m, "match", "matches")].filter(Boolean).join(", "))), h("span", { class: "val" }, h("b", null, show(p.v, b.key)), b.unit && h("small", null, b.unit))))); box.replaceChildren(list, b.needs ? note(`Minimum ${all.min_balls} balls ${b.needs === "bat" ? "faced" : "bowled"}.`) : ""); };
+    pick(boards[0].key);
+    const roll = all.champions.filter((c) => c.champion);
+    const cap = (x) => x && (x.player || x.team) ? h("span", null, x.player || x.team, h("small", { class: "muted", style: { display: "block" } }, x.value || "")) : HQ.DASH;
+    return [bar("records"), picks, h("div", { class: "filters" }, select("Record", boards.map((b) => [b.key, b.label]), boards[0].key, pick)), box,
+      roll.length > 0 && section("Past winners", null, grid([["Tournament", (c) => link(`/t/${c.t}`, null, c.name)], ["Champions", (c) => cap(c.champion), "l"], ["Orange Cap", (c) => cap(c.orange_cap), "l"], ["Purple Cap", (c) => cap(c.purple_cap), "l"], ["MVP", (c) => cap(c.mvp), "l"]], roll))];
+  }
+  function inningsBoard(b) {
+    let n = 5;
+    const list = h("div", { class: "list" }), side = (r) => r.names ? r.names.join(" and ") : r.name || r.team;
+    const draw = () => list.replaceChildren(...b.rows.slice(0, n).map((r, i) => link(T("m/" + r.match), { class: "row" }, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, side(r)), h("small", null, detail(b, r))), h("span", { class: "val" }, h("b", null, r.v), r.unit && h("small", null, r.unit)))),
+      ...(b.rows.length > n ? [h("button", { type: "button", class: "row more", style: { width: "100%", "justify-content": "center" }, onclick: () => { n = 25; draw(); } }, "Show more")] : []));
+    draw();
+    return h("section", null, h("div", { class: "block-head" }, h("h2", null, b.label)), list);
+  }
+  function detail(b, r) {
+    const parts = [];
+    if (b.type === "bat" && b.key === "scores") parts.push(`${r.b} balls, ${r.s4} fours, ${r.s6} sixes`);
+    else if (b.type === "bat") parts.push(`${r.r}${r.no ? "*" : ""} off ${r.b}`);
+    else if (b.key === "miserly") parts.push(`${r.w}/${r.rc} in ${r.o} overs`);
+    else if (b.type === "bowl") parts.push(`${r.o} overs`);
+    else if (r.note) parts.push(r.note);
+    if (r.opp) parts.push(`v ${r.opp}`);
+    if (r.date) parts.push(when(r.date));
+    return parts.join(", ");
+  }
+
+  /* ── Grounds and trends ────────────────────────────────────────── */
+  function grounds(ov) {
+    const t = ov.trends;
+    if (!t || !t.m) return empty("No trends yet", "They appear after the first finished match.");
+    const share = t.decided ? Math.round((t.bat_first / t.decided) * 100) : null, phase = { pp: "Powerplay", mid: "Middle overs", dth: "Death overs" }, parts = Object.entries(t.phases || {}).filter(([, p]) => p.b), top = Math.max(...parts.map(([, p]) => p.rr), 1);
+    const where = (rows, name) => rows.length > 0 && grid([[name, (r) => r.name], ["Mat", (r) => r.m], ["1st inns", (r) => show(r.first), null, "Average first innings"], ["2nd inns", (r) => show(r.second), null, "Average second innings"], ["High", (r) => show(r.high)], ["Bat 1st won", (r) => r.decided ? `${r.bat_first} of ${r.decided}` : HQ.DASH], ["Wkts/match", (r) => (r.wickets / r.m).toFixed(1)]], rows);
+    return [h("div", { class: "facts" }, [[t.first, "average first innings", ""], [t.rr == null ? HQ.DASH : t.rr.toFixed(2), "runs an over", ""], [show(t.sixes), "sixes", `${show(t.fours)} fours`], share != null && [share + "%", "won by the side batting first", `${t.bat_first} of ${t.decided} decided matches`]].filter(Boolean).map(([n, b, p]) => h("div", { class: "fact" }, h("span", { class: "n" }, n), h("b", null, b), p && h("p", null, p)))),
+      h("div", { class: "cols even", style: { "margin-top": "26px" } },
+        t.rounds.length > 1 && section("Runs an over by round", null, h("div", { class: "panel" }, C.line(t.rounds, "rr", { label: "Runs an over in each round", tell: (r) => `${r.rr.toFixed(2)} an over, ${plural(r.m, "match", "matches")}` }))),
+        parts.length > 0 && section("Parts of the innings", null, h("div", { class: "panel" }, h("div", { class: "bars" }, parts.map(([k, p]) => h("div", { class: "bar" }, h("span", null, phase[k], " ", h("small", null, `a wicket every ${p.w ? (p.b / p.w).toFixed(0) : HQ.DASH} balls`)), h("b", null, p.rr.toFixed(2)), h("div", { class: "track" }, h("i", { style: { width: (p.rr / top) * 100 + "%" } })))))), note(`Runs an over, from ${t.recorded} of ${t.m} matches with a ball-by-ball record.`))),
+      section("Grounds", null, where(t.venues, "Ground") || note("Grounds weren't recorded.")), t.pitches.length > 0 && section("Pitches", null, where(t.pitches, "Pitch"))];
+  }
+  HQ.rivalPicker = rivalPicker;
+})();

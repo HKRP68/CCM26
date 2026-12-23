@@ -89,8 +89,12 @@ def live(session, tournament_ids=None):
         from models import Tournament
         tournament_ids = [row.id for row in B.visible_query(session).with_entities(Tournament.id)]
     data = live_records.live_tournament_matches(session, tournament_ids)
+    from models import TournamentMatch as F
+    ids = [row["id"] for row in data["matches"]]
+    pages = dict(session.query(F.match_id, F.id).filter(F.match_id.in_(ids))) if ids else {}
     for row in data["matches"]:
         row.pop("url", None)
+        row["fixture"] = pages.get(row["id"])
     return data
 
 

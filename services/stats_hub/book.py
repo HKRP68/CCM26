@@ -93,6 +93,11 @@ def _lines(raw, match_id):
     return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
 
 
+def _plain(fx):
+    """The row's values without its session: a book outlives the request that built it."""
+    return SimpleNamespace(**{c.key: getattr(fx, c.key) for c in fx.__mapper__.column_attrs if c.key != "scorecard_json"})
+
+
 def _match(fx, teams):
     from services.record_telemetry import analyse
     lines = _lines(fx.scorecard_json, fx.id)
@@ -122,7 +127,7 @@ def _match(fx, teams):
         simulated=bool(fx.is_simulated), lines=lines, balls=balls, names=names,
         stands=[] if not balls else evidence.get("partnerships") or [],
         fielding=[] if not balls else evidence.get("fielding") or [],
-        ball_format=(detail or {}).get("ball_format"), potm=potm, fixture=fx)
+        ball_format=(detail or {}).get("ball_format"), potm=potm, fixture=_plain(fx))
 
 
 def side_of(match, team_name):

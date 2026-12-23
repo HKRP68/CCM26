@@ -30,8 +30,12 @@ def _version():
     return mark.hexdigest()[:10]
 
 
-def create_app(token=None, health=None):
-    """``token`` checks Mini App sign-ins; ``health()`` reports on the bot."""
+def create_app(token=None, health=None, bot=None):
+    """``token`` checks Mini App sign-ins; ``health()`` reports on the bot.
+
+    ``bot()`` gives ``{"name": username, "app": opens from a link}``, so shared
+    links lead back into Telegram.
+    """
     app = Flask("stats_hub", static_folder=None)
     app.json.sort_keys = False
     version = _version()
@@ -136,7 +140,7 @@ def create_app(token=None, health=None):
 
     @app.get("/api/home")
     def home():
-        return answer(views.home)
+        return answer(lambda s: dict(views.home(s), bot=bot() if bot else None))
 
     @app.get("/api/live")
     def live():
