@@ -457,18 +457,22 @@ def _native_keyboard(blocks, markup):
 # ── Senders ──────────────────────────────────────────────────────────
 
 
-def _note_card_picture(payload, exc):
-    """Stop attaching ISPL pictures for a while when Telegram trips over one."""
-    if isinstance(exc, RetryAfter) or not isinstance(exc, (asyncio.TimeoutError, NetworkError)):
-        return
-    if isinstance(exc, BadRequest) and any(
-            hint in str(exc).lower() for hint in ("not found", "can't be edited")):
-        return      # the message went away; the picture is not to blame
-    for block in payload["rich_message"].get("blocks") or ():
-        media = (block.get("photo") or {}).get("media") if block.get("type") == "photo" else None
-        if "/ispl-card/" in str(media):
-            from services.ispl_card_image import note_refused
-            return note_refused()
+def _carries_picture(blocks):
+    from services.ispl_card_sender import has_picture
+    return has_picture(blocks)
+
+
+def _can_send(bot, endpoint, blocks):
+    """Whether to attempt a native call now.
+
+    The cooldown is shared by every chat, so a limit hit in one group used to
+    turn another group's scoreboard picture into plain text. A card with a
+    picture is attempted regardless; a real limit still raises in its own chat.
+    """
+    if rich_text_enabled(bot, endpoint):
+        return True
+    return (rich_text_enabled() and _carries_picture(blocks)
+            and time.monotonic() >= _state(bot, endpoint)["unsupported_until"])
 
 
 async def _request_rich(
@@ -483,10 +487,15 @@ async def _request_rich(
     strict_transport=False,
 ):
     post = post or getattr(bot, "_post", None)
-    if not post or not rich_text_enabled(bot, endpoint):
+    blocks = payload["rich_message"].get("blocks")
+    if not post or not _can_send(bot, endpoint, blocks):
         return None
     try:
-        result = await _native_post(post, endpoint, payload)
+        if _carries_picture(blocks):
+            from services.ispl_card_sender import post as post_picture
+            result = await post_picture(bot, post, endpoint, payload)
+        else:
+            result = await _native_post(post, endpoint, payload)
     except BadRequest as exc:
         if "not modified" in str(exc).lower():
             return True
@@ -494,10 +503,8 @@ async def _request_rich(
             _note_failure(endpoint, exc, bot)
             return None
         if not retry_html or "blocks" not in payload["rich_message"]:
-            _note_card_picture(payload, exc)
             _note_failure(endpoint, exc, bot)
             return None
-        _note_card_picture(payload, exc)
         # A rejected block tree is not evidence that rich messages are missing.
         # Try the documented rich HTML representation before flattening a card.
         retry = dict(payload)
@@ -523,7 +530,6 @@ async def _request_rich(
                 raise
             return None
     except Exception as exc:
-        _note_card_picture(payload, exc)
         _transport_failure(bot, endpoint, exc)
         if strict_transport and _uncertain(exc):
             raise
@@ -584,7 +590,7 @@ async def _post_rich(
     strict_transport=False,
     **options,
 ):
-    if not (blocks or fallback_text) or not rich_text_enabled(bot):
+    if not (blocks or fallback_text) or not _can_send(bot, "sendRichMessage", blocks):
         return None
     try:
         content, native_markup = _rich_content(
@@ -696,7 +702,7 @@ async def send_rich_message(
 async def edit_rich_message(
     bot, chat_id, message_id, blocks, *, reply_markup=None, fallback_text=None, strict_transport=False
 ) -> bool:
-    if not (blocks or fallback_text) or not rich_text_enabled(bot, "editMessageText"):
+    if not (blocks or fallback_text) or not _can_send(bot, "editMessageText", blocks):
         return False
     try:
         content, native_markup = _rich_content(blocks, reply_markup, fallback_text)

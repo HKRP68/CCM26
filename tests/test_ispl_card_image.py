@@ -11,6 +11,7 @@ from telegram.error import BadRequest, TimedOut
 
 import handlers.cipl_play as cp
 from services import cipl_match, config_service, ispl_card_image as card, ispl_rules
+from services import ispl_card_sender as sender
 from services import rich_message as R
 from services.cipl_picks import (
     PICK_BAT_APPROACH, PICK_BATTING_PP, PICK_BOWL_APPROACH, PICK_BOWLER,
@@ -21,18 +22,36 @@ BAT, BOWL, MID = 7, 8, 77
 
 
 class Bot:
-    """Records what would reach Telegram; ``refuse`` rejects pictures."""
+    """Records what would reach Telegram.
+
+    ``refuse`` rejects every picture; ``refuse_ways`` only some ways of
+    sending one ("upload", "held", "link").
+    """
 
     def __init__(self):
         self.calls, self.refuse, self.deleted, self._id = [], None, [], 100
+        self.refuse_ways, self.ways, self.uploads = {}, [], []
 
-    async def _post(self, endpoint, payload):
+    async def _post(self, endpoint, payload, **timeouts):
         blocks = payload["rich_message"].get("blocks") or []
-        if self.refuse and any(b.get("type") == "photo" for b in blocks):
-            raise self.refuse
+        reply = {}
+        for block in blocks:
+            if block.get("type") != "photo":
+                continue
+            media = block["photo"]["media"]
+            way = ("upload" if media.startswith("attach://") else
+                   "link" if media.startswith("https://") else "held")
+            self.ways.append(way)
+            refusal = self.refuse or self.refuse_ways.get(way)
+            if refusal:
+                raise refusal
+            if way == "upload":
+                self.uploads.append(payload[media.removeprefix("attach://")].input_file_content)
+            reply = {"rich_message": {"blocks": [{"type": "photo", "photo": [
+                {"file_id": "small"}, {"file_id": f"file{len(self.uploads)}"}]}]}}
         self.calls.append((endpoint, blocks, payload))
         self._id += endpoint == "sendRichMessage"
-        return {"message_id": self._id, "date": 1, "chat": {"id": 1, "type": "group"}}
+        return {"message_id": self._id, "date": 1, "chat": {"id": 1, "type": "group"}, **reply}
 
     async def send_message(self, chat_id, text=None, **kw):
         from types import SimpleNamespace
@@ -49,12 +68,11 @@ class Bot:
 
 def picture(call):
     """The decoded view of a call's picture, or None."""
-    for block in call[1] or []:
-        if block.get("type") == "photo":
-            url = block["photo"]["media"]
-            assert url.startswith("https://play.example/ispl-card/") and url.endswith(".jpg")
-            return card.decode(url.rsplit("/", 1)[1][:-4])
-    return None
+    return VIEWS.get(id(call[2]))
+
+
+#: Outgoing payload -> the view it carried, before the link became an upload.
+VIEWS = {}
 
 
 @pytest.fixture
@@ -62,7 +80,18 @@ def match(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "1:test")
     monkeypatch.setenv("WEBAPP_URL", "https://play.example/webapp")
     monkeypatch.setattr(config_service, "get_ispl_graphic_card", lambda: True)
-    monkeypatch.setattr(card, "_paused_until", 0.0)
+    monkeypatch.setattr(card, "_refused", {})
+    sender._file_ids.clear()
+    VIEWS.clear()
+    swap = sender._with_media
+
+    def noted(payload, index, media):
+        link = payload["rich_message"]["blocks"][index]["photo"]["media"]
+        body = swap(payload, index, media)
+        match_views.append((body["rich_message"]["blocks"], card.decode(link.rsplit("/", 1)[1][:-4])))
+        return body
+    match_views = []
+    monkeypatch.setattr(sender, "_with_media", noted)
     monkeypatch.setattr(cp, "_miniapp_row", lambda s: None)
     monkeypatch.setattr(cp, "_arm_timer", lambda *a: None)
     monkeypatch.setattr(cp, "_cancel_timer", lambda *a: None)
@@ -85,6 +114,15 @@ def match(monkeypatch):
     monkeypatch.setattr(cp, "_get_next_action", _next)
     from types import SimpleNamespace
     store["bot"] = Bot()
+    record = store["bot"].calls
+
+    class Calls(list):
+        def append(self, call):
+            for blocks, view in match_views:
+                if blocks is call[1]:
+                    VIEWS[id(call[2])] = view
+            super().append(call)
+    store["bot"].calls = Calls(record)
     store["ctx"] = SimpleNamespace(bot=store["bot"], job_queue=None, bot_data={})
     state = cipl_match.build_cipl_state(
         match_id=MID, overs=10, bat_user_id=BAT, bowl_user_id=BOWL, bat_user_tg=BAT,
@@ -222,23 +260,104 @@ def test_a_refused_picture_becomes_the_full_text_card(match, asked):
         expected = "TAPE-BALL OVER?"
     delivered = [c for c in bot.calls if not c[1]]
     assert len(delivered) == 1 and expected in str(delivered[0][2])
-    assert cp._ispl_picture_url(state) is None      # paused, so no second refusal
-    card._paused_until = time.monotonic() - 1
-    assert cp._ispl_picture_url(state)
+    assert bot.ways == ["upload", "link"]           # both were tried first
 
 
-def test_a_slow_picture_is_not_tried_again_straight_away(match):
-    match["bot"].refuse = TimedOut()
+def test_one_refused_picture_does_not_cost_the_next_over_its_own(match):
+    """The old ten-minute pause took the picture off every match."""
+    state, bot = match["state"], match["bot"]
+    bot.refuse = BadRequest("Wrong file identifier/HTTP URL specified")
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    assert cp._ispl_picture_url(state) is None      # that very picture, for now
+    bot.refuse = None
+    bowl_an_over(state)
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    assert picture(bot.calls[-1])
+
+
+def test_a_picture_is_uploaded_once_and_then_reused(match):
+    state, bot = match["state"], match["bot"]
+    bowl_an_over(state)
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    state["current_bowler"] = cipl_match.eligible_bowlers(state)[1]
+    asyncio.run(cp._prompt_bowl_approach(match["ctx"], MID, state))
+    asyncio.run(cp._prompt_bat_approach(match["ctx"], MID, state))
+    assert bot.ways == ["upload", "held", "held"]
+    assert Image.open(io.BytesIO(bot.uploads[0])).width == card.WIDTH
+    assert bot.calls[-1][1][0]["photo"]["media"] == "file1"     # the largest size
+
+
+def test_a_stale_file_id_is_replaced_by_a_new_upload(match):
+    state, bot = match["state"], match["bot"]
+    state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    bot.refuse_ways = {"held": BadRequest("Wrong file identifier specified")}
+    asyncio.run(cp._prompt_bat_approach(match["ctx"], MID, state))
+    assert bot.ways == ["upload", "held", "upload"] and picture(bot.calls[-1])
+
+
+def test_the_link_is_the_backup_when_uploads_are_refused(match):
+    match["bot"].refuse_ways = {"upload": BadRequest("can't parse rich message")}
     asyncio.run(cp._prompt_bowler(match["ctx"], MID, match["state"]))
-    assert cp._ispl_picture_url(match["state"]) is None
+    assert match["bot"].ways == ["upload", "link"] and picture(match["bot"].calls[-1])
+
+
+def test_a_limit_in_another_chat_does_not_strip_the_picture(match):
+    """The cooldown is shared by the whole bot; it used to flatten the card."""
+    state, bot = match["state"], match["bot"]
+    state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    for endpoint in ("editMessageText", "sendRichMessage"):
+        R._state(bot, endpoint)["retry_after"] = time.monotonic() + 60
+    asyncio.run(cp._prompt_bat_approach(match["ctx"], MID, state))
+    assert bot.calls[-1][0] == "editMessageText" and picture(bot.calls[-1])
+    assert not R.rich_text_enabled(bot, "sendRichMessage")      # others still wait
+
+
+def test_a_send_that_may_have_arrived_is_never_repeated(match):
+    match["bot"].refuse = TimedOut()
+    with pytest.raises(TimedOut):
+        asyncio.run(cp._new_action_message(
+            match["ctx"], match["state"], "hello", [],
+            blocks=cp._approach_card_blocks(match["state"])))
+    assert match["bot"].ways == ["upload"] and not match["bot"].calls
+    assert cp._ispl_picture_url(match["state"])
+
+
+def test_an_edit_that_timed_out_is_repeated_once(match):
+    state, bot = match["state"], match["bot"]
+    state["action_msg_id"] = 5
+    bot.refuse_ways = {"upload": TimedOut()}
+    asyncio.run(cp._edit_action_message(match["ctx"], state, "hello", [],
+                                        blocks=cp._approach_card_blocks(state)))
+    assert bot.ways == ["upload", "link"] and picture(bot.calls[-1])
 
 
 def test_a_vanished_message_does_not_blame_the_picture(match):
-    match["state"]["action_msg_id"] = 5
-    payload = {"rich_message": {"blocks": [
-        {"type": "photo", "photo": {"media": cp._ispl_picture_url(match["state"])}}]}}
-    R._note_card_picture(payload, BadRequest("Message to edit not found"))
-    assert cp._ispl_picture_url(match["state"])
+    state, bot = match["state"], match["bot"]
+    state["action_msg_id"] = 5
+    bot.refuse = BadRequest("Message to edit not found")
+    assert not asyncio.run(R.edit_rich_message(
+        bot, 1, 5, cp._approach_card_blocks(state), fallback_text="x"))
+    assert bot.ways == ["upload"] and cp._ispl_picture_url(state)
+
+
+def test_a_failed_settings_read_keeps_the_pictures_on(monkeypatch):
+    monkeypatch.setattr(config_service, "_ISPL_CARD_CACHE", {"on": None, "loaded_at": float("-inf")})
+    monkeypatch.setattr(config_service, "_refresh", lambda **kw: {"ispl_graphic_card": True})
+    assert config_service.get_ispl_graphic_card()
+
+    def broken(**kw):
+        raise RuntimeError("pool exhausted")
+    monkeypatch.setattr(config_service, "_refresh", broken)
+    config_service._ISPL_CARD_CACHE["loaded_at"] = float("-inf")
+    assert config_service.get_ispl_graphic_card()
+
+
+def test_pictures_work_without_a_public_address(match, monkeypatch):
+    monkeypatch.delenv("WEBAPP_URL")
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, match["state"]))
+    assert match["bot"].ways == ["upload"] and picture(match["bot"].calls[-1])
 
 
 def test_a_picture_card_that_cannot_become_text_is_replaced(match):
@@ -255,13 +374,11 @@ def test_a_picture_card_that_cannot_become_text_is_replaced(match):
     assert state["action_msg_id"] != 5 and state["over_msg_ids"] == [state["action_msg_id"]]
 
 
-@pytest.mark.parametrize("why", ["switch", "not ispl", "no address"])
+@pytest.mark.parametrize("why", ["switch", "not ispl"])
 def test_ordinary_card_when_the_picture_does_not_apply(match, monkeypatch, why):
     state = match["state"]
     if why == "switch":
         monkeypatch.setattr(config_service, "get_ispl_graphic_card", lambda: False)
-    elif why == "no address":
-        monkeypatch.delenv("WEBAPP_URL")
     else:
         monkeypatch.setattr(ispl_rules, "is_ispl", lambda s: False)
     blocks = cp._approach_card_blocks(state)

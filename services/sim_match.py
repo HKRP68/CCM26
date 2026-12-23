@@ -1510,6 +1510,8 @@ def render_match_summary_image(match, *, text_settings=None, stadium=None,
         # card's chip strip. Empty for every other format, which keeps the
         # strip — and the extra card height it brings — off those cards.
         conditions=ispl_rules.sim_street_chips(i1, i2),
+        street=(ispl_rules.street_innings(ispl_rules.sim_innings_pairs(i1, i2))
+                if i1.get("street") else None),
     )
 
 

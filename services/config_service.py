@@ -227,7 +227,7 @@ def get_match_style(session=None):
 # Module-level cache (refreshed when admin saves)
 _CACHE = {"data": None, "loaded_at": None}
 _CHEMISTRY_CACHE = {"data": None, "loaded_at": 0.0}
-_ISPL_CARD_CACHE = {"on": None, "loaded_at": 0.0}
+_ISPL_CARD_CACHE = {"on": None, "loaded_at": float("-inf")}
 
 
 def get_chemistry_config():
@@ -250,8 +250,14 @@ def get_chemistry_config():
 def get_ispl_graphic_card():
     """Whether ISPL cards carry the picture. A website change lands in 15s."""
     now = monotonic()
-    if _ISPL_CARD_CACHE["on"] is None or now - _ISPL_CARD_CACHE["loaded_at"] >= 15:
-        _ISPL_CARD_CACHE.update(on=bool(_refresh().get("ispl_graphic_card")), loaded_at=now)
+    if now - _ISPL_CARD_CACHE["loaded_at"] >= 15:
+        try:
+            on = bool(_refresh(strict=True).get("ispl_graphic_card"))
+        except Exception:
+            # A failed read is not "off": keep the pictures as they were.
+            logger.warning("ISPL card switch could not be read; keeping it as it was", exc_info=True)
+            on = bool(_ISPL_CARD_CACHE["on"])
+        _ISPL_CARD_CACHE.update(on=on, loaded_at=now)
     return _ISPL_CARD_CACHE["on"]
 
 
@@ -338,7 +344,7 @@ def save_config(session, updates, updated_by=None, allow_null=()):
     # Invalidate cache so next get_config re-reads
     _CACHE["data"] = None
     _CHEMISTRY_CACHE["data"] = None
-    _ISPL_CARD_CACHE["on"] = None
+    _ISPL_CARD_CACHE["loaded_at"] = float("-inf")
     return row
 
 

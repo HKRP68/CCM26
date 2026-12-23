@@ -901,6 +901,10 @@ the street rules sit on top.
 (website → Scorecard settings). Tape-ball, 50-50 and power-play overs each get
 their own banner; the buttons work the same.
 
+**Match summary.** Every ISPL match ends with its own street poster: the result,
+both scores, each side's 50-50 result, tape-ball overs and nines, the top players
+and the Player of the Match.
+
 Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
 
 ### The 50-50 over

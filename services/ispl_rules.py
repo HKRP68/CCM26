@@ -712,6 +712,38 @@ def street_chips(innings):
     return chips
 
 
+def street_innings(innings):
+    """Each innings' street calls on their own, for the ISPL summary card.
+
+    Takes the same ``[(batting_stats, fifty50, tape_overs), ...]`` as
+    ``street_chips``; JSON-safe, because the card is stored and redrawn later.
+    """
+    rows = []
+    for stats, f50, tape in innings:
+        values = stats.values() if isinstance(stats, dict) else (stats or ())
+        row = {"nines": sum(int((stat or {}).get("nines") or 0) for stat in values),
+               "tape": [int(over) for over in tape or ()]}
+        if (f50 or {}).get("resolved"):
+            row["fifty50"] = {"over": f50.get("over"), "met": bool(f50.get("met")),
+                              "runs": int(f50.get("over_runs") or 0),
+                              "swing": int(f50.get("adjustment") or 0)}
+        rows.append(row)
+    return rows
+
+
+def street_summary(state):
+    """``street_innings`` for a finished match state; ``None`` if not ISPL.
+
+    At the end of a match the side batting second is the live batting side.
+    """
+    if not is_ispl(state):
+        return None
+    rows = street_innings(_innings_pairs(state))
+    for row, side in zip(reversed(rows), ("bat", "bowl")):
+        row["emoji"] = state.get(f"{side}_team_emoji") or ""
+    return rows
+
+
 def street_summary_chips(state):
     """``street_chips`` for an interactive (``cipl_match``) match state.
 
@@ -729,6 +761,11 @@ def sim_street_chips(*innings):
     every other format, so a non-ISPL sim yields no chips without the caller
     having to ask what format it was.
     """
+    return street_chips(sim_innings_pairs(*innings))
+
+
+def sim_innings_pairs(*innings):
+    """``/sim`` innings dicts as the pairs ``street_chips`` takes."""
     pairs = []
     for inn in innings:
         street = (inn or {}).get("street")
@@ -737,4 +774,4 @@ def sim_street_chips(*innings):
         pairs.append(((inn.get("bat_stats") or {}),
                       street.get("fifty50") or {},
                       street.get("tape_overs") or []))
-    return street_chips(pairs)
+    return pairs

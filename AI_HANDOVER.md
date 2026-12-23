@@ -1,3 +1,15 @@
+## 2026-12-23 — ISPL picture dropping out, and an ISPL match summary of its own
+- Branch `claude/ispl-picture-summary-179801708030568`, from `main` at b711ac6 (PR #676 merged). No pull request yet.
+- **Report.** With the street scoreboard live, "sometimes" the plain card came back. No production logs were available; these causes were found in the code and each is now covered by a test.
+  1. Telegram had to download each picture from the website. One refusal or slow download paused pictures for 10 minutes in every match.
+  2. The rich-message cooldown is shared by the whole bot, so a limit or timeout in one chat turned another chat's picture into text.
+  3. A failed settings read counted as "switch off".
+- **Fix.** `services/ispl_card_sender.py` (new) uploads the picture, then reuses the returned `file_id` for later edits; the link is a backup only, so `WEBAPP_URL` is no longer needed. A refused picture is left off alone, for 60 s. Edits that time out are repeated once; sends never are. `services/rich_message.py` `_can_send` lets picture cards past the shared cooldown. `services/config_service.py` keeps the last known switch.
+- **Match summary.** `services/ispl_summary_card.py` (new, 1280x2000). `ispl_rules.street_summary` puts per-innings street calls in the payload as `street`; `generate_match_summary(street=...)` draws the poster, for live matches, `/lastscorecard` and `/sim ISPL`. Any drawing error falls back to the broadcast card. Matches stored before this keep the old card. Tournament designs chosen by an admin (special graphics, Captain Broadcast) still win. A Super Over's own card is unchanged. It does not depend on the picture-scoreboard switch.
+- Tests: `tests/test_ispl_card_image.py`, new `tests/test_ispl_summary_card.py`. Also checked with the real python-telegram-bot client against a local fake server: file uploaded once, `file_id` reused on the edit. 210 related files run one by one with `--asyncio-mode=auto`; the failures not in the earlier `main` list were rerun on both versions. No new failures (`test_live_event_gameplay_registration` `fresh_picker` cases are random on `main` too).
+- Not checked in live Telegram.
+- **Next:** deploy, play one `/ispl` to the end and check the picture stays on every over. If plain cards still appear, look in the logs for "ISPL picture refused" or "ISPL picture edit failed".
+
 ## 2026-12-23 — ISPL street scoreboard picture on the over-by-over card
 - Branch `claude/ispl-graphic-card-179801413323567`, from `main` at 9bdae1d. No pull request yet.
 - **What.** ISPL over-by-over cards can lead with a drawn scoreboard (brick wall in the batting side's colour, asphalt, chalk, torn tape). The tape-ball over, the 50-50 over and the power-plays each have a banner, both when the captain is asked and in the over itself. Text, mention, tap-to-open sections and buttons stay. The tables it replaces are folded into "Full scoreboard".

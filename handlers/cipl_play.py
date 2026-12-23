@@ -8133,6 +8133,9 @@ def cipl_summary_payload(state, result):
     street_chips = ispl_rules.street_summary_chips(state)
     if street_chips:
         payload["conditions"] = street_chips
+    street = ispl_rules.street_summary(state)
+    if street:
+        payload["street"] = street      # draws the ISPL card instead
     payload.update(state.get("broadcast_event") or {})
     if payload["tournament_id"] or payload.get("broadcast_tournament_id"):
         payload.update(state.get("broadcast_captains") or {})
