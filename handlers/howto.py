@@ -41,6 +41,8 @@ SECTIONS = {
             "<b>🏏 Playing Matches</b>\n\n"
             "<b>/playmatch</b> (or <b>/pm</b>) — challenge another player\n"
             "<b>/vsbot N</b> — play vs a bot team for N overs (1-20)\n"
+            "<b>/test</b> — a five-day Test against another captain, a spell at a time; "
+            "<b>/mtest</b> is a short one. Rules: <code>/matchguide test</code>\n"
             "<b>/sim N</b> — instantly simulate a full match vs a Sim XI; get the "
             "scorecard + commentary in seconds (no tapping). <b>/sim ODI</b> plays "
             "50 overs and <b>/sim Test</b> a five-day Test at a real ground — "

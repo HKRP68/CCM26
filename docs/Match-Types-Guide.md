@@ -46,6 +46,7 @@ chat with `/matchguide <topic>` — e.g. `/matchguide letsplay`.
 | 28 | [Troubleshooting & FAQ](#-28-troubleshooting--faq) | `faq` |
 | 29 | [ISPL Street Cricket (T10)](#-29-ispl-street-cricket-t10) | `ispl` |
 | 30 | [Mini Test Championship](#-30-mini-test-championship) | `mtest` |
+| 31 | [Classic Test](#-31-classic-test) | `test` |
 
 ---
 
@@ -114,7 +115,8 @@ message.
 | **Draft** both XIs pick by pick | `/cdraft` 👥 | drafted | 20 | ✅ | ✅ |
 | Play **3TC Classic** | `/3tcclassic` 👥 | three squads of eight | 6 + 6 each | ✅ | Season points |
 | Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ✅ (5+ each) | Season points |
-| Play a **Test match**, two innings each | `/mtest`, `/cmtest` | your roster + traits, or league teams | 5, 10 or 20 an innings | ✅ Test Championship | ✅ (win or loss) |
+| Play a **five-day Test**, a spell at a time | `/test`, `/ctest` | your roster + traits, or league teams | 30, 40, 50 or 60 a day | ✅ Test Championship | ✅ (win or loss) |
+| Play a **short Test**, two innings each | `/mtest`, `/cmtest` | your roster + traits, or league teams | 5, 10 or 20 an innings | ✅ Test Championship | ✅ (win or loss) |
 | Control **every ball** (delivery + shot) | `/playmatch` | your roster | 1–20 (guest picks) | ✅ | ✅ |
 | A quick 2-wicket shoot-out | `/cm` | your roster | up to 2 | — | ✅ |
 | Play inside the **Mini App** | `/wpm`, `/wpmbot` | your roster | 1–20 | `/wpm` ✅ | ✅ |
@@ -127,7 +129,8 @@ message.
 | Bid against friends and AI managers in a group | `/rcpl` 👥 | auctioned squad | 20 | ❌ | group standings |
 
 **Short version:** new → `/lpbot`. With a friend → `/letsplay`. Franchise
-cricket → `/cipl`. Three of you → `/3tc`. Two innings each → `/mtest`. In a hurry → `/sim`.
+cricket → `/cipl`. Three of you → `/3tc`. A five-day Test → `/test`, a short one
+→ `/mtest`. In a hurry → `/sim`.
 Competitive → tournaments (§19–20).
 
 ---
@@ -455,7 +458,7 @@ Both XIs must be legal; only one challenge can wait in a chat at a time.
 ---
 
 ## 🖥 13. Instant Sim — T10, T20, ODI, Test
-<!-- topic: sim simulate t10 odi test -->
+<!-- topic: sim simulate t10 odi -->
 
 **The whole match is simulated at once** — scorecard, winner and a ball-by-ball
 commentary file.
@@ -1109,7 +1112,7 @@ Final every month.
 | Format | Command | Overs an innings | Wickets | Match overs | Follow-on lead | Bowler limit |
 |--------|---------|------------------|---------|-------------|----------------|--------------|
 | **Mini** | `/mtest @user` | 5 | 5 | 20 | 25 | 2 |
-| **Classic** | `/mtest 10 @user` | 10 | 7 | 40 | 50 | 3 |
+| **Major** | `/mtest 10 @user` | 10 | 7 | 40 | 50 | 3 |
 | **Grand** | `/mtest 20 @user` | 20 | 10 | 80 | 90 | 5 |
 
 `/mtest` uses your own Playing XI and traits. `/cmtest` takes the same lengths
@@ -1142,7 +1145,7 @@ buy more time to win.
 A side can also win by an innings, without batting twice.
 
 **A draw has to be earned.** In the last innings, with at least 2 overs left (4
-in Classic, 8 in Grand), tap **Play for the draw**. You give up the chase for
+in Major, 8 in Grand), tap **Play for the draw**. You give up the chase for
 good and can only choose Defensive or Rotate Strike. Survive every over and the
 match is drawn. Fall short without calling it and you lose.
 
@@ -1227,10 +1230,118 @@ or not played, the table leader keeps it, so second place has to win.
   stats.
 * `/mtchonours` lists the grounds with an **Honours Board**, and
   `/mtchonours Eden Gardens` opens one. One innings gets a name on it: 40 runs or
-  4 wickets in a Mini Test, 75 or 4 in a Classic, 100 or 5 in a Grand. A true
+  4 wickets in a Mini Test, 75 or 4 in a Major, 100 or 5 in a Grand or Classic. A true
   hundred or five-for is marked 🥇 in any format. Names are never removed.
 
-**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/cipl`, `/lsc`.
+**Related** — `/test` (five days, see 31), `/matchhelp`, `/letsplay`, `/cipl`, `/lsc`.
+
+---
+
+## 🏏 31. Classic Test
+<!-- topic: test ctest classictest fiveday spell tempo nightwatchman stumps weather draw -->
+
+The full game: five days, two innings each, ten wickets, weather, and a draw
+when time runs out. You play **a spell at a time**, so a whole Test is about 35
+turns for each captain.
+
+| Command | Overs a day | Overs in the match | Follow-on lead | New ball after |
+|---------|-------------|--------------------|----------------|----------------|
+| `/test 30 @user` | 30 | 150 | 100 | 27 overs |
+| `/test @user` | 40 | 200 | 125 | 36 overs |
+| `/test 50 @user` | 50 | 250 | 150 | 44 overs |
+| `/test 60 @user` | 60 | 300 | 175 | 53 overs |
+
+`/test` uses your own Playing XI and traits. `/ctest` takes the same lengths with
+**league teams**. Shorter days mean faster scoring and more wickets, so every
+length gives a real contest: about one Test in seven is drawn.
+
+### A spell
+
+A day is six spells, split by Drinks, Lunch, Tea and Stumps. The last session of
+the match is played in shorter ones. For each spell:
+
+1. **The captain in the field** ticks two bowlers, one for each end, and taps a
+   plan. The plan stays secret until the spell is over.
+2. **The batting captain** sees the bowlers and picks a tempo.
+
+| Plan | What it does |
+|------|--------------|
+| 🗡️ **Attack** | Slips in. More wickets, but gaps for the batters |
+| ⚖️ **Balanced** | A bit of both |
+| 🧤 **Contain** | Men back. Fewer boundaries and fewer wickets |
+| 💥 **Bouncers** | Quicks only. Dangerous, and hard on their legs |
+
+| Tempo | What it does |
+|-------|--------------|
+| 🛡️ **Dig in** | Survive, few runs |
+| 🧱 **Steady** | Normal Test batting |
+| 🎯 **Positive** | Look to score, with some risk |
+| ⚔️ **Attack** | Fast runs, big risk |
+
+Two wickets end a spell early, so both captains can think again.
+
+**No choice is best every time.** Swing at a spread field and you are caught in
+the deep. Block with men round the bat and one will carry. Dig in while a pair is
+nervy, score once both are settled; attack a new batter, spread the field for two
+who are set.
+
+### Read the match
+
+* **Swing, Seam, Turn** — up to three dots each on every card: what the ball is
+  doing right now.
+* **The ball** — new it swings, old it reverses and grips. When the overs in the
+  table are up, the captain in the field may tick **Take the new ball**.
+* **The pitch** — a green top helps the quicks early, then flattens out. A dry or
+  dusty one turns more every day.
+* **Confidence, rhythm and stamina** — the same meters as in the Mini Test (see
+  30). A bowler kept on all day is tired on the next. A night's sleep brings back
+  about half.
+* **The weather** — rain and bad light take overs out of the match for good. Each
+  evening's card shows tomorrow's forecast, so plan your declaration around it.
+* **Day-Night Tests** — about one in seven, with a pink ball that swings more
+  when it is new.
+
+### Captain's calls
+
+* **Declare** — the button on the batting captain's card, or `/declare`. Between
+  spells, in the first three innings. Changing innings costs an over or two.
+* **Follow-on** — lead by the number in the table and you choose. Enforce it and
+  your bowlers get no rest.
+* **Nightwatchman** — tick it before the last spell of a day. If a wicket falls, a
+  bowler goes in to protect the next batter.
+* **Offer a draw** — in the last session of day five. It counts only when the
+  other captain accepts.
+
+### How it ends
+
+| What happens | Result |
+|--------------|--------|
+| The target is passed | Win by wickets |
+| Bowled out in the last innings | Loss by runs, or a tie if scores are level |
+| Bowled out twice and still behind | Loss by an innings |
+| Time runs out | **Draw**, whoever is ahead |
+
+Nobody has to call a draw here, as they do in a Mini Test. Bat out the last day
+and you have saved it.
+
+### Stumps
+
+Every evening the scoreboard goes up as a picture: the scores, who won each
+session, the not-out pair, the best of the day, the chance of each result and
+tomorrow's weather. The last poster shows how close it was, with the Player of
+the Match.
+
+### What it counts for
+
+A Classic Test gives the same points as a Mini Test, in the same table
+(`/mtctable`), ladder (`/mtcrank`) and stats (`/mtcstats`), and pays the coins of
+a T20. The limits on rated matches in 30 apply here too. A hundred or a five-for
+goes up on the ground's Honours Board. You are reminded after **3 minutes** and
+lose the match after **10**. `/rcl` brings the current buttons back.
+
+Want to see one first? `/sim Test 40` plays the same game in a second.
+
+**Related** — `/mtest`, `/cmtest`, `/mtchonours`, `/matchhelp`, `/sim`.
 
 ---
 

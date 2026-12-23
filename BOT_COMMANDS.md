@@ -265,10 +265,12 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/3tcclassic` 👥 | `/3tc classic` | **3TC Classic** — three captains select eight players each. Two halves of 18 overs, with six overs against each opponent. Ranked when eligible. A two-way tie for gold goes to a Super Over. See all three teams with `/mi` and replay the four cards with `/lsc` |
 | `/3tcresume` | `/r3tc` | Restore the current 3TC picker or break (any captain). Also works with `/rcl` and `/resume` |
 | `/3tcend` | `/end3tc` | Abandon the 3TC match running in this chat (any captain) |
-| `/mtest [5\|10\|20] @user` | — | **Mini Test Championship** — two innings each with your own XI: Mini (5 overs, 5 wickets), Classic (10, 7) or Grand (20, 10). The last innings gets every over left. Declare, enforce the follow-on, or play for the draw. Counts for the monthly table |
-| `/cmtest [5\|10\|20] @user` | — | The same Test with **league teams**: the host picks the league |
+| `/test [30\|40\|50\|60] @user` | — | **Classic Test** — five days of 30, 40 (the usual), 50 or 60 overs with your own XI, played a spell at a time: two bowlers and a secret plan against a batting tempo. New balls, weather, nightwatchman, declarations, follow-on, and a draw when time runs out. Counts for the monthly table |
+| `/ctest [30\|40\|50\|60] @user` | — | The same Classic Test with **league teams**: the host picks the league |
+| `/mtest [5\|10\|20] @user` | — | **Mini Test Championship** — two innings each with your own XI: Mini (5 overs, 5 wickets), Major (10, 7) or Grand (20, 10). The last innings gets every over left. Declare, enforce the follow-on, or play for the draw. Counts for the monthly table |
+| `/cmtest [5\|10\|20] @user` | — | The same short Test with **league teams**: the host picks the league |
 | `/mtest final` | — | Play the month's **Grand Final** (the top two only, within 7 days) |
-| `/declare` | — | Close your Test innings between overs |
+| `/declare` | — | Close your Test innings, between overs or spells |
 | `/mtctable [champions]` | — | Test Championship table by share of points won, or past holders of the Mace |
 | `/mtcrank` | — | The Test ladder and divisions, separate from `/rank` |
 | `/mtcstats [player]` | — | Leading Test run scorers and wicket takers, or one player's Test career |
@@ -934,6 +936,8 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/cdraft` | `/cdraft` |
 | `/3tcclassic [league]` | `/3tcclassic` · `/3tc classic` · `/3tcclassic bbl` · `/3tcclassic @ana @bo` |
 | `/3tc [overs] [league]` *(two more players tap Join, or tag them)* | `/3tc` · `/3tc 10` · `/3tc 6 bbl` · `/3tc @ana @bo` |
+| `/test [30\|40\|50\|60] @user` *(or reply; 40 if you leave it out)* | `/test @rahul` · `/test 30 @rahul` · `/test 60 @rahul` |
+| `/ctest [30\|40\|50\|60] @user` *(or reply)* | `/ctest @rahul` · `/ctest 50 @rahul` |
 | `/mtest [5\|10\|20] @user` *(or reply)* | `/mtest @rahul` · `/mtest 10 @rahul` · `/mtest 20 @rahul` |
 | `/mtest final` — the monthly Grand Final | `/mtest final` |
 | `/cmtest [5\|10\|20] @user` *(or reply)* | `/cmtest @rahul` · `/cmtest 10 @rahul` |
@@ -1539,7 +1543,9 @@ admin panel, but the commands are not registered.
 | `/cmuweekly` | Every 7 days (Platinum / Diamond) |
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
 | `/ispl`, `/isplbot`, `/cispl` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
-| `/mtest`, `/cmtest` | 5, 10 or 20 overs an innings; 3 rated Tests per pair in 24 hours; reminder at 3 minutes, forfeit at 10 |
+| `/test`, `/ctest` | Five days of 30, 40, 50 or 60 overs |
+| `/mtest`, `/cmtest` | 5, 10 or 20 overs an innings |
+| Every Test | 3 rated Tests per pair in 24 hours; reminder at 3 minutes, forfeit at 10 |
 | `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test`: five days of 90 overs, or 30, 40, 50 or 60 with `/sim Test 40`) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |
