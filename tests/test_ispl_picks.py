@@ -158,16 +158,18 @@ class IsplAiDecisionTests(unittest.TestCase):
     """The AI choices double as the live handler's timeout defaults, so they
     must always be values validate() accepts."""
 
-    def test_challenges_the_weakest_eligible_bowler(self):
+    def test_challenges_one_of_the_weakest_eligible_bowlers(self):
+        import random
         from services import ispl_ai
         st = _at_over(6)
-        chosen = ispl_ai.choose_fifty50_bowler(st)
-        self.assertIsNotNone(chosen)
-        weakest = min(R.fifty50_eligible_bowlers(st),
-                      key=lambda p: p.get("bowl_rating", 50))
-        self.assertEqual(chosen["roster_id"], weakest["roster_id"])
-        # And it picks the earliest over still available.
-        self.assertEqual(ispl_ai.choose_fifty50_over(st), 6)
+        weakest = min(p.get("bowl_rating", 50)
+                      for p in R.fifty50_eligible_bowlers(st))
+        for seed in range(40):
+            chosen = ispl_ai.choose_fifty50_bowler(st, random.Random(seed))
+            self.assertLessEqual(chosen["bowl_rating"],
+                                 weakest + ispl_ai.CHALLENGE_SPREAD)
+            self.assertIn(ispl_ai.choose_fifty50_over(st, random.Random(seed)),
+                          R.FIFTY50_OVERS)
 
     def test_declines_when_nobody_is_eligible(self):
         from services import ispl_ai

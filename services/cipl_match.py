@@ -1002,6 +1002,10 @@ def eligible_bowlers(state):
     xi = [p for p in xi if not p.get("concussion_replacement") or overs_left(state, p) > 0]
     if odi_approach.is_odi(state):
         return odi_approach.candidates(state, xi)
+    # ISPL: a challenged bowler is kept for the 50-50 over they must bowl.
+    held = ispl_rules.fifty50_held_bowler(state, max_bowler_overs(state))
+    if held is not None:
+        xi = [p for p in xi if p.get("roster_id") != held]
     # Which bowler is blocked from taking the next unit. In T20 it is simply the
     # previous over's bowler (no back-to-back overs). In The Hundred a bowler may
     # bowl two consecutive sets (a 10-ball spell), so only block them once that
@@ -1913,7 +1917,8 @@ def _live_chase(state):
         if state.get("innings") != 2 or not state.get("target"):
             return None
         balls_left = chase_balls_left(state)
-        runs_needed = int(state["target"]) - int(state["total_runs"])
+        int(state["total_runs"])          # absent or garbled: not a live chase
+        runs_needed = ispl_rules.state_runs_required(state)
     except (KeyError, TypeError, ValueError):
         return None
     if balls_left <= 0 or runs_needed <= 0:
@@ -2045,7 +2050,7 @@ def chase_chance_now(state):
     if state.get("innings") != 2 or not state.get("target"):
         return None
     balls_left = total_balls(state) - balls_bowled(state)
-    runs_needed = int(state["target"]) - int(state["total_runs"])
+    runs_needed = ispl_rules.state_runs_required(state)
     if balls_left <= 0 or runs_needed <= 0:
         return None
     if odi_approach.is_odi(state):
@@ -2147,7 +2152,9 @@ def chase(state):
     if state.get("innings") != 2 or not state.get("target"):
         return None
     target = int(state["target"])
-    runs_req = max(0, target - int(state["total_runs"]))
+    # An unfinished ISPL 50-50 over is priced in, so passing the target only
+    # wins once the total also gets there after the swing.
+    runs_req = ispl_rules.state_runs_required(state)
     balls_left = max(0, total_balls(state) - balls_bowled(state))
     rrr = (runs_req / balls_left * 6.0) if balls_left > 0 else 0.0
     return {"target": target, "runs_required": runs_req,
@@ -2334,7 +2341,16 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     ball_history = list(state.get("ball_history", []))
     streaks = dict(state.get("batter_streaks", {}))
     free_hit = state.get("free_hit", False)
-    chased = bool(target) and state["total_runs"] >= target
+    if (resume is None and ispl_rules.is_ispl(state)
+            and ispl_rules.is_fifty50_over(state)
+            and not state["fifty50"].get("resolved")):
+        state["fifty50"]["runs_before"] = state["total_runs"]
+
+    def _chase_done():
+        return (target is not None
+                and ispl_rules.state_runs_required(state) == 0)
+
+    chased = bool(target) and _chase_done()
 
     if resume is None:
         over_timeline = []
@@ -2433,9 +2449,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         eng_over_idx, eng_ball = divmod(balls_bowled(state), 6)
         required_rr = 0.0
         if target is not None and balls_left > 0:
-            required_rr = max(0, target - state["total_runs"]) / balls_left * 6.0
+            required_rr = ispl_rules.state_runs_required(state) / balls_left * 6.0
         streak = streaks.get(srid, {"boundaries": 0})
-        runs_needed = max(0, (target or 0) - state["total_runs"])
+        runs_needed = ispl_rules.state_runs_required(state) if target else 0
         if not is_odi:
             match_state = {
                 "innings": innings, "current_over": eng_over_idx,
@@ -2475,7 +2491,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # engine path with a clutch intent amplifier — so ratings + traits decide
             # the six/wicket, instead of the scenario engine's fixed scripted value.
             # CIPL never sets ``clutch_finale`` so its scripted finale is untouched.
-            runs_needed = (target - state["total_runs"]) if target is not None else 0
+            runs_needed = (ispl_rules.state_runs_required(state)
+                           if target is not None else 0)
             letsplay_finale = (
                 not official and bool(state.get("clutch_finale"))
                 and innings == 2 and target is not None
@@ -2887,7 +2904,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 capture(bs, bs_runs_before)
                 record_telemetry.capture(state, record_before, oc)
                 ball_history.append(make_ball_event(oc))
-                if target is not None and state["total_runs"] >= target:
+                if _chase_done():
                     chased = True
                 if pause_after_delivery and not chased:
                     delivery_pause = True
@@ -3134,7 +3151,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         state["timeline"] = state["timeline"][-18:]
         ball_history.append(make_ball_event(oc))
         ball_history = ball_history[-BALL_HISTORY_WINDOW:]
-        if target is not None and state["total_runs"] >= target:
+        if _chase_done():
             chased = True
         if pause_now:
             break
@@ -3196,10 +3213,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     state["batter_streaks"] = streaks
     state["prev_bowler_rid"] = bowler["roster_id"]
     over_completed = balls_this_over >= bpu
-    # ISPL 50-50 over (§59b): if this completed over was the designated 50-50
-    # over, apply the ±50% team adjustment now, as extras — personal batting and
-    # bowling figures are untouched (over_runs/bs/bws already recorded above).
-    if _ispl and over_completed:
+    # ISPL 50-50 over (§59b): if this was the designated 50-50 over, apply the
+    # ±50% team adjustment now, as extras — personal batting and bowling figures
+    # are untouched (over_runs/bs/bws already recorded above). An over cut short
+    # by the last wicket or the winning run is settled too: getting out of the
+    # over early must not get a side out of the swing.
+    if _ispl and (over_completed or is_innings_over(state)):
         _f50 = state.get("fifty50") or {}
         if (_f50 and not _f50.get("resolved")
                 and _f50.get("over") == state["current_over"]):

@@ -105,12 +105,12 @@ class ChipAbsenceTests(unittest.TestCase):
             inn1_bat_stats={"a": {"nines": 0}}, bat_stats={"c": {"nines": 0}}))
         self.assertEqual(_kinds(chips), ["fifty50", "tape"])
 
-    def test_a_challenge_the_chase_never_reached_is_not_a_swing(self):
-        # The batting captain called over 6 and won in 5.5 — the 50-50 was
-        # never bowled, so there is no swing to show. (This is the real seed-11
-        # sim; it is not a hypothetical.)
+    def test_a_challenge_the_innings_never_reached_is_not_a_swing(self):
+        # Called for over 8 and all out in the seventh: the 50-50 was never
+        # bowled, so there is no swing to show. (An over that was *started* is
+        # always settled — see tests/test_ispl_settlement.py.)
         chips = R.street_summary_chips(_state(
-            fifty50={"over": 6, "target": 16, "resolved": False}))
+            fifty50={"over": 8, "target": 16, "resolved": False}))
         self.assertEqual(_value(chips, "fifty50"), "+13")
 
     def test_a_zero_swing_is_still_a_swing_and_is_shown(self):

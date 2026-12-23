@@ -909,10 +909,17 @@ over** so far, and no U19 player.
 - Score **16 or more** in that over → your side gains **half the over's runs**
   on top.
 - Fall short → you **lose half** of them.
+- The swing lands **however the over ends**. Lose your last wicket half way
+  through and it still counts. In a chase, passing the target inside the 50-50
+  over only wins if you are **still past it after the swing**; if not, the over
+  carries on.
 - A half run rounds **down**; a **1-run over or a maiden counts as 0**, so
   there is nothing to lose and nothing to gain from one.
 - The swing is **team extras**. No batter's and no bowler's personal figures
   move, however it goes.
+
+The challenged bowler **has to** bowl it, so they are held back until then, and
+you cannot challenge whoever bowled the last over for the very next one.
 
 **Decline** and over 8 becomes a **compulsory** 50-50 — with the bowling
 captain choosing who bowls it, not you.
@@ -1042,7 +1049,7 @@ the match-summary graphic carries them in a strip of chips under the header:
 | **Tape overs** | which overs were bowled with the tape ball, per innings — `3, 7 / 4` |
 
 A chip appears only when there is something to say. A match with no nines
-simply has no nines chip, and a 50-50 the chase finished before reaching is not
+simply has no nines chip, and a 50-50 over the innings never got to is not
 a swing, so it is not shown. Every other format's card is unchanged — without
 chips there is no strip, and the card is the one it has always been.
 

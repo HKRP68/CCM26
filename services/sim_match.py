@@ -419,6 +419,10 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             # from an auto-roster may carry none, so give it a stable one.
             if _p.get("roster_id") is None:
                 _p["roster_id"] = 900000 + _i
+        # The AI's own stream, so its choices never shift the ball outcomes.
+        # None on the legacy path: it then draws from the global module.
+        _street_rng = (rng.derive("ispl", innings_no)
+                       if hasattr(rng, "derive") else random)
         street = {"ispl": True, "overs": overs, "current_over": 1,
                   "bowl_xi": bowling_adapted, "bowl_stats": {},
                   "current_bowler": None, "total_wickets": 0,
@@ -562,7 +566,12 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
         """Refresh the slice of match state the shared ISPL helpers read."""
         street["current_over"] = over_no
         street["total_wickets"] = total_wkts
+        street["total_runs"], street["target"] = total_runs, target
         street["current_bowler"] = bowler
+        street["prev_bowler_rid"] = plan[-1].get("roster_id") if plan and bowler is None else None
+        street["batters_balls"] = [
+            bat_stats[id(batting_order[i])]["balls"]
+            for i in (striker_i, non_striker_i) if i < len(batting_order)]
         street["bowl_stats"] = {
             str(p.get("roster_id")): {
                 "overs_done": bowl_stats_by_name.get(p.get("name", ""), {})
@@ -570,16 +579,17 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             for p in bowling_adapted}
 
     def _street_before_over(over_no):
-        """The strategic timeout, and whoever has to bowl this over (§59b).
+        """The strategic timeout, and whoever has been challenged (§59b).
 
-        Returns the challenged bowler for the 50-50 over, or None.
+        Returns ``(bowler, over_index)`` for the 50-50 over still to come (or
+        starting now), or None when nobody is named.
         """
         _street_sync(over_no)
         if ispl_rules.fifty50_due(street):
-            chosen_over = _ispl_ai.choose_fifty50_over(street)
+            chosen_over = _ispl_ai.choose_fifty50_over(street, _street_rng)
             _ispl_picks.apply(street, _ispl_picks.PICK_F50_OVER, chosen_over)
             if chosen_over:
-                challenged = _ispl_ai.choose_fifty50_bowler(street)
+                challenged = _ispl_ai.choose_fifty50_bowler(street, _street_rng)
                 if challenged is not None:
                     _ispl_picks.apply(
                         street, _ispl_picks.PICK_F50_BOWLER, challenged)
@@ -587,14 +597,13 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                     # Nobody left to challenge: the forced over-8 challenge
                     # stands instead, exactly as a decline would leave it.
                     _ispl_picks.apply(street, _ispl_picks.PICK_F50_OVER, 0)
-        if not ispl_rules.is_fifty50_over(street, over_no):
-            return None
-        rid = (street.get("fifty50") or {}).get("bowler_rid")
-        if rid is None:
+        f50 = street.get("fifty50") or {}
+        rid = f50.get("bowler_rid")
+        if rid is None or f50.get("resolved"):
             return None
         for p in bowling_adapted:
             if p.get("roster_id") == rid:
-                return p
+                return p, f50["over"] - 1
         return None
 
     def _street_after_bowler(over_no, bowler):
@@ -602,10 +611,19 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
         _street_sync(over_no, bowler)
         if ispl_rules.tape_due(street):
             _ispl_picks.apply(street, _ispl_picks.PICK_TAPE_OVER,
-                              _ispl_ai.choose_tape_over(street))
+                              _ispl_ai.choose_tape_over(street, _street_rng))
         if ispl_rules.batting_pp_due(street):
             _ispl_picks.apply(street, _ispl_picks.PICK_BATTING_PP,
-                              _ispl_ai.choose_batting_pp(street))
+                              _ispl_ai.choose_batting_pp(street, _street_rng))
+
+    def _runs_required():
+        """Runs left in the chase, with an unfinished 50-50 over priced in."""
+        f50 = (street or {}).get("fifty50") or {}
+        live = (f50 and not f50.get("resolved")
+                and f50.get("over") == over_idx + 1)
+        return ispl_rules.chase_runs_required(
+            total_runs, target, total_runs - over_runs_before if live else None,
+            ispl_rules.normalize_fifty50_target(f50.get("target")))
 
     # -- Main simulation loop --
     for over_idx in range(overs):
@@ -613,13 +631,15 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             break
 
         # ISPL: the strategic timeout comes before the over (§59b), and the
-        # challenged bowler has to bowl the over they were challenged to.
-        challenged_bowler = (_street_before_over(over_idx + 1)
-                             if street is not None else None)
+        # challenged bowler has to bowl the over they were challenged to, so
+        # BowlerManager keeps them back until then.
+        challenged = (_street_before_over(over_idx + 1)
+                      if street is not None else None)
 
         # Select bowler via BowlerManager
         overs_remaining_in_innings = overs - over_idx
-        eligible_now = bowler_mgr.get_eligible_bowlers(over_idx, overs_remaining_in_innings)
+        eligible_now = bowler_mgr.get_eligible_bowlers(
+            over_idx, overs_remaining_in_innings, reserved=challenged)
         if not eligible_now:
             # Fallback: use old rating-based selector
             eligible_now = [
@@ -653,12 +673,6 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             return v
 
         bowler = max(eligible_now, key=_bowler_score)
-        if challenged_bowler is not None and challenged_bowler in eligible_now:
-            # They were challenged, so they bowl it. If the quota or the
-            # no-consecutive-overs rule has since ruled them out, the over is
-            # still a 50-50 — somebody else just bowls it, which is what the
-            # live handler does too.
-            bowler = challenged_bowler
         plan.append(bowler)
         last_bowler_name = bowler.get("name")
         bw = bowl_stats_by_name[last_bowler_name]
@@ -707,7 +721,7 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             balls_left = overs * 6 - legal_balls
             required_rr = 0.0
             if target is not None and balls_left > 0:
-                needed = max(0, target - total_runs)
+                needed = _runs_required()
                 required_rr = needed / balls_left * 6.0
             match_state = {
                 "innings": innings_no,
@@ -897,7 +911,7 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                         striker_i, non_striker_i = non_striker_i, striker_i
 
                 ball_history.append(make_ball_event(oc))
-                if target is not None and total_runs >= target:
+                if target is not None and _runs_required() == 0:
                     chased = True
                 continue  # not a legal ball
 
@@ -1003,16 +1017,15 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                     "legal_ball_index": legal_balls - 1,
                 }, _drama_holder.get("pre"))
 
-            if target is not None and total_runs >= target:
+            if target is not None and _runs_required() == 0:
                 chased = True
 
         # End of over
-        if balls_this_over >= 6:
-            if over_bowler_runs == 0 and not over_had_extra:
-                bw["maidens"] += 1
-            bowler_mgr.record_over_completion(bowler, over_bowler_runs)
+        if balls_this_over >= 6 or total_wkts >= 10 or chased:
             # ISPL: settle the 50-50 before the card is written, so the over
-            # summary shows the adjusted score (§59b).
+            # summary shows the adjusted score (§59b). An over cut short by the
+            # last wicket or the winning run is settled too: getting out of the
+            # over early must not get a side out of the swing.
             if street is not None:
                 _f50 = street.get("fifty50") or {}
                 if (_f50 and not _f50.get("resolved")
@@ -1041,6 +1054,10 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                         bw["fifty50_defended"] = bw.get("fifty50_defended", 0) + 1
                     if target is not None and total_runs >= target:
                         chased = True
+        if balls_this_over >= 6:
+            if over_bowler_runs == 0 and not over_had_extra:
+                bw["maidens"] += 1
+            bowler_mgr.record_over_completion(bowler, over_bowler_runs)
             if tape_this_over:
                 bw["tape_overs"] = bw.get("tape_overs", 0) + 1
                 bw["tape_runs"] = bw.get("tape_runs", 0) + over_bowler_runs

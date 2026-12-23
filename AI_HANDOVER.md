@@ -6991,9 +6991,11 @@ Two deliberate decisions in how the values read:
 - **Tape overs are separated per innings with `/`, never merged.** Merged,
   `3, 7, 4` reads as one innings bowling three tape overs — which §59a does not
   allow and which is not what happened.
-- **An unresolved 50-50 is not a swing.** In the seed-11 sim the chase won in
-  5.5 overs with a challenge standing for over 6; it was never bowled, so the
-  card shows the first innings' swing alone rather than inventing a second.
+- **An unresolved 50-50 is not a swing.** A challenge for an over the innings
+  never got to shows nothing. *(Corrected: this entry first cited a seed-11 sim
+  won in 5.5 overs with the challenge standing for over 6, and said that over
+  was "never bowled". It was: 5.5 overs is five balls into the sixth. The swing
+  was being skipped, which was a bug. Fixed in the next entry.)*
 
 A chip whose value is empty is dropped by the renderer, so a street match where
 nothing happened shows **no strip at all** — identical to a non-ISPL card.
@@ -7089,6 +7091,8 @@ All six phases of the approved plan are complete and pushed:
 
 ### The exact next implementation step
 
+*(Superseded by the next entry.)*
+
 **There is no next step in the ISPL plan — it is finished.** Anyone picking
 this up has three optional threads, none of them required:
 
@@ -7106,3 +7110,94 @@ this up has three optional threads, none of them required:
    Bengaluru, Kolkata, Hyderabad, Srinagar), in `ispl_league.TEAM_NAMES` +
    `TEAM_META`. Swapping them is **one edit in one file** if real names are
    ever wanted. Note the league has since grown past six teams.
+
+---
+
+## 2026-12-23 — ISPL fixes: 50-50 settlement, bowler cap, AI variety
+
+### Completed
+
+**1. A 50-50 over is settled however it ends** (both engines). The swing was
+applied only to a *completed* over, so losing the last wicket or hitting the
+winning run part-way through skipped it. The user chose the rule: settle
+whenever the over ends, and a chase only counts if the total still reaches the
+target after the swing. The rulebook (§59b) says only "on completion of that
+over", so this is CMU's reading of a silent case.
+
+- `ispl_rules.chase_runs_required` is the one definition of "runs still needed",
+  with a live 50-50 priced in. `cipl_match.chase()` uses it, so
+  `is_innings_over`, the per-ball check, the chase model and every "Need X"
+  display agree. **Do not compare `total_runs >= target` directly in ISPL.**
+- `fifty50["runs_before"]` is stamped when the over starts, so a state parked
+  mid-over still knows. The +50% never ends an innings early: the side must pass
+  the target with runs actually scored, or finish the over.
+
+**2. Nobody bowls a third over in `/sim`** (ISPL, T10, T20, every format on
+`BowlerManager`). It picked the best bowler each over with no look-ahead, so
+five bowlers could be spent in an order that left a bowled-out one for the last.
+`BowlerManager._can_finish` now offers only bowlers who leave a legal order.
+
+**3. The AI captain varies.** It bowled the tape ball in overs 1-2 and called
+over 6 in 300 of 300 simulated innings. Calls in `services/ispl_ai.py` are now
+weighted by the situation and drawn at random. Live matches derive the draw from match
+id + innings + over, so a repeated question gets the same answer.
+
+**Also fixed, because 3 made it matter:** a challenged bowler could be bowled
+out, or used the over before, and so dodge the challenge. They are now held back
+(`fifty50_held_bowler`), and whoever bowled the last over cannot be challenged
+for the very next one.
+
+### Modified files
+
+`services/ispl_rules.py`, `services/ispl_ai.py`, `services/cipl_match.py`,
+`services/sim_match.py`, `engine/bowler_manager.py`,
+`services/saved_match_service.py` ("need N"), the match guide (+ PDF),
+`tests/test_ispl_settlement.py` (**new**, 21 tests), `tests/test_ispl_picks.py`
+(asserted the old fixed calls), `tests/test_ispl_graphics.py` (wrong comment).
+
+### Measured
+
+| | Before | After |
+|---|---|---|
+| `/sim ISPL`, five bowlers: innings with a 3-over bowler | 37 of 200 | 0 of 200 |
+| `/sim T10`, same | about half | 0 of 200 |
+| 50-50 over called (6 / 7 / 8), 300 innings | 300 / 0 / 0 | 156 / 75 / 69 |
+| 50-50 success | 38% | 32% |
+| First-innings mean (ISPL) | 104 | 105 |
+
+- 10,400 sim innings: every started 50-50 settled, bowled by the challenged
+  bowler, and every total reconciled.
+- 240 live-engine innings with AI captains, half with exactly five bowlers:
+  cap held, no back-to-back overs, all 240 challenges honoured.
+
+The sim is **not** reproducible from `seed` alone while the realism flag is off:
+the legacy ball model draws from the global `random`. Tests seed both.
+
+### Test results
+
+```
+pytest tests/test_ispl_*.py tests/test_match_guide.py --asyncio-mode=auto → 300 passed
+```
+
+Wide regression (challenge, draft, auction, ranked, cipl, bot, letsplay, saved,
+sim, match, realism, impact, live, event, odi, rewind, black-box, chase and
+tournament suites), run on this change and on `45cefe1` in separate worktrees:
+**38 failed, 4468 passed in both, and the `diff` of the two failure lists is
+empty.** The final AI tape-over tweak (`_innings_nearly_done`) came after that
+snapshot; it is ISPL-only and covered by the 300 above.
+
+### Known bugs
+
+- The pre-existing failures listed in earlier entries.
+- An innings that ends very early (2 of 240, chases won in 5.5 and 7.4 overs)
+  can finish without its compulsory tape over. Left alone: there was no later
+  over to bowl it in.
+- A tournament using the Captain Broadcast card does not show the street chips;
+  that design has no conditions strip.
+
+### The exact next implementation step
+
+Nothing is half-done. Offered to the user and **not yet approved**: a bigger
+50-50 bonus for a higher target (a house rule), and buttons under `/ispl` for
+`/cispl`, `/isplrank`, `/isplstats` and `/ispltour`. Nobody has yet played
+ISPL through Telegram itself; do that on a test bot before launch.

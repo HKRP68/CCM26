@@ -126,6 +126,53 @@ def fifty50_adjustment(over_runs: int, target: int) -> int:
     return magnitude if fifty50_target_met(over_runs, target) else -magnitude
 
 
+def fifty50_over_runs_so_far(state):
+    """Runs off the 50-50 over while it is still being bowled, else ``None``.
+
+    ``runs_before`` is stamped on the challenge when its first ball is bowled,
+    so a state saved mid-over still knows where the over started.
+    """
+    if not is_ispl(state):
+        return None
+    f50 = state.get("fifty50") or {}
+    if (f50.get("resolved") or f50.get("runs_before") is None
+            or not is_fifty50_over(state)):
+        return None
+    return max(0, int(state.get("total_runs") or 0) - int(f50["runs_before"]))
+
+
+def chase_runs_required(total, chase_target, over_runs=None,
+                        challenge_target=FIFTY50_MIN_TARGET) -> int:
+    """Runs still needed to win, with an unfinished 50-50 over priced in.
+
+    The swing lands whenever the over ends, including when it ends early. So a
+    chase that passes its target inside a 50-50 over has only won if the total
+    still gets there after the swing; otherwise the over carries on. Outside a
+    live 50-50 over (``over_runs is None``) this is the ordinary subtraction.
+
+    The +50% is never used to end an innings early: it is awarded when the over
+    is over, so the side must also pass the target with runs actually scored.
+    """
+    needed = max(0, int(chase_target) - int(total))
+    if over_runs is None:
+        return needed
+    # Terminates: scoring more never lowers the settled total, and it
+    # eventually meets the challenge.
+    while (total + needed + fifty50_adjustment(over_runs + needed, challenge_target)
+           < chase_target):
+        needed += 1
+    return needed
+
+
+def state_runs_required(state) -> int:
+    """``chase_runs_required`` for a match-state dict with a ``target``."""
+    f50 = (state or {}).get("fifty50") or {}
+    return chase_runs_required(
+        int(state.get("total_runs") or 0), int(state["target"]),
+        fifty50_over_runs_so_far(state),
+        normalize_fifty50_target(f50.get("target")))
+
+
 def normalize_fifty50_target(value) -> int:
     """Clamp a requested 50-50 target up to the ``FIFTY50_MIN_TARGET`` floor."""
     try:
@@ -301,18 +348,45 @@ def fifty50_due(state) -> bool:
             and current_over(state) == FIFTY50_TIMEOUT_AFTER_OVER + 1)
 
 
-def fifty50_eligible_bowlers(state):
+def fifty50_eligible_bowlers(state, over=None):
     """Opposition bowlers the batting captain may challenge (§59b).
 
-    Able to bowl, not a U19 player, and having bowled at most one over.
+    Able to bowl, not a U19 player, and having bowled at most one over. For a
+    challenge on the very next over, whoever bowled the last one is left out:
+    nobody bowls two in a row, so that challenge could not be honoured.
+    ``over`` defaults to the over the challenge has been set for, if any.
     """
+    state = state or {}
+    over = fifty50_over_of(state) if over is None else over
+    previous = state.get("prev_bowler_rid") if over == current_over(state) else None
     out = []
-    for player in ((state or {}).get("bowl_xi") or []):
+    for player in (state.get("bowl_xi") or []):
         if not _can_bowl(player):
+            continue
+        if previous is not None and player.get("roster_id") == previous:
             continue
         if fifty50_bowler_eligible(player, _overs_bowled(state, player)):
             out.append(player)
     return out
+
+
+def fifty50_held_bowler(state, max_overs):
+    """Roster id of a challenged bowler who must sit this over out, or None.
+
+    A challenged bowler *must* bowl the 50-50 over (§59b-i). Using them the
+    over before, or using up their last over, would let the bowling side dodge
+    the challenge, so they are held back until it comes.
+    """
+    f50 = (state or {}).get("fifty50") or {}
+    rid, over = f50.get("bowler_rid"), f50.get("over")
+    if not is_ispl(state) or rid is None or f50.get("resolved") or not over:
+        return None
+    now = current_over(state)
+    if over <= now:
+        return None
+    if over == now + 1 or _overs_bowled(state, {"roster_id": rid}) >= max_overs - 1:
+        return rid
+    return None
 
 
 def fifty50_selectable_overs(state):

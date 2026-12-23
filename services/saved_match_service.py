@@ -119,7 +119,7 @@ def describe(state):
             return f"{line} · 1st innings"
         target = state.get("target")
         if target:
-            need = max(0, int(target) - int(state.get("total_runs") or 0))
+            need = (cm.chase(state) or {}).get("runs_required", 0)
             return f"{line} · need {need}"
         return f"{line} · 2nd innings"
     except Exception:

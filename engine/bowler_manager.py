@@ -130,6 +130,7 @@ class BowlerManager:
         self,
         current_over: int,
         overs_remaining_in_innings: int,
+        reserved: Optional[tuple] = None,
     ) -> List[dict]:
         """
         Return bowlers eligible to bowl the current over.
@@ -149,10 +150,19 @@ class BowlerManager:
         the number of overs remaining, those fresh bowlers are returned
         exclusively so that every designated bowler gets at least 1 over.
 
+        Within the primary pool, a bowler is offered only if the overs after
+        this one can still be shared out inside the quota. Without that
+        look-ahead an attack with exactly enough overs in it (five bowlers in a
+        T10) could be spent in an order that left the last over to somebody
+        already bowled out.
+
         Parameters
         ----------
         current_over              : 0-based index of the over about to be bowled.
         overs_remaining_in_innings: total overs left (including this one).
+        reserved                  : optional ``(bowler, over_index)`` — somebody
+                                    who has to bowl a particular over (the
+                                    bowler challenged for an ISPL 50-50 over).
         """
         max_q = self.fmt.max_bowler_overs
         no_consec = not self.fmt.allow_consecutive_overs
@@ -166,6 +176,22 @@ class BowlerManager:
             if no_consec and key == self._last_bowler:
                 continue
             strict.append(p)
+
+        after = overs_remaining_in_innings - 1
+        if reserved is not None:
+            held, at = self._key(reserved[0]), reserved[1] - current_over
+            if at == 0:
+                due = [p for p in strict if self._key(p) == held]
+                if due:
+                    return due
+            elif 0 < at <= after:
+                kept = [p for p in strict
+                        if self._can_finish(p, after, (held, at - 1))]
+                if kept:
+                    return kept
+        # An attack too small to bowl the innings at all has no such order;
+        # then the pool is left as it was and the fallbacks below apply.
+        strict = [p for p in strict if self._can_finish(p, after)] or strict
 
         # --- Fresh-bowler override ---
         # If all remaining overs must be taken up by unbowled bowlers, force them.
@@ -203,6 +229,40 @@ class BowlerManager:
             current_over, self._last_bowler
         )
         return []
+
+    def _can_finish(self, bowler, overs: int, pin=None) -> bool:
+        """Can ``overs`` more overs be bowled legally once ``bowler`` has this one?
+
+        ``pin`` is ``(key, index)``: that bowler must bowl the over at ``index``
+        of the remaining ones.
+        """
+        last = self._key(bowler)
+        no_consec = not self.fmt.allow_consecutive_overs
+        left = {self._key(p): self.overs_remaining(p) for p in self._eligible_xi}
+        left[last] = left.get(last, 0) - 1
+
+        if pin is None:
+            # Without back-to-back overs, nobody fits more than every other
+            # over, and whoever bowled last cannot start.
+            def usable(key, n):
+                if not no_consec:
+                    return n
+                return min(n, (overs + (key != last)) // 2)
+            return sum(usable(k, n) for k, n in left.items()) >= overs
+
+        def search(index, previous):
+            if index == overs:
+                return True
+            for key in ([pin[0]] if index == pin[1] else list(left)):
+                if left.get(key, 0) <= 0 or (no_consec and key == previous):
+                    continue
+                left[key] -= 1
+                found = search(index + 1, key)
+                left[key] += 1
+                if found:
+                    return True
+            return False
+        return search(0, last)
 
     def overs_remaining(self, bowler) -> int:
         """Overs this bowler can still bowl in the current innings.
