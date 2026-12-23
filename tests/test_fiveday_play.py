@@ -588,6 +588,23 @@ class Recovery(FiveDay):
                                                job_queue=self.ctx.job_queue, job=job))
         self.assertEqual((self.row().status, self.row().margin_type), ("completed", "forfeit"))
 
+    async def test_the_next_spell_clears_the_reminder_and_keeps_the_buttons(self):
+        await self.begin()
+        await self.spell()
+        self.state["turn_at"] -= 200
+        job = self.ctx.job_queue.jobs.pop()
+        await job.callback(SimpleNamespace(bot=self.ctx.bot, bot_data=self.ctx.bot_data,
+                                           job_queue=self.ctx.job_queue, job=job))
+        reminder = self.ctx.sent[-1]
+        self.assertIn("your turn", reminder.text)
+        await self.play.resume(self.update(), self.ctx, self.mid)     # they typed /rcl
+        shown = self.ctx.sent[-1]
+        self.assertGreater(shown.message_id, reminder.message_id, "under the reminder, not above it")
+        self.assertIn("set your field", shown.text)
+        await self.spell()
+        deleted = [c.args[1] for c in self.ctx.bot.delete_message.await_args_list]
+        self.assertEqual(deleted.count(reminder.message_id), 1)
+
     async def test_ticking_a_bowler_does_not_reset_the_clock(self):
         await self.begin()
         self.state["turn_at"] -= 100

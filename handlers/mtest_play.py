@@ -263,11 +263,13 @@ async def announce(context, state):
     await _say(context, state, "\n".join(lines))
 
 
-async def _say(context, state, text, rows=None):
+async def _say(context, state, text, rows=None, under=None):
+    """``under``: a message to answer, so a tap on this one jumps to it."""
     from telegram import InlineKeyboardMarkup
     try:
         return await context.bot.send_message(
             state["chat_id"], text, parse_mode="HTML", disable_web_page_preview=True,
+            reply_to_message_id=under, allow_sending_without_reply=True,
             reply_markup=InlineKeyboardMarkup(rows) if rows else None)
     except Exception:
         logger.exception("mtest: could not post to chat %s", state.get("chat_id"))
@@ -336,6 +338,21 @@ async def _deliver(context, mid, state, text, rows, blocks, next_action):
     await cp._ss(context, mid, state, next_action=next_action)
     _arm_clock(context, mid, state)
     return shown
+
+
+async def _lift_prompt(context, state):
+    """Take the prompt down, so the next one shown lands at the bottom of the chat."""
+    tracked = _message_owner(state)
+    prompt = tracked.get("action_msg_id")
+    if not prompt:
+        return
+    try:
+        await context.bot.delete_message(state["chat_id"], prompt)
+    except Exception:                               # too old to delete: it is edited instead
+        logger.debug("mtest: could not take down a prompt", exc_info=True)
+        return
+    tracked["action_msg_id"] = None
+    tracked["over_msg_ids"] = [m for m in tracked.get("over_msg_ids") or [] if m != prompt]
 
 
 async def _break(context, mid, state):
@@ -445,10 +462,14 @@ async def _tick(context, mid, turn):
             # A bot that was down can't hold the gap against the captain.
             state["turn_at"] = max(state["turn_at"], time.time() - (FORFEIT_AFTER - RESTART_GRACE))
             state["reminded"] = True
-            await cp._ss(context, mid, state, next_action=state["next_action"])
             minutes = max(1, round((state["turn_at"] + FORFEIT_AFTER - time.time()) / 60))
-            await _say(context, state, f"⏰ {_mention(state, late)}, it's your turn. "
-                       f"The match is forfeited in {minutes} minutes. /rcl brings the buttons back.")
+            tracked = _message_owner(state)
+            sent = await _say(context, state, f"⏰ {_mention(state, late)}, it's your turn. "
+                              f"The match is forfeited in {minutes} minutes. "
+                              "/rcl brings the buttons back.", under=tracked.get("action_msg_id"))
+            if sent is not None:                    # cleared away once they have played
+                tracked.setdefault("over_msg_ids", []).append(sent.message_id)
+            await cp._ss(context, mid, state, next_action=state["next_action"])
         _arm_clock(context, mid, state)
 
 
@@ -728,13 +749,14 @@ async def _finish(context, mid, state, attempt=0):
                                        data={"match_id": mid, "attempt": attempt + 1})
         return
     try:
-        if settled.get("cards"):
-            *innings, summary = settled["cards"]
+        if settled:
+            innings, poster = settled["cards"][:-1], settled["cards"][-1:]
             last = [c for c in innings if c["innings"] == len(state["archive"])]
             for card in last if state["result"]["kind"] != "forfeit" else []:
                 await _send_card(context, state, card)
             await _say(context, state, result_card(state, settled["championship"]))
-            await _send_card(context, state, summary)
+            for card in poster:
+                await _send_card(context, state, card)
     finally:
         _clear(context, mid)
 
@@ -829,7 +851,7 @@ def _write_result(mid, state, *, ended_by=None):
             # Roll the finish back with it, so a retry can settle everything.
             raise RuntimeError("Test Championship settlement failed")
         championship = json_safe(summary["mtest"])
-        cards = mtest_scorecard.final_cards(state, championship)
+        cards = _final_cards(state, championship)
         scorecard_delivery.stage_cards(session, mid, state["chat_id"], cards, keep_existing=True)
         session.commit()
         return {"cards": cards, "championship": championship}
@@ -839,6 +861,15 @@ def _write_result(mid, state, *, ended_by=None):
         return None
     finally:
         session.close()
+
+
+def _final_cards(state, championship):
+    """The cards to keep. One that can't be made must not cost anybody the result."""
+    try:
+        return mtest_scorecard.final_cards(state, championship)
+    except Exception:
+        logger.exception("mtest: could not build the cards of match %s", state["match_id"])
+        return []
 
 
 def json_safe(value):
@@ -957,6 +988,7 @@ async def resume(update: Update, context: ContextTypes.DEFAULT_TYPE, mid):
         if M.is_completed(state):
             await _finish(context, mid, state)
             return
+        await _lift_prompt(context, state)
         if not await _restore(context, mid, state):
             context.bot_data.pop(f"rcl_cd_{mid}", None)
             await message.reply_text(f"Could not bring the buttons back. Try /rcl {mid} again.")

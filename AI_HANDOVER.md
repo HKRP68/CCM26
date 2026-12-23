@@ -30,7 +30,8 @@
 - **Done, step 6 (hardening and wording).**
   - `handlers/fiveday_play.py` `_after`: the state is saved before any card is built, so a card or picture that fails can't replay or lose a spell. `_board` returns nothing instead of raising.
   - `services/fiveday_story.py`: the ball's movement fits the dismissal (an outswinger finds the edge, an inswinger the pads or stumps). `headline(state, view, report)` takes turns through several lines a situation and names the hundred, five-for or big wicket; one line used to head 23% of spells, now none is above 8%. The lists kept their lengths, so 100 seeded matches are ball for ball the same as before.
-- **Checks, step 6.** Each alone: `test_fiveday_match` 76, `test_fiveday_play` 41, `test_mtest_play` 30, `test_sim_engine` 66, `test_sim_long` 46: all pass.
+  - `handlers/mtest_play.py` (both kinds of Test): `/rcl` takes the old prompt down and posts it again at the bottom of the chat (`_lift_prompt`; too old to delete, it is edited in place). The three-minute reminder answers the prompt, so a tap jumps to the buttons, and it is cleared away with the next over or spell. `_final_cards`: a scorecard that can't be built no longer stops the result being saved.
+- **Checks, step 6.** Each alone: `test_fiveday_match` 76, `test_fiveday_play` 42, `test_mtest_play` 34, `test_mtc_service` 21, `test_sim_engine` 66, `test_sim_long` 46: all pass. The new tests fail on the code before them.
 - **Next step:** run every test file alone with its own SQLite file and compare the failures with `main`; then a staging match between two real accounts.
 
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)

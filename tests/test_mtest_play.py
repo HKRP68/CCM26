@@ -249,8 +249,8 @@ class FullMatch(Base):
 
     async def test_over_card_shows_the_match_situation(self):
         await self.begin()
-        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] >= 1)
-        text = "\n".join(m.text or "" for m in self.ctx.sent)
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] > 1)
+        text = next(m.text for m in self.ctx.sent if "End of Over" in (m.text or ""))
         self.assertRegex(text, r"📈 ALP \d+% · Draw \d+% · BET \d+%")
         self.assertNotIn("Impact Player", text)
         self.assertNotIn("Projected", text)
@@ -372,6 +372,44 @@ class Recovery(Base):
             return last
         self.assertEqual(await run(False), await run(True))
 
+    async def test_rcl_posts_the_buttons_at_the_bottom_of_the_chat(self):
+        """An edit in place would change a message nobody can see any more."""
+        await self.begin()
+        for _ in range(2):                                   # a picker, then an approach
+            old, before = self.state["view"]["action_msg_id"], self.buttons()
+            for call in ("delete_message", "send_message", "edit_message_text"):
+                getattr(self.ctx.bot, call).reset_mock()
+            self.ctx.bot_data.pop(f"rcl_cd_{self.mid}", None)
+            await self.play.resume(self.update(), self.ctx, self.mid)
+            self.ctx.bot.delete_message.assert_awaited_once_with(CHAT, old)
+            self.ctx.bot.edit_message_text.assert_not_awaited()
+            self.assertEqual(self.ctx.bot.send_message.await_count, 1)
+            self.assertEqual(self.buttons(), before)
+            tracked = self.state["view"]
+            self.assertNotEqual(tracked["action_msg_id"], old)
+            self.assertNotIn(old, tracked["over_msg_ids"])
+            await self.step(random.Random(1))
+
+    async def test_rcl_edits_a_prompt_too_old_to_delete(self):
+        await self.begin()
+        old = self.state["view"]["action_msg_id"]
+        self.ctx.bot.delete_message.side_effect = RuntimeError("message can't be deleted")
+        self.ctx.bot.send_message.reset_mock()
+        await self.play.resume(self.update(), self.ctx, self.mid)
+        self.assertEqual(self.ctx.bot.edit_message_text.await_args.kwargs["message_id"], old)
+        self.ctx.bot.send_message.assert_not_awaited()
+        self.assertTrue(self.buttons())
+
+    async def test_a_card_that_cannot_be_made_never_costs_the_result(self):
+        from services import mtest_scorecard
+        await self.begin(seed=2)
+        with patch.object(mtest_scorecard, "final_cards", side_effect=RuntimeError("bad card")):
+            await self.play_until(lambda s: False, 2)
+        self.assertEqual(self.row().status, "completed")
+        self.assertEqual(len(self.settled()), 1)
+        self.assertTrue(any("Result" in (m.text or "") for m in self.ctx.sent))
+        self.assertIsNone(self.state)
+
     async def test_strangers_cannot_resume(self):
         await self.begin()
         update = self.update(4242)
@@ -438,11 +476,23 @@ class Clock(Base):
         await self.fire()
         self.assertTrue(any("your turn" in (m.text or "") for m in self.ctx.sent))
         self.assertEqual(self.row().status, "active")
+        self.assertEqual(self.ctx.bot.send_message.await_args.kwargs["reply_to_message_id"],
+                         self.state["view"]["action_msg_id"], "a tap jumps to the buttons")
         self.state["turn_at"] -= 600
         await self.fire()
         row = self.row()
         self.assertEqual((row.status, row.margin_type), ("completed", "forfeit"))
         self.assertEqual(row.winner_id, self.users[0])         # the bowling captain was away
+
+    async def test_the_reminder_is_cleared_away_once_they_have_played(self):
+        await self.begin()
+        self.state["turn_at"] -= 200
+        await self.fire()
+        reminder = self.ctx.sent[-1]
+        self.assertIn("your turn", reminder.text)
+        await self.play_until(lambda s: s["view"]["current_over"] > 1)
+        deleted = [c.args[1] for c in self.ctx.bot.delete_message.await_args_list]
+        self.assertEqual(deleted.count(reminder.message_id), 1)
 
     async def test_a_forfeit_that_cannot_be_saved_waits_quietly(self):
         await self.begin()
