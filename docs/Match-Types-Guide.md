@@ -892,7 +892,7 @@ the street rules sit on top.
 |---|---|
 | `/ispl [@user]` | Challenge a player to an ISPL T10 with your own roster |
 | `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
-| `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
+| `/cispl [@user]` | **League teams** under street rules — the host picks a league and a team, the guest picks a team from it |
 | `/isplrank [@user\|board]` | Your street-cricket ladder card, or the season's table |
 | `/isplstats [board\|mine\|<player>]` | The street leaderboards: nines, 50-50 overs defended, tape-ball spells |
 | `/ispltour [@user]` | An official ISPL tournament fixture (`/ispltourtable` for the standings) |
@@ -949,27 +949,25 @@ Overs **1-2** are the bowling power-play. The batting captain takes **one more**
 power-play in overs **3-9**, asked before each over; untaken by over 9, it is
 compulsory there. Only three fielders may stand outside the circle in it.
 
-### The franchises — `/cispl`
+### League teams, street rules — `/cispl`
 
-`/cispl` is the ISPL as a **league**: you pick one of six street franchises and
-then your Playing XI from its squad, exactly as `/cipl` works for the IPL. The
-match is always ten overs under the street rules above.
+`/cispl` plays an ISPL match between two teams from any **Challenge Data**
+league (IPL, BBL and so on). Reply to your opponent with `/cispl`, then:
 
-| Franchise | Code |
-|---|---|
-| 🔵 Mumbai Gullies | `MUG` |
-| 🟡 Chennai Streets | `CHS` |
-| 🔴 Bengaluru Tapeballers | `BTB` |
-| 🟣 Kolkata Alleys | `KOA` |
-| 🟠 Hyderabad Sixers | `HYS` |
-| 🟢 Srinagar Chinars | `SRC` |
+1. The **host picks a league**.
+2. The **host picks a team** from it.
+3. The **guest picks a team** from the same league.
 
-Every franchise carries a squad of 14 — a batting core, two keepers,
-all-rounders and specialist bowlers, so there is always a legal XI and room to
-move. The squads **ship with the bot**: they are built from the live card
-catalogue rather than typed in by an operator, so `/cispl` works on day one. No
-player turns out for two franchises, and a franchise's squad stays the same from
-match to match — it changes only when the card catalogue itself grows.
+After that it runs like `/cipl`: pitch, Playing XIs, toss. The match is always
+ten overs under the street rules above, whatever the league's own format. Until
+they pick a team, the host can tap **◀ Leagues** to choose another league.
+
+**Admins:** every active league with players in **Challenge Data** is offered.
+
+`/ispltour` and `/ciplbot ispl` play the league that is itself called **ISPL**.
+Give it teams under **Challenge Data → ISPL**; until you do, it uses six
+built-in franchises: 🔵 Mumbai Gullies, 🟡 Chennai Streets, 🔴 Bengaluru
+Tapeballers, 🟣 Kolkata Alleys, 🟠 Hyderabad Sixers and 🟢 Srinagar Chinars.
 
 ### Tennis-ball ratings
 
@@ -1075,7 +1073,7 @@ a fresh title race.
 ```
 /isplbot          ← practise against the AI first
 /ispl @friend     ← then the real thing, with your own roster
-/cispl @friend    ← or as street franchises, with their squads
+/cispl @friend    ← or with league teams: host picks the league
 /sim ISPL         ← the whole match at once, the AI making every street call
 /isplrank         ← where you stand on the street ladder
 /isplstats        ← who is actually good at the street game

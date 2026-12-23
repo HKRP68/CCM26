@@ -1,19 +1,20 @@
-"""The ISPL franchise league — six street-cricket squads, built from the
-master card catalogue rather than from database rows.
+"""The ISPL franchise league, and the six built-in squads it starts with.
 
-``/cispl`` is a Challenge League match played under the ISPL street rules
-(``services/ispl_rules.py``). Everything about the flow — the team picker, the
-Playing XI picker, the rulebook, the engine conversion, Player of the Match,
-global player stats — is the ordinary Challenge League flow; only two things
-are special:
+**This is not where ``/cispl`` gets its teams.** ``/cispl`` is a street match
+between two teams of ANY Challenge Data league: the host picks the league and a
+team, the guest a team from the same league
+(``handlers.challenge.challenge_league_handler``). The match is always ten overs
+under the street rules (``services/ispl_rules.py``).
 
-* the match plays ten overs under the street rules, and
-* the six franchise squads are **assembled here**, not seeded by an admin.
+This module is the league that is itself called ISPL, which ``/ispltour`` and
+``/ciplbot ispl`` play. An admin can give it teams on the Challenge Data page,
+and then those are used everywhere and ``/cispl`` offers it too. The six squads
+assembled below are only the fallback for an ISPL league with no teams yet.
 
-**Why the squads are not database rows.** Every other Challenge League is
+**Why the fallback squads are not database rows.** Every other Challenge League is
 configured in the admin panel: a ``ChallengeLeague`` row, its ``ChallengeTeam``
 rows, and a ``ChallengePlayer`` row per squad member. ISPL ships with the game,
-so waiting for an operator to hand-build six squads would mean ``/cispl``
+so waiting for an operator to hand-build six squads would mean ``/ispltour``
 answers "No players are configured" on a fresh deployment. ``/cdraft`` already
 solved this: its drafted cards wear a ``ChallengePlayer``'s surface
 (``services.cdraft_service.DraftCard``) and the whole league flow runs on them
@@ -287,6 +288,13 @@ def is_ispl_league(league_key) -> bool:
     return str(league_key or "").strip().lower() == LEAGUE_KEY
 
 
+def is_ispl_row(league) -> bool:
+    """Is this ``ChallengeLeague`` row the ISPL one? (Same key the flow uses.)"""
+    from handlers.challenge import normalize_challenge_league
+    return is_ispl_league(normalize_challenge_league(
+        getattr(league, "short_code", None) or getattr(league, "name", None)))
+
+
 def squads_for_draft(draft):
     """The league's squads, drawn once and cached on the draft.
 
@@ -322,25 +330,6 @@ def squad_cards(draft, side):
     return [SquadCard(card, sort_order=i) for i, card in enumerate(squad)]
 
 
-def best_xi_ids(draft, side):
-    """The one-tap XI for a franchise squad, as player ids.
-
-    The same builder the AI captain uses, so a human's suggested XI and the
-    bot's are chosen on the same terms.
-    """
-    players = squad_cards(draft, side)
-    if not players:
-        return []
-    try:
-        from handlers.challenge import _challenge_xi_args
-        from services.bot_xi_builder import build_challenge_bot_xi
-        xi = build_challenge_bot_xi(players, *_challenge_xi_args(draft, side))
-        return [int(p.id) for p in xi]
-    except Exception:
-        logger.exception("ispl: could not build a franchise best XI")
-        return []
-
-
 def team_code(team_name):
     return TEAM_META.get((team_name or "").strip(), ("", ""))[0]
 
@@ -351,6 +340,9 @@ def team_emoji(team_name):
 
 # ── The one database row ISPL needs ───────────────────────────────────────
 #
+# This row is also what an admin opens on the Challenge Data page to give the
+# league its own teams.
+#
 # Everything above works without the database: /cispl resolves through the
 # built-in league table, and the squads are assembled from the card catalogue.
 # Tournaments are the exception. The tournament system attaches a competition
@@ -359,7 +351,7 @@ def team_emoji(team_name):
 # ``fixtures_command`` columns, so without a row there is nowhere to hang an
 # ISPL tournament and no ``/ispltour`` to open it.
 #
-# So ISPL gets exactly ONE row, and no team rows. ``_league_teams`` already
+# So ISPL gets exactly ONE row, and no team rows are seeded. ``_league_teams`` already
 # falls back to ``BUILT_IN_CHALLENGE_TEAMS`` for a league with no teams of its
 # own, and ``TournamentTeam`` stores participants by NAME, so the franchises
 # need nothing in the database either — the row exists only to give the
@@ -378,10 +370,15 @@ def ensure_league(session):
     the transaction. Returns the row, or None if it could not be provisioned
     (which is not fatal: everything except tournaments works without it).
     """
+    from sqlalchemy import func, or_
     from models import ChallengeLeague
     try:
+        # By short code too: an admin may rename the league, and a second row
+        # would then split its teams from its tournaments.
         row = (session.query(ChallengeLeague)
-               .filter(ChallengeLeague.name == LEAGUE_NAME).first())
+               .filter(or_(ChallengeLeague.name == LEAGUE_NAME,
+                           func.upper(ChallengeLeague.short_code) == LEAGUE_NAME))
+               .order_by(ChallengeLeague.id).first())
         if row is not None:
             # An operator may have renamed the commands or turned the league
             # off; that is their call, so nothing here overwrites them.

@@ -406,7 +406,7 @@ async def _start_setup(update, context, launch):
             home = session.get(TournamentTeam, recipient_team_id)
             away = session.get(TournamentTeam, requester_team_id)
             names = [home.name, away.name]
-            if not set(names).issubset(challenge._league_teams(session, league_key, league)):
+            if not set(names).issubset(challenge._tournament_league_teams(session, league_key, league)):
                 raise ValueError("The fixture's teams are no longer in this league.")
             await challenge._send_league_team_picker(
                 update, context, challenger=users[actor], target=users[requester], league_key=league_key,

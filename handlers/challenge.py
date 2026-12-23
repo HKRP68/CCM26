@@ -670,6 +670,31 @@ def _multi_leagues(session):
     return out
 
 
+def _street_leagues(session):
+    """Leagues the host of a /cispl may choose: every active Challenge Data
+    league with players in it, in the admin's sort order.
+
+    Same shape as :func:`_multi_leagues`. "Include in Multi" is not consulted:
+    that switch is about cross-league matches, and this is a one-league match.
+    """
+    out, seen = [], set()
+    leagues = (session.query(ChallengeLeague)
+               .filter(ChallengeLeague.is_active)
+               .order_by(ChallengeLeague.sort_order, ChallengeLeague.name).all())
+    for league in leagues:
+        key = normalize_challenge_league(league.short_code or league.name)
+        if not key or key in seen:
+            continue
+        record = _get_challenge_league_record(session, key) or league
+        if not _league_has_players(session, record.id):
+            continue
+        seen.add(key)
+        out.append({"key": key, "name": (record.name or key.upper()).strip(),
+                    "id": record.id,
+                    "short": (record.short_code or "").strip().upper() or None})
+    return out
+
+
 def _multi_side_needs_league(draft, side):
     return bool(draft.get("multi")) and not draft.get(f"{side}_league_key")
 
@@ -693,6 +718,18 @@ def _multi_league_keyboard(draft_id, leagues):
 
 def _league_image_url(league_record):
     return (getattr(league_record, "image_url", None) or "").strip() or None
+
+
+def _tournament_league_teams(session, league_key, league_record=None):
+    """Team names a tournament in this league may have entered.
+
+    An ISPL tournament can have started on the built-in franchises before an
+    admin gave the league its own teams. Its fixtures must still be playable.
+    """
+    teams = list(_league_teams(session, league_key, league_record))
+    if ispl_league.is_ispl_league(league_key):
+        teams += [t for t in ispl_league.TEAM_NAMES if t not in teams]
+    return teams
 
 
 def _league_teams(session, league_key, league_record=None):
@@ -790,7 +827,8 @@ def _team_keyboard_for(draft, draft_id):
     codes = (draft.get(f"{side}_team_codes") if multi else None) \
         or draft.get("team_codes")
     return _team_keyboard(draft_id, teams, sorted(unavailable), team_codes=codes,
-                          back_to_leagues=multi and turn != "complete")
+                          back_to_leagues=(multi and turn != "complete" and not (
+                              side == "target" and draft.get("host_picks_league"))))
 
 
 def _team_selection_status(draft):
@@ -1269,8 +1307,6 @@ def _team_short_code(team_name, league_key=None, session=None, team_id=None):
         return ""
     if team_name in IPL_TEAM_META:
         return IPL_TEAM_META[team_name][0]
-    if team_name in ispl_league.TEAM_META:
-        return ispl_league.team_code(team_name)
     if session is not None and (team_id or league_key):
         try:
             league = _get_challenge_league_record(session, league_key) if league_key else None
@@ -1282,6 +1318,9 @@ def _team_short_code(team_name, league_key=None, session=None, team_id=None):
                 return short.upper()
         except Exception:
             logger.exception("Failed to load challenge team short code for %s", team_name)
+    # After the stored code: Challenge Data may reuse a built-in franchise name.
+    if team_name in ispl_league.TEAM_META:
+        return ispl_league.team_code(team_name)
     words = re.findall(r"[A-Za-z0-9]+", team_name)
     if len(words) > 1:
         return "".join(word[0] for word in words[:4]).upper()
@@ -1478,7 +1517,29 @@ def _valid_saved_subset(saved_ids, players):
 INLINE_SQUAD_MODES = ("cdraft", "auction_league")
 
 
-def inline_squad_cards(draft, side):
+def _ispl_team_in_challenge_data(session, draft, side):
+    """Is ``side``'s ISPL team one the admin set up in Challenge Data?
+
+    The answer is remembered per side and team. The two sources number their
+    players differently, so an XI picked from one must never be read back from
+    the other because an admin added a team half way through the setup.
+    """
+    if _side_team_id(draft, side):
+        return True
+    team_name = _side_team_name(draft, side)
+    known = (draft.get("ispl_squad_source") or {}).get(side)
+    if known and known[0] == team_name:
+        return bool(known[1])
+    if session is None or not team_name:
+        return False
+    league = _resolve_draft_league(session, draft, side)
+    stored = league is not None and challenge_identity.resolve_team(
+        session, team_name=team_name, league_id=league.id) is not None
+    draft.setdefault("ispl_squad_source", {})[side] = [team_name, stored]
+    return stored
+
+
+def inline_squad_cards(draft, side, session=None):
     """``side``'s squad when it lives on the draft, else ``None``.
 
     The cards present a ``ChallengePlayer``'s surface, so the XI picker, the
@@ -1492,16 +1553,16 @@ def inline_squad_cards(draft, side):
         from services import auction_league_service
         return auction_league_service.squad_cards(draft, side)
     if ispl_league.is_ispl_league(_side_league_key(draft, side)):
-        # ISPL franchise squads are assembled from the master catalogue, not
-        # seeded as ChallengePlayer rows, so /cispl works on a fresh install.
+        # Challenge Data runs /cispl like any other league. Only a team that is
+        # not in it falls back to the built-in franchises.
+        if _ispl_team_in_challenge_data(session, draft, side):
+            return None
         return ispl_league.squad_cards(draft, side)
     return None
 
 
 def _inline_saved_order(draft, side, players):
     """The one-tap XI for an inline squad: the draft order, or the best XI."""
-    if ispl_league.is_ispl_league(_side_league_key(draft, side)):
-        return _valid_saved_subset(ispl_league.best_xi_ids(draft, side), players)
     if draft.get("mode") == "cdraft":
         from services import cdraft_service
         return _valid_saved_subset(
@@ -1525,7 +1586,7 @@ def _query_team_players(session, draft, side):
     # ChallengePlayer's surface (see services.cdraft_service.DraftCard), so
     # everything above this function — the XI picker, the rulebook, the engine
     # conversion — is unchanged by where the eleven came from.
-    inline = inline_squad_cards(draft, side)
+    inline = inline_squad_cards(draft, side, session)
     if inline is not None:
         return inline
 
@@ -2193,7 +2254,8 @@ def _team_picker_prompt(draft, player_key):
     if _multi_side_needs_league(draft, player_key):
         fmt = ("The Hundred (100 balls)" if draft.get("ball_format") == "The100"
                else f"{draft.get('overs') or 20} overs")
-        lines.append(f"🔀 <i>Multi League · {fmt}</i>")
+        lines.append(f"🎾 <i>ISPL street rules · {fmt}</i>" if is_street_draft(draft)
+                     else f"🔀 <i>Multi League · {fmt}</i>")
         lines.append(f"{mention}, please pick a league.")
     else:
         lines.append(f"{mention}, please select your "
@@ -2211,7 +2273,7 @@ def _local_static_path(image_url):
     return None
 
 
-async def _send_league_team_picker(update, context, *, challenger, target, league_key, league_name, league_record, teams, session=None, tournament_id=None, tournament_name=None, is_tournament=False, vs_bot=False, owner_locked=False, host_teams=None, guest_teams=None, overs=None, multi_leagues=None, ball_format=None, odi_settings=None, standalone_super_over=False):
+async def _send_league_team_picker(update, context, *, challenger, target, league_key, league_name, league_record, teams, session=None, tournament_id=None, tournament_name=None, is_tournament=False, vs_bot=False, owner_locked=False, host_teams=None, guest_teams=None, overs=None, multi_leagues=None, ball_format=None, odi_settings=None, standalone_super_over=False, host_picks_league=False):
     # ``effective_message`` rather than ``update.message`` so this also works when
     # the picker is opened from a button (the /ciplbot Rematch), where
     # ``update.message`` is None.
@@ -2290,6 +2352,9 @@ async def _send_league_team_picker(update, context, *, challenger, target, leagu
         # /cipl multi: each side picks a league (from this list), then a team.
         "multi": bool(multi_leagues),
         "multi_leagues": list(multi_leagues or []),
+        # /cispl: one league for the match. The host picks it, and the guest
+        # goes straight to that league's teams.
+        "host_picks_league": bool(host_picks_league),
         "turn": "host",
         "host": {
             "user_id": challenger.id,
@@ -2833,7 +2898,8 @@ async def _handle_tournament_command(update, context, session, league):
 
     # Restrict the team picker to teams that are participating in the tournament.
     part_names = tournament_service.participating_team_names(session, active.id)
-    teams = [t for t in _league_teams(session, league_key, league) if t in part_names]
+    teams = [t for t in _tournament_league_teams(session, league_key, league)
+             if t in part_names]
     if len(teams) < 2:
         await update.message.reply_text(
             "❌ One or both teams are not participating in the active tournament.")
@@ -3056,6 +3122,14 @@ async def challenge_league_handler(update: Update, context: ContextTypes.DEFAULT
                 parse_mode="HTML")
             return
 
+        street = (ispl_league.is_ispl_league(league_key)
+                  and not standalone_super_over)
+        if street and custom_overs and custom_overs != ispl_league.OVERS:
+            await update.message.reply_text(
+                f"❌ ISPL is always {ispl_league.OVERS} overs — "
+                f"just reply to your opponent with /{_esc(command_name)}.")
+            return
+
         # 21 overs or more is an ODI: the league match runs on the measured ODI
         # engine with its phases and ten-over quota scaled to the length asked
         # for. Verify the tuning before anyone picks a team, so a paused ODI
@@ -3099,6 +3173,25 @@ async def challenge_league_handler(update: Update, context: ContextTypes.DEFAULT
             await update.message.reply_text("❌ Use /debut first.")
             return
 
+        if street:
+            # ISPL is a way of playing, not a set of squads: the host picks any
+            # Challenge Data league, then a team; the guest picks from the same
+            # league. The draft stays keyed "ispl", which is what plays it under
+            # the street rules.
+            leagues = _street_leagues(session)
+            if not leagues:
+                await update.message.reply_text(
+                    "❌ No league has teams and players yet. An admin can add "
+                    "them under Challenge Data in the admin panel.")
+                return
+            await _send_league_team_picker(
+                update, context, challenger=challenger, target=target,
+                league_key=league_key, league_name=league_name,
+                league_record=None, teams=[], session=session,
+                overs=ispl_league.OVERS, ball_format="T20",
+                multi_leagues=leagues, host_picks_league=True)
+            return
+
         league_record = _get_challenge_league_record(session, league_key)
         teams = _league_teams(session, league_key, league_record)
         if not teams:
@@ -3129,6 +3222,15 @@ async def challenge_league_handler(update: Update, context: ContextTypes.DEFAULT
 # /ciplbot — the AI opponent's automatic team and Playing XI
 # ════════════════════════════════════════════════════════════════════
 
+def _league_has_teams(session, draft):
+    """Does this draft's league have an active team in Challenge Data?"""
+    league = _resolve_draft_league(session, draft)
+    return league is not None and (
+        session.query(ChallengeTeam.id)
+        .filter(ChallengeTeam.league_id == league.id, ChallengeTeam.is_active)
+        .first()) is not None
+
+
 def _league_squad_sizes(session, draft):
     """``{team name: squad size}`` for every team in this draft's league.
 
@@ -3138,27 +3240,31 @@ def _league_squad_sizes(session, draft):
     """
     from sqlalchemy import func
 
+    built_in = {}
     if ispl_league.is_ispl_league(_side_league_key(draft)):
-        # ISPL squads are assembled, not stored, so there is nothing to count:
-        # every franchise has a full squad by construction. Without this the
-        # AI opponent reads every franchise as empty and /ciplbot ispl reports
-        # a configuration problem that does not exist.
-        squads = ispl_league.squads_for_draft(draft) or {}
-        return {name: len(cards) for name, cards in squads.items()}
+        # The built-in franchises are assembled, not stored, so without this
+        # /ciplbot ispl reads every one of them as empty. A team that is in
+        # Challenge Data is counted from there instead (below).
+        if session is None or not _league_has_teams(session, draft):
+            squads = ispl_league.squads_for_draft(draft) or {}
+            built_in = {name: len(cards) for name, cards in squads.items()}
+        if session is None:
+            return built_in
     try:
         league = _resolve_draft_league(session, draft)
         if league is None:
             # No resolvable league → no league to size. Returning {} keeps bot
             # team selection inside a single league instead of counting (and
             # colliding) same-named teams from every league.
-            return {}
+            return built_in
         query = (session.query(ChallengeTeam.name, func.count(ChallengePlayer.id))
                  .outerjoin(ChallengePlayer, ChallengePlayer.team_id == ChallengeTeam.id)
                  .filter(ChallengeTeam.league_id == league.id))
-        return {name: count for name, count in query.group_by(ChallengeTeam.name).all()}
+        stored = {name: count for name, count in query.group_by(ChallengeTeam.name).all()}
+        return {**built_in, **stored}
     except Exception:
         logger.exception("ciplbot: reading league squad sizes failed")
-        return {}
+        return built_in
 
 
 def _pick_bot_league_team(draft, host_team):
@@ -3430,10 +3536,19 @@ async def challenge_multi_league_callback(update: Update, context: ContextTypes.
         await query.answer("This button is not for you. Please use your own command.", show_alert=True)
         return
 
+    # /cispl plays one league, chosen by the host for both sides.
+    sides = (side,)
+    if draft.get("host_picks_league"):
+        if side == "target":
+            await query.answer("The host picks the league. Choose your team.", show_alert=True)
+            return
+        sides = ("host", "target")
+
     if choice == "back":
-        for suffix in ("league_key", "league_id", "league_name", "team_codes", "team_id"):
-            draft.pop(f"{side}_{suffix}", None)
-        (draft.get("side_overseas") or {}).pop(side, None)
+        for each in sides:
+            for suffix in ("league_key", "league_id", "league_name", "team_codes", "team_id"):
+                draft.pop(f"{each}_{suffix}", None)
+            (draft.get("side_overseas") or {}).pop(each, None)
         draft["teams"] = []
         await query.answer("Pick a league.")
     else:
@@ -3454,12 +3569,13 @@ async def challenge_multi_league_callback(update: Update, context: ContextTypes.
         if not teams:
             await query.answer(f"{league['name']} has no teams right now.", show_alert=True)
             return
-        draft[f"{side}_league_key"] = league["key"]
-        draft[f"{side}_league_id"] = league["id"]
-        draft[f"{side}_league_name"] = league["name"]
-        draft[f"{side}_team_codes"] = codes
-        # Each side plays to its own league's overseas rule.
-        draft.setdefault("side_overseas", {})[side] = overseas._asdict()
+        for each in sides:
+            draft[f"{each}_league_key"] = league["key"]
+            draft[f"{each}_league_id"] = league["id"]
+            draft[f"{each}_league_name"] = league["name"]
+            draft[f"{each}_team_codes"] = codes
+            # Each side plays to its own league's overseas rule.
+            draft.setdefault("side_overseas", {})[each] = overseas._asdict()
         draft["teams"] = teams
         await query.answer(f"Selected {league['name']}")
 
