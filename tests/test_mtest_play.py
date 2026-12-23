@@ -386,9 +386,14 @@ class Recovery(Base):
         await self.begin(seed=2)
         with patch.object(self.play, "_write_result", return_value=None):
             await self.play_until(lambda s: self.M.is_completed(s), 2)
-        job = self.ctx.job_queue.jobs[-1]
-        self.ctx.job = job
-        await job.callback(self.ctx)
+            told = len(self.ctx.sent)
+            for attempt in range(1, 4):                    # quiet while it keeps failing
+                self.ctx.job = self.ctx.job_queue.jobs[-1]
+                self.assertEqual(self.ctx.job.data["attempt"], attempt)
+                await self.ctx.job.callback(self.ctx)
+            self.assertEqual(len(self.ctx.sent), told)
+        self.ctx.job = self.ctx.job_queue.jobs[-1]
+        await self.ctx.job.callback(self.ctx)
         self.assertEqual(self.row().status, "completed")
         self.assertEqual(len(self.settled()), 1)
 
@@ -433,6 +438,21 @@ class Clock(Base):
         row = self.row()
         self.assertEqual((row.status, row.margin_type), ("completed", "forfeit"))
         self.assertEqual(row.winner_id, self.users[0])         # the bowling captain was away
+
+    async def test_a_forfeit_that_cannot_be_saved_waits_quietly(self):
+        await self.begin()
+        self.state["turn_at"] -= 200
+        await self.fire()
+        self.state["turn_at"] -= 600
+        told = len(self.ctx.sent)
+        with patch.object(self.play, "_write_result", return_value=None), \
+                patch.object(self.ctx.job_queue, "run_once",
+                             wraps=self.ctx.job_queue.run_once) as again:
+            await self.fire()
+        self.assertEqual(len(self.ctx.sent), told)
+        self.assertGreaterEqual(again.call_args.args[1], self.play.RETRY_AFTER)
+        await self.fire()
+        self.assertEqual(self.row().margin_type, "forfeit")
 
     async def test_a_move_resets_the_clock(self):
         await self.begin()

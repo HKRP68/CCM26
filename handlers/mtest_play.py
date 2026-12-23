@@ -43,7 +43,9 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+#: A result that did not save is tried again, waiting twice as long each time.
 RETRY_AFTER = 60
+MAX_RETRIES = 6
 
 
 def is_mtest_state(state):
@@ -327,7 +329,7 @@ def _cancel_clock(context, mid):
         job.schedule_removal()
 
 
-def _arm_clock(context, mid, state):
+def _arm_clock(context, mid, state, least=1.0):
     jobs = getattr(context, "job_queue", None)
     if not jobs:
         return
@@ -335,7 +337,7 @@ def _arm_clock(context, mid, state):
     if M.is_completed(state):
         return
     due = state["turn_at"] + (FORFEIT_AFTER if state.get("reminded") else REMIND_AFTER)
-    jobs.run_once(_on_clock, max(1.0, due - time.time()), name=_clock_name(mid),
+    jobs.run_once(_on_clock, max(least, due - time.time()), name=_clock_name(mid),
                   data={"match_id": mid, "turn": list(state["turn"])})
 
 
@@ -353,7 +355,7 @@ async def _tick(context, mid, turn):
         idle, late = time.time() - state["turn_at"], M.actor_idx(state)
         if state.get("reminded") and idle >= FORFEIT_AFTER:
             await _forfeit(context, mid, state, late,
-                           f"⌛ {_mention(state, late)} ran out of time.")
+                           f"⌛ {_mention(state, late)} ran out of time.", by_clock=True)
             return
         if not state.get("reminded") and idle >= REMIND_AFTER:
             # A bot that was down can't hold the gap against the captain.
@@ -614,17 +616,19 @@ async def _innings_over(context, mid, state, view):
 # Result
 # ════════════════════════════════════════════════════════════════════
 
-async def _finish(context, mid, state):
+async def _finish(context, mid, state, attempt=0):
     """Settle once, then show the last innings, the result and the poster."""
     _cancel_clock(context, mid)
     settled = await asyncio.to_thread(_write_result, mid, state)
     if settled is None:
-        await _say(context, state, f"{result_card(state)}\n\n⚠️ The result could not be saved "
-                   "just now. Trying again in a minute, or use "
-                   f"<code>/rcl {mid}</code>.")
-        if getattr(context, "job_queue", None):
-            context.job_queue.run_once(_retry_finish, RETRY_AFTER, name=_clock_name(mid),
-                                       data={"match_id": mid})
+        if not attempt:                     # later tries stay quiet in the chat
+            await _say(context, state, f"{result_card(state)}\n\n⚠️ The result could not be "
+                       "saved just now. I'll keep trying, or use "
+                       f"<code>/rcl {mid}</code>.")
+        if getattr(context, "job_queue", None) and attempt < MAX_RETRIES:
+            context.job_queue.run_once(_retry_finish, RETRY_AFTER * 2 ** attempt,
+                                       name=_clock_name(mid),
+                                       data={"match_id": mid, "attempt": attempt + 1})
         return
     try:
         if settled.get("cards"):
@@ -643,7 +647,7 @@ async def _retry_finish(context):
     async with get_match_lock(mid):
         state = await cp._gs(context, mid)
         if is_mtest_state(state) and M.is_completed(state):
-            await _finish(context, mid, state)
+            await _finish(context, mid, state, context.job.data["attempt"])
 
 
 async def _send_card(context, state, card):
@@ -743,16 +747,17 @@ def json_safe(value):
     return json.loads(json.dumps(value, default=str))
 
 
-async def _forfeit(context, mid, state, side, why):
+async def _forfeit(context, mid, state, side, why, *, by_clock=False):
     """``side`` loses. The row is written before the state is touched."""
     ended = json_safe(state)
     M.forfeit(ended, side)
     settled = await asyncio.to_thread(_write_result, mid, ended,
                                       ended_by=state["teams"][side]["user_tg"])
     if settled is None:
-        await _say(context, state, "⚠️ That could not be saved just now. The match is "
-                   "unchanged, so please try again in a moment.")
-        _arm_clock(context, mid, state)
+        if not by_clock:
+            await _say(context, state, "⚠️ That could not be saved just now. The match is "
+                       "unchanged, so please try again in a moment.")
+        _arm_clock(context, mid, state, least=RETRY_AFTER)
         return
     try:
         await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}")
