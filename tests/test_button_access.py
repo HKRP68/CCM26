@@ -216,11 +216,30 @@ class ButtonAccessTests(unittest.TestCase):
         callbacks = [
             "cipl_coin_heads_99", "cipl_toss_bat_99_target",
             "cipl_bowler_5_42", "cipl_bowlapp_5_2", "cipl_batapp_5_3",
+            "cipl_newbat_5_42",
+            "cipl_f50ov_5_7", "cipl_f50bw_5_42", "cipl_tape_5_1",
+            "cipl_tape_5_0", "cipl_bpp_5_1",
         ]
         for callback_data in callbacks:
             with self.subTest(callback_data=callback_data):
                 update = DummyUpdate(DummyQuery(222, callback_data))
                 self.assertTrue(button_access.check_callback_owner(update))
+
+    def test_every_registered_cipl_turn_button_is_shared(self):
+        # A new turn whose prefix is left out of the list locks out whichever
+        # captain did not trigger the card, and no handler test notices because
+        # the guard runs before the handler.
+        import pathlib
+        import re
+        source = (pathlib.Path(__file__).resolve().parents[1] / "bot.py").read_text()
+        prefixes = set(re.findall(r"""["']\^(cipl_[a-z0-9]+_)""", source))
+        self.assertIn("cipl_tape_", prefixes)
+        for prefix in sorted(prefixes):
+            with self.subTest(prefix=prefix):
+                # Personal buttons name their owner instead (OWNER_RULES).
+                self.assertTrue(
+                    prefix in button_access.OWNER_RULES
+                    or button_access.is_shared_callback_data(prefix + "5_1"))
 
     def test_trade_flow_buttons_are_shared_for_both_captains(self):
         # /trade and /tradetrait both run one message through "user1 picks" →

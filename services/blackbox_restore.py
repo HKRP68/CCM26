@@ -82,7 +82,9 @@ def _validate(session, mid):
     from services import cipl_match as cm, saved_match_service as svc, tournament_studio as studio
     from services.match_state_store import (NA_KEY, A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH,
                                             A_PICK_BAT_APPROACH, A_PICK_CIPL_NEW_BATSMAN,
-                                            A_INNINGS_BREAK, A_PICK_CONCUSSION)
+                                            A_INNINGS_BREAK, A_PICK_CONCUSSION,
+                                            A_PICK_F50_OVER, A_PICK_F50_BOWLER,
+                                            A_PICK_TAPE_OVER, A_PICK_BATTING_PP)
     from services.tournament_service import tournament_team_for_challenge_team
     match = session.get(Match, mid, with_for_update=True)
     if not match or not match.tournament_id or not match.chat_id:
@@ -162,10 +164,12 @@ def _validate(session, mid):
     if not 0<=balls<=cm.total_balls(state) or state["total_runs"]<0 or state["total_wickets"]<0:
         raise RestoreError("Invalid recorded score/ball count.")
     action=state.get(NA_KEY)
-    allowed={A_PICK_CIPL_BOWLER,A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN,A_INNINGS_BREAK,A_PICK_CONCUSSION}
+    allowed={A_PICK_CIPL_BOWLER,A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN,A_INNINGS_BREAK,A_PICK_CONCUSSION,
+             A_PICK_F50_OVER,A_PICK_F50_BOWLER,A_PICK_TAPE_OVER,A_PICK_BATTING_PP}
     if action not in allowed:
         raise RestoreError("No supported saved resume pointer. Manual review required.")
-    if action in (A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN) and not state.get("current_bowler") and not cm.is_innings_over(state):
+    if action in (A_PICK_BOWL_APPROACH,A_PICK_BAT_APPROACH,A_PICK_CIPL_NEW_BATSMAN,
+                  A_PICK_TAPE_OVER,A_PICK_BATTING_PP) and not state.get("current_bowler") and not cm.is_innings_over(state):
         raise RestoreError("Pending turn is missing its original bowler.")
     if action == A_PICK_CONCUSSION:
         from services import concussion_substitute

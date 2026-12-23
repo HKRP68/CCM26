@@ -53,7 +53,13 @@ def test_restore_never_replaces_live_state(db):
             restore._validate(session,m.id)
 
 
-def test_prepare_preserves_original_fixture_and_telemetry(db, monkeypatch):
+@pytest.mark.parametrize("action,bowler", [
+    ("PICK_CIPL_BOWLER", None),
+    # ISPL's own turns can be the one a match stopped on.
+    ("PICK_F50_OVER", None),
+    ("PICK_TAPE_OVER", {"roster_id": 2}),
+])
+def test_prepare_preserves_original_fixture_and_telemetry(db, monkeypatch, action, bowler):
     from database import get_session
     import database
     from sqlalchemy.orm import sessionmaker
@@ -79,7 +85,7 @@ def test_prepare_preserves_original_fixture_and_telemetry(db, monkeypatch):
                    bat_xi=[{"roster_id":1}],bowl_xi=[{"roster_id":2}],batting_order=[{"roster_id":1}],
                    bat_stats={},bowl_stats={},striker_idx=0,non_striker_idx=0,
                    current_over=2,current_ball=0,total_runs=1,total_wickets=0,
-                   overs=20,_na="PICK_CIPL_BOWLER",record_deliveries=events)
+                   overs=20,_na=action,current_bowler=bowler,record_deliveries=events)
         capture(session,mid,json.dumps(state),1)
         session.commit()
     assert restore.resolve_fixture(tid,93)==mid
@@ -87,7 +93,7 @@ def test_prepare_preserves_original_fixture_and_telemetry(db, monkeypatch):
     with pytest.raises(restore.RestoreError,match="changed"):
         restore.prepare(mid,"wrong",101)
     saved=restore.prepare(mid,preview["digest"],101)
-    assert saved["match_id"]==mid and saved["next_action"]=="PICK_CIPL_BOWLER"
+    assert saved["match_id"]==mid and saved["next_action"]==action
     assert json.loads(saved["state_json"])["record_deliveries"]==events
     with sessions() as session:
         assert session.get(TournamentMatch,fxid).match_id==mid
