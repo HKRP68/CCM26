@@ -148,9 +148,15 @@ def invite_blocks(draft, host_preview=None):
 @_guarded("pitch prompt")
 def pitch_prompt_blocks(draft):
     """"Host, pick the pitch" — the question above the pitch buttons."""
-    return [R.heading("🌱 Pitch Selection", size=3),
-            R.paragraph([mention(draft.get("host")),
-                         ", choose the pitch for this match:"])]
+    blocks = [R.heading("🌱 Pitch Selection", size=3),
+              R.paragraph([mention(draft.get("host")),
+                           ", choose the pitch for this match:"])]
+    if draft.get("mtest"):
+        from services.mtest_rules import PITCH_HINTS
+        blocks.append(R.table([[R.cell(R.bold(_pitch_label(p))), R.cell(hint)]
+                               for p, hint in PITCH_HINTS.items()],
+                              bordered=True, striped=True, compact=True))
+    return blocks
 
 
 @_guarded("pitch locked")

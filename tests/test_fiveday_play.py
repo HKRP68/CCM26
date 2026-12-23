@@ -670,6 +670,8 @@ class Lobbies(shared.Launch):
         draft = next(v for v in self.ctx.bot_data.values()
                      if isinstance(v, dict) and v.get("mtest"))
         self.assertEqual((draft["mtest"], draft["overs"]), ("day60", 20))
+        await letsplay._prompt_pitch(self.ctx, draft)
+        self.assertIn("runs for days, hard to force a win", self.ctx.sent[-1].text)
         draft.update(pitch_type="Green", status="showxi", toss_winner_side="guest",
                      toss_decision="bowl")
         await letsplay._launch_match(self.ctx, draft, "bowl", "guest")
@@ -690,6 +692,21 @@ class Lobbies(shared.Launch):
             self.ctx.args = args
             await handler(update, self.ctx)
             self.assertIn(words, update.effective_message.reply_text.await_args.args[0])
+
+    def test_the_pitch_menu_speaks_of_a_test_only_in_a_test(self):
+        from handlers import challenge
+        from services import letsplay_rich
+        from services.match_constants import PITCH_TYPES
+        from services.mtest_rules import PITCH_HINTS
+        self.assertEqual(set(PITCH_HINTS), set(PITCH_TYPES))
+        draft = {"host": {"name": "Ana"}, "host_team": "Alpha", "target_team": "Beta"}
+        for test in (False, True):
+            draft["mtest"] = "day40" if test else None
+            league = [challenge._pitch_prompt(draft), str(challenge._pitch_prompt_blocks(draft))]
+            for text in league:
+                self.assertEqual("T20 track" in text, not test)
+                self.assertEqual("hard to force a win" in text, test)
+            self.assertEqual("hard to force a win" in str(letsplay_rich.pitch_prompt_blocks(draft)), test)
 
     async def test_league_teams(self):
         from database import get_session

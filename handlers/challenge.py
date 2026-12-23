@@ -872,6 +872,14 @@ _PITCH_DESC = {
 }
 
 
+def _pitch_desc(draft, pitch):
+    """What a surface does, over the whole match if it is a Test."""
+    if draft.get("mtest"):
+        from services.mtest_rules import PITCH_HINTS
+        return PITCH_HINTS.get(pitch)
+    return _PITCH_DESC.get(pitch)
+
+
 def _pitch_keyboard(draft_id, allow_deny=True):
     """Pitch-selection keyboard: host picks a surface, guest may Deny the match.
 
@@ -913,7 +921,7 @@ def _pitch_prompt_blocks(draft):
         host=draft.get("host") or {},
         host_team=draft.get("host_team") or "Host XI",
         target_team=draft.get("target_team") or "Guest XI",
-        pitches=[(p, _PITCH_DESC.get(p)) for p in PITCH_TYPES])
+        pitches=[(p, _pitch_desc(draft, p)) for p in PITCH_TYPES])
 
 
 def _pitch_prompt(draft):
@@ -927,7 +935,7 @@ def _pitch_prompt(draft):
         "🌱 <b>Choose the pitch</b>",
     ]
     for pitch in PITCH_TYPES:
-        desc = _PITCH_DESC.get(pitch)
+        desc = _pitch_desc(draft, pitch)
         lines.append(f"• <b>{pitch}</b>" + (f" — {desc}" if desc else ""))
     lines.append("")
     lines.append(f"{mention}, pick the surface you want to play on.")
@@ -1031,11 +1039,11 @@ def locked_pitch_card(draft, pitch, report_text=None):
         title=_league_battle_title(draft.get("league_name"), draft.get("mode")),
         host_team=draft.get("host_team") or "Host XI",
         target_team=draft.get("target_team") or "Guest XI",
-        pitch=pitch, description=_PITCH_DESC.get(pitch),
+        pitch=pitch, description=_pitch_desc(draft, pitch),
         report=report_text, locked_note=locked_note)
     if report_text:
         return header + "\n" + report_text + locked_note, blocks
-    desc = _PITCH_DESC.get(pitch)
+    desc = _pitch_desc(draft, pitch)
     return (header + f"🌱 <b>Pitch:</b> {pitch}"
             + (f" — {desc}" if desc else "") + locked_note), blocks
 

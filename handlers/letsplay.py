@@ -1228,6 +1228,10 @@ async def _prompt_pitch(context, draft):
         rows.append(row)
     text = (f"🌱 <b>Pitch Selection</b>\n\n"
             f"{_m(draft['host'])}, choose the pitch for this match:")
+    if draft.get("mtest"):
+        from services.mtest_rules import PITCH_HINTS
+        text += "\n\n" + "\n".join(f"{_PITCH_EMOJI.get(p, '🏏')} <b>{p}</b>: {PITCH_HINTS[p]}"
+                                   for p in PITCH_TYPES if p in PITCH_HINTS)
     sent = await R.send_rich_message(
         context.bot, draft["chat_id"], lpr.pitch_prompt_blocks(draft), text,
         reply_markup=InlineKeyboardMarkup(rows))

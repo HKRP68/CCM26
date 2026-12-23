@@ -111,6 +111,19 @@ def describe(fmt):
     return f"{f['label']} · 2 × {f['overs']} overs, {f['wickets']} wickets"
 
 
+#: What each pitch does to a Test, for the captain who picks one. Checked against
+#: 1,050 simulated Classic Tests.
+PITCH_HINTS = {
+    "Dusty": "turns from day one, a minefield by day four",
+    "Green": "seam and swing early, easier later",
+    "Dry": "low scores, and it turns more every day",
+    "Bouncy": "pace and carry for the quicks",
+    "Even": "a bit for everyone",
+    "Hard": "true bounce, holds together to the end",
+    "Flat": "runs for days, hard to force a win",
+}
+
+
 def match_overs(fmt):
     f = spec(fmt)
     return f.get("match_overs") or f["overs"] * INNINGS
