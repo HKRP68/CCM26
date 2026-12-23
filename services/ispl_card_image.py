@@ -517,9 +517,12 @@ def jpeg_for(token):
     view = decode(token)
     if view is None:
         return None
-    if view.get("m") == "threetc":      # 3TC shares the link, not the drawing
+    if view.get("m") == "threetc":      # 3TC and HitFest share the link, not the drawing
         from services import threetc_card_image
         return threetc_card_image.jpeg(view)
+    if view.get("m") == "hitfest":
+        from services import hitfest_card_image
+        return hitfest_card_image.jpeg(view)
     return jpeg(view) if view.get("v") == VERSION else None
 
 

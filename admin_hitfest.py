@@ -32,7 +32,7 @@ _CONFIG_FIELDS = (
     ("afk_misses", int), ("afk_seconds", int), ("pin_retain_seconds", int),
     ("week_tz", str),
 )
-_CONFIG_FLAGS = ("post_poll", "event_gifs", "podium_image", "power_cards_enabled")
+_CONFIG_FLAGS = ("graphic_card", "post_poll", "event_gifs", "podium_image", "power_cards_enabled")
 _ACTIONS = ("rebuild", "close_poll", "recover", "cancel", "reconcile_lock")
 
 

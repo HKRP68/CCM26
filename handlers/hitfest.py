@@ -20,8 +20,10 @@ from services import hitfest_conditions as COND
 from services import hitfest_powercards as PWR
 from services import hitfest_highlights as HL
 from services import hitfest_admin as ADM
+from services import hitfest_card_image as PIC
 from services import hitfest_recovery as RECV
 from services import button_access as BA
+from services.event_rich import photo
 
 logger = logging.getLogger(__name__)
 _locks = {}
@@ -662,7 +664,12 @@ def _render_preplay(b, blocks, lines):
     for p in s["players"]:
         rows.append([R.cell(R.mention(p["name"], p["tg"])), R.cell(_trio_label(p))])
         lines.append(f'👤 {p["name"]} — {_trio_label(p)}')
-    blocks.append(R.table(rows, bordered=True, compact=True))
+    table = R.table(rows, bordered=True, compact=True)
+    url = PIC.picture_url(b, "cast") if s["players"] and all(p.get("trio") for p in s["players"]) else None
+    if url:
+        blocks.insert(1, photo(url))
+        table = _folded("📋 Line-up in text", [table])
+    blocks.append(table)
 
 
 def _render_active(b, blocks, lines, *, ping=False):
@@ -839,6 +846,11 @@ def _render_result(b, blocks, lines):
     head = _POST_HEADLINE.get(status, "Finalizing rewards…")
     # Podium only once results are in; never announce a winner before then.
     ordered = E.standings(s)
+    # The live modes post the cover as a notice of its own, at the chat's end.
+    if final and _live_mode(s) == "minimal":
+        url = PIC.picture_url(b, "cover")
+        if url:
+            blocks.insert(0, photo(url))
     if ordered and ordered[0][0] == 1:
         champ, cp = ordered[0]
         if final or status in ("results", "rewarding", "awards"):
@@ -1101,8 +1113,17 @@ def _broadcast_standings(s, *, limit=None, completed_round=None):
     return R.table(rows, compact=True, striped=True)
 
 
-def _broadcast_ball(b, blocks, lines, *, new_turn=False):
-    """Read-only delivery overlay. No full standings/analysis on every ball."""
+def _folded(title, blocks):
+    return R.details(R.bold(title), blocks)
+
+
+def _broadcast_ball(b, blocks, lines, *, new_turn=False, figures=None):
+    """Read-only delivery overlay. No full standings/analysis on every ball.
+
+    ``figures`` takes the blocks a picture already shows, so the card can lead
+    with the picture and fold them away. Without it everything goes in ``blocks``.
+    """
+    figures = blocks if figures is None else figures
     s = b["state"]
     p = E.active(s)
     inn = s.get("innings")
@@ -1116,11 +1137,11 @@ def _broadcast_ball(b, blocks, lines, *, new_turn=False):
         label = "🔔 YOU'RE UP, "
         blocks.append(R.paragraph([R.bold(label), R.mention(R.bold(p["name"]), p["tg"])]))
     else:
-        blocks.append(R.paragraph([R.bold("🏏 " + p["name"]), f' · Turn {s["index"] + 1}/{len(s["players"])}']))
+        figures.append(R.paragraph([R.bold("🏏 " + p["name"]), f' · Turn {s["index"] + 1}/{len(s["players"])}']))
         lines.append(f'{p["name"]} · Turn {s["index"] + 1}/{len(s["players"])}')
     score = f'{runs}/{wickets} ({A.over_notation(legal)})'
     position = f'#{rank}' if rank is not None else "—"
-    blocks.append(R.table(
+    figures.append(R.table(
         [[R.cell("THIS OVER", header=True), R.cell("TOTAL", header=True, align="right"),
           R.cell("POSITION", header=True, align="right")],
          [R.cell(R.bold(score)), R.cell(R.bold(str(E.total(p))), align="right"),
@@ -1128,7 +1149,7 @@ def _broadcast_ball(b, blocks, lines, *, new_turn=False):
     lines.append(f'{score}  ·  {E.total(p)} total  ·  {position}')
     parts = A.timeline_parts(s)
     strip = " · ".join(parts)
-    blocks.append(R.paragraph([R.bold("BALLS  "), R.code(strip)]))
+    figures.append(R.paragraph([R.bold("BALLS  "), R.code(strip)]))
     lines.append("BALLS  " + strip)
 
     headline = A.headline(s)
@@ -1187,10 +1208,10 @@ def _broadcast_ball(b, blocks, lines, *, new_turn=False):
                     rows.append([R.cell(R.italic(reserve)), R.cell("—"), R.cell("—"), R.cell("—")])
                     lines.append(reserve)
         if len(rows) > 1:
-            blocks.append(R.table(rows, compact=True, striped=True))
+            figures.append(R.table(rows, compact=True, striped=True))
     elif new_turn:
         trio_line = "Power trio: " + _trio_label(p)
-        blocks.append(R.paragraph(trio_line))
+        figures.append(R.paragraph(trio_line))
         lines.append(trio_line)
 
     others = [q for q in s["players"] if q is not p and not q.get("forfeited")]
@@ -1200,7 +1221,7 @@ def _broadcast_ball(b, blocks, lines, *, new_turn=False):
         left = max(0, E.LEGAL_BALLS - legal)
         target = (f'🎯 {need} to lead · {left} legal balls left' if need > 0 else
                   f'👑 Leading by {E.total(p) - best} · {left} legal balls left')
-        blocks.append(R.paragraph(R.italic(target)))
+        figures.append(R.paragraph(R.italic(target)))
         lines.append(target)
 
     variation, length = E.next_delivery(s)
@@ -1243,7 +1264,9 @@ def _live_card_view(b, new_turn):
     s = b["state"]
     p = E.active(s)
     title = f'⚡ HITFEST · R{s["round"] + 1}/{s["overs"]} · #{b["id"]}'
-    blocks = [R.heading(title, 4)]
+    url = PIC.picture_url(b, "turn" if new_turn else "live")
+    blocks = [photo(url)] if url else [R.heading(title, 4)]
+    figures = [] if url else blocks
     lines = []
     if new_turn:
         last = s.get("last_turn") or {}
@@ -1252,10 +1275,10 @@ def _live_card_view(b, new_turn):
                        f' ({A.over_notation(last["balls"])}) · {last["total"]} total')
             if last.get("forfeited"):
                 summary += " · Forfeited"
-            blocks.append(R.paragraph(R.bold(summary)))
+            figures.append(R.paragraph(R.bold(summary)))
             lines.append(summary)
             if last.get("timeline"):
-                blocks.append(R.paragraph(R.code(last["timeline"])))
+                figures.append(R.paragraph(R.code(last["timeline"])))
                 lines.append(last["timeline"])
             if last.get("round") is not None and last["round"] != s.get("round"):
                 rnd = last["round"]
@@ -1265,8 +1288,11 @@ def _live_card_view(b, new_turn):
                     label += f' · {leader[1]["name"]} {E.total(leader[1])} leads' if leader[0] == 1 else ""
                 blocks.append(R.details(R.bold(label), [_broadcast_standings(s, completed_round=rnd)]))
                 lines.append(label)
-            blocks.append(R.divider())
-    _broadcast_ball(b, blocks, lines, new_turn=new_turn)
+            if not url:
+                blocks.append(R.divider())
+    _broadcast_ball(b, blocks, lines, new_turn=new_turn, figures=figures)
+    if url:
+        blocks.append(_folded("📋 Score in text", figures))
     # Standard HTML cannot render real tables; retain every first-screen
     # figure as escaped text and a stable user-ID mention on the new turn.
     formatted = []
@@ -1377,10 +1403,10 @@ async def _publish_final_notice(bot, b):
     last = s.get("last_turn") or {}
     if last:
         lines.insert(0, f'🏁 Final over — {last["name"]}: {last["runs"]}/{last["wickets"]}')
-    blocks = [R.heading(title, 3)]
-    if last:
-        blocks.append(R.paragraph(R.bold(lines[0])))
-    blocks.append(_broadcast_standings(s))
+    url = PIC.picture_url(b, "cover")
+    figures = [R.paragraph(R.bold(lines[0]))] if last else []
+    figures.append(_broadcast_standings(s))
+    blocks = [photo(url), _folded("📋 Final table in text", figures)] if url else [R.heading(title, 3), *figures]
     try:
         await R.send_rich_message(bot, b["chat"], blocks, _fallback_html(title, lines),
                                   strict_transport=True)

@@ -2,8 +2,16 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from handlers import hitfest as H
 from services import hitfest_engine as E
+
+
+@pytest.fixture(autouse=True)
+def text_card(monkeypatch):
+    """The card without its picture, as it is sent when pictures are off."""
+    monkeypatch.setattr(H.PIC, "picture_url", lambda *_: None)
 
 
 def _battle():

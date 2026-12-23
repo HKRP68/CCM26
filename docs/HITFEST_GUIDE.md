@@ -53,6 +53,22 @@ Pick **Ranked** to put your rating on the line, or **Casual** for a relaxed game
 
 ---
 
+## The pictures
+
+Each picture leads its card, with the same figures in text folded underneath:
+
+- **The line-up** — every manager's three batters, before the first ball.
+- **You're up** — the last over ball by ball, your trio, the standings and what
+  you need.
+- **Every ball** — what just happened, the score, the over so far, who is
+  batting and the runs you need to lead.
+- **The result** — the winner, the final table and the match awards.
+
+You keep one colour for the whole battle. If Telegram will not take a picture,
+the card arrives as text and the game carries on.
+
+---
+
 ## Your commands
 
 | Command | What it does |

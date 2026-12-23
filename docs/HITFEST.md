@@ -27,6 +27,17 @@ processing. State is persistent / atomic / versioned; rewards and statistics are
 idempotent. HitFest is isolated from CMU **except** for global match protection
 (a manager in a HitFest battle is "busy" to every CMU mode, and vice-versa).
 
+## Pictures
+
+`services/hitfest_card_image.py` builds four pictures (`live`, `turn`,
+`cast`, `cover`) from battle state and draws them with `services/hitfest_theme.py`.
+Views never hold the clock, so an unchanged card reuses Telegram's copy. Signing
+and upload are shared with ISPL and 3TC (`ispl_card_image.link`,
+`ispl_card_sender`). `hitfest.graphic_card` on the HitFest admin page turns them
+off; it is on by default. Bump `VERSION` whenever the drawing changes. In
+`minimal` mode only the line-up and the cover are pictures. The older
+`podium_image` flag is read by nothing.
+
 ## Implementation phasing (independently reviewable)
 
 All five implementation phases are **shipped** on the development branch:

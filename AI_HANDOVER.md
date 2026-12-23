@@ -11,6 +11,53 @@
 - **Known limits.** Names in scripts the fonts lack (Hindi, Kannada) show as "Team 2" on the pictures; the text keeps the real name. Not checked in live Telegram.
 - **Next:** deploy, play one `/3tc` and one `/3tcclassic` in a test group, and check the picture stays through the picks and at each break. If plain cards appear, look in the logs for "ISPL picture refused" (shared sender) or "3TC card picture skipped".
 
+## Session 2026-12-23 — HitFest graphics
+
+**Asked for:** new graphics for HitFest. The user wants each format to have its
+own theme (said of 3TC: "different from ISPL"). A first comic-book version was
+rejected ("looking too much comic type") and never pushed. This one is a clean
+daylight TV graphic: white cards, tall plain figures, the batting side's colour
+and the flight of the ball. Keep cartoon lettering, bursts and heavy outlines out.
+
+**Completed**
+- Four pages: `live` (every ball), `turn` (next manager, last over retold),
+  `cast` (line-up before play), `cover` (final result).
+- Switch `hitfest.graphic_card` on `/hitfest-admin`, on by default.
+
+**Modified files**
+- `services/hitfest_theme.py` (new): the drawing kit, `Page`. `plain()` folds
+  accents the fonts lack. Uses fonts already in the repo.
+- `services/hitfest_card_image.py` (new): views, `picture_url(b, page)`, drawing.
+  Bump `VERSION` when the drawing changes.
+- `services/ispl_card_image.py`: `jpeg_for` hands `"m": "hitfest"` views over.
+- `handlers/hitfest.py`: `_live_card_view`/`_broadcast_ball` lead with the picture
+  and fold the figures it shows; `_render_preplay`; `_publish_final_notice`;
+  `_render_result` (cover on the pinned card in `minimal` mode only, since the
+  other modes post it as the closing notice).
+- `services/community_config_service.py`, `admin_hitfest.py`: the switch.
+- `tests/test_hitfest_card_image.py` (new, 26 tests);
+  `tests/test_hitfest_broadcast_layout.py` pins the text card.
+- `docs/HITFEST.md`, `docs/HITFEST_GUIDE.md`.
+
+**Known bugs / notes**
+- Pre-existing: `test_hitfest.py::test_turn_timing_constants` (40 != 20, in the
+  baseline taken before any change); `test_event_studio` (1) and
+  `test_super_over` (4) fail the same tests on a clean `origin/main` worktree.
+- `hitfest.podium_image` is an older admin flag that nothing reads. Left alone.
+- Not seen in live Telegram. `live` mode uploads one new picture a ball; the shot
+  clock starts only once the card is out.
+
+**Test results** (`python -m pytest --asyncio-mode=auto -q <file>`, one file at a
+time): all `test_hitfest*`, `test_hitsix*`, `test_ispl_*card*`,
+`test_threetc_card_image`, `test_rich_message*`, `test_scorecard_delivery` and
+`test_letsplay_challenge_rich_text` pass except the failures above. The wider
+suites touching config or fonts, and the HitFest suites together with `BOT_TOKEN`
+set (282 passed, only the timing failure), were run before the redraw, which
+changed only the drawing and its wording.
+
+**Next step:** play one `/hitfest` in a test group and check that a new picture a
+ball feels quick enough. If it does not, set `message_mode` to `compact`.
+
 ## 2026-12-23 — ISPL has its own simulation engine
 - Branch `claude/ispl-competitive-179801960019355`, from `main` at a85bbbe (PR #678 merged). No pull request yet.
 - **Request.** Make the simulation better and matches more competitive; then: "ISPL should have own simulation engine".

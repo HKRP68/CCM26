@@ -113,6 +113,7 @@ DEFAULTS = {
         "post_poll": True,
         "event_gifs": False,
         "podium_image": False,
+        "graphic_card": True,           # pictures on the battle cards
         "power_cards_enabled": False,   # Topic 35: arcade power cards, off by default
         "week_tz": "Asia/Kolkata",
     },
