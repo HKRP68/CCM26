@@ -4,6 +4,7 @@
     python -m tools.sim_match --format ODI --team1 India --team2 Australia \\
         --stadium "Eden Gardens" --session Afternoon --daynight --seed 42
     python -m tools.sim_match --format Test --stadium Chepauk --pitch Dusty --seed 3
+    python -m tools.sim_match --format Test --overs 40        # 40 overs a day
     python -m tools.sim_match --team1 my_xi.json --team2 England --json out.json
 
 Same arguments + same seed → the same match. Teams are countries from
@@ -32,6 +33,8 @@ def main(argv=None):
     ap.add_argument("--format", default="T20", choices=["T20", "ODI", "Test"])
     ap.add_argument("--team1", default="India")
     ap.add_argument("--team2", default="Australia")
+    ap.add_argument("--overs", type=int, default=None,
+                    help="overs a side, or overs a day in a Test (30/40/50/60/90)")
     ap.add_argument("--stadium", default="Wankhede Stadium")
     ap.add_argument("--pitch", default=None, help="Dry/Dusty/Bouncy/Flat/Hard/Even/Green (default: Even)")
     ap.add_argument("--grass", default=None, choices=[None, "Heavy", "Medium", "Little", "No Grass"])
@@ -90,7 +93,7 @@ def main(argv=None):
         ap.error(str(exc))
     setup = MatchSetup(fmt=args.format, team1=team1, team2=team2,
                        pitch=args.pitch, stadium=st, weather=weather, time=time, grass=args.grass,
-                       seed=args.seed, commentary=not args.no_commentary)
+                       seed=args.seed, overs=args.overs, commentary=not args.no_commentary)
     res = simulate_match(setup, cfg)
     if args.summary_only:
         print(report.render_summary(res))

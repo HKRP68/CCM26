@@ -24,7 +24,7 @@ def fake_innings(state, runs, wickets=2, overs=None):
     view = M.start_innings(state)
     view["total_runs"], view["total_wickets"] = runs, wickets
     view["current_over"] = (overs or view["overs"]) + 1
-    M._close_innings(state)
+    M.close_innings(state)
 
 
 def over(state, bat="balanced", bowl="balanced"):
@@ -121,7 +121,7 @@ def test_last_innings_results(score, wickets, draw, kind, winner, text):
         M.play_for_draw(state)
     view["total_runs"], view["total_wickets"] = score, wickets
     view["current_over"] = view["overs"] + 1
-    M._close_innings(state)
+    M.close_innings(state)
     r = state["result"]
     assert (r["kind"], r["winner"], r["text"]) == (kind, winner, text)
     assert M.is_completed(state) and state["view"] is None and M.actor_idx(state) is None

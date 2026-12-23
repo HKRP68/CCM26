@@ -940,7 +940,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/mtctable [champions]` | `/mtctable` · `/mtctable champions` |
 | `/mtcstats [player]` | `/mtcstats` · `/mtcstats Joe Root` |
 | `/mtchonours [ground]` | `/mtchonours` · `/mtchonours Eden Gardens` |
-| `/sim [T10\|ISPL\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim ISPL` · `/sim 35` · `/sim ODI` · `/sim Test` |
+| `/sim [T10\|ISPL\|T20\|ODI\|Test [overs a day]\|<overs 1-50>]` | `/sim T10` · `/sim ISPL` · `/sim 35` · `/sim ODI` · `/sim Test` · `/sim Test 40` |
 | `/wpm <overs 1-20> [@user]` | `/wpm 10 @rahul` |
 | `/vsbot <overs 1-20>` *(default 5)* | `/vsbot 10` |
 | `/wpmbot <overs 1-20>` | `/wpmbot 20` |
@@ -1540,7 +1540,7 @@ admin panel, but the commands are not registered.
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
 | `/ispl`, `/isplbot`, `/cispl` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
 | `/mtest`, `/cmtest` | 5, 10 or 20 overs an innings; 3 rated Tests per pair in 24 hours; reminder at 3 minutes, forfeit at 10 |
-| `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test` five days) |
+| `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test`: five days of 90 overs, or 30, 40, 50 or 60 with `/sim Test 40`) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |
 | Coins → gems | 1000 coins = 1 gem |

@@ -148,18 +148,18 @@ def test_the_night_rests_bowlers_and_unsettles_batters():
 def test_enforcing_the_follow_on_gives_the_attack_no_rest(enforce):
     state, view, *_ = opened()
     view["total_runs"], view["current_over"] = 80, 6
-    M._close_innings(state)
+    M.close_innings(state)
     view = M.start_innings(state)
     b = str(cm.eligible_bowlers(view)[0]["roster_id"])
     view["mtest"]["stamina"][b] = 40.0
     view["total_runs"], view["current_over"] = 10, 6
-    M._close_innings(state)
+    M.close_innings(state)
     assert state["next_action"] == M.A_FOLLOW_ON
     M.choose_follow_on(state, enforce)
     view = M.start_innings(state)
     if not enforce:                                 # they bat first, then bowl
         view["total_runs"], view["current_over"] = 5, 6
-        M._close_innings(state)
+        M.close_innings(state)
         view = M.start_innings(state)
     assert F.stamina(view, b) == (40 if enforce else 70)
 

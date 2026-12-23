@@ -1,11 +1,12 @@
-"""Standalone match simulator: T20, ODI and Test on the Conditions Engine.
+"""Standalone match simulator: T20, ODI and The Hundred on the Conditions Engine.
 
     from engine.sim.match import MatchSetup, simulate_match
     result = simulate_match(MatchSetup(fmt="ODI", team1=..., team2=..., seed=7))
 
 Same setup + same seed → the same match, ball for ball. Everything the match
 does is driven by ``config/sim_engine.json``; this module is only the loop:
-toss, innings, overs, sessions, rain, new balls, follow-on, declarations.
+toss, innings, overs, rain. A Test is a different game and has its own engine,
+``services.fiveday_match``: ``simulate_match`` hands it over.
 """
 
 from dataclasses import dataclass, replace
@@ -42,7 +43,7 @@ class MatchSetup:
     time: Optional[MatchTime] = None        # None → format default
     grass: Optional[str] = None
     seed: Optional[object] = None
-    overs: Optional[int] = None             # override the format's overs
+    overs: Optional[int] = None             # override the format's overs (a Test: overs a day)
     commentary: bool = True
     odi_settings: Optional[dict] = None
 
@@ -73,7 +74,6 @@ class _Innings:
         self.bowl = {b.id: {"name": b.name, "balls": 0, "runs": 0, "wkts": 0, "maidens": 0,
                             "dots": 0, "kind": b.kind} for b in self.bowlers}
         self.stamina = {b.id: b.stamina for b in self.bowlers}
-        self.spells = {}  # bowler ID -> (last over bowled, overs in the spell)
         self.fow = []
         self.over_runs = []
         self.over_wkts = []
@@ -92,12 +92,6 @@ class _Innings:
     @property
     def overs_str(self):
         return f"{self.legal_balls // 6}.{self.legal_balls % 6}"
-
-    def spell_overs(self, bowler_id, over_idx):
-        # The other end bowls in between. A bowler can also change ends with
-        # two intervening overs, so three overs off marks the end of a spell.
-        last_over, overs = self.spells.get(bowler_id, (-4, 0))
-        return overs if over_idx - last_over <= 3 else 0
 
     def summary(self):
         return {
@@ -124,7 +118,7 @@ class _Match:
     def __init__(self, setup, cfg):
         self.cfg = cfg
         self.setup = setup
-        self.fmt = setup.fmt if setup.fmt in ("T20", "ODI", "Test", "The100") else "T20"
+        self.fmt = setup.fmt if setup.fmt in ("T20", "ODI", "The100") else "T20"
         seed = setup.seed if setup.seed is not None else cfg["meta"].get("seed")
         self.rng = SimRng(seed)
         self.seed = self.rng.seed
@@ -145,21 +139,10 @@ class _Match:
         self.rained = False
         self.rain_count = 0
         self.dls_target = None
-        # Test clock
-        self.test_overs_used = 0.0
-        self.test_hot_sessions = 0
-        self.test_afternoon_sessions = 0
-        self._last_session_idx = 0
-        self.stumps = []             # end-of-day reports (Test)
 
     # ── clock ───────────────────────────────────────────────────────────
     def _default_time(self):
         rng = self.rng.derive("time")
-        if self.fmt == "Test":
-            dn = rng.chance(0.15)
-            return MatchTime(session="Afternoon" if dn else "Morning", is_day_night=dn,
-                             ball_color="Pink" if dn else "Red",
-                             start_hour=14.0 if dn else 10.5)
         session = rng.choice(["Afternoon", "Evening", "Night"] if self.fmt != "ODI"
                              else ["Morning", "Afternoon", "Afternoon"])
         start = self.cfg["timeOfDay"]["sessionStartHour"][session]
@@ -169,8 +152,6 @@ class _Match:
 
     def hour_at(self, inn_number, balls):
         t = self.cfg["timeOfDay"]
-        if self.fmt == "Test":
-            return self._test_hour()
         mpo = t["minutesPerOver"][self.fmt]
         start = self.time.start_hour
         if inn_number == 2:
@@ -180,128 +161,20 @@ class _Match:
             start += (inn1_overs * mpo + t["inningsBreakMinutes"][self.fmt]) / 60.0
         return start + (balls / 6.0) * mpo / 60.0
 
-    def _test_session_info(self):
-        f = self.cfg["formats"]["Test"]
-        per = f["oversPerDay"] / f["sessionsPerDay"]
-        idx = int(self.test_overs_used // per)
-        day = idx // f["sessionsPerDay"] + 1
-        return idx, day, idx % f["sessionsPerDay"], per
-
-    def _test_hour(self):
-        idx, day, s, per = self._test_session_info()
-        key = "TestDN" if self.time.is_day_night else "Test"
-        sess = self.cfg["timeOfDay"]["sessionHours"][key][s]
-        into = self.test_overs_used - idx * per
-        return sess["start"] + into * self.cfg["timeOfDay"]["minutesPerOver"]["Test"] / 60.0
-
-    def days_played(self):
-        """The day a Test finished on (1-5)."""
-        f = self.cfg["formats"]["Test"]
-        return min(f["days"], self._test_session_info()[1])
-
-    def test_over(self):
-        f = self.cfg["formats"]["Test"]
-        return self.test_overs_used >= f["days"] * f["oversPerDay"]
-
-    def _tick_test_clock(self, overs=1.0):
-        before, _, _, _ = self._test_session_info()
-        self.test_overs_used += overs
-        after, _, _, _ = self._test_session_info()
-        f = self.cfg["formats"]["Test"]
-        for idx in range(before, after):
-            s = idx % f["sessionsPerDay"]
-            key = "TestDN" if self.time.is_day_night else "Test"
-            name = self.cfg["timeOfDay"]["sessionHours"][key][s]["name"]
-            if name == "Afternoon":
-                self.test_afternoon_sessions += 1
-            if weather_mod.is_hot(self.weather, self.cfg):
-                self.test_hot_sessions += 1
-            if s == f["sessionsPerDay"] - 1:
-                self._close_day(idx // f["sessionsPerDay"] + 1)
-                # overnight: the weather resets toward the ground's climate
-                self.weather = weather_mod.from_climate(
-                    dict(self.stadium.climate) or {}, self.rng.derive("night", idx))
-
-    def _close_day(self, day):
-        """Stumps: report the day, then lose the overs a real day never gets in.
-
-        Slow over rates and bad light mean a Test day rarely reaches its full
-        90; ``overShortfallPerDay`` burns that gap off the clock, which is
-        what leaves time for a draw.
-        """
-        f = self.cfg["formats"]["Test"]
-        if self.innings and not self.test_over():
-            inn = self.innings[-1]
-            inn.spells.clear()
-            self.stumps.append({"day": day, "text": self._stumps_text(day),
-                                "team": inn.bat_team.name, "runs": inn.runs,
-                                "wickets": inn.wkts, "innings": inn.number})
-        lo, hi = (f.get("overShortfallPerDay") or [0, 0])[:2]
-        if hi > 0 and day < f["days"]:
-            self.test_overs_used += self.rng.derive("shortfall", day).randint(int(lo), int(hi))
-
-    def _stumps_text(self, day):
-        inn = self.innings[-1]
-        state = f"{inn.runs}/{inn.wkts}"
-        if inn.declared:
-            state += " dec"
-        elif inn.all_out:
-            state = f"{inn.runs} all out"
-        totals = {}
-        for i in self.innings:
-            totals[i.bat_team.name] = totals.get(i.bat_team.name, 0) + i.runs
-        bat, bowl = inn.bat_team.name, inn.bowl_team.name
-        if inn.target is not None:
-            need = inn.target - inn.runs
-            tail = (f"need {need} more with {10 - inn.wkts} wickets in hand"
-                    if need > 0 else "target reached")
-        elif len(self.innings) == 1:
-            tail = f"{inn.overs_str} overs"
-        else:
-            diff = totals.get(bat, 0) - totals.get(bowl, 0)
-            tail = (f"lead by {diff}" if diff > 0 else f"trail by {-diff}" if diff < 0
-                    else "scores level")
-        return f"Stumps, Day {day}: {bat} {state} ({tail})"
-
-    def _saving_match(self, inn):
-        """True when a Test 4th-innings chase is out of reach on the clock left."""
-        if self.fmt != "Test" or inn.number != 4 or inn.target is None:
-            return False
-        sv = self.cfg["situation"].get("saveMatch")
-        if not sv:
-            return False
-        f = self.cfg["formats"]["Test"]
-        overs_left = f["days"] * f["oversPerDay"] - self.test_overs_used
-        if overs_left <= 0:
-            return True
-        need = inn.target - inn.runs
-        if overs_left < sv.get("minOversLeft", 15):
-            return need > overs_left * 3.0
-        return need / overs_left > sv["requiredRateAbove"]
-
     # ── conditions ──────────────────────────────────────────────────────
     def conditions(self, inn, over_idx, end):
-        if self.fmt == "Test":
-            idx, day, _, _ = self._test_session_info()
-            wear = 0.0
-            test_session, afternoon, hot = idx, self.test_afternoon_sessions, self.test_hot_sessions
-        else:
-            day, test_session, afternoon, hot = 1, 0, 0, 0
-            wear = (self.cfg["pitchDecay"]["limitedOversInnings2Crack"]
-                    if inn.number == 2 else 0.0)
-            if weather_mod.is_hot(self.weather, self.cfg):
-                wear *= self.cfg["weather"]["heat"]["crackRate"]
+        wear = (self.cfg["pitchDecay"]["limitedOversInnings2Crack"]
+                if inn.number == 2 else 0.0)
+        if weather_mod.is_hot(self.weather, self.cfg):
+            wear *= self.cfg["weather"]["heat"]["crackRate"]
         return Conditions(
             pitch=self.pitch, weather=self.weather, time=self.time, stadium=self.stadium,
             fmt=self.fmt, hour=self.hour_at(inn.number, inn.legal_balls),
-            innings=inn.number, over=over_idx, test_day=day, test_session=test_session,
-            afternoon_sessions=afternoon, hot_sessions=hot, grass=self.grass, wear=wear,
+            innings=inn.number, over=over_idx, grass=self.grass, wear=wear,
             bowling_end=end, rained=self.rained)
 
     # ── bowling selection ───────────────────────────────────────────────
     def _quota_left(self, inn, b):
-        if self.fmt == "Test":
-            return 10 ** 6
         return self._bowler_quota() - inn.bowl[b.id]["balls"] // 6
 
     def _bowler_quota(self):
@@ -321,7 +194,7 @@ class _Match:
         return quota
 
     def _feasible(self, inn, choice, overs_left_after):
-        if self.fmt == "Test" or overs_left_after <= 0:
+        if overs_left_after <= 0:
             return True
         half = (overs_left_after + 1) // 2
         cap = 0
@@ -335,7 +208,6 @@ class _Match:
         cond = self.conditions(inn, over_idx, end)
         overs_left_after = (inn.max_overs - over_idx - 1) if inn.max_overs else 0
         death = situation.is_death_over(self.fmt, over_idx, cfg, inn.max_overs)
-        spell_cap = cfg["formats"]["Test"]["maxSpellOvers"]
         best, best_score = None, -1e9
         rng = self.rng.derive("pick", inn.number, over_idx)
         for b in inn.bowlers:
@@ -343,15 +215,13 @@ class _Match:
                 continue
             if not self._feasible(inn, b, overs_left_after):
                 continue
-            if self.fmt == "Test" and inn.spell_overs(b.id, over_idx) >= spell_cap[b.kind]:
-                continue
             fs = factors.compose(cond, ball, cfg, bowler=b)
             skill = (b.spin if b.is_spin else (b.pace + b.swing + b.seam) / 3.0)
             score = skill * outcome.bowler_help(b, fs, cfg) * (0.5 + b.accuracy / 200.0)
             score *= 0.6 + 0.4 * inn.stamina[b.id] / 100.0
             if death and b.is_death_specialist:
                 score *= cfg["situation"]["death"]["specialist"]
-            if self.fmt != "Test" and not death and b.is_death_specialist and overs_left_after < 8:
+            if not death and b.is_death_specialist and overs_left_after < 8:
                 score *= 0.8   # keep him for the death
             score *= 1 + rng.uniform(-0.05, 0.05)
             if score > best_score:
@@ -371,8 +241,6 @@ class _Match:
         else:
             bowler = self.pick_bowler(inn, over_idx, end, ball)
         inn.prev_bowler = bowler.id
-        if self.fmt == "Test":
-            inn.spells[bowler.id] = (over_idx, inn.spell_overs(bowler.id, over_idx) + 1)
         for b in inn.bowlers:
             if b.id != bowler.id:
                 inn.stamina[b.id] = min(b.stamina, inn.stamina[b.id] + cfg["situation"]["fatigue"]["recoverPerOver"])
@@ -397,7 +265,6 @@ class _Match:
                 fs = ev_text = None
             else:
                 bstat = inn.bat[batter.id]
-                saving = self._saving_match(inn)
                 cond = self.conditions(inn, over_idx, end)
                 fs = factors.compose(cond, ball, cfg, bowler=bowler)
                 runs_needed = (inn.target - inn.runs) if inn.target else None
@@ -407,8 +274,7 @@ class _Match:
                     runs_needed=runs_needed, balls_left=balls_left, wickets_down=inn.wkts,
                     batter_balls=bstat["balls"], batting_position=bstat["position"],
                     last_event=inn.last_event, bowler_death_specialist=bowler.is_death_specialist,
-                    is_chase=bool(inn.target) and self.fmt != "Test",
-                    save_match=saving, total_overs=inn.max_overs), cfg)
+                    is_chase=bool(inn.target), total_overs=inn.max_overs), cfg)
                 fat = cfg["situation"]["fatigue"]
                 fatigue_acc = fat["lowStaminaAccuracy"] if inn.stamina[bowler.id] < fat["lowStaminaBelow"] else 1.0
                 mults = outcome.bucket_multipliers(batter, bowler, fs, cfg, sit, fatigue_acc, self.fmt)
@@ -432,8 +298,7 @@ class _Match:
                     if sixes_forced == 0:
                         ev_text = event.text
                 if res is None:
-                    rotation = (maiden_pressure_hook(legal, bowler_runs_this_over)
-                                if self.fmt != "Test" else None)
+                    rotation = maiden_pressure_hook(legal, bowler_runs_this_over)
                     res = outcome.resolve(cfg["outcome"]["base"][self._base_key()], mults, brng, cfg,
                                           bowler=bowler, fs=fs, shot_quality=shot_q, drop_chance=drop,
                                           free_hit=inn.free_hit, weight_hook=rotation,
@@ -443,7 +308,7 @@ class _Match:
                     self.drama_events.append({"innings": inn.number, "over": over_idx + 1,
                                               "kind": event.kind, "text": ev_text})
                     self.events.append({"innings": inn.number, "over": over_idx + 1,
-                                        "score": 12 if self.fmt == "Test" else 22, "text": ev_text})
+                                        "score": 22, "text": ev_text})
                     event = None
                 self._record_effects(inn, over_idx, fs, bowler)
             label = f"{inn.legal_balls // 6}.{inn.legal_balls % 6 + 1}"
@@ -477,7 +342,7 @@ class _Match:
             drain *= cfg["weather"]["heat"]["staminaDrain"]
         inn.stamina[bowler.id] = max(0.0, inn.stamina[bowler.id] - drain)
         inn.striker, inn.non_striker = inn.non_striker, inn.striker
-        big = {"T20": 18, "The100": 16, "ODI": 15, "Test": 12}[self.fmt]
+        big = {"T20": 18, "The100": 16, "ODI": 15}[self.fmt]
         if over_runs >= big:
             self.events.append({"innings": inn.number, "over": over_idx + 1,
                                 "score": over_runs * 1.5,
@@ -492,8 +357,6 @@ class _Match:
         if not self._two_balls():
             ball_holder["A" if end == "B" else "B"] = ball_holder[end]
         self.weather = weather_mod.drift(self.weather, self.rng.derive("wx", inn.number, over_idx), cfg)
-        if self.fmt == "Test":
-            self._tick_test_clock(1.0)
         return over_runs, over_wkts
 
     def _two_balls(self):
@@ -557,7 +420,7 @@ class _Match:
             if total == 0 and not res.is_wicket:
                 wstat["dots"] += 1
         elif res.extra_type == "No Ball":
-            inn.free_hit = self.fmt != "Test"
+            inn.free_hit = True
             bstat["balls"] += 1
         off_bat = res.extra_type in (None, "No Ball")   # byes/leg byes are not hits
         if res.runs == 4 and off_bat:
@@ -599,12 +462,11 @@ class _Match:
             inn.fow.append({"wicket": inn.wkts, "runs": inn.runs, "over": inn.overs_str,
                             "batter": ostat["name"], "bowler": bowler.name})
             inn.partnerships.append({"wicket": inn.wkts, "runs": inn.partnership})
-            big = 50 if self.fmt != "Test" else 100
-            if ostat["runs"] >= (30 if self.fmt != "Test" else 60) or inn.partnership >= big:
+            if ostat["runs"] >= 30 or inn.partnership >= 50:
                 self.events.append({"innings": inn.number, "over": over_idx + 1,
                                     "score": ostat["runs"] + inn.partnership * 0.3,
                                     "text": f"{ostat['name']} out for {ostat['runs']} ({res.wicket_type}, {bowler.name})"
-                                            + (f", breaking a {inn.partnership}-run stand" if inn.partnership >= big else "")})
+                                            + (f", breaking a {inn.partnership}-run stand" if inn.partnership >= 50 else "")})
             inn.partnership = 0
             if inn.wkts >= 10 or inn.next_in >= len(inn.batters):
                 inn.all_out = True
@@ -654,26 +516,16 @@ class _Match:
             return True
         if inn.max_overs is not None and inn.legal_balls >= inn.max_overs * 6:
             return True
-        if self.fmt == "Test" and self.test_over():
-            return True
         return False
 
     # ── rain ────────────────────────────────────────────────────────────
     def _rain_check(self, inn, over_idx):
         rrng = self.rng.derive("rain", inn.number, over_idx)
-        if not weather_mod.rain_starts(self.weather, rrng, self.cfg, self.rain_count, self.fmt):
+        if not weather_mod.rain_starts(self.weather, rrng, self.cfg, self.rain_count):
             return
         self.rain_count += 1
         self.rained = True
         lost = weather_mod.overs_lost(rrng, self.fmt, self.cfg)
-        if self.fmt == "Test":
-            self.rain_events.append({"innings": inn.number, "over": over_idx + 1, "overs_lost": lost,
-                                     "day": self._test_session_info()[1],
-                                     "text": f"Rain! {lost} overs lost to the weather"})
-            self._tick_test_clock(float(lost))
-            self.events.append({"innings": inn.number, "over": over_idx + 1, "score": 30,
-                                "text": f"Rain cost {lost} overs of play"})
-            return
         min_o = self.cfg["weather"]["rain"]["minOversPerSide"][self.fmt]
         # The configured floor is written for the format's full length. A
         # shortened match keeps it proportional rather than letting a 20-over
@@ -715,41 +567,11 @@ class _Match:
             self.play_over(inn, over, balls)
             over += 1
 
-    def play_test_innings(self, inn, lead_before):
-        color = self.time.ball_color
-        ball = ball_aging.new_ball(color, 1)
-        holder = {"A": ball, "B": ball}
-        f = self.cfg["formats"]["Test"]
-        over = 0
-        while not self._innings_done(inn):
-            self._rain_check(inn, over)
-            if self._innings_done(inn):
-                break
-            if ball_aging.needs_new_ball(holder["A"], "Test", self.cfg):
-                nb = ball_aging.new_ball(color, holder["A"].number + 1)
-                holder = {"A": nb, "B": nb}
-                if setup_comm(self):
-                    inn.lines.append(f"{inn.overs_str} New ball taken")
-            self.play_over(inn, over, holder)
-            over += 1
-            lead = lead_before + inn.runs
-            remaining = f["days"] * f["oversPerDay"] - self.test_overs_used
-            if inn.number in (1, 2) and inn.runs >= f["declareAbove"] and not inn.all_out:
-                inn.declared = True
-            elif inn.number == 3 and not inn.all_out and lead > 0:
-                want = max(250.0, min(f["declareLeadInnings3"], remaining * 3.2))
-                if lead >= want and remaining >= 45:
-                    inn.declared = True
-            if inn.declared and setup_comm(self):
-                inn.lines.append(f"{inn.overs_str} {inn.bat_team.name} declare at {inn.runs}/{inn.wkts}")
-
     def toss(self):
         trng = self.rng.derive("toss")
         t1, t2 = self.setup.team1, self.setup.team2
         winner = t1 if trng.chance(0.5) else t2
         call = pitch_registry.toss_call(self.pitch, "Night" if self.time.is_day_night else None)
-        if self.fmt == "Test":
-            call = "bat" if self.pitch in ("Dry", "Dusty", "Flat", "Even", "Hard", "Dead") else "bowl"
         bat_first = winner if call == "bat" else (t2 if winner is t1 else t1)
         return winner, call, bat_first
 
@@ -758,8 +580,6 @@ class _Match:
         winner, call, bat_first = self.toss()
         bowl_first = t2 if bat_first is t1 else t1
         self.toss_info = {"winner": winner.name, "decision": call}
-        if self.fmt == "Test":
-            return self._run_test(bat_first, bowl_first)
         inn1 = _Innings(1, bat_first, bowl_first, self.cfg, odi_v2=bool(self.odi_settings))
         inn1.max_overs = self.overs
         self.innings.append(inn1)
@@ -790,87 +610,19 @@ class _Match:
             result["text"] += " (DLS)"
         return result
 
-    def _run_test(self, a, b):
-        cfg = self.cfg["formats"]["Test"]
-        inns = self.innings
-        i1 = _Innings(1, a, b, self.cfg)
-        inns.append(i1)
-        self.play_test_innings(i1, 0)
-        if self.test_over():
-            return self._test_result()
-        i2 = _Innings(2, b, a, self.cfg)
-        inns.append(i2)
-        self.play_test_innings(i2, -i1.runs)
-        if self.test_over():
-            return self._test_result()
-        lead = i1.runs - i2.runs
-        follow_on = False
-        if lead >= cfg["followOn"]:
-            enforce = (not cfg["followOnOptional"]) or self.rng.derive("followon").chance(cfg["followOnEnforceChance"])
-            follow_on = enforce
-        if follow_on:
-            self.events.append({"innings": 2, "over": 0, "score": 40,
-                                "text": f"{a.name} enforced the follow-on with a lead of {lead}"})
-            i3 = _Innings(3, b, a, self.cfg)
-            inns.append(i3)
-            self.play_test_innings(i3, -lead)
-            if self.test_over() and not i3.all_out:
-                return self._test_result()
-            need = lead - i3.runs
-            if need <= 0:            # level scores still leave one run to get
-                i4 = _Innings(4, a, b, self.cfg)
-                i4.target = -need + 1
-                inns.append(i4)
-                self.play_test_innings(i4, 0)
-        else:
-            i3 = _Innings(3, a, b, self.cfg)
-            inns.append(i3)
-            self.play_test_innings(i3, lead)
-            if self.test_over() and not (i3.all_out or i3.declared):
-                return self._test_result()
-            target = lead + i3.runs + 1
-            if target <= 0:          # still behind after batting twice
-                return self._test_result()
-            i4 = _Innings(4, b, a, self.cfg)
-            i4.target = target
-            inns.append(i4)
-            self.play_test_innings(i4, 0)
-        return self._test_result()
-
-    def _test_result(self):
-        inns = self.innings
-        totals = {}
-        for i in inns:
-            totals[i.bat_team.name] = totals.get(i.bat_team.name, 0) + i.runs
-        names = [self.setup.team1.name, self.setup.team2.name]
-        last = inns[-1]
-        if len(inns) == 3 and last.all_out:
-            # innings victory: the side that batted twice is still behind
-            other = [n for n in names if n != last.bat_team.name][0]
-            if totals[last.bat_team.name] < totals[other]:
-                m = totals[other] - totals[last.bat_team.name]
-                return {"winner": other, "margin": f"an innings and {m} runs",
-                        "text": f"{other} won by an innings and {m} runs"}
-        if len(inns) == 4 and last.target is not None:
-            if last.runs >= last.target:
-                w = 10 - last.wkts
-                return {"winner": last.bat_team.name, "margin": f"{w} wickets",
-                        "text": f"{last.bat_team.name} won by {w} wickets"}
-            if last.all_out:
-                m = last.target - 1 - last.runs
-                if m == 0:
-                    return {"winner": None, "margin": "tie", "text": "Match tied"}
-                return {"winner": last.bowl_team.name, "margin": f"{m} runs",
-                        "text": f"{last.bowl_team.name} won by {m} runs"}
-        return {"winner": None, "margin": "draw", "text": "Match drawn"}
-
 
 def setup_comm(m):
     return m.setup.commentary and m.cfg["output"]["commentary"]
 
 
 def simulate_match(setup, cfg=None):
-    """Play one match. Returns a JSON-serialisable result dict."""
+    """Play one match. Returns a JSON-serialisable result dict.
+
+    ``cfg`` replaces the shipped config; a Test always uses the shipped one.
+    """
+    if setup.fmt == "Test":
+        from services import fiveday_sim
+        return fiveday_sim.simulate(setup)
     if setup.fmt == "ODI" and setup.odi_settings is None and odi.v2_enabled():
         setup = replace(setup, odi_settings=odi.new_settings(version=odi_v2.VERSION))
     cfg = cfg or get_config()

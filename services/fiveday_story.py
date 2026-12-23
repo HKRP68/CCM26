@@ -1,0 +1,337 @@
+"""Words for a five-day Test: who caught it, how it got through, what it meant.
+
+Everything here reads the match and returns text, or picks the fielder a chance
+goes to. Nothing changes the state, so wording can be edited without touching
+the cricket. Players are never called he or she: cards don't say.
+"""
+
+from services import cipl_match as cm
+from services import fiveday_rules as D
+from services import mtest_match as M
+
+#: Where runs go on a wagon wheel.
+ZONES = ("fine leg", "square leg", "midwicket", "long on", "long off", "cover", "point",
+         "third man")
+
+# ── the field ────────────────────────────────────────────────────────
+
+_CORDON = {"keeper": 36, "first slip": 17, "second slip": 13, "third slip": 5, "gully": 9}
+_ROUND_THE_BAT = {"slip": 26, "keeper": 14, "short leg": 18, "silly point": 10, "leg slip": 5}
+_SHORT_BALL = {"keeper": 20, "short leg": 18, "gully": 14, "leg gully": 9, "first slip": 6}
+_RING = {"point": 5, "cover": 6, "mid-off": 4, "mid-on": 4, "midwicket": 6, "square leg": 3}
+_DEEP = {"long-on": 7, "deep midwicket": 7, "deep square leg": 7, "long-off": 6, "fine leg": 6,
+         "deep cover": 4, "third man": 3}
+
+#: Shares of close, ring and deep catches for quicks and spinners under each plan.
+_SHARES = {
+    "attack": ((82, 16, 2), (74, 18, 8)),
+    "balanced": ((66, 26, 8), (54, 26, 20)),
+    "contain": ((44, 32, 24), (32, 28, 40)),
+    "bouncers": ((62, 10, 28), (54, 26, 20)),
+}
+#: A batter going after the bowling finds the ring and the rope more often.
+_LOFTED = {"dig": (1.2, 0.6, 0.1), "steady": (1, 1, 1), "positive": (0.9, 1.3, 1.8),
+           "attack": (0.7, 1.5, 4.0)}
+
+#: Chance that a safe pair of hands (70) puts one down there.
+_HARD = {"keeper": 0.05, "first slip": 0.18, "slip": 0.18, "second slip": 0.20,
+         "third slip": 0.24, "gully": 0.22, "short leg": 0.32, "silly point": 0.32,
+         "leg slip": 0.28, "leg gully": 0.28, "point": 0.14, "bowler": 0.26}
+_RING_DROP, _DEEP_DROP = 0.10, 0.12
+
+#: Who stands where, 0 being the side's best batter: the best hands go to slip,
+#: the quicks rest on the rope.
+_SPOT = {"first slip": 0, "slip": 0, "second slip": 1, "leg slip": 1, "third slip": 2,
+         "silly point": 2, "leg gully": 2, "gully": 3, "cover": 3, "deep cover": 3,
+         "short leg": 4, "point": 5, "midwicket": 5, "deep midwicket": 5, "square leg": 6,
+         "mid-on": 6, "long-on": 6, "mid-off": 7, "long-off": 7, "fine leg": 8,
+         "third man": 8, "deep square leg": 8}
+
+
+def _id(player):
+    return str(player["roster_id"])
+
+
+def _bat(player):
+    return float(player.get("bat_rating") or player.get("rating") or 50)
+
+
+def keeper(view):
+    """The fielding side's wicketkeeper: a named one, or its best batter."""
+    xi = view["bowl_xi"]
+    named = [p for p in xi if "keep" in str(p.get("category") or "").lower()]
+    return max(named or xi, key=_bat)
+
+
+def _fielder(view, post, rid):
+    if post == "keeper":
+        return keeper(view)
+    if post == "bowler":
+        return next(p for p in view["bowl_xi"] if _id(p) == rid)
+    behind = _id(keeper(view))
+    rest = sorted((p for p in view["bowl_xi"] if _id(p) not in (behind, rid)),
+                  key=_bat, reverse=True)
+    return rest[_SPOT[post] % len(rest)]
+
+
+def catch(view, rid, spin, plan, tempo, rng):
+    """``(position, fielder)`` for a chance off this bowler."""
+    close = _ROUND_THE_BAT if spin else _SHORT_BALL if plan == "bouncers" else _CORDON
+    table = {"bowler": 4.0}
+    for group, share, lofted in zip((close, _RING, _DEEP), _SHARES[plan][bool(spin)],
+                                    _LOFTED[tempo]):
+        size = sum(group.values())
+        for post, weight in group.items():
+            table[post] = table.get(post, 0.0) + share * lofted * weight / size
+    post = rng.weighted(table)
+    return post, _fielder(view, post, rid)
+
+
+def drop_chance(post, player):
+    base = _HARD.get(post, _DEEP_DROP if post in _DEEP else _RING_DROP)
+    hands = float(player.get("field_rating") or player.get("fielding_rating")
+                  or 62 + 0.12 * _bat(player))
+    return base * max(0.4, 1.7 - hands / 100)
+
+
+# ── events ───────────────────────────────────────────────────────────
+
+#: What each kind of event looks like, and how much it matters on a short card.
+EVENTS = {
+    "hat": ("🎩", 100), "wicket": ("🔴", 60), "hundred": ("💯", 90), "five": ("🖐️", 85),
+    "lead": ("📈", 70), "safe": ("🛟", 70), "drop": ("🫳", 55), "review": ("📺", 40),
+    "stand": ("🤝", 45), "fifty": ("⭐", 50), "ball": ("🔴", 35), "night": ("🌙", 30),
+}
+
+
+def event(view, kind, text, label=None, who=None, size=0):
+    """``size`` is how big a thing it was, in runs or wickets. ``who`` did it."""
+    return {"k": kind, "at": label or cm.format_overs(view), "text": text, "who": who, "size": size,
+            "score": f"{view['total_runs']}/{view['total_wickets']}"}
+
+
+def emoji(kind):
+    return EVENTS[kind][0]
+
+
+def weight(entry):
+    return EVENTS[entry["k"]][1]
+
+
+def new_ball(number):
+    return "The new ball is taken" if number == 2 else "Another new ball is taken"
+
+
+def _where(post):
+    return {"keeper": "behind the stumps", "bowler": "off their own bowling"}.get(post, f"at {post}")
+
+
+def dropped(who, runs, post, player, bowler):
+    if post == "bowler":
+        return f"Dropped! {who} on {runs}, a return catch {bowler} can't hold"
+    return f"Dropped! {who} on {runs}, put down by {player['name']} {_where(post)} off {bowler}"
+
+
+def overturned(rng, who, kind):
+    how, why = (("lbw", ("missing leg stump", "pitched outside leg", "going over the top",
+                         "an inside edge onto the pad")) if kind == "LBW" else
+                ("caught behind", ("no edge on it", "it brushed the pad, not the bat")))
+    return f"{who} is given out {how} and reviews: {rng.choice(why)}. Not out!"
+
+
+def upheld(rng, who, left):
+    seen = rng.choice(("Three reds", "It stays out", "No reprieve"))
+    return f"{who} reviews. {seen}. {left} review{'' if left == 1 else 's'} left"
+
+
+# ── how a wicket fell ────────────────────────────────────────────────
+
+_BOWLED = ("through the gate", "off stump knocked back", "past the outside edge, into off stump",
+           "a big gap between bat and pad", "chopped on")
+_LBW = ("plumb in front", "trapped on the crease", "hit on the knee roll", "beaten on the inside edge")
+_STUMPED = ("beaten in the flight, a long way down", "drawn forward and past the bat",
+            "the back foot dragged out")
+_RUN_OUT = ("a mix-up, sent back too late", "a direct hit, short of the crease",
+            "a second run that was never there")
+
+
+def _movement(rng, fs, bowler):
+    """What the ball did, as a sentence opener."""
+    if bowler.is_spin:
+        if fs["spin"] >= 1.5:
+            return rng.choice(("Sharp turn", "It ripped out of the rough", "Big turn and bounce"))
+        return rng.choice(("The arm ball", "Drift, then a little turn", "Slower through the air"))
+    if fs.reverse:
+        return rng.choice(("Late reverse swing", "It reversed in late"))
+    if fs["swing"] >= 1.35:
+        return rng.choice(("It swung late", "A hooping outswinger", "Late swing"))
+    if fs["seam"] >= 1.25:
+        return rng.choice(("It nipped back off the seam", "Seam movement", "It jagged away"))
+    if bowler.pace >= 84:
+        return rng.choice(("Too quick", "Sheer pace", "It climbed off a length"))
+    return rng.choice(("A nagging length", "It kept a little low", "Full and straight"))
+
+
+def wicket_words(rng, kind, post, fs, bowler):
+    """How it happened, from what the ball and the pitch were doing."""
+    if kind == "Stumped":
+        return rng.choice(_STUMPED).capitalize()
+    if kind == "Run Out":
+        return rng.choice(_RUN_OUT).capitalize()
+    if kind == "Hit Wicket":
+        return "Back onto the stumps"
+    if kind != "Caught":
+        return f"{_movement(rng, fs, bowler)}, {rng.choice(_BOWLED if kind == 'Bowled' else _LBW)}"
+    if post == "bowler":
+        return "Driven straight back, held in the follow-through"
+    if post == "keeper":
+        return f"{_movement(rng, fs, bowler)}, {rng.choice(('a thin edge behind', 'feathered through to the keeper'))}"
+    if "slip" in post:
+        return f"{_movement(rng, fs, bowler)}, edged to {post}"
+    if post in ("gully", "leg gully"):
+        return f"{rng.choice(('Squared up', 'Fending at it'))}, taken at {post}"
+    if post in ("short leg", "silly point"):
+        return f"Bat and pad, {post} dives for it"
+    if post in _DEEP:
+        return f"{rng.choice(('Holed out', 'A top edge', 'Miscued, straight'))} to {post}"
+    return f"{rng.choice(('Chipped', 'Driven in the air', 'A leading edge'))} to {post}"
+
+
+# ── landmarks ────────────────────────────────────────────────────────
+
+_RUNS = {50: "Fifty for", 100: "HUNDRED for", 150: "150 for", 200: "DOUBLE HUNDRED for",
+         250: "250 for", 300: "TRIPLE HUNDRED for", 400: "400 for"}
+_STANDS = (50, 100, 150, 200, 300)
+
+
+def _passed(marks, was, now):
+    return next((m for m in marks if was < m <= now), None)
+
+
+def _name(players, rid):
+    return next(p["name"] for p in players if _id(p) == rid)
+
+
+def milestones(state, view, sid, rid, was, label):
+    """Events this ball brought up. ``was`` is (batter, stand, total, wickets)."""
+    out, order = [], view["batting_order"]
+    bat, bowl = view["bat_stats"][sid], view["bowl_stats"][rid]
+    mark = _passed(_RUNS, was[0], bat["runs"])
+    if mark:
+        out.append(event(view, "fifty" if mark == 50 else "hundred",
+                         f"{_RUNS[mark]} {_name(order, sid)}, {bat['runs']} from {bat['balls']} balls",
+                         label, sid, mark))
+    mark = _passed(_STANDS, was[1], view["partnership_runs"])
+    if mark:
+        pair = [order[view[k]]["name"] for k in ("striker_idx", "non_striker_idx")]
+        out.append(event(view, "stand", f"{mark} stand between {pair[0]} and {pair[1]}", label,
+                         size=mark))
+    if view["total_runs"] != was[2]:
+        out += _team_landmarks(state, view, was[2], label)
+    if bowl["wickets"] != was[3]:
+        out += _bowling_landmarks(state, view, rid, bowl, label)
+    return out
+
+
+def _team_landmarks(state, view, was, label):
+    n, side = state["innings_no"], M.batting_idx(state)
+    if n == 1:
+        return []
+    code, out = M.team(state, side)["code"], []
+    lead = M.lead(state, side)
+    before = lead - (view["total_runs"] - was)
+    if n == 2:
+        safe = D.FORMATS[state["fmt"]]["follow_on"]
+        if before <= -safe < lead:
+            out.append(event(view, "safe", f"{code} save the follow-on", label))
+        if before <= 0 < lead:
+            out.append(event(view, "lead", f"{code} take a first-innings lead", label))
+    elif n == 3 and before <= 0 < lead:
+        out.append(event(view, "lead", f"{code} wipe off the deficit and go ahead", label))
+    return out
+
+
+def _bowling_landmarks(state, view, rid, bowl, label):
+    name, out = _name(view["bowl_xi"], rid), []
+    if view["streak"].get(rid) == 3:
+        out.append(event(view, "hat", f"HAT-TRICK for {name}!", label, rid, 3))
+    before = sum(inn["bowl_stats"].get(rid, {}).get("wickets", 0) for inn in state["archive"]
+                 if inn["bowl"] == M.bowling_idx(state))
+    figures = f"{bowl['wickets']} for {bowl['runs']}"
+    if before + bowl["wickets"] == 10 and before:
+        out.append(event(view, "five", f"TEN in the match for {name}, {figures} this innings",
+                         label, rid, 10))
+    elif bowl["wickets"] == 5:
+        out.append(event(view, "five", f"FIVE-FOR for {name}, {figures}", label, rid, 5))
+    return out
+
+
+# ── the day ──────────────────────────────────────────────────────────
+
+def sky_icon(sky):
+    rain, cloud = sky["rain_chance"], sky["cloud_cover"]
+    return ("🌧️" if rain >= 45 else "🌦️" if rain >= 25 else
+            "☁️" if cloud >= 60 else "⛅" if cloud >= 25 else "☀️")
+
+
+def sky_line(sky):
+    look = "overcast" if sky["cloud_cover"] >= 60 else "some cloud" if sky["cloud_cover"] >= 25 else "clear"
+    return f"{sky_icon(sky)} {round(sky['temperature_c'])}°C, {look}, rain {round(sky['rain_chance'])}%"
+
+
+def lost_line(stop):
+    overs = f"{stop['overs']} over{'' if stop['overs'] == 1 else 's'} lost"
+    return f"🌧️ Rain stops play, {overs}" if stop["kind"] == "rain" else f"🌥️ Bad light, {overs}"
+
+
+def session_line(state, done):
+    """``Morning: ALP 84/2 in 10 overs. ALP's session``"""
+    if done["washed"]:
+        return f"{done['name']}: hardly any play"
+    codes = [t["code"] for t in state["teams"]]
+    played = [f"{codes[i]} {done['runs'][i]}/{done['wickets'][i]}" for i in (0, 1)
+              if done["runs"][i] or done["wickets"][i]]
+    verdict = "Honours even" if done["winner"] is None else f"{codes[done['winner']]}'s session"
+    return f"{done['name']}: {', '.join(played) or 'no runs'} in {done['overs']} overs. {verdict}"
+
+
+def close_line(day):
+    """``Stumps, Day 2: ALP 284/6 (ALP lead by 41)``"""
+    score = (f"{day['runs']} all out" if day["all_out"] else
+             f"{day['runs']}/{day['wickets']}" + (" dec" if day["declared"] else ""))
+    return f"Stumps, Day {day['day']}: {day['code']} {score} ({day['situation']})"
+
+
+def headline(state, report):
+    """The spell in one sentence."""
+    codes = [t["code"] for t in state["teams"]]
+    bat, bowl = codes[report["bat"]], codes[1 - report["bat"]]
+    overs, runs, wickets = len(report["overs"]), report["runs"], report["wickets"]
+    if report["innings_end"] == "declared":
+        return f"{bat} declare"
+    if not overs:
+        return "No play"
+    if report["innings_end"] == "all out":
+        return f"{bat} are bowled out"
+    if report["innings_end"] == "won":
+        return f"{bat} get home"
+    kinds = {e["k"] for e in report["events"]}
+    rate = runs / overs
+    if "hat" in kinds:
+        return "A hat-trick turns the match"
+    if wickets >= 3:
+        return f"{bat} are collapsing"
+    if wickets == 2:
+        return f"Two quick wickets, {bowl} on top"
+    if "hundred" in kinds:
+        return "A century to remember"
+    par = D.PACE[D.per_day(state["fmt"])]["rate"]
+    if wickets == 1:
+        return "A wicket, but the runs keep coming" if rate > 1.25 * par else f"{bowl} strike"
+    if "drop" in kinds:
+        return "A let-off that could cost plenty"
+    if rate >= 1.4 * par:
+        return f"{bat} cut loose"
+    if rate <= 0.6 * par:
+        return "Hard, patient Test cricket"
+    return f"{bat} dig in and build" if rate < par else f"{bat} on top"

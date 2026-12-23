@@ -1,3 +1,18 @@
+## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (IN PROGRESS on the branch)
+- Branch `claude/youthful-wright-ckemfj`. Not on `main`, no pull request.
+- **Why.** The owner asked for "a classic test too", 30, 40, 50 or 60 overs a day, "proper Test match vibes" and a "proper Test match simulation engine".
+- **Plan.** (1) one new five-day engine behind `/sim Test` [DONE]; (2) `/test [30|40|50|60] @user` and `/ctest`, played spell by spell with the Mini Test's clock, `/rcl`, `/endmatch`, championship and cards [NEXT]; (3) win/draw/loss bar for the new lengths; (4) Stumps card, poster, naming (the five-day game is "Classic Test", so the 10-over `/mtest 10` becomes "Major Test"; its key stays `classic`); (5) menus, guide, full regression.
+- **Done, step 1.**
+  - `services/fiveday_rules.py` (new): clock, breaks, pace per day length, pitches, tempos, plans. Every number is here.
+  - `services/fiveday_match.py` (new): the match. Same state and archive as `mtest_match`, own ball loop on the Conditions Engine. `set_field` (fielding captain) then `play_spell` (batting captain) bowls until a break, two wickets, the new ball, rain or the end of the innings, and returns a report. Reviews, drops, nightwatchman, declarations, follow-on, bad light, shaking hands. Running out of time is always a draw.
+  - `services/fiveday_story.py` (new): the words. `services/fiveday_captain.py` (new): AI captains. `services/fiveday_sim.py` (new): plays a `/sim Test` and returns the result shape the old engine did, plus `overs_a_day` and `sessions`.
+  - `services/mtest_form.py`: meters for `day*` formats, a second stage of tiredness for them, `rest_side`. `services/mtest_match.py`: `_close_innings` and `_result` are now `close_innings` and `finish`; `services/mtest_rules.py`: `spec`, `known`, `side_overs` read both kinds.
+  - `engine/sim/match.py`: the old Test path is gone, with its config (`formats.Test`, `situation.saveMatch`, Test rain). `handlers/sim.py`, `services/sim_long.py`, `tools/sim_match.py`: overs a day, session winners.
+  - `tools/calibrate_fiveday.py` (new): whole matches with real cards; `--tempos`, `--plans`.
+- **Balance** (220 matches a length): first innings 167 / 212 / 260 / 291 / 367 at 30 / 40 / 50 / 60 / 90 overs a day, draws 15 / 15 / 16 / 15 / 11%, batting first wins 47 to 54%. No fixed tempo or plan beats a captain who reads the match.
+- **Checks.** `python3 -m pytest --asyncio-mode=auto -q <file>`, each file alone: `test_fiveday_match` 57, `test_sim_engine` 66, `test_sim_long` 46, `test_mtest_match` 30, `test_mtest_form` 18, `test_mtest_play` 30, `test_mtest_graphics` 14, `test_match_guide` 9: all pass. Seeded T20, ODI, Hundred, ISPL, 3TC and `/sim` T20/ODI output is identical before and after; so are 75 seeded Mini, 10-over and Grand Tests.
+- **Next step:** `handlers/fiveday_play.py`, on top of `handlers/mtest_play.py`.
+
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)
 - Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. No new pull request.
 - **Why.** The owner asked for a different Test simulation with a confidence meter and bowler fatigue like Real Cricket 20, "but better". Tests only; no other format changes.

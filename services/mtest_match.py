@@ -53,7 +53,7 @@ def build_team(team_id, user_id, user_tg, name, xi, *, code="", emoji="🏏", ca
 def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Hard", stadium=None,
                 conditions=None, is_private=False, rng_seed=None):
     """``teams`` is ``[batting first, bowling first]``, after the toss."""
-    if fmt not in R.FORMATS:
+    if not R.known(fmt):
         raise ValueError(f"Unknown Test format {fmt!r}.")
     if len(teams) != 2 or any(len(t["xi"]) != 11 for t in teams):
         raise ValueError("A Test needs two teams of eleven.")
@@ -63,7 +63,7 @@ def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Hard", stadium=Non
         # Day cricket: evening dew has no place in it.
         conditions = {k: v for k, v in conditions.items() if not k.startswith("dew")}
     return {
-        "mode": MODE, "match_id": match_id, "fmt": fmt, "overs": R.spec(fmt)["overs"],
+        "mode": MODE, "match_id": match_id, "fmt": fmt, "overs": R.spec(fmt).get("overs"),
         "teams": list(teams), "chat_id": chat_id, "is_private": is_private,
         "pitch_type": pitch_type or "Hard", "stadium": stadium, "conditions": conditions,
         "rng_seed": rng_seed, "engine_version": cm.ENGINE_VERSION,
@@ -161,7 +161,7 @@ def innings_label(state, n=None):
 
 # ── innings lifecycle ────────────────────────────────────────────────
 
-def _balls_faced(state, idx):
+def balls_faced(state, idx):
     """``{roster id: balls}`` a team has faced in finished innings."""
     out = {}
     for inn in state["archive"]:
@@ -195,7 +195,7 @@ def start_innings(state):
     view["mtest"] = {
         "fmt": state["fmt"], "innings": n, "draw": False, "new_ball_at": 0,
         "balls_before": state["overs_used"] * 6,
-        "bat_before": _balls_faced(state, bat_i),
+        "bat_before": balls_faced(state, bat_i),
     }
     F.open_innings(state, view, bat_i, bowl_i)
     if n == R.INNINGS:
@@ -224,7 +224,7 @@ def play_over(state, bowler, bat_approach, bowl_approach):
     if _record_days(state, before):
         F.overnight(view)
     if passed or cm.is_innings_over(view):
-        _close_innings(state)
+        close_innings(state)
     else:
         state["next_action"] = A_PICK_CIPL_BOWLER
     return summary
@@ -242,8 +242,14 @@ def _record_days(state, before):
     return done > R.days_done(state["fmt"], before)
 
 
-def _close_innings(state, *, declared=False):
+def close_innings(state, *, declared=False, drew=None, rest=F.INNINGS_REST):
+    """File the innings in progress and move on: next innings, choice or result.
+
+    ``drew``: the side batting last can no longer win, so it saves the match
+    unless it was bowled out. Left out, it is whether that captain called it.
+    """
     view = state["view"]
+    drew = view["mtest"]["draw"] if drew is None else drew
     n = state["innings_no"]
     balls = cm.balls_bowled(view)
     used = -(-balls // 6)
@@ -260,10 +266,9 @@ def _close_innings(state, *, declared=False):
         wickets=view["total_wickets"], balls=balls, overs=cm.format_overs(view),
         max_overs=view["overs"], declared=declared,
         all_out=view["total_wickets"] >= view["wicket_limit"]))
-    F.close_innings(state, view, batting_idx(state), bowling_idx(state))
-    drew = view["mtest"]["draw"]
+    F.close_innings(state, view, batting_idx(state), bowling_idx(state), rest)
     if n == R.INNINGS:
-        _finish(state, drew)
+        _settle_last(state, drew)
         return
     state["view"] = None
     state["overs_used"] += used
@@ -276,12 +281,12 @@ def _close_innings(state, *, declared=False):
         behind = -lead(state, batted)
         # Level at this point still needs one run, so the last innings is played.
         if behind > 0:
-            _result(state, INNINGS_WIN, 1 - batted, behind)
+            finish(state, INNINGS_WIN, 1 - batted, behind)
             return
     state["next_action"] = A_BREAK
 
 
-def _finish(state, drew):
+def _settle_last(state, drew):
     """Settle the last innings. The view is kept until the score is read."""
     inn = state["archive"][-1]
     chasing, short = inn["bat"], target(state) - 1 - state["view"]["total_runs"]
@@ -290,20 +295,21 @@ def _finish(state, drew):
     if drew:
         # Shut out, a side can no longer win, but it hasn't lost from in front.
         if inn["all_out"] and short > 0:
-            _result(state, RUNS, 1 - chasing, short)
+            finish(state, RUNS, 1 - chasing, short)
         elif inn["all_out"] and short == 0:
-            _result(state, TIE)
+            finish(state, TIE)
         else:
-            _result(state, DRAW)
+            finish(state, DRAW)
     elif short < 0:
-        _result(state, WICKETS, chasing, R.spec(state["fmt"])["wickets"] - inn["wickets"])
+        finish(state, WICKETS, chasing, R.spec(state["fmt"])["wickets"] - inn["wickets"])
     elif short == 0:
-        _result(state, TIE)
+        finish(state, TIE)
     else:
-        _result(state, RUNS, 1 - chasing, short)
+        finish(state, RUNS, 1 - chasing, short)
 
 
-def _result(state, kind, winner=None, margin=0):
+def finish(state, kind, winner=None, margin=0):
+    """End the match with this result."""
     if kind == DRAW:
         text = "Match drawn"
     elif kind == TIE:
@@ -336,7 +342,7 @@ def declare(state):
         raise ValueError("You can declare between overs, after batting at least one "
                          "over, in any innings but the last.")
     state["declared"].append(state["innings_no"])
-    _close_innings(state, declared=True)
+    close_innings(state, declared=True)
 
 
 def can_play_for_draw(state):

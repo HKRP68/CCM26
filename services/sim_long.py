@@ -2,10 +2,11 @@
 
 The short-format /sim (services.sim_match) is tuned for T20 scoring and
 collapses sides over 50 overs. ``engine.sim.match`` is built for the long
-game: two new balls and death overs in an ODI; sessions, 80-over new balls,
-spell limits, follow-ons, declarations, rain, bad light and teams batting out
-time for a draw in a Test. This module feeds it the /sim XIs and turns its
-result into the Telegram messages and JSON feed the handler sends.
+game, with two new balls and death overs in an ODI. A Test goes on to
+``services.fiveday_sim``: five days of 30 to 90 overs, sessions, new balls,
+follow-ons, declarations, rain, bad light and teams batting out time for a
+draw. This module feeds them the /sim XIs and turns the result into the
+Telegram messages and JSON feed the handler sends.
 
 Pure (no Telegram / asyncio / DB), like services.sim_match.
 """
@@ -49,7 +50,8 @@ def simulate_long_match(home_xi, away_xi, home_name, away_name, fmt_key,
 
     ``overs`` shortens a limited-overs match — ``/sim 35`` plays 35 overs a
     side under ODI rules, with the engine scaling the bowling quota and the
-    phases from it. ``None`` plays the format's own length. Ignored for a Test.
+    phases from it. For a Test it is the overs in a day. ``None`` plays the
+    format's own length.
 
     Returns ``engine.sim.report.build_result``'s dict plus ``potm`` (a name)
     and ``potm_team``. The toss is the engine's own: the winner reads the
@@ -64,7 +66,7 @@ def simulate_long_match(home_xi, away_xi, home_name, away_name, fmt_key,
         pitch=pitch,
         stadium=stadium if stadium is not None else _pick_stadium(),
         seed=seed if seed is not None else random.getrandbits(48),
-        overs=(int(overs) if overs and fmt_key != "Test" else None),
+        overs=int(overs) if overs else None,
     )
     res = simulate_match(setup)
     res["potm"], res["potm_team"] = player_of_the_match(res)
@@ -162,6 +164,8 @@ def render_match_setup(res, pitch_description=""):
     where = ", ".join(x for x in (st.get("city"), st.get("country")) if x)
     if res["format"] == "Test":
         title = "Test match (5 days)"
+        if res.get("overs_a_day"):
+            title += f", {res['overs_a_day']} overs a day"
         light = "day/night, pink ball" if t.get("day_night") else "red ball"
     else:
         overs = res["innings"][0].get("max_overs") if res.get("innings") else None
@@ -182,12 +186,26 @@ def render_match_setup(res, pitch_description=""):
 
 
 def render_stumps(res):
-    """Day-by-day close-of-play reports for a Test ('' when there are none)."""
+    """Day-by-day close-of-play reports for a Test ('' when there are none).
+
+    Under each day, who won its sessions: a Test is won an hour at a time.
+    """
     stumps = res.get("stumps") or []
     if not stumps:
         return ""
-    return ("🌇 <b>CLOSE OF PLAY</b>\n"
-            + "\n".join(f"• {_esc(s['text'])}" for s in stumps))
+    lines = ["🌇 <b>CLOSE OF PLAY</b>"]
+    for day in stumps:
+        lines.append(f"• {_esc(day['text'])}")
+        sessions = [s for s in res.get("sessions") or [] if s["day"] == day["day"]]
+        if sessions:
+            lines.append(f"   <i>{_esc(' · '.join(_session_verdict(s) for s in sessions))}</i>")
+    return "\n".join(lines)
+
+
+def _session_verdict(session):
+    if session["washed"]:
+        return f"{session['name']}: washed out"
+    return f"{session['name']}: {session['winner'] or 'even'}"
 
 
 def render_long_result(res):
@@ -500,7 +518,9 @@ def long_feed_payload(res, home_name, away_name, pitch_description=""):
         "teams": {"home": home_name, "away": away_name},
         "result": res["result"]["text"],
         "player_of_the_match": res.get("potm"),
+        "overs_a_day": res.get("overs_a_day"),
         "stumps": res.get("stumps") or [],
+        "sessions": res.get("sessions") or [],
         "rain": res.get("rain") or [],
         "turning_points": res.get("turning_points") or [],
         "innings": [

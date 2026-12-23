@@ -427,30 +427,6 @@ def test_test_innings_carry_the_new_ball_and_sessions():
         assert any("New ball taken" in l for l in lines)
 
 
-def test_test_bowlers_rest_after_their_spell_across_alternating_overs(monkeypatch):
-    from engine.sim.match import _Innings, _Match
-
-    cfg = sim_config.build(override={"formats": {"Test": {"maxSpellOvers": {"pace": 2}}},
-                                    "drama": {"dramaSlider": 0}}, local_path="")
-    a, b = _xi("A", 80, 80), _xi("B", 80, 50)
-    for player in b.players[:2]:
-        player.update(pace=100, swing=100, seam=100, accuracy=100)
-    match = _Match(MatchSetup(fmt="Test", team1=a, team2=b, seed=5, commentary=False), cfg)
-    inn = _Innings(1, a, b, cfg)
-    match.innings.append(inn)
-    ball = ball_aging.new_ball()
-    holder = {"A": ball, "B": ball}
-    monkeypatch.setattr(outcome, "resolve", lambda *a, **kw: outcome.BallResult("Dot"))
-
-    bowled = []
-    for over in range(8):
-        match.play_over(inn, over, holder)
-        bowled.append(inn.prev_bowler)
-    assert bowled[:2] == bowled[2:4]
-    assert set(bowled[:2]).isdisjoint(bowled[4:6])
-    assert bowled[6:8] == bowled[:2]
-
-
 def test_rain_reshapes_but_never_abandons():
     wet = sim_config.build(override={"weather": {"rain": {"basePerOverProb": 0.05}}}, local_path="")
     seen = 0
@@ -587,7 +563,7 @@ def test_no_ball_boundaries_count_for_the_batter(monkeypatch):
     assert opener["fours"] >= 1
 
 
-@pytest.mark.parametrize("fmt", ["T20", "ODI", "Test"])
+@pytest.mark.parametrize("fmt", ["T20", "ODI"])
 def test_no_ball_free_hit_persists_until_a_legal_delivery(monkeypatch, fmt):
     from engine.sim.match import _Innings, _Match
 
@@ -613,9 +589,8 @@ def test_no_ball_free_hit_persists_until_a_legal_delivery(monkeypatch, fmt):
     ball = ball_aging.new_ball()
     match.play_over(inn, 0, {"A": ball, "B": ball})
 
-    has_free_hit = fmt != "Test"
-    assert seen == [False] + [has_free_hit] * 3 + [False] * 5
-    assert sum("FREE HIT" in line for line in inn.lines) == 3 * has_free_hit
+    assert seen == [False] + [True] * 3 + [False] * 5
+    assert sum("FREE HIT" in line for line in inn.lines) == 3
     assert inn.legal_balls == 6 and inn.extras == 4
 
 
@@ -645,28 +620,6 @@ def test_chase_clock_starts_when_the_first_innings_ended():
     full, _ = hook.conditions_for(state, 0, 2, c)
     early, _ = hook.conditions_for(dict(state, inn1_balls=60), 0, 2, c)
     assert early.hour < full.hour
-
-
-def test_level_follow_on_leaves_one_run_to_chase(monkeypatch):
-    from engine.sim import match as match_mod
-
-    # Scripted innings totals: 400, 150 (follow-on enforced), 250 → level.
-    totals = iter([400, 150, 250, 1])
-
-    def fake_play(self, inn, lead_before):
-        inn.runs = next(totals)
-        inn.wkts = 10
-        inn.all_out = True
-        if inn.target is not None and inn.runs >= inn.target:
-            inn.all_out, inn.wkts = False, 0
-
-    monkeypatch.setattr(match_mod._Match, "play_test_innings", fake_play)
-    forced = sim_config.build(override={"formats": {"Test": {"followOnOptional": False}}}, local_path="")
-    res = simulate_match(MatchSetup(fmt="Test", team1=_xi("A", 80, 80), team2=_xi("B", 80, 80),
-                                    seed=1, commentary=False), forced)
-    assert len(res["innings"]) == 4
-    assert res["innings"][3]["target"] == 1
-    assert res["result"]["margin"] != "draw"
 
 
 def _rows(country, n_bat, n_bowl):

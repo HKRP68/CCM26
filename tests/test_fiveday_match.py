@@ -1,0 +1,602 @@
+"""The five-day Test engine: the clock, the cricket, the results, the captains."""
+
+import json
+import random
+from collections import Counter
+
+import pytest
+
+from engine.sim import outcome
+from engine.sim.models import Weather
+from services import cipl_match as cm
+from services import fiveday_captain as C
+from services import fiveday_match as T
+from services import fiveday_rules as D
+from services import fiveday_story as story
+from services import mtest_form as F
+from services import mtest_match as M
+
+#: The two all-rounders and three bowlers, at 6 to 10 in the order.
+STYLES = ("Right arm off break", "Left arm medium fast", "Right arm fast", "Right arm leg break",
+          "Right arm fast medium")
+DRY_SKY = Weather(cloud_cover=10, humidity=40, rain_chance=0, temperature_c=24, wind_kph=8)
+WET_SKY = Weather(cloud_cover=95, humidity=90, rain_chance=100, temperature_c=16, wind_kph=8)
+
+
+def xi(base, level=82):
+    out = []
+    for i in range(11):
+        kind = ("Wicketkeeper" if i == 5 else "Batsman" if i < 6 else
+                "All-rounder" if i < 8 else "Bowler")
+        bat, bowl = (level, 35) if i < 6 else (level - 5, level - 4) if i < 8 else (42, level)
+        out.append({"roster_id": base + i, "name": f"P{base + i}", "category": kind,
+                    "rating": level, "bat_rating": bat - i % 3, "bowl_rating": bowl,
+                    "bowl_style": STYLES[i - 6] if i > 5 else "", "bat_hand": "Right"})
+    return out
+
+
+def new(per_day=30, seed=1, *, sky=DRY_SKY, levels=(82, 82), **options):
+    teams = [M.build_team(i + 1, i + 1, i + 1, name, xi(100 * (i + 1), levels[i]), code=name[:3].upper())
+             for i, name in enumerate(("Alpha", "Bravo"))]
+    options.setdefault("pitch_type", "Even")
+    return T.build_state(1, D.key_for(per_day), teams, 1, rng_seed=seed, sky=sky,
+                         day_night=options.pop("day_night", False), **options)
+
+
+def opened(per_day=30, seed=1, **options):
+    state = new(per_day, seed, **options)
+    return state, T.start_innings(state)
+
+
+def spell(state, tempo="steady", plan="balanced", new_ball=False, **options):
+    T.set_field(state, C.suggest_bowlers(state), plan, new_ball)
+    return T.play_spell(state, tempo, **options)
+
+
+def give_innings(state, runs, wickets=10):
+    """Close the innings in progress on a chosen score."""
+    view = T.start_innings(state)
+    view["total_runs"], view["total_wickets"] = runs, wickets
+    T._end_innings(state, view)
+
+
+def every_ball(monkeypatch, *results):
+    """Script ``outcome.resolve``: these balls, then dots for ever."""
+    balls = iter(results)
+    monkeypatch.setattr(outcome, "resolve",
+                        lambda *a, **k: next(balls, None) or outcome.BallResult("Dot"))
+
+
+def wicket(kind="Bowled"):
+    return outcome.BallResult("Wicket", wicket_type=kind)
+
+
+# ── the clock ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("n", D.PACE)
+def test_a_day_is_six_spells_and_adds_up(n):
+    for day in range(1, D.DAYS):
+        ends = D.marks(n, day)
+        assert len(ends) == 6 and ends[-1] == n
+        assert [ends[1], ends[3], ends[5]] == D.session_marks(n)
+        sizes = [b - a for a, b in zip([0, *ends], ends)]
+        assert max(sizes) - min(sizes) <= 1
+    last = D.marks(n, D.DAYS)
+    assert last[-1] == n and len(last) == 8            # the last evening is cut finer
+    assert sorted(last) == last and len(set(last)) == 8
+
+
+def test_every_break_has_its_name():
+    assert [D.break_name(1, i) for i in range(6)] == [
+        "Drinks", "Lunch", "Drinks", "Tea", "Drinks", "Stumps"]
+    assert D.break_name(1, 3, night=True) == "Dinner"
+    assert D.break_name(D.DAYS, 5) == "The last hour" and D.break_name(D.DAYS, 7) == "Stumps"
+
+
+@pytest.mark.parametrize("n,due", [(30, 27), (40, 36), (50, 44), (60, 53), (90, 80)])
+def test_the_new_ball_comes_after_the_same_share_of_a_day(n, due):
+    assert D.new_ball_due(n) == due
+
+
+def test_a_day_ends_at_stumps_and_the_next_begins_fresh(monkeypatch):
+    every_ball(monkeypatch)
+    state, view = opened()
+    stops = []
+    while state["clock"]["day"] == 1:
+        stops.append(spell(state)["stop"])
+    # Bowled all day by one side, 30 overs also bring the second new ball.
+    assert stops == ["Drinks", "Lunch", "Drinks", "Tea", "Drinks", "new ball", "Stumps"]
+    assert state["clock"] == {"day": 2, "pos": 0}
+    assert state["days"][0]["day"] == 1 and view["current_over"] == 31
+    assert [s["name"] for s in state["sessions"]] == ["Morning", "Afternoon", "Evening"]
+
+
+def test_two_quick_wickets_bring_the_captains_back(monkeypatch):
+    every_ball(monkeypatch, wicket(), wicket())
+    state, _ = opened(60)
+    report = spell(state)
+    assert report["stop"] == "wickets" and len(report["overs"]) == 1
+    assert T.spell_left(state) == 9 and not T.opening_of_spell(state)
+
+
+def test_a_change_of_innings_costs_time_and_a_lone_over_is_not_played(monkeypatch):
+    every_ball(monkeypatch, *[wicket()] * 10)
+    state, _ = opened(30)
+    state["clock"]["pos"] = 1
+    report = spell(state)
+    while state["innings_no"] == 1:
+        report = spell(state)
+    assert report["innings_end"] == "all out"
+    # Two overs of cricket and one for the change leave one before Drinks: gone.
+    assert state["clock"]["pos"] == 5 and state["archive"][0]["overs"] == "1.4"
+
+
+# ── results ──────────────────────────────────────────────────────────
+
+def test_a_side_that_runs_out_of_time_draws_even_with_its_last_over(monkeypatch):
+    every_ball(monkeypatch)
+    state = new()
+    give_innings(state, 100), give_innings(state, 90), give_innings(state, 100)
+    T.start_innings(state)
+    state["clock"] = {"day": 5, "pos": 28}
+    report = spell(state)
+    assert report["innings_end"] == "time"
+    assert state["result"]["kind"] == M.DRAW and len(state["archive"]) == 4
+
+
+def test_time_saves_a_side_still_behind_after_following_on(monkeypatch):
+    every_ball(monkeypatch)
+    state = new()
+    give_innings(state, 400), give_innings(state, 100)
+    M.choose_follow_on(state, True)
+    T.start_innings(state)
+    state["clock"] = {"day": 5, "pos": 28}
+    spell(state)
+    assert state["result"]["kind"] == M.DRAW and state["result"]["winner"] is None
+
+
+def test_level_scores_at_stumps_on_day_five_are_a_draw_not_a_tie(monkeypatch):
+    every_ball(monkeypatch)
+    state = new()
+    give_innings(state, 100), give_innings(state, 90), give_innings(state, 100)
+    view = T.start_innings(state)
+    view["total_runs"] = view["target"] - 1
+    state["clock"] = {"day": 5, "pos": 28}
+    spell(state)
+    assert state["result"]["kind"] == M.DRAW
+
+
+def test_level_scores_all_out_are_a_tie(monkeypatch):
+    every_ball(monkeypatch, wicket())
+    state = new()
+    give_innings(state, 100), give_innings(state, 90), give_innings(state, 100)
+    view = T.start_innings(state)
+    view.update(total_runs=view["target"] - 1, total_wickets=9, next_batsman_idx=11)
+    spell(state)
+    assert state["result"]["kind"] == M.TIE
+
+
+def test_level_after_a_follow_on_still_needs_one_run():
+    state = new()
+    give_innings(state, 400), give_innings(state, 150)
+    M.choose_follow_on(state, True)
+    give_innings(state, 250)
+    view = T.start_innings(state)
+    assert state["innings_no"] == 4 and view["target"] == 1
+
+
+def test_an_innings_win():
+    state = new()
+    give_innings(state, 400), give_innings(state, 150)
+    assert state["next_action"] == M.A_FOLLOW_ON
+    M.choose_follow_on(state, True)
+    give_innings(state, 100)
+    assert state["result"]["text"] == "Alpha win by an innings and 150 runs"
+
+
+def test_the_target_ends_the_match_on_the_spot(monkeypatch):
+    every_ball(monkeypatch, outcome.BallResult("Four", runs=4))
+    state = new()
+    give_innings(state, 100), give_innings(state, 99), give_innings(state, 2)
+    T.start_innings(state)
+    report = spell(state)
+    assert report["innings_end"] == "won" and state["result"]["text"] == "Bravo win by 10 wickets"
+    assert state["archive"][-1]["balls"] == 1
+
+
+def test_a_draw_can_only_be_agreed_in_the_last_session():
+    state, _ = opened()
+    for clock, allowed in (({"day": 5, "pos": 19}, False), ({"day": 4, "pos": 29}, False),
+                           ({"day": 5, "pos": 20}, True)):
+        state["clock"] = clock
+        assert T.can_shake(state) is allowed
+    T.shake_hands(state)
+    assert state["result"]["kind"] == M.DRAW
+    with pytest.raises(ValueError):
+        T.shake_hands(state)
+
+
+@pytest.mark.parametrize("n", D.PACE)
+def test_whole_matches_keep_an_honest_book(n):
+    """Every run, wicket, ball and over of a few matches has to add up."""
+    for seed in range(6):
+        state = new(n, seed, sky=None)
+        last = {}
+        while not M.is_completed(state):
+            view, before = state["view"], (state["innings_no"], (state["view"] or {}).get("last_bowler"))
+            report = C.step(state)
+            if report and report["overs"] and before[0] == report["innings"] and view:
+                assert report["bowlers"][0] != before[1], "two overs running"
+                assert len(report["overs"]) <= max(D.marks(n, 1)[0], n // 6 + 1)
+            last = report or last
+        for inn in state["archive"]:
+            bat, bowl = inn["bat_stats"].values(), inn["bowl_stats"].values()
+            assert sum(s["runs"] for s in bat) + inn["extras_total"] == inn["runs"]
+            assert sum(s["balls"] for s in bowl) == inn["balls"]
+            assert sum(inn["over_runs"]) == inn["runs"] and sum(inn["over_wkts"]) == inn["wickets"]
+            assert len(inn["fow"]) == inn["wickets"] == sum(s["out"] for s in bat)
+            assert sum(s["wickets"] for s in bowl) <= inn["wickets"] <= 10
+            assert sum(p["runs"] for p in inn["partnership_history"]) == inn["runs"]
+            assert all(s.get("dismissal") for s in bat if s["out"])
+        bowled = sum(-(-inn["balls"] // 6) for inn in state["archive"])
+        assert bowled + state["lost"] <= D.DAYS * n
+        assert sum(s["overs"] for s in state["sessions"]) + state["session"]["overs"] == bowled
+        assert state["result"]["text"]
+
+
+def test_a_restart_at_any_moment_changes_nothing():
+    whole, saved = new(40, 9, sky=None), new(40, 9, sky=None)
+    list(C.play_out(whole))
+    while not M.is_completed(saved):
+        saved = json.loads(json.dumps(saved))
+        if saved["view"] is not None and not C.should_declare(saved):
+            T.set_field(saved, *C.field(saved))
+            saved = json.loads(json.dumps(saved))      # between the two captains
+            T.play_spell(saved, C.tempo(saved), night_watch=C.night_watch(saved))
+        else:
+            C.step(saved)
+    assert json.dumps(saved, sort_keys=True) == json.dumps(whole, sort_keys=True)
+
+
+# ── the field and the ball ───────────────────────────────────────────
+
+def test_the_field_is_set_before_the_batting_side_answers():
+    state, view = opened()
+    with pytest.raises(ValueError):
+        T.play_spell(state)
+    pair = C.suggest_bowlers(state)
+    for bad in ((pair[0], pair[0]), (pair[0], T._id(story.keeper(view))), (pair[0], "nobody")):
+        with pytest.raises(ValueError):
+            T.set_field(state, bad)
+    with pytest.raises(ValueError):
+        T.set_field(state, pair, "underarm")
+    assert M.actor_idx(state) == 1
+    T.set_field(state, pair, "attack")
+    assert M.actor_idx(state) == 0
+    with pytest.raises(ValueError):
+        T.play_spell(state, "reverse sweep everything")
+    T.play_spell(state, "steady")
+    assert M.actor_idx(state) == 1 and view["field"] is None
+
+
+def test_the_new_ball_is_offered_once_and_taken_when_asked(monkeypatch):
+    every_ball(monkeypatch)
+    state, view = opened(30)
+    offers = 0
+    while view["current_over"] < 40:
+        report = spell(state)
+        offers += report["stop"] == "new ball"
+    assert offers == 1 and view["ball"]["number"] == 1 and T.new_ball_due(view)
+    report = spell(state, new_ball=True)
+    assert view["ball"]["number"] == 2 and not T.new_ball_due(view)
+    assert report["events"][0]["text"] == "The new ball is taken"
+    assert T.ball_overs(view) == len(report["overs"])
+
+
+def test_the_new_ball_cannot_be_taken_early():
+    state, view = opened()
+    spell(state, new_ball=True)
+    assert view["ball"]["number"] == 1
+
+
+def test_a_no_ball_gives_no_free_hit_in_a_test(monkeypatch):
+    seen, balls = [], iter([outcome.BallResult("Extras", extra_type="No Ball", extra_runs=1, legal=False)])
+
+    def resolve(*args, **kwargs):
+        seen.append(kwargs.get("free_hit", False))
+        return next(balls, None) or outcome.BallResult("Dot")
+
+    monkeypatch.setattr(outcome, "resolve", resolve)
+    state, view = opened()
+    spell(state)
+    assert not any(seen) and view["extras_total"] == 1
+
+
+def test_extras_and_the_strike(monkeypatch):
+    ball = outcome.BallResult
+    every_ball(monkeypatch,
+               ball("Extras", extra_type="Wide", extra_runs=2, legal=False),            # they ran one
+               ball("Extras", runs=1, extra_type="No Ball", extra_runs=1, legal=False),  # and back
+               ball("Extras", extra_type="Leg Bye", extra_runs=1),
+               ball("Three", runs=3))
+    state, view = opened()
+    first, second = (T._id(p) for p in view["batting_order"][:2])
+    T.set_field(state, C.suggest_bowlers(state))
+    bowler = view["field"]["bowlers"][0]
+    T.play_spell(state)
+    bat, bowl = view["bat_stats"], view["bowl_stats"][bowler]
+    assert view["total_runs"] == 8 and view["extras_total"] == 4
+    assert bat[second]["runs"] + bat[first]["runs"] == 4
+    assert bowl["runs"] == 7, "leg byes are not the bowler's fault"
+
+
+def test_fielders_stand_where_they_should():
+    state, view = opened()
+    rng, gloves = T.SimRng(3), T._id(story.keeper(view))
+    for rid, spin in ((T._id(view["bowl_xi"][8]), False), (T._id(view["bowl_xi"][6]), True)):
+        for plan in D.PLANS:
+            for tempo in D.TEMPOS:
+                for _ in range(60):
+                    post, who = story.catch(view, rid, spin, plan, tempo, rng)
+                    assert (T._id(who) == rid) == (post == "bowler")
+                    assert (T._id(who) == gloves) == (post == "keeper")
+                    assert 0 < story.drop_chance(post, who) < 0.5
+
+
+def test_big_hitting_finds_the_deep_and_blocking_finds_the_close_catchers():
+    state, view = opened()
+    rid = T._id(view["bowl_xi"][8])
+    deep = {}
+    for tempo in D.TEMPOS:
+        rng = T.SimRng("deep")
+        posts = Counter(story.catch(view, rid, False, "balanced", tempo, rng)[0] for _ in range(1500))
+        deep[tempo] = sum(posts[p] for p in story._DEEP) / 1500
+    assert deep["dig"] < deep["steady"] < deep["positive"] < deep["attack"]
+
+
+def test_reviews_run_out():
+    state, view = opened()
+    view["reviews"] = 0
+    x, rng = T.setting(state), T.SimRng(1)
+    rid = T._id(view["bowl_xi"][8])
+    report = T._open_report(state, [rid], "balanced", "steady")
+    fs = T.factors.compose(T.conditions(state, x), T.BallState(**view["ball"]), x.cfg, bowler=x.bowl[rid])
+    for _ in range(80):
+        out = T._dismissal(state, x, wicket("LBW"), rid, "balanced", "steady", fs, rng, "0.1", report)
+        assert out and out["credit"]
+    assert not report["events"] and view["reviews"] == 0
+
+
+# ── choices matter ───────────────────────────────────────────────────
+
+def _odds(state, plan, tempo, batter=0):
+    x, view = T.setting(state), state["view"]
+    bowler = x.bowl[T._id(view["bowl_xi"][8])]
+    fs = T.factors.compose(T.conditions(state, x), T.BallState(**view["ball"]), x.cfg, bowler=bowler)
+    return T.odds(x, fs, x.bat[T._id(view["batting_order"][batter])], bowler, plan, tempo)[0]
+
+
+def test_tempo_and_plan_push_the_odds_the_way_they_say():
+    state, _ = opened()
+    by_tempo = [_odds(state, "balanced", t) for t in D.TEMPOS]
+    for bucket in ("Wicket", "Four", "Six"):
+        assert [o[bucket] for o in by_tempo] == sorted(o[bucket] for o in by_tempo)
+    attack, balanced, contain = (_odds(state, p, "steady") for p in ("attack", "balanced", "contain"))
+    assert attack["Wicket"] > balanced["Wicket"] > contain["Wicket"]
+    assert attack["Four"] > balanced["Four"] > contain["Four"]
+    # Swinging at a field on the rope is worse than at one in the slips.
+    risk = lambda plan: _odds(state, plan, "attack")["Wicket"] / _odds(state, plan, "steady")["Wicket"]
+    assert risk("contain") > risk("attack")
+
+
+def test_confidence_decides_what_a_choice_is_worth():
+    """Attack with a settled pair, dig in with a nervy one, and field to match."""
+    state, view = opened()
+    x = T.setting(state)
+    bowler, batter = x.bowl[T._id(view["bowl_xi"][8])], x.bat[T._id(view["batting_order"][0])]
+    fs = T.factors.compose(T.conditions(state, x), T.BallState(**view["ball"]), x.cfg, bowler=bowler)
+    wickets = lambda plan, tempo, calm: T.odds(x, fs, batter, bowler, plan, tempo, calm)[0]["Wicket"]
+    cost = lambda plan, tempo, calm: wickets(plan, tempo, calm) / wickets("balanced", "steady", calm)
+    assert 1 < cost("balanced", "attack", 85) < cost("balanced", "attack", 45) < cost("balanced", "attack", 15)
+    assert cost("balanced", "dig", 15) < cost("balanced", "dig", 45) < cost("balanced", "dig", 85) < 1
+    assert cost("attack", "steady", 15) > cost("attack", "steady", 85) > 1
+    assert cost("contain", "steady", 15) < cost("contain", "steady", 85) < 1
+
+
+@pytest.mark.parametrize("pitch,low,high", [("Dusty", 1.3, 3.0), ("Dry", 1.1, 2.5), ("Even", 0.8, 1.3),
+                                            ("Flat", 0.8, 1.3), ("Green", 0.3, 0.8)])
+def test_no_pitch_makes_one_kind_of_bowler_unplayable(pitch, low, high):
+    """Spin rules a dust bowl and pace a green top, but never by six to one."""
+    for day in (1, 3, 5):
+        state, view = opened(90, pitch_type=pitch)
+        state["clock"], view["ball"]["overs_old"] = {"day": day, "pos": 15}, 30
+        for player in view["bowl_xi"]:
+            player["bowl_rating"] = 82
+        scores = C.bowler_scores(state)
+        spin = scores[T._id(view["bowl_xi"][6])]
+        pace = (scores[T._id(view["bowl_xi"][7])] + scores[T._id(view["bowl_xi"][8])]) / 2
+        assert low <= spin / pace <= high, (pitch, day, spin / pace)
+
+
+def test_a_bowler_bowled_into_the_ground_is_no_use():
+    state, view = opened()
+    rid = T._id(view["bowl_xi"][8])
+    sid = T._id(view["batting_order"][0])
+
+    def chance(legs):
+        view["mtest"]["stamina"] = {rid: legs}
+        return T._with_form(view, dict.fromkeys(T.D.base_odds(30), 1.0), sid, rid)["Wicket"]
+
+    assert chance(100) == chance(70) > chance(45) > chance(20) > chance(5) > 0
+    assert chance(5) < 0.55 * chance(100)
+
+
+def test_captains_rest_a_lone_spinner_even_on_a_dust_bowl():
+    rested, legs = 0, []
+    for seed in range(4):
+        state = new(90, seed, pitch_type="Dusty")
+        for team in state["teams"]:
+            team["xi"][9]["bowl_style"] = "Right arm medium"       # one spinner left
+        while not M.is_completed(state):
+            view = state["view"]
+            before = view and F.stamina(view, T._id(view["bowl_xi"][6]))
+            report = C.step(state)
+            if report and report["overs"]:
+                bowled = T._id(view["bowl_xi"][6]) in report["bowlers"]
+                rested += not bowled
+                legs += [before] * bowled
+    assert rested > 3 and min(legs) > 12 and len(legs) > 60
+
+
+def test_bouncers_are_for_the_tail():
+    state, _ = opened()
+    gain = lambda i: _odds(state, "bouncers", "steady", i)["Wicket"] / _odds(state, "balanced", "steady", i)["Wicket"]
+    assert gain(10) > gain(0) > 1
+
+
+def test_a_spell_costs_a_quick_more_than_a_spinner_and_nights_give_some_back(monkeypatch):
+    every_ball(monkeypatch)
+    state, view = opened(60)
+    quick, spinner = T._id(view["bowl_xi"][8]), T._id(view["bowl_xi"][6])
+    assert not T.is_spin(view["bowl_xi"][8]) and T.is_spin(view["bowl_xi"][6])
+    T.set_field(state, (quick, spinner))
+    T.play_spell(state)
+    legs = {rid: F.stamina(view, rid) for rid in (quick, spinner)}
+    assert legs[quick] < legs[spinner] < 100
+    T.set_field(state, (quick, spinner), "bouncers")
+    T.play_spell(state)
+    tired = F.stamina(view, quick)
+    assert 100 - tired > 2 * (100 - legs[quick])
+    while state["clock"]["day"] == 1:
+        T.set_field(state, [T._id(p) for p in T.bowling_options(view) if T._id(p) not in (quick, spinner)][:2])
+        T.play_spell(state)
+    assert tired < F.stamina(view, quick) < 100
+
+
+def test_an_attack_that_enforces_gets_no_rest():
+    state = new()
+    give_innings(state, 400)
+    view = T.start_innings(state)
+    legs = {T._id(p): 40.0 for p in T.bowling_options(view)}
+    view["mtest"]["stamina"] = dict(legs)
+    view.update(total_runs=100, total_wickets=10, current_over=30)
+    T._end_innings(state, view)
+    again = json.loads(json.dumps(state))
+    M.choose_follow_on(again, True)
+    assert T.start_innings(again)["mtest"]["stamina"] == legs
+    M.choose_follow_on(state, False)
+    batting = T.start_innings(state)
+    batting.update(total_runs=150, total_wickets=10, current_over=35)
+    T._end_innings(state, batting)
+    assert min(T.start_innings(state)["mtest"]["stamina"].values()) > 70
+
+
+# ── declaring, the nightwatchman, the weather ────────────────────────
+
+def test_a_declaration_closes_the_innings_and_costs_the_changeover():
+    state, view = opened(60)
+    with pytest.raises(ValueError):
+        T.declare(state)                                # not before a ball is bowled
+    spell(state)
+    before = state["clock"]["pos"]
+    report = T.declare(state)
+    assert report["innings_end"] == "declared" and state["declared"] == [1]
+    assert state["archive"][0]["declared"] and state["clock"]["pos"] >= before + 2
+    assert state["next_action"] == M.A_BREAK
+
+
+def test_the_last_innings_cannot_be_declared(monkeypatch):
+    every_ball(monkeypatch)
+    state = new()
+    give_innings(state, 100), give_innings(state, 90), give_innings(state, 100)
+    T.start_innings(state)
+    spell(state)
+    assert not T.can_declare(state)
+
+
+def test_a_nightwatchman_protects_the_next_batter_once_an_evening(monkeypatch):
+    every_ball(monkeypatch, *[outcome.BallResult("Dot")] * 2, wicket(), outcome.BallResult("Dot"), wicket())
+    state, view = opened(60)
+    state["clock"]["pos"] = 50
+    assert T.last_spell_of_day(state) and C.night_watch(state)
+    team = [p["name"] for p in state["teams"][0]["xi"]]
+    protected = view["batting_order"][2]
+    report = spell(state, night_watch=True)
+    names = [p["name"] for p in view["batting_order"]]
+    assert [e["k"] for e in report["events"]].count("night") == 1
+    assert float(view["batting_order"][2]["bat_rating"]) < D.NIGHTWATCH_BELOW
+    assert view["batting_order"][3] is protected and sorted(names) == sorted(team)
+    assert [p["name"] for p in state["teams"][0]["xi"]] == team, "next innings bats as picked"
+
+
+def test_rain_takes_overs_and_a_dry_forecast_takes_none():
+    wet = [new(40, s, sky=WET_SKY) for s in range(12)]
+    dry = [new(40, s) for s in range(12)]
+    for state in (*wet, *dry):
+        for report in C.play_out(state):
+            for stop in report["lost"]:
+                assert 0 < stop["overs"] <= 40 and stop["kind"] in ("rain", "light")
+                assert story.lost_line(stop).split(" ", 1)[1].startswith(("Rain", "Bad light"))
+    assert all(s["lost"] == 0 for s in dry)
+    assert sum(s["lost"] > 0 for s in wet) >= 9
+    drawn = lambda group: sum(s["result"]["kind"] == M.DRAW for s in group)
+    assert drawn(wet) >= drawn(dry)
+
+
+def test_a_green_top_loses_its_grass_and_a_dust_bowl_gets_worse():
+    assert [D.grass("Green", d) for d in (1, 2, 3, 5)] == ["Heavy", "Medium", "Little", "Little"]
+    assert D.grass("Dry", 1) is None
+    assert D.surface("Green", 1, spin=False) > D.surface("Green", 5, spin=False) > 0
+    state, view = opened(pitch_type="Dusty")
+    spinner, first = T._id(view["bowl_xi"][6]), None
+    turn = []
+    for day in (1, 3, 5):
+        state["clock"] = {"day": day, "pos": 12}
+        x = T.setting(state)
+        turn.append(T.factors.compose(T.conditions(state, x), T.BallState(**view["ball"]), x.cfg,
+                                      bowler=x.bowl[spinner])["spin"])
+    assert turn == sorted(turn) and turn[-1] > turn[0]
+
+
+# ── the captains ─────────────────────────────────────────────────────
+
+def test_a_captain_shuts_up_shop_when_the_target_is_out_of_reach():
+    state = new()
+    give_innings(state, 300), give_innings(state, 250), give_innings(state, 250)
+    view = T.start_innings(state)
+    state["clock"] = {"day": 5, "pos": 12}
+    assert C.tempo(state) == "dig"
+    view["target"] = 40
+    state["archive"][2]["runs"] = -10                  # target 41: a stroll
+    assert C.tempo(state) == "steady"
+
+
+def test_a_captain_declares_on_a_safe_lead_with_time_to_win():
+    state = new()
+    give_innings(state, 250), give_innings(state, 170)
+    view = T.start_innings(state)
+    state["clock"] = {"day": 4, "pos": 0}
+    view.update(total_runs=20, current_over=9)
+    assert not C.should_declare(state)
+    view["total_runs"] = 220
+    assert C.should_declare(state)
+    state["clock"] = {"day": 5, "pos": 20}             # no time left to bowl them out
+    assert not C.should_declare(state)
+
+
+def test_captains_only_make_legal_choices():
+    """A few hundred spells on every surface, checked by the engine itself."""
+    seen = Counter()
+    for seed, pitch in enumerate(D.SURFACE):
+        state = new(30, seed, sky=None, pitch_type=pitch)
+        for report in C.play_out(state):
+            seen.update((report["plan"], report["tempo"]))
+        assert M.is_completed(state)
+    assert {"attack", "balanced", "contain", "steady", "positive"} <= set(seen)
+
+
+def test_resting_a_tired_bowler_is_suggested():
+    state, view = opened()
+    best = C.suggest_bowlers(state)
+    view["mtest"]["stamina"] = {best[0]: 5.0}
+    assert best[0] not in C.suggest_bowlers(state)

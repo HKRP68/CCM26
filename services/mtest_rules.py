@@ -17,7 +17,7 @@ the ball loop ``services.cipl_match``. Weights are measured with
 ``python -m tools.calibrate_mtest``; re-run it after changing any of them.
 """
 
-from services import mtest_form
+from services import fiveday_rules, mtest_form
 
 MODE = "mtest"
 INNINGS = 4
@@ -89,11 +89,23 @@ def format_for_overs(overs):
 
 
 def spec(fmt):
-    return FORMATS[fmt]
+    """The numbers of any CMU Test, the five-day Classic Test included."""
+    return FORMATS.get(fmt) or fiveday_rules.FORMATS[fmt]
+
+
+def known(fmt):
+    return fmt in FORMATS or fiveday_rules.is_fiveday(fmt)
 
 
 def match_overs(fmt):
-    return FORMATS[fmt]["overs"] * INNINGS
+    f = spec(fmt)
+    return f.get("match_overs") or f["overs"] * INNINGS
+
+
+def side_overs(fmt):
+    """Overs a side to store on the match row, which is what rewards scale with."""
+    f = spec(fmt)
+    return f.get("reward_overs") or 2 * f["overs"]
 
 
 def is_test(view):

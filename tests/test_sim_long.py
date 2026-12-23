@@ -1,9 +1,10 @@
 """/sim ODI and /sim Test: long formats on the Conditions Engine.
 
 The short /sim engine is T20-tuned and collapses sides over 50 overs, so the
-long formats run on engine.sim.match through services.sim_long. These tests
-pin the parsing, the cricket the engine plays (quotas, innings counts, stumps,
-draws) and the handler's delivery and cooldown behaviour for both formats.
+long formats run through services.sim_long: an ODI on engine.sim.match, a Test
+on the five-day engine (services.fiveday_sim, tests/test_fiveday_match.py).
+These tests pin the parsing, the cricket they play (quotas, innings counts,
+stumps, draws) and the handler's delivery and cooldown for both formats.
 """
 
 import asyncio
@@ -16,9 +17,7 @@ import pytest
 logging.disable(logging.CRITICAL)
 
 import handlers.sim as sim_mod
-from engine.sim import situation
-from engine.sim.config import get_config
-from services import sim_long
+from services import fiveday_rules, sim_long
 from services.match_formats import resolve_format, get_format
 
 
@@ -47,6 +46,10 @@ def test_parse_format_long_formats_and_custom_cap():
     assert err is None and fmt["label"] == "ODI" and fmt["overs"] == 50 and fmt["long_format"]
     fmt, err = sim_mod._parse_format(["Test"])
     assert err is None and fmt["label"] == "Test" and fmt["long_format"]
+    fmt, err = sim_mod._parse_format(["Test", "40"])
+    assert err is None and fmt["label"] == "Test" and fmt["overs"] == 40
+    fmt, err = sim_mod._parse_format(["test", "45"])
+    assert fmt is None and "30, 40, 50, 60, 90" in err
     fmt, err = sim_mod._parse_format(["51"])
     assert fmt is None and "between 1 and 50" in err
     fmt, err = sim_mod._parse_format(["T20"])
@@ -128,22 +131,59 @@ def test_test_match_has_stumps_and_a_valid_result():
 def test_tests_can_be_drawn():
     """Lost time and batting out the last day make draws possible again."""
     texts = [sim_long.simulate_long_match(_xi("A", 82), _xi("B", 82), "Alpha", "Bravo",
-                                          "Test", pitch="Flat", seed=s)["result"]["text"]
-             for s in range(12)]
+                                          "Test", pitch="Flat", seed=s, overs=40)["result"]["text"]
+             for s in range(25)]
     assert any("drawn" in t for t in texts)
     assert any("won by" in t for t in texts)
 
 
-def test_saving_the_match_shuts_down_shots():
-    cfg = get_config()
-    base = situation.Situation(fmt="Test", innings=4, over=100, batter_balls=40)
-    saving = situation.evaluate(
-        situation.Situation(fmt="Test", innings=4, over=100, batter_balls=40,
-                            save_match=True), cfg)
-    normal = situation.evaluate(base, cfg)
-    assert saving.aggression_set is not None and saving.aggression_set < 40
-    assert saving.wicket < normal.wicket
-    assert "saving" in saving.tags
+@pytest.mark.parametrize("per_day", fiveday_rules.PACE)
+def test_a_test_can_have_shorter_days(per_day):
+    res = sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "Alpha", "Bravo",
+                                       "Test", pitch="Hard", seed=5, overs=per_day)
+    assert res["overs_a_day"] == per_day
+    assert f"{per_day} overs a day" in sim_long.render_match_setup(res)
+    bowled = sum(-(-i["legal_balls"] // 6) for i in res["innings"])
+    lost = sum(r["overs_lost"] for r in res["rain"])
+    assert bowled + lost <= 5 * per_day
+    assert all(1 <= s["day"] <= res["days_played"] for s in res["stumps"])
+
+
+def test_a_test_is_ninety_overs_a_day_unless_asked():
+    res = sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "A", "B", "Test",
+                                       pitch="Even", seed=2)
+    assert res["overs_a_day"] == 90
+    with pytest.raises(ValueError):
+        sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "A", "B", "Test", overs=45)
+
+
+def test_close_of_play_says_who_won_each_session():
+    res = sim_long.simulate_long_match(_xi("A", 82), _xi("B", 80), "Alpha", "Bravo",
+                                       "Test", pitch="Even", seed=7, overs=40)
+    text = sim_long.render_stumps(res)
+    first = [s for s in res["sessions"] if s["day"] == 1]
+    assert [s["name"] for s in first] in (["Morning", "Afternoon", "Evening"],
+                                          ["Afternoon", "Evening", "Night"])
+    assert all(s["winner"] in ("Alpha", "Bravo", None) for s in res["sessions"])
+    assert f"{first[0]['name']}: {first[0]['winner'] or 'even'}" in text
+
+
+def test_the_feed_and_the_book_agree():
+    res = sim_long.simulate_long_match(_xi("A", 85), _xi("B", 80), "Alpha", "Bravo",
+                                       "Test", pitch="Dry", seed=11, overs=50)
+    for inn in res["innings"]:
+        assert sum(b["runs"] for b in inn["batting"]) + inn["extras"] == inn["runs"]
+        assert sum(w["wkts"] for w in inn["bowling"]) <= inn["wickets"] == len(inn["fow"])
+        assert sum(inn["wagon"].values()) == sum(b["runs"] for b in inn["batting"])
+        for fall in inn["fow"]:
+            out = next(b["out"] for b in inn["batting"] if b["name"] == fall["batter"])
+            assert fall["bowler"] in out
+    assert res["impact"][0]["impact"] == 10.0 and res["turning_points"]
+    totals = {}
+    for inn in res["innings"]:
+        totals[inn["team"]] = totals.get(inn["team"], 0) + inn["runs"]
+    if res["result"]["winner"] and "wicket" not in res["result"]["margin"]:
+        assert totals[res["result"]["winner"]] == max(totals.values())
 
 
 # ── rendering ───────────────────────────────────────────────────────────

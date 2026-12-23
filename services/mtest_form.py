@@ -15,8 +15,14 @@ touches a rating. The numbers live in ``view["mtest"]`` for the innings being
 played and in ``state["form"]`` between innings, so both survive a restart. A
 match saved before meters existed reads as fresh and neutral.
 
-Tunables are here. Re-run ``python -m tools.calibrate_mtest`` after any change.
+The five-day Classic Test (``services.fiveday_match``) uses the same meters, with
+their speed set by how many overs make a day.
+
+Tunables are here. Re-run ``python -m tools.calibrate_mtest`` and
+``python -m tools.calibrate_fiveday`` after any change.
 """
+
+from services import fiveday_rules
 
 FULL = 100.0
 
@@ -29,7 +35,9 @@ CARRY = 0.2
 
 GAIN = {1: 2.0, 2: 3.0, 3: 4.0, 4: 7.0, 6: 10.0}
 #: A ball that brought nothing, by what the batter was trying to do.
-DOT = {"defensive": 1.0, "rotate": -0.5, "balanced": -1.5, "aggressive": -2.5, "ultra": -3.5}
+#: The last four are the tempos of a five-day Test, where a dot is no failure.
+DOT = {"defensive": 1.0, "rotate": -0.5, "balanced": -1.5, "aggressive": -2.5, "ultra": -3.5,
+       "dig": 0.9, "steady": 0.4, "positive": -0.8, "attack": -2.0}
 BEATEN, DROPPED, PARTNER_OUT = -2.0, -6.0, -7.0
 #: How much is lost when play stops for the night: you start again.
 OVERNIGHT = 0.25
@@ -58,6 +66,10 @@ NIGHT_REST, INNINGS_REST = 0.2, 0.5
 #: Stamina where it starts to tell, and where a bowler has nothing left.
 TIRES_BELOW, SPENT_AT = 65.0, 15.0
 TIRED = {"Wicket": 0.74, "Four": 1.16, "Six": 1.16, "Dot": 0.95}
+#: Over five days a bowler can be bowled into the ground. Below ``SPENT_FROM``
+#: every over is worse than the last, so nobody bowls one end for two days.
+SPENT_FROM = 40.0
+SPENT = {"Wicket": 0.60, "Four": 1.22, "Six": 1.25, "Single": 1.06, "Dot": 0.95}
 
 #: Meter speed by format, so an innings of any length has the same arc.
 #: ``over`` is a medium pacer's stamina for one over, ``rest`` an over off.
@@ -66,6 +78,14 @@ PACE = {
     "classic": {"form": 1.5, "over": 23.0, "rest": 2.0},
     "grand": {"form": 0.9, "over": 14.0, "rest": 1.0},
 }
+# A day of any length wears people out and plays them in at the same rate.
+# ``dot`` is a bowler's rhythm from one: dots are ordinary over five days.
+# ``spent`` turns on the second, steeper stage of tiredness.
+for _fmt, _f in fiveday_rules.FORMATS.items():
+    _real = fiveday_rules.real_overs(_f["per_day"])
+    PACE[_fmt] = {"form": 0.30 * _real, "over": 3.4 * _real, "rest": 0.6 * _real, "dot": 1.5,
+                  "spent": True}
+    RHYTHM_PACE[_fmt] = 0.45 * _real ** 0.5
 
 
 def _clamp(value):
@@ -120,16 +140,23 @@ def stamina_label(value):
 
 # ── what they do to a ball ───────────────────────────────────────────
 
+def tired_tables(fmt, value):
+    """What this much stamina does to a bowler, as :func:`tables` gives it."""
+    out = [(TIRED, min(1.0, max(0.0, (TIRES_BELOW - value) / (TIRES_BELOW - SPENT_AT))))]
+    if PACE[fmt].get("spent"):
+        out.append((SPENT, max(0.0, (SPENT_FROM - value) / SPENT_FROM)))
+    return out
+
+
 def tables(view, striker_rid, bowler_rid):
     """``[(multipliers, strength 0..1), ...]`` for one ball."""
     c, r = confidence(view, striker_rid), rhythm(view, bowler_rid)
-    s = stamina(view, bowler_rid)
     return [
         (NERVY, max(0.0, (LOW - c) / LOW)),
         (IN_CONTROL, max(0.0, (c - HIGH) / (FULL - HIGH))),
         (OFF_RHYTHM, max(0.0, (NEUTRAL - r) / NEUTRAL)),
         (IN_RHYTHM, max(0.0, (r - NEUTRAL) / NEUTRAL)),
-        (TIRED, min(1.0, max(0.0, (TIRES_BELOW - s) / (TIRES_BELOW - SPENT_AT)))),
+        *tired_tables(view["mtest"]["fmt"], stamina(view, bowler_rid)),
     ]
 
 
@@ -164,7 +191,10 @@ def after_ball(view, striker_rid, partner_rid, bowler_rid, *, runs, out_rid=None
     elif out_rid is not None or not off_bat:
         step = 0.0
     else:
-        step = RHYTHM.get(runs, RHYTHM[6] if runs > 6 else RHYTHM[4]) * RHYTHM_PACE.get(view["mtest"]["fmt"], 1.0)
+        step = RHYTHM.get(runs, RHYTHM[6] if runs > 6 else RHYTHM[4])
+        if not runs:
+            step = PACE[view["mtest"]["fmt"]].get("dot", step)
+        step *= RHYTHM_PACE.get(view["mtest"]["fmt"], 1.0)
     _write(view, "rhythm", bowler_rid, rhythm(view, bowler_rid) + step)
     _write(view, "stamina", bowler_rid, stamina(view, bowler_rid) - cost / 6)
 
@@ -194,14 +224,14 @@ def after_over(view, bowler_rid):
           points=PACE[view["mtest"]["fmt"]]["rest"], skip=bowler_rid)
 
 
-def overnight(view):
+def overnight(view, rest=NIGHT_REST, lost=OVERNIGHT):
     """Stumps: bowlers sleep it off, batters have to play themselves in again."""
     mt = view["mtest"]
-    _rest(mt.setdefault("stamina", {}), share=NIGHT_REST)
+    _rest(mt.setdefault("stamina", {}), share=rest)
     for rid, value in (mt.get("confidence") or {}).items():
         start = opening_confidence(_player(view, "batting_order", rid))
         if value > start:
-            mt["confidence"][rid] = round(value - (value - start) * OVERNIGHT, 3)
+            mt["confidence"][rid] = round(value - (value - start) * lost, 3)
 
 
 # ── between innings ──────────────────────────────────────────────────
@@ -220,11 +250,16 @@ def open_innings(state, view, bat_idx, bowl_idx):
         rhythm={rid: round((v + NEUTRAL) / 2, 3) for rid, v in (bowl.get("rhythm") or {}).items()})
 
 
-def close_innings(state, view, bat_idx, bowl_idx):
+def rest_side(state, idx, share):
+    """Give the bowlers of a side that is not in the field ``share`` of it back."""
+    _rest(state.setdefault("form", [{}, {}])[idx].setdefault("stamina", {}), share=share)
+
+
+def close_innings(state, view, bat_idx, bowl_idx, rest=INNINGS_REST):
     """Keep the meters, and rest the attack that has been batting."""
     form = state.setdefault("form", [{}, {}])
     mt = view["mtest"]
     form[bat_idx]["confidence"] = dict(mt.get("confidence") or {})
     form[bowl_idx].update(stamina=dict(mt.get("stamina") or {}),
                           rhythm=dict(mt.get("rhythm") or {}))
-    _rest(form[bat_idx].setdefault("stamina", {}), share=INNINGS_REST)
+    rest_side(state, bat_idx, rest)

@@ -467,6 +467,7 @@ commentary file.
 /sim 12         ← custom 1–20 overs
 /sim ODI        ← 50 overs
 /sim Test       ← five days: sessions, new balls, follow-ons, declarations, draws
+/sim Test 40    ← 40 overs a day (30, 40, 50, 60 or 90)
 /sim            ← as a reply to a player: your XI vs theirs
 ```
 
@@ -476,7 +477,7 @@ commentary file.
 | ISPL | 10 | 2 | 1–2 + one you choose | 8 |
 | T20 | 20 | 4 | 1–6 | 16 |
 | ODI | 50 | 10 | 1–10 | 41 |
-| Test | 5 days | — | — | — |
+| Test | 5 days of 30, 40, 50, 60 or 90 | — | — | — |
 
 * Uses your saved batting order (`/setbo`); only bowlers and all-rounders bowl.
 * **Cooldown: 4 hours** (shorter on paid tiers). Replying to a player is a
