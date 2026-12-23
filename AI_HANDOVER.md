@@ -1,14 +1,15 @@
-## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (IN PROGRESS: final regression)
+## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)
 - Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. No new pull request.
 - **Why.** The owner asked for a different Test simulation with a confidence meter and bowler fatigue like Real Cricket 20, "but better". Tests only; no other format changes.
 - `services/mtest_form.py` (new): the model and all its tunables. Batter **confidence** (approach decides what a dot costs), bowler **rhythm**, bowler **stamina** (style and plan decide the cost). Stamina returns with overs off, overnight (days now matter) and an innings off; an enforced follow-on gives no such rest. Kept in `view["mtest"]` during an innings and `state["form"]` between them; matches saved before this read as fresh and neutral.
 - `services/cipl_match.py`: gated on `_test`. `mtest_form.after_ball` runs after each legal ball. For Tests the generic spell fatigue, bowler momentum and `batter_confidence` nudges stand down so nothing counts twice.
 - `services/mtest_rules.py`, `services/mtest_match.py`: old `BOWL_FATIGUE` / `bowl_before` replaced; `wicket` and `draw_wicket` retuned. `handlers/mtest_play.py`: meters on every over card, stamina and 🔥/❄️ on bowler buttons, tired attack shown on the follow-on choice. `handlers/cipl_play.py`: `bowler_prompt(tag_for=...)`.
 - `tools/calibrate_mtest.py --meters`: a captain who reads the meters wins about 55 to 60% against an equal one who ignores them.
-- Tests: new `tests/test_mtest_form.py`; `test_mtest_match.py` updated. With `--asyncio-mode=auto`: form + match 44 pass, `test_mtest_play.py` 30 pass. Seeded T20, ODI, Hundred, ISPL and 3TC output is byte-identical to `main`.
+- Tests: new `tests/test_mtest_form.py`; `test_mtest_match.py` updated. With `--asyncio-mode=auto`: form + match 48 pass, `test_mtest_play.py` 30 pass. Seeded T20, ODI, Hundred, ISPL and 3TC output is byte-identical to `main`.
 - **Earlier full regression of the #677 code:** 594 files. One new failure, `test_cdraft` `test_the_backstop_still_frees_an_abandoned_lobby`: not from Tests. It fails on older `main` too whenever the machine has been up for less than the draft expiry, because `_expire_challenge_draft` compares `monotonic()` with a default of 0. Not fixed.
 - **Balance after retuning** (4000 Mini, 2000 Classic, 1800 Grand): draws 10 / 15 / 17%, ties at most 1%, side batting first wins 45 / 46 / 48% of decisive matches, draw calls saved 43 / 53 / 53%, follow-on available 19 / 21 / 17%. Honours per match 0.21 bat / 0.08 bowl in Mini, 0.26 / 0.29 in Classic, 0.73 / 0.17 in Grand (batting a little more common than before; marks unchanged). Forecast refitted: worst band 4.1 points in Mini, 2.8 or less in Classic and Grand (target 7).
-- **Next:** run the related test files (98, list = files mentioning mtest, mtc_, simulate_over, bowler_prompt, cipl_play or the guide), then a staging match between two real accounts. Live Telegram is untested.
+- **Regression:** the 98 test files mentioning mtest, mtc_, simulate_over, bowler_prompt, cipl_play or the guide, each run alone with its own SQLite file. Every failing test is in the earlier `main` list; no new ones. The whole suite was not rerun for this change.
+- **Next:** a pull request when the owner asks, then a staging match between two real accounts. Live Telegram is untested.
 
 ## 2026-12-23 — ISPL picture dropping out, and an ISPL match summary of its own
 - Branch `claude/ispl-picture-summary-179801708030568`, from `main` at b711ac6 (PR #676 merged). No pull request yet.
