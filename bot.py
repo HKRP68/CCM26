@@ -385,7 +385,7 @@ GROUP_ONLY_COMMANDS = frozenset({
     # private chat outright.
     "cdraft",
     # The other two- and three-captain modes, and the group-only batting games.
-    "lpmulti", "cmulti", "cispl", "cmtest", "3tc", "3tcclassic", "hitfest", "hitsix",
+    "lpmulti", "cmulti", "cispl", "3tc", "3tcclassic", "hitfest", "hitsix",
 })
 
 # Commands that only make sense one-to-one with the bot: deep-link entry
@@ -421,6 +421,8 @@ PRIVATE_ONLY_COMMANDS = frozenset({
     # Personal conversions, status and reference pages. Out of the group menu so
     # the live league commands fit in it.
     "coins2gems", "botstatus", "traitlist", "report",
+    # A table to read; the group slot is /mtest, whose card points here.
+    "mtctable",
 })
 
 # The stat and inventory readouts that answer in DM only. Their handlers are
@@ -602,7 +604,6 @@ BOT_MENU_COMMANDS = (
     ("3tc", "3-Team Cricket: three captains in one match"),
     ("3tcclassic", "3TC Classic: three captains, eight players each"),
     ("mtest", "Mini Test: two innings each, in the Test Championship"),
-    ("cmtest", "Mini Test with league teams"),
     ("mtctable", "Test Championship table, champions and Grand Final"),
     # /3tcresume and /3tcend are in-match controls, reached from the match's
     # own cards, so they take no menu slot.

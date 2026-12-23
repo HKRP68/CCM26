@@ -265,6 +265,14 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/3tcclassic` 👥 | `/3tc classic` | **3TC Classic** — three captains select eight players each. Two halves of 18 overs, with six overs against each opponent. Ranked when eligible. A two-way tie for gold goes to a Super Over. See all three teams with `/mi` and replay the four cards with `/lsc` |
 | `/3tcresume` | `/r3tc` | Restore the current 3TC picker or break (any captain). Also works with `/rcl` and `/resume` |
 | `/3tcend` | `/end3tc` | Abandon the 3TC match running in this chat (any captain) |
+| `/mtest [5\|10\|20] @user` | — | **Mini Test Championship** — two innings each with your own XI: Mini (5 overs, 5 wickets), Classic (10, 7) or Grand (20, 10). The last innings gets every over left. Declare, enforce the follow-on, or play for the draw. Counts for the monthly table |
+| `/cmtest [5\|10\|20] @user` | — | The same Test with **league teams**: the host picks the league |
+| `/mtest final` | — | Play the month's **Grand Final** (the top two only, within 7 days) |
+| `/declare` | — | Close your Test innings between overs |
+| `/mtctable [champions]` | — | Test Championship table by share of points won, or past holders of the Mace |
+| `/mtcrank` | — | The Test ladder and divisions, separate from `/rank` |
+| `/mtcstats [player]` | — | Leading Test run scorers and wicket takers, or one player's Test career |
+| `/mtchonours [ground]` | — | Honours Boards: the great Test innings and spells, by ground |
 | `/sim` | `/simmatch` | Simulate a full match instantly — T10, ISPL street cricket, T20, any length from 1 to 50 overs (21+ plays as an ODI), ODI or a 5-day Test |
 | `/wpm` | — | Match lobby up to 20 overs (Mini App) — tag/reply to invite |
 | `/vsbot` | `/vsb` | Play a bot opponent in chat |
@@ -926,6 +934,12 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/cdraft` | `/cdraft` |
 | `/3tcclassic [league]` | `/3tcclassic` · `/3tc classic` · `/3tcclassic bbl` · `/3tcclassic @ana @bo` |
 | `/3tc [overs] [league]` *(two more players tap Join, or tag them)* | `/3tc` · `/3tc 10` · `/3tc 6 bbl` · `/3tc @ana @bo` |
+| `/mtest [5\|10\|20] @user` *(or reply)* | `/mtest @rahul` · `/mtest 10 @rahul` · `/mtest 20 @rahul` |
+| `/mtest final` — the monthly Grand Final | `/mtest final` |
+| `/cmtest [5\|10\|20] @user` *(or reply)* | `/cmtest @rahul` · `/cmtest 10 @rahul` |
+| `/mtctable [champions]` | `/mtctable` · `/mtctable champions` |
+| `/mtcstats [player]` | `/mtcstats` · `/mtcstats Joe Root` |
+| `/mtchonours [ground]` | `/mtchonours` · `/mtchonours Eden Gardens` |
 | `/sim [T10\|ISPL\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim ISPL` · `/sim 35` · `/sim ODI` · `/sim Test` |
 | `/wpm <overs 1-20> [@user]` | `/wpm 10 @rahul` |
 | `/vsbot <overs 1-20>` *(default 5)* | `/vsbot 10` |
@@ -1525,6 +1539,7 @@ admin panel, but the commands are not registered.
 | `/cmuweekly` | Every 7 days (Platinum / Diamond) |
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
 | `/ispl`, `/isplbot`, `/cispl` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
+| `/mtest`, `/cmtest` | 5, 10 or 20 overs an innings; 3 rated Tests per pair in 24 hours; reminder at 3 minutes, forfeit at 10 |
 | `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test` five days) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |
