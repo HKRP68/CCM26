@@ -63,7 +63,18 @@ def test_a_match_conceded_before_any_innings_draws():
     M.start_innings(state)
     M.forfeit(state, 0)
     payload = archived(S.summary_card(state))
-    assert payload["forfeit"] and not payload["potm_name"]
+    assert payload["forfeit"] and not payload["potm_name"] and not payload["innings"]
+    assert size(G.poster(payload))
+
+
+def test_a_match_conceded_mid_innings_shows_the_score():
+    state = new()
+    view = M.start_innings(state)
+    view.update(total_runs=23, total_wickets=1, current_over=4, current_ball=0)
+    M.forfeit(state, 0)
+    payload = archived(S.summary_card(state))
+    assert [(i["score_text"], i["overs"]) for i in payload["innings"]] == [("23/1", "3.0")]
+    assert not payload["potm_name"]
     assert size(G.poster(payload))
 
 

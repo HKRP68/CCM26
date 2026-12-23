@@ -176,7 +176,7 @@ def summary_card(state, championship=None):
     winner, sides = result["winner"], _sides(state)
     names = sides["sides"]
     innings, batted = [], [0, 0]
-    for inn in state["archive"]:
+    for inn in M.innings_played(state):
         batters, bowlers = _best(inn)
         batted[inn["bat"]] += 1
         innings.append({"side": inn["bat"], "turn": batted[inn["bat"]], "team": names[inn["bat"]],

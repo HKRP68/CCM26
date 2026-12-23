@@ -94,7 +94,7 @@ def scoreboard(state):
     """One line a team: ``🏏 ALP  34 & 18/2``."""
     lines = []
     for idx, team in enumerate(state["teams"]):
-        parts = [mtest_scorecard.score_text(i) for i in state["archive"] if i["bat"] == idx]
+        parts = [mtest_scorecard.score_text(i) for i in M.innings_played(state) if i["bat"] == idx]
         view = state.get("view")
         if view and M.batting_idx(state) == idx:
             parts.append(f"{view['total_runs']}/{view['total_wickets']} "
@@ -648,7 +648,11 @@ async def _on_concede(query, context, mid, state, side, value):
         await query.answer("Use /endmatch to concede your own match.", show_alert=True)
         return
     await query.answer("Match conceded.")
-    await _forfeit(context, mid, state, side, f"🏳️ {_mention(state, side)} conceded the match.")
+    if await _forfeit(context, mid, state, side, f"🏳️ {_mention(state, side)} conceded the match."):
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            logger.debug("mtest: could not clear the concede button", exc_info=True)
 
 
 #: Buttons that mean the same in every Test.
@@ -879,7 +883,7 @@ def json_safe(value):
 
 
 async def _forfeit(context, mid, state, side, why, *, by_clock=False):
-    """``side`` loses. The row is written before the state is touched."""
+    """``side`` loses. The row is written before the state is touched. True once it is."""
     ended = json_safe(state)
     M.forfeit(ended, side)
     settled = await asyncio.to_thread(_write_result, mid, ended,
@@ -889,11 +893,13 @@ async def _forfeit(context, mid, state, side, why, *, by_clock=False):
             await _say(context, state, "⚠️ That could not be saved just now. The match is "
                        "unchanged, so please try again in a moment.")
         _arm_clock(context, mid, state, least=RETRY_AFTER)
-        return
+        return False
     try:
+        await _lift_prompt(context, state)          # its buttons are dead now
         await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}")
     finally:
         _clear(context, mid)
+    return True
 
 
 def _row_status(mid):

@@ -245,6 +245,18 @@ def test_forfeit_gives_the_match_to_the_other_captain():
     M.start_innings(state)
     M.forfeit(state, 0)
     assert state["result"]["winner"] == 1 and M.is_completed(state)
+    assert M.innings_played(state) == [], "not a ball was bowled"
+
+
+def test_a_forfeit_keeps_the_score_of_the_innings_it_cut_short():
+    state = new()
+    view = M.start_innings(state)
+    over(state)
+    runs, wickets = view["total_runs"], view["total_wickets"]
+    M.forfeit(state, 0)
+    (cut,) = M.innings_played(state)
+    assert (cut["runs"], cut["wickets"], cut["overs"]) == (runs, wickets, "1.0")
+    assert state["archive"] == [], "it counts for nothing"
 
 
 def test_an_ordinary_match_is_never_a_test():

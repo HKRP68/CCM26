@@ -546,6 +546,24 @@ class Conceding(Base):
         self.assertEqual(row.winner_id, self.users[1])
         self.assertEqual((row.points1, row.points2), (0, None))
 
+    async def test_conceding_shows_the_score_and_takes_the_buttons_down(self):
+        await self.begin()
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] > 2)
+        view, data = self.state["view"], await self.concede(TG[0])
+        prompt, score = view["action_msg_id"], f"{view['total_runs']}/{view['total_wickets']}"
+        query = SimpleNamespace(data=data, from_user=SimpleNamespace(id=TG[0]), message=MagicMock(),
+                                answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+        with patch.object(self.play, "_write_result", return_value=None):
+            await self.play.callback(SimpleNamespace(callback_query=query), self.ctx)
+        query.edit_message_reply_markup.assert_not_awaited()      # not saved: try again
+        await self.play.callback(SimpleNamespace(callback_query=query), self.ctx)
+        query.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+        card = self.ctx.sent[-1].text
+        self.assertIn("conceded", card)
+        self.assertIn(score, card)
+        self.assertNotIn("⏳", card)
+        self.assertIn(prompt, [c.args[1] for c in self.ctx.bot.delete_message.await_args_list])
+
     async def test_quitting_after_an_innings_pays_the_winner(self):
         await self.begin()
         await self.play_until(lambda s: s["innings_no"] == 2)

@@ -242,6 +242,16 @@ def _record_days(state, before):
     return done > R.days_done(state["fmt"], before)
 
 
+def _filed(state, view, declared=False):
+    """An innings as the archive keeps it."""
+    return dict(
+        {k: view.get(k) for k in _ARCHIVE_KEYS},
+        n=state["innings_no"], bat=batting_idx(state), bowl=bowling_idx(state),
+        runs=view["total_runs"], wickets=view["total_wickets"], balls=cm.balls_bowled(view),
+        overs=cm.format_overs(view), max_overs=view["overs"], declared=declared,
+        all_out=view["total_wickets"] >= view["wicket_limit"])
+
+
 def close_innings(state, *, declared=False, drew=None, rest=F.INNINGS_REST):
     """File the innings in progress and move on: next innings, choice or result.
 
@@ -251,8 +261,7 @@ def close_innings(state, *, declared=False, drew=None, rest=F.INNINGS_REST):
     view = state["view"]
     drew = view["mtest"]["draw"] if drew is None else drew
     n = state["innings_no"]
-    balls = cm.balls_bowled(view)
-    used = -(-balls // 6)
+    used = -(-cm.balls_bowled(view) // 6)
     if view.get("partnership_balls") or view.get("partnership_runs"):
         order = view["batting_order"]
         view.setdefault("partnership_history", []).append({
@@ -260,12 +269,7 @@ def close_innings(state, *, declared=False, drew=None, rest=F.INNINGS_REST):
             "batsman1": order[view["striker_idx"]]["name"],
             "batsman2": order[view["non_striker_idx"]]["name"],
             "runs": view.get("partnership_runs", 0), "balls": view.get("partnership_balls", 0)})
-    state["archive"].append(dict(
-        {k: view.get(k) for k in _ARCHIVE_KEYS},
-        n=n, bat=batting_idx(state), bowl=bowling_idx(state), runs=view["total_runs"],
-        wickets=view["total_wickets"], balls=balls, overs=cm.format_overs(view),
-        max_overs=view["overs"], declared=declared,
-        all_out=view["total_wickets"] >= view["wicket_limit"]))
+    state["archive"].append(_filed(state, view, declared))
     F.close_innings(state, view, batting_idx(state), bowling_idx(state), rest)
     if n == R.INNINGS:
         _settle_last(state, drew)
@@ -394,9 +398,19 @@ def actor_idx(state):
     return batting_idx(state)
 
 
+def innings_played(state):
+    """Every innings with a score, and the one a forfeit cut short."""
+    return state["archive"] + ([state["cut_short"]] if state.get("cut_short") else [])
+
+
 def forfeit(state, idx):
-    """Team ``idx`` gives the match up; the other captain wins."""
+    """Team ``idx`` gives the match up; the other captain wins.
+
+    The innings in progress is kept for the scoreboard. It counts for nothing.
+    """
     winner = 1 - idx
+    if state["view"] is not None and cm.balls_bowled(state["view"]):
+        state["cut_short"] = _filed(state, state["view"])
     state["view"] = None
     state["status"] = "completed"
     state["next_action"] = A_COMPLETED
