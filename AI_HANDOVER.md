@@ -1,5 +1,5 @@
-## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE on the branch, not on `main`)
-- Branch `claude/youthful-wright-ckemfj`. Not on `main`, no pull request.
+## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE, on `main`)
+- Branch `claude/youthful-wright-ckemfj`, merged into `main` as PR #681 (d984bbd). `main` is identical to 072f3c5, the commit the results below were taken on.
 - **Why.** The owner asked for "a classic test too", 30, 40, 50 or 60 overs a day, "proper Test match vibes" and a "proper Test match simulation engine".
 - **Plan.** (1) one new five-day engine behind `/sim Test` [DONE]; (2) `/test [30|40|50|60] @user` and `/ctest`, played spell by spell with the Mini Test's clock, `/rcl`, `/endmatch`, championship and cards [DONE]; (3) win/draw/loss bar for the new lengths [DONE]; (4) Stumps card, poster, naming (the five-day game is "Classic Test", so the 10-over `/mtest 10` is now "Major Test"; its key stays `classic`) [DONE]; (5) menus and guide [DONE], full regression [DONE].
 - **Done, step 1.**
@@ -60,11 +60,12 @@
 - **Full regression** on db34ad7, a clean clone: 600 files, each alone with its own SQLite file (`python3 -m pytest --asyncio-mode=auto -q <file>`). The same 78 failing tests as on `main` before this branch, none new. Only the guide's one line and this file changed after it; `test_match_guide` 9 and `test_matchhelp` 22 pass.
 - **Snapshots against `main` 69c7b50:** T20, ODI, Hundred, ISPL and 3TC live overs and `/sim` T20, ODI and Hundred are identical, and the Mini Test is ball for ball what it was before the Classic Test.
 - **Rehearsed** through the real bot code against a stand-in for Telegram: whole matches of `/test`, `/ctest` 30, 40 and 60, `/mtest` 5, 10 and 20, `/cmtest`, `/sim Test`, with double taps, stale buttons, a restart, the reminder, draw offers, conceding and a clock forfeit. Six of them again on db34ad7 (`/test` 30 and 40, `/ctest` 30, 40 and 60, `/mtest` 5), no problems. Live Telegram itself is untested.
-- **Pending:** nothing on the branch.
-- **Next step:** a pull request when the owner asks. Before announcing, one Mini Test and one Classic Test between two real accounts on a staging bot.
+- **Announcement video (not in the repo).** A new 50-second vertical video leads with the Classic Test and replaces the Mini Test one. It follows one real `/sim Test 40` match (seed 4000338, Flat pitch) between made-up teams, with an original score written in code. Sent to the owner with and without music. Its sources were only in that session's scratchpad. The four announcement posters still cover the Mini Test only.
+- **Pending:** nothing in the code.
+- **Next step:** restart the bot on the merged `main`, then play one Mini Test and one Classic Test between two real accounts before announcing. Live Telegram is untested.
 
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)
-- Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. No new pull request.
+- Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. Merged with the entry above as PR #681.
 - **Why.** The owner asked for a different Test simulation with a confidence meter and bowler fatigue like Real Cricket 20, "but better". Tests only; no other format changes.
 - `services/mtest_form.py` (new): the model and all its tunables. Batter **confidence** (approach decides what a dot costs), bowler **rhythm**, bowler **stamina** (style and plan decide the cost). Stamina returns with overs off, overnight (days now matter) and an innings off; an enforced follow-on gives no such rest. Kept in `view["mtest"]` during an innings and `state["form"]` between them; matches saved before this read as fresh and neutral.
 - `services/cipl_match.py`: gated on `_test`. `mtest_form.after_ball` runs after each legal ball. For Tests the generic spell fatigue, bowler momentum and `batter_confidence` nudges stand down so nothing counts twice.
@@ -74,7 +75,7 @@
 - **Earlier full regression of the #677 code:** 594 files. One new failure, `test_cdraft` `test_the_backstop_still_frees_an_abandoned_lobby`: not from Tests. It fails on older `main` too whenever the machine has been up for less than the draft expiry, because `_expire_challenge_draft` compares `monotonic()` with a default of 0. Not fixed.
 - **Balance after retuning** (4000 Mini, 2000 Classic, 1800 Grand): draws 10 / 15 / 17%, ties at most 1%, side batting first wins 45 / 46 / 48% of decisive matches, draw calls saved 43 / 53 / 53%, follow-on available 19 / 21 / 17%. Honours per match 0.21 bat / 0.08 bowl in Mini, 0.26 / 0.29 in Classic, 0.73 / 0.17 in Grand (batting a little more common than before; marks unchanged). Forecast refitted: worst band 4.1 points in Mini, 2.8 or less in Classic and Grand (target 7).
 - **Regression:** the 98 test files mentioning mtest, mtc_, simulate_over, bowler_prompt, cipl_play or the guide, each run alone with its own SQLite file. Every failing test is in the earlier `main` list; no new ones. The whole suite was not rerun for this change.
-- **Next:** a pull request when the owner asks, then a staging match between two real accounts. Live Telegram is untested.
+- **Next:** see the entry above.
 
 ## 2026-12-23 — 3TC graphics of its own: the night arena
 - Branch `claude/busy-heisenberg-7jyrf2`, from `main` at 737b606 (PR #679 merged). No pull request yet.
