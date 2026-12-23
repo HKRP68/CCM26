@@ -7197,7 +7197,33 @@ snapshot; it is ISPL-only and covered by the 300 above.
 
 ### The exact next implementation step
 
-Nothing is half-done. Offered to the user and **not yet approved**: a bigger
-50-50 bonus for a higher target (a house rule), and buttons under `/ispl` for
-`/cispl`, `/isplrank`, `/isplstats` and `/ispltour`. Nobody has yet played
+Nothing is half-done. **The user decided the 50-50 reward follows the ISPL
+rulebook and nothing else**: a flat +/-50%, no bigger bonus for a higher target.
+Do not add one. The `/ispl` shortcut buttons were offered and not taken up.
+Nobody has yet played
 ISPL through Telegram itself; do that on a test bot before launch.
+
+---
+
+## 2026-12-23 — ISPL: 50-50 rewards confirmed against the rulebook
+
+**Completed.** The user asked for the rulebook's reward and nothing else. All
+four worked examples in §59b already matched (20 -> 30, 21 -> 31, 12 -> 6,
+13 -> 7) and are now pinned in `RulebookRewardTests`. One mismatch fixed:
+`cipl_match.simulate_over` floored `extras_total` at zero, so after a deduction
+batters + extras did not equal the total. §59b-viii says deductions are extras,
+so it may now go negative, as `/sim` already allowed.
+
+**Files:** `services/cipl_match.py` (one line), `tests/test_ispl_settlement.py`.
+
+**Left as is, both open to reading:** a 1-run 50-50 over is worth 1 (no swing);
+§64f-ii could be read as wiping the single too. The target is always 16; the
+rulebook lets a captain name more, but it pays no more.
+
+**Tests:** `pytest tests/test_ispl_*.py tests/test_match_guide.py` → 302 passed.
+The 31 files covering the live engine, black box and Mini App → 920 passed, 9
+failed; the same 9 fail at `45cefe1` in a worktree (`test_approach_miniapp_play`
+4, `test_concussion_substitute` 2, `test_match_coaching` 1, `test_event_studio`
+1, `test_cipl_death_benchmark` 1).
+
+**Next step:** none pending. Play ISPL on a Telegram test bot before launch.

@@ -135,6 +135,34 @@ class LiveSettlementTests(unittest.TestCase):
         self.assertEqual((balls, state["total_runs"]), (1, 64))
 
 
+class RulebookRewardTests(unittest.TestCase):
+    """§59b v-viii: a flat half of the over, on or off, as team extras only."""
+
+    def test_the_rulebooks_worked_examples(self):
+        for balls, swing, worth in (
+                ([6, 6, 4, 4, 0, 0], 10, 30),       # 20 -> 30
+                ([6, 6, 6, 3, 0, 0], 10, 31),       # 21 -> 31, half rounds down
+                ([6, 6, 0, 0, 0, 0], -6, 6),        # 12 -> 6
+                ([6, 6, 1, 0, 0, 0], -6, 7)):       # 13 -> 7
+            with self.subTest(scored=sum(balls)):
+                state = _at_fifty50()
+                _bowl(state, [_run(r) for r in balls])
+                self.assertEqual(state["fifty50"]["adjustment"], swing)
+                self.assertEqual(state["total_runs"] - 60, worth)
+                self.assertEqual(state["extras_total"], swing)
+                batters = sum(b["runs"] for b in state["bat_stats"].values())
+                bowlers = sum(b["runs"] for b in state["bowl_stats"].values())
+                self.assertEqual(batters, 60 + sum(balls))
+                self.assertEqual(bowlers, 60 + sum(balls))
+                self.assertEqual(batters + state["extras_total"], state["total_runs"])
+
+    def test_a_higher_challenge_pays_no_more_than_half(self):
+        state = _at_fifty50()
+        state["fifty50"]["target"] = 24
+        _bowl(state, [_run(6)] * 4 + [_run(0)] * 2)
+        self.assertEqual(state["fifty50"]["adjustment"], 12)
+
+
 class ChallengedBowlerTests(unittest.TestCase):
     def test_held_back_from_the_over_before(self):
         state = _at_fifty50()

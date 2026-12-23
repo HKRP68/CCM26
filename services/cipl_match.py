@@ -3228,7 +3228,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             _new_total = max(0, state["total_runs"] + _adj)
             _applied = _new_total - state["total_runs"]   # clamp at 0 total
             state["total_runs"] = _new_total
-            state["extras_total"] = max(0, state.get("extras_total", 0) + _applied)
+            # May go below zero: a deduction is "in the form of extras"
+            # (§59b-viii), and the scorecard has to add up to the total.
+            state["extras_total"] = state.get("extras_total", 0) + _applied
             _f50["resolved"] = True
             _f50["over_runs"] = over_runs
             _f50["target"] = _target
