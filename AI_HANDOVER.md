@@ -7227,3 +7227,37 @@ failed; the same 9 fail at `45cefe1` in a worktree (`test_approach_miniapp_play`
 1, `test_cipl_death_benchmark` 1).
 
 **Next step:** none pending. Play ISPL on a Telegram test bot before launch.
+
+---
+
+## 2026-12-23 — `/cispl` runs on the Challenge Data league
+
+**Completed.** The user asked for `/cispl` to be configured by the Challenge
+Data league. The ISPL row was already on that page, but its teams were ignored:
+`inline_squad_cards` always returned squads generated from the card catalogue,
+so an admin's own team read as having no players.
+
+- A team that exists in Challenge Data uses its Challenge Data squad (picker,
+  XI, bench, bot, injuries, saved XIs, 3TC). The six built-in franchises are now
+  only the fallback for an ISPL league with no active teams. The choice is
+  remembered on the draft (`ispl_squad_source`), because the two sources use
+  different player ids.
+- A tournament already running on the built-in franchises stays playable
+  (`_tournament_league_teams`).
+- Saving the league in admin reset its format to T20, and changing its short
+  code turned the street rules off. Both are now fixed for the ISPL row, and
+  `ensure_league` also matches by short code so a rename does not create a
+  second league at the next boot.
+
+**Files:** `handlers/challenge.py`, `handlers/cipl_play.py`,
+`handlers/tournament_intelligence.py`, `services/ispl_league.py`, `admin.py`,
+`templates/admin_challenge_data.html`, guide (+ PDF), `BOT_COMMANDS.md`,
+`tests/test_ispl_challenge_data.py` (**new**, 10), `tests/test_ispl_tour.py`.
+
+**Tests:** 180 related files (ISPL, challenge, draft, auction, cipl, 3TC,
+tournament, admin, bot), run on this change and on `77d8a83` in a worktree:
+**3723 passed / 27 failed here, 3712 passed / 27 failed before; the failure
+lists are identical**, and the 11 extra passes are the new tests.
+
+**Next step:** none pending. An admin adds the ISPL teams on the live panel,
+then plays one `/cispl` match on a Telegram test bot.

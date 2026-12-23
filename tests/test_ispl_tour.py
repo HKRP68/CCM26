@@ -122,6 +122,14 @@ class LeagueRowTests(unittest.TestCase):
         self.assertEqual(_league_teams(self.session, L.LEAGUE_KEY, row),
                          L.TEAM_NAMES)
 
+    def test_a_renamed_league_is_not_provisioned_twice(self):
+        from models import ChallengeLeague
+        row = L.ensure_league(self.session)
+        row.name = "Indian Street Premier League"
+        self.session.commit()
+        self.assertEqual(L.ensure_league(self.session).id, row.id)
+        self.assertEqual(self.session.query(ChallengeLeague).count(), 1)
+
     def test_a_tournament_fixture_would_play_street_cricket(self):
         """A tournament draft carries the league key, which is the whole gate."""
         from handlers.challenge import is_street_draft

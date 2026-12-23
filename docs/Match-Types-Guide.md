@@ -951,9 +951,16 @@ compulsory there. Only three fielders may stand outside the circle in it.
 
 ### The franchises — `/cispl`
 
-`/cispl` is the ISPL as a **league**: you pick one of six street franchises and
-then your Playing XI from its squad, exactly as `/cipl` works for the IPL. The
-match is always ten overs under the street rules above.
+`/cispl` is the ISPL as a **league**: you pick a team and then your Playing XI
+from its squad, exactly as `/cipl` works for the IPL. The match is always ten
+overs under the street rules above.
+
+**Admins choose the teams.** Open **Challenge Data → ISPL** in the admin panel
+and add teams and players, by hand or from a file, as for any other league.
+Give each team at least 11 players, with a keeper and five bowling options.
+From the first team you add, `/cispl` offers **only your teams**.
+
+Until then it uses these six built-in franchises:
 
 | Franchise | Code |
 |---|---|
@@ -964,10 +971,10 @@ match is always ten overs under the street rules above.
 | 🟠 Hyderabad Sixers | `HYS` |
 | 🟢 Srinagar Chinars | `SRC` |
 
-Every franchise carries a squad of 14 — a batting core, two keepers,
+Every built-in franchise carries a squad of 14 — a batting core, two keepers,
 all-rounders and specialist bowlers, so there is always a legal XI and room to
-move. The squads **ship with the bot**: they are built from the live card
-catalogue rather than typed in by an operator, so `/cispl` works on day one. No
+move. These squads **ship with the bot**, built from the live card catalogue, so
+`/cispl` works on day one. No
 player turns out for two franchises, and a franchise's squad stays the same from
 match to match — it changes only when the card catalogue itself grows.
 

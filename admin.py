@@ -16595,6 +16595,11 @@ def _apply_overseas_league_form(league):
         league.max_overseas = max(lo, hi)
     # Match format: "T20" (20-over) or "The100" (The Hundred). Unknown values
     # fall back to the over-based default so league play always has a valid mode.
+    from services import ispl_league
+    if ispl_league.is_ispl_row(league):
+        # Ten overs under the street rules, fixed by the rulebook.
+        league.match_format = ispl_league.LEAGUE_NAME
+        return
     fmt = (request.form.get("match_format") or "T20").strip()
     league.match_format = fmt if fmt in {"T20", "The100"} else "T20"
 
@@ -17547,8 +17552,13 @@ def admin_challenge_league_detail(league_id):
             action = request.form.get("action", "")
             try:
                 if action == "save_league":
+                    from services import ispl_league
+                    street = ispl_league.is_ispl_row(league)
                     league.name = (request.form.get("league_name") or league.name).strip()[:120]
                     league.short_code = (request.form.get("short_code") or "").strip().upper()[:30] or None
+                    if street:
+                        # The short code is what switches the street rules on.
+                        league.short_code = ispl_league.LEAGUE_NAME
                     league.command = _normalize_admin_command(request.form.get("command")) or None
                     league.tournament_command = _normalize_admin_command(request.form.get("tournament_command")) or None
                     league.fixtures_command = _normalize_admin_command(request.form.get("fixtures_command")) or None
