@@ -186,6 +186,21 @@
 
   <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
     <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
+      🎾 ISPL Street Scoreboard
+    </h2>
+    <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">
+      Shows the score as a street-wall picture on every ISPL over-by-over card, with
+      its own banner for the tape-ball over, the 50-50 over and the power-plays.
+      Buttons stay the same. If Telegram cannot load a picture, the text card is sent.
+    </p>
+    <label style="display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .8rem; border:1px solid var(--border); border-radius:8px; cursor:pointer; background:var(--card);">
+      <input type="checkbox" name="ispl_graphic_card" {% if cfg.get('ispl_graphic_card') %}checked{% endif %}>
+      Use the picture scoreboard in ISPL matches
+    </label>
+  </div>
+
+  <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
+    <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
       🏅 Player of the Match Card
     </h2>
     <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">

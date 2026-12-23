@@ -1404,6 +1404,9 @@ class GameConfig(Base):
     # Mini App match ends. Valid tokens: summary, bat1, bowl1, bat2, bowl2.
     # Empty/None falls back to "summary" (the historical behavior).
     wpm_result_cards = Column(String(120), default="summary")
+    # Draw the scoreboard of the ISPL over-by-over card as a picture. Off until
+    # an admin ticks it; the text card is used whenever a picture cannot be sent.
+    ispl_graphic_card = Column(Boolean, default=False)
     # ── Maintenance mode ──
     # When is_maintenance is True, all bot commands except those from a
     # bypass user return maintenance_message instead of running. Matches

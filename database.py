@@ -1120,6 +1120,7 @@ def _migrate_add_columns():
         "scorecard_potm_card_inline": "BOOLEAN DEFAULT TRUE",
         # Which cards /wpm and /cm post to the lobby chat on completion.
         "wpm_result_cards": "VARCHAR(120) DEFAULT 'summary'",
+        "ispl_graphic_card": "BOOLEAN DEFAULT FALSE",
         # Maintenance mode
         "is_maintenance": "BOOLEAN DEFAULT FALSE",
         "maintenance_message": "TEXT",

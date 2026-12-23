@@ -457,6 +457,20 @@ def _native_keyboard(blocks, markup):
 # ── Senders ──────────────────────────────────────────────────────────
 
 
+def _note_card_picture(payload, exc):
+    """Stop attaching ISPL pictures for a while when Telegram trips over one."""
+    if isinstance(exc, RetryAfter) or not isinstance(exc, (asyncio.TimeoutError, NetworkError)):
+        return
+    if isinstance(exc, BadRequest) and any(
+            hint in str(exc).lower() for hint in ("not found", "can't be edited")):
+        return      # the message went away; the picture is not to blame
+    for block in payload["rich_message"].get("blocks") or ():
+        media = (block.get("photo") or {}).get("media") if block.get("type") == "photo" else None
+        if "/ispl-card/" in str(media):
+            from services.ispl_card_image import note_refused
+            return note_refused()
+
+
 async def _request_rich(
     bot,
     endpoint,
@@ -480,8 +494,10 @@ async def _request_rich(
             _note_failure(endpoint, exc, bot)
             return None
         if not retry_html or "blocks" not in payload["rich_message"]:
+            _note_card_picture(payload, exc)
             _note_failure(endpoint, exc, bot)
             return None
+        _note_card_picture(payload, exc)
         # A rejected block tree is not evidence that rich messages are missing.
         # Try the documented rich HTML representation before flattening a card.
         retry = dict(payload)
@@ -507,6 +523,7 @@ async def _request_rich(
                 raise
             return None
     except Exception as exc:
+        _note_card_picture(payload, exc)
         _transport_failure(bot, endpoint, exc)
         if strict_transport and _uncertain(exc):
             raise

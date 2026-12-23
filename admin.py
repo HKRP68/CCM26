@@ -5836,6 +5836,16 @@ def webapp_news_submit():
         db.close()
 
 
+@app.route("/ispl-card/<token>.jpg")
+def ispl_card_picture(token):
+    """An ISPL over-by-over scoreboard, drawn from its signed link."""
+    from services import ispl_card_image
+    data = ispl_card_image.jpeg_for(token)
+    if data is None:
+        return {"error": "not_found"}, 404
+    return send_file(io.BytesIO(data), mimetype="image/jpeg", max_age=86400, conditional=False)
+
+
 @app.route("/api/news/<int:article_id>/image")
 @csrf_exempt
 def news_image(article_id):
@@ -15178,6 +15188,7 @@ def admin_scorecard_settings():
                     # really one choice rendered as two boxes.
                     "scorecard_potm_card_inline": _checked("scorecard_potm_card_inline"),
                     "scorecard_potm_card": _checked("scorecard_potm_card"),
+                    "ispl_graphic_card": _checked("ispl_graphic_card"),
                 }, updated_by=session.get("admin_user", "admin"))
                 db.commit()
                 log_admin(db, "scorecard_settings_save", "config", 0,
