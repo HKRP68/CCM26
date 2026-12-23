@@ -64,7 +64,7 @@
 - **Pending:** nothing in the code.
 - **Next step:** restart the bot on the merged `main`, then play one Mini Test and one Classic Test between two real accounts before announcing. Live Telegram is untested.
 
-## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)
+## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE, on `main`)
 - Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. Merged with the entry above as PR #681.
 - **Why.** The owner asked for a different Test simulation with a confidence meter and bowler fatigue like Real Cricket 20, "but better". Tests only; no other format changes.
 - `services/mtest_form.py` (new): the model and all its tunables. Batter **confidence** (approach decides what a dot costs), bowler **rhythm**, bowler **stamina** (style and plan decide the cost). Stamina returns with overs off, overnight (days now matter) and an innings off; an enforced follow-on gives no such rest. Kept in `view["mtest"]` during an innings and `state["form"]` between them; matches saved before this read as fresh and neutral.
