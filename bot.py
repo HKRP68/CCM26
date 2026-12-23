@@ -368,14 +368,14 @@ MENU_LIMIT = 100   # Telegram's setMyCommands ceiling, per scope
 # private chat would only advertise an error message.
 GROUP_ONLY_COMMANDS = frozenset({
     "superover",
-    "bluff", "cartel", "mole", "wordchase", "endchase", "cltour",
-    "unscramble", "ju", "eu", "su", "cu", "ewm", "dwm",
+    "bluff", "cartel", "mole", "wordchase", "cltour",
+    "unscramble", "ewm", "dwm",
     # Lets Play Tournament. A fixture is two people in a chat, and the table /
     # fixtures / leaderboards are a public competition everyone in that chat is
     # following — the same call already made for /cltour. They still RUN in DM;
     # this only keeps them out of the private slash menu, which is at Telegram's
     # 100-command ceiling.
-    "lptour", "lpt", "lptable", "lptfixtures", "lptteams", "lptstats",
+    "lptour", "lpt",
     # Tournament Draft. A draft IS a group event — every one of these handlers
     # refuses outside the chat the draft is bound to, so advertising them in a
     # DM would only promise an error. It also keeps them out of the private
@@ -384,6 +384,8 @@ GROUP_ONLY_COMMANDS = frozenset({
     # Challenge Draft. It needs a second player to tap Join, so it refuses in a
     # private chat outright.
     "cdraft",
+    # The other two- and three-captain modes, and the group-only batting games.
+    "lpmulti", "cmulti", "cispl", "3tc", "3tcclassic", "hitfest", "hitsix",
 })
 
 # Commands that only make sense one-to-one with the bot: deep-link entry
@@ -416,6 +418,9 @@ PRIVATE_ONLY_COMMANDS = frozenset({
     # slot /cdraft needs; that menu sits exactly at Telegram's 100-per-scope
     # ceiling, and going over makes setMyCommands reject the whole list.
     "cmuchange",
+    # Personal conversions, status and reference pages. Out of the group menu so
+    # the live league commands fit in it.
+    "coins2gems", "botstatus", "traitlist", "report",
 })
 
 # The stat and inventory readouts that answer in DM only. Their handlers are
@@ -519,6 +524,12 @@ def is_forward_only_mode() -> bool:
         "1", "true", "yes", "on",
     }
 
+# Telegram allows 100 entries per scope, and the live league commands
+# (/cipl27, /csa20, …) are added to the group menu from Challenge Data at
+# startup, so this list must leave them room. Retired to make that room, all
+# still working and all in /commands: /playmatch, /vsbot, /wpmbot, /botvsbot,
+# /botmatch, /ipl160, the Unscramble and Word Chase lobby controls, and the
+# Lets Play Tournament views that /lpt opens.
 BOT_MENU_COMMANDS = (
     ("start", "Welcome card: what to do next and what is ready"),
     ("debut", "Create your account and receive a starting squad"),
@@ -560,23 +571,21 @@ BOT_MENU_COMMANDS = (
     ("cmuleaderboard", "View the leaderboard"),
     ("myprofile", "View your profile"),
     ("membership", "View your membership, perks and the plans 💳"),
-    ("playmatch", "Challenge another user to a match"),
     ('superover', 'Play an unranked Super Over against a friend'),
     ("wpm", "Match lobby up to 20 overs — tag/reply to invite a player (Mini App)"),
     ("sim", "Simulate a full match instantly"),
     ("endmatch", "Request to end your active match"),
     ("resume", "Resume your active match (same as /rcl) — /resume <MatchId> works too"),
     ("rcl", "Resume a stuck Challenge League, Lets Play, Live Event or 3TC match"),
-    ("letsplay", "Challenge a user with your own roster (20 overs)"),
+    ("letsplay", "/lp: play a user with your own roster, 1-50 overs"),
+    ("lpmulti", "Your roster vs a league team, captained by the AI or a friend"),
+    ("cmulti", "Multi League: each side picks its own league and team"),
     ("lpbot", "Practice a 20-over Lets Play against the bot (unranked)"),
     ("ispl", "ISPL street cricket T10 — 50-50 over, tape ball, 9 street runs 🎾"),
+    ("cispl", "ISPL street cricket T10 with league teams 🎾"),
     ("isplbot", "ISPL street cricket T10 against the bot (unranked) 🎾"),
     ("lptour", "Play your Lets Play Tournament fixture 🏆"),
     ("lpt", "Lets Play Tournament — table, fixtures & teams 🏆"),
-    ("lptable", "Lets Play Tournament points table"),
-    ("lptfixtures", "Lets Play Tournament fixtures — including yours"),
-    ("lptteams", "Who is in the Lets Play Tournament"),
-    ("lptstats", "Lets Play Tournament leaderboards"),
     ("pick", "Tournament Draft: pick a player when you're on the clock 🎯"),
     ("dboard", "Tournament Draft: the live board"),
     ("dsquad", "Tournament Draft: a team's drafted squad"),
@@ -590,15 +599,10 @@ BOT_MENU_COMMANDS = (
     # the "draft complete" announcement, the footer of /dsquad, /dadmin, and
     # the completed-trade card's own pointer to /dtrades.
     ("ciplbot", "Practice a league match against the bot (unranked)"),
-    # /3tc, /3tcresume and /3tcend are deliberately NOT here, for the same
-    # reason as /dtrade above and /pitchstats below: both player menus are
-    # already one command OVER Telegram's 100-per-scope ceiling, and _clamped
-    # drops the tail rather than letting setMyCommands reject the whole call.
-    # Publishing /3tc cost /fantasystats its private-menu slot and /cartel its
-    # group one — a new mode should not quietly unpublish two existing
-    # commands. It is reachable by typing, and documented in
-    # BOT_COMMANDS.md, docs/Match-Types-Guide.md and /matchhelp. Give it a menu
-    # slot by retiring an entry from this list, not by growing it.
+    ("3tc", "3-Team Cricket: three captains in one match"),
+    ("3tcclassic", "3TC Classic: three captains, eight players each"),
+    # /3tcresume and /3tcend are in-match controls, reached from the match's
+    # own cards, so they take no menu slot.
     ("change", "Change your XI/batting order during match setup"),
     ("botstatus", "Bot ping, uptime & status"),
     ("lastmatch", "View your last match"),
@@ -608,7 +612,6 @@ BOT_MENU_COMMANDS = (
     ("report", "Send feedback or report an issue"),
     ("cmuundo", "Undo your latest eligible action"),
     ("app", "Open the Cricket Simulator Mini App"),
-    ("ipl160", "Open the 16-0 IPL season simulator (Mini App)"),
     ("ewm", "Enable welcome messages for this chat"),
     ("dwm", "Disable welcome messages for this chat"),
     ("pbo", "Start a player bowl-out"),
@@ -616,15 +619,8 @@ BOT_MENU_COMMANDS = (
     ("bal", "Check your catch-game balance"),
     ("cm", "Start a two-wicket challenge match"),
     ("cdraft", "Draft an XI pick-by-pick, then play the match"),
-    # /challengeipl is still a dynamic league command. Its menu slot opens Live Events.
     ("event", "Browse, join and resume Live Event tournaments"),
-    ("challengebbl", "Challenge another user to a BBL match"),
-    ("challengeint", "Challenge another user to an international match"),
     ("unscramble", "Create an Unscramble Player lobby"),
-    ("ju", "Join the Unscramble lobby"),
-    ("su", "Start the Unscramble game (host only)"),
-    ("eu", "Leave the Unscramble lobby"),
-    ("cu", "Cancel the Unscramble lobby (host only)"),
     ("traits", "View your traits and inventory"),
     ("traitboost", "What your traits add to your XI's Team Overall"),
     ("traitlist", "Browse every trait in the game"),
@@ -640,9 +636,11 @@ BOT_MENU_COMMANDS = (
     ("openpack", "Open a pack from your inventory"),
     ("cmtours", "Create a tournament"),
     ("mytours", "View your tournaments"),
+    ("rcpl", "Auction League: bid for a squad, then play the season"),
+    ("rewind", "CMU Rewind 2026: ten matches, 22-31 December"),
+    ("hitfest", "HitFest: live batting battle"),
+    ("hitsix", "HitSix: your daily batting career"),
     ("cltour", "Challenge League Tour — best-of series vs a friend"),
-    ("vsbot", "Play a match against a bot"),
-    ("wpmbot", "Play a bot in the Mini App"),
     ("myquest", "View and claim quest rewards"),
     ("achievements", "View your achievements"),
     ("howto", "Open the help guide"),
@@ -655,14 +653,11 @@ BOT_MENU_COMMANDS = (
     # slot by retiring another entry from this list, not by growing it.
     ("invite", "Invite friends and view referrals"),
     ("redeem", "Redeem a reward code"),
-    ("botvsbot", "Configure a bot-versus-bot match"),
-    ("botmatch", "Spectate a bot-versus-bot match"),
     # New social & gambling games
     ("lucky7", "Bet on two dice summing below/above/exactly 7"),
     ("powerplay", "Crash game — bet on a multiplier before it crashes"),
     ("score21", "Play Blackjack against the dealer"),
     ("wordchase", "Guess cricket and CCM26 terms (group)"),
-    ("endchase", "End the running Word Chase game (host only)"),
     ("bluff", "Challenge someone to a cricket trivia bluff duel"),
     ("mole", "Start a Mole Hunt social deduction game (group)"),
     ("cartel", "Start a Cricket Cartel multi-role deduction game (group)"),
@@ -674,6 +669,25 @@ BOT_MENU_COMMANDS = (
     ("fantasystats", "Top fantasy scorers this week"),
     ("fantasyguide", "Learn fantasy rules and commands"),
 )
+
+
+def _with_leagues(commands, leagues):
+    """``commands`` plus the live league commands, placed after /cmulti.
+
+    Only as many leagues as there are free slots: a long league list must not
+    push an existing command off the end of the menu.
+    """
+    names = {c for c, _d in commands}
+    extra = [(c, f"{name}: challenge a user with league teams"[:256])
+             for c, name in leagues if c not in names]
+    room = max(0, MENU_LIMIT - len(commands))
+    if len(extra) > room:
+        logger.warning("Group menu has room for %s league commands; only in "
+                       "/commands: %s", room,
+                       ", ".join(c for c, _d in extra[room:]))
+    at = next((i + 1 for i, (c, _d) in enumerate(commands) if c == "cmulti"),
+              len(commands))
+    return commands[:at] + extra[:room] + commands[at:]
 
 
 def _menu_for_scope(scope):
@@ -779,7 +793,10 @@ async def register_bot_menu(application):
         return [BotCommand(name, description) for name, description in pairs]
 
     private = _clamped(_menu_for_scope("private"), "Private-chat")
-    group = _clamped(_menu_for_scope("group"), "Group-chat")
+    from services.league_commands import live_league_commands
+    leagues = await asyncio.to_thread(live_league_commands)
+    group = _with_leagues(
+        _clamped(_menu_for_scope("group"), "Group-chat"), leagues)
 
     # The default scope backs every chat Telegram has no more specific list for.
     await application.bot.set_my_commands(_as_commands(private))

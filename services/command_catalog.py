@@ -51,19 +51,27 @@ COMMAND_CATEGORIES = (
         '/catch [bet] [height] - Risk purse coins in the catching game',
         '/cm @user - Two-wicket challenge mode',
         '/cdraft - Challenge Draft: someone joins, then you both build an XI pick by pick from the full player pool (11 slots, two same-role cards a slot — you take one, your opponent gets the other), and play it out',
-        '/letsplay /lp [overs] @user - Reply or tag to play with your own roster (20 overs, or 1-20: /lp 5 @user)',
+        '/letsplay /lp [overs] @user - Reply or tag to play with your own roster (20 overs, or 1-50: /lp 5 @user)',
         '/lpmulti /lpm AI | @user [overs] - Lets Play Multi: your roster vs a league team (League → Team), captained by the AI or the invited player (unranked)',
-        '/challengeIPL /cipl [overs] - Reply to a user to start an IPL challenge (20 overs, or 1-20: /cipl 6)',
+        '/challengeIPL /cipl [overs] - Reply to a user to start an IPL challenge (20 overs, or 1-50: /cipl 6)',
         '/cmulti [overs|100B] - Multi League: each side picks a league, then a team (/cmulti 100B = The Hundred; /cipl multi also works)',
         '/challengeBBL /cbbl - Reply to a user to start a BBL challenge',
         '/challengeINT /cint - Reply to a user to start an international challenge',
-        '/unscramble - Create an Unscramble Player lobby',
+        '/ispl [@user] - ISPL street cricket T10 with your own roster',
+        '/cispl [@user] - ISPL street cricket T10 with league teams',
+        '/3tc - 3-Team Cricket: three captains in one match',
+        '/3tcclassic - 3TC Classic: three captains, eight players each',
+        '/superover /pso @user - Unranked Super Over against a friend',
+        '/pbo /bowlout - Player bowl-out',
+        '/sim [format] - Simulate a full match instantly: T10, ISPL, T20, ODI or Test',
         '/playmatch /pm @user - Play a match',
         '/wpm [overs] [@user] - Match lobby up to 20 overs; tag/reply to invite a player (Mini App)',
         '/vsbot [overs] - Play a bot opponent in chat',
         '/wpmbot [overs] - Play a bot opponent in the Mini App (up to 20 overs)',
         '/lpbot /lpb - Practice Lets Play vs the bot, your roster, 20 overs (unranked)',
         '/ciplbot /ciplb [league] - Practice a league match vs the bot (unranked)',
+        '/isplbot /isplb - Practice ISPL street cricket vs the bot (unranked)',
+        '/botvsbot /botmatch - Watch two bot teams play',
         '/rcpl [league] /al - Host or join a franchise auction in a group, or play a solo career in DM (solo entry 100 💎)',
         '/endmatch /em - End match (fine applies)',
         '/clearmatches - Group/bot admins: preview and confirm clearing matches here (−5 Elo)',
@@ -73,6 +81,14 @@ COMMAND_CATEGORIES = (
         '/resume /r - If buttons disappear mid-match',
         '/rcl - Resume a stuck Challenge League (/cipl) or Live Event match',
         '/handover /transfermatch @manager - Offer live tournament control to your team’s owner/co-owner; receiver accepts within 60 seconds',
+    )),
+    ('🎮 Mini & sim games', (
+        '/hitfest /batbattle - HitFest: live batting battle (group)',
+        '/hitsix - HitSix: your daily batting career (group)',
+        '/hitleague - HitSix tournament (group)',
+        '/ipl160 /16o - 16-0 IPL season simulator (Mini App)',
+        '/unscramble - Unscramble Player lobby: /ju join, /su start, /eu leave, /cu cancel',
+        '/wordchase /wc - Word Chase (group); the host ends it with /endchase',
     )),
     ('Events', (
         '/rewind [day] - CMU Rewind 2026 · 22–31 December IST, ten matches and your Wrapped card',
@@ -102,6 +118,8 @@ COMMAND_CATEGORIES = (
     )),
     ('🗓 Tournaments & draft', (
         '/tourhelp /thelp - Every tournament command on one card 📖',
+        '/cmtours /mytours - Create a tour with a friend, or view your tours',
+        '/cltour @user - Challenge League Tour: best-of series vs a friend',
         '/lptour @user - Play your Lets Play Tournament fixture (official result)',
         '/lpt - Lets Play Tournament hub: table, fixtures, teams',
         '/lptable /lptfixtures /lptteams /lptstats - Tournament table, schedule, field, leaders',
@@ -168,3 +186,22 @@ COMMAND_CATEGORIES = (
         '/tradetrait /ttrade @user - Swap a trait, same level both ways',
     )),
 )
+
+
+LEAGUE_CATEGORY = '🏟 League matches'
+
+
+def categories_with_leagues(leagues):
+    """COMMAND_CATEGORIES plus the live leagues, right after Play matches.
+
+    ``leagues`` is ``services.league_commands.live_league_commands()``. They
+    come from Challenge Data, so they cannot be written into the list above.
+    """
+    if not leagues:
+        return COMMAND_CATEGORIES
+    lines = tuple(f"/{command} [overs] - {name}: reply to or tag a user to play"
+                  for command, name in leagues)
+    at = next(i for i, (title, _l) in enumerate(COMMAND_CATEGORIES)
+              if title == '🏏 Play matches') + 1
+    return (COMMAND_CATEGORIES[:at] + ((LEAGUE_CATEGORY, lines),)
+            + COMMAND_CATEGORIES[at:])

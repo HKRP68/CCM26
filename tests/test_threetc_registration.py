@@ -62,18 +62,17 @@ class CommandRegistrationTests(unittest.TestCase):
         for command in ("3tc", "threetc", "3tcclassic", "3tcresume", "3tcend"):
             self.assertIn(command, names, command)
 
-    def test_3tc_is_left_out_of_the_published_slash_menu_on_purpose(self):
-        """Both player menus are already one over Telegram's 100-per-scope
-        ceiling, and bot._clamped drops the tail — so publishing /3tc silently
-        unpublished /fantasystats and /cartel. It stays out until an entry is
-        retired, and the tests/test_bot_menu_commands allowlist records that."""
-        self.assertNotIn('("3tc", ', _bot_source())
+    def test_3tc_is_published_but_its_match_controls_are_not(self):
+        """Older entries were retired to give the two modes a menu slot. The
+        resume/end controls are reached from the match's own cards."""
+        for name in ("3tc", "3tcclassic"):
+            self.assertIn(f'("{name}", ', _bot_source())
         from tests.test_bot_menu_commands import UNPUBLISHED_ON_PURPOSE
-        for name in ("3tc", "threetc", "3tcclassic", "3tcresume", "r3tc", "3tcend", "end3tc"):
+        for name in ("3tcresume", "r3tc", "3tcend", "end3tc"):
             self.assertIn(name, UNPUBLISHED_ON_PURPOSE)
 
     def test_3tc_is_advertised_where_the_modes_are_listed(self):
-        """Unpublished in the slash menu is not unadvertised: /matchhelp's
+        """The slash menu is not the only place to look: /matchhelp's
         first page is where a player looks for the list of modes."""
         import os
         with open(os.path.join(ROOT, "handlers", "matchhelp.py"),

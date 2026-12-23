@@ -268,10 +268,10 @@ def status_card(user, *, ready=(), streak=None, extra_html=""):
 
 # ── /commands ───────────────────────────────────────────────────────
 
-def commands_html(*, include_franchise_auction=True):
-    from services.command_catalog import COMMAND_CATEGORIES
+def commands_html(*, include_franchise_auction=True, leagues=()):
+    from services.command_catalog import categories_with_leagues
     parts = ["📋 <b>All commands</b> <i>(short aliases next to each)</i>"]
-    for cat, lines in COMMAND_CATEGORIES:
+    for cat, lines in categories_with_leagues(leagues):
         if not include_franchise_auction and cat == '🔨 Franchise Auction':
             continue
         parts.append(f"\n<b>{cat}</b>")
@@ -279,14 +279,14 @@ def commands_html(*, include_franchise_auction=True):
     return "\n".join(parts)
 
 
-def commands_card(*, include_franchise_auction=True):
-    from services.command_catalog import COMMAND_CATEGORIES
+def commands_card(*, include_franchise_auction=True, leagues=()):
+    from services.command_catalog import categories_with_leagues
 
     def build():
         blocks = [R.heading("📋 All commands", 2),
                   R.paragraph("Tap a section to open it. Short aliases are "
                               "listed next to each command.")]
-        for i, (cat, lines) in enumerate(COMMAND_CATEGORIES):
+        for i, (cat, lines) in enumerate(categories_with_leagues(leagues)):
             if not include_franchise_auction and cat == '🔨 Franchise Auction':
                 continue
             blocks.append(R.details(R.bold(cat), [R.list_block(list(lines))],
@@ -294,4 +294,5 @@ def commands_card(*, include_franchise_auction=True):
         blocks.append(R.footer("New here? /start shows what to do next."))
         return blocks
 
-    return _safe_blocks(build, "commands"), commands_html(include_franchise_auction=include_franchise_auction), None
+    return _safe_blocks(build, "commands"), commands_html(
+        include_franchise_auction=include_franchise_auction, leagues=leagues), None

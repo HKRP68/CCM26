@@ -1301,6 +1301,19 @@ Deep links, typed-reply flows and long rules pages, listed only in the DM menu:
 `/chemhelp` · `/fantasyguide` · `/myfantasy` · `/fantasyleaderboard` ·
 `/fantasystats` · `/cmuchange`
 
+### Slash menu and `/commands`
+
+`/commands` lists every game mode, plus every active league from Challenge
+Data. The group slash menu lists the same leagues, as many as fit under
+Telegram's limit of 100. A new league shows in `/commands` at once and in the
+slash menu after the bot restarts.
+
+These modes and controls work and are in `/commands`, but have no slash-menu
+entry: `/playmatch`, `/vsbot`, `/wpmbot`, `/botvsbot`, `/botmatch`, `/ipl160`,
+`/ju`, `/su`, `/eu`, `/cu`, `/endchase`, `/lptable`, `/lptfixtures`,
+`/lptteams` and `/lptstats`. `/coins2gems`, `/botstatus`, `/traitlist` and
+`/report` are in the private menu only.
+
 ### Not in any slash menu
 
 These work from the keyboard but are deliberately unpublished, because both

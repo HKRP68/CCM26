@@ -1,3 +1,14 @@
+## 2026-12-23 — Every live game mode in /commands and the slash menu (complete)
+- Branch `claude/determined-thompson-guy09c`, from `main` at f2a2c37. No pull request yet.
+- **Why.** `/commands` lacked 11 working modes, and the slash menu lacked the same number. Both player menus held 103 entries, so Telegram's limit of 100 was already dropping `/mole`, `/cartel` and `/fantasy` in groups.
+- `services/league_commands.py` (new): live league commands (`/cipl27`, `/csa20`, …) read from Challenge Data; falls back to the built-ins if the read fails.
+- `bot.py`: 11 modes added. Retired from the menu only, still working: `/playmatch /vsbot /wpmbot /botvsbot /botmatch /ipl160 /ju /su /eu /cu /endchase /lptable /lptfixtures /lptteams /lptstats`. `/coins2gems /botstatus /traitlist /report` are now private-menu only. Static sizes: group 91, private 97. Leagues fill the free group slots (9).
+- `services/command_catalog.py`, `services/onboarding_rich.py`, `handlers/onboarding.py`: missing modes, a Mini & sim games section and a live League matches section in `/commands`. `BOT_COMMANDS.md` updated.
+- Tests: new `tests/test_league_commands_menu.py`; `tests/test_bot_menu_commands.py` and `tests/test_threetc_registration.py` updated for the new menu (the latter used to require `/3tc` to be unpublished).
+- Ran with `python -m pytest --asyncio-mode=auto -q` on every test file that mentions bot.py, onboarding, the catalogue or BOT_COMMANDS. Three failures remain, all also failing on a clean `main` worktree: `test_every_registered_command_is_published_somewhere` (27 older commands), `test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_auction_focus` `test_every_dedicated_auction_command_is_allowed`. Two menu-overflow failures on `main` are fixed.
+- Not checked in live Telegram or against the production Challenge Data. A new league reaches the slash menu only after a restart (`/commands` at once).
+- **Next:** open a pull request when asked, deploy, then type `/` in a group and check the season commands appear.
+
 ## 2026-12-23 — ISPL turn buttons blocked for one captain, and resume losing the turn
 - Branch `claude/ispl-buttons-resume-17980092335034`, from `main` after PR #673 merged. No pull request yet.
 - **Bug 1.** `services/button_access.py`: `cipl_f50ov_`, `cipl_f50bw_`, `cipl_tape_` and `cipl_bpp_` were never added to `SHARED_CALLBACK_PREFIXES`, so whichever captain had not triggered the card got "This button is not for you". Added, with `cipl_newbat_`. `submit_pick` still checks the captain.
