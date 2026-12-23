@@ -1,3 +1,22 @@
+## 2026-12-23 — Stats HQ: League Seasons in the Mini App (COMPLETE on the branch, not on `main`)
+
+**Asked for:** the owner deployed Stats HQ, it works, and asked where League Seasons is.
+
+**Cause:** the Mini App grouped seasons by `Tournament.league_id`. The website's League Seasons are `LeagueSeries`, and each season usually has its own `ChallengeLeague`, so real competitions never appeared. The first demo database used one league for every season, which hid it.
+
+**Completed**
+- `services/stats_hub/records.py`: competitions (`s<series id>`) come first in `scopes()`; `members()`, `scope_for()`, `scoped_rows()`. Over a competition, players match by name, as `league_season_service` does, because each card edition has its own player id. `career()` does the same for other tournaments.
+- `services/stats_hub/seasons.py`: every season of a competition is listed, including hand-recorded, saved and not-yet-started ones; `people()` and `history()` (teams and captains, from `league_history`). "All seasons" in Filters follows the competition. A season on a draft tournament shows only its number and "Starting soon".
+- `services/stats_hub/web.py`: `/api/seasons/<scope>/players`, `/api/seasons/<scope>/history`.
+- `static/statshub/{stats,pages}.js`, `style.css`: League Seasons tab with Seasons, Players, Teams, Captains, Compare; a section on the home page.
+- `handlers/stats_bot.py`: a League Seasons button under `/start` and `/hub`; `/alltime` uses the competition.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 33 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed, including a new check for a function defined twice in one page script (that broke the All players page during this work). No main-bot file changed. Clicked through in a browser at 320, 390 and 1280 px.
+
+**Known limits:** the bot's `/seasons` has fielding, owners and record boards that the Mini App page doesn't. Captains need scorecards that name the captain. Not tried against the live database.
+
+**Exact next step:** get this onto `main` and let Render redeploy, then open Stats > League Seasons and compare one season's champion with the website.
+
 ## 2026-12-23 — Stats HQ: every tournament command, in pictures, with seasons and filters (COMPLETE on the branch, not on `main`)
 
 **Asked for:** all tournament commands in the stats bot, answered with the main graphics or the tournament's own; every `/statstour` type; season and all-seasons stats; plus suggestions.

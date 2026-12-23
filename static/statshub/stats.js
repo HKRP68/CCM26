@@ -4,7 +4,7 @@
   const { h, icon, show, signed, plural, when, link, T, crest, avatar, section, more, empty, note, segments, choice, select, person, grid, asTable, get, pages, best } = HQ;
   const C = HQ.charts;
   const api = (rest) => `/api/t/${HQ.tid}/${rest}`;
-  const VIEWS = [["", "Leaders"], ["players", "All players"], ["compare", "Compare"], ["seasons", "Seasons"], ["filter", "Filters"], ["teams", "Teams"], ["records", "Records"], ["grounds", "Grounds"], ["lab", "Lab"]];
+  const VIEWS = [["", "Leaders"], ["seasons", "League Seasons"], ["players", "All players"], ["compare", "Compare"], ["filter", "Filters"], ["teams", "Teams"], ["records", "Records"], ["grounds", "Grounds"], ["lab", "Lab"]];
   const bar = (key) => segments(VIEWS.map(([k, t]) => [T("stats" + (k ? "/" + k : "")), t, k]), key, "Stats views");
 
   /* Who is ranked for a stat: the same limits as the bot's own lists. */
@@ -183,31 +183,71 @@
     ["Players", (s) => show(s.players)], ["Runs", (s) => show(s.r)], ["Wickets", (s) => show(s.w)], ["Sixes", (s) => show(s.s6)], ["Fours", (s) => show(s.s4)], ["Fifties", (s) => show(s.f50)], ["Hundreds", (s) => show(s.f100)], ["Highest score", (s) => show(s.hs)], ["Strike rate", (s) => show(s.sr, "sr")], ["Economy", (s) => show(s.econ, "econ")]];
   const prize = (x) => x && (x.player || x.team) ? h("span", null, x.player || x.team, x.player && x.value ? h("small", { class: "muted", style: { display: "block" } }, x.value) : null) : HQ.DASH;
   const label = (s) => s.no ? "Season " + s.no : s.name;
+  const row = (href, ...kids) => href ? link(href, { class: "row" }, ...kids) : h("div", { class: "row" }, ...kids);
+  const value = (v, unit) => h("span", { class: "val" }, h("b", null, v), unit && h("small", null, unit));
+  const SEASON_VIEWS = [["", "Seasons"], ["players", "Players"], ["teams", "Teams"], ["captains", "Captains"], ["compare", "Compare"]];
+  /* Competitions the admins set up come first; the rest group tournaments that aren't in one. */
+  const books = (scopes) => { const ours = scopes.filter((s) => s.series), rest = scopes.filter((s) => !s.series), it = (s) => [s.key, s.label]; return ours.length && rest.length ? [{ group: "League Seasons", items: ours.map(it) }, { group: "Other tournaments", items: rest.map(it) }] : scopes.map(it); };
   async function seasons(scope, view) {
     const d = await get("/api/seasons?" + (scope ? "scope=" + scope : "t=" + HQ.tid)), base = `stats/seasons/${d.scope}`;
     if (!d.seasons.length) return [bar("seasons"), empty("No seasons yet", "Each tournament becomes a season here once a match has been played.")];
-    const picks = h("div", { class: "filters" }, d.scopes.length > 1 && select("Competition", d.scopes.map((s) => [s.key, s.label]), d.scope, (v) => HQ.go(T("stats/seasons/" + v), { same: true })),
-      choice([["", "Each season"], ["compare", "Side by side"]], view === "compare" ? "compare" : "", (v) => HQ.go(T(base + (v ? "/" + v : "")), { same: true })));
-    const all = link(T(`stats/records/${d.scope}`), { class: "btn soft", "data-same": "1" }, "All-time records");
+    const views = SEASON_VIEWS.filter(([k]) => d.series || (k !== "teams" && k !== "captains"));
+    const top = [bar("seasons"), h("div", { class: "filters" }, d.scopes.length > 1 && select("Competition", books(d.scopes), d.scope, (v) => HQ.go(T("stats/seasons/" + v), { same: true }))), h("div", { style: { "margin-bottom": "14px" } }, choice(views, view || "", (v) => HQ.go(T(base + (v ? "/" + v : "")), { same: true }), "What to show"))];
+    if (view === "players") return [top, careers(await get(`/api/seasons/${d.scope}/players`), d)];
+    if (view === "teams" && d.series) return [top, franchises(await get(`/api/seasons/${d.scope}/history`))];
+    if (view === "captains" && d.series) return [top, captains(await get(`/api/seasons/${d.scope}/history`))];
     if (view === "compare") {
-      let left = d.seasons[0], right = d.seasons[1] || d.seasons[0];
-      const box = h("div"), draw = () => box.replaceChildren(grid([["", (r) => r[0]], [label(left), (r) => r[1](left), "l"], [label(right), (r) => r[1](right), "l"]], SEASON_ROWS));
-      const items = d.seasons.map((s, i) => [i, label(s)]); draw();
-      return [bar("seasons"), picks, h("div", { class: "filters" }, select("First", items, 0, (i) => { left = d.seasons[i]; draw(); }), select("Second", items, d.seasons[1] ? 1 : 0, (i) => { right = d.seasons[i]; draw(); })), box, d.seasons.length < 2 && note("There is one season so far. The next one appears here by itself.")];
+      const pool = d.seasons.filter((s) => s.players || s.champion);
+      if (!pool.length) return [top, empty("Nothing to compare yet", "Two seasons can be compared once they have results.")];
+      let left = pool[0], right = pool[1] || pool[0];
+      const box = h("div"), draw = () => box.replaceChildren(grid([["", (r) => r[0]], [label(left), (r) => r[1](left), "l"], [label(right), (r) => r[1](right), "l"]], SEASON_ROWS.filter((r, i) => i < 5 || left.players || right.players)));
+      const items = pool.map((s, i) => [i, label(s)]); draw();
+      return [top, h("div", { class: "filters" }, select("First", items, 0, (i) => { left = pool[i]; draw(); }), select("Second", items, pool[1] ? 1 : 0, (i) => { right = pool[i]; draw(); })), box, pool.length < 2 && note("There is one season with results so far. The next one appears here by itself.")];
     }
-    const board = (s, title, rows, unit) => rows.length > 0 && h("section", null, h("div", { class: "block-head" }, h("h3", null, title)), h("div", { class: "list" }, rows.map((p, i) => (s.t && p.key ? (...k) => link(`/t/${s.t}/p/${p.key}`, { class: "row" }, ...k) : (...k) => h("div", { class: "row" }, ...k))(h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, p.name), h("small", null, p.team)), h("span", { class: "val" }, h("b", null, show(p.v)), h("small", null, unit))))));
-    const card = (s, i) => {
-      const box = h("details", { class: "season", open: i === 0 }, h("summary", null, h("span", { class: "who" }, h("b", null, label(s)), h("small", null, [s.no && s.name, s.live ? "Being played now" : when(s.ended)].filter(Boolean).join(", "))), h("span", { class: "won" }, s.champion ? [h("small", null, "Champions"), h("b", null, s.champion.team)] : s.live ? h("b", null, "Live") : null)),
-        h("div", { class: "tiles" }, [["Runs", show(s.r)], ["Wickets", show(s.w)], ["Sixes", show(s.s6)], ["Fifties", show(s.f50)], ["Hundreds", show(s.f100)], ["Highest score", show(s.hs)]].map(([k, v]) => h("div", { class: "tile" }, h("small", null, k), h("b", null, v)))),
-        h("dl", { class: "prizes" }, [["Runners-up", s.runner_up], ["Orange Cap", s.orange_cap], ["Purple Cap", s.purple_cap], ["MVP", s.mvp]].filter((x) => x[1]).map(([k, x]) => h("div", null, h("dt", null, k), h("dd", null, x.player || x.team, x.player && h("small", null, [x.team, x.value].filter(Boolean).join(", ")))))),
-        h("div", { class: "boards" }, board(s, "Most runs", s.runs, "runs"), board(s, "Most wickets", s.wickets, "wkts"), board(s, "Most sixes", s.sixes, "sixes")),
-        h("div", { class: "actions" }, s.t ? link("/t/" + s.t, { class: "btn soft" }, "Open this season") : h("small", { class: "muted" }, "Kept from a deleted tournament: totals only.")));
-      return box;
-    };
-    return [bar("seasons"), picks, h("div", { class: "seasons" }, d.seasons.map(card)),
-      d.titles.length > 0 && section("Most titles", null, h("div", { class: "list" }, d.titles.map((t, i) => h("div", { class: "row" }, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, t.team), h("small", null, t.seasons.join(", "))), h("span", { class: "val" }, h("b", null, t.n), h("small", null, t.n === 1 ? "title" : "titles")))))),
-      h("div", { class: "actions" }, all)];
+    const board = (s, title, rows, unit) => rows.length > 0 && h("section", null, h("div", { class: "block-head" }, h("h3", null, title)), h("div", { class: "list" }, rows.map((p, i) => row(s.t && p.key && `/t/${s.t}/p/${p.key}`, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, p.name), h("small", null, p.team)), value(show(p.v), unit)))));
+    const open = Math.max(0, d.seasons.findIndex((s) => s.players || s.champion));
+    const card = (s, i) => h("details", { class: "season", open: i === open },
+      h("summary", null, h("span", { class: "who" }, h("b", null, label(s)), h("small", null, [s.name !== label(s) && s.name, s.done ? when(s.ended) : s.stage].filter(Boolean).join(", "))), h("span", { class: "won" }, s.champion ? [h("small", null, "Champions"), h("b", null, s.champion.team || s.champion.player)] : s.live ? h("b", null, "Live") : null)),
+      s.players > 0 && h("div", { class: "tiles" }, [["Runs", show(s.r)], ["Wickets", show(s.w)], ["Sixes", show(s.s6)], ["Fifties", show(s.f50)], ["Hundreds", show(s.f100)], ["Highest score", show(s.hs)]].map(([k, v]) => h("div", { class: "tile" }, h("small", null, k), h("b", null, v)))),
+      h("dl", { class: "prizes" }, [["Runners-up", s.runner_up], ["Orange Cap", s.orange_cap], ["Purple Cap", s.purple_cap], ["MVP", s.mvp], ...s.others.map((x) => [x.label, x])].filter((x) => x[1]).map(([k, x]) => h("div", null, h("dt", null, k), h("dd", null, x.player || x.team, x.player && h("small", null, [x.team, x.value].filter(Boolean).join(", ")))))),
+      s.xi.length > 0 && h("p", { class: "note" }, h("b", null, "Team of the season: "), s.xi.join(", ")),
+      h("div", { class: "boards" }, board(s, "Most runs", s.runs, "runs"), board(s, "Most wickets", s.wickets, "wkts"), board(s, "Most sixes", s.sixes, "sixes")),
+      h("div", { class: "actions" }, s.t ? link("/t/" + s.t, { class: "btn soft" }, "Open this season") : h("small", { class: "muted" }, s.players ? "Kept from a deleted tournament: totals only." : s.done ? "Recorded by hand: no player figures." : `${s.stage}. Figures appear after the first match.`)));
+    return [top, h("div", { class: "seasons" }, d.seasons.map(card)),
+      d.titles.length > 0 && section("Most titles", null, h("div", { class: "list" }, d.titles.map((t, i) => h("div", { class: "row" }, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, t.team), h("small", null, t.seasons.join(", "))), value(t.n, t.n === 1 ? "title" : "titles"))))),
+      h("div", { class: "actions" }, link(T(`stats/records/${d.scope}`), { class: "btn soft", "data-same": "1" }, "All-time records"))];
   }
+
+  /* Everyone's totals over all seasons; a name opens into season by season. */
+  function careers(all, d) {
+    let by = RANK[0], text = "", n = 20;
+    const list = h("div", { class: "seasons" }), seasonName = (s) => s.no ? "S" + s.no : s.name;
+    const draw = () => {
+      const [key, , kind, limited, way] = by, word = text.trim().toLowerCase();
+      const pool = all.players.filter((p) => (word ? (p.name || "").toLowerCase().includes(word) : p[key]) && p[key] != null && (word || !limited || (kind === "bat" ? p.b : p.bb) >= 100)).sort((a, b) => way ? a[key] - b[key] : b[key] - a[key]);
+      const person = (p, i) => {
+        const box = h("details", { class: "season line" }, h("summary", null, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, p.name), h("small", null, `${plural(p.seasons.length, "season")}, ${plural(p.m, "match", "matches")}, ${p.team || ""}`)), value(show(p[key], key), "")));
+        box.addEventListener("toggle", () => { if (box.open && !box.querySelector("table")) box.append(grid([["Season", (s) => s.t && s.key ? link(`/t/${s.t}/p/${s.key}`, { class: "more" }, seasonName(s)) : seasonName(s)], ["Team", (s) => s.team, "l"], ["M", (s) => show(s.m)], ["Runs", (s) => show(s.r)], ["HS", (s) => s.hs ? s.hs + (s.hsn ? "*" : "") : HQ.DASH], ["Avg", (s) => show(s.avg, "avg")], ["SR", (s) => show(s.sr, "sr")], ["6s", (s) => show(s.s6)], ["Wkts", (s) => show(s.w)], ["Best", (s) => s.bf || HQ.DASH], ["Econ", (s) => show(s.econ, "econ")]],
+          [...p.seasons.slice().reverse(), Object.assign({}, p, { no: null, name: "All seasons", t: null })])); });
+        return box;
+      };
+      list.replaceChildren(...(pool.length ? pool.slice(0, n).map(person) : [empty("Nobody found", word ? "Check the spelling, or try part of the name." : "Player figures appear after the first match.")]),
+        ...(pool.length > n ? [h("button", { type: "button", class: "btn soft", onclick: () => { n += 30; draw(); } }, "Show more")] : []));
+    };
+    draw();
+    return [h("div", { class: "filters many" }, select("Rank by", RANK.map((r) => [r[0], r[1]]), "r", (v) => { by = RANK.find((r) => r[0] === v); draw(); }),
+      h("label", { class: "field" }, h("span", null, "Find a player"), h("input", { type: "search", placeholder: "Name", autocomplete: "off", oninput: (e) => { text = e.target.value; n = 20; draw(); } }))),
+    note(`Totals over ${plural(d.seasons.filter((s) => s.players).length, "season")}. Tap a name to see each season. Rate lists need 100 balls.`), list];
+  }
+
+  function franchises(d) {
+    if (!d.teams.length) return empty("No teams yet", "Teams appear once a season has squads or results.");
+    return [h("div", { class: "seasons" }, d.teams.map((t, i) => h("details", { class: "season line" }, h("summary", null, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, t.name), h("small", null, [plural(t.n, "season"), t.finals && plural(t.finals, "final"), t.played && `won ${t.won} of ${t.played}`].filter(Boolean).join(", "))), value(t.titles, t.titles === 1 ? "title" : "titles")),
+      h("dl", { class: "prizes" }, [["Win rate", t.rate != null && t.rate + "%"], ["Reached playoffs", t.playoffs > 0 && plural(t.playoffs, "time")], ["Longest winning run", t.streak > 0 && plural(t.streak, "match", "matches")], ["Most runs", t.runs && `${t.runs.name}, ${show(t.runs.v)}`], ["Most wickets", t.wickets && `${t.wickets.name}, ${show(t.wickets.v)}`]].filter((x) => x[1]).map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
+      grid([["Season", (s) => "S" + s.no], ["Place", (s) => s.pos ? HQ.ordinal(s.pos) : HQ.DASH], ["Won", (s) => show(s.won)], ["Lost", (s) => show(s.lost)], ["Finish", (s) => s.title ? "Champions" : s.final ? "Runners-up" : s.playoff ? "Playoffs" : HQ.DASH]], t.seasons)))),
+    note("Win records count seasons whose match results are on record.")];
+  }
+  const captains = (d) => d.captains.length ? [h("div", { class: "list" }, d.captains.map((c, i) => h("div", { class: "row" }, h("span", { class: "rank" }, i + 1), h("span", { class: "who" }, h("b", null, c.name), h("small", null, `Won ${c.w} of ${c.m}, ${c.rate}%`)), value(c.w, c.w === 1 ? "win" : "wins")))), note("Players named captain in a finished match, over every season.")] : empty("No captains on record", "They count from matches whose scorecard names the captain.");
 
   /* ── Filters: the bot's /statstour choices, for everyone at once ── */
   const ASK = [["span", "Seasons", [["", "This season"], ["all", "All seasons"]]], ["result", "Result", [["", "Any result"], ["won", "Won"], ["lost", "Lost"]]], ["phase", "Part of innings", [["", "Whole innings"], ["pp", "Powerplay"], ["mid", "Middle overs"], ["dth", "Death overs"]]],

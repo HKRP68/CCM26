@@ -270,6 +270,73 @@ class SeasonTests(BotCase):
         self.assertEqual(404, client.get(f"/api/t/{self.draft_id}/explore").status_code)
 
 
+class LeagueSeasonTests(BotCase):
+    """The website's League Seasons: one competition, new squads every season."""
+
+    def setUp(self):
+        super().setUp()
+        from services.stats_hub import records
+        records.clear()
+        self.addCleanup(records.clear)
+        s = self.session
+        tour = s.get(models.Tournament, self.tour_id)
+        self.series = models.LeagueSeries(name="CMU Cup")
+        saved = models.StatsSeason(name="Cup S2", kind="challenge", league_id=901)
+        s.add_all([self.series, saved])
+        s.flush()
+        star = s.query(models.TournamentPlayerStats).filter_by(tournament_id=tour.id).order_by(models.TournamentPlayerStats.bat_runs.desc()).first()
+        self.star, self.star_runs = star.name, star.bat_runs
+        # The same cricketer on another card edition, so with another player id.
+        s.add(models.StatsSeasonPlayer(season_id=saved.id, player_id=99999, name=star.name, team_name="Old Kings", matches=2, bat_innings=2, bat_runs=70, bat_balls=50, bat_outs=1))
+        link = lambda no, **k: models.LeagueSeason(series_id=self.series.id, season_no=no, **k)
+        s.add_all([link(1, honours_json='{"champion": {"team": "Old Kings"}, "mvp": {"player": "Legend", "team": "Old Kings"}}'),
+                   link(2, stats_season_id=saved.id, honours_json='{"champion": {"team": "Old Kings"}}'),
+                   link(3, tournament_id=tour.id), link(4, tournament_id=self.draft_id)])
+        s.commit()
+        self.key = f"s{self.series.id}"
+
+    def test_the_competition_comes_first_with_every_season(self):
+        from services.stats_hub import seasons
+        data = seasons.index(self.session, None, self.tour_id)
+        self.assertEqual((self.key, "CMU Cup", True), (data["scope"], data["label"], data["series"]))
+        self.assertEqual([4, 3, 2, 1], [x["no"] for x in data["seasons"]])
+        by = {x["no"]: x for x in data["seasons"]}
+        self.assertEqual("Legend", by[1]["mvp"]["player"])       # typed in by an admin, no figures
+        self.assertEqual(70, by[2]["r"])                          # kept from a deleted tournament
+        self.assertEqual(self.tour_id, by[3]["t"])
+        self.assertEqual([("Old Kings", 2)], [(t["team"], t["n"]) for t in data["titles"]])
+
+    def test_a_draft_season_gives_nothing_away(self):
+        from services.stats_hub import seasons
+        draft = self.session.get(models.Tournament, self.draft_id)
+        season = seasons.index(self.session, self.key)["seasons"][0]
+        self.assertEqual((None, 0, "Starting soon"), (season["t"], season["players"], season["stage"]))
+        self.assertNotIn(draft.name, str(seasons.index(self.session, self.key)))
+
+    def test_a_player_is_one_person_over_all_seasons(self):
+        from services.stats_hub import records, seasons
+        people = {p["name"]: p for p in seasons.people(self.session, self.key)["players"]}
+        self.assertEqual(self.star_runs + 70, people[self.star]["r"])
+        self.assertEqual([2, 3], [x["no"] for x in people[self.star]["seasons"]])
+        best = next(b for b in records.all_time(self.session, self.key)["boards"] if b["key"] == "r")["rows"]
+        self.assertEqual(self.star_runs + 70, next(r["v"] for r in best if r["name"] == self.star))
+
+    def test_team_history_and_unknown_competitions(self):
+        from services.stats_hub import web
+        client = web.create_app("1:x").test_client()
+        teams = {t["name"]: t for t in client.get(f"/api/seasons/{self.key}/history").get_json()["teams"]}
+        self.assertEqual(2, teams["Old Kings"]["titles"])
+        self.assertEqual(200, client.get(f"/api/seasons/{self.key}/players").status_code)
+        for path in ("s999", "challenge", "x", "s"):
+            self.assertEqual(404, client.get(f"/api/seasons/{path}/history").status_code, path)
+
+    async def test_the_bot_offers_league_seasons(self):
+        for text in ("/start", "/hub"):
+            sent = await self.say(text)
+            self.assertIn("League Seasons", str(sent[-1][1].get("reply_markup") and sent[-1][1]["reply_markup"].to_dict()), text)
+        self.assertIn("CMU Cup", self.words(await self.say("/seasons")))
+
+
 class LookTests(BotCase):
     def look(self, **changes):
         tour = self.session.get(models.Tournament, self.tour_id)

@@ -26,7 +26,7 @@
   const newsRow = (n) => link("/news/" + n.id, { class: "story" + (n.image ? "" : " plain") }, n.image && picture(n.image, ""), h("span", null, h("b", null, n.title), h("small", null, when(n.date))));
 
   pages.home = async (route, ov) => {
-    const base = await get("/api/home"), t = ov.tournament, liveNow = ((base.live || {}).matches || []).filter((m) => m.tournament_id === t.id);
+    const [base, past] = await Promise.all([get("/api/home"), get("/api/seasons?t=" + HQ.tid).catch(() => null)]), t = ov.tournament, liveNow = ((base.live || {}).matches || []).filter((m) => m.tournament_id === t.id);
     const all = ov.fixtures.map(fixture), soon = all.filter((f) => f.status !== "completed").slice(0, 4), recent = all.filter((f) => f.status === "completed").sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 4);
     const slot = h("div", { class: "live-slot", "data-t": t.id }, topBoard(ov, liveNow));
     const mine = (HQ.mine || []).filter((m) => m.t === t.id).map((m) => ov.table.find((r) => r.team_id === m.id)).filter(Boolean);
@@ -37,6 +37,7 @@
       h("p", { class: "note" }, [t.kind_label, `${t.overs} overs a side`, plural(t.teams, "team"), progress].filter(Boolean).join(" · ")),
       mine.length > 0 && section(mine.length > 1 ? "Your teams" : "Your team", null, h("div", { class: "list" }, mine.map((r) => link(T("team/" + r.team_id), { class: "row" }, crest(HQ.teams[r.team_id]), h("span", { class: "who" }, h("b", null, r.name), h("small", null, r.qual_note || `${r.won} won, ${r.lost} lost`)), h("span", { class: "val" }, h("b", null, HQ.ordinal(r.pos)), h("small", null, `${r.points} pts`)))))),
       stories.length > 0 && section(t.status === "completed" ? "The story of the season" : "The story so far", null, h("div", { class: "facts" }, stories.map((x, i) => fact(x, i === 0)))),
+      past && past.seasons.length > 0 && section("League Seasons", more(T("stats/seasons/" + past.scope), "All seasons"), h("div", { class: "list" }, past.seasons.slice(0, 3).map((x) => link(T("stats/seasons/" + past.scope), { class: "row" }, h("span", { class: "who" }, h("b", null, x.no ? `${past.label}, season ${x.no}` : x.name), h("small", null, x.champion ? "Champions: " + (x.champion.team || x.champion.player) : x.stage)), icon("right"))))),
       h("div", { class: "cols even" },
         h("div", null,
           ov.table.length > 0 && section("Table", more(T("table"), "Full table"), h("div", { class: "list" }, (ov.group_tables.length ? ov.group_tables.flatMap((g) => g.rows.slice(0, 2)) : ov.table.slice(0, 4)).map((r) => link(T("team/" + r.team_id), { class: "row" }, h("span", { class: "rank" }, r.pos), crest(HQ.teams[r.team_id]), h("span", { class: "who" }, h("b", null, r.name), h("small", null, `${r.won} won, ${r.lost} lost, NRR ${signed(r.nrr)}`)), h("span", { class: "val" }, h("b", null, r.points), h("small", null, "pts")))))),

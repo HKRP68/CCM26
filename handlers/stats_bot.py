@@ -294,10 +294,7 @@ def poster_card(session, tour, _arg=""):
 def alltime_card(session, tour, arg=""):
     """The record book across every season, saved ones included."""
     from services.stats_hub import records
-    from services.tournament_service import tournament_kind
-    leagues = {s["key"] for s in records.scopes(session)}
-    scope = f"l{tour.league_id}" if f"l{tour.league_id}" in leagues else tournament_kind(tour)
-    data = records.all_time(session, scope, 10)
+    data = records.all_time(session, records.scope_for(session, tour), 10)
     label = next((s["label"] for s in data["scopes"] if s["key"] == data["scope"]), "All time")
     path = f"/t/{tour.id}/stats/records/{data['scope']}"
     key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower()))
@@ -638,10 +635,17 @@ async def start(update, context):
     if context.args:
         await update.effective_message.reply_text("That link isn't one of ours. Try /hub or /help.")
         return
+    held = context.chat_data.get("tournament")
     card = Card("Stats HQ", "/", button="Open Stats HQ")
     card.text("Points tables, scorecards, every kind of player and team stat, records and pictures from CricMaster Ultra tournaments.")
     card.text("Tap the button for the full thing, or ask here: /table, /live, /leaders, /player, /team. /help lists the rest.")
-    await _send(update, context, card)
+
+    def build(session):
+        tour, _rest = choose(session, "", held)
+        if tour:
+            card.extra = [("League Seasons", f"/t/{tour.id}/stats/seasons")]
+        return card, ()
+    await _answer(update, context, build)
 
 
 def opened(session, path):
@@ -674,7 +678,11 @@ async def hub(update, context):
 
     def build(session):
         tour, _rest = choose(session, "", held)
-        return tour and (Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats and media."), ())
+        if not tour:
+            return None
+        card = Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats, League Seasons and media.")
+        card.extra = [("League Seasons", f"/t/{tour.id}/stats/seasons")]
+        return card, ()
     await _answer(update, context, build)
 
 

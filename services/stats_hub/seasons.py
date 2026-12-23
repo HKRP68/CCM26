@@ -8,6 +8,9 @@ from services.stats_hub.book import norm, num, rate
 AWARDS = ("champion", "runner_up", "orange_cap", "purple_cap", "mvp")
 #: Books are cached, but a first look at a very long history must still end.
 MAX_SEASONS = 12
+#: What a season that isn't being played yet is waiting for, in fans' words.
+STAGES = dict(scheduled="Starting soon", ready="Squads are ready", window="Teams are choosing who to keep", pool="Auction coming up",
+              publish="Squads coming soon", cancelled="Cancelled", empty="Not started", completed="Finished", playing="Being played now")
 
 
 # ── All seasons ──────────────────────────────────────────────────────
@@ -15,59 +18,157 @@ MAX_SEASONS = 12
 def index(session, scope=None, tournament_id=None):
     """Each competition's seasons: honours, totals and top three players.
 
-    Without a scope it is the competition the given tournament belongs to.
+    Without a scope it is the competition the given tournament belongs to, or
+    the first one there is.
     """
-    from services.tournament_service import tournament_kind
     available = records.scopes(session)
     tour = B.visible(session, tournament_id) if tournament_id else None
-    wanted = [scope] if scope else [f"l{tour.league_id}", tournament_kind(tour)] if tour is not None else []
-    chosen = next((s for key in wanted for s in available if s["key"] == key), available[0] if available else None)
+    if not scope and tour is not None:
+        scope = records.scope_for(session, tour, available)
+        if scope in ("challenge", "letsplay") and available[0].get("series"):
+            scope = available[0]["key"]
+    chosen = next((s for s in available if s["key"] == scope), available[0] if available else None)
     if chosen is None:
         return dict(scopes=[], scope=None, seasons=[], titles=[])
     key = chosen["key"]
-    return dict(records._cached(session, ("seasons", key), lambda: _index(session, key)), scopes=available, scope=key)
+    return dict(records._cached(session, ("seasons", key), lambda: _index(session, key)), scopes=available, scope=key, label=chosen["label"],
+                series=bool(chosen.get("series")))
 
 
-def _index(session, scope):
-    from models import LeagueSeason, StatsSeason, Tournament, TournamentHonour
-    from services.league_season_service import honours as saved_honours
-    league = int(scope[1:]) if scope[1:].isdigit() and scope.startswith("l") else None
-    groups = {}
-    for season, row in records._rows(session, None if league else scope, league):
-        entry = groups.setdefault(season["order"], dict(ref=season["ref"], name=season["name"], rows=[]))
-        entry["rows"].append(row)
+def _honours(session, link, tour, given):
+    """The awards on record; a finished tournament nobody has filed yet is read directly."""
+    from services import league_season_service as LS
+    prizes = {**(LS.honours(link) if link else {}), **given}
+    if tour is not None and tour.status == "completed" and not (prizes.get("champion") or {}).get("team"):
+        prizes = {**LS._computed_honours(session, tour), **prizes}
+    return prizes
+
+
+def _entries(session, scope):
+    """Newest first: which season, its tournament or saved copy, and its rows."""
+    from models import LeagueSeason, StatsSeason
+    from services import league_season_service as LS
+    rows = defaultdict(list)
+    named = {}
+    for season, row in records.scoped_rows(session, scope):
+        rows[season["order"]].append(row)
+        named[season["order"]] = season
+    if scope[0] == "s" and scope[1:].isdigit():
+        for m in reversed(records.members(session, int(scope[1:]))):
+            stage = LS.season_stage(session, m["season"])
+            ended = m["season"].completed_at or (m["tour"] or m["saved"] or SimpleNamespace(completed_at=None)).completed_at
+            title = m["title"] if m["title"] != f"Season {m['no']}" else m["tour"].name if m["tour"] else ""
+            yield dict(link=m["season"], tour=m["tour"], no=m["no"], name=title, ended=ended, live=stage["key"] == "playing",
+                       stage=STAGES.get(stage["key"], stage["label"]), done=stage["key"] == "completed", rows=rows[(m["no"], m["id"])])
+        return
     links = session.query(LeagueSeason).all()
     by_tour = {x.tournament_id: x for x in links if x.tournament_id}
     by_saved = {x.stats_season_id: x for x in links if x.stats_season_id}
-    tours = {t.id: t for t in B.visible_query(session).filter(Tournament.id.in_([g["ref"] for g in groups.values() if g["ref"]] or [0]))}
-    given = defaultdict(dict)
-    for row in session.query(TournamentHonour).filter(TournamentHonour.tournament_id.in_(list(tours) or [0])):
-        given[row.tournament_id][row.award] = dict(team=row.team_name, player=row.player_name, value=row.value)
     dates = dict(session.query(StatsSeason.id, StatsSeason.completed_at))
-    seasons = []
-    for (kind, number), entry in groups.items():
-        link = (by_tour if kind else by_saved).get(number)
-        tour = tours.get(entry["ref"])
-        prizes = {**(saved_honours(link) if link else {}), **given.get(number, {})} if kind else (saved_honours(link) if link else {})
-        rows = [dict(B.base_figures(r), name=r.name, team=r.team_name, key=B.player_key(vars(r)) if entry["ref"] else None) for r in entry["rows"]]
+    for order in sorted(rows, reverse=True):
+        season = named[order]
+        tour = B.visible(session, season["ref"]) if season["ref"] else None
+        live = bool(tour and tour.status != "completed")
+        yield dict(link=(by_tour if order[0] else by_saved).get(order[1]), tour=tour, no=None, name=season["name"], live=live, done=not live,
+                   ended=tour.completed_at if tour else dates.get(order[1]), stage=STAGES["playing" if live else "completed"], rows=rows[order])
+
+
+def _index(session, scope):
+    from models import TournamentHonour
+    from services.league_season_service import AWARD_KEYS
+    from services.tournament_awards import AWARD_LABEL
+    entries = list(_entries(session, scope))
+    given = defaultdict(dict)
+    for row in session.query(TournamentHonour).filter(TournamentHonour.tournament_id.in_([e["tour"].id for e in entries if e["tour"]] or [0])):
+        given[row.tournament_id][row.award] = dict(team=row.team_name, player=row.player_name, value=row.value)
+    seasons, wins = [], defaultdict(list)
+    for e in entries:
+        tour = e["tour"]
+        prizes = _honours(session, e["link"], tour, given.get(tour.id, {}) if tour else {})
+        rows = [dict(B.base_figures(r), name=r.name, team=r.team_name, key=B.player_key(vars(r)) if tour else None) for r in e["rows"]]
         total = lambda k: sum(num(r[k]) for r in rows)
-        top = lambda k, tie: [dict(name=r["name"], team=r["team"], key=r["key"], v=r[k]) for r in sorted((r for r in rows if r[k]), key=lambda r: (-r[k], tie(r)))[:3]]
-        ended = tour.completed_at if tour else dates.get(number)
+        top = lambda k, tie: [dict(name=r["name"], team=r["team"], key=r["key"], v=r[k]) for r in sorted((r for r in rows if r[k]), key=lambda r: (-r[k], tie(r)))[:5]]
+        shown = {a: _prize(prizes.get(a)) for a in AWARDS}
         seasons.append(dict(
-            t=entry["ref"], name=entry["name"], no=link.season_no if link else None, live=bool(tour and tour.status != "completed"),
-            ended=ended.isoformat() if ended else None, **{a: prizes.get(a) for a in AWARDS}, players=len(rows),
+            shown, t=tour.id if tour else None, name=e["name"], no=e["no"], live=e["live"], done=e["done"], stage=e["stage"],
+            ended=e["ended"].isoformat() if e["ended"] else None, players=len(rows),
+            others=[dict(p, label=AWARD_LABEL.get(a, "").partition(" ")[2] or a.replace("_", " ").capitalize())
+                    for a in AWARD_KEYS if a not in AWARDS for p in [_prize(prizes.get(a))] if p],
+            xi=[str(n) for n in (prizes.get("best_xi") or {}).get("players") or []][:12],
             r=total("r"), w=total("w"), s6=total("s6"), s4=total("s4"), f50=total("f50"), f100=total("f100"),
             sr=rate(total("r"), total("b"), 100), econ=rate(total("rc"), total("bb"), 6), hs=max((num(r["hs"]) for r in rows), default=None),
-            runs=top("r", lambda r: -r["s6"]), wickets=top("w", lambda r: r["rc"]), sixes=top("s6", lambda r: -r["r"]), order=[kind, link.season_no if link else 0, number]))
-    # Season numbers decide where they exist; otherwise newest first.
-    seasons.sort(key=lambda s: (s["no"] or 0, s["order"]) if all(x["no"] for x in seasons) else (0, s["order"]), reverse=True)
-    wins = defaultdict(list)
-    for s in seasons:
-        if s["champion"] and s["champion"].get("team"):
-            wins[norm(s["champion"]["team"])].append((s["champion"]["team"], f"S{s['no']}" if s["no"] else s["name"]))
-        del s["order"]
+            runs=top("r", lambda r: -r["s6"]), wickets=top("w", lambda r: r["rc"]), sixes=top("s6", lambda r: -r["r"])))
+        if shown["champion"] and shown["champion"]["team"]:
+            wins[norm(shown["champion"]["team"])].append((shown["champion"]["team"], f"S{e['no']}" if e["no"] else e["name"]))
     titles = sorted((dict(team=v[0][0], n=len(v), seasons=[name for _t, name in v]) for v in wins.values()), key=lambda x: (-x["n"], x["team"]))
     return dict(seasons=seasons, titles=titles)
+
+
+def _prize(value):
+    if not isinstance(value, dict) or not (value.get("player") or value.get("team")):
+        return None
+    return dict(team=value.get("team"), player=value.get("player"), value=str(value["value"]) if value.get("value") not in (None, "") else None)
+
+
+def _known(session, scope):
+    return scope if any(s["key"] == scope for s in records.scopes(session)) else None
+
+
+def people(session, scope):
+    """Every player's totals over all seasons, and each season behind them."""
+    if not _known(session, scope):
+        return None
+
+    def build():
+        by_name = scope[0] == "s" and scope[1:].isdigit()
+        groups = defaultdict(list)
+        for season, row in records._snapshot(records.scoped_rows(session, scope)):
+            groups[("n", norm(row.name)) if by_name else records._identity(row)].append((season, row))
+        out = []
+        keep = ("m", "r", "b", "out", "avg", "sr", "hs", "hsn", "f50", "f100", "s4", "s6", "w", "rc", "bb", "econ", "bavg", "bf", "bfv", "w5", "potm")
+        for entries in groups.values():
+            entries.sort(key=lambda p: p[0]["order"])
+            lines = [dict({k: v for k, v in B.base_figures(r).items() if k in keep}, no=s["order"][0] if by_name else None, name=s["name"], team=r.team_name,
+                          t=s["ref"], key=B.player_key(vars(r)) if s["ref"] else None) for s, r in entries]
+            total = {k: v for k, v in records._total([r for _s, r in entries]).items() if k in keep}
+            out.append(dict(total, name=entries[-1][1].name, team=entries[-1][1].team_name, seasons=lines))
+        out.sort(key=lambda p: (-num(p["r"]), -num(p["w"]), p["name"] or ""))
+        return dict(players=out)
+    return records._cached(session, ("people", scope), build, 300)
+
+
+def history(session, scope):
+    """Teams and captains across a competition, from the main bot's own reader."""
+    if not (_known(session, scope) and scope[0] == "s" and scope[1:].isdigit()):
+        return None
+
+    def build():
+        from services import league_history as LH, league_season_service as LS
+        series = LS.get_series(session, int(scope[1:]))
+        shown = {m["id"] for m in records.members(session, series.id) if m["tour"] or not m["season"].tournament_id}
+        manifest = [m for m in LH.manifests(session, series) if m["season"].id in shown]
+        names = {}
+        for entry in manifest:
+            for team in entry["teams"]:
+                if team.get("name"):
+                    names[norm(team["name"])] = team["name"]
+        teams = []
+        for name in names.values():
+            try:
+                row = LH.franchise_history(session, manifest, name)
+            except ValueError:  # two teams it can't tell apart
+                continue
+            best = lambda found: dict(name=found[0][0], v=found[0][1]) if found else None
+            teams.append(dict(name=row["name"], n=row["seasons"], titles=row["titles"], finals=row["finals"], playoffs=row["qualified"], played=row["played"],
+                              won=row["wins"], lost=row["losses"], rate=rate(row["wins"], row["played"], 100, 1), streak=row["streak"],
+                              runs=best(row["runs"]), wickets=best(row["wickets"]),
+                              seasons=[dict(no=s["season"], pos=s["rank"], won=s["wins"], lost=s["losses"], title=s["title"], final=s["final"], playoff=s["playoff"])
+                                       for s in reversed(row["history"])]))
+        unique = {norm(t["name"]): t for t in teams}
+        ranked = sorted(unique.values(), key=lambda t: (-t["titles"], -t["finals"], -(t["rate"] or 0), t["name"]))
+        captains = [dict(name=n, m=p, w=w, rate=rate(w, p, 100, 1)) for n, p, w in LH.captains(session, series)[:50]]
+        return dict(teams=ranked, captains=captains)
+    return records._cached(session, ("history", scope), build, 600)
 
 
 # ── Any list, narrowed ───────────────────────────────────────────────
@@ -84,9 +185,13 @@ def explore(session, tour, given):
     pitch, opponent = norm(given.get("pitch"))[:40], norm(given.get("opp"))[:80]
     tours = [tour]
     if want.get("span") == "all":
-        rows = B.visible_query(session).order_by(Tournament.id.desc()).all()
-        tours = [t for t in rows if tournament_kind(t) == tournament_kind(tour) and (t.league_id == tour.league_id or t.id == tour.id)][:MAX_SEASONS]
-    people, used, recorded = {}, set(), set()
+        series = records.series_for(session, tour.id)
+        if series:
+            tours = [m["tour"] for m in reversed(records.members(session, int(series[1:]))) if m["tour"]][:MAX_SEASONS]
+        else:
+            rows = B.visible_query(session).order_by(Tournament.id.desc()).all()
+            tours = [t for t in rows if tournament_kind(t) == tournament_kind(tour) and (t.league_id == tour.league_id or t.id == tour.id)][:MAX_SEASONS]
+    found, used, recorded = {}, set(), set()
     pitches, teams = {}, {}
     for one in tours:  # newest first, so names and teams are the latest ones
         book = B.read(session, one)
@@ -95,10 +200,10 @@ def explore(session, tour, given):
                 pitches.setdefault(norm(match.pitch), match.pitch)
         for team in book.teams.values():
             teams.setdefault(norm(team["name"]), team["name"])
-        _fold(book, want, pitch, opponent, people, used, recorded, one.id == tour.id)
+        _fold(book, want, pitch, opponent, found, used, recorded, one.id == tour.id, len(tours) > 1)
     last = int(want.get("last", 0))
     out = []
-    for person in people.values():
+    for person in found.values():
         games = sorted(person.pop("games").values(), key=lambda g: g["at"], reverse=True)
         games = games[:last] if last else games
         add = lambda k: sum(g[k] for g in games)
@@ -117,7 +222,7 @@ def _batting_first(match):
     return B.side_of(match, side)
 
 
-def _fold(book, want, pitch, opponent, people, used, recorded, current):
+def _fold(book, want, pitch, opponent, people, used, recorded, current, by_name):
     allowed = {}  # (match, team) -> whether that side's figures count
 
     def counts(match, team):
@@ -140,7 +245,7 @@ def _fold(book, want, pitch, opponent, people, used, recorded, current):
         row = book.players.get(key)
         if row is None:
             return None
-        who = ("p", row["pid"]) if row["pid"] else ("n", norm(row["name"]))
+        who = ("p", row["pid"]) if row["pid"] and not by_name else ("n", norm(row["name"]))
         person = people.setdefault(who, dict(key=key if current else None, t=book.id, name=row["name"], team=row["team"], tid=row["tid"] if current else None,
                                              pid=row["pid"], face=row["face"], role=row.get("role"), link=key, games={}))
         used.add(match.id)

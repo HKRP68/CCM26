@@ -22,6 +22,57 @@ SUMMED = ("matches", "bat_innings", "bat_runs", "bat_balls", "bat_fours", "bat_s
 MIN_BALLS = 100
 
 
+def _series_rows(session, series_id):
+    """The same for one League Seasons competition, whichever squads each season used."""
+    from models import StatsSeasonPlayer, TournamentPlayerStats
+    out = []
+    for season in members(session, series_id):
+        tour, saved = season["tour"], season["saved"]
+        ref = dict(ref=tour.id if tour else None, name=season["title"], order=(season["no"], season["id"]))
+        rows = (session.query(TournamentPlayerStats).filter(TournamentPlayerStats.tournament_id == tour.id) if tour else
+                session.query(StatsSeasonPlayer).filter(StatsSeasonPlayer.season_id == saved.id) if saved else ())
+        out += [(ref, row) for row in rows]
+    return out
+
+
+def members(session, series_id):
+    """A competition's seasons, first one first, with only what may be shown.
+
+    A season whose tournament is still a draft keeps its place in the list, but
+    the tournament itself stays out.
+    """
+    from services import league_season_service as LS
+    series = LS.get_series(session, series_id)
+    if series is None:
+        return []
+    out = []
+    for season in LS.seasons(session, series):
+        linked = LS.season_tournament(session, season)
+        out.append(dict(id=season.id, no=season.season_no, title=LS.season_title(season), season=season,
+                        tour=B.visible(session, linked.id) if linked else None, saved=None if linked else LS.season_saved(session, season)))
+    return out
+
+
+def series_for(session, tournament_id):
+    """The key of the competition a tournament is a season of, or ``None``."""
+    from services import league_season_service as LS
+    season = LS.season_for_tournament(session, tournament_id)
+    return f"s{season.series_id}" if season is not None else None
+
+
+def scope_for(session, tour, available=None):
+    """The book a tournament belongs in: its competition, its league, then its kind."""
+    from services.tournament_service import tournament_kind
+    keys = [s["key"] for s in (scopes(session) if available is None else available)]
+    return next((k for k in (series_for(session, tour.id), f"l{tour.league_id}", tournament_kind(tour)) if k in keys), keys[0] if keys else None)
+
+
+def scoped_rows(session, scope):
+    if scope[1:].isdigit():
+        return _series_rows(session, int(scope[1:])) if scope[0] == "s" else _rows(session, None, int(scope[1:]))
+    return _rows(session, scope)
+
+
 def _rows(session, kind=None, league_id=None):
     """``[(season dict, stat row)]`` for shown tournaments and saved seasons."""
     from models import StatsSeason, StatsSeasonPlayer, TournamentPlayerStats
@@ -66,8 +117,8 @@ def career(session, tour, player):
     name = norm(player["name"])
     found = []
     for season, row in _cached(session, ("rows", kind), lambda: _snapshot(_rows(session, kind))):
-        same = _identity(row) == wanted or (not row.player_id and norm(row.name) == name)
-        if same:
+        # A new card edition gives a cricketer a new id, so other seasons also match by name.
+        if _identity(row) == wanted or norm(row.name) == name and (not row.player_id or season["ref"] != tour.id):
             found.append((season, row))
     found.sort(key=lambda p: p[0]["order"])
     if not found:
@@ -87,11 +138,11 @@ def _snapshot(rows):
             for season, row in rows]
 
 
-def _cached(session, key, build):
+def _cached(session, key, build, ttl=TTL):
     key = (str(session.get_bind().url), *key)
     with _LOCK:
         held = _CACHE.get(key)
-    if held and time.monotonic() - held[0] < TTL:
+    if held and time.monotonic() - held[0] < ttl:
         return held[1]
     value = build()
     with _LOCK:
@@ -118,18 +169,25 @@ BOARDS = (
 
 
 def scopes(session):
-    """Which books there are: each kind, then each league with two seasons."""
+    """Which books there are: each League Seasons competition, each kind, then
+    each league with two tournaments that no competition already covers."""
+    from models import LeagueSeason
+    from services import league_season_service as LS
     from services.tournament_service import tournament_kind
     leagues, kinds = defaultdict(list), set()
     for tour in B.visible_query(session):
         kinds.add(tournament_kind(tour))
         if tour.league_id:
             leagues[tour.league_id].append(tour)
-    out = [dict(key="challenge", label="Challenge League")] if "challenge" in kinds else []
+    taken = {t for t, in session.query(LeagueSeason.tournament_id).filter(LeagueSeason.tournament_id.isnot(None))}
+    filled = {s for s, in session.query(LeagueSeason.series_id).distinct()}
+    out = [dict(key=f"s{s.id}", label=s.name, series=True) for s in LS.series_list(session, active_only=True) if s.id in filled]
+    if "challenge" in kinds:
+        out.append(dict(key="challenge", label="Every Challenge League tournament" if out else "Challenge League"))
     if "letsplay" in kinds:
         out.append(dict(key="letsplay", label="Let's Play"))
     for league_id, tours in leagues.items():
-        if len(tours) > 1:
+        if len(tours) > 1 and not all(t.id in taken for t in tours):
             newest = max(tours, key=lambda t: t.id)
             out.append(dict(key=f"l{league_id}", label=newest.league_name or newest.name))
     return out
@@ -149,11 +207,11 @@ def _all_time(session, scope, limit):
     from models import Tournament, TournamentHonour
     from services.tournament_awards import AWARD_LABEL
     from services.tournament_service import tournament_kind
-    league = int(scope[1:]) if scope.startswith("l") and scope[1:].isdigit() else None
-    rows = _snapshot(_rows(session, None if league else scope, league))
+    rows = _snapshot(scoped_rows(session, scope))
+    by_name = scope[0] == "s" and scope[1:].isdigit()
     groups = defaultdict(list)
     for season, row in rows:
-        groups[_identity(row)].append((season, row))
+        groups[("n", norm(row.name)) if by_name else _identity(row)].append((season, row))
     people = []
     for (kind, value), entries in groups.items():
         entries.sort(key=lambda p: p[0]["order"])
@@ -161,7 +219,7 @@ def _all_time(session, scope, limit):
         shown = [(s, r) for s, r in entries if s["ref"]]
         link = shown[-1] if shown else None
         people.append(dict(_total([r for _, r in entries]), name=last[1].name, team=last[1].team_name,
-                           pid=value if kind == "p" else None, seasons=len({s["order"] for s, _ in entries}),
+                           pid=value if kind == "p" else last[1].player_id, seasons=len({s["order"] for s, _ in entries}),
                            t=link[0]["ref"] if link else None, key=B.player_key(vars(link[1])) if link else None))
     boards = []
     for key, label, unit, better, needs in BOARDS:
@@ -178,7 +236,10 @@ def _all_time(session, scope, limit):
     for board in boards:
         for row in board["rows"]:
             row["face"] = row["pid"] in faces
-    ids = {t.id for t in B.visible_query(session) if (t.league_id == league if league else tournament_kind(t) == scope)}
+    if by_name:
+        ids = {m["tour"].id for m in members(session, int(scope[1:])) if m["tour"]}
+    else:
+        ids = {t.id for t in B.visible_query(session) if (f"l{t.league_id}" == scope or tournament_kind(t) == scope)}
     honours = defaultdict(dict)
     if ids:
         query = (session.query(TournamentHonour, Tournament).join(Tournament, Tournament.id == TournamentHonour.tournament_id)
