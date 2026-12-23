@@ -48,6 +48,12 @@
   - **Now** (300 matches a pitch): the busiest bowler has 36 to 37% of the overs on Dry and Dusty and 27 to 31% elsewhere; ten in a match in 35% of Tests on those two and 17% over all pitches (real Tests: about one in five).
   - The bar is refitted, five-day models only (`python3 -m tools.fit_mtest_forecast --mini 0 --classic 0 --grand 0 --day 1500`). Worst band with 100 or more matches is 6.5 points off. With ten and eleven at the crease it is within a few points of what happens when the position is played out.
   - The toss calls and pitch hints were measured again and still hold.
+- **Done, step 9 (Tests in the match lists).**
+  - `services/mtest_scorecard.py` `saved_scores(session, match)`: each side's innings ("151 & 236"), read from the saved poster. Used by the `/lsc` heading, `/lastmatch`, `/recentmatches` (`handlers/match.py`) and `/h2h` (`handlers/h2h.py`), which showed a Test's sum as "387/20".
+  - `/lsc` heading, **all formats**: the scores were in batting order and the names in challenge order, so half the headings gave a captain the other one's score. `_batting_order` puts the names in batting order too.
+  - `/recentmatches` points a Test to `/lsc`, as it does for 3TC: the Mini App has no page for it, so its button led nowhere.
+  - A drawn Test was "No result" in `/profile`, "Completed" in the Mini App's match list and blank in admin; now "Draw" or "Drawn". An innings win says by how much. `match_outcome`: a Test's type label is "Test Match" (was "Mini Test" for all of them), and `margin_phrase` says "by 1 wicket" (**all formats**, was "1 wickets").
+  - Tests in `test_lastscorecard_command`, `test_mtest_play`, `test_miniapp_clubhouse`, `test_match_outcome`, `test_profile_tabs_messages`; each fails on the code before it.
 - **Balance now** (1,500 matches a length): first innings 173 / 220 / 259 / 296 at 30 / 40 / 50 / 60 overs a day; draws 15 to 17%; batting first wins 46 to 49% of decided matches; the better side 72 to 75%; follow-on offered in 17 to 19%.
 - **Full regression** on the merge commit ff310ad: 599 files, each alone with its own SQLite file. The same 78 failing tests as on `main` before this branch, none new. After step 8, which touches only `fiveday_*` and the bar, the 42 files that mention Tests, `/sim`, the guide or the menus were rerun: no new failures.
 - **Snapshots against `main` 737b606:** T20, ODI, Hundred, ISPL and 3TC live overs and `/sim` T20, ODI and Hundred are identical, and the Mini Test is ball for ball what it was before the Classic Test.

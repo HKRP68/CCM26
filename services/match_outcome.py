@@ -124,7 +124,7 @@ MATCH_TYPE_LABELS = {
     TYPE_SUPER_OVER: 'Super Over (Unranked)',
     TYPE_CIPL: "CIPL",
     TYPE_THREETC: "3-Team Cricket",
-    TYPE_MTEST: "Mini Test",
+    TYPE_MTEST: "Test Match",
     TYPE_VSBOT: "vs AI",
     TYPE_WSPBOT: "WSP vs AI",
     TYPE_WPMBOT: "Mini App vs AI",
@@ -229,6 +229,8 @@ def margin_phrase(match):
         return "Drawn"
     if kind == "innings":
         return f"by an innings and {value} run{'' if value == 1 else 's'}"
+    if value == 1 and kind in ("runs", "wickets"):
+        kind = kind[:-1]
     return f"by {value} {kind}"
 
 

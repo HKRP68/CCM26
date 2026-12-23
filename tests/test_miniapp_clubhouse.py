@@ -52,6 +52,26 @@ def post(admin, path, body=None, user=11):
         headers={"Authorization": f"tma DEV_{user}"})
 
 
+def test_a_test_match_reads_as_one_in_both_match_lists(clubhouse):
+    """A drawn Test used to be "Completed", with no word of a draw, on the app and in admin."""
+    admin, sessions = clubhouse
+    import models as m
+    test = dict(user1_id=1, user2_id=2, status="completed", match_type="mtest", overs=20)
+    with sessions.begin() as db:
+        db.add_all([
+            m.Match(id=7, margin_type="drawn", inn1_runs=303, inn1_wickets=20, inn2_runs=296,
+                    inn2_wickets=19, **test),
+            m.Match(id=8, margin_type="innings", margin_value=60, winner_id=1, inn1_runs=344,
+                    inn1_wickets=10, inn2_runs=284, inn2_wickets=20, **test)])
+    seen = {item["id"]: item for item in post(admin, "matches").get_json()["matches"]}
+    assert (seen[7]["mode"], seen[7]["result"], seen[7]["margin"]) == ("Test Match", "Drawn", None)
+    assert (seen[8]["result"], seen[8]["margin"]) == ("Won", "an innings and 60 runs")
+    with sessions() as db:
+        rows = {i: admin._completed_row(db.get(m.Match, i), {}) for i in (7, 8)}
+    assert (rows[7]["type_label"], rows[7]["winner"], rows[7]["result"]) == ("Test Match", "Drawn", "")
+    assert rows[8]["result"] == "by an innings and 60 runs"
+
+
 def test_match_wallet_and_inbox_are_private(clubhouse):
     admin, _ = clubhouse
     assert admin.app.test_client().post("/api/webapp/clubhouse/wallet", json={}).status_code == 401

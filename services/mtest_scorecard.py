@@ -5,11 +5,13 @@ the ordinary batting and bowling shape, so the text scorecard reads them too.
 """
 
 import html
+import json
 
 from services import cipl_match as cm
 from services import fiveday_match as T, fiveday_rules as D, fiveday_story as story
 from services import mtest_forecast, mtest_match as M, mtest_rules as R
 from services import scorecard_delivery as delivery
+from services.match_outcome import TYPE_MTEST
 from services.sim_long import _plain           # the card fonts have no emoji
 
 
@@ -24,6 +26,22 @@ def score_text(inn):
     if inn["all_out"]:
         return f"{inn['runs']}"
     return f"{inn['runs']}/{inn['wickets']}{' d' if inn['declared'] else ''}"
+
+
+def saved_scores(session, match):
+    """``["151 & 236", "279/8 d & 90/9"]`` in batting order, off a finished Test's
+    poster. ``None`` for any other match, or when there is no poster to read."""
+    if getattr(match, "match_type", None) != TYPE_MTEST:
+        return None
+    from models import MatchScorecardImage as Card
+    saved = (session.query(Card.payload_json)
+             .filter(Card.match_id == match.id, Card.card_type == delivery.CARD_SUMMARY).first())
+    try:
+        innings = json.loads(saved[0])["innings"]
+        return [" & ".join(i["score_text"] for i in innings if i["side"] == side) or "did not bat"
+                for side in (0, 1)]
+    except (TypeError, ValueError, KeyError):
+        return None
 
 
 def _overs(balls):

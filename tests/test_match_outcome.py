@@ -27,7 +27,7 @@ from services.match_outcome import (
     END_AUTO, END_CLEARED_BY_USER, END_COMPLETED, END_ENDED_BY_ADMIN,
     END_ENDED_BY_USER, END_REASONS, END_UNKNOWN,
     TYPE_CIPL, TYPE_VSBOT,
-    derive_end_reason, end_reason_filter, mark_end, match_type_family,
+    derive_end_reason, end_reason_filter, margin_phrase, mark_end, match_type_family,
     match_type_label,
 )
 
@@ -156,6 +156,16 @@ class EndReasonFilterTests(unittest.TestCase):
         self.assertTrue(cancelled)
         self.assertFalse(cancelled & self._selected(END_COMPLETED))
         self.assertTrue(cancelled <= self._selected(END_UNKNOWN))
+
+
+class MarginTests(unittest.TestCase):
+    def test_a_margin_of_one_is_not_a_plural(self):
+        from types import SimpleNamespace
+        said = lambda kind, value: margin_phrase(SimpleNamespace(margin_type=kind, margin_value=value))
+        self.assertEqual("by 1 wicket", said("wickets", 1))
+        self.assertEqual("by 1 run", said("runs", 1))
+        self.assertEqual("by 12 runs", said("runs", 12))
+        self.assertEqual("by an innings and 1 run", said("innings", 1))
 
 
 class MatchTypeTests(unittest.TestCase):

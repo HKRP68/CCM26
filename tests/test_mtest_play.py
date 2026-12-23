@@ -22,7 +22,8 @@ import _module_swap  # noqa: E402
 MODULES = (
     "database", "models", "models_events", "config", "handlers.challenge", "handlers.match",
     "handlers.cipl_play", "handlers.letsplay", "handlers.threetc_play", "handlers.mtest",
-    "handlers.mtest_play", "handlers.fiveday_play", "handlers.mtc", "services.post_match",
+    "handlers.mtest_play", "handlers.fiveday_play", "handlers.mtc", "handlers.h2h",
+    "services.post_match",
     "services.ranked_service", "services.fiveday_match", "services.fiveday_captain",
     "services.fiveday_story",
     "services.season_service", "services.match_rewards", "services.mtest_scorecard",
@@ -601,6 +602,44 @@ class Commands(Base):
             await match.info_handler(update, self.ctx)
             self.assertIn("to pick a bowler", update.message.reply_text.await_args.args[0])
         await self.tap(await Conceding.concede(self, TG[0]), TG[0])
+
+    async def test_history_shows_every_innings_not_a_sum(self):
+        """Two innings a side used to read as one "541/20", and as "1st" and "2nd"."""
+        from database import get_session
+        from handlers import h2h, match
+        from models import Match
+        await self.begin()
+        await self.play_until(lambda s: s["innings_no"] == 3)
+        first, second = ("&amp;".join(f" {i['runs']}{'' if i['all_out'] else '/' + str(i['wickets'])}"
+                                      + (" d" if i["declared"] else "") + " " for i in
+                                      self.state["archive"] if i["bat"] == side).strip()
+                         for side in (0, 1))
+        await self.tap(await Conceding.concede(self, TG[0]), TG[0])
+
+        async def say(handler, *args):
+            update, self.ctx.args = self.update(), list(args)
+            await handler(update, self.ctx)
+            sent = update.message.reply_text.await_args
+            return sent.args[0], sent.kwargs.get("reply_markup")
+
+        text, _ = await say(match.lastmatch_handler)
+        self.assertIn(f"🔴 @ana: <b>{first}", text)
+        self.assertIn(f"🟢 @bo: <b>{second}</b>", text)
+        with patch.dict(os.environ, BOT_USERNAME="cmu_bot"):
+            text, buttons = await say(match.recentmatches_handler)
+        self.assertRegex(text, rf"{re.escape(first)}.* vs {re.escape(second)}.*/lsc {self.mid}</code>")
+        self.assertNotIn(f"sc_{self.mid}", str(buttons))      # the Mini App has no page for it
+        text, _ = await say(h2h.h2h_handler, "@bo")
+        self.assertRegex(text, rf"{re.escape(first)}.* vs {re.escape(second)}")
+        session = get_session()
+        try:
+            row = session.get(Match, self.mid)
+            self.assertIn(f"@ana vs @bo · {first}", match._describe_scorecard_match(session, self.mid))
+            row.batting_first_id = row.user2_id
+            self.assertIn(f"@bo vs @ana · {first}", match._describe_scorecard_match(session, self.mid))
+        finally:
+            session.rollback()
+            session.close()
 
     def test_history_wording(self):
         from handlers.h2h import _margin_text

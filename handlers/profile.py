@@ -190,7 +190,7 @@ def _format_results(session, user, page=0):
     # of user1/user2 as the opponent, so a 3TC match would be reported to its
     # first captain as a result against its second — a loss to someone who may
     # not even have won it — and its third captain would never see it at all.
-    from services.match_outcome import two_sided_only
+    from services.match_outcome import margin_phrase, two_sided_only
     query = (session.query(Match)
                .filter(Match.status == "completed",
                        two_sided_only(Match),
@@ -221,6 +221,8 @@ def _format_results(session, user, page=0):
             emoji, outcome, detail = "🔴", "LOSS", "You lost"
         elif (m.margin_type or "").lower() in {"tie", "tied"}:
             emoji, outcome, detail = "🤝", "TIE", "Scores finished level"
+        elif m.margin_type == "drawn":
+            emoji, outcome, detail = "🤝", "DRAW", "Match drawn"
         else:
             emoji, outcome, detail = "⚪", "NO RESULT", "No winner recorded"
 
@@ -228,6 +230,8 @@ def _format_results(session, user, page=0):
             if m.margin_type in {"runs", "wickets"} and m.margin_value is not None:
                 unit = m.margin_type[:-1] if m.margin_value == 1 else m.margin_type
                 detail += f" by {m.margin_value} {unit}"
+            elif m.margin_type == "innings":
+                detail += f" {margin_phrase(m)}"
             elif m.margin_type:
                 detail += f" · {m.margin_type.replace('_', ' ')}"
 
