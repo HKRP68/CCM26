@@ -11,11 +11,13 @@
 - `services/stats_hub/seasons.py`: `leagues()`, `ref_of()`, `home_scope()`; `people()` adds id, face and more figures. `views.py`: `/api/home` has `leagues`.
 - `handlers/stats_bot.py`: League Seasons and `/alltime` buttons open the league; `l-...` start links.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 35 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed. In a browser: 67 screens at 320 px, none broken or too wide; click-through passes with no page errors; also opened with a database that has no competition. No main-bot file changed.
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 35 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed. In a browser: 67 screens at 320 px, none broken or too wide; click-through passes with no page errors; also opened with a database that has no competition.
+
+**After review (PR #684):** a season on a draft or cancelled tournament no longer shows the name the website copied from it (`records.members`), and its captains are not counted (`league_history.captains(only=)`, a new optional argument; the main bot's calls are unchanged). `/hub` works when a league has only hand-recorded or saved seasons. The league screens re-read `/api/home`, the opening screen notices a match starting, a season not worked out yet says so, and tile names wrap. Tests now: `test_stats_commands.py` 37 passed, `test_stats_bot.py test_stats_hub.py` 34 passed, `test_league_history.py test_season_history_fallback.py` 11 passed.
 
 **Known limits:** all-time rates need 100 balls. The bot's `/seasons` has fielding and owners that the league page doesn't. Not tried against the live database. No new failures known; the pre-existing ones are listed in the sections below.
 
-**Exact next step:** get this onto `main`, let Render redeploy `cmu-stats-hq`, then open a league and compare one season's champion with the website.
+**Exact next step:** the owner merges PR #684, then let Render redeploy `cmu-stats-hq`, then open a league and compare one season's champion with the website.
 
 ## 2026-12-23 — Stats HQ: League Seasons in the Mini App (COMPLETE on the branch, not on `main`)
 

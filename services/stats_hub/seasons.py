@@ -217,7 +217,7 @@ def history(session, scope):
                                        for s in reversed(row["history"])]))
         unique = {norm(t["name"]): t for t in teams}
         ranked = sorted(unique.values(), key=lambda t: (-t["titles"], -t["finals"], -(t["rate"] or 0), t["name"]))
-        captains = [dict(name=n, m=p, w=w, rate=rate(w, p, 100, 1)) for n, p, w in LH.captains(session, series)[:50]]
+        captains = [dict(name=n, m=p, w=w, rate=rate(w, p, 100, 1)) for n, p, w in LH.captains(session, series, only=shown)[:50]]
         return dict(teams=ranked, captains=captains)
     return records._cached(session, ("history", scope), build, 600)
 

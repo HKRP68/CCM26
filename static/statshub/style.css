@@ -250,7 +250,7 @@ code{font:500 14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:var(--pa
 .league-won small{display:block}.league-won b{color:var(--hot);font-weight:600}.league-open .league-won{grid-column:1/-1}.league-open .league-won small{color:var(--ink-2)}
 .league-row{flex-wrap:wrap}.league-row .who{flex:1 1 100%}.chips{display:flex;flex-wrap:wrap;gap:6px}
 .league-head{margin-bottom:12px}.league-head h1{font:700 36px/1.02 var(--big);margin:0 0 4px}.league-head p{color:var(--board-dim)}.league-head .league-won{margin-top:8px}.league-head .league-won b{color:var(--straw);font:700 24px/1.1 var(--big)}
-.tile small+b+small,.tile b+small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.page>.tiles .tile{background:var(--panel)}
+.tile b+small{overflow-wrap:anywhere}.page>.tiles .tile{background:var(--panel)}
 .league-player{display:flex;align-items:center;gap:14px;margin-bottom:16px}.league-player h1{line-height:1.05}
 .season-head{display:flex;align-items:center;gap:12px;min-height:62px;padding:10px 0}.season-head .who{flex:1;min-width:0}.season-head .who b{font:700 21px/1.1 var(--big)}.season-head small{display:block;color:var(--ink-2)}.season-head>.icon{width:18px;color:var(--ink-3)}
 .season.open .prizes{margin:4px 0 0}.panel>.prizes{margin:0}.tool.first{margin-left:-10px}

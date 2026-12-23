@@ -28,7 +28,7 @@
 
   /* ── The opening screen ────────────────────────────────────────── */
   pages.hub = async () => {
-    const home = await get("/api/home"), leagues = home.leagues.filter((l) => l.series), taken = new Set(leagues.flatMap((l) => l.seasons.map((x) => x.t))), rest = home.tournaments.filter((t) => !taken.has(t.id));
+    const home = HQ.home, leagues = home.leagues.filter((l) => l.series), taken = new Set(leagues.flatMap((l) => l.seasons.map((x) => x.t))), rest = home.tournaments.filter((t) => !taken.has(t.id));
     const names = Object.fromEntries(home.tournaments.map((t) => [t.id, t.name])), live = ((home.live || {}).matches || []).filter((m) => m.fixture && names[m.tournament_id]);
     const card = (l) => {
       const won = l.seasons.find((x) => x.champion), now = l.seasons.find((x) => x.live);
@@ -47,10 +47,11 @@
   pages.league = async (route) => {
     const league = HQ.home.leagues.find((l) => l.key === route.scope), view = route.args[0] || "";
     if (!league) { const gone = new Error("gone"); gone.status = 404; throw gone; }
-    const base = "/api/seasons/" + route.scope, ref = league.seasons.some((x) => x.ref === route.season) ? route.season : "all";
+    const base = "/api/seasons/" + route.scope;
     const [d, all] = await Promise.all([get("/api/seasons?scope=" + route.scope), get(base + "/players")]);
-    if (route.season !== "all" && ref === "all" && !d.seasons.some((x) => x.ref === route.season)) { const gone = new Error("gone"); gone.status = 404; throw gone; }
     const at = route.season, one = at === "all" ? null : d.seasons.find((x) => x.ref === at);
+    /* Never all-time figures under one season's address: either it is new and still being worked out, or it isn't there. */
+    if (at !== "all" && !one) { const known = league.seasons.some((x) => x.ref === at), gone = new Error(known ? "This season was only just added. Try again in a minute." : "gone"); gone.status = known ? 503 : 404; throw gone; }
     /* The same league from every page: L("stats/r") keeps the season that is picked. */
     const L = (rest, season) => `/l/${route.scope}/${season || at}${rest ? "/" + rest : ""}`;
     const ctx = { league: { label: d.label, series: d.series, seasons: d.seasons }, d, one, L, people: one ? season(all.players, one.ref) : all.players, bat: one ? one.min_bat : BAT, bowl: one ? one.min_bowl : BOWL };

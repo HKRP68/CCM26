@@ -229,6 +229,9 @@ class PageScriptTests(unittest.TestCase):
         for script in sorted((Path(__file__).resolve().parent.parent / "static" / "statshub").glob("*.js")):
             names = Counter(re.findall(r"^  (?:async )?(?:function|const|let) (\w+)", script.read_text(encoding="utf-8"), re.M))
             self.assertEqual([], [n for n, count in names.items() if count > 1], script.name)
+            # However it is indented, and wherever it sits: no name is used for two functions.
+            named = Counter(re.findall(r"\bfunction\s*\*?\s+(\w+)", script.read_text(encoding="utf-8")))
+            self.assertEqual([], [n for n, count in named.items() if count > 1], script.name)
 
 
 if __name__ == "__main__":

@@ -284,11 +284,15 @@ def ownership(session, series):
     return result
 
 
-def captains(session, series, team=None):
-    """Rank recorded player captains, not franchise managers or current XI."""
+def captains(session, series, team=None, only=None):
+    """Rank recorded player captains, not franchise managers or current XI.
+
+    ``only`` limits it to those ``LeagueSeason`` ids."""
     from models import CaptainMatchPerformance, TournamentMatch, TournamentTeam
     tally = defaultdict(lambda: [0, 0])
     for season in LS.seasons(session, series):
+        if only is not None and season.id not in only:
+            continue
         tour = LS.season_tournament(session, season)
         if tour:
             team_ids = ({row.id for row in session.query(TournamentTeam).filter_by(tournament_id=tour.id)

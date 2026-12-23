@@ -689,9 +689,11 @@ async def hub(update, context):
     held = context.chat_data.get("tournament")
 
     def build(session):
+        from services.stats_hub import records
         tour, _rest = choose(session, "", held)
-        if not tour:
-            return None
+        if not tour:  # a league can hold only hand-recorded or saved seasons
+            leagues = [s["label"] for s in records.scopes(session) if s.get("series")]
+            return (Card("Stats HQ", "/", button="Open Stats HQ").text(f"Every season of {', '.join(leagues)[:200]}."), ()) if leagues else None
         card = Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats, League Seasons and media.")
         card.extra = [("League Seasons", league_path(session, tour))]
         return card, ()

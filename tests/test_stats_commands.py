@@ -291,7 +291,8 @@ class LeagueSeasonTests(BotCase):
         link = lambda no, **k: models.LeagueSeason(series_id=self.series.id, season_no=no, **k)
         s.add_all([link(1, honours_json='{"champion": {"team": "Old Kings"}, "mvp": {"player": "Legend", "team": "Old Kings"}}'),
                    link(2, stats_season_id=saved.id, honours_json='{"champion": {"team": "Old Kings"}}'),
-                   link(3, tournament_id=tour.id), link(4, tournament_id=self.draft_id)])
+                   link(3, tournament_id=tour.id), # The website copies the tournament's name onto the season.
+                   link(4, tournament_id=self.draft_id, name=s.get(models.Tournament, self.draft_id).name)])
         s.commit()
         self.key = f"s{self.series.id}"
 
@@ -346,6 +347,34 @@ class LeagueSeasonTests(BotCase):
             people = seasons.people(self.session, scope)["players"]
             self.assertLessEqual({x["ref"] for p in people for x in p["seasons"]}, refs, scope)
             self.assertEqual(len(people), len({p["id"] for p in people}), scope)
+
+    def test_captains_of_a_cancelled_season_are_not_counted(self):
+        from services.stats_hub import records, seasons
+        s, draft = self.session, self.session.get(models.Tournament, self.draft_id)
+        draft.status = "completed"
+        sides = [models.TournamentTeam(tournament_id=draft.id, name=n) for n in ("Hidden A", "Hidden B")]
+        s.add_all(sides)
+        s.flush()
+        s.add(models.TournamentMatch(tournament_id=draft.id, match_no=1, team1_id=sides[0].id, team2_id=sides[1].id, winner_team_id=sides[0].id, match_id=987001, status="completed"))
+        s.add(models.CaptainMatchPerformance(tournament_id=draft.id, source_match_id=987001, tournament_team_id=sides[0].id, captain_name="Secret Skipper", evidence_available=True))
+        s.commit()
+        names = lambda: [c["name"] for c in seasons.history(s, self.key)["captains"]]
+        self.assertIn("Secret Skipper", names())
+        draft.status = "cancelled"
+        s.commit()
+        records.clear()
+        self.assertNotIn("Secret Skipper", names())
+
+    async def test_hub_opens_a_league_that_has_no_tournament_to_show(self):
+        s = self.session
+        for tour in s.query(models.Tournament):
+            tour.status = "draft"
+        s.commit()
+        sent = await self.say("/hub")
+        self.assertIn("Open Stats HQ", str(sent[-1][1]["reply_markup"].to_dict()))
+        s.query(models.LeagueSeason).delete()
+        s.commit()
+        self.assertIn("No tournament has started yet", self.words(await self.say("/hub")))
 
     def test_a_shared_league_link_is_answered(self):
         from handlers import stats_bot

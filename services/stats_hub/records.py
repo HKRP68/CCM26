@@ -39,7 +39,8 @@ def members(session, series_id):
     """A competition's seasons, first one first, with only what may be shown.
 
     A season whose tournament is still a draft keeps its place in the list, but
-    the tournament itself stays out.
+    the tournament itself stays out, and so does the season's name: the website
+    copies it from the tournament.
     """
     from services import league_season_service as LS
     series = LS.get_series(session, series_id)
@@ -48,8 +49,9 @@ def members(session, series_id):
     out = []
     for season in LS.seasons(session, series):
         linked = LS.season_tournament(session, season)
-        out.append(dict(id=season.id, no=season.season_no, title=LS.season_title(season), season=season,
-                        tour=B.visible(session, linked.id) if linked else None, saved=None if linked else LS.season_saved(session, season)))
+        tour = B.visible(session, linked.id) if linked else None
+        title = f"Season {season.season_no}" if linked and not tour else LS.season_title(season)
+        out.append(dict(id=season.id, no=season.season_no, title=title, season=season, tour=tour, saved=None if linked else LS.season_saved(session, season)))
     return out
 
 

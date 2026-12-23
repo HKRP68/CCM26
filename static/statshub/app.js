@@ -50,6 +50,8 @@
     let slow = 0;
     try {
       if (!home) { slow = setTimeout(() => main.replaceChildren(waiting()), 80); home = await get("/api/home"); }
+      /* The league screens follow the website: a league added while the app is open must open too. */
+      else if (!route.name || route.name === "league") { if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160); home = await get("/api/home").catch(() => home); }
       if (!route.name && home.leagues.some((l) => l.series)) route.name = "hub", route.path = "/";
       if (!route.name) {
         const known = home.tournaments.find((t) => String(t.id) === store.get("t")) || home.tournaments[0];
@@ -114,7 +116,7 @@
     clearTimeout(timer);
     const on = main.querySelector(".live-slot .live-board"), r = HQ.route, open = r.name === "m" && main.querySelector(".live-slot");
     if (on || open) timer = setTimeout(tick, on ? 8000 : 25000);
-    else if (r.name === "hub" && main.querySelector(".live")) timer = setTimeout(tick, 30000);
+    else if (r.name === "hub" && home && home.tournaments.some((t) => t.status === "active")) timer = setTimeout(tick, main.querySelector(".live") ? 30000 : 60000);
     else if (["home", "table", "matches"].includes(r.name) && home && home.tournaments.some((t) => t.id === HQ.tid && t.status === "active")) timer = setTimeout(tick, 60000);
   }
   async function tick() {
