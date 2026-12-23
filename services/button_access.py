@@ -156,6 +156,15 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "cipl_bowler_",
     "cipl_bowlapp_",
     "cipl_batapp_",
+    "cipl_newbat_",
+    # ISPL's extra turns alternate between the captains inside one over, on the
+    # same edited card: the 50-50 challenge and the batting powerplay are the
+    # batting captain's, the tape ball the bowling captain's. Same check in
+    # cipl_play.submit_pick as the buttons above.
+    "cipl_f50ov_",
+    "cipl_f50bw_",
+    "cipl_tape_",
+    "cipl_bpp_",
     # The Impact Player entry button rides on the over summary / innings-break
     # card, which is sent while handling ONE captain's approach tap — so the
     # registry would own it to that captain and lock the other one out of their

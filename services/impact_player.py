@@ -29,6 +29,7 @@ import logging
 
 from services.match_state_store import (
     A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH, A_PICK_BAT_APPROACH,
+    A_PICK_F50_OVER, A_PICK_F50_BOWLER, A_PICK_TAPE_OVER, A_PICK_BATTING_PP,
 )
 from services.xi_rules import overseas_rule, validate_challenge_xi_dicts
 
@@ -161,6 +162,8 @@ def apply_to_identity_list(players, out_rid, incoming):
 # to A_PICK_CIPL_BOWLER for the first over of the chase.
 CIPL_LEGAL_ACTIONS = (
     A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH, A_PICK_BAT_APPROACH,
+    # ISPL's own turns are asked before the over too.
+    A_PICK_F50_OVER, A_PICK_F50_BOWLER, A_PICK_TAPE_OVER, A_PICK_BATTING_PP,
 )
 
 NOT_A_BREAK_MESSAGE = (

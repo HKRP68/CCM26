@@ -1,3 +1,13 @@
+## 2026-12-23 — ISPL turn buttons blocked for one captain, and resume losing the turn
+- Branch `claude/ispl-buttons-resume-17980092335034`, from `main` after PR #673 merged. No pull request yet.
+- **Bug 1.** `services/button_access.py`: `cipl_f50ov_`, `cipl_f50bw_`, `cipl_tape_` and `cipl_bpp_` were never added to `SHARED_CALLBACK_PREFIXES`, so whichever captain had not triggered the card got "This button is not for you". Added, with `cipl_newbat_`. `submit_pick` still checks the captain.
+- **Bug 2.** `handlers/cipl_play.py` `_resume_locked` did not know the four ISPL turns and fell through to the bowler pick. New `_ispl_resume_prompt` re-asks the right question as a new card (`fresh=True`), keeps the bowler, plan and 50-50 over, and skips a question already answered.
+- **Same cause, also fixed.** An ISPL match in Mini App mode refused the chat answers although these turns are only asked in chat. Impact Player and `/managebatting` were refused during these turns (`services/impact_player.py`, `services/live_batting.py`). `services/blackbox_restore.py` refused a match stopped on one.
+- Tests: `tests/test_ispl_flow.py` (resume at each turn), `tests/test_button_access.py` (every `cipl_*` button in `bot.py` must be shared or owner-tagged), `tests/test_blackbox_restore.py`. The flow and button tests fail on the old code.
+- `python -m pytest --asyncio-mode=auto -q` on 225 related files in 4 groups. Each of the 33 files with a failure was then run alone on `main` and on this branch: the same 43 tests fail on both, so they are pre-existing. No new failures.
+- Not checked in a live Telegram chat. The Mini App still has no screen for the ISPL turns.
+- **Next:** open a pull request when asked, deploy, then in a real group have both captains press the tape-ball, 50-50 and powerplay buttons and try /rcl on each.
+
 ## 2026-12-22 — Quick Tour missions (complete for review)
 - services/event_quick_tour.py resolves player names within imported squads, maps home/away goals, accepts flat schedules or matches/event_missions wrapper, generates Easy/Medium/Hard default objectives and reserves explicit repeat-safe event mission wallet rewards.
 - services/event_studio_missions.py computes all requested match and campaign targets, validates published squad and team scope, previews catalog and aggregates official results. services/event_studio_play.py uses correct participant objectives and awards one entitlement per mission through existing claim ledger. services/event_studio_operations.py retains mission config. Quick Tour/admin/hub UI and docs explain and display missions, targets and reward progress. Updated review summary for fixture stars.

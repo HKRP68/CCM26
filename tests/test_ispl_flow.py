@@ -30,7 +30,7 @@ under test is the shipped code.
 import asyncio
 import random
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import handlers.cipl_play as cp
 from services import cipl_match, ispl_ai, ispl_rules
@@ -368,6 +368,97 @@ class ISPLFlowTests(unittest.TestCase):
         # The match carried on rather than ending or being penalised.
         self.assertNotEqual(self.store["next"], cp.A_PICK_F50_OVER)
         self.assertFalse(result.get("forfeited"))
+
+    # ── resuming (/rcl, /continue, automatic recovery) ──
+
+    def _resume(self):
+        """One /rcl through the real ``cipl_resume``; returns the new buttons."""
+        self.ctx.bot.send_message.reset_mock()
+        self.ctx.bot.delete_message.reset_mock()
+        with patch.object(cp, "_match_row_status", lambda mid: "active"), \
+                patch.object(cp, "_flush_dirty_locked", AsyncMock()), \
+                patch.object(cp, "_refresh_tournament_impact_benches",
+                             AsyncMock(return_value=True)):
+            self.assertTrue(asyncio.run(cp.cipl_resume(self.ctx, self.MID)))
+        call = self.ctx.bot.send_message.await_args
+        markup = call.kwargs.get("reply_markup") if call else None
+        return [b.callback_data for row in (markup.inline_keyboard if markup else [])
+                for b in row]
+
+    def test_resume_re_asks_the_tape_question_and_keeps_the_bowler(self):
+        state = self._state(over=1)
+        asyncio.run(cp._prompt_bowler(self.ctx, self.MID, state))
+        rid = cipl_match.eligible_bowlers(self.store["state"])[0]["roster_id"]
+        self._pick(PICK_BOWLER, rid)
+
+        # A new card with both choices, not an unchanged edit of the old one.
+        self.assertEqual(self._resume(), [f"cipl_tape_{self.MID}_1",
+                                          f"cipl_tape_{self.MID}_0"])
+        self.ctx.bot.delete_message.assert_awaited()
+        self.assertEqual(self.store["next"], cp.A_PICK_TAPE_OVER)
+        self.assertEqual(self.store["state"]["current_bowler"]["roster_id"], rid)
+
+        state = self._pick(PICK_TAPE_OVER, 1)
+        self.assertEqual(state["tape_overs"], [1])
+        self.assertEqual(self.store["next"], cp.A_PICK_BOWL_APPROACH)
+
+    def test_resume_re_asks_both_steps_of_the_fifty50(self):
+        state = self._state(over=6)
+        asyncio.run(cp._prompt_bowler(self.ctx, self.MID, state))
+        self.assertIn(f"cipl_f50ov_{self.MID}_7", self._resume())
+        self.assertEqual(self.store["next"], cp.A_PICK_F50_OVER)
+
+        self._pick(PICK_F50_OVER, 7)
+        buttons = self._resume()
+        self.assertTrue(buttons)
+        self.assertTrue(all(b.startswith("cipl_f50bw_") for b in buttons))
+        self.assertEqual(self.store["next"], cp.A_PICK_F50_BOWLER)
+        self.assertEqual(self.store["state"]["fifty50"]["over"], 7)
+
+    def test_resume_re_asks_the_batting_powerplay_and_keeps_the_plan(self):
+        state = self._state(over=4)
+        state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+        state["tape_overs"] = [1, 2]
+        self.store["next"] = cp.A_PICK_BOWL_APPROACH
+        plan = self._pick(PICK_BOWL_APPROACH, 0)["bowling_approach"]
+
+        self.assertEqual(self._resume(), [f"cipl_bpp_{self.MID}_1",
+                                          f"cipl_bpp_{self.MID}_0"])
+        self.assertEqual(self.store["next"], cp.A_PICK_BATTING_PP)
+        self.assertEqual(self.store["state"]["bowling_approach"], plan)
+
+    def test_resume_does_not_ask_again_for_a_saved_answer(self):
+        # Interrupted after the answer was saved but before the next prompt.
+        state = self._state(over=1)
+        state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+        state["tape_overs"] = [1]
+        self.store["next"] = cp.A_PICK_TAPE_OVER
+        self._resume()
+        self.assertEqual(self.store["next"], cp.A_PICK_BOWL_APPROACH)
+        self.assertIsNotNone(self.store["state"]["current_bowler"])
+
+        state = self._state(over=4)
+        state.update(current_bowler=cipl_match.eligible_bowlers(state)[0],
+                     tape_overs=[1, 2], bowling_approach="attack", batting_pp=4)
+        self.store["next"] = cp.A_PICK_BATTING_PP
+        self._resume()
+        self.assertEqual(self.store["next"], cp.A_PICK_BAT_APPROACH)
+
+    def test_a_mini_app_match_can_answer_from_the_chat(self):
+        # The Mini App has no screen for these turns, so they are asked in chat.
+        state = self._state(over=1)
+        state["play_mode"] = "app"
+        state["current_bowler"] = cipl_match.eligible_bowlers(state)[0]
+        self.store["next"] = cp.A_PICK_TAPE_OVER
+        self.assertEqual(self._pick(PICK_TAPE_OVER, 1)["tape_overs"], [1])
+
+    def test_between_overs_controls_stay_open_during_the_ispl_turns(self):
+        from services import impact_player, live_batting
+        state = self._state(over=6)
+        for action in cp._ISPL_ACTIONS:
+            with self.subTest(action=action):
+                self.assertTrue(impact_player.cipl_is_legal_break(state, action))
+                self.assertIsNone(live_batting.blocked_reason(state, action))
 
     def test_the_timeout_default_is_a_legal_pick_for_every_turn(self):
         """What the clock applies must be something ``validate`` would accept."""
