@@ -589,6 +589,9 @@ def _over(state, x, rid, plan, tempo, night_watch, report, log):
         table = _with_traits(state, x, _with_form(view, dict(table), sid, rid), sid, rid, report)
         res = outcome.resolve(x.base, table, rng, x.cfg,
                               bowler=bowler, fs=fs, shot_quality=quality, bounds=BOUNDS)
+        if (res.wicket_type == "Run Out" and tempo == "dig" and not res.extra_type
+                and rng.chance(D.NO_QUICK_SINGLE)):
+            res = outcome.BallResult("Wicket", wicket_type="Bowled")
         label = f"{view['current_over'] - 1}.{view['current_ball'] + 1}"
         out = _dismissal(state, x, res, rid, plan, tempo, fs, rng, label, report) if res.is_wicket else None
         if res.is_wicket and out is None:       # dropped, or saved by a review

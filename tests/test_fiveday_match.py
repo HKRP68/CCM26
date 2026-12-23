@@ -761,6 +761,19 @@ def test_the_ball_moves_the_way_the_wicket_needs():
         assert any(sign in w for w in edged for sign in leaving)
 
 
+@pytest.mark.parametrize("tempo, share", (("dig", D.NO_QUICK_SINGLE), ("steady", 0)))
+def test_a_side_digging_in_is_rarely_run_out(monkeypatch, tempo, share):
+    monkeypatch.setattr(outcome, "resolve", lambda *a, **k: wicket("Run Out"))
+    hows = []
+    for seed in range(120):
+        state, view = opened(seed=seed)
+        spell(state, tempo)
+        hows += [s["dismissal"] for s in view["bat_stats"].values() if s.get("out")]
+    run_out = sum(how.startswith("run out") for how in hows)
+    assert len(hows) >= 240 and run_out + sum(how.startswith("b ") for how in hows) == len(hows)
+    assert run_out / len(hows) == pytest.approx(1 - share, abs=0.07)
+
+
 def said(state, view, overs, runs, *events, down=0, end=None):
     """The headline for a spell of ``overs`` overs, with these events."""
     view["total_wickets"] = down

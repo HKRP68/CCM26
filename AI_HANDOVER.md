@@ -36,7 +36,10 @@
     - `pitch_hints(fmt)` in `services/mtest_rules.py`: what each pitch does, one list for the Mini Test and one for five days (`services/fiveday_rules.py` `PITCH_HINTS`). Shown by both lobbies (`handlers/challenge.py` `_pitch_desc`, `handlers/letsplay.py` `_prompt_pitch`, `services/letsplay_rich.py`).
     - `services/pitch_report.py` `build_pitch_report(..., test=True)` for a five-day Test: its start time and ball, a fresh pitch, no dew or outfield (the engine doesn't use the report's), and `fiveday_rules.TOSS`: the call that won more of 7,350 simulated Tests between equal sides (bat first on Dusty 55% and Dry 54%; bowl first on Green 58%, Even 56%, Flat 54%, Bouncy 54%, Hard 53%). `/sim Test` captains still bat first except on Green and Bouncy, as flavour.
     - `_draft_length_label`: "Classic Test · 5 days, 40 overs a day". Other modes read exactly as before.
-- **Checks, step 6.** Each alone: `test_fiveday_match` 76, `test_fiveday_play` 45, `test_pitch_report` 11, `test_mtest_play` 35, `test_mtest_match` 31, `test_mtest_graphics` 22, `test_mtest_form` 18, `test_mtc_service` 21, `test_sim_engine` 66, `test_sim_long` 46: all pass. The new tests fail on the code before them.
+  - **Final cards count as delivered** (`handlers/mtest_play.py` `_send_card`): the last innings and the poster went out without their match number, so `/lsc` drew them again and said the chat "never received" them. Both kinds of Test.
+  - `/mtchonours` names the Classic Test's marks (100 runs, 5 wickets) with the Grand's.
+  - **Hardly anyone is run out while digging in** (`fiveday_rules.NO_QUICK_SINGLE`, 0.85): that share of such run outs are bowled instead. Same number of wickets, balance unchanged over 2,500 matches.
+- **Checks, step 6.** Each alone: `test_fiveday_match` 78, `test_fiveday_play` 45, `test_pitch_report` 11, `test_mtest_play` 35, `test_mtest_match` 31, `test_mtest_graphics` 22, `test_mtest_form` 18, `test_mtc_service` 21, `test_sim_engine` 66, `test_sim_long` 46: all pass. The new tests fail on the code before them.
 - **Next step:** run every test file alone with its own SQLite file and compare the failures with `main`; then a staging match between two real accounts.
 
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)

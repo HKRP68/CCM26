@@ -165,6 +165,9 @@ NIGHTWATCH_BELOW, PROTECTED_FROM = 58.0, 66.0
 REVIEWS = 3
 #: Share of leg-before and caught-behind decisions a review overturns or upholds.
 OVERTURNED, UPHELD = 0.12, 0.20
+#: Nobody runs a quick single with a match to save: this share of a dug-in side's
+#: run outs are balls that beat the bat instead.
+NO_QUICK_SINGLE = 0.85
 
 #: Rest: share of what a bowler is missing that a night gives back, and the overs
 #: of a 90-over day spent batting that give back about two thirds.
