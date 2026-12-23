@@ -916,7 +916,7 @@ async def declare_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message, user = update.effective_message, update.effective_user
     mid = await match_in_chat(update.effective_chat.id)
     if mid is None:
-        await message.reply_text("No Test is being played here. Start one with /mtest.")
+        await message.reply_text("No Test is being played here. Start one with /test or /mtest.")
         return
     async with get_match_lock(mid):
         state = await cp._gs(context, mid)

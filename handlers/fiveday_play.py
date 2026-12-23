@@ -453,15 +453,14 @@ async def _after(context, mid, state, view, report):
     """A spell or a declaration is in the book: save it, tell it, move on."""
     done = M.is_completed(state)
     state.pop("offer", None)
-    told = state.setdefault("story", [])
-    told += [e for e in report["events"] if story.weight(e) >= HIGHLIGHT_FROM]
-    cards = [(spell_card(state, view, report), None), *break_cards(state, report, told)]
-    if report["sessions"]:
-        state["story"] = []
-    # Saved before any message: a failed send must never replay the spell.
+    told = state.get("story", []) + [e for e in report["events"]
+                                     if story.weight(e) >= HIGHLIGHT_FROM]
+    state["story"] = [] if report["sessions"] else told
+    # Saved before anything is told: a card that fails must never replay the spell.
     await cp._ss(context, mid, state, next_action=state["next_action"], force=done)
-    await _show_spell(context, state, cards[0][0], keep=state["view"] is None)
-    for text, board in cards[1:]:
+    spell, breaks = spell_card(state, view, report), break_cards(state, report, told)
+    await _show_spell(context, state, spell, keep=state["view"] is None)
+    for text, board in breaks:
         await _post_break(context, state, text, board)
     if state["view"] is None:
         await shell._innings_over(context, mid, state)
@@ -484,6 +483,17 @@ async def _show_spell(context, state, text, *, keep):
     # An innings ends on its last spell, so that card stays in the chat.
     shown = state.pop("action_msg_id", None)
     state["over_msg_ids"] = [shown] if shown and not keep else []
+
+
+def _board(state, day, told):
+    """What the picture at Stumps is drawn from and its caption, or ``None``."""
+    if M.is_completed(state):                       # the match poster follows
+        return None
+    try:
+        return mtest_scorecard.stumps_payload(state, day), stumps_caption(state, day, told)
+    except Exception:
+        logger.exception("test: no board at Stumps for match %s", state["match_id"])
+        return None
 
 
 async def _post_break(context, state, text, board):
@@ -576,9 +586,7 @@ def break_cards(state, report, told):
     cards, closed = [], {d["day"] for d in report["days"]}
     played = [s for s in report["sessions"] if s["day"] not in closed]
     for day in report["days"]:
-        board = None if M.is_completed(state) else (
-            mtest_scorecard.stumps_payload(state, day), stumps_caption(state, day, told))
-        cards.append((stumps_card(state, day, told), board))
+        cards.append((stumps_card(state, day, told), _board(state, day, told)))
         told = []
     if played:
         names = D.NIGHT_SESSIONS if state["night"] else D.DAY_SESSIONS

@@ -113,7 +113,10 @@ def make_context():
     bot.edit_message_text = AsyncMock(side_effect=edit)
     bot.delete_message = AsyncMock()
     bot.edit_message_reply_markup = AsyncMock()
-    bot.send_photo = AsyncMock(side_effect=lambda chat_id, **kw: send(chat_id, kw.get("caption")))
+
+    async def send_photo(chat_id, caption=None, **_kw):
+        return await send(chat_id, caption or "")
+    bot.send_photo = AsyncMock(side_effect=send_photo)
     return SimpleNamespace(bot=bot, bot_data={}, job_queue=Jobs(), sent=sent, args=[])
 
 

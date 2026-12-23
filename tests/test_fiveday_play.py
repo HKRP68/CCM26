@@ -468,7 +468,7 @@ class Cards(FiveDay):
             self.assertIn(f"Day {number + 1}:", caption)
             self.assertLess(len(caption), 1024)
             # The same Stumps is not told a second time in words.
-            self.assertFalse(any(f"STUMPS · DAY {number}<" in t for t in self.texts()))
+            self.assertEqual(sum(f"STUMPS · DAY {number}<" in t for t in self.texts()), 1)
 
     async def test_stumps_falls_back_to_words(self):
         self.render_stumps.side_effect = RuntimeError("no fonts")
@@ -477,6 +477,13 @@ class Cards(FiveDay):
         self.assertFalse(self.ctx.bot.send_photo.await_count)
         card = next(t for t in self.texts() if "STUMPS · DAY 1" in t)
         self.assertIn("Best of the day", card)
+
+    async def test_a_board_that_cannot_be_made_never_holds_up_the_match(self):
+        await self.begin(seed=6, fmt="day40")
+        with patch.object(self.five.mtest_scorecard, "stumps_payload", side_effect=KeyError("x")):
+            await self.captains(lambda s: len(s["days"]) >= 1)
+        self.assertTrue(any("STUMPS · DAY 1" in t for t in self.texts()))
+        self.assertTrue(self.buttons())
 
     async def test_a_washed_out_day_is_told_once(self):
         await self.begin(seed=1)
@@ -542,6 +549,18 @@ class Recovery(FiveDay):
         self.assertEqual(self.state["view"]["total_runs"], 0)
         await self.tap(self.button("tempo", "steady"))
         self.assertGreater(self.state["view"]["current_over"], 1)
+
+    async def test_a_card_that_fails_never_loses_the_spell(self):
+        await self.begin(seed=6)
+        with patch.object(self.five, "spell_card", side_effect=RuntimeError("bad card")):
+            try:
+                await self.spell()
+            except RuntimeError:
+                pass
+        self.ctx.bot_data.clear()                   # what a restart would find
+        await self.play.resume(self.update(), self.ctx, self.mid)
+        self.assertGreater(self.state["view"]["current_over"], 1)
+        self.assertTrue(self.buttons())
 
     async def test_a_lost_message_never_replays_the_spell(self):
         await self.begin()
