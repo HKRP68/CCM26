@@ -142,7 +142,7 @@ def test_playing_for_the_draw_is_final_and_limits_the_batting():
     with pytest.raises(ValueError):
         M.play_for_draw(state)
     over(state, "defensive", "aggressive")
-    assert F.forecast(state) is None or F.forecast(state)["bat"] == 0
+    assert F.forecast(state)["bat"] == 0
 
 
 def test_too_late_to_play_for_the_draw():
@@ -248,3 +248,24 @@ def test_forfeit_gives_the_match_to_the_other_captain():
 
 def test_an_ordinary_match_is_never_a_test():
     assert not R.is_test({}) and not R.is_test(None)
+
+
+@pytest.mark.parametrize("fmt", sorted(R.FORMATS))
+def test_the_forecast_always_adds_up(fmt):
+    state = new(fmt, seed=4)
+    while True:
+        view = M.start_innings(state)
+        while state.get("view") is not None and not M.is_completed(state):
+            bar = F.forecast(state)
+            assert sum(bar.values()) == 100 and min(bar.values()) >= 0
+            if state["innings_no"] == R.INNINGS and R.overs_left(view) < R.spec(fmt)["draw_from"]:
+                assert bar["draw"] == 0          # too late to call it
+            over(state)
+        if M.is_completed(state):
+            assert F.forecast(state) is None
+            return
+
+
+def test_every_innings_of_every_format_has_a_forecast():
+    want = {f"{fmt}/{n}" for fmt in R.FORMATS for n in range(1, R.INNINGS + 1)}
+    assert set(F._table()) == want | {f"{fmt}/{R.INNINGS}d" for fmt in R.FORMATS}
