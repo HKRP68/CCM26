@@ -1,3 +1,24 @@
+## 2026-12-23 — CIPL picture scoreboard: TV broadcast samples (SAMPLES ONLY, waiting for the owner's approval)
+
+**Asked for:** CIPL should have a picture scoreboard on its over-by-over card, as ISPL and 3TC do. The owner chose the "TV broadcast board" and asked for samples first. The bowler and Approach buttons stay.
+
+**Completed**
+- `services/cipl_card_image.py` (new): `render(view, logos)` draws the board from plain values. Nothing in the bot imports it.
+- `tools/cipl_card_samples.py` (new): four made-up matches. `python3 -m tools.cipl_card_samples OUT` writes the PNGs.
+- Keep the looks apart: ISPL a painted street wall, 3TC a night arena, Tests an old ground's board, CIPL a bright daytime TV graphic.
+
+**Pending (only after approval)**
+- `view_from_state`, the signed link and routing by an `"m": "cipl"` marker in `ispl_card_image.jpeg_for`, as `threetc_card_image` does.
+- Team logos and colours: `card_identity.team_logo_png` / `team_colour`, looked up once at match start, not every over. The signed token only has room for ids, not pictures. Two sides with similar colours need a fallback.
+- Website switch `cipl_graphic_card`, off by default (model, `database.py`, `config_service`, `admin.py`, settings page).
+- Order agreed as a proposal: league commands (T20 and custom overs to 20), then tournaments, then ODI, The Hundred and Lets Play.
+
+**Tests:** no automated tests yet. The four samples and one stress case (long names, 200/10, 50 overs, nine balls, white against black, with a logo) were drawn and looked at. One picture takes about 0.05 s. No existing file but this one changed, so the test suite was not run.
+
+**Known limits:** real team logos are only in the live database, so the samples show team codes in the badge. Names in scripts the fonts lack are not handled yet.
+
+**Exact next step:** get the owner's answer on the look. If approved, write `view_from_state` in `services/cipl_card_image.py`, following `threetc_card_image.view_from_state`.
+
 ## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "when we open IPL it show all stats, then we go specific season". This replaces the League Seasons tab described in the next section.
