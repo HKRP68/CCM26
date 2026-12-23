@@ -138,6 +138,12 @@ def stamina_label(value):
             "Tiring" if value >= 30 else "Spent")
 
 
+def bar(value):
+    """Five blocks. A player with anything left never shows an empty bar."""
+    full = max(1 if value > 0 else 0, min(5, int(value / 20 + 0.5)))
+    return "▰" * full + "▱" * (5 - full)
+
+
 # ── what they do to a ball ───────────────────────────────────────────
 
 def tired_tables(fmt, value):
@@ -210,6 +216,12 @@ def change(view, meter, rid):
     now = (view["mtest"].get(meter) or {}).get(str(rid))
     was = ((view["mtest"].get("form_was") or {}).get(meter) or {}).get(str(rid))
     return round(now) - round(was) if now is not None and was is not None else 0
+
+
+def moved(view, meter, rid):
+    """That change as `` ▲3``, or an empty string when there was none."""
+    step = change(view, meter, rid)
+    return f" ▲{step}" if step > 0 else f" ▼{-step}" if step < 0 else ""
 
 
 def _rest(meters, share=0.0, points=0.0, skip=None):
