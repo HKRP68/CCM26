@@ -1317,12 +1317,11 @@ who are set.
 
 * **Your card** reads from the top down: the clock, both sides' scores, the
   situation, each side's chances, then the batters, the bowlers and the ball. Your
-  question is the last line, right above the buttons. Tap **Plan guide** or
+  question comes last, right above the buttons. Tap **Plan guide** or
   **Tempo guide** for what each choice does, and **The numbers** for full figures,
   exact meters and who won each session.
-* **Faces and marks** — a batter is 😰 nervy, 😐 finding their feet, 😎 in control,
-  🔥 on fire or 😓 tiring. A bowler is ⚡ quick or 🌀 a spinner, with 🔥 in rhythm
-  or ❄️ struggling beside the figures.
+* **Faces and marks** — batters: 😰 nervy, 😐 finding their feet, 😎 in control,
+  🔥 on fire, 😓 tiring. Bowlers: ⚡ quick, 🌀 spinner, 🔥 in rhythm, ❄️ struggling.
 * **Swing, Seam, Turn** — up to three dots each on every card: what the ball is
   doing right now.
 * **The ball** — new it swings, old it reverses and grips. When the overs in the
