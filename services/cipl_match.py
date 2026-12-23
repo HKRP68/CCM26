@@ -3180,11 +3180,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         if not is_extra and otype != "wicket" and not batter_out:
             batter_confidence.record(bs, runs)
         if _test and not illegal:
-            # ``joint_wicket`` is ODI only, so a dismissal here was off the bat.
-            _out = otype == "wicket" or batter_out
             mtest_form.after_ball(
                 state, striker["roster_id"], _partner["roster_id"], bowler_rid, runs=runs,
-                out_rid=dismissed["roster_id"] if _out else None,
+                out_rid=dismissed["roster_id"] if dismissed else None,
                 bowlers_wicket=bws["wickets"] > wkts_before_ball, off_bat=not is_extra,
                 beaten=oc.get("duel") == "beaten", dropped=bool(oc.get("dropped_catch")),
                 approach=bat_app, cost=_over_cost)

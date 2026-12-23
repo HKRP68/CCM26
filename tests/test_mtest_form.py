@@ -116,6 +116,25 @@ def test_an_over_tires_the_bowler_and_rests_the_others():
     assert F.stamina(view, first["roster_id"]) > tired
 
 
+@pytest.mark.parametrize("outcome", [
+    {"type": "extra", "runs": 1, "is_extra": True, "extra_type": "Leg Bye", "batter_out": True},
+    {"type": "wicket", "runs": 0, "batter_out": True, "wicket_type": "Bowled"},
+    {"type": "wicket", "runs": 1, "batter_out": True, "wicket_type": "Run Out",
+     "run_out_non_striker": True},
+    {"type": "extra", "runs": 0, "is_extra": True, "extra_type": "Wide"}])
+def test_an_over_survives_any_kind_of_ball(monkeypatch, outcome):
+    state, view, *_ = opened("grand")
+    seen, real = [], cm.calculate_outcome
+
+    def fake(**kw):
+        seen.append(1)
+        return dict(outcome) if len(seen) == 1 else real(**kw)
+
+    monkeypatch.setattr(cm, "calculate_outcome", fake)
+    M.play_over(state, cm.eligible_bowlers(view)[0], "balanced", "balanced")
+    assert view["current_over"] == 2 and len(seen) >= 6
+
+
 def test_the_night_rests_bowlers_and_unsettles_batters():
     _, view, s, n, b = opened()
     view["mtest"]["stamina"] = {str(b): 40.0}
