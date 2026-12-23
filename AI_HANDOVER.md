@@ -6387,3 +6387,77 @@ the ± swing) to the over card, `9s` beside `4s`/`6s` on the batting scorecard,
 and the street record to the end-of-match summary. After that, Phase 1 is done;
 Phase 2 onwards (`/cispl` franchise squads, `/isplrank`, `/isplstats`,
 `/ispltour`, graphics) is untouched by design.
+
+### ISPL step 11 — surfacing the special overs (Phase 1 complete)
+
+The rules were only half the feature: a 50-50 that moves the score, a tape-ball
+over and a nine into the crowd all have to be *visible*, or ISPL plays like an
+ordinary ten-over match with inexplicable numbers.
+
+- `handlers/cipl_play.py` — new `_ispl_over_lines(state, summary)`, spliced into
+  `_render_over_summary` right after the over's runs so the swing is read before
+  the adjusted score below it. One line per thing that actually happened: the
+  tape-ball over, `NINE STREET RUNS ×n`, and the 50-50 hit/miss with the bowler
+  challenged, the over's runs, the target and the ± swing. A 1-run over or a
+  maiden adds the line explaining why nothing changed. Nothing is printed in a
+  non-ISPL match, and nothing for an over that had none. Player names are
+  escaped (tested).
+- `handlers/cipl_play.py::_bat_line` — `2×9` beside `2×4` and `1×6`, only for a
+  batter who has hit one.
+- `services/cipl_match.py` — `_SYM[9] = "9️⃣"` so a nine reads as a boundary in
+  the over timeline instead of a bare `9`.
+- `services/match_webapp_service.py` — `nines` on the Mini App scorecard row
+  (only when non-zero), and a `9s` column in the saved text scorecard, added
+  **only for an innings that had nines** so every other archived card keeps its
+  existing fixed-width layout.
+
+**One correctness fix found while doing this.** `state["over_runs"]` (the
+per-over series) is recorded *before* the 50-50 resolves, so an ISPL innings'
+series no longer summed to the team total — and both the power-play tally
+(`cipl_match` ~line 1868) and the second-innings comparison read that series.
+The swing now lands on that over's entry, while `summary["over_runs"]` and the
+`fifty50` record keep the **raw** figure the challenge was judged on, which is
+what the card must show.
+
+- `tests/test_ispl_cards.py` — **new**, 16 tests. Unit tests for each card line
+  (including HTML escaping and the non-ISPL silence), the batting line, the text
+  scorecard's conditional column, and — the one that matters most —
+  `EndToEndCardTests`, which bowls a real over through the real engine and
+  renders it with the real card. The engine writes these facts under one set of
+  names and the card reads them under another; a rename on either side breaks
+  the feature silently, since the match still plays correctly and simply says
+  nothing.
+
+Verify:
+- `python -m pytest tests/test_ispl_*.py tests/test_cipl_*.py
+  tests/test_bot_match_flow.py tests/test_saved_matches.py
+  tests/test_match_stall_recovery.py tests/test_match_guide.py
+  tests/test_sim_match.py tests/test_sim_engine.py tests/test_sim_handler.py
+  --asyncio-mode=auto` → **446 passed**, 0 failed.
+- `python -m pytest tests/test_*scorecard*.py --asyncio-mode=auto` →
+  **223 passed**, 0 failed.
+
+## ISPL Phase 1 — done
+
+A player can now play a complete, rules-faithful ISPL T10 three ways: `/ispl`
+against another player, `/isplbot` against the AI, and `/sim ISPL` instantly.
+The 50-50 over, the tape-ball over, the nine street runs and the tactical power
+play all work end to end, in both engines, with the AI making every call it owns
+and the clock never costing anyone a match over a tactical toggle.
+
+**Deferred by design** (the plan's later phases, untouched): `/cispl` franchise
+squads + tennis-ball ratings, `/isplrank`, `/isplstats` (nine-run leaderboard,
+50-50 success %, tape-ball specialists), `/ispltour` + the Monthly Street
+Cricket Championship, and ISPL-specific match-summary graphics.
+
+**Known, pre-existing, not caused by this work** (all verified with
+`git stash push -u`):
+- `tests/test_match_dynamics.py` — 2 failures (`fake_innings() got an unexpected
+  keyword argument 'bat_form'`, `services/match_dynamics.py:370`).
+- `tests/test_match_summary_delivery.py` — 4 failures.
+- `tests/test_bot_menu_commands.py` — 2 failures; one of them is that the
+  private slash menu is over Telegram's 100-command ceiling. It was at 101
+  before this work; publishing `/ispl` and `/isplbot` makes it 103, so
+  `bot._clamped` drops three entries off the tail of the DM menu rather than
+  one. **This needs a product decision about what to unpublish** — the commands
+  all still work, it is only the DM slash-menu listing that is clamped.

@@ -5597,6 +5597,42 @@ def _drama_rows(state):
     return out
 
 
+def _ispl_over_lines(state, summary):
+    """What the special overs did to the over just bowled (§59).
+
+    Nothing is printed in a format that has none, and nothing is printed for an
+    over that had none — a quiet over of street cricket reads exactly like a
+    quiet over of anything else.
+    """
+    if not ispl_rules.is_ispl(state):
+        return []
+    out = []
+    if summary.get("tape_ball"):
+        out.append("🎾 <i>Bowled with the tape ball — quicker off the pitch.</i>")
+    nines = int(summary.get("nines") or 0)
+    if nines:
+        out.append(f"💥 <b>NINE STREET RUNS</b> ×{nines} — into the crowd!")
+    f50 = summary.get("fifty50")
+    if f50:
+        swing = int(f50.get("adjustment") or 0)
+        bowler = f50.get("bowler")
+        against = f" vs {html.escape(str(bowler))}" if bowler else ""
+        if f50.get("met"):
+            out.append(
+                f"🎯 <b>50-50 OVER HIT</b>{against} — "
+                f"{f50.get('over_runs')} off the over, target "
+                f"{f50.get('target')}. <b>+{swing}</b> to {html.escape(str(state.get('bat_team_name', 'the batting side')))}.")
+        else:
+            out.append(
+                f"🎯 <b>50-50 OVER MISSED</b>{against} — "
+                f"{f50.get('over_runs')} off the over, target "
+                f"{f50.get('target')}. <b>{swing}</b> runs.")
+        if swing == 0:
+            out.append("<i>A 1-run over or a maiden counts as nothing either "
+                       "way — no bonus, no penalty.</i>")
+    return out
+
+
 def _render_over_summary(state, summary):
     timeline = " ".join(cipl_match._SYM.get(_sym_key(s), s)
                         for s in summary["over_timeline"]) or "—"
@@ -5620,6 +5656,7 @@ def _render_over_summary(state, summary):
         f"Timeline: {timeline}",
         f"This {_unit_word(state)}: <b>{summary['over_runs']}</b> run(s), "
         f"{summary['over_wickets']} wkt(s)",
+        *_ispl_over_lines(state, summary),
         "",
         f"🏏 <b>{batting_team}</b> {cipl_match.format_score(state)} "
         f"({_progress(state)})",
@@ -5785,8 +5822,12 @@ def _bat_line(player, bat_stats):
     name = html.escape(_batting_display_name(player, st))
     retired = (' · Retired — can return' if st.get('retired') else
                ' · retired hurt (concussion)' if st.get('retired_hurt') else '')
+    # ISPL only: a nine is its own boundary, so it is counted beside the
+    # fours and sixes rather than hidden inside the runs (§59c).
+    nines = f", {st['nines']}×9" if st.get("nines") else ""
     return (f"{name} {st.get('runs', 0)}{star} "
-            f"({st.get('balls', 0)}b, {st.get('fours', 0)}×4, {st.get('sixes', 0)}×6){retired}")
+            f"({st.get('balls', 0)}b, {st.get('fours', 0)}×4, "
+            f"{st.get('sixes', 0)}×6{nines}){retired}")
 
 
 # ════════════════════════════════════════════════════════════════════

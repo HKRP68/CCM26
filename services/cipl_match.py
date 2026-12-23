@@ -496,6 +496,8 @@ except Exception:  # pragma: no cover - defensive import guard
     _COMMENTARY = None
 
 _SYM = {0: "0️⃣", 1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 6: "6️⃣",
+        # 9 is ISPL's nine street runs; it can only appear in an ISPL timeline.
+        9: "9️⃣",
         "W": "🟥", "WD": "↔️", "NB": "🅽🅱", "LB": "🅻🅱"}
 
 
@@ -3195,6 +3197,14 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             _f50["adjustment"] = _applied
             _f50["met"] = ispl_rules.fifty50_target_met(over_runs, _target)
             state["fifty50"] = _f50
+            # The per-over series has to keep summing to the team total (the
+            # power-play tally and the second-innings comparison both read it),
+            # so the swing lands on this over's entry. ``over_runs`` itself is
+            # left alone: the over card and the 50-50 record must keep showing
+            # the raw figure the challenge was judged on.
+            if _applied and state["over_runs"]:
+                state["over_runs"][-1] = max(
+                    0, state["over_runs"][-1] + _applied)
     # Approach momentum + carry-over. The bowler's rhythm is their OWN wickets
     # this over (a run-out at the other end is not a spell on), and the special
     # combination's carry is resolved now that the over's result is known — it
