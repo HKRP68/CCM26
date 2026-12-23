@@ -27,7 +27,9 @@ See [the ten matches, keepsakes and deadlines](docs/CMU_REWIND_2026.md).
 
 Tournament tables, scorecards, every kind of stat, records and media have their
 own bot with a Mini App: `/hub`, `/table`, `/live`, `/leaders`, `/player`,
-`/team`, `/compare`, `/media` and more. They are not part of this bot. See
+`/team`, `/compare`, `/media` and more. It also answers this bot's own
+tournament stats commands (`/statstour`, `/mvp`, `/cttable`, `/seasons`…), with
+a picture. In a group with both bots, add its name: `/statstour@StatsBot`. See
 [setup and commands](docs/stats-bot.md).
 
 ## Contents

@@ -173,6 +173,8 @@ class CommandTests(BotCase):
         self.app.bot_data["stats_all_commands"] = True
         self.assertTrue(self.pictured(await self.say("/ctteams", GROUP)))
         self.assertEqual([], await self.say("/nosuchthing@OtherBot", GROUP))
+        self.assertEqual([], await self.say("/nosuchthing", GROUP))
+        self.assertIn("I don't know /nosuchthing", self.words(await self.say("/nosuchthing@HQBot", GROUP)))
 
 
 class DeliveryTests(BotCase):

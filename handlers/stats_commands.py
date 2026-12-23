@@ -94,6 +94,9 @@ MENU = (
     ("lptfixtures", "Lets Play fixtures"), ("lptstats", "Lets Play leaderboards"), ("mtctable", "Test Championship table"),
     ("mtcstats", "Test Championship stats"), ("tourhelp", "Every tournament command"),
 )
+# Where "Open in Stats HQ" goes under a card, when a page matches it.
+PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
+         "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
 MAIN_ONLY = ("Playing matches, drafts and admin tools run in the main bot, where the live match is. "
              "Everything that shows tables, stats and records works here: /help lists it.")
 
@@ -128,7 +131,12 @@ def _addressed(update, context):
     return context.application.bot_data.get("stats_all_commands") or _meant_for_me(update, context)
 
 
-async def _run(handler, update, context, about, tournament_id=None):
+def _page(path):
+    """The Mini App page for a handler in ``VIEWS``."""
+    return PAGES.get(re.split(r"[:_]", path.split(":")[1])[0], "")
+
+
+async def _run(handler, update, context, about, tournament_id=None, page=""):
     """Call a main bot handler with its tournament chosen and pictures on."""
     import asyncio
     from handlers.stats_bot import link_button
@@ -145,7 +153,10 @@ async def _run(handler, update, context, about, tournament_id=None):
             await _tell(update, "That tournament is a Lets Play one: use /lpt, /lptable or /lptstats." if chosen[1] == LETSPLAY else
                         "That tournament is a Challenge League one: use /ctour, /cttable or /tournamentstats.")
             return
-    button = link_button(context, update.effective_chat, "Open in Stats HQ", f"/t/{chosen[0]}") if chosen else None
+    about_id = chosen
+    if chosen is None and page:
+        about_id = await asyncio.to_thread(_pick, None, None, context.chat_data.get("tournament"))
+    button = link_button(context, update.effective_chat, "Open in Stats HQ", f"/t/{about_id[0]}" + (f"/{page}" if page else "")) if about_id else None
     with delivery.pictures(chosen[0] if chosen else None, button=button):
         # Handlers for any tournament ask for the running Challenge League one,
         # so the choice answers under that name.
@@ -177,7 +188,7 @@ def _command(path, about):
             context.args = args[1:]  # these handlers take the tournament from ``viewing``
         if about == LETSPLAY and number is not None:
             context.chat_data["tournament"] = number  # its buttons don't carry the number
-        await _run(_load(path), update, context, about, number)
+        await _run(_load(path), update, context, about, number, _page(path))
     return handler
 
 
@@ -199,7 +210,7 @@ def _button(path, about):
         if data.startswith("ctd:") and ":tag:" in data:
             await _tell(update, "Calling players to a match works in the main bot.")
             return
-        await _run(_load(path), update, context, about)
+        await _run(_load(path), update, context, about, page=_page(path))
     return handler
 
 
@@ -284,7 +295,7 @@ async def other(update, context):
         await _run(show_cup, update, context, FREE)
     elif found:
         await point_to_main(update, context)
-    elif update.effective_chat.type == "private":
+    elif update.effective_chat.type == "private" or bot:
         await message.reply_text(f"I don't know /{command}. /help lists what I can show; matches and everything else are in the main bot.")
 
 

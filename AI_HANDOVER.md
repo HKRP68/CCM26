@@ -1,4 +1,4 @@
-## 2026-12-23 — Stats HQ: every tournament command, in pictures, with seasons and filters (IN PROGRESS on the branch, not on `main`)
+## 2026-12-23 — Stats HQ: every tournament command, in pictures, with seasons and filters (COMPLETE on the branch, not on `main`)
 
 **Asked for:** all tournament commands in the stats bot, answered with the main graphics or the tournament's own; every `/statstour` type; season and all-seasons stats; plus suggestions.
 
@@ -26,7 +26,11 @@
 - "All seasons" in Filters covers the same league and tournament kind, newest 12. Saved seasons of deleted tournaments have totals only, so they appear in Seasons but not in Filters.
 - Not tested: a real bot token, live Telegram accepting photo blocks, PostgreSQL, a real phone.
 
-**Exact next step:** end-to-end run of the real `stats_bot.main()` against a fake Telegram server with pictures on, then update `docs/stats-bot.md`, `BOT_COMMANDS.md` and `render.stats-bot.yaml` for the new commands and the two settings.
+**End-to-end check:** the real `stats_bot.main()` was run against a stand-in Telegram server: slash menu, menu button, seven answers with a real picture upload (private and group), silence for unaddressed shared names in a group, clean stop. The Mini App click-through passes with no page errors.
+
+**Docs:** `docs/stats-bot.md`, `BOT_COMMANDS.md`, `render.stats-bot.yaml` and `stats-bot.env.example` cover the new commands and the optional `STATS_MAIN_BOT_USERNAME` and `STATS_GROUP_COMMANDS`.
+
+**Exact next step:** none in code. After the owner deploys, send `/table` and `/statstour <player>` to the live bot. If answers arrive as text without a picture, look in the service log for the refused `sendRichMessage` and adjust `HubBot._post` in `services/stats_hub/delivery.py`.
 
 ## 2026-12-23 — Stats HQ: a separate stats bot with its own Mini App (COMPLETE on the branch, not on `main`)
 - Branch `claude/eloquent-cori-gy3c2g`. Not on `main`, no pull request.
