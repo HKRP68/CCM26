@@ -5703,12 +5703,12 @@ def _ispl_over_lines(state, summary):
         against = f" vs {html.escape(str(bowler))}" if bowler else ""
         if f50.get("met"):
             out.append(
-                f"🎯 <b>50-50 OVER HIT</b>{against} — "
+                f"🎯 <b>50-50 PASSED</b>{against} — "
                 f"{f50.get('over_runs')} off the over, target "
                 f"{f50.get('target')}. <b>+{swing}</b> to {html.escape(str(state.get('bat_team_name', 'the batting side')))}.")
         else:
             out.append(
-                f"🎯 <b>50-50 OVER MISSED</b>{against} — "
+                f"🎯 <b>50-50 FAILED</b>{against} — "
                 f"{f50.get('over_runs')} off the over, target "
                 f"{f50.get('target')}. <b>{swing}</b> runs.")
         if swing == 0:

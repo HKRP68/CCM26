@@ -141,6 +141,41 @@ def test_fifty50_question_and_over_show_the_target(match):
     assert (view["k"], view["q"], view["t"]) == (card.FIFTY, False, 19)
 
 
+@pytest.mark.parametrize("runs,passed,swing", [(21, True, 10), (13, False, -6), (1, False, 0)])
+def test_fifty50_verdict_shows_the_sum_the_rules_gave(match, runs, passed, swing):
+    state = match["state"]
+    state["current_over"] = 8
+    state["over_runs"], state["last_over_timeline"] = [8, runs + swing], ["1"] * 6
+    state["fifty50"] = {"over": 7, "target": 16, "resolved": True, "over_runs": runs,
+                        "met": ispl_rules.fifty50_target_met(runs, 16),
+                        "adjustment": ispl_rules.fifty50_adjustment(runs, 16)}
+    view = card.view_from_state(state)
+    assert view["k"] == card.RESULT and view["f"] == [passed, runs, swing]
+    assert view["lr"] == runs       # matches the balls, not the swung total
+    assert card.render(view).height == card.HEIGHT + card.RESULT_BANNER
+    # Later calls take the banner; the verdict stays on as a strip.
+    asked = card.view_from_state(state, ask=card.TAPE)
+    assert asked["k"] == card.TAPE and asked["f"] == view["f"]
+    card.render(asked)
+    state["tape_overs"] = [8]
+    assert card.view_from_state(state)["k"] == card.TAPE
+    state["tape_overs"], state["current_over"] = [], 9
+    assert card.view_from_state(state)["k"] is None and "f" not in card.view_from_state(state)
+
+
+def test_the_engine_result_reaches_the_next_bowler_card(match):
+    state = match["state"]
+    state["current_over"] = 7
+    state["fifty50"] = {"over": 7, "target": 16, "forced": True, "resolved": False}
+    bowl_an_over(state)
+    f50 = state["fifty50"]
+    assert f50["resolved"]
+    asyncio.run(cp._prompt_bowler(match["ctx"], MID, state))
+    view = picture(match["bot"].calls[-1])
+    assert view["k"] == card.RESULT
+    assert view["f"] == [f50["met"], f50["over_runs"], f50["adjustment"]]
+
+
 def test_picture_holds_still_while_the_captains_choose(match):
     state = match["state"]
     bowl_an_over(state)

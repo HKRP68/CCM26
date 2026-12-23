@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 WIDTH, HEIGHT, BANNER = 1280, 800, 176
+#: The 50-50 verdict gets a deeper banner: it carries the sum as well.
+RESULT_BANNER = 252
 #: After Telegram refuses a picture, send plain cards for this long.
 RETRY_SECONDS = 600
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
@@ -43,6 +45,8 @@ TEAM_COLOURS = {"🔴": "#c22a24", "🟠": "#e0661b", "🟡": "#efa91c", "🟢":
                 "⚪": "#cfd3d8", "⚫": "#3a3f47"}
 DEFAULT_COLOURS = ("#efa31a", "#1f56c4")
 TAPE, FIFTY, BAT_PP, BOWL_PP = "tape", "5050", "batpp", "bowlpp"
+RESULT = "5050result"
+GREEN, TEAL_LIGHT = (24, 130, 72), (191, 238, 233)
 
 _paused_until = 0.0
 
@@ -66,7 +70,17 @@ def _banner(state, ask=None):
         return FIFTY, bool(power)
     if ispl_rules.is_tape_over(state, over):
         return TAPE, bool(power)
+    if not power and _fifty50_result(state):
+        return RESULT, False
     return power, False
+
+
+def _fifty50_result(state):
+    """The settled 50-50 when it was the over just bowled, else None."""
+    f50 = state.get("fifty50") or {}
+    if f50.get("resolved") and f50.get("over") == ispl_rules.current_over(state) - 1:
+        return f50
+    return None
 
 
 def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), names=None):
@@ -116,8 +130,12 @@ def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), na
         "t": int(f50.get("target") or ispl_rules.FIFTY50_MIN_TARGET),
         "tu": ispl_rules.tape_overs_used(state),
     }
-    if f50.get("resolved") and f50.get("over") == view["o"] - 1:
-        view["f"] = int(f50.get("adjustment") or 0)
+    result = _fifty50_result(state)
+    if result:
+        # The runs the over was judged on. ``over_runs`` already has the swing
+        # in it, which would not add up to the balls shown.
+        view["lr"] = int(result.get("over_runs") or 0)
+        view["f"] = [bool(result.get("met")), view["lr"], int(result.get("adjustment") or 0)]
     if chase and chase["runs_required"] > 0:
         view["c"] = [int(chase["runs_required"]), int(chase["balls_remaining"]), f"{chase['rrr']:.2f}"]
     else:
@@ -272,8 +290,57 @@ def _ring(image, x, y, size, inside):
 _FIELD = ((.26, .36), (.32, .72), (.5, .2), (.72, .34), (.74, .66), (.5, .82))
 
 
+def _mark(draw, x, y, size, passed, colour, width):
+    """A painted tick or cross centred on (x, y)."""
+    if passed:
+        strokes = [[(x - size, y), (x - size * .25, y + size * .75), (x + size * 1.1, y - size * .85)]]
+    else:
+        strokes = [[(x - size * .8, y - size * .8), (x + size * .8, y + size * .8)],
+                   [(x + size * .8, y - size * .8), (x - size * .8, y + size * .8)]]
+    for points in strokes:
+        draw.line(points, fill=colour, width=width, joint="curve")
+        for px, py in points:
+            draw.ellipse((px - width / 2, py - width / 2, px + width / 2, py + width / 2), fill=colour)
+
+
+def _signed(value):
+    return f"+{value}" if value > 0 else f"−{abs(value)}"
+
+
+def _draw_result(image, view):
+    """The 50-50 verdict: a stamped PASS or FAIL, then the sum behind it."""
+    passed, runs, swing = view["f"]
+    wall = GREEN if passed else (52, 24, 24)
+    ink = YELLOW if passed else (255, 92, 70)
+    image.paste(_painted((WIDTH, RESULT_BANNER), wall, 200), (0, 0))
+
+    stamp = Image.new("RGBA", (470, 190), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(stamp)
+    draw.rounded_rectangle((6, 6, 463, 183), 18, fill=_mix(wall, (0, 0, 0), .45) + (255,),
+                           outline=ink + (255,), width=10)
+    _mark(draw, 86, 94, 40, passed, ink + (255,), 20)
+    draw.text((158, 92), "PASS" if passed else "FAIL", font=_font("sign", 142),
+              fill=ink + (255,), anchor="lm")
+    stamp = stamp.rotate(4, Image.BICUBIC, expand=True)
+    image.paste(stamp, (24, 14), stamp)
+
+    draw = ImageDraw.Draw(image)
+    _write(draw, 552, 66, f"50-50 over, target {view['t']}", "chalk", 56, CHALK, width=690)
+    # Each figure stands on its own word: scored, swing, what the over was worth.
+    columns = ((640, str(runs), "scored", WHITE),
+               (876, _signed(swing), "bonus" if passed else "penalty", ink),
+               (1130, str(runs + swing), "from the over", WHITE))
+    for x, figure, label, colour in columns:
+        _write(draw, x, 188, figure, "sign", 108, colour, anchor="ms",
+               depth=6, shade=_mix(wall, (0, 0, 0), .6))
+        _write(draw, x, 232, label, "bold", 28, CHALK, anchor="ms")
+    _write(draw, 1002, 176, "=", "sign", 76, CHALK, anchor="ms")
+
+
 def _draw_banner(image, view):
     kind, ask = view["k"], view["q"]
+    if kind == RESULT:
+        return _draw_result(image, view)
     draw = ImageDraw.Draw(image)
     if kind == TAPE:
         image.paste(_painted((WIDTH, BANNER), (29, 79, 159)), (0, 0))
@@ -302,10 +369,12 @@ def _draw_banner(image, view):
             _write(draw, 726, 84, "Pick over 6, 7 or 8", "bold", 40, WHITE, width=510)
             _write(draw, 706, 140, "and the bowler you challenge", "chalk", 46, CHALK, width=530)
         else:
-            _write(draw, 732, 78, f"{view['t']} or more", "bold", 34, WHITE)
-            _write(draw, 1236, 82, "+HALF", "sign", 58, YELLOW, anchor="rs")
-            _write(draw, 706, 146, f"{view['t'] - 1} or fewer", "bold", 34, WHITE)
-            _write(draw, 1236, 150, "−HALF", "sign", 58, (191, 238, 233), anchor="rs")
+            for x, y, passed, runs, swing in (
+                    (730, 84, True, f"{view['t']} or more", "+HALF"),
+                    (706, 156, False, f"{view['t'] - 1} or fewer", "−HALF")):
+                _mark(draw, x + 22, y - 20, 17, passed, YELLOW if passed else TEAL_LIGHT, 9)
+                _write(draw, x + 58, y - 4, runs, "bold", 34, WHITE)
+                _write(draw, 1236, y, swing, "sign", 58, YELLOW if passed else TEAL_LIGHT, anchor="rs")
     elif kind in (BAT_PP, BOWL_PP):
         batting = kind == BAT_PP
         colour = YELLOW if batting else (31, 127, 134)
@@ -324,7 +393,7 @@ def _draw_banner(image, view):
 
 def render(view):
     """Draw a view. Returns a PIL image."""
-    top = BANNER if view.get("k") else 0
+    top = RESULT_BANNER if view.get("k") == RESULT else BANNER if view.get("k") else 0
     image = Image.new("RGB", (WIDTH, HEIGHT + top))
     if top:
         _draw_banner(image, view)
@@ -391,9 +460,11 @@ def render(view):
         wide = _write(draw, x, 556, "Last over", "chalk", 48, CHALK)
         _write(draw, right, 554, f"{view['lr']} {'run' if view['lr'] == 1 else 'runs'}",
                "bold", 30, WHITE, anchor="rs")
-        if view.get("f"):
-            _tape(board, x + wide + 28, 512, "50-50: " + f"{view['f']:+d}".replace("-", "−"),
-                  32, YELLOW if view["f"] > 0 else RED, angle=-1, pad=20)
+        if view.get("f") and view["k"] != RESULT:
+            # Another call has the banner now, so the verdict moves down here.
+            passed, _, swing = view["f"]
+            _tape(board, x + wide + 24, 508, f"50-50 {'PASS' if passed else 'FAIL'} {_signed(swing)}",
+                  32, YELLOW if passed else RED, angle=-1, pad=20)
         count = max(6, len(view["l"]))
         size = min(82, (right - x - 10 * (count - 1)) / count)
         for i, ball in enumerate(view["l"]):
