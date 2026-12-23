@@ -226,7 +226,8 @@ async def season_job(context):
     """Close finished months, and tell both finalists their final is on."""
     session, notes = get_session(), []
     try:
-        for season in T.roll(session):
+        T.roll(session)
+        for season in T.unannounced_finals(session):
             text = _final_line(session, season)
             for uid in (season.leader_id, season.runner_up_id):
                 user = session.get(User, uid)

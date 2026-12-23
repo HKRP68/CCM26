@@ -382,6 +382,16 @@ class Recovery(Base):
         self.assertEqual(self.row().status, "completed")
         self.assertEqual(len(self.settled()), 1)
 
+    async def test_failed_settlement_retries_itself(self):
+        await self.begin(seed=2)
+        with patch.object(self.play, "_write_result", return_value=None):
+            await self.play_until(lambda s: self.M.is_completed(s), 2)
+        job = self.ctx.job_queue.jobs[-1]
+        self.ctx.job = job
+        await job.callback(self.ctx)
+        self.assertEqual(self.row().status, "completed")
+        self.assertEqual(len(self.settled()), 1)
+
     async def test_settling_twice_writes_once(self):
         await self.begin(seed=2)
         captured = {}

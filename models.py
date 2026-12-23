@@ -6726,6 +6726,8 @@ class MtcSeason(Base):
     champion_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     #: ``final`` won on the field, ``table`` kept by the table leader.
     decided_by = Column(String(10), nullable=True)
+    #: Both finalists have been told. Any command may close a month first.
+    notified = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

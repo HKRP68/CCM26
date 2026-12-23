@@ -167,6 +167,11 @@ class GrandFinal(Case):
             found = T.pending_final(self.s, uid, now=datetime(2026, 12, 2))
             self.assertEqual(bool(found), expected)
 
+    def test_finalists_are_told_once(self):
+        self.season()                    # closed by a table view, not by the job
+        self.assertEqual([f.season_key for f in T.unannounced_finals(self.s)], ["2026-11"])
+        self.assertEqual(T.unannounced_finals(self.s), [])
+
     def test_runner_up_must_win(self):
         self.season()
         season, out = self.final(1)

@@ -43,6 +43,7 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+RETRY_AFTER = 60
 
 
 def is_mtest_state(state):
@@ -372,10 +373,7 @@ async def heartbeat(context, mid, state):
         return
     async with get_match_lock(mid):
         state = await cp._gs(context, mid)
-        if not is_mtest_state(state):
-            return
-        if M.is_completed(state):
-            await _finish(context, mid, state)       # a result that failed to save
+        if not is_mtest_state(state) or M.is_completed(state):
             return
         floor = time.time() - (FORFEIT_AFTER - RESTART_GRACE)
         if state["turn_at"] < floor:
@@ -622,7 +620,11 @@ async def _finish(context, mid, state):
     settled = await asyncio.to_thread(_write_result, mid, state)
     if settled is None:
         await _say(context, state, f"{result_card(state)}\n\n⚠️ The result could not be saved "
-                   f"just now. Use <code>/rcl {mid}</code> to try again.")
+                   "just now. Trying again in a minute, or use "
+                   f"<code>/rcl {mid}</code>.")
+        if getattr(context, "job_queue", None):
+            context.job_queue.run_once(_retry_finish, RETRY_AFTER, name=_clock_name(mid),
+                                       data={"match_id": mid})
         return
     try:
         if settled.get("cards"):
@@ -634,6 +636,14 @@ async def _finish(context, mid, state):
             await _send_card(context, state, summary)
     finally:
         _clear(context, mid)
+
+
+async def _retry_finish(context):
+    mid = context.job.data["match_id"]
+    async with get_match_lock(mid):
+        state = await cp._gs(context, mid)
+        if is_mtest_state(state) and M.is_completed(state):
+            await _finish(context, mid, state)
 
 
 async def _send_card(context, state, card):

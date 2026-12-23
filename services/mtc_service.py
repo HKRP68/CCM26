@@ -58,7 +58,7 @@ def month_end(season_key):
 def get_season(session, season_key, create=False, lock=False):
     from models import MtcSeason
     query = session.query(MtcSeason).filter(MtcSeason.season_key == season_key)
-    row = (query.with_for_update() if lock else query).first()
+    row = (query.populate_existing().with_for_update() if lock else query).first()
     if row is None and create:
         from sqlalchemy.exc import IntegrityError
         try:
@@ -128,8 +128,7 @@ def _news(session, headline, body):
 def roll(session, now=None):
     """Close finished months and expired finals. Safe to call at any time.
 
-    Returns the seasons whose final was set by this call, so the hourly job can
-    tell both finalists.
+    Returns the seasons whose final was set by this call.
     """
     from models import MtcSeason, User
     now = now or datetime.utcnow()
@@ -163,13 +162,24 @@ def roll(session, now=None):
     return new_finals
 
 
-def pending_final(session, user_id, now=None, lock=False):
+def unannounced_finals(session):
+    """Finals whose captains haven't been told yet. Marks them told."""
+    from models import MtcSeason
+    rows = (session.query(MtcSeason)
+            .filter(MtcSeason.status == "final", MtcSeason.notified.is_(False))
+            .with_for_update().all())
+    for season in rows:
+        season.notified = True
+    return rows
+
+
+def pending_final(session, user_id, now=None):
     """The final this captain still has to play, or ``None``."""
     from models import MtcSeason
     query = session.query(MtcSeason).filter(
         MtcSeason.status == "final", MtcSeason.final_deadline > (now or datetime.utcnow()),
         (MtcSeason.leader_id == user_id) | (MtcSeason.runner_up_id == user_id))
-    return (query.with_for_update() if lock else query).order_by(MtcSeason.season_key).first()
+    return query.order_by(MtcSeason.season_key).first()
 
 
 def bind_final(session, season_key, match):
