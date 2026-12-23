@@ -7,6 +7,7 @@ screen in the Mini App. Nothing here writes to the database. Run by
 import asyncio
 from html import escape
 import logging
+from contextlib import nullcontext
 import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -20,6 +21,8 @@ BOT_COMMANDS = [
     ("hub", "Open Stats HQ"), ("table", "Points table"), ("live", "Matches being played now"),
     ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players side by side"),
+    ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
+    ("phases", "Best in the powerplay, middle and death"), ("scout", "Best players under a rating"),
     ("media", "Scorecards, cards and news"), ("tournaments", "Every tournament"), ("rules", "How this tournament works"),
     ("help", "What this bot can do")]
 SORRY = "The figures couldn't be loaded. Try again in a minute."
@@ -42,7 +45,18 @@ class Card:
 
     def __init__(self, title, path, *, note=None, button="Open in Stats HQ"):
         self.title, self.path, self.note, self.button = title, path, note, button
-        self.parts, self.extra = [], []
+        self.parts, self.extra, self.drawn = [], [], None
+
+    def draw(self, heads, rows, title=None):
+        """What its picture shows, when that isn't the same as the text."""
+        self.drawn = (self.drawn or []) + ([heading(title, 4)] if title else []) + [
+            table([[cell(h, header=True) for h in heads]] + [[cell(str(v)) for v in row] for row in rows])]
+        return self
+
+    def picture(self):
+        """The blocks its picture is drawn from, or ``None`` for a plain answer."""
+        parts = self.drawn or self.blocks()[1:]
+        return [heading(self.title.replace(": ", " · ", 1), 3), *parts] if any(b["type"] == "table" for b in parts) else None
 
     def text(self, value):
         self.parts.append(("text", value))
@@ -128,6 +142,8 @@ def fixtures_card(session, tour, _arg=""):
     card = Card(f"{tour.name}: still to play", f"/t/{tour.id}/matches/upcoming")
     if not left:
         return card.text("Every scheduled match has a result.")
+    card.draw(["#", "MATCH", "STATE"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", "Live now" if f["status"] == "live" else " · ".join(filter(None, [
+        f["stage_label"] if f["stage"] != "league" else None, f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch"])) or "To be played"] for n, f in enumerate(left[:10], 1)])
     for f in left[:8]:
         where = ", ".join(filter(None, [f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch", f["day_night"]]))
         name = f"Match {f['match_no']}" if f["stage"] == "league" else f["stage_label"]
@@ -144,6 +160,8 @@ def results_card(session, tour, _arg=""):
     card = Card(f"{tour.name}: latest results", f"/t/{tour.id}/matches/results")
     if not done:
         return card.text("No match has finished yet.")
+    card.draw(["#", "MATCH", "RESULT"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", " · ".join(filter(None, [
+        f"{f['score1']} v {f['score2']}" if f["score1"] and f["score2"] else None, f["result_text"] or "Completed"]))] for n, f in enumerate(done[:8], 1)])
     for f in done[:6]:
         card.text(f"{_side(f, 1)} {f['score1'] or ''}\n{_side(f, 2)} {f['score2'] or ''}\n{f['result_text'] or 'Completed'}")
     return card
@@ -192,13 +210,112 @@ def leaders_card(session, tour, arg=""):
             return card.text("Nobody qualifies for this list yet.")
         least = {"bat": f"Minimum {book.min_bat} balls faced.", "bowl": f"Minimum {book.min_bowl} balls bowled."}.get(metric["needs"])
         card.note = least
+        card.draw(["#", "PLAYER", "TEAM", (metric["unit"] or "Best").upper(), "M"], [[i, p["name"], p["team"], _show(p, key), p["m"]] for i, p in enumerate(rows[:10], 1)])
         return card.table(["Player", metric["unit"] or "Best"], [[f"{i}. {p['name']}", _show(p, key)] for i, p in enumerate(rows[:10], 1)])
     card = Card(f"{tour.name}: leaders", f"/t/{tour.id}/stats", note="For one list, add a stat: /leaders sixes, /leaders economy, /leaders average.")
     for key in ("r", "w", "mvp", "s6"):
         metric, rows = _ranked(book, key)
         if rows:
+            card.draw(["#", "PLAYER", "TEAM", (metric["unit"] or "Best").upper()], [[i, p["name"], p["team"], _show(p, key)] for i, p in enumerate(rows[:3], 1)], metric["label"])
             card.table(None, [[f"{i}. {p['name']}", _show(p, key)] for i, p in enumerate(rows[:3], 1)], metric["label"])
     return card if card.parts else card.text("Leaders appear after the first finished match.")
+
+
+def form_card(session, tour, _arg=""):
+    """Who is hot: MVP-style points for bat and ball over the last five matches."""
+    from services.stats_hub import book as B
+    book, people = B.read(session, tour), []
+    for key, player in book.players.items():
+        bat, bowl = {x["match"].id: x for x in book.bat_log[key]}, {x["match"].id: x for x in book.bowl_log[key]}
+        order = [m.id for m in book.matches if m.id in bat or m.id in bowl][-5:]
+        runs, balls = sum(bat[m]["r"] for m in order if m in bat), sum(bat[m]["b"] for m in order if m in bat)
+        wickets, conceded = sum(bowl[m]["w"] for m in order if m in bowl), sum(bowl[m]["rc"] for m in order if m in bowl)
+        if len(order) > 1:
+            people.append((runs + 25 * wickets, player, len(order), runs, balls, wickets, conceded))
+    people.sort(key=lambda x: (-x[0], x[1]["name"]))
+    card = Card(f"{tour.name}: players in form", f"/t/{tour.id}/stats", note="Last five matches played. A run is one point and a wicket is 25.")
+    if not people:
+        return card.text("Form shows once players have two matches behind them.")
+    rows = [(i, p, [f"{r} runs off {b}" if b else None, f"{w} for {c}" if w or c else None], points, m) for i, (points, p, m, r, b, w, c) in enumerate(people[:10], 1)]
+    card.draw(["#", "PLAYER", "LAST FIVE", "POINTS", "M"], [[i, p["name"], " · ".join(filter(None, [p["team"], *did])), points, m] for i, p, did, points, m in rows])
+    return card.table(["Player", "Last five", "Points"], [[f"{i}. {p['name']}", ", ".join(filter(None, did)), points] for i, p, did, points, _m in rows])
+
+
+def phases_card(session, tour, _arg=""):
+    """Runs and wickets in each part of an innings, where balls were recorded."""
+    from services.stats_hub import book as B
+    book = B.read(session, tour)
+    card = Card(f"{tour.name}: phase by phase", f"/t/{tour.id}/stats/lab")
+    for suffix, label in (("pp", "Powerplay"), ("mid", "Middle overs"), ("dth", "Death overs")):
+        bat = sorted((p for p in book.players.values() if p.get(f"r_{suffix}")), key=lambda p: -p[f"r_{suffix}"])[:2]
+        bowl = sorted((p for p in book.players.values() if p.get(f"wk_{suffix}")), key=lambda p: -p[f"wk_{suffix}"])[:2]
+        rows = [(p, f"{p[f'r_{suffix}']} runs") for p in bat] + [(p, f"{p[f'wk_{suffix}']} wkts") for p in bowl]
+        if rows:
+            card.draw(["PLAYER", "TEAM", " "], [[p["name"], p["team"], figure] for p, figure in rows], label)
+            card.table(["Player", ""], [[p["name"], figure] for p, figure in rows], label)
+    return card if card.parts else card.text("Phase figures need matches recorded ball by ball. None has finished yet.")
+
+
+def scout_card(session, tour, arg=""):
+    """The highest-rated players under a rating, from those who have played."""
+    from services.stats_hub import book as B
+    found = re.search(r"\d{2,3}", arg)
+    limit = int(found[0]) if found else 85
+    rows = sorted((p for p in B.read(session, tour).players.values() if p.get("ovr") and p["ovr"] < limit), key=lambda p: (-p["ovr"], -p["mvp"]))[:10]
+    card = Card(f"{tour.name}: best under {limit} OVR", f"/t/{tour.id}/stats/players", note="Add a number for another limit, like /scout 80.")
+    if not rows:
+        return card.text("Nobody who has played is rated below that.")
+    card.draw(["#", "PLAYER", "TEAM", "OVR", "MVP"], [[i, p["name"], p["team"], p["ovr"], _show(p, "mvp")] for i, p in enumerate(rows, 1)])
+    return card.table(["Player", "OVR", "MVP pts"], [[f"{i}. {p['name']}", p["ovr"], _show(p, "mvp")] for i, p in enumerate(rows, 1)])
+
+
+def poster_card(session, tour, _arg=""):
+    """The season on one picture: the champion, or who leads while it is on."""
+    from services.stats_hub import book as B, views
+    book, data = B.read(session, tour), views.overview(session, tour)
+    over, rows = tour.status == "completed", []
+    champion = data["tournament"].get("champion")
+    champion = champion.get("name") if isinstance(champion, dict) else champion
+    if over and champion:
+        rows.append([champion, "Champions", ""])
+    elif data["table"]:
+        rows.append([data["table"][0]["name"], "Top of the table", f"{data['table'][0]['points']} pts"])
+    for key, label in (("r", "Orange Cap"), ("w", "Purple Cap"), ("mvp", "Most Valuable Player"), ("s6", "Most sixes"), ("sr", "Best strike rate"), ("econ", "Best economy")):
+        metric, best = _ranked(book, key)
+        if best:
+            rows.append([best[0]["name"], f"{label} · {best[0]['team']}", f"{_show(best[0], key)} {dict(s6='sixes', sr='', econ='').get(key, metric['unit'])}".strip()])
+    card = Card(f"{tour.name}: {'season review' if over else 'season so far'}", f"/t/{tour.id}")
+    if len(rows) < 2:
+        return card.text("The poster is ready after the first finished match.")
+    card.draw(["WHO", "FOR", " "], rows)
+    return card.table(["", "Who", "Figure"], [[why.split(" · ")[0], who, figure] for who, why, figure in rows])
+
+
+def alltime_card(session, tour, arg=""):
+    """The record book across every season, saved ones included."""
+    from services.stats_hub import records
+    from services.tournament_service import tournament_kind
+    leagues = {s["key"] for s in records.scopes(session)}
+    scope = f"l{tour.league_id}" if f"l{tour.league_id}" in leagues else tournament_kind(tour)
+    data = records.all_time(session, scope, 10)
+    label = next((s["label"] for s in data["scopes"] if s["key"] == data["scope"]), "All time")
+    path = f"/t/{tour.id}/stats/records/{data['scope']}"
+    key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower()))
+    boards = {b["key"]: b for b in data["boards"]}
+    board = boards.get("bfv" if key == "bf" else key) if key else None
+    if key and board is None:
+        return Card(f"{label}: all time", path).text("There is no all-time list for that yet. Try /alltime runs, wickets, sixes, highest, average, economy or awards.")
+    show = lambda v: f"{v:.2f}" if isinstance(v, float) else str(v)
+    if board:
+        card = Card(f"{label}: {board['label'].lower()}, all time", path, note=f"Minimum {data['min_balls']} balls." if board["needs"] else None)
+        card.draw(["#", "PLAYER", "TEAM", (board["unit"] or "Best").upper(), "M"], [[i, r["name"], r["team"], show(r["v"]), r["m"]] for i, r in enumerate(board["rows"], 1)])
+        return card.table(["Player", board["unit"] or "Best"], [[f"{i}. {r['name']}", show(r["v"])] for i, r in enumerate(board["rows"], 1)])
+    card = Card(f"{label}: all-time records", path, note="For one list, add a stat: /alltime sixes. /seasons has every season's champion and awards.")
+    rows = [(b["label"], b["rows"][0], b["unit"]) for b in data["boards"][:10]]
+    if not rows:
+        return card.text("Records build up as tournaments are played.")
+    card.draw(["WHO", "FOR", " "], [[r["name"], f"{what} · {r['team']}", show(r["v"])] for what, r, _unit in rows])
+    return card.table(["Record", "Holder", ""], [[what, r["name"], show(r["v"])] for what, r, _unit in rows])
 
 
 def _figures(p):
@@ -346,7 +463,8 @@ def tournaments_card(session, tour, _arg=""):
 
 
 CARDS = dict(table=table_card, fixtures=fixtures_card, results=results_card, live=live_card, leaders=leaders_card, team=team_card,
-             compare=compare_card, media=media_card, rules=rules_card, tournaments=tournaments_card)
+             compare=compare_card, media=media_card, rules=rules_card, tournaments=tournaments_card,
+             phases=phases_card, scout=scout_card, form=form_card, poster=poster_card, alltime=alltime_card)
 
 
 # ── Choosing the tournament ──────────────────────────────────────────
@@ -361,6 +479,9 @@ def choose(session, text, held=None):
     rows = views.tournaments(session)
     if not rows:
         return None, text
+    number = re.search(r"(?:^|\s)#(\d{1,9})(?=\s|$)", text)
+    if number:
+        return B.visible(session, int(number[1])), (text[:number.start()] + text[number.end():]).strip()
     words = text.split()
     for size in range(len(words), 0, -1):
         tail = B.norm(" ".join(words[-size:]))
@@ -434,7 +555,10 @@ def _meant_for_me(update, context):
 
 
 async def _send(update, context, card, rows=()):
-    await reply_rich(update.effective_message, card.blocks(), card.html(), reply_markup=keyboard(context, update.effective_chat, card, rows))
+    from services.stats_hub import delivery
+    found, drawn = re.match(r"/t/(\d+)", card.path), card.picture()
+    with delivery.pictures(int(found[1]) if found else None, drawn=drawn) if drawn else nullcontext():
+        await reply_rich(update.effective_message, card.blocks(), card.html(), reply_markup=keyboard(context, update.effective_chat, card, rows))
 
 
 async def _answer(update, context, build):
@@ -559,8 +683,10 @@ async def help_command(update, context):
         return
     card = Card("What you can ask", "/", button="Open Stats HQ",
                 note="Add a season to look back, like /table S5. In a group, everyone sees the answer.")
+    from handlers.stats_commands import MENU
     card.text("\n".join(f"/{name}: {what}" for name, what in BOT_COMMANDS if name != "help"))
-    card.text("Examples\n/player Kohli\n/leaders sixes\n/team Mumbai\n/compare Kohli v Rohit")
+    card.text("Every tournament command from the main bot\n" + "\n".join(f"/{name}: {what}" for name, what in MENU))
+    card.text("Examples\n/player Kohli\n/statstour Kohli | Win | Powerplay\n/statstour Kohli | S5 vs S6\n/leaders sixes\n/alltime wickets\n/seasons Kohli")
     await _send(update, context, card)
 
 
@@ -571,3 +697,5 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
+    from handlers import stats_commands
+    stats_commands.register(application)

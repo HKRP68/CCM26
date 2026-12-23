@@ -168,7 +168,15 @@
     };
     open("Search", h("div", { class: "search" }, h("input", { type: "search", placeholder: "Name of a player or team", "aria-label": "Search", autocomplete: "off", oninput: (e) => { clearTimeout(wait); const v = e.target.value.trim(); wait = setTimeout(() => run(v), 220); } })), out);
   }
-  HQ.view = (url, title) => open(title.length > 60 ? "Picture" : title, h("div", { class: "view" }, HQ.picture(url, title)), h("div", { class: "actions" }, h("a", { class: "btn soft", href: url, target: "_blank", rel: "noopener" }, "Open full size")));
+  HQ.view = (url, title, path) => open(title.length > 60 ? "Picture" : title, h("div", { class: "view" }, HQ.picture(url, title)), h("div", { class: "actions" }, h("a", { class: "btn soft", href: url, target: "_blank", rel: "noopener" }, "Open full size"), path && h("button", { type: "button", class: "btn soft", onclick: () => sendPicture(url, title, path) }, icon("share"), "Share picture")));
+  /* The picture itself where the phone allows it, its link where it doesn't. */
+  async function sendPicture(url, title, path) {
+    try {
+      const file = new File([await (await fetch(url)).blob()], "stats.jpg", { type: "image/jpeg" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) return await navigator.share({ files: [file], text: title });
+    } catch (e) { if (e.name === "AbortError") return; }
+    HQ.share(path, title);
+  }
 
   /* ── Sharing ───────────────────────────────────────────────────── */
   HQ.share = async (path, text) => {

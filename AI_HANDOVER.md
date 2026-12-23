@@ -1,3 +1,33 @@
+## 2026-12-23 — Stats HQ: every tournament command, in pictures, with seasons and filters (IN PROGRESS on the branch, not on `main`)
+
+**Asked for:** all tournament commands in the stats bot, answered with the main graphics or the tournament's own; every `/statstour` type; season and all-seasons stats; plus suggestions.
+
+**Completed**
+- Every main-bot tournament *stats* command answers in Stats HQ by running the main bot's own handler. Playing, drafting and admin commands answer with a pointer to the main bot.
+- Answers with figures carry a picture: the tournament's own special graphics (spacial, type 2, captain) if set, else its scorecard theme. If Telegram refuses the picture, the original text answer is sent.
+- New commands: `/form`, `/poster`, `/alltime`, `/phases`, `/scout`.
+- Mini App: Stats > Seasons (each season, side by side, titles), Stats > Filters (`/statstour` choices for all players at once), Media > Posters (the bot's graphics, to save or share).
+
+**Files**
+- `services/tournament_service.py`: `viewing()` / `followable()` let a handler answer for a chosen, possibly finished tournament. Off by default; `handlers/tournament.py`, `tournament_mvp.py`, `cl_tournament.py` use `followable()` in place of `is_active`.
+- `handlers/stats_commands.py` (new): command table, aliases, buttons, group rules. `handlers/stats_bot.py`: new cards. `stats_bot.py`: `HubBot`, commits only flush, `STATS_MAIN_BOT_USERNAME`, `STATS_GROUP_COMMANDS`.
+- `services/stats_hub/delivery.py`, `boards.py`, `graphics.py` (new): intercept a send, read its blocks, draw them.
+- `services/stats_hub/seasons.py` (new): `/api/seasons`, `/api/t/<id>/explore`. `media.py`, `web.py`: `/media/board/<id>/<name>.jpg`. `book.py`: `finder()` split out, no behaviour change.
+- `static/statshub/{stats,pages,app}.js`, `style.css`: the three screens.
+
+**Tests** (setup as in CLAUDE.md)
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` : 28 passed.
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_bot.py tests/test_stats_hub.py` : 33 passed.
+- 97 tournament, MVP, season and squad test files, run in three parts here and on a clean worktree at the previous commit: 23 failed / 1386 passed in both, and the failing tests are the same ones. They are pre-existing.
+- `test_bot_menu_commands::test_every_registered_command_is_published_somewhere` also fails on a clean checkout.
+
+**Known limits**
+- Phase and pace/spin filters count only matches with a ball-by-ball record; the page says how many.
+- "All seasons" in Filters covers the same league and tournament kind, newest 12. Saved seasons of deleted tournaments have totals only, so they appear in Seasons but not in Filters.
+- Not tested: a real bot token, live Telegram accepting photo blocks, PostgreSQL, a real phone.
+
+**Exact next step:** end-to-end run of the real `stats_bot.main()` against a fake Telegram server with pictures on, then update `docs/stats-bot.md`, `BOT_COMMANDS.md` and `render.stats-bot.yaml` for the new commands and the two settings.
+
 ## 2026-12-23 — Stats HQ: a separate stats bot with its own Mini App (COMPLETE on the branch, not on `main`)
 - Branch `claude/eloquent-cori-gy3c2g`. Not on `main`, no pull request.
 - **Why.** The owner wants a different bot, with a Mini App, for tournament stats, help, points table, teams, every stat type and media, "better than /cricinfo" with "better UI". Example given: github.com/HalcyonVector/Cricket-Intelligence-Lab (inspiration only, nothing copied).

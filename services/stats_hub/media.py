@@ -236,6 +236,29 @@ def team_photo(session, tournament_id):
 
 # ── The Media tab ────────────────────────────────────────────────────
 
+#: The graphics anyone can save from the Mini App, and the bot card behind each.
+BOARDS = {"poster": ("Season poster", "poster", ""), "table": ("Points table", "table", ""), "form": ("Players in form", "form", ""),
+          "runs": ("Most runs", "leaders", "runs"), "wickets": ("Most wickets", "leaders", "wickets"), "mvp": ("MVP points", "leaders", "mvp"),
+          "sixes": ("Most sixes", "leaders", "sixes"), "results": ("Latest results", "results", ""), "fixtures": ("Still to play", "fixtures", ""),
+          "phases": ("Phase by phase", "phases", ""), "alltime": ("All-time records", "alltime", "")}
+
+
+def board(session, tournament_id, name):
+    """A drawn table or list, the same picture the bot sends."""
+    tour = B.visible(session, tournament_id)
+    if tour is None or name not in BOARDS:
+        return None
+    from handlers.stats_bot import CARDS
+    from services.stats_hub import graphics
+    _label, card, words = BOARDS[name]
+    blocks = CARDS[card](session, tour, words).picture()
+    if not blocks:
+        return None
+    # ``graphics`` draws one at a time by itself, and its crests need the slots.
+    drawn = graphics.picture(session, blocks, tour.id)
+    return (drawn, "image/jpeg") if drawn else None
+
+
 def gallery(session, tour):
     from models import MatchScorecardImage as I, TournamentChannelPost as C
     from services import team_of_tournament as TT
@@ -266,7 +289,9 @@ def gallery(session, tour):
                        captain=pick.captain, pts=pick.row.points, r=pick.row.bat_runs, w=pick.row.bowl_wickets,
                        pid=getattr(pick.player, "id", None), face=bool(getattr(pick.player, "image_url", None))))
     stars = sorted((p for p in book.players.values() if p.get("pid")), key=lambda p: -p["mvp"])[:12]
+    ready = [k for k in BOARDS if (k != "fixtures" or tour.status != "completed") and (k != "phases" or any(m.balls for m in book.matches))]
     return dict(
+        boards=[dict(key=k, label=BOARDS[k][0], url=f"/media/board/{tour.id}/{k}.jpg") for k in ready] if book.matches else [],
         news=views.news(session, 20),
         matches=[dict(views._result(m), **cards[m.match_id]) for m in played if m.match_id in cards][:60],
         posts=posts[:60], xi=xi, honours=views.honours(session, tour),

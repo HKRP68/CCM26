@@ -20,6 +20,8 @@ kind (and, for Challenge League, the same league).
 Completed / inactive tournaments retain all their rows untouched.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import logging
 from datetime import datetime
@@ -77,6 +79,30 @@ def _league_filter(league_id):
     return Tournament.league_id == int(league_id)
 
 
+_VIEW = ContextVar("tournament_view", default=None)
+
+
+@contextmanager
+def viewing(tournament_id=None, kind=KIND_CHALLENGE):
+    """Point the read-only cards at one tournament, running or finished.
+
+    Only the stats bot uses this. Inside the block ``get_active_tournament(s)``
+    of ``kind`` answers with ``tournament_id`` (none given: the running ones, as
+    usual) and ``followable`` accepts finished tournaments. Outside it nothing
+    changes.
+    """
+    token = _VIEW.set((tournament_id, kind))
+    try:
+        yield
+    finally:
+        _VIEW.reset(token)
+
+
+def followable(tour):
+    """Whether a stats card may show ``tour``: a running one, or any inside ``viewing``."""
+    return bool(tour.is_active) or (_VIEW.get() is not None and tour.status in ("active", "paused", "completed"))
+
+
 def _active_query(session, kind):
     return (session.query(Tournament)
             .filter(Tournament.is_active == True)  # noqa: E712
@@ -95,6 +121,9 @@ def get_active_tournament(session, kind=KIND_CHALLENGE, league_id=None):
     pass ``league_id`` for that league's one; without it the most recently
     activated is returned. Use ``get_active_tournaments`` to see them all.
     """
+    view = _VIEW.get()
+    if view and view[0]:
+        return session.get(Tournament, view[0]) if view[1] == kind else None
     q = _active_query(session, kind)
     if league_id is not None:
         q = q.filter(_league_filter(league_id))
@@ -103,6 +132,10 @@ def get_active_tournament(session, kind=KIND_CHALLENGE, league_id=None):
 
 def get_active_tournaments(session, kind=KIND_CHALLENGE):
     """Every active tournament of ``kind``, most recently activated first."""
+    view = _VIEW.get()
+    if view and view[0]:
+        tour = session.get(Tournament, view[0]) if view[1] == kind else None
+        return [tour] if tour else []
     return _active_query(session, kind).all()
 
 

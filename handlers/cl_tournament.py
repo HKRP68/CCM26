@@ -724,7 +724,7 @@ async def ct_view_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if tid is not None:
             from models import Tournament
             tour = session.get(Tournament, tid)
-            if tour is not None and not tour.is_active:
+            if tour is not None and not tournament_service.followable(tour):
                 tour = None
         else:
             tour = ctv.active_tournament(session)

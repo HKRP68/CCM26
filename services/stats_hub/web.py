@@ -136,7 +136,7 @@ def create_app(token=None, health=None, bot=None):
         return dict(service="stats-hq", **state), 200 if state["ready"] else 503
 
     # ── Figures ──────────────────────────────────────────────────────
-    from services.stats_hub import media, records, views
+    from services.stats_hub import media, records, seasons, views
 
     @app.get("/api/home")
     def home():
@@ -157,6 +157,10 @@ def create_app(token=None, health=None, bot=None):
     @app.get("/api/records")
     def all_time():
         return answer(lambda s: records.all_time(s, request.args.get("scope", "")[:20]))
+
+    @app.get("/api/seasons")
+    def all_seasons():
+        return answer(lambda s: seasons.index(s, request.args.get("scope", "")[:20], request.args.get("t", type=int)))
 
     @app.get("/api/me")
     def me():
@@ -182,6 +186,10 @@ def create_app(token=None, health=None, bot=None):
         if not KEY.fullmatch(key):
             abort(404)
         return scoped(tid, lambda s, t: views.player(s, t, key))
+
+    @app.get("/api/t/<int:tid>/explore")
+    def explore(tid):
+        return scoped(tid, lambda s, t: seasons.explore(s, t, request.args))
 
     @app.get("/api/t/<int:tid>/duel")
     def duel(tid):
@@ -241,6 +249,10 @@ def create_app(token=None, health=None, bot=None):
     @app.get("/media/xi/<int:tid>")
     def xi(tid):
         return picture(lambda s: media.team_photo(s, tid), seconds=300)
+
+    @app.get("/media/board/<int:tid>/<name>.jpg")
+    def board(tid, name):
+        return picture(lambda s: media.board(s, tid, name), seconds=120)
 
     return app
 

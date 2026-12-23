@@ -26,6 +26,8 @@ class Settings:
     database_url: str = field(repr=False)
     site: str | None = None
     port: int = 8080
+    main_bot: str | None = None
+    all_commands: bool = False
 
 
 class Health:
@@ -66,7 +68,13 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         raise ValueError("PORT must be a number.") from None
     if not 1 <= port <= 65535:
         raise ValueError("PORT must be between 1 and 65535.")
-    return Settings(token=token, database_url=database_url, site=site or None, port=port)
+    main_bot = values.get("STATS_MAIN_BOT_USERNAME", "").strip().lstrip("@")
+    if main_bot and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", main_bot):
+        raise ValueError("STATS_MAIN_BOT_USERNAME must be the main bot's username, without a link.")
+    group = values.get("STATS_GROUP_COMMANDS", "").strip().lower()
+    if group not in ("", "addressed", "all"):
+        raise ValueError("STATS_GROUP_COMMANDS must be 'addressed' or 'all'.")
+    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all")
 
 
 def configure_environment(settings: Settings) -> None:
@@ -80,6 +88,22 @@ def configure_environment(settings: Settings) -> None:
     # Reading needs few connections; the main bot needs the rest.
     os.environ.setdefault("DB_POOL_SIZE", "4")
     os.environ.setdefault("DB_MAX_OVERFLOW", "4")
+
+
+def read_only(factory):
+    """Make a session factory whose sessions can never save.
+
+    Some of the main bot's screens tidy a record while they show it. Here that
+    tidying is seen by the answer being written and then undone.
+    """
+    kind = factory.class_
+
+    class ReadOnlySession(kind):
+        def commit(self):
+            self.flush()
+
+    factory.class_ = ReadOnlySession
+    return factory
 
 
 class _RedactingFormatter(logging.Formatter):
@@ -123,9 +147,10 @@ async def _sync_menu(context):
     """Commands and the menu button. Polling never waits for these."""
     from telegram import BotCommand, MenuButtonWebApp, WebAppInfo
     from handlers.stats_bot import BOT_COMMANDS
+    from handlers.stats_commands import MENU
     attempt, site = int(context.job.data or 0), context.application.bot_data.get("stats_site")
     try:
-        await context.bot.set_my_commands([BotCommand(*item) for item in BOT_COMMANDS])
+        await context.bot.set_my_commands([BotCommand(*item) for item in (*BOT_COMMANDS[:-1], *MENU, BOT_COMMANDS[-1])])
         if site:
             await context.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("Stats HQ", WebAppInfo(site + "/")))
     except Exception as exc:
@@ -155,12 +180,18 @@ def build_application(settings: Settings, health: Health | None = None):
     configure_environment(settings)
     from services.rich_message_defaults import install_rich_defaults
     install_rich_defaults()
+    # The eight seconds the main bot allows a card is too short with a picture on it.
+    from services import rich_message
+    rich_message.NATIVE_TIMEOUT_SECONDS = 45.0
     from telegram.ext import ApplicationBuilder
+    from telegram.request import HTTPXRequest
     from handlers.stats_bot import register
-    application = (ApplicationBuilder().token(settings.token).concurrent_updates(8).connection_pool_size(32)
-                   .pool_timeout(30).connect_timeout(15).read_timeout(35).write_timeout(20).get_updates_read_timeout(40)
-                   .post_init(_post_init).post_stop(_post_stop).build())
-    application.bot_data.update(stats_site=settings.site, stats_health=health or Health())
+    from services.stats_hub.delivery import HubBot
+    bot = HubBot(settings.token, request=HTTPXRequest(connection_pool_size=32, pool_timeout=30, connect_timeout=15, read_timeout=35, write_timeout=30),
+                 get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
+    application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
+    application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,
+                                stats_all_commands=settings.all_commands)
     register(application)
     application.add_error_handler(_error_handler)
     return application
@@ -186,6 +217,8 @@ def main() -> int:
     configure_logging(settings)
     health, server = Health(), None
     try:
+        import database
+        read_only(database.SessionLocal)
         application = build_application(settings, health)
         from services.stats_hub.web import Server, create_app
         server = Server(create_app(settings.token, health.snapshot, lambda: application.bot_data.get("stats_bot_link")), settings.port).start()

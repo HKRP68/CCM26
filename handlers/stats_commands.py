@@ -1,0 +1,309 @@
+"""The main bot's tournament commands, answered by Stats HQ.
+
+The cards are the main bot's own handlers, so the figures, filters and buttons
+are the same in both bots. Only commands that show something are here. Playing,
+drafting and admin commands change matches that live in the main bot's memory,
+so those names get a link to the main bot instead.
+
+Nothing is saved: ``stats_bot.py`` gives this process a database session whose
+``commit`` never reaches the database.
+"""
+from importlib import import_module
+import logging
+import re
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
+
+from services import tournament_service as TS
+
+logger = logging.getLogger(__name__)
+ANY, LEAGUE, LETSPLAY, WITH_ID, FREE = "any", "challenge", "letsplay", "id", "free"
+
+# (names, handler, which tournament it is about). ``id`` handlers look the
+# tournament up themselves, so they are given its number.
+VIEWS = (
+    ("statstour tstats", "tournament:statstour_handler", ANY),
+    ("tournamentstats", "tournament:tournamentstats_handler", ANY),
+    ("tpotm", "tournament:tpotm_handler", ANY),
+    ("fieldingstats", "tournament:fieldingstats_handler", ANY),
+    ("mvp tourmvp ctmvp", "tournament_mvp:mvp_handler", ANY),
+    ("tteam tott teamoftournament", "tournament_admin:tteam_handler", ANY),
+    ("tbracket bracket", "tournament_admin:tbracket_handler", ANY),
+    ("clsd clschedule ctsd", "cl_tournament:clsd_handler", ANY),
+    ("teamowner teamowners towner", "cl_tournament:teamowner_handler", ANY),
+    ("teamtourstats teamstour myteamstats tts", "cl_tournament:teamtourstats_handler", ANY),
+    ("ctour ctournament thub", "cl_tournament:ctour_handler", LEAGUE),
+    ("cttable ctpoints", "cl_tournament:cttable_handler", LEAGUE),
+    ("ctfixtures ctfix", "cl_tournament:ctfixtures_handler", LEAGUE),
+    ("ctteams", "cl_tournament:ctteams_handler", LEAGUE),
+    ("ctinjuries ctinjury", "cl_tournament:ctinjuries_handler", LEAGUE),
+    ("ctqual tqualify", "qualification_race:ctqual_handler", LEAGUE),
+    ("clsquad csquad ctsquad", "challenge_squad:clsquad_handler", LEAGUE),
+    ("lpt lptournament", "lp_tournament:lpt_handler", LETSPLAY),
+    ("lptable lptpoints", "lp_tournament:lptable_handler", LETSPLAY),
+    ("lptfixtures lptfix", "lp_tournament:lptfixtures_handler", LETSPLAY),
+    ("lptteams", "lp_tournament:lptteams_handler", LETSPLAY),
+    ("lptstats", "lp_tournament:lptstats_handler", LETSPLAY),
+    ("tvs", "tournament_duels:tvs_handler", WITH_ID),
+    ("svs", "tournament_duels:svs_handler", WITH_ID),
+    ("th2h", "tournament_duels:th2h_handler", WITH_ID),
+    ("frivalry frh2h", "franchise_rivalry:frivalry_handler", WITH_ID),
+    ("tnrr", "tournament_nrr:tnrr_handler", WITH_ID),
+    ("cttoday", "tournament_today:cttoday_handler", WITH_ID),
+    ("ctschedule", "tournament_daily_schedule:ctschedule_handler", WITH_ID),
+    ("ctactivity", "tournament_professionalism:ctactivity_handler", WITH_ID),
+    ("ctfitness", "tournament_professionalism:ctfitness_handler", WITH_ID),
+    ("seasons tlegacy", "league_seasons:seasons_handler", FREE),
+    ("tourhelp thelp tournamenthelp", "tournament_help:tourhelp_handler", FREE),
+    ("mtctable", "mtc:mtctable_handler", FREE),
+    ("mtcrank", "mtc:mtcrank_handler", FREE),
+    ("mtcstats", "mtc:mtcstats_handler", FREE),
+    ("mtchonours", "mtc:mtchonours_handler", FREE),
+)
+BUTTONS = (
+    (r"^stour_", "tournament:statstour_callback", ANY),
+    (r"^tstat_", "tournament:tournamentstats_callback", ANY),
+    (r"^mvp_", "tournament_mvp:mvp_callback", ANY),
+    (r"^ls_", "league_seasons:seasons_callback", FREE),
+    (r"^ctv_", "cl_tournament:ct_view_callback", LEAGUE),
+    (r"^ctsd_", "cl_tournament:clsd_pick_callback", ANY),
+    (r"^ctts_", "cl_tournament:teamtourstats_pick_callback", ANY),
+    (r"^ctq:", "qualification_race:ctqual_callback", LEAGUE),
+    (r"^clsq_", "challenge_squad:clsquad_callback", LEAGUE),
+    (r"^ctd:", "tournament_today:cttoday_callback", LEAGUE),
+    (r"^lptv_", "lp_tournament:lpt_view_callback", LETSPLAY),
+    (r"^lptstat_", "lp_tournament:lptstats_callback", LETSPLAY),
+    (r"^wt20f:", "t20_championship:fixture_page_callback", FREE),
+    (r"^wt20s:", "t20_championship:leaderboard_callback", FREE),
+)
+# Main bot names whose answer is one of Stats HQ's own cards, with the words
+# that pick it.
+OWN = {"ttable": "table", "tfixtures": "fixtures", "tpending": "fixtures", "tlive": "live", "tresults": "results", "tcompare": "compare",
+       "tform": "form", "tfinishers": "leaders finisher", "treport": "poster", "tanalytics": "phases", "tscout": "scout"}
+NAMES = frozenset(name for names, _path, _about in VIEWS for name in names.split()) | frozenset(OWN)
+# The ones worth a line in Telegram's "/" menu; the rest are aliases.
+MENU = (
+    ("statstour", "Any player's stats, with filters"), ("tournamentstats", "Every leaderboard"), ("fieldingstats", "Catches, drops and lives"),
+    ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "Every season, records and awards"),
+    ("tvs", "Batter v bowler"), ("svs", "Batter v bowler, all seasons"), ("frivalry", "Two teams across seasons"), ("th2h", "Captain v captain"),
+    ("ctour", "Tournament front page"), ("cttable", "League points table"), ("ctfixtures", "This round's fixtures"),
+    ("ctteams", "Teams and owners"), ("teamtourstats", "A team in numbers"), ("clsd", "One team's schedule"), ("clsquad", "A squad and its ratings"),
+    ("ctinjuries", "Who is injured"), ("ctqual", "Who can still qualify"), ("tnrr", "How net run rate was worked out"),
+    ("tteam", "Team of the Tournament"), ("tbracket", "Playoff bracket"), ("lpt", "Lets Play tournament"), ("lptable", "Lets Play points table"),
+    ("lptfixtures", "Lets Play fixtures"), ("lptstats", "Lets Play leaderboards"), ("mtctable", "Test Championship table"),
+    ("mtcstats", "Test Championship stats"), ("tourhelp", "Every tournament command"),
+)
+MAIN_ONLY = ("Playing matches, drafts and admin tools run in the main bot, where the live match is. "
+             "Everything that shows tables, stats and records works here: /help lists it.")
+
+
+def _load(path):
+    module, name = path.split(":")
+    return getattr(import_module(f"handlers.{module}"), name)
+
+
+def _pick(tournament_id, kind, held):
+    """The tournament a command is about, as ``(id, its kind)``.
+
+    The one named, else the one this chat chose, else the one being played,
+    else the latest finished one, so stats don't vanish after the final.
+    """
+    from database import get_session
+    from services.stats_hub import book, views
+    session = get_session()
+    try:
+        if tournament_id:
+            tour = book.visible(session, tournament_id)
+            return (tour.id, TS.tournament_kind(tour)) if tour is not None else None
+        rows = [t for t in views.tournaments(session) if kind is None or t["kind"] == kind]
+        row = next((t for t in rows if t["id"] == held), rows[0] if rows else None)
+        return (row["id"], row["kind"]) if row else None
+    finally:
+        session.close()
+
+
+def _addressed(update, context):
+    from handlers.stats_bot import _meant_for_me
+    return context.application.bot_data.get("stats_all_commands") or _meant_for_me(update, context)
+
+
+async def _run(handler, update, context, about, tournament_id=None):
+    """Call a main bot handler with its tournament chosen and pictures on."""
+    import asyncio
+    from handlers.stats_bot import link_button
+    from services.stats_hub import delivery
+    kind = about if about in (LEAGUE, LETSPLAY) else None
+    chosen = None
+    if about != FREE:
+        chosen = await asyncio.to_thread(_pick, tournament_id, kind, context.chat_data.get("tournament"))
+        if chosen is None:
+            await _tell(update, "That tournament isn't available. /tournaments lists them." if tournament_id else
+                        "There is no Lets Play tournament yet." if kind == LETSPLAY else "No tournament has started yet.")
+            return
+        if kind and chosen[1] != kind:
+            await _tell(update, "That tournament is a Lets Play one: use /lpt, /lptable or /lptstats." if chosen[1] == LETSPLAY else
+                        "That tournament is a Challenge League one: use /ctour, /cttable or /tournamentstats.")
+            return
+    button = link_button(context, update.effective_chat, "Open in Stats HQ", f"/t/{chosen[0]}") if chosen else None
+    with delivery.pictures(chosen[0] if chosen else None, button=button):
+        # Handlers for any tournament ask for the running Challenge League one,
+        # so the choice answers under that name.
+        with TS.viewing(chosen[0] if chosen else None, kind or TS.KIND_CHALLENGE):
+            await handler(update, context)
+
+
+async def _tell(update, text):
+    if update.callback_query is not None:
+        await update.callback_query.answer(text[:190], show_alert=True)
+    else:
+        await update.effective_message.reply_text(text)
+
+
+def _command(path, about):
+    async def handler(update, context):
+        if update.effective_message is None or not _addressed(update, context):
+            return
+        args, number = list(context.args or []), None
+        if about != FREE and args and re.fullmatch(r"#\d{1,9}", args[0]):
+            number = int(args[0][1:])
+        if about == WITH_ID and number is None:
+            import asyncio
+            chosen = await asyncio.to_thread(_pick, None, None, context.chat_data.get("tournament"))
+            if chosen:
+                number = chosen[0]
+                context.args = [f"#{number}", *args]
+        elif about in (LEAGUE, LETSPLAY) and number is not None:
+            context.args = args[1:]  # these handlers take the tournament from ``viewing``
+        if about == LETSPLAY and number is not None:
+            context.chat_data["tournament"] = number  # its buttons don't carry the number
+        await _run(_load(path), update, context, about, number)
+    return handler
+
+
+def _own(target):
+    from handlers.stats_bot import _command as own_card
+    name, *words = target.split()
+    show = own_card(name)
+
+    async def handler(update, context):
+        if update.effective_message is not None and _addressed(update, context):
+            context.args = [*words, *(context.args or [])]
+            await show(update, context)
+    return handler
+
+
+def _button(path, about):
+    async def handler(update, context):
+        data = update.callback_query.data or ""
+        if data.startswith("ctd:") and ":tag:" in data:
+            await _tell(update, "Calling players to a match works in the main bot.")
+            return
+        await _run(_load(path), update, context, about)
+    return handler
+
+
+# ── Names set by an admin, and names that belong to the main bot ─────
+
+def main_bot_names():
+    """Tournament commands that change something, so only the main bot has them."""
+    from handlers.stats_bot import BOT_COMMANDS
+    from handlers.tournament_help import all_commands
+    # The rest are the main bot's match coordination commands.
+    extra = "cltour cltours tdynamics tournamentonly touronly tready tbusy tavailable tchallenge tfans tagteam ctstrict tours mytours cmtours createtour livematch".split()
+    return (set(all_commands()) | set(extra)) - NAMES - {name for name, _what in BOT_COMMANDS}
+
+
+def _named(command):
+    """What an admin-named command such as ``/tipltable`` shows, or ``None``."""
+    from database import get_session
+    from handlers import challenge
+    session = get_session()
+    try:
+        hit = challenge.is_tournament_view_command(command, session)
+        league, view = hit if hit else (challenge.is_fixtures_command(command, session), "info")
+        if league is not None:
+            running = TS.get_active_tournament(session, league_id=league.id)
+            if running is None:
+                from services.stats_hub import book
+                tour = book.visible_query(session)
+                from models import Tournament
+                running = tour.filter(Tournament.league_id == league.id).order_by(Tournament.id.desc()).first()
+            return ("league", league.id, view, running.id if running else None)
+        from services import t20_championship as cup
+        found = cup.find_command(session, command)
+        if found:
+            return ("cup", found[1])
+        if challenge.is_tournament_command(command, session) is not None:
+            return ("main",)
+        return None
+    finally:
+        session.close()
+
+
+async def other(update, context):
+    """Every command that isn't registered by name."""
+    import asyncio
+    message = update.effective_message
+    words = ((message.text or "") if message else "").split()
+    if not words or not _addressed(update, context):
+        return
+    command, _at, bot = words[0][1:].lower().partition("@")
+    if bot and bot != (context.bot.username or "").lower():
+        return
+    if not re.fullmatch(r"[a-z0-9_]{1,40}", command):
+        return
+    context.args = words[1:]
+    if command in main_bot_names():
+        await point_to_main(update, context)
+        return
+    try:
+        found = await asyncio.to_thread(_named, command)
+    except Exception:
+        logger.exception("command lookup failed")
+        await message.reply_text("That couldn't be loaded. Try again in a minute.")
+        return
+    if found and found[0] == "league" and found[3]:
+        from handlers.cl_tournament import show_tournament_view
+        league_id, view = found[1:3]
+
+        async def show(update, context):
+            await show_tournament_view(update, context, league_id, view)
+        await _run(show, update, context, LEAGUE, found[3])
+    elif found and found[0] == "league":
+        await message.reply_text("This league hasn't started a tournament yet.")
+    elif found and found[0] == "cup" and found[1] not in ("play", "deadline"):
+        async def show_cup(update, context):
+            from database import get_session
+            from handlers.t20_championship import dispatch
+            session = get_session()
+            try:
+                await dispatch(update, context, session, command)
+            finally:
+                session.close()
+        await _run(show_cup, update, context, FREE)
+    elif found:
+        await point_to_main(update, context)
+    elif update.effective_chat.type == "private":
+        await message.reply_text(f"I don't know /{command}. /help lists what I can show; matches and everything else are in the main bot.")
+
+
+async def point_to_main(update, context):
+    name = context.application.bot_data.get("stats_main_bot")
+    button = InlineKeyboardMarkup([[InlineKeyboardButton("Open the main bot", url=f"https://t.me/{name}")]]) if name else None
+    await update.effective_message.reply_text(MAIN_ONLY, reply_markup=button)
+
+
+async def unknown_button(update, context):
+    await update.callback_query.answer("That button works in the main bot.", show_alert=True)
+
+
+def register(application):
+    for names, path, about in VIEWS:
+        application.add_handler(CommandHandler(names.split(), _command(path, about)))
+    for name, target in OWN.items():
+        application.add_handler(CommandHandler(name, _own(target)))
+    for pattern, path, about in BUTTONS:
+        application.add_handler(CallbackQueryHandler(_button(path, about), pattern=pattern))
+    application.add_handler(MessageHandler(filters.COMMAND, other))
+    application.add_handler(CallbackQueryHandler(unknown_button))

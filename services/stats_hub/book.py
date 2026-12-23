@@ -350,6 +350,23 @@ def pace_or_spin(style):
     return None
 
 
+def finder(match):
+    """Who a delivery's names and roster numbers mean, as player keys."""
+    ids, names = {}, defaultdict(set)
+    for line in match.lines:
+        key = player_key(line)
+        if line.get("roster_id") is not None:
+            ids[str(line["roster_id"])] = key
+        names[(norm(line.get("name")), norm(line.get("team_name")))].add(key)
+
+    def find(rid, name, team):
+        if rid is not None and str(rid) in ids:
+            return ids[str(rid)]
+        options = names.get((norm(name), norm(team)), ())
+        return next(iter(options)) if len(options) == 1 else None
+    return find
+
+
 def _ball_by_ball(book):
     """Fold recorded deliveries into phases, duels, dismissals and dot balls."""
     bat = defaultdict(lambda: defaultdict(int))
@@ -358,19 +375,7 @@ def _ball_by_ball(book):
     for match in book.matches:
         if not match.balls:
             continue
-        ids, names = {}, defaultdict(set)
-        for line in match.lines:
-            key = player_key(line)
-            if line.get("roster_id") is not None:
-                ids[str(line["roster_id"])] = key
-            names[(norm(line.get("name")), norm(line.get("team_name")))].add(key)
-
-        def find(rid, name, team):
-            if rid is not None and str(rid) in ids:
-                return ids[str(rid)]
-            options = names.get((norm(name), norm(team)), ())
-            return next(iter(options)) if len(options) == 1 else None
-
+        find = finder(match)
         for ball in match.balls:
             batter = find(ball.get("rid"), ball.get("batter"), ball.get("team"))
             bowler = find(ball.get("bid"), ball.get("bowler"), ball.get("opponent"))

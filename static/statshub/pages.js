@@ -132,11 +132,14 @@
   const shot = (url, title, sub, shape) => h("button", { type: "button", class: "shot", onclick: () => HQ.view(url, title) }, picture(url, title, { class: "pic wait " + (shape || "") }), h("span", null, h("b", null, title), sub && h("small", null, sub)));
   pages.media = async (route, ov) => {
     const m = await get(T("media").replace("/t/", "/api/t/")), view = route.args[0] || "";
-    const bar = segments([[T("media"), "All", ""], [T("media/matches"), "Scorecards", "matches"], [T("media/cards"), "Player cards", "cards"], m.xi.length > 0 && [T("media/xi"), "Best XI", "xi"], [T("media/posts"), "Channel posts", "posts"], [T("media/news"), "News", "news"], [T("media/logos"), "Badges", "logos"]].filter(Boolean), view, "Media types");
+    const bar = segments([[T("media"), "All", ""], [T("media/matches"), "Scorecards", "matches"], [T("media/cards"), "Player cards", "cards"], m.boards.length > 0 && [T("media/posters"), "Posters", "posters"], m.xi.length > 0 && [T("media/xi"), "Best XI", "xi"], [T("media/posts"), "Channel posts", "posts"], [T("media/news"), "News", "news"], [T("media/logos"), "Badges", "logos"]].filter(Boolean), view, "Media types");
     const match = (x) => shot(x.cover, `${x.t1.name} v ${x.t2.name}`, x.result, "crop"), post = (p) => shot(p.url, p.caption || "Channel post", when(p.date), "crop"), card = (c) => shot(c.url, c.name, c.team);
     const wall = (items, wide) => h("div", { class: "wall" + (wide ? " wide" : "") }, items);
     const few = (rows, draw) => h("div", { class: "wall few" }, rows.slice(0, 4).map(draw));
     const gone = (what, text) => empty(`No ${what} yet`, text);
+    /* The bot's own graphics: tap to see one, then save it or send it on. */
+    const poster = (b) => h("button", { type: "button", class: "shot", onclick: () => HQ.view(b.url, `${ov.tournament.name}: ${b.label.toLowerCase()}`, T("media/posters")) }, h("span", { class: "pic tall" }, picture(b.url, b.label)), h("span", null, h("b", null, b.label)));
+    if (view === "posters") return [bar, m.boards.length ? [wall(m.boards.map(poster)), note("Drawn in this tournament's own match graphics and redrawn as results come in. Ask the bot for any of them, like /poster or /form.")] : gone("posters", "They are drawn after the first finished match.")];
     if (view === "matches") return [bar, m.matches.length ? wall(m.matches.map(match)) : gone("scorecards", "A picture is made after every match.")];
     if (view === "posts") return [bar, m.posts.length ? wall(m.posts.map(post)) : gone("channel posts", "Graphics the tournament posts to its channel are kept here.")];
     if (view === "cards") return [bar, m.cards.length ? [wall(m.cards.map(card)), note("The twelve highest MVP scores in this tournament.")] : gone("player cards", "The best players' cards appear after the first match.")];
@@ -144,6 +147,7 @@
     if (view === "logos") return [bar, wall(m.logos.map((t) => link(T("team/" + t.id), { class: "shot" }, h("span", { class: "pic", style: { "min-height": "120px" } }, crest(t, "l")), h("span", null, h("b", null, t.name)))))];
     if (view === "xi" && m.xi.length) return [bar, h("div", { class: "cols" }, h("div", null, h("div", { class: "xi" }, m.xi.map((p) => link(T("p/" + p.key), { class: "row" }, avatar(p), h("span", { class: "who" }, h("b", null, p.name), h("small", null, `${p.captain ? "Captain, " : ""}${p.r} runs, ${p.w} wkts`))))), note("Picked on MVP points, with a balanced side: a wicket-keeper, batters, all-rounders and bowlers.")), shot("/media/xi/" + HQ.tid, "Team of the tournament", ov.tournament.name))];
     const parts = [
+      m.boards.length > 0 && section("Posters", more(T("media/posters"), "All"), few(m.boards, poster)),
       m.honours.length > 0 && section("Honours", null, h("div", { class: "list" }, m.honours.map(honour))),
       m.matches.length > 0 && section("Scorecards", more(T("media/matches"), "All"), few(m.matches, match)),
       m.cards.length > 0 && section("Player cards", more(T("media/cards"), "All"), few(m.cards, card)),

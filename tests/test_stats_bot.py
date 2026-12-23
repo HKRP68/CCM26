@@ -76,7 +76,11 @@ class CommandNameTests(unittest.TestCase):
         added = []
         H.register(SimpleNamespace(add_handler=added.append))
         names = {c for h in added for c in getattr(h, "commands", ())}
-        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"}, names)
+        from handlers import stats_commands as SC
+        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | SC.NAMES, names)
+        self.assertLessEqual({n for n, _w in SC.MENU}, SC.NAMES)
+        self.assertFalse(SC.NAMES & {n for n, _w in H.BOT_COMMANDS})
+        self.assertLessEqual(len(H.BOT_COMMANDS) + len(SC.MENU), 100)  # Telegram's limit
 
 
 class LinkTests(unittest.TestCase):
