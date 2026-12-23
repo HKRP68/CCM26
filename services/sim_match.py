@@ -406,6 +406,10 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
     if _ispl:
         from services import cipl_picks as _ispl_picks
         from services import ispl_ai as _ispl_ai
+        # The tennis-ball rating layer, on the adapted copies the sim works
+        # with — the caller's XIs and the printed card ratings are untouched.
+        ispl_rules.apply_street_ratings(batting_order)
+        ispl_rules.apply_street_ratings(bowling_adapted)
         for _i, _p in enumerate(bowling_adapted):
             # The shared helpers address a bowler by roster id. A sim XI built
             # from an auto-roster may carry none, so give it a stable one.

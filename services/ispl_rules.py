@@ -406,3 +406,151 @@ def reset_innings_state(state) -> None:
         state["batting_pp"] = None
         state["tape_declined"] = []
         state["batting_pp_declined"] = []
+
+
+# ── Tennis-ball ratings (the street game's own skills) ────────────────────
+#
+# A tape ball is light and skids off the surface. It rewards pace and power,
+# and it takes something away from the skills built for a hard ball: a spinner
+# gets less purchase, and a batter who relies on timing rather than strength
+# has less of the ball's own weight to work with.
+#
+# The adjustment is deliberately SMALL and bounded. A street XI is the same
+# eleven cricketers playing a different game, not a different set of players —
+# so a card's printed rating is never changed (``card_*`` is preserved, exactly
+# as services/tournament_dynamics.py does it) and nothing moves by more than
+# ``STREET_MAX_DELTA``. The point is that a captain picks a *slightly*
+# different XI for street cricket, not that the card catalogue is rewritten.
+
+#: The most any one rating may move, in either direction.
+STREET_MAX_DELTA = 6.0
+
+#: Pace comes off a tape ball quicker than off a hard ball (§59a).
+STREET_PACE_BONUS = 5.0
+#: A light ball grips less, so a spinner has less to work with.
+STREET_SPIN_PENALTY = -4.0
+
+#: Batting rating above which a batter counts as a power hitter in the street
+#: game, and the bonus it earns. Below ``STREET_TECHNIQUE_PIVOT`` a batter is
+#: getting by on timing, which the lighter ball rewards less.
+STREET_POWER_PIVOT = 80.0
+STREET_POWER_BONUS = 4.0
+STREET_TECHNIQUE_PIVOT = 60.0
+STREET_TECHNIQUE_PENALTY = -3.0
+
+_PACE_WORDS = ("fast", "pace", "medium", "seam", "swing")
+_SPIN_WORDS = ("spin", "orthodox", "googly", "chinaman", "legbreak",
+               "offbreak", "leg break", "off break")
+
+
+def bowling_family(player):
+    """``"pace"``, ``"spin"`` or ``""`` for a player's bowling style."""
+    style = str((player or {}).get("bowl_style")
+                or (player or {}).get("bowling_type") or "").casefold()
+    if not style:
+        return ""
+    if any(word in style for word in _SPIN_WORDS):
+        return "spin"
+    if any(word in style for word in _PACE_WORDS):
+        return "pace"
+    return ""
+
+
+def _clamp_delta(value):
+    return max(-STREET_MAX_DELTA, min(STREET_MAX_DELTA, float(value)))
+
+
+def street_bowl_delta(player) -> float:
+    """How much a bowler's rating moves in the street game."""
+    family = bowling_family(player)
+    if family == "pace":
+        return _clamp_delta(STREET_PACE_BONUS)
+    if family == "spin":
+        return _clamp_delta(STREET_SPIN_PENALTY)
+    return 0.0
+
+
+def _rating_of(player, *keys):
+    for key in keys:
+        try:
+            value = (player or {}).get(key)
+            if value is not None:
+                return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def street_bat_delta(player) -> float:
+    """How much a batter's rating moves in the street game."""
+    rating = _rating_of(player, "bat_rating", "batting_rating")
+    if rating is None:
+        return 0.0
+    if rating >= STREET_POWER_PIVOT:
+        return _clamp_delta(STREET_POWER_BONUS)
+    if rating <= STREET_TECHNIQUE_PIVOT:
+        return _clamp_delta(STREET_TECHNIQUE_PENALTY)
+    return 0.0
+
+
+def street_profile(player):
+    """A one-phrase read on how a player suits street cricket, or ``""``.
+
+    Shown on squad and XI cards so a captain can see *why* an XI that works in
+    a T20 is not automatically the XI for a street T10.
+    """
+    bat, bowl = street_bat_delta(player), street_bowl_delta(player)
+    if bowl > 0 and bat > 0:
+        return "🎾 Made for the street game"
+    if bowl > 0:
+        return "🎾 Tape-ball specialist"
+    if bat > 0:
+        return "💥 Power hitter"
+    if bowl < 0 and bat < 0:
+        return "🧊 Built for the hard ball"
+    if bowl < 0:
+        return "🧊 Less bite on a tape ball"
+    if bat < 0:
+        return "🧊 Needs the ball to come on"
+    return ""
+
+
+#: The rating fields a delta is applied to, per discipline. Two engines read
+#: two different names for the same number — the Approach engine reads
+#: ``bat_rating``/``bowl_rating``, the instant sim reads the
+#: ``*ing_rating`` forms its own adapter derives — so both are moved. Only the
+#: first of each pair is a printed card rating, so only it is snapshotted.
+_STREET_FIELDS = (("bat_rating", "batting_rating"),
+                  ("bowl_rating", "bowling_rating"))
+
+
+def apply_street_ratings(xi) -> int:
+    """Apply the tennis-ball adjustment to an engine XI, in place.
+
+    Returns how many players were adjusted. ``card_bat_rating`` /
+    ``card_bowl_rating`` — the PRINTED ratings — are preserved untouched, so a
+    squad card still shows the cricketer the player owns; only what the engine
+    reads moves. Idempotent: a player already adjusted is left alone, so a
+    resumed match cannot apply the adjustment twice.
+    """
+    changed = 0
+    for player in (xi or []):
+        if not isinstance(player, dict) or player.get("street_rated"):
+            continue
+        player["street_rated"] = True
+        deltas = (street_bat_delta(player), street_bowl_delta(player))
+        for fields, delta in zip(_STREET_FIELDS, deltas):
+            if not delta:
+                continue
+            moved = False
+            for index, field in enumerate(fields):
+                original = player.get(field)
+                if original is None:
+                    continue
+                if index == 0:
+                    player.setdefault("card_" + field, original)
+                player[field] = round(max(1.0, float(original) + delta), 2)
+                moved = True
+            if moved:
+                changed += 1
+    return changed

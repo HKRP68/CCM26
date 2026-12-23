@@ -13,6 +13,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from models import ChallengeLeague, ChallengePlayer, ChallengeTeam, FantasyLeague, Match, User
 from services import challenge_identity
+from services import ispl_league
 from services import match_rich
 from services import challenge_rich as chr_
 from services import rich_message as R
@@ -57,6 +58,10 @@ BUILT_IN_CHALLENGE_LEAGUES = {
     "ipl": "IPL",
     "bbl": "BBL",
     "int": "INT",
+    # Street cricket (services/ispl_rules.py). Unlike the others its squads
+    # ship with the game rather than being seeded by an operator — see
+    # services/ispl_league.py for why, and for the franchises.
+    ispl_league.LEAGUE_KEY: ispl_league.LEAGUE_NAME,
 }
 
 IPL_TEAM_NAMES = [
@@ -74,6 +79,7 @@ IPL_TEAM_NAMES = [
 
 BUILT_IN_CHALLENGE_TEAMS = {
     "ipl": IPL_TEAM_NAMES,
+    ispl_league.LEAGUE_KEY: ispl_league.TEAM_NAMES,
 }
 
 
@@ -551,6 +557,22 @@ def _side_league_key(draft, side=None):
     if side and draft.get(f"{side}_league_key"):
         return draft[f"{side}_league_key"]
     return draft.get("league_key")
+
+
+def is_street_draft(draft):
+    """True when this challenge is an ISPL street-cricket match.
+
+    A /cmulti draft lets each side pick its own league, so there may be no
+    single league to read: street rules apply when the draft as a whole is
+    ISPL, or when every side that has picked has picked ISPL. A draft with one
+    ISPL side and one of another league is not an ISPL match — there is no
+    single rulebook to play it under, so it plays as an ordinary one.
+    """
+    draft = draft or {}
+    if ispl_league.is_ispl_league(draft.get("league_key")):
+        return True
+    sides = [v for k, v in draft.items() if k.endswith("_league_key") and v]
+    return bool(sides) and all(ispl_league.is_ispl_league(v) for v in sides)
 
 
 def _resolve_draft_league(session, draft, side=None):
@@ -1247,6 +1269,8 @@ def _team_short_code(team_name, league_key=None, session=None, team_id=None):
         return ""
     if team_name in IPL_TEAM_META:
         return IPL_TEAM_META[team_name][0]
+    if team_name in ispl_league.TEAM_META:
+        return ispl_league.team_code(team_name)
     if session is not None and (team_id or league_key):
         try:
             league = _get_challenge_league_record(session, league_key) if league_key else None
@@ -1265,7 +1289,10 @@ def _team_short_code(team_name, league_key=None, session=None, team_id=None):
 
 
 def _team_emoji(team_name):
-    return IPL_TEAM_META.get((team_name or "").strip(), (None, "🏏"))[1]
+    name = (team_name or "").strip()
+    if name in ispl_league.TEAM_META:
+        return ispl_league.team_emoji(name)
+    return IPL_TEAM_META.get(name, (None, "🏏"))[1]
 
 
 def _draft_length_label(draft):
@@ -1464,11 +1491,17 @@ def inline_squad_cards(draft, side):
     if mode == "auction_league":
         from services import auction_league_service
         return auction_league_service.squad_cards(draft, side)
+    if ispl_league.is_ispl_league(_side_league_key(draft, side)):
+        # ISPL franchise squads are assembled from the master catalogue, not
+        # seeded as ChallengePlayer rows, so /cispl works on a fresh install.
+        return ispl_league.squad_cards(draft, side)
     return None
 
 
 def _inline_saved_order(draft, side, players):
     """The one-tap XI for an inline squad: the draft order, or the best XI."""
+    if ispl_league.is_ispl_league(_side_league_key(draft, side)):
+        return _valid_saved_subset(ispl_league.best_xi_ids(draft, side), players)
     if draft.get("mode") == "cdraft":
         from services import cdraft_service
         return _valid_saved_subset(
@@ -1841,9 +1874,24 @@ def _challenge_xi_text(draft, side, team_name, players, selected_ids):
     lines.extend(_injury_note(draft, side))
     if selected_players:
         lines.extend(["", "<b>Batting order:</b>"])
-        lines.extend(f"{idx}. {_esc(player.name)} ({_esc(_challenge_player_category(player))})"
-                     for idx, player in enumerate(selected_players, start=1))
+        street = is_street_draft(draft)
+        for idx, player in enumerate(selected_players, start=1):
+            # In street cricket the XI that works in a T20 is not automatically
+            # the XI for a tape ball, so each pick says how it suits the game.
+            note = f" · {_street_note(player)}" if street else ""
+            lines.append(f"{idx}. {_esc(player.name)} "
+                         f"({_esc(_challenge_player_category(player))}){note}")
     return _join_within_limit(lines)
+
+
+def _street_note(player):
+    """``ispl_rules.street_profile`` for a ChallengePlayer-shaped squad member."""
+    from services import ispl_rules
+    details = xi_rules.challenge_player_details(player)
+    return ispl_rules.street_profile({
+        "bat_rating": details.get("bat_rating"),
+        "bowl_style": details.get("bowl_style"),
+    })
 
 
 def _challenge_xi_confirmed_text(draft, side, team_name, players, selected_ids):
@@ -3090,6 +3138,13 @@ def _league_squad_sizes(session, draft):
     """
     from sqlalchemy import func
 
+    if ispl_league.is_ispl_league(_side_league_key(draft)):
+        # ISPL squads are assembled, not stored, so there is nothing to count:
+        # every franchise has a full squad by construction. Without this the
+        # AI opponent reads every franchise as empty and /ciplbot ispl reports
+        # a configuration problem that does not exist.
+        squads = ispl_league.squads_for_draft(draft) or {}
+        return {name: len(cards) for name, cards in squads.items()}
     try:
         league = _resolve_draft_league(session, draft)
         if league is None:

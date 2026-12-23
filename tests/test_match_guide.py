@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # family is a regex MessageHandler over whatever leagues are configured, and a
 # league tournament's commands are named per league on the website (the guide
 # uses /tipl as its worked example).
-DYNAMIC = re.compile(r"^(cipl|cbbl|cint|cmulti|challenge\w*|tipl\w*)$", re.I)
+DYNAMIC = re.compile(r"^(cipl|cbbl|cint|cispl|cmulti|challenge\w*|tipl\w*)$", re.I)
 
 
 def _registered():

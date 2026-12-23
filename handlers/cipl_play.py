@@ -66,6 +66,7 @@ from services.match_state_store import (
 from services import cipl_match
 from services import ispl_rules
 from services import ispl_ai
+from services import ispl_league
 from services import rain_interruption as rain
 from services import score_projection
 from services import impact_player
@@ -2307,6 +2308,13 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             # label (or carries one for a short match) is corrected here rather
             # than playing 50 overs on T20 rates.
             ball_format = ball_format_for_overs(overs)
+        from handlers.challenge import is_street_draft
+        street = is_street_draft(draft)
+        if street:
+            # ISPL is ten six-ball overs, whatever length the command or the
+            # league config asked for (§26). The street rules themselves ride
+            # on the match state, not on ball_format — see build_cipl_state.
+            overs, ball_format, odi_settings = ispl_league.OVERS, "T20", None
         if ball_format == "ODI" and not odi_settings:
             # The command mints and verifies these; a draft without them (an
             # older draft, or a league whose format is ODI) gets a fresh read.
@@ -2537,6 +2545,16 @@ async def _recover_failed_handoff(context, draft, draft_id, winner_side,
 # Entry point — called after the toss is decided
 # ════════════════════════════════════════════════════════════════════
 
+def _street_match(draft):
+    """True when this Challenge League match is played under the ISPL rules."""
+    try:
+        from handlers.challenge import is_street_draft
+        return is_street_draft(draft)
+    except Exception:
+        logger.exception("cipl: could not tell whether this is a street match")
+        return False
+
+
 async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
                            bat_xi, bowl_xi, bat_team_name, bowl_team_name,
                            pitch_type, bat_team_code="", bowl_team_code="",
@@ -2566,7 +2584,10 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         bat_team_emoji=bat_team_emoji, bowl_team_emoji=bowl_team_emoji,
         conditions=conditions, ball_format=ball_format,
         bat_bench=bat_bench, bowl_bench=bowl_bench,
-        odi_settings=odi_settings or (draft or {}).get("odi_settings"))
+        odi_settings=odi_settings or (draft or {}).get("odi_settings"),
+        # The ISPL franchise league plays street cricket. Read from the draft
+        # here because the state is built before league_key is copied onto it.
+        ispl=_street_match(draft))
     state["user_names"] = {
         str(bat_user.telegram_id): bat_user.username or bat_user.first_name or "Player",
         str(bowl_user.telegram_id): bowl_user.username or bowl_user.first_name or "Player",

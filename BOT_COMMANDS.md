@@ -371,6 +371,7 @@ with a fixed non-T20 format (The Hundred) does not take a custom length.
 | `/cipl` · `/challengeIPL` | Start an IPL challenge |
 | `/cbbl` · `/challengeBBL` | Start a BBL challenge |
 | `/cint` · `/challengeINT` | Start an international challenge |
+| `/cispl` · `/challengeISPL` | **ISPL franchise street cricket** — pick one of the six street franchises and play a 10-over match under the ISPL rules (50-50 over, tape-ball overs, 9 street runs, your own power-play). The squads ship with the bot, so no admin setup is needed |
 | `/c<league>` | Any extra league an admin has added on the website answers the same way |
 | `/cmulti [overs\|100B]` | **Multi League** — the host picks a league, then a team from it; the guest does the same (e.g. MI vs Sydney Sixers). `/cmulti 10` plays 10 overs, `/cmulti 50` a 50-over ODI (21+ overs always is), `/cmulti 100B` plays The Hundred (`/cipl multi` still works). Admins choose which leagues appear with the **Include in Multi** tick on the website |
 
@@ -928,6 +929,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/wpmbot <overs 1-20>` | `/wpmbot 20` |
 | `/lpbot [chat\|app]` | `/lpbot app` |
 | `/ispl [@user]` *(or reply)* | `/ispl @rahul` |
+| `/cispl` *(reply to a user, or `/cispl @username`)* — ISPL franchise match, always 10 overs | `/cispl` · `/cispl @rahul` |
 | `/isplbot [chat\|app]` | `/isplbot app` |
 | `/lpmulti AI [overs] [chat\|app]` | `/lpmulti AI` · `/lpm AI 10` |
 | `/lpmulti [overs] @username` *(or reply)* | `/lpmulti @rahul` |
@@ -1401,6 +1403,7 @@ admin panel, but the commands are not registered.
 | `/letsplaybot`, `/lpb` | `/lpbot` |
 | `/isplb` | `/isplbot` |
 | `/streetcricket` | `/ispl` |
+| `/challengeispl` | `/cispl` |
 | `/lm` | `/lastmatch` |
 | `/lp` | `/letsplay` |
 | `/lpm`, `/letsplaymulti` | `/lpmulti` |
@@ -1498,7 +1501,7 @@ admin panel, but the commands are not registered.
 | `/gspin` | Every 8h |
 | `/cmuweekly` | Every 7 days (Platinum / Diamond) |
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
-| `/ispl`, `/isplbot` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
+| `/ispl`, `/isplbot`, `/cispl` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
 | `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test` five days) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |

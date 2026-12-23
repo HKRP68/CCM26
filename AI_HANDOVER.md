@@ -6461,3 +6461,132 @@ Cricket Championship, and ISPL-specific match-summary graphics.
   `bot._clamped` drops three entries off the tail of the DM menu rather than
   one. **This needs a product decision about what to unpublish** — the commands
   all still work, it is only the DM slash-menu listing that is clamped.
+
+---
+
+## 2026-12-23 — ISPL Phase 2: the franchise league `/cispl` + tennis-ball ratings
+
+### Completed
+
+**Phase 2 (franchise league) and Phase 2b (tennis-ball ratings) are done.**
+`/cispl` (alias `/challengeispl`) starts an ISPL franchise match: pick one of
+six street franchises, pick an XI from its squad, play ten overs under the
+Phase 1 street rules. The squads ship with the bot — **no admin seeding and no
+DB migration**.
+
+#### How the squads work (the one design decision worth knowing)
+
+Every other Challenge League needs a `ChallengeLeague` row, `ChallengeTeam`
+rows and a `ChallengePlayer` row per squad member, typed in on the website. ISPL
+ships with the game, so that would mean `/cispl` answering "No players are
+configured" on a fresh deployment. `/cdraft` already solved this: its drafted
+cards wear a `ChallengePlayer`'s surface (`cdraft_service.DraftCard`) and the
+whole league flow runs on them with no throwaway rows. ISPL franchises use the
+same pattern — `services/ispl_league.SquadCard`.
+
+The six squads are drawn **together** from `player_cache.get_all_active()`, each
+with a seed derived from its own name:
+
+- 14 per franchise (5 BAT · 2 WK · 3 AR · 4 BOWL) — always a legal street XI
+  (a keeper, five bowling options for ten overs at two an over).
+- **No player turns out for two franchises.**
+- **Banded picking**: each role's eligible cards are rating-sorted and split
+  into as many bands as there are slots, one drawn per band. So nobody takes the
+  top eleven and nobody is left the dregs — measured spread between the best and
+  worst squad average is under 6 rating points.
+- Only the **highest-rated edition** of a cricketer is eligible, so a squad
+  cannot field the same player three times.
+- **Stable**: the same catalogue always draws the same squads, so a franchise
+  means something. The catalogue growing is the only thing that moves them.
+- Drawn once per draft and **cached on the draft** (`draft["ispl_squads"]`), so
+  both captains, a re-render and the Impact Player bench all see the same
+  fourteen names.
+
+#### Tennis-ball ratings (Phase 2b)
+
+A small, bounded adjustment applied in **every** ISPL match (`/ispl`,
+`/isplbot`, `/cispl`, `/sim ISPL`), to what the engine reads only:
+
+| | delta |
+|---|---|
+| Pace / seam / medium | `bowl_rating` **+5** |
+| Spin (any) | `bowl_rating` **−4** |
+| `bat_rating` ≥ 80 | `bat_rating` **+4** |
+| `bat_rating` ≤ 60 | `bat_rating` **−3** |
+
+Capped at `STREET_MAX_DELTA = 6.0`. **Printed card ratings are preserved** as
+`card_bat_rating` / `card_bowl_rating`, exactly as
+`tournament_dynamics.apply_snapshot_to_xi` does it. Idempotent (`street_rated`
+flag), so a resumed match cannot be adjusted twice. The XI picker shows
+`ispl_rules.street_profile(...)` per pick (🎾 Tape-ball specialist / 💥 Power
+hitter / 🧊 Built for the hard ball).
+
+**Gotcha found and fixed**: the two engines read two different names for the
+same number — `cipl_match` reads `bat_rating`/`bowl_rating`, `sim_match` reads
+`batting_rating`/`bowling_rating` that its own `_adapt_player` derives *before*
+any hook runs. Applying only to the first pair left the sim completely
+unaffected (verified: `bowl_rating` moved to 89, `bowling_rating` stayed 84).
+`apply_street_ratings` now moves whichever of the two names a dict carries.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `services/ispl_league.py` | **New.** Franchises, branding, the squad draw, `SquadCard`, `squad_cards(draft, side)`, `best_xi_ids`, `is_ispl_league`, `squads_for_draft`. |
+| `services/ispl_rules.py` | **New section** at the end: the tennis-ball rating layer — `bowling_family`, `street_bat_delta`, `street_bowl_delta`, `street_profile`, `apply_street_ratings`, and the `STREET_*` tunables. |
+| `handlers/challenge.py` | `ispl` in `BUILT_IN_CHALLENGE_LEAGUES` / `BUILT_IN_CHALLENGE_TEAMS`; new `is_street_draft(draft)`; ISPL branch in `inline_squad_cards` and `_inline_saved_order`; franchise branding in `_team_short_code` / `_team_emoji`; ISPL branch in `_league_squad_sizes` (**without it the AI opponent reads every franchise as empty and `/ciplbot ispl` reports a configuration problem that does not exist**); street profile on the XI picker's batting-order lines via new `_street_note`. |
+| `handlers/cipl_play.py` | Imports `ispl_league`; new `_street_match(draft)`; an ISPL challenge is forced to **ten overs, T20 engine, no ODI settings** at the Match-row site; `build_cipl_state(..., ispl=_street_match(draft))`. |
+| `services/cipl_match.py` | `build_cipl_state` now assigns `state = {...}` and, for ISPL, applies the tennis-ball ratings to both XIs **and both benches** before returning. |
+| `services/sim_match.py` | Applies the tennis-ball ratings to `batting_order` and `bowling_adapted` in the ISPL branch. |
+| `tests/test_ispl_league.py` | **New**, 34 tests. |
+| `tests/test_match_guide.py` | `cispl` added to the `DYNAMIC` regex — like `/cipl` and `/cbbl` it is served by the Challenge League regex `MessageHandler`, not a literal `CommandHandler`. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/cispl` rows, the franchise table, the tennis-ball rating table. |
+
+### Franchise names — needs the user's decision, works either way
+
+The rulebook PDF is a laws document and **does not name the franchises**. A web
+search confirmed the six inaugural (2024) **cities** — Mumbai, Chennai,
+Bengaluru, Kolkata, Hyderabad, Srinagar — and some names (*Chennai Singams*,
+*Tiigers of Kolkata*, *Majhi Mumbai*) but no authoritative list of all six exact
+names; the league has since grown to eight teams. Rather than ship half-guessed
+third-party trademarks, the names are **CMU-original nicknames on the confirmed
+cities**, in one constant list (`ispl_league.TEAM_NAMES` + `TEAM_META`) that can
+be swapped for the real ones in one edit. Codes: MUG, CHS, BTB, KOA, HYS, SRC.
+
+### Test results
+
+```
+pytest tests/test_ispl_league.py --asyncio-mode=auto          → 34 passed
+pytest tests/test_ispl_*.py --asyncio-mode=auto               → 141 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto          → 9 passed
+```
+
+Squad-draw invariants checked directly against a 300-card synthetic catalogue:
+six 14-player squads, role shape exact, zero shared players, draw stable across
+runs, best-to-worst average spread 2.1 rating points.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Unchanged from the Phase 1 entry, re-verified by `git stash push -u`:
+
+- `tests/test_match_dynamics.py` — 2 failures,
+  `fake_innings() got an unexpected keyword argument 'bat_form'` at
+  `services/match_dynamics.py:370`.
+- `tests/test_match_summary_delivery.py` — 4 failures.
+- `tests/test_bot_menu_commands.py` — 2 failures. The private slash menu was
+  **already at 101 entries**, over Telegram's 100 ceiling, before any ISPL work.
+  Publishing `/ispl` + `/isplbot` takes it to 103, so `bot._clamped` drops three
+  entries off the tail of the DM menu instead of one. `/cispl` is **not**
+  published to the menu (it is a regex command like `/cipl`), so Phase 2 does
+  not make this worse. **Still needs a product decision on what to drop.**
+
+### The exact next implementation step
+
+**Phase 3 — ranked ISPL (`/isplrank`).** Make completed ISPL matches feed the
+ranked ladder and add the `/isplrank` view. Start by reading how `/cmrank` (or
+whatever the existing ranked command is) decides a match is ranked — grep for
+the ranked-ladder write in `services/` and find where a finished `/cipl` match
+is recorded — then decide whether ISPL gets its own ladder or a format column on
+the existing one. The ISPL match state already carries `ispl: True` and
+`match_format: "ISPL"`, so the format is identifiable at completion without any
+new plumbing.

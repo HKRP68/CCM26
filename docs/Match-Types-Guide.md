@@ -882,7 +882,7 @@ admins.
 
 
 ## 🎾 29. ISPL Street Cricket (T10)
-<!-- topic: ispl isplbot street streetcricket tapeball fifty50 -->
+<!-- topic: ispl isplbot cispl street streetcricket tapeball fifty50 -->
 
 Ten overs a side, two overs a bowler, and three special overs that exist in no
 other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
@@ -892,8 +892,9 @@ the street rules sit on top.
 |---|---|
 | `/ispl [@user]` | Challenge a player to an ISPL T10 with your own roster |
 | `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
+| `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
 
-Aliases: `/streetcricket`, `/isplb`.
+Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`.
 
 ### The 50-50 over
 
@@ -938,11 +939,53 @@ Overs **1-2** are the bowling power-play. The batting captain takes **one more**
 power-play in overs **3-9**, asked before each over; untaken by over 9, it is
 compulsory there. Only three fielders may stand outside the circle in it.
 
+### The franchises — `/cispl`
+
+`/cispl` is the ISPL as a **league**: you pick one of six street franchises and
+then your Playing XI from its squad, exactly as `/cipl` works for the IPL. The
+match is always ten overs under the street rules above.
+
+| Franchise | Code |
+|---|---|
+| 🔵 Mumbai Gullies | `MUG` |
+| 🟡 Chennai Streets | `CHS` |
+| 🔴 Bengaluru Tapeballers | `BTB` |
+| 🟣 Kolkata Alleys | `KOA` |
+| 🟠 Hyderabad Sixers | `HYS` |
+| 🟢 Srinagar Chinars | `SRC` |
+
+Every franchise carries a squad of 14 — a batting core, two keepers,
+all-rounders and specialist bowlers, so there is always a legal XI and room to
+move. The squads **ship with the bot**: they are built from the live card
+catalogue rather than typed in by an operator, so `/cispl` works on day one. No
+player turns out for two franchises, and a franchise's squad stays the same from
+match to match — it changes only when the card catalogue itself grows.
+
+### Tennis-ball ratings
+
+A tape ball is light and skids, so the street game rewards slightly different
+cricketers. In **every** ISPL match — `/ispl`, `/isplbot`, `/cispl` and
+`/sim ISPL` — a small adjustment is applied to what the engine reads:
+
+| | On a tape ball |
+|---|---|
+| Pace and seam bowlers | **Better** — the ball comes off the pitch quicker |
+| Spinners | **Worse** — a light ball grips less |
+| Power hitters | **Better** |
+| Batters who live on timing | **Worse** — less of the ball's own weight to use |
+
+Nothing moves by more than **6**, and your **cards are not changed** — the
+printed ratings stay exactly as they are, and the adjustment applies only inside
+an ISPL match. The XI picker tells you which way each pick leans
+(🎾 *Tape-ball specialist*, 💥 *Power hitter*, 🧊 *Built for the hard ball*), so
+the best T20 XI is not automatically the best street XI.
+
 ### Playing one
 
 ```
 /isplbot          ← practise against the AI first
-/ispl @friend     ← then the real thing
+/ispl @friend     ← then the real thing, with your own roster
+/cispl @friend    ← or as street franchises, with their squads
 /sim ISPL         ← the whole match at once, the AI making every street call
 ```
 
@@ -951,7 +994,7 @@ batting plan. The AI answers whichever of those belong to it, instantly. Leave
 a street decision unanswered and the clock plays the AI's choice for you — a
 tactical toggle never costs you the match.
 
-**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/lpbot`.
+**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/lpbot`, `/cipl`.
 
 ---
 

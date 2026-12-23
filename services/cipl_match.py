@@ -795,7 +795,7 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
                    if ball_format == "ODI" and odi_settings["version"] == "odi-approach-2" else None)
     bat_stats = {str(p["roster_id"]): _new_bat_stat() for p in bat_xi}
     bowl_stats = {str(p["roster_id"]): _new_bowl_stat() for p in bowl_xi}
-    return {
+    state = {
         **({"odi_settings": odi_settings} if ball_format == "ODI" else {}),
         "mode": "cipl_approach",
         "match_id": match_id, "overs": overs,
@@ -895,6 +895,15 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         **({"ispl": True, "match_format": "ISPL",
             "tape_overs": [], "fifty50": None, "batting_pp": None} if ispl else {}),
     }
+    if ispl:
+        # The tennis-ball rating layer: pace and power tell on a tape ball,
+        # spin and timing tell less. Applied once, here, to what the engine
+        # reads — the printed card ratings are preserved (see
+        # ispl_rules.apply_street_ratings).
+        for side in (state["bat_xi"], state["bowl_xi"],
+                     state.get("bat_bench"), state.get("bowl_bench")):
+            ispl_rules.apply_street_ratings(side)
+    return state
 
 
 # ════════════════════════════════════════════════════════════════════
