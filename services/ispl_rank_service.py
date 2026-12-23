@@ -137,14 +137,91 @@ def get_row(session, user_id, create=False, live_key=None):
         session.flush()
         return row
     if row.season_key != live_key:
-        # The street ladder has no payout of its own, so there is nothing to
-        # archive first: reset straight into the live season.
+        # Archive the month BEFORE resetting it. The reset halves the rating
+        # back and zeroes the season's played, wins, nines and 50-50 record, so
+        # without this the Monthly Street Cricket Championship would lose its
+        # champion the first time anybody touched their row in the new month.
+        finalize_season(session, row.season_key)
         row.rating = max(MIN_RATING, RS.soft_reset(row.rating or START_RATING))
         row.peak_rating = row.rating
         row.played = row.wins = row.losses = row.draws = 0
         row.nines = row.fifty50_called = row.fifty50_won = 0
         row.season_key = live_key
     return row
+
+
+# ── The Monthly Street Cricket Championship ───────────────────────────────
+#
+# The championship IS the monthly street ladder: whoever tops it when the month
+# ends is that month's street champion. All this needs on top of the ladder is a
+# record of each finished month, because the ladder itself is reset into the
+# next one.
+
+#: Captains archived per month. Deep enough that a close finish is preserved,
+#: shallow enough that the table stays readable years in.
+CHAMPIONSHIP_DEPTH = 10
+
+
+def finalize_season(session, season_key):
+    """Archive one finished month of the championship. Idempotent, never raises.
+
+    Returns how many captains were recorded (0 if the month was already
+    archived, or nobody reached the board). Called from ``get_row`` the first
+    time a stale row is touched, so the archive is written before the reset
+    that would destroy it — the same lazy trigger the all-formats ladder uses.
+    """
+    from models import IsplChampion, IsplLadder
+    if not season_key:
+        return 0
+    try:
+        already = (session.query(IsplChampion.id)
+                   .filter(IsplChampion.season_key == season_key).first())
+        if already:
+            return 0
+        rows = (session.query(IsplLadder)
+                .filter(IsplLadder.season_key == season_key,
+                        IsplLadder.played >= MIN_GAMES_FOR_BOARD)
+                .order_by(IsplLadder.rating.desc(), IsplLadder.wins.desc(),
+                          IsplLadder.played.asc(), IsplLadder.user_id.asc())
+                .limit(CHAMPIONSHIP_DEPTH).all())
+        for place, row in enumerate(rows, start=1):
+            division, _emoji = division_for(row.rating)
+            session.add(IsplChampion(
+                season_key=season_key, user_id=row.user_id, rank=place,
+                rating=row.rating, division=division,
+                played=row.played or 0, wins=row.wins or 0,
+                nines=row.nines or 0,
+                fifty50_called=row.fifty50_called or 0,
+                fifty50_won=row.fifty50_won or 0))
+        if rows:
+            session.flush()
+            logger.info("ispl: archived %d champions for %s", len(rows), season_key)
+        return len(rows)
+    except Exception:
+        logger.exception("ispl: archiving the %s championship failed", season_key)
+        return 0
+
+
+def champions(session, limit=12):
+    """The winner of each finished month, most recent first.
+
+    ``limit`` counts MONTHS, not rows. Returns ``[(season_key, IsplChampion)]``.
+    """
+    from models import IsplChampion
+    rows = (session.query(IsplChampion)
+            .filter(IsplChampion.rank == 1)
+            .order_by(IsplChampion.season_key.desc())
+            .limit(max(1, int(limit))).all())
+    return [(row.season_key, row) for row in rows]
+
+
+def season_podium(session, season_key, limit=CHAMPIONSHIP_DEPTH):
+    """One finished month's archived table, best first."""
+    from models import IsplChampion
+    return (session.query(IsplChampion)
+            .filter(IsplChampion.season_key == season_key)
+            .order_by(IsplChampion.rank.asc())
+            .limit(max(1, int(limit))).all())
 
 
 def street_figures(state, user_id):

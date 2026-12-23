@@ -6668,3 +6668,38 @@ class IsplPlayerStat(Base):
         UniqueConstraint("match_id", "player_id", name="uq_ispl_player_match"),
         Index("ix_ispl_player_nines", "player_id", "nines"),
     )
+
+
+class IsplChampion(Base):
+    """A finished month of the Monthly Street Cricket Championship.
+
+    The street ladder (``ispl_ladder``) carries one row per captain and is
+    soft-reset into each new month — the same way the all-formats ladder is. So
+    without this table a month's result is **gone** the first time anybody
+    touches their row in the next one: the ratings are halved back and the
+    season's played, wins, nines and 50-50 record are zeroed.
+
+    One row per captain per finished season, written by
+    ``services/ispl_rank_service.finalize_season`` before any reset, so the
+    championship has a history to show. ``rank`` is their place on that month's
+    board; the street figures are the ones they finished the month with.
+    """
+    __tablename__ = "ispl_champions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    rank = Column(Integer, nullable=False)
+    rating = Column(Integer, nullable=False)
+    division = Column(String(30), nullable=False)
+    played = Column(Integer, nullable=False, default=0)
+    wins = Column(Integer, nullable=False, default=0)
+    nines = Column(Integer, nullable=False, default=0)
+    fifty50_called = Column(Integer, nullable=False, default=0)
+    fifty50_won = Column(Integer, nullable=False, default=0)
+    recorded_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("season_key", "user_id", name="uq_ispl_champion_season"),
+    )

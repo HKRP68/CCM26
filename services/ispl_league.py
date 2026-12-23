@@ -347,3 +347,65 @@ def team_code(team_name):
 
 def team_emoji(team_name):
     return TEAM_META.get((team_name or "").strip(), ("", "🎾"))[1]
+
+
+# ── The one database row ISPL needs ───────────────────────────────────────
+#
+# Everything above works without the database: /cispl resolves through the
+# built-in league table, and the squads are assembled from the card catalogue.
+# Tournaments are the exception. The tournament system attaches a competition
+# to a ``ChallengeLeague`` ROW (``Tournament.league_id``) and dispatches a
+# league's tournament commands from that row's own ``tournament_command`` /
+# ``fixtures_command`` columns, so without a row there is nowhere to hang an
+# ISPL tournament and no ``/ispltour`` to open it.
+#
+# So ISPL gets exactly ONE row, and no team rows. ``_league_teams`` already
+# falls back to ``BUILT_IN_CHALLENGE_TEAMS`` for a league with no teams of its
+# own, and ``TournamentTeam`` stores participants by NAME, so the franchises
+# need nothing in the database either — the row exists only to give the
+# tournament system something to point at.
+
+#: The commands the row publishes. The tournament system derives its view
+#: commands (``/ispltourtable``, ``/ispltourstats`` …) from the first.
+TOURNAMENT_COMMAND = "ispltour"
+FIXTURES_COMMAND = "isplfixtures"
+
+
+def ensure_league(session):
+    """The ISPL ``ChallengeLeague`` row, created if it is not there yet.
+
+    Idempotent, and safe to call on every boot. Never commits — the caller owns
+    the transaction. Returns the row, or None if it could not be provisioned
+    (which is not fatal: everything except tournaments works without it).
+    """
+    from models import ChallengeLeague
+    try:
+        row = (session.query(ChallengeLeague)
+               .filter(ChallengeLeague.name == LEAGUE_NAME).first())
+        if row is not None:
+            # An operator may have renamed the commands or turned the league
+            # off; that is their call, so nothing here overwrites them.
+            return row
+        from services.draft_service import _ensure_default_mode
+        mode = _ensure_default_mode(session)
+        row = ChallengeLeague(
+            mode_id=mode.id,
+            name=LEAGUE_NAME,
+            short_code=LEAGUE_NAME,
+            command=f"c{LEAGUE_KEY}",
+            tournament_command=TOURNAMENT_COMMAND,
+            fixtures_command=FIXTURES_COMMAND,
+            sort_order=50,
+            is_active=True,
+            # Street cricket is domestic: no overseas limits to apply.
+            overseas_rule_mode="off", min_overseas=0, max_overseas=11,
+            match_format=LEAGUE_NAME,
+        )
+        session.add(row)
+        session.flush()
+        logger.info("ispl: provisioned the ISPL challenge league row (id=%s)",
+                    row.id)
+        return row
+    except Exception:
+        logger.exception("ispl: could not provision the ISPL league row")
+        return None

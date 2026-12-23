@@ -20,8 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent
 # Commands that exist without a literal CommandHandler: the Challenge League
 # family is a regex MessageHandler over whatever leagues are configured, and a
 # league tournament's commands are named per league on the website (the guide
-# uses /tipl as its worked example).
-DYNAMIC = re.compile(r"^(cipl|cbbl|cint|cispl|cmulti|challenge\w*|tipl\w*)$", re.I)
+# uses /tipl as its worked example). ISPL's are provisioned on its league row by
+# services.ispl_league.ensure_league rather than typed in by an admin, but they
+# reach the player the same way — through that row, not a CommandHandler.
+DYNAMIC = re.compile(
+    r"^(cipl|cbbl|cint|cispl|cmulti|challenge\w*|tipl\w*"
+    r"|ispltour\w*|isplfixtures)$", re.I)
 
 
 def _registered():

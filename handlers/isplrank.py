@@ -23,6 +23,8 @@ from services.telegram_user_service import resolve_command_target
 logger = logging.getLogger(__name__)
 
 BOARD_WORDS = {"board", "top", "ladder", "leaderboard", "table"}
+CHAMPION_WORDS = {"champions", "champs", "history", "past", "winners",
+                  "championship"}
 
 
 def _plain(user):
@@ -105,13 +107,19 @@ def render_board(rows, season_key, me_line=None):
     lines += ["", "<i>Divisions: 🥉 Street Rookie · 🥈 Gully Regular 1050 · "
               "🥇 Street Smart 1150 · 🔷 Tape Ball Pro 1250 · "
               "🎾 Gully Master 1350 · 👑 Street Legend 1450</i>",
-              "<i>/ispl and /cispl rate. Bot matches and /sim ISPL do not.</i>"]
+              "<i>/ispl and /cispl rate. Bot matches and /sim ISPL do not.</i>",
+              "<i>This table is the Monthly Street Cricket Championship — "
+              "whoever tops it when the month ends is the champion. "
+              "/isplrank champions for past months.</i>"]
     return "\n".join(lines)
 
 
 async def isplrank_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """``/isplrank [@user|board]`` — a street card, or the season's board."""
     args = [a.lower() for a in (context.args or [])]
+    if args and args[0] in CHAMPION_WORDS:
+        await _champions(update, context)
+        return
     if args and args[0] in BOARD_WORDS:
         await _board(update, context)
         return
@@ -173,5 +181,45 @@ async def _board(update: Update, context: ContextTypes.DEFAULT_TYPE):
         session.rollback()
         logger.exception("/isplrank board failed")
         await update.message.reply_text("❌ Couldn't load the street ladder.")
+    finally:
+        session.close()
+
+
+def render_champions(rows, month_name=None):
+    """Past months' street champions, most recent first."""
+    lines = ["🏆 <b>MONTHLY STREET CRICKET CHAMPIONSHIP</b>",
+             "━━━━━━━━━━━━━━━"]
+    if not rows:
+        lines += ["No month has finished yet.",
+                  "",
+                  "<i>Whoever tops the street ladder when the month ends is "
+                  "that month's champion. /isplrank board for the table as it "
+                  "stands.</i>"]
+        return "\n".join(lines)
+    for season_key, row, user in rows:
+        name = _plain(user)
+        _div, emoji = IR.division_for(row.rating)
+        tail = f" · {row.nines}×9️⃣" if row.nines else ""
+        lines.append(f"👑 <b>{html.escape(season_key)}</b> — {name} "
+                     f"({row.rating} {emoji}, {row.wins}W of {row.played}){tail}")
+    lines += ["", "<i>/isplrank board for this month's table — it is the one "
+              "the next title is decided on.</i>"]
+    return "\n".join(lines)
+
+
+async def _champions(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    session = get_session()
+    try:
+        pairs = IR.champions(session)
+        users = {u.id: u for u in session.query(User).filter(
+            User.id.in_([row.user_id for _key, row in pairs]))} if pairs else {}
+        rows = [(key, row, users.get(row.user_id)) for key, row in pairs]
+        session.commit()
+        await update.message.reply_text(render_champions(rows),
+                                        parse_mode="HTML")
+    except Exception:
+        session.rollback()
+        logger.exception("/isplrank champions failed")
+        await update.message.reply_text("❌ Couldn't load the championship history.")
     finally:
         session.close()

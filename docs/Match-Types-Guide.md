@@ -882,7 +882,7 @@ admins.
 
 
 ## 🎾 29. ISPL Street Cricket (T10)
-<!-- topic: ispl isplbot cispl isplrank isplstats street streetcricket tapeball fifty50 -->
+<!-- topic: ispl isplbot cispl isplrank isplstats ispltour street streetcricket tapeball fifty50 -->
 
 Ten overs a side, two overs a bowler, and three special overs that exist in no
 other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
@@ -895,6 +895,7 @@ the street rules sit on top.
 | `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
 | `/isplrank [@user\|board]` | Your street-cricket ladder card, or the season's table |
 | `/isplstats [board\|mine\|<player>]` | The street leaderboards: nines, 50-50 overs defended, tape-ball spells |
+| `/ispltour [@user]` | An official ISPL tournament fixture (`/ispltourtable` for the standings) |
 
 Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
 
@@ -1029,6 +1030,23 @@ The 50-50 board ranks on **how many** overs a bowler defended, not on a
 percentage: defending your only one proves nothing. The tape board shows runs
 per tape-ball over beside the wickets.
 
+### Tournaments and the monthly championship
+
+**`/ispltour`** is the official ISPL competition. It is the bot's ordinary
+tournament system pointed at the ISPL league, so everything that comes with a
+tournament comes with it — fixtures, a table (`/ispltourtable`), statistics
+(`/ispltourstats`) and the read-only hub (`/isplfixtures`). An admin creates one
+on the website against the **ISPL** league and picks which franchises take part;
+every fixture is then a ten-over street match under the rules above, whatever
+length the tournament was created at.
+
+**The Monthly Street Cricket Championship** is the street ladder itself: whoever
+tops `/isplrank board` when the month ends is that month's champion, and the
+title is recorded. `/isplrank champions` lists the past months' winners with the
+rating, record and nines they finished on. The ladder then resets into the new
+month — ratings carry half way back, career bests never reset — so each month is
+a fresh title race.
+
 ### Playing one
 
 ```
@@ -1038,6 +1056,7 @@ per tape-ball over beside the wickets.
 /sim ISPL         ← the whole match at once, the AI making every street call
 /isplrank         ← where you stand on the street ladder
 /isplstats        ← who is actually good at the street game
+/ispltour         ← the official competition
 ```
 
 Per over you answer: your bowler → tape ball? → bowling plan → power-play? →

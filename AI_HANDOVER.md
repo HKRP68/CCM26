@@ -6843,3 +6843,124 @@ league key would already play street cricket today. Verify that before building
 anything. The Monthly Street Cricket Championship then wants
 `services/season_service.py` (the monthly season the street ladder already
 uses) rather than a new scheduler.
+
+---
+
+## 2026-12-23 — ISPL Phase 5: tournaments `/ispltour` + the Monthly Championship
+
+### Completed
+
+**Phase 5 is done, and it was mostly a provisioning problem, not a building
+one.** The finding that shaped it:
+
+> `handlers/challenge.py::_tournament_command_map` builds
+> `{command: ChallengeLeague}` from each active league row's own
+> `tournament_command` column, and `bot.py:2105` routes **every** `/command`
+> through `challenge_league_handler` with a catch-all regex. So the moment an
+> ISPL `ChallengeLeague` row exists with `tournament_command = "ispltour"`,
+> `/ispltour` works — along with `/ispltourtable`, `/ispltourstats` and
+> `/isplfixtures`, which `tournament_service.league_view_commands` derives from
+> it. **No new tournament code at all.**
+
+And two things from earlier phases already made the fixtures correct:
+
+- A tournament fixture's draft is built by the *same* code path as `/cispl` and
+  carries `league_key`, so `handlers/cipl_play._street_match(draft)` is already
+  True and every fixture plays ten overs of street cricket whatever length the
+  tournament was created at.
+- `TournamentTeam` stores participants **by name**, and `_league_teams` falls
+  back to `BUILT_IN_CHALLENGE_TEAMS` for a league with no team rows — so the six
+  franchises take part with **no `ChallengeTeam` rows**, keeping the Phase 2
+  "squads need no database" property intact.
+
+So ISPL gets **exactly one** database row, and no team rows:
+`ispl_league.ensure_league(session)`, seeded idempotently on boot by
+`database._seed_ispl_league()`. It sets `overseas_rule_mode="off"` (street
+cricket is domestic) and does **not** overwrite an operator's own edits — if
+somebody renames the command or deactivates the league, that is their call.
+
+### The Monthly Street Cricket Championship
+
+The championship **is** the monthly street ladder: whoever tops
+`/isplrank board` when the month ends is that month's champion.
+
+**This exposed a real data-loss bug in Phase 3.** `ispl_rank_service.get_row`
+soft-reset a stale row straight into the new month — halving the rating and
+zeroing played, wins, nines and the 50-50 record — with nothing archived. So a
+month's champion was destroyed the first time *anybody* touched their row in the
+next one. Now `get_row` calls `finalize_season(session, row.season_key)`
+**before** the reset (the same lazy trigger the all-formats ladder uses for its
+payout), which archives the whole month's top 10 to `IsplChampion` — including
+captains who never play again and so never trigger their own reset.
+
+New: `/isplrank champions` (also `champs`, `history`, `winners`) lists each
+finished month's winner with the rating, record and nines they finished on.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplChampion` (`ispl_champions`), one row per captain per finished month, `UniqueConstraint(season_key, user_id)`. |
+| `services/ispl_league.py` | **New** `ensure_league`, `TOURNAMENT_COMMAND`, `FIXTURES_COMMAND`. |
+| `services/ispl_rank_service.py` | `get_row` archives before resetting (**the bug above**); **new** `finalize_season`, `champions`, `season_podium`, `CHAMPIONSHIP_DEPTH`. |
+| `handlers/isplrank.py` | **New** `render_champions`, `_champions`, `CHAMPION_WORDS`; the board now names the championship and points at the history. |
+| `database.py` | **New** `_seed_ispl_league()`, called from `init_db`. Best-effort: a seeding problem must never stop the bot booting, because everything except ISPL tournaments works without the row. |
+| `tests/test_ispl_tour.py` | **New**, 22 tests. |
+| `tests/test_match_guide.py` | `ispltour\w*` and `isplfixtures` added to `DYNAMIC` — like `/tipl*` they reach the player through a league row, not a `CommandHandler`. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/ispltour` rows and a "Tournaments and the monthly championship" section. |
+
+### Test results
+
+```
+pytest tests/test_ispl_tour.py --asyncio-mode=auto    → 22 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto  → 9 passed
+```
+
+Verified end-to-end on a throwaway sqlite DB:
+
+- `database.init_db()` alone provisions the row, and `is_tournament_command`
+  then resolves `/ispltour`, `is_tournament_view_command` resolves
+  `/ispltourtable` and `/ispltourstats`, and `_league_teams` returns the six
+  franchises with no team rows.
+- Three captains finished `2026-11` on the ladder; **one** of them touched their
+  row in `2026-12`; all three were archived with their ratings, records and
+  nines intact, and the toucher's live row came back soft-reset and clean. A
+  second `finalize_season` for the same month wrote nothing.
+
+### What an operator still has to do
+
+`/ispltour` is wired, but a *tournament* is still created the normal way: on the
+website, against the **ISPL** league, choosing which franchises take part. The
+row this phase seeds is what makes that possible; it does not invent a
+competition.
+
+### Known bugs (pre-existing, NOT this session's)
+
+The seven from the Phase 3 entry, plus — newly measured this phase — **13
+failures across `tests/test_tour*.py`**:
+
+| Suite | Failures |
+|---|---|
+| `test_tournament_only_guard.py` | 6 |
+| `test_tournament_studio.py` | 2 |
+| `test_tournament_summary_card.py` | 2 |
+| `test_tournament_duels.py` | 1 |
+| `test_tournament_injuries.py` | 1 |
+| `test_tournament_preferred_pitch_admin.py` | 1 |
+
+**Verified pre-existing**: `tests/test_tour*.py` was run at HEAD and in a
+`git worktree` at `9e23f44` (the commit before Phase 5) — **13 failed, 840
+passed in both, and `diff` of the two sorted FAILED lists is empty**. So the
+ISPL league row seeded at boot changes nothing for them; they were already
+failing.
+
+### The exact next implementation step
+
+**Phase 6 — ISPL match-summary graphics**, the last phase of the approved plan.
+`match_summary_graphic-1.py` is the existing renderer; the ISPL-specific things
+it has no field for are the nine-run count, the 50-50 swing and which overs
+carried the tape ball. All three are already on the finished state
+(`bat_stats[...]["nines"]`, `inn1_fifty50` / `fifty50` with their `adjustment`
+and `met`, and `inn1_tape_overs` / `tape_overs`), so this is a rendering job
+rather than a data one. Start by reading how the renderer receives an innings
+and whether it is given the raw state or a prepared summary dict.
