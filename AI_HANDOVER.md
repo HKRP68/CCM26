@@ -1,4 +1,4 @@
-## 2026-12-23 — Classic Test: the captains' cards as rich messages (IN PROGRESS, on the branch, not on `main`)
+## 2026-12-23 — Classic Test: the captains' cards as rich messages (DONE on the branch, not on `main`; live Telegram untested)
 - Branch `claude/youthful-wright-ckemfj`, on top of `main` at d984bbd.
 - **Why.** The owner said the approach card in `/test` and `/ctest` "looks very scattered" and asked for one "filled with Rich Text". It was a loose stack of lines: the question sat furthest from the buttons, one 🏏 did four jobs, and the spell's card repeated the scoreboard of the card under it.
 - **Done.**
@@ -13,8 +13,12 @@
 - **After the change** the same list passes with the same counts, plus the new tests: `test_fiveday_rich` 15, `test_fiveday_play` 48, `test_mtest_play` 39 (three on lost questions, two of which fail on the code before them).
 - **Limits.** Telegram allows 500 blocks (table rows count), 16 levels, 20 columns and 32,768 characters in a rich message (read from the published type definitions of grammY and aiogram, which copy the official text; core.telegram.org can't be reached from the session). The biggest card uses 53 blocks, 5 levels, 6 columns and about 1,300 characters.
 - **Rehearsed** through the real bot code against a stand-in for Telegram that checks every block, field and limit: whole matches of `/test` 30, 40 and 60 and `/ctest` 30, 40 and 50, with double taps, stale buttons, `/rcl`, `/matchinfo` and the wrong captain. Also with an older server that has no rich messages, one that refuses every block tree, and one that loses or delays one rich message in six. No problems; each lost question came back in about three seconds.
-- **Pending.** Before and after pictures for the owner. Live Telegram is untested.
-- **Next step:** wider regression, then show the owner.
+  The first of these was played again on the last code change (c22dfb5, the fielding question worded like the batting one): no problems. 142 cards built with names full of `<`, `&`, quotes and other scripts gave valid text every time.
+- **Shown to the owner:** two before-and-after pictures, the batting captain's card and the fielding captain's. They are drawn to look like Telegram, not taken from it.
+- **Full regression** (every file in `tests/`, each alone, `python3 -m pytest --asyncio-mode=auto -q <file>`) on 4a5761f: still running when this was written.
+- **Noticed, not changed.** `services/rich_message.py` `blockquote(expandable=True)` and `normalize_blocks` send the content of an expandable quote as `text`. Bot API 10.5 (22 November 2026) moved it to `blocks` and marks `text` as deprecated, according to aiogram 3.34.0 and grammY types 5.2.0. If Telegram ever stops taking `text`, those messages fall back to HTML. The Classic Test's cards don't use this block.
+- **Pending.** Nothing in the code. Live Telegram is untested.
+- **Next step:** after merging, restart the bot and play the first day of one `/test 30` with two accounts. Check on a phone that the tables don't wrap, the two folds open, and the buttons sit under the question. If plain text cards appear instead, look in the logs for "falling back to HTML", which quotes Telegram's reason.
 
 ## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE, on `main`)
 - Branch `claude/youthful-wright-ckemfj`, merged into `main` as PR #681 (d984bbd). `main` is identical to 072f3c5, the commit the results below were taken on.
