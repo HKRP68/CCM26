@@ -2565,6 +2565,9 @@ def approach_scorecard(state, *, official_event=False):
                 "balls": st.get("balls", 0), "fours": st.get("fours", 0),
                 **{f"balls_to_{n}": st[f"balls_to_{n}"] for n in (50,100,150) if f"balls_to_{n}" in st},
                 "sixes": st.get("sixes", 0), "out": st.get("out", False),
+                # ISPL nine street runs (§59c). Only sent when there are any,
+                # so every other format's scorecard payload is unchanged.
+                **({"nines": st["nines"]} if st.get("nines") else {}),
                 "how_out": ("Retired — can return" if st.get("retired") else
                             (st.get("dismissal") if official_event else None) or st.get("how_out", "")
                             or ("not out" if not st.get("out") else "out")),
@@ -2851,14 +2854,21 @@ def _build_text_scorecard(match_id, innings, result_text=None, super_over=None,
         out.append(f"{bat_team.upper()} INNINGS" + (f"  —  {tag}" if tag else ""))
         bsep = "-" * 95
         out.append(bsep)
-        out.append(f"{'Batsman':<22}{'Status':<38}{'R':>3} {'B':>4} {'4s':>4} {'6s':>4} {'SR':>7}")
+        # ISPL nine street runs get a column of their own, and only in an
+        # innings that had any — every other scorecard is laid out as before.
+        _nines = any(r.get("nines") for r in inn.get("batting", []))
+        out.append(f"{'Batsman':<22}{'Status':<38}{'R':>3} {'B':>4} {'4s':>4} "
+                   f"{'6s':>4}" + (f" {'9s':>4}" if _nines else "")
+                   + f" {'SR':>7}")
         out.append(bsep)
         for r in inn.get("batting", []):
             status = r.get("how_out") or ("out" if r.get("out") else "not out")
             out.append(
                 f"{str(r.get('name','?'))[:21]:<22}{str(status)[:37]:<38}"
                 f"{r.get('runs',0):>3} {r.get('balls',0):>4} {r.get('fours',0):>4} "
-                f"{r.get('sixes',0):>4} {float(r.get('sr',0) or 0):>7.2f}"
+                f"{r.get('sixes',0):>4}"
+                + (f" {r.get('nines',0):>4}" if _nines else "")
+                + f" {float(r.get('sr',0) or 0):>7.2f}"
             )
         out.append("")
         out.append(f"Total: {inn.get('runs',0)}/{inn.get('wickets',0)} ({inn.get('overs','0')} Overs)")

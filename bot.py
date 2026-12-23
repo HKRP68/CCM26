@@ -569,6 +569,8 @@ BOT_MENU_COMMANDS = (
     ("rcl", "Resume a stuck Challenge League, Lets Play, Live Event or 3TC match"),
     ("letsplay", "Challenge a user with your own roster (20 overs)"),
     ("lpbot", "Practice a 20-over Lets Play against the bot (unranked)"),
+    ("ispl", "ISPL street cricket T10 — 50-50 over, tape ball, 9 street runs 🎾"),
+    ("isplbot", "ISPL street cricket T10 against the bot (unranked) 🎾"),
     ("lptour", "Play your Lets Play Tournament fixture 🏆"),
     ("lpt", "Lets Play Tournament — table, fixtures & teams 🏆"),
     ("lptable", "Lets Play Tournament points table"),
@@ -2136,6 +2138,8 @@ def main():
         from handlers.cipl_play import (
             cipl_coin_callback, cipl_toss_callback, cipl_bowler_callback,
             cipl_bowlapp_callback, cipl_batapp_callback, cipl_newbat_callback,
+            cipl_f50over_callback, cipl_f50bowler_callback,
+            cipl_tape_callback, cipl_battingpp_callback,
             rcl_handler,
             cipl_impact_callback, cipl_impact_out_callback,
             cipl_impact_in_callback, cipl_impact_pos_callback,
@@ -2148,6 +2152,12 @@ def main():
         app.add_handler(CallbackQueryHandler(cipl_bowlapp_callback, pattern=r"^cipl_bowlapp_"))
         app.add_handler(CallbackQueryHandler(cipl_batapp_callback, pattern=r"^cipl_batapp_"))
         app.add_handler(CallbackQueryHandler(cipl_newbat_callback, pattern=r"^cipl_newbat_"))
+        # ISPL special overs — the 50-50 challenge, the tape-ball over and the
+        # batting powerplay (services/ispl_rules.py).
+        app.add_handler(CallbackQueryHandler(cipl_f50over_callback, pattern=r"^cipl_f50ov_"))
+        app.add_handler(CallbackQueryHandler(cipl_f50bowler_callback, pattern=r"^cipl_f50bw_"))
+        app.add_handler(CallbackQueryHandler(cipl_tape_callback, pattern=r"^cipl_tape_"))
+        app.add_handler(CallbackQueryHandler(cipl_battingpp_callback, pattern=r"^cipl_bpp_"))
         # Impact Player — one swap per side, between overs or at the innings
         # break. Shared by /letsplay and every Challenge League mode, since both
         # run on the same over-by-over engine. Longer prefixes are registered
@@ -2303,6 +2313,25 @@ def main():
                                        ciplbot_handler))
         app.add_handler(CallbackQueryHandler(botmatch_again_callback,
                                              pattern=r"^botmatch_again_"))
+        # ── /ispl + /isplbot — ISPL street cricket (T10) ─────────────
+        # The same two flows with the street rules switched on, so they reuse
+        # every callback registered above; only the three special-over screens
+        # of handlers/cipl_play.py are their own.
+        from handlers.ispl import ispl_handler, isplbot_handler
+        app.add_handler(CommandHandler(["ispl", "streetcricket"], ispl_handler))
+        app.add_handler(CommandHandler(["isplbot", "isplb"], isplbot_handler))
+        # /isplrank — the street-cricket ladder, separate from /rank's
+        # all-formats one (an ISPL match rates on both).
+        from handlers.isplrank import isplrank_handler
+        app.add_handler(CommandHandler(
+            ["isplrank", "streetrank", "isplladder"], isplrank_handler))
+        # /isplstats — the street leaderboards (nines, 50-50 overs defended,
+        # tape-ball spells). Its tabs use the ``isplst_`` prefix.
+        from handlers.isplstats import isplstats_handler, isplstats_callback
+        app.add_handler(CommandHandler(
+            ["isplstats", "streetstats", "ispl9"], isplstats_handler))
+        app.add_handler(CallbackQueryHandler(isplstats_callback,
+                                             pattern=r"^isplst_"))
         # /lpmulti — your roster vs a Challenge League team (AI or a user).
         # Its pickers use the ``lpm_`` prefix (clear of /letsplay's ``lp_``).
         from handlers.lpmulti import lpmulti_handler, lpmulti_callback

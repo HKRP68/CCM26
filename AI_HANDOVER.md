@@ -5952,3 +5952,1304 @@ Baseline: env -u ALL_PROXY -u all_proxy PYTHONPATH=../rdeps DATABASE_URL=sqlite:
 Owner selected ranks 1–3 Ultimate Legend Pack, 4–8 Legend Pack, 9–10 Mixed Pack. Added the /rewind prizes screen, a calendar button and reward copy in the automatic reminders. The standalone prize board qualifies 10/10 finishers only, sorted by wins, successful Day 10 target, earliest full completion and Telegram ID as exact tie fallback. The inclusive Hall of Memories stays unchanged. Two additive tables freeze ranks and record payouts, serialized with one settlement row. The main bot checks settlement every five minutes, starting after 00:05 IST on January 1, and removes that job once all rewards are paid. Existing pack_service.grant_pack adds unopened inventory with source rewind_2026; no balance deductions or repeat rewards if opened. Missing or ambiguous active pack names leave the affected ranks pending (Mixed Pack is not a default pack; verify live catalogue before release). Other eligible ranks still receive their exact packs. Currency rewards previously proposed are not added. No production DB access, Telegram send, merge or deployment.
 
 Baseline 55 Rewind tests passed from reminder change. Command: env -u ALL_PROXY -u all_proxy PYTHONPATH=../rdeps DATABASE_URL=sqlite:///../rewind-prizes.db python -m pytest -q --asyncio-mode=auto -W ignore::DeprecationWarning tests/test_rewind*.py --tb=short — 61 passed, including rank, freeze, missing/duplicate catalogue name, concurrent payouts, re-run after opening, completion marker and command coverage. git diff --check passed. Next: review PR, verify exact active Mixed Pack exists and test January settlement on staging before authorized deployment.
+
+## 2026-12-22 — ISPL T10 street-cricket format, Phase 1 foundation
+
+Adding ISPL (Indian Street Premier League) T10 as a new format, per the user's
+ISPL T10 Rulebook 2024. Plan: phased build, interactive over-by-over first,
+faithful 50-50 challenge. Full plan in the session's plan file.
+
+**Baseline (clean tree, before any ISPL change).** Deps installed per CLAUDE.md
+(`pip install -r requirements.txt --ignore-installed blinker`, `pip install
+"pytest-asyncio<1"`). `python -m pytest tests/test_sim_match.py
+tests/test_sim_engine.py tests/test_match_dynamics.py tests/test_cipl_approach.py
+tests/test_sim_handler.py --asyncio-mode=auto` → **190 passed, 2 failed**. Both
+failures are pre-existing and unrelated to ISPL: `test_match_dynamics.py::
+test_level_scores_go_to_sixes_before_fours` and `::test_a_replay_swaps_who_bats_
+first_and_carries_the_restrictions` — the super-over `fake_innings` test helper
+in those tests omits the `bat_form`/`bowl_form` kwargs that
+`services/match_dynamics.py::simulate_super_over_innings` now passes
+(`TypeError: ... unexpected keyword argument 'bat_form'`). Verified pre-existing
+by running on the untouched tree. "No new failures" from here means against this
+baseline.
+
+**Completed this step (format foundation).**
+- `services/match_formats.py` — new `FORMATS["ISPL"]` (overs 10, max 2/bowler,
+  powerplay_end 2 = the mandatory bowling PP, death_start 8, `ispl: True`) and
+  aliases ISPL / STREET / STREETCRICKET.
+- `services/ispl_rules.py` — **new**, single source of truth for every ISPL
+  tunable + pure helpers: `is_ispl`, `fifty50_adjustment`/`fifty50_credit_runs`/
+  `fifty50_target_met`/`normalize_fifty50_target` (±50% team extras, .5 rounds
+  down, 1-run/maiden→0), `fifty50_bowler_eligible`/`is_u19` (≤1 prior over, not
+  U19), `nine_run_probability` (conditional upgrade of a six), power-play window
+  helpers (bowling PP 1-2, batting PP 3-9 forced over 9), tape min 1/max 2.
+- `tests/test_ispl_rules.py` — **new**, 17 tests incl. the rulebook's own 50-50
+  worked examples (20→+10, 21→+10, 12→-6, 13→-6, 1/maiden→0). All pass.
+
+Verify: `python -m pytest tests/test_ispl_rules.py --asyncio-mode=auto` → 17
+passed.
+
+**Next step (exact).** Engine hooks in the ISPL over wrapper: (1) tape-ball
+`weight_hook` tilt and (2) post-outcome 6→9 upgrade, in `services/cipl_match.py`
+(and `services/sim_match.py`). First grep `== 6`, `"Six"`, `sixes`, `fours` in
+`services/cipl_match.py`, `services/sim_match.py` and the scorecard renderers to
+confirm `runs=9` flows to batter+team totals and renders, then add the 9-run
+branch. No handlers/commands wired yet; nothing is user-reachable so far.
+
+### ISPL step 2 — special-over engine hooks in the interactive (over-by-over) engine
+
+Added the two per-ball ISPL mechanics to the shared rules module and wired them
+into `services/cipl_match.py` (the /cipl-style Approach engine). The instant
+`/sim` engine (`services/sim_match.py`) is wired in the /sim ISPL step, reusing
+the same helpers.
+
+- `services/ispl_rules.py` — added `maybe_upgrade_six_to_nine(oc, rating,
+  approach, rng)` (6→9 only on a clean legal six off the bat; returns a copy
+  with `runs=9, nine_run=True`), `tape_ball_weight_hook()` (returns a
+  weights→weights hook applying `TAPE_WEIGHT_TILT`), and `TAPE_WEIGHT_TILT`.
+- `services/cipl_match.py`:
+  - import `ispl_rules`; `_ispl = ispl_rules.is_ispl(state)` in `simulate_over`.
+  - `_new_bat_stat()` gains a `"nines"` counter.
+  - tape hook composed into `weight_hook` when `(over_idx+1) in state["tape_overs"]`.
+  - 6→9 upgrade applied right after the drama mix-up (inside the outcome-compute
+    block, using the seeded `_ball_rng` and `batter_adapted` rating).
+  - normal-run branch counts `bs["nines"]` for a 9 (kept OUT of the six tally);
+    strike does NOT swap on a 9 (crowd boundary, no running) — the only odd run
+    value that doesn't rotate.
+  - `_run_text` has a NINE STREET RUNS commentary line.
+
+The six→nine upgrade is gated on `oc.type=="run"`, not an extra, so a six off a
+no-ball/free-hit is never upgraded (keeps the no-ball branches untouched).
+Nothing designates tape overs yet (that's the tape-ball-selection step), so
+`state["tape_overs"]` is empty and the tape hook is dormant until then.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_cipl_approach.py
+tests/test_cipl_drama.py --asyncio-mode=auto` → 142 passed.
+Regression: `... tests/test_sim_match.py tests/test_sim_engine.py
+tests/test_cipl_approach.py tests/test_match_dynamics.py` → 189 passed, 2 failed
+(the same two pre-existing match_dynamics super-over helper failures from the
+baseline; no new failures).
+
+**Next step (exact).** 50-50 over faithful challenge: new `A_PICK_FIFTY50_
+CHALLENGE` action in `services/match_state_store.py` + a `get_next_action` branch
+that raises it after over 5 of each ISPL innings; handler UI in
+`handlers/cipl_play.py`; store `state["fifty50"]`; resolve with
+`ispl_rules.fifty50_adjustment(...)` as team extras after the chosen over, with
+the challenged bowler forced and tape suppressed for that over.
+
+### ISPL step 3 — 50-50 over engine resolution + ISPL match state
+
+The faithful 50-50 resolution now runs in the interactive engine; the UI to
+*capture* the challenge is the next step. `build_cipl_state(..., ispl=True)`
+makes a 10-over Approach match an ISPL match.
+
+- `services/cipl_match.py`:
+  - `build_cipl_state` gains `ispl=False`; when true the state carries
+    `ispl=True`, `match_format="ISPL"`, and the per-innings ISPL decision state
+    `tape_overs=[]`, `fifty50=None`, `batting_pp=None` (ball_format stays "T20"
+    for the ordinary 6-ball over structure).
+  - After an over completes, if it was the designated 50-50 over
+    (`state["fifty50"]["over"] == current_over`), apply
+    `ispl_rules.fifty50_adjustment(over_runs, target)` to `total_runs` and
+    `extras_total` (clamped ≥0), mark it resolved and record
+    over_runs/adjustment/met. Personal batting/bowling figures are untouched.
+  - Tape hook now also excludes the 50-50 over (§59a-iii).
+  - Over summary carries `fifty50` / `tape_ball` / `nines` for the card.
+- `tests/test_ispl_engine.py` — **new**, 7 integration tests driving
+  `simulate_over`: 50-50 met (+10 extras, personal untouched), miss (-6),
+  1-run→0, resolve only on the designated over, 6→9 upgrade (credits batter,
+  nines tally, no strike change, not a six), tape over flagged, tape suppressed
+  on the 50-50 over.
+
+NOTE on the innings break: `tape_overs`/`fifty50`/`batting_pp` must be RESET for
+innings 2 — not yet done (the innings-break reset lives in handlers/cipl_play.py
+transition code, wired in the handler step). The engine reads these keys; a
+fresh innings 2 needs them cleared.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_cipl_approach.py tests/test_cipl_drama.py
+tests/test_batting_milestone_balls.py tests/test_sim_match.py
+--asyncio-mode=auto` → 169 passed.
+
+**Next step (exact).** Batting-powerplay phase effect (over scores as a
+powerplay over when `batting_pp == current_over`), then the interactive handler
+UI in handlers/cipl_play.py: the strategic-timeout 50-50 screen (target + bowler
++ over 6/7/8, forced over 8 if declined), the tape-over toggle on the bowler
+screen (min1/max2, auto-force), and the batting-PP toggle on the batting screen
+(overs 3-9, forced over 9). Reset the ISPL per-innings state at the innings
+break. Then AI decisions, /ispl + /isplbot + /sim ISPL, and surfacing.
+
+### ISPL step 4 — ISPL power-play phase + per-innings reset helper
+
+- `services/cipl_match.py::approach_phase` now treats ISPL specially: overs 1-2
+  (mandatory bowling PP) and the over the batting side takes its batting PP
+  (`state["batting_pp"] == over`) both return "powerplay"; last ~20% is death;
+  else middle. This is the one shared phase definition the engine AND the AI
+  captain read, so a batting-PP over scores and is reasoned about as a PP over.
+- `services/ispl_rules.py::reset_innings_state(state)` clears
+  `tape_overs/fifty50/batting_pp` — call at the innings break and at each sim
+  innings start.
+- `tests/test_ispl_engine.py` +2 tests (phase, reset). Full file: 9 passed.
+
+**Status / remaining Phase 1 work.** The ISPL *rules engine* is complete and
+tested for the interactive (over-by-over) path: format, tape-ball physics, nine
+street runs, the faithful 50-50 resolution, and the ISPL power play all work in
+`services/cipl_match.py` and are covered by `tests/test_ispl_rules.py` (20) and
+`tests/test_ispl_engine.py` (9). What remains is the *surfacing* layer, which is
+large and forks by surface:
+  1. Interactive handler UI in `handlers/cipl_play.py` (7.6k lines, shared with
+     live ranked /cipl): three new decision screens (50-50 strategic timeout;
+     tape-over toggle on the bowler screen; batting-PP toggle on the batting
+     screen), their Mini App parity, resume/recovery and callback routing, plus
+     the innings-break reset call. This is the bulk of the interactive work.
+  2. AI ISPL decisions (shared by /isplbot and /sim).
+  3. `/ispl` + `/isplbot` command entry points (model: letsplay.py / lpbot.py).
+  4. `/sim ISPL` (port the per-ball hooks + 50-50 forced-bowler/resolution into
+     the separate `services/sim_match.py` loop).
+  5. Over-card / scorecard surfacing of the special-over results.
+
+### ISPL step 5 — the special-over decision layer (pure, pre-UI)
+
+The server-side rules for the three interactive ISPL decisions, ready for the
+handler to drive. All pure (no Telegram/DB) and fully tested.
+
+- `services/match_state_store.py` — four new actions: `A_PICK_F50_OVER`,
+  `A_PICK_F50_BOWLER`, `A_PICK_TAPE_OVER`, `A_PICK_BATTING_PP`.
+- `services/cipl_picks.py` — four new pick kinds with validation + apply:
+  `PICK_F50_OVER` (0 = decline, else over 6/7/8), `PICK_F50_BOWLER` (roster id),
+  `PICK_TAPE_OVER` (0/1), `PICK_BATTING_PP` (0/1), plus `ISPL_PICK_SIDE` saying
+  which captain owns each. Declining the 50-50 writes the forced over-8
+  challenge with no bowler choice; a forced tape over / forced over-9 batting PP
+  cannot be declined.
+- `services/ispl_rules.py` — flow helpers used by BOTH the handler and the AI so
+  a bot and a human get identical choices: `fifty50_due` (offered once, at the
+  start of over 6), `fifty50_eligible_bowlers` (can bowl, not U19, ≤1 over),
+  `fifty50_selectable_overs`, `declined_fifty50`, `is_fifty50_over`, `tape_due`
+  ("forced"/"optional"/None, never on the 50-50 over, forced on the last over
+  that can still carry the mandatory tape), `batting_pp_due` ("forced" on over
+  9), and decline memories so a resume does not re-prompt in the same over.
+
+**Design note.** The 50-50 target is fixed at the rulebook minimum of 16. The
+bonus/penalty is ±50% of the over's runs *regardless of the target*, so naming a
+higher target is strictly worse for the batting side — it cannot pay more. The
+engine still takes an arbitrary target, so a target picker can be added later
+without touching the engine; fixing it keeps the challenge to two taps
+(which over, which bowler).
+
+- `tests/test_ispl_picks.py` — **new**, 16 tests over the flow helpers and
+  pick validation/apply.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_cipl_approach.py
+tests/test_cipl_impact_player.py tests/test_captain_review.py
+--asyncio-mode=auto` → 182 passed.
+
+**Next step (exact).** Handler UI in `handlers/cipl_play.py`. The per-over
+transitions are explicit in `submit_pick` (PICK_BOWLER → A_PICK_BOWL_APPROACH →
+_prompt_bowl_approach, etc.), so add: (a) prompt builders `_prompt_f50_over`,
+`_prompt_f50_bowler`, `_prompt_tape_over`, `_prompt_batting_pp`; (b) callbacks
+`cipl_f50over_callback` etc. via the existing `_run_pick_callback` +
+`_pick_from_callback` (`cipl_<x>_<mid>_<value>`); (c) `submit_pick` branches for
+the four kinds; (d) `_pick_actor_error` must honour `ISPL_PICK_SIDE`; (e) the
+over-start path (`_prompt_bowler`) must first offer the 50-50 timeout when
+`ispl_rules.fifty50_due(state)`, and on the 50-50 over force the challenged
+bowler instead of asking; (f) call `ispl_rules.reset_innings_state` at the
+innings break. Then AI (bot_captain), /ispl + /isplbot, /sim ISPL, surfacing.
+
+### ISPL step 6 — AI decisions for the special overs (also the timeout defaults)
+
+`services/ispl_ai.py` — **new**, pure heuristics over the match state, returning
+exactly the values `services/cipl_picks.validate` accepts, shared by three
+callers so they can never disagree: the AI captain in `/isplbot`, the instant
+sim, and the live handler's **timeout defaults** (a captain who doesn't answer
+"tape ball?" must not forfeit a match — the clock applies the AI's choice, the
+same no-fine treatment the new-batsman pick already gets).
+
+- `choose_fifty50_bowler` — the weakest eligible bowler; None if nobody is.
+- `choose_fifty50_over` — earliest selectable over, or 0 (decline) when there is
+  nobody worth challenging; declining concedes the forced over-8 challenge.
+- `choose_tape_over` — compulsory when forced, else spends it on a pace bowler
+  in the powerplay.
+- `choose_batting_pp` — compulsory on over 9, else takes it once set (holds it
+  at 3+ down early).
+
+`tests/test_ispl_picks.py` +5 tests, including one that walks overs 1-10 and
+asserts every AI choice passes `validate()` — the property the timeout path
+depends on. 21 passed.
+
+### ISPL step 7 — interactive handler UI (the three special-over screens)
+
+The decision layer from step 5 is now driven by the live Approach handler, so a
+human captain actually sees and taps the ISPL choices in `/cipl`-style matches.
+
+- `handlers/cipl_play.py` — new ISPL section (after `_prompt_bat_approach`):
+  - Prompt builders `_prompt_f50_over`, `_prompt_f50_bowler`, `_prompt_tape_over`,
+    `_prompt_batting_pp`, each following the house pattern — bot-owned turns are
+    answered instantly with no keyboard and no timer, human turns render the
+    rows, `_edit_action_message`, then `_mark_prompt_delivered` (which sets
+    `next_action` and arms the inactivity clock). ISPL prompts always render in
+    chat: the Mini App has no screens for them yet.
+  - Flow glue `_ispl_before_over` / `_ispl_after_bowler` /
+    `_ispl_after_bowl_approach` inserted at the three seams of the per-over
+    chain, so the ISPL order is: over start → (50-50 strategic timeout before
+    over 6) → (challenged bowler forced on the 50-50 over) → bowler pick →
+    tape ball? → bowling plan → batting power-play? → batting plan → over.
+  - `_ispl_advance` resumes exactly where the chain was interrupted, so answering
+    a special-over prompt never re-asks an earlier one or skips a later one.
+  - `_ispl_auto` applies `services/ispl_ai` on timeout — no fine, no forfeit,
+    the same treatment the new-batsman pick gets.
+  - `_idle_actor` / `_pick_actor_error` / `_APP_TURN_TEXT` extended so the right
+    captain is named as on the clock and the wrong captain gets a clear refusal.
+  - Four callbacks: `cipl_f50over_callback` (`cipl_f50ov_`),
+    `cipl_f50bowler_callback` (`cipl_f50bw_`), `cipl_tape_callback`
+    (`cipl_tape_`), `cipl_battingpp_callback` (`cipl_bpp_`).
+- `bot.py` — registers those four `CallbackQueryHandler`s.
+- `services/cipl_match.py` — calls `ispl_rules.reset_innings_state` at the
+  innings break, so the second innings starts with its own 50-50 challenge, its
+  own tape-ball quota and its own batting power-play.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_cipl_approach.py
+tests/test_cipl_impact_player.py tests/test_cipl_no_rewind.py
+tests/test_match_stall_recovery.py tests/test_saved_matches.py
+--asyncio-mode=auto` → **253 passed**, 0 failed.
+
+**Next step (exact).** End-to-end interactive flow test modelled on
+`tests/test_bot_match_flow.py` (fake state store + fake Telegram bot, real
+`handlers.cipl_play` functions): assert the full ISPL chain stops at each human
+prompt and never runs the over early, that the bot answers its own side with no
+keyboard and no armed timer, and that the timeout path applies the AI default.
+Then `/ispl` + `/isplbot` entry points, `/sim ISPL`, and card surfacing.
+
+### ISPL step 8 — end-to-end flow test (and two bugs it caught)
+
+`tests/test_ispl_flow.py` — **new**, 16 tests. Modelled on
+`tests/test_bot_match_flow.py`: the real `handlers.cipl_play` functions run
+against a fake state store and a fake Telegram bot, so the wiring under test is
+the shipped code. It asserts the four properties the chain must have: it stops
+at whichever link the human owns and never bowls the over early; AI-owned links
+are answered instantly with no keyboard and no armed timer; answering a tactical
+turn resumes exactly where the chain was interrupted; and an unanswered turn is
+settled by the AI's choice rather than a fine or a forfeit. Also covers the
+rulebook edges from the handler's side — the timeout is offered once and only at
+over 6, declining forces over 8 with no bowler pick, the challenged bowler is put
+on without asking, the 50-50 over is never a tape over, forced links cannot be
+declined, and the wrong captain cannot answer.
+
+**Two bugs found and fixed in `handlers/cipl_play.py`.** The bot's own bowling
+path does not go through `submit_pick`, so it bypassed both ISPL seams:
+
+- `_bot_take_the_ball` went straight to the bowling plan, so **no tape-ball over
+  was ever designated when the AI was bowling** — the mandatory tape over of
+  §59a simply never happened in a `/isplbot` innings.
+- the `_bot_bowls` branch of `_prompt_bowl_approach` went straight to the
+  batting plan, so **the human batting captain was never offered the batting
+  powerplay** when the AI was bowling.
+
+Both now call the same `_ispl_after_bowler` / `_ispl_after_bowl_approach` gates
+the human path uses. Verified by `git stash` of the handler: with the fix
+reverted, exactly the two tests covering those paths fail
+(`test_the_bot_bowling_still_bowls_its_mandatory_tape_over`,
+`test_the_bot_answers_its_own_tactical_turns_instantly`) and the other 14 pass.
+
+*Test-harness note.* `cipl_match.balls_bowled` is derived from `current_over`,
+so a test that fast-forwards the over counter must assert `current_ball == 0`,
+not `balls_bowled == 0`, to mean "this over has not started".
+`cipl_picks.validate(state, next_action, kind, value)` **raises** on a bad pick,
+it does not return `(ok, msg)`.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_ispl_flow.py tests/test_bot_match_flow.py
+tests/test_cipl_approach.py tests/test_cipl_impact_player.py
+tests/test_cipl_no_rewind.py tests/test_match_stall_recovery.py
+tests/test_saved_matches.py --asyncio-mode=auto` → **276 passed**, 0 failed.
+
+**Next step (exact).** `/ispl` and `/isplbot` entry points. Model `/ispl` on
+`handlers/letsplay.py` (own squads, human vs human) and `/isplbot` on
+`handlers/lpbot.py`, both launching `cipl_match.build_cipl_state(..., overs=10,
+ispl=True)`. Then `/sim ISPL` (port the per-ball hooks and the 50-50 resolution
+into `services/sim_match.py` — note its `_new_bat_stat` needs `nines` and its
+`runs % 2 == 1` strike swap needs the same nine-run guard the Approach engine
+got), then over-card/scorecard surfacing of `fifty50` / `tape_ball` / `nines`,
+then docs and a final regression against the recorded baseline.
+
+### ISPL step 9 — /ispl and /isplbot
+
+Neither command is a new flow. Both open the existing Lets Play flows with one
+switch set, so the invitation, roster checks, pitch, toss, lineup cards,
+over-by-over board, Mini App bridge, saving and resuming all behave exactly as
+they already do:
+
+- `handlers/ispl.py` — **new**, the two entry points. `/ispl` (alias
+  `/streetcricket`) → `letsplay_handler(street=True)`; `/isplbot` (alias
+  `/isplb`) → `lpbot_handler(street=True)`. The module docstring is the short
+  statement of the format for whoever reads it next.
+- `handlers/letsplay.py` — `letsplay_handler` takes `street=False`; when set the
+  length is the rulebook's ten overs and no format token is parsed off the
+  command. New `is_ispl_draft(draft)` (a draft carries `ball_format == "ISPL"`),
+  used by `draft_format_label`, the lineup and toss cards, and `_launch_match`,
+  which passes `ispl=True` to `build_cipl_state`.
+- `handlers/lpbot.py` — `lpbot_handler` takes `street=False`: same guards, ISPL
+  draft, ISPL heading and a `STREET_RULES_LINE` so a first-time captain knows
+  what they are about to be asked. Its rematch button routes `mode == "ispl"`.
+- `handlers/botlevel.py` — the difficulty prompt's `"ispl"` mode restarts
+  `/isplbot`, and `length_banner` names the format.
+- `handlers/cipl_play.py` — `_rematch_row` returns `botmatch_again_ispl` for an
+  ISPL state (checked before `is_letsplay`, which an /ispl match also is).
+- `services/cipl_match.py` — `format_label` names ISPL rather than "10 Overs".
+- `bot.py` — registers both commands and publishes them in the slash menu.
+- `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (new section 29 + Contents) and
+  the rebuilt `docs/Match-Types-Guide.pdf` (`python tools/make_match_guide.py`,
+  which `tests/test_match_guide.py` enforces).
+
+**The Match row's `ball_format` is deliberately left at T20.** ISPL overs are
+ordinary six-ball overs; the street rules live on the match state
+(`ispl: True`), which is what every resume path reads. Nothing downstream has to
+learn a new `ball_format` value.
+
+- `tests/test_ispl_commands.py` — **new**, 10 tests pinning the whole chain:
+  command → handler (with `street=True`) → draft (recognised, labelled, ten
+  overs) → state (ISPL, six-ball overs, 2 overs a bowler, empty street slate) →
+  rematch button. A break anywhere in it is silent — the match would simply play
+  as an ordinary ten-over Lets Play — so it is worth pinning at every link.
+
+Verify: `python -m pytest tests/test_ispl_rules.py tests/test_ispl_engine.py
+tests/test_ispl_picks.py tests/test_ispl_flow.py tests/test_ispl_commands.py
+tests/test_match_guide.py tests/test_letsplay_*.py tests/test_lpmulti.py
+tests/test_bot_match_flow.py tests/test_cipl_approach.py --asyncio-mode=auto`
+→ **284 passed**, 0 failed.
+
+**Pre-existing failures confirmed around this step** (verified by
+`git stash push -u`, i.e. with all of this work removed):
+
+- `tests/test_match_summary_delivery.py` — 4 failures
+  (`test_the_match_analysis_file_is_sent_too` and three siblings). Fail alone
+  and with the tree clean.
+- `tests/test_bot_menu_commands.py` — 2 failures, both pre-existing:
+  `test_every_registered_command_is_published_somewhere` lists 26 unrelated
+  admin commands, and `test_every_scope_fits_telegrams_limit` reports the
+  private slash menu **already over Telegram's 100-command ceiling (101)**
+  before this work. ⚠️ **Publishing `/ispl` and `/isplbot` takes it to 103**, so
+  `bot._clamped` drops three entries off the tail of the DM menu instead of one
+  (currently the `fantasy*` block). The commands themselves work everywhere —
+  only their slash-menu listing is affected. Deciding what to unpublish is a
+  product call, so it was left alone rather than quietly trimmed.
+
+**Next step (exact).** `/sim ISPL`: add the token to the `/sim` resolver
+(`handlers/sim.py`) and port the per-ball and per-over hooks into
+`services/sim_match.py` — `nines` in its `_new_bat_stat` (~line 163), the
+nine-run guard on its `runs % 2 == 1` strike swap (~line 843), the tape-ball
+weight hook, and the 50-50 forced bowler + resolution, with
+`services/ispl_ai.py` making all four decisions. Then surface `fifty50` /
+`tape_ball` / `nines` on the over card and the scorecard.
+
+### ISPL step 10 — /sim ISPL
+
+`/sim ISPL` (and `/sim street`) now plays the street rules. The instant sim is a
+**separate engine** from the Approach one, so the rules had to be ported into
+`services/sim_match.py` rather than shared — but the *decisions* are shared:
+
+- `simulate_innings` builds a small `street` dict per innings (the slice of
+  state the shared helpers read: `bowl_xi`, `bowl_stats`, `current_bowler`,
+  `current_over`, `total_wickets`, `tape_overs`, `fifty50`, `batting_pp`). Per
+  innings **is** the reset the rulebook wants, so there is nothing to clear.
+- The AI's four calls go through `services.ispl_ai` → **`cipl_picks.apply`**,
+  the same application path a human tap takes in `/ispl`, so the two surfaces
+  cannot drift. `_street_before_over` runs the strategic timeout and returns the
+  challenged bowler; `_street_after_bowler` makes the tape-ball and batting
+  power-play calls once the bowler is known.
+- The challenged bowler is forced onto the 50-50 over **only if BowlerManager
+  still has them eligible** — the quota and the no-consecutive-overs rule win,
+  and the over is still a 50-50 with somebody else bowling it, exactly as the
+  live handler behaves.
+- The tape-ball tilt is composed onto the ball hook **before** the drama
+  overlay, which must stay last.
+- `maybe_upgrade_six_to_nine` is applied **after** `_normalize_outcome`, or the
+  nine would be clamped back to a six. `nines` added to `_new_bat_stat`; a nine
+  is not counted as a six; and the `runs % 2 == 1` strike swap is guarded, since
+  a nine is odd but nobody ran it.
+- The 50-50 resolves at the end of its over on **`total_runs - over_runs_before`**
+  — the team total's movement, extras included (§59b) — not on the bowler's
+  figures, which exclude byes and leg byes.
+
+**The swing gets its own extras key.** `extras["fifty50"]` (signed), counted in
+`extras_total` and rendered as `50-50 +8` / `50-50 -4` in the card's extras
+detail. Folding it into `legbyes` would have been a lie; giving it a key keeps
+the innings total reconciling (`batter runs + extras_total == runs`, asserted
+over 50 innings) while naming what it is. The key is absent in every other
+format, so those cards are byte-identical.
+
+`render_innings_card` also shows `9s:` for a batter with nines, and
+`simulate_innings` returns a `street` record (`fifty50`, `tape_overs`,
+`batting_pp`) — ISPL only.
+
+- `tests/test_ispl_sim.py` — **new**, 15 tests over 25 seeded matches (50
+  innings): the tape quota (1-2, mandatory one bowled, never the 50-50 over),
+  the 50-50 window/target/settlement arithmetic, the challenged bowler actually
+  bowling it, the swing being extras and nobody's personal figures, the power
+  play inside its window, nines occurring under the tuned ceiling and never
+  counted as sixes, the innings total reconciling, **and that plain T20/T10 sims
+  are untouched** (no `street`, no `fifty50` extras, no nines, same seeded
+  result) — the hooks sit in the shared ball loop, so that last one matters.
+
+Docs: `/sim ISPL` added to `handlers/sim.py`'s usage and docstring, to
+`BOT_COMMANDS.md`, and to sections 13 and 29 of the match guide (PDF rebuilt).
+
+Verify:
+- `python -m pytest tests/test_ispl_*.py tests/test_sim_long.py
+  tests/test_match_guide.py --asyncio-mode=auto` → **139 passed**, 0 failed.
+- Baseline check: `python -m pytest tests/test_sim_match.py
+  tests/test_sim_engine.py tests/test_sim_handler.py tests/test_match_dynamics.py
+  tests/test_cipl_approach.py --asyncio-mode=auto` → **190 passed, 2 failed** —
+  exactly the baseline recorded at the start of this work (the two
+  `test_match_dynamics.py` failures, `fake_innings() got an unexpected keyword
+  argument 'bat_form'`).
+
+**Next step (exact).** Surfacing in the over-by-over game: `services/cipl_match.py`
+already puts `fifty50` / `tape_ball` / `nines` on its over-summary dict, but
+`handlers/cipl_play.py`'s over card does not render them yet, and neither does
+the innings scorecard. Add: a tape-ball marker and a 50-50 line (target, runs,
+the ± swing) to the over card, `9s` beside `4s`/`6s` on the batting scorecard,
+and the street record to the end-of-match summary. After that, Phase 1 is done;
+Phase 2 onwards (`/cispl` franchise squads, `/isplrank`, `/isplstats`,
+`/ispltour`, graphics) is untouched by design.
+
+### ISPL step 11 — surfacing the special overs (Phase 1 complete)
+
+The rules were only half the feature: a 50-50 that moves the score, a tape-ball
+over and a nine into the crowd all have to be *visible*, or ISPL plays like an
+ordinary ten-over match with inexplicable numbers.
+
+- `handlers/cipl_play.py` — new `_ispl_over_lines(state, summary)`, spliced into
+  `_render_over_summary` right after the over's runs so the swing is read before
+  the adjusted score below it. One line per thing that actually happened: the
+  tape-ball over, `NINE STREET RUNS ×n`, and the 50-50 hit/miss with the bowler
+  challenged, the over's runs, the target and the ± swing. A 1-run over or a
+  maiden adds the line explaining why nothing changed. Nothing is printed in a
+  non-ISPL match, and nothing for an over that had none. Player names are
+  escaped (tested).
+- `handlers/cipl_play.py::_bat_line` — `2×9` beside `2×4` and `1×6`, only for a
+  batter who has hit one.
+- `services/cipl_match.py` — `_SYM[9] = "9️⃣"` so a nine reads as a boundary in
+  the over timeline instead of a bare `9`.
+- `services/match_webapp_service.py` — `nines` on the Mini App scorecard row
+  (only when non-zero), and a `9s` column in the saved text scorecard, added
+  **only for an innings that had nines** so every other archived card keeps its
+  existing fixed-width layout.
+
+**One correctness fix found while doing this.** `state["over_runs"]` (the
+per-over series) is recorded *before* the 50-50 resolves, so an ISPL innings'
+series no longer summed to the team total — and both the power-play tally
+(`cipl_match` ~line 1868) and the second-innings comparison read that series.
+The swing now lands on that over's entry, while `summary["over_runs"]` and the
+`fifty50` record keep the **raw** figure the challenge was judged on, which is
+what the card must show.
+
+- `tests/test_ispl_cards.py` — **new**, 16 tests. Unit tests for each card line
+  (including HTML escaping and the non-ISPL silence), the batting line, the text
+  scorecard's conditional column, and — the one that matters most —
+  `EndToEndCardTests`, which bowls a real over through the real engine and
+  renders it with the real card. The engine writes these facts under one set of
+  names and the card reads them under another; a rename on either side breaks
+  the feature silently, since the match still plays correctly and simply says
+  nothing.
+
+Verify:
+- `python -m pytest tests/test_ispl_*.py tests/test_cipl_*.py
+  tests/test_bot_match_flow.py tests/test_saved_matches.py
+  tests/test_match_stall_recovery.py tests/test_match_guide.py
+  tests/test_sim_match.py tests/test_sim_engine.py tests/test_sim_handler.py
+  --asyncio-mode=auto` → **446 passed**, 0 failed.
+- `python -m pytest tests/test_*scorecard*.py --asyncio-mode=auto` →
+  **223 passed**, 0 failed.
+
+## ISPL Phase 1 — done
+
+A player can now play a complete, rules-faithful ISPL T10 three ways: `/ispl`
+against another player, `/isplbot` against the AI, and `/sim ISPL` instantly.
+The 50-50 over, the tape-ball over, the nine street runs and the tactical power
+play all work end to end, in both engines, with the AI making every call it owns
+and the clock never costing anyone a match over a tactical toggle.
+
+**Deferred by design** (the plan's later phases, untouched): `/cispl` franchise
+squads + tennis-ball ratings, `/isplrank`, `/isplstats` (nine-run leaderboard,
+50-50 success %, tape-ball specialists), `/ispltour` + the Monthly Street
+Cricket Championship, and ISPL-specific match-summary graphics.
+
+**Known, pre-existing, not caused by this work** (all verified with
+`git stash push -u`):
+- `tests/test_match_dynamics.py` — 2 failures (`fake_innings() got an unexpected
+  keyword argument 'bat_form'`, `services/match_dynamics.py:370`).
+- `tests/test_match_summary_delivery.py` — 4 failures.
+- `tests/test_bot_menu_commands.py` — 2 failures; one of them is that the
+  private slash menu is over Telegram's 100-command ceiling. It was at 101
+  before this work; publishing `/ispl` and `/isplbot` makes it 103, so
+  `bot._clamped` drops three entries off the tail of the DM menu rather than
+  one. **This needs a product decision about what to unpublish** — the commands
+  all still work, it is only the DM slash-menu listing that is clamped.
+
+---
+
+## 2026-12-23 — ISPL Phase 2: the franchise league `/cispl` + tennis-ball ratings
+
+### Completed
+
+**Phase 2 (franchise league) and Phase 2b (tennis-ball ratings) are done.**
+`/cispl` (alias `/challengeispl`) starts an ISPL franchise match: pick one of
+six street franchises, pick an XI from its squad, play ten overs under the
+Phase 1 street rules. The squads ship with the bot — **no admin seeding and no
+DB migration**.
+
+#### How the squads work (the one design decision worth knowing)
+
+Every other Challenge League needs a `ChallengeLeague` row, `ChallengeTeam`
+rows and a `ChallengePlayer` row per squad member, typed in on the website. ISPL
+ships with the game, so that would mean `/cispl` answering "No players are
+configured" on a fresh deployment. `/cdraft` already solved this: its drafted
+cards wear a `ChallengePlayer`'s surface (`cdraft_service.DraftCard`) and the
+whole league flow runs on them with no throwaway rows. ISPL franchises use the
+same pattern — `services/ispl_league.SquadCard`.
+
+The six squads are drawn **together** from `player_cache.get_all_active()`, each
+with a seed derived from its own name:
+
+- 14 per franchise (5 BAT · 2 WK · 3 AR · 4 BOWL) — always a legal street XI
+  (a keeper, five bowling options for ten overs at two an over).
+- **No player turns out for two franchises.**
+- **Banded picking**: each role's eligible cards are rating-sorted and split
+  into as many bands as there are slots, one drawn per band. So nobody takes the
+  top eleven and nobody is left the dregs — measured spread between the best and
+  worst squad average is under 6 rating points.
+- Only the **highest-rated edition** of a cricketer is eligible, so a squad
+  cannot field the same player three times.
+- **Stable**: the same catalogue always draws the same squads, so a franchise
+  means something. The catalogue growing is the only thing that moves them.
+- Drawn once per draft and **cached on the draft** (`draft["ispl_squads"]`), so
+  both captains, a re-render and the Impact Player bench all see the same
+  fourteen names.
+
+#### Tennis-ball ratings (Phase 2b)
+
+A small, bounded adjustment applied in **every** ISPL match (`/ispl`,
+`/isplbot`, `/cispl`, `/sim ISPL`), to what the engine reads only:
+
+| | delta |
+|---|---|
+| Pace / seam / medium | `bowl_rating` **+5** |
+| Spin (any) | `bowl_rating` **−4** |
+| `bat_rating` ≥ 80 | `bat_rating` **+4** |
+| `bat_rating` ≤ 60 | `bat_rating` **−3** |
+
+Capped at `STREET_MAX_DELTA = 6.0`. **Printed card ratings are preserved** as
+`card_bat_rating` / `card_bowl_rating`, exactly as
+`tournament_dynamics.apply_snapshot_to_xi` does it. Idempotent (`street_rated`
+flag), so a resumed match cannot be adjusted twice. The XI picker shows
+`ispl_rules.street_profile(...)` per pick (🎾 Tape-ball specialist / 💥 Power
+hitter / 🧊 Built for the hard ball).
+
+**Gotcha found and fixed**: the two engines read two different names for the
+same number — `cipl_match` reads `bat_rating`/`bowl_rating`, `sim_match` reads
+`batting_rating`/`bowling_rating` that its own `_adapt_player` derives *before*
+any hook runs. Applying only to the first pair left the sim completely
+unaffected (verified: `bowl_rating` moved to 89, `bowling_rating` stayed 84).
+`apply_street_ratings` now moves whichever of the two names a dict carries.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `services/ispl_league.py` | **New.** Franchises, branding, the squad draw, `SquadCard`, `squad_cards(draft, side)`, `best_xi_ids`, `is_ispl_league`, `squads_for_draft`. |
+| `services/ispl_rules.py` | **New section** at the end: the tennis-ball rating layer — `bowling_family`, `street_bat_delta`, `street_bowl_delta`, `street_profile`, `apply_street_ratings`, and the `STREET_*` tunables. |
+| `handlers/challenge.py` | `ispl` in `BUILT_IN_CHALLENGE_LEAGUES` / `BUILT_IN_CHALLENGE_TEAMS`; new `is_street_draft(draft)`; ISPL branch in `inline_squad_cards` and `_inline_saved_order`; franchise branding in `_team_short_code` / `_team_emoji`; ISPL branch in `_league_squad_sizes` (**without it the AI opponent reads every franchise as empty and `/ciplbot ispl` reports a configuration problem that does not exist**); street profile on the XI picker's batting-order lines via new `_street_note`. |
+| `handlers/cipl_play.py` | Imports `ispl_league`; new `_street_match(draft)`; an ISPL challenge is forced to **ten overs, T20 engine, no ODI settings** at the Match-row site; `build_cipl_state(..., ispl=_street_match(draft))`. |
+| `services/cipl_match.py` | `build_cipl_state` now assigns `state = {...}` and, for ISPL, applies the tennis-ball ratings to both XIs **and both benches** before returning. |
+| `services/sim_match.py` | Applies the tennis-ball ratings to `batting_order` and `bowling_adapted` in the ISPL branch. |
+| `tests/test_ispl_league.py` | **New**, 34 tests. |
+| `tests/test_match_guide.py` | `cispl` added to the `DYNAMIC` regex — like `/cipl` and `/cbbl` it is served by the Challenge League regex `MessageHandler`, not a literal `CommandHandler`. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/cispl` rows, the franchise table, the tennis-ball rating table. |
+
+### Franchise names — needs the user's decision, works either way
+
+The rulebook PDF is a laws document and **does not name the franchises**. A web
+search confirmed the six inaugural (2024) **cities** — Mumbai, Chennai,
+Bengaluru, Kolkata, Hyderabad, Srinagar — and some names (*Chennai Singams*,
+*Tiigers of Kolkata*, *Majhi Mumbai*) but no authoritative list of all six exact
+names; the league has since grown to eight teams. Rather than ship half-guessed
+third-party trademarks, the names are **CMU-original nicknames on the confirmed
+cities**, in one constant list (`ispl_league.TEAM_NAMES` + `TEAM_META`) that can
+be swapped for the real ones in one edit. Codes: MUG, CHS, BTB, KOA, HYS, SRC.
+
+### Test results
+
+```
+pytest tests/test_ispl_league.py --asyncio-mode=auto          → 34 passed
+pytest tests/test_ispl_*.py --asyncio-mode=auto               → 141 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto          → 9 passed
+```
+
+Squad-draw invariants checked directly against a 300-card synthetic catalogue:
+six 14-player squads, role shape exact, zero shared players, draw stable across
+runs, best-to-worst average spread 2.1 rating points.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Unchanged from the Phase 1 entry, re-verified by `git stash push -u`:
+
+- `tests/test_match_dynamics.py` — 2 failures,
+  `fake_innings() got an unexpected keyword argument 'bat_form'` at
+  `services/match_dynamics.py:370`.
+- `tests/test_match_summary_delivery.py` — 4 failures.
+- `tests/test_bot_menu_commands.py` — 2 failures. The private slash menu was
+  **already at 101 entries**, over Telegram's 100 ceiling, before any ISPL work.
+  Publishing `/ispl` + `/isplbot` takes it to 103, so `bot._clamped` drops three
+  entries off the tail of the DM menu instead of one. `/cispl` is **not**
+  published to the menu (it is a regex command like `/cipl`), so Phase 2 does
+  not make this worse. **Still needs a product decision on what to drop.**
+
+### The exact next implementation step
+
+**Phase 3 — ranked ISPL (`/isplrank`).** Make completed ISPL matches feed the
+ranked ladder and add the `/isplrank` view. Start by reading how `/cmrank` (or
+whatever the existing ranked command is) decides a match is ranked — grep for
+the ranked-ladder write in `services/` and find where a finished `/cipl` match
+is recorded — then decide whether ISPL gets its own ladder or a format column on
+the existing one. The ISPL match state already carries `ispl: True` and
+`match_format: "ISPL"`, so the format is identifiable at completion without any
+new plumbing.
+
+---
+
+## 2026-12-23 — ISPL Phase 3: the street ladder `/isplrank`
+
+### Completed
+
+**Phase 3 is done.** `/isplrank` (aliases `/streetrank`, `/isplladder`) is a
+**second, format-specific ranked ladder** for street cricket, beside `/rank`'s
+all-formats one.
+
+#### The first thing to know
+
+**ISPL matches already fed the main ranked ladder before this phase.** `/ispl`
+is `TYPE_LETSPLAY` and `/cispl` is `TYPE_CIPL`, both already in
+`post_match.py`'s allowed set, and ten overs clears
+`ranked_service.MIN_RANKED_OVERS = 5`. So nothing had to be added for that, and
+nothing about `/rank` changed. An ISPL match now rates on **both** ladders.
+
+#### What was built
+
+- `models.IsplLadder` (`ispl_ladder` table) — one row per captain, with its own
+  monthly season, plus the three street columns the all-formats ladder cannot
+  hold: `nines`, `fifty50_called`, `fifty50_won`. **No migration script
+  needed**: `database._create_missing_tables()` creates any newly mapped table
+  on start-up.
+- `services/ispl_rank_service.py` — **the Elo maths is not duplicated.**
+  `expected_score`, `k_factor`, `rating_delta`, `soft_reset`,
+  `pair_gain_multiplier`, `PAIR_DAILY_CAP` and `_pair_games_recent` are all
+  imported from `ranked_service`, so a change to the rating algorithm lands on
+  both ladders and they cannot drift. What is local: the street divisions
+  (same bands, street names), the eligibility rules, and the street figures.
+- `handlers/isplrank.py` — `/isplrank`, `/isplrank board`, `/isplrank @user`.
+- `post_match.py` — rates the street ladder beside the main one, and
+  `render_card` gained a 🎾 Street ladder line (plus nines and 50-50 lines).
+
+#### Two judgement calls worth keeping
+
+1. **A forced over-8 50-50 is not counted as a call.** Over 8 is compulsory
+   when the captain declines (§59b-iii), so counting it would credit a captain
+   for a decision the rulebook made for them, and would make the success rate
+   meaningless. `ispl_rules.declined_fifty50` already stamps `forced: True`, so
+   `street_figures` filters on it.
+2. **`street_figures` is keyed on a captain's user id, not on a side.** The
+   engine *swaps* `bat_team_id` and `bowl_team_id` at the innings break, so in a
+   finished state "the batting side" is whoever chased. `inn1_bat_team_id` is
+   the one stable record of who batted first.
+
+### Bug found and fixed in the Phase 1 engine
+
+**The first innings' 50-50 record was destroyed at the innings break.**
+`end_first_innings` archives `inn1_bat_stats`, `inn1_bowl_stats` and the rest,
+but the ISPL per-innings reset (`ispl_rules.reset_innings_state`) ran straight
+after and wiped `fifty50`, `tape_overs` and `batting_pp` with nothing archived.
+So the first innings' 50-50 was unrecoverable once the chase began — which the
+street ladder, the stat boards (Phase 4) and the match summary all need.
+`end_first_innings` now writes `inn1_fifty50`, `inn1_tape_overs` and
+`inn1_batting_pp` **before** the reset. Pinned by
+`test_ispl_rank.py::StreetFigureTests::test_a_first_innings_record_survives_the_innings_break`.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplLadder`. |
+| `services/ispl_rank_service.py` | **New.** Divisions, eligibility, `street_figures`, `apply_result`, `get_row`, `leaderboard`, `rank_of`. |
+| `handlers/isplrank.py` | **New.** The card and the board. |
+| `services/cipl_match.py` | `end_first_innings` archives the first innings' ISPL record before the per-innings reset (**the bug above**). |
+| `services/post_match.py` | Rates the street ladder; `render_card` shows it. |
+| `bot.py` | `CommandHandler(["isplrank", "streetrank", "isplladder"], ...)`. **Deliberately NOT published to `BOT_MENU_COMMANDS`** — the DM slash menu is already over Telegram's 100-entry ceiling (see the known-bugs note), so adding to it would drop another entry off the tail. The command works; it is just not in the menu. |
+| `tests/test_ispl_rank.py` | **New**, 40 tests. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/isplrank` rows and a "The street ladder" section. |
+
+### Test results
+
+```
+pytest tests/test_ispl_rank.py --asyncio-mode=auto                → 40 passed
+pytest tests/test_ispl_*.py + ranked/post-match/season/guide suites → 300 passed
+```
+
+End-to-end on a throwaway sqlite DB (`DATABASE_URL=sqlite:///tmp...`,
+`database.init_db()`): the `ispl_ladder` table was created with no migration,
+three real matches rated, and the street figures landed on the right captains
+across the innings swap — Ava 6 nines and 3/3 on her own calls, Ben 3 nines and
+0/0 because his only 50-50 was the forced over 8.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Re-verified this session by running the failures in a `git worktree` at
+`a05be7b` (the commit before Phase 2) — **all five fail there identically**:
+
+- `tests/test_match_dynamics.py` — 2 failures (`fake_innings() ... 'bat_form'`).
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`.
+- `tests/test_cipl_death_benchmark.py::DramaIdentityTests::test_audited_drama_sources_and_configuration_unchanged`
+  — a source-hash audit failing on `engine/pressure_engine.py`, which no ISPL
+  work has touched.
+- `tests/test_auction_focus.py::TheCommandSetIsRealTests::test_every_dedicated_auction_command_is_allowed`
+  — about `handlers/auction.py`.
+- Plus `tests/test_match_summary_delivery.py` (4) and
+  `tests/test_bot_menu_commands.py` (2), as recorded in the Phase 1 entry.
+
+Full combined run this session:
+`tests/test_challenge*.py test_cipl*.py test_cdraft*.py test_auction*.py
+test_bot_match_flow.py test_sim_match.py test_sim_engine.py test_sim_handler.py
+test_match_dynamics.py` → **1909 passed, 5 failed**, every failure in that list.
+
+### The exact next implementation step
+
+**Phase 4 — ISPL stat boards (`/isplstats`).** The 9-run leaderboard, the 50-50
+success board and the tape-ball specialist board. The per-**captain** figures
+already persist in `ispl_ladder`, so a captain-level 9s/50-50 board can be built
+from that table today. What is **not** yet persisted is the per-**player**
+street line — which cricketer hit the nines, who was challenged and held, whose
+overs were the tape-ball ones. `PlayerMatchStats` is the precedent
+(`models.py:1892`: one row per player per match, written at match end) but has
+no street columns. So the first decision of Phase 4 is: add street columns to
+`PlayerMatchStats`, or add a sibling `IsplPlayerStat` table. **Recommend the
+sibling table** — `PlayerMatchStats` is written for every match of every mode
+and the street columns would be null in all but a handful. Write it from the
+same place `ispl_rank_service.apply_result` is called in `post_match.py`,
+reading `inn1_bat_stats` / `bat_stats` (nines are already on each batter's stat
+as `nines`) and `inn1_fifty50` / `fifty50` (which name the challenged bowler as
+`bowler_rid` / `bowler_name`) and `inn1_tape_overs` / `tape_overs`.
+
+---
+
+## 2026-12-23 — ISPL Phase 4: the street boards `/isplstats`
+
+### Completed
+
+**Phase 4 is done.** `/isplstats` (aliases `/streetstats`, `/ispl9`) gives three
+leaderboards over the street figures no ordinary scorecard records, with
+inline tabs to switch between them:
+
+- **9️⃣ Street runs** — ranked on nines hit.
+- **🎲 50-50 overs defended** — ranked on **how many** a bowler defended, *not*
+  on a percentage. Defending your only 50-50 puts you on 100% and proves
+  nothing; having done it repeatedly is the achievement.
+- **🎾 Tape-ball specialists** — ranked on wickets, then on runs conceded, with
+  runs per tape-ball over shown.
+
+Plus `/isplstats mine` (your own squads only) and `/isplstats <player>` (one
+cricketer's whole street record).
+
+### The gap this phase had to close first
+
+The street figures **cannot be recovered from a finished scorecard**:
+
+- A nine is not a six and is counted separately (`bat_stats[...]["nines"]`), so
+  it was already there.
+- But `tape_overs` on the match state is a list of over **numbers** with no
+  record of **whose** overs they were — so a tape-ball specialist board was
+  impossible from stored data.
+- And nothing anywhere recorded that a bowler was challenged into the 50-50
+  over and held the batting side under the target, which is the hardest thing
+  in the format.
+
+So `_new_bowl_stat()` in **both** engines gained five keys —`tape_overs`,
+`tape_runs`, `tape_wickets`, `fifty50_bowled`, `fifty50_defended` — accumulated
+as the over is bowled, which is the only moment the bowler is known. They are 0
+in every other format. `ispl_rules.is_tape_over(state, over)` was added for the
+check.
+
+Note: the 50-50 credit goes to **whoever actually bowled the over**, challenged
+or not. On a forced over 8 the batting captain never named a bowler, so the
+record has to come from who held the ball.
+
+### Storage
+
+`models.IsplPlayerStat` (`ispl_player_stats`) — one row per cricketer per
+completed ISPL match, with a `UniqueConstraint(match_id, player_id)` so a
+replayed completion updates rather than doubles. A **sibling** of
+`PlayerMatchStats` rather than columns on it, because that table is written for
+every match of every mode and these columns would be zero in all but the ISPL
+handful. No migration script: `database._create_missing_tables()` creates it.
+
+`ispl_stats_service.collect` reuses `player_stats_service._build_lookup` /
+`_rid_key` / `valid_stat_lookups` — the same roster-id → `Player.id` mapping the
+career-stats writer uses — so a street row always points at the real card. A
+cricketer with **no** street figure is left out, so an ordinary ISPL match
+writes a handful of rows rather than twenty-two, and every board's match count
+means "matches with a street figure".
+
+**Recorded for every completed ISPL match, practice included** — written
+*outside* the human-vs-human ranked branch in `post_match.py` on purpose. The
+ladder is about captains; these boards are about players, and a nine is a nine
+whoever was in the other dugout.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplPlayerStat`. |
+| `services/ispl_stats_service.py` | **New.** `collect`, `record_match`, `board`, `player_card`, `tape_economy`, `fifty50_rate`. |
+| `handlers/isplstats.py` | **New.** The three boards, the tabs, the player card. |
+| `services/ispl_rules.py` | **New** `is_tape_over(state, over)`. |
+| `services/cipl_match.py` | Five street keys on `_new_bowl_stat()`; the tape spell and the 50-50 credited at the end of the over. |
+| `services/sim_match.py` | The same five keys and the same two credits, plus an `over_bowler_wkts_before` snapshot (the innings wicket count includes run-outs at the other end). |
+| `services/post_match.py` | Calls `ispl_stats_service.record_match` for every completed ISPL match that counts for stats. |
+| `bot.py` | `CommandHandler(["isplstats", "streetstats", "ispl9"], ...)` + `CallbackQueryHandler(pattern=r"^isplst_")`. Again **not** published to the slash menu (the ceiling problem). |
+| `tests/test_ispl_stats.py` | **New**, 38 tests. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/isplstats` rows and a "The street boards" section. |
+
+### A note on the test fixture
+
+`tests/test_ispl_stats.py` builds its own **in-memory** engine and sessionmaker
+(`Base.metadata.create_all`, the pattern `tests/test_admin_bulk_rewards.py`
+uses) rather than repointing `database`'s global engine. The first draft set
+`DATABASE_URL` and reloaded `database` per class, which (a) broke every class
+after the first, because the earlier sessions were bound to a database that no
+longer existed, and (b) would have been one more source of the cross-suite
+pollution CLAUDE.md warns about. Every service here takes a session as an
+argument, so nothing needs patching.
+
+### Test results
+
+```
+pytest tests/test_ispl_stats.py --asyncio-mode=auto                     → 38 passed
+pytest tests/test_ispl_*.py + sim/cipl/bot-flow/saved/stall/guide/rank  → 495 passed
+pytest the nine scorecard suites                                        → 223 passed
+pytest tests/test_match_guide.py                                        → 9 passed
+```
+
+End-to-end on a throwaway sqlite DB: two captains, six cricketers, one
+completed match with nines in innings 1, a tape spell in innings 1 and a 50-50
+in innings 2 → 2 rows written (the cricketer with no street figure correctly
+left out), a second `record_match` wrote 2 again rather than 4, all three boards
+ordered correctly, `mine` filtered to one captain, and the player card summed
+both innings.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Unchanged — see the Phase 3 entry for the list of seven and how each was
+verified at `a05be7b` in a `git worktree`.
+
+### The exact next implementation step
+
+**Phase 5 — ISPL tournaments (`/ispltour`) and the Monthly Street Cricket
+Championship.** The repository already has a full tournament system; the
+question is whether ISPL needs its own command or whether an existing
+tournament can be *created as* an ISPL tournament. Start by reading
+`handlers/tournament*.py` and `services/tournament_*.py` for how a tournament's
+format is chosen at creation (the admin panel already offers T20, List A, T10
+and a custom 1-50 — see the `tournament_overs` handling at
+`handlers/cipl_play.py:2301`), and check whether adding `"ISPL"` there is enough
+to make every fixture a street match. **If it is, `/ispltour` should be a thin
+view over the existing system rather than a parallel one** — the street rules
+already ride on the match state, and `handlers/cipl_play.py`'s
+`_street_match(draft)` reads the draft, so a tournament draft carrying an ISPL
+league key would already play street cricket today. Verify that before building
+anything. The Monthly Street Cricket Championship then wants
+`services/season_service.py` (the monthly season the street ladder already
+uses) rather than a new scheduler.
+
+---
+
+## 2026-12-23 — ISPL Phase 5: tournaments `/ispltour` + the Monthly Championship
+
+### Completed
+
+**Phase 5 is done, and it was mostly a provisioning problem, not a building
+one.** The finding that shaped it:
+
+> `handlers/challenge.py::_tournament_command_map` builds
+> `{command: ChallengeLeague}` from each active league row's own
+> `tournament_command` column, and `bot.py:2105` routes **every** `/command`
+> through `challenge_league_handler` with a catch-all regex. So the moment an
+> ISPL `ChallengeLeague` row exists with `tournament_command = "ispltour"`,
+> `/ispltour` works — along with `/ispltourtable`, `/ispltourstats` and
+> `/isplfixtures`, which `tournament_service.league_view_commands` derives from
+> it. **No new tournament code at all.**
+
+And two things from earlier phases already made the fixtures correct:
+
+- A tournament fixture's draft is built by the *same* code path as `/cispl` and
+  carries `league_key`, so `handlers/cipl_play._street_match(draft)` is already
+  True and every fixture plays ten overs of street cricket whatever length the
+  tournament was created at.
+- `TournamentTeam` stores participants **by name**, and `_league_teams` falls
+  back to `BUILT_IN_CHALLENGE_TEAMS` for a league with no team rows — so the six
+  franchises take part with **no `ChallengeTeam` rows**, keeping the Phase 2
+  "squads need no database" property intact.
+
+So ISPL gets **exactly one** database row, and no team rows:
+`ispl_league.ensure_league(session)`, seeded idempotently on boot by
+`database._seed_ispl_league()`. It sets `overseas_rule_mode="off"` (street
+cricket is domestic) and does **not** overwrite an operator's own edits — if
+somebody renames the command or deactivates the league, that is their call.
+
+### The Monthly Street Cricket Championship
+
+The championship **is** the monthly street ladder: whoever tops
+`/isplrank board` when the month ends is that month's champion.
+
+**This exposed a real data-loss bug in Phase 3.** `ispl_rank_service.get_row`
+soft-reset a stale row straight into the new month — halving the rating and
+zeroing played, wins, nines and the 50-50 record — with nothing archived. So a
+month's champion was destroyed the first time *anybody* touched their row in the
+next one. Now `get_row` calls `finalize_season(session, row.season_key)`
+**before** the reset (the same lazy trigger the all-formats ladder uses for its
+payout), which archives the whole month's top 10 to `IsplChampion` — including
+captains who never play again and so never trigger their own reset.
+
+New: `/isplrank champions` (also `champs`, `history`, `winners`) lists each
+finished month's winner with the rating, record and nines they finished on.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplChampion` (`ispl_champions`), one row per captain per finished month, `UniqueConstraint(season_key, user_id)`. |
+| `services/ispl_league.py` | **New** `ensure_league`, `TOURNAMENT_COMMAND`, `FIXTURES_COMMAND`. |
+| `services/ispl_rank_service.py` | `get_row` archives before resetting (**the bug above**); **new** `finalize_season`, `champions`, `season_podium`, `CHAMPIONSHIP_DEPTH`. |
+| `handlers/isplrank.py` | **New** `render_champions`, `_champions`, `CHAMPION_WORDS`; the board now names the championship and points at the history. |
+| `database.py` | **New** `_seed_ispl_league()`, called from `init_db`. Best-effort: a seeding problem must never stop the bot booting, because everything except ISPL tournaments works without the row. |
+| `tests/test_ispl_tour.py` | **New**, 22 tests. |
+| `tests/test_match_guide.py` | `ispltour\w*` and `isplfixtures` added to `DYNAMIC` — like `/tipl*` they reach the player through a league row, not a `CommandHandler`. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/ispltour` rows and a "Tournaments and the monthly championship" section. |
+
+### Test results
+
+```
+pytest tests/test_ispl_tour.py --asyncio-mode=auto    → 22 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto  → 9 passed
+```
+
+Verified end-to-end on a throwaway sqlite DB:
+
+- `database.init_db()` alone provisions the row, and `is_tournament_command`
+  then resolves `/ispltour`, `is_tournament_view_command` resolves
+  `/ispltourtable` and `/ispltourstats`, and `_league_teams` returns the six
+  franchises with no team rows.
+- Three captains finished `2026-11` on the ladder; **one** of them touched their
+  row in `2026-12`; all three were archived with their ratings, records and
+  nines intact, and the toucher's live row came back soft-reset and clean. A
+  second `finalize_season` for the same month wrote nothing.
+
+### What an operator still has to do
+
+`/ispltour` is wired, but a *tournament* is still created the normal way: on the
+website, against the **ISPL** league, choosing which franchises take part. The
+row this phase seeds is what makes that possible; it does not invent a
+competition.
+
+### Known bugs (pre-existing, NOT this session's)
+
+The seven from the Phase 3 entry, plus — newly measured this phase — **13
+failures across `tests/test_tour*.py`**:
+
+| Suite | Failures |
+|---|---|
+| `test_tournament_only_guard.py` | 6 |
+| `test_tournament_studio.py` | 2 |
+| `test_tournament_summary_card.py` | 2 |
+| `test_tournament_duels.py` | 1 |
+| `test_tournament_injuries.py` | 1 |
+| `test_tournament_preferred_pitch_admin.py` | 1 |
+
+**Verified pre-existing**: `tests/test_tour*.py` was run at HEAD and in a
+`git worktree` at `9e23f44` (the commit before Phase 5) — **13 failed, 840
+passed in both, and `diff` of the two sorted FAILED lists is empty**. So the
+ISPL league row seeded at boot changes nothing for them; they were already
+failing.
+
+### The exact next implementation step
+
+**Phase 6 — ISPL match-summary graphics**, the last phase of the approved plan.
+`match_summary_graphic-1.py` is the existing renderer; the ISPL-specific things
+it has no field for are the nine-run count, the 50-50 swing and which overs
+carried the tape ball. All three are already on the finished state
+(`bat_stats[...]["nines"]`, `inn1_fifty50` / `fifty50` with their `adjustment`
+and `met`, and `inn1_tape_overs` / `tape_overs`), so this is a rendering job
+rather than a data one. Start by reading how the renderer receives an innings
+and whether it is given the raw state or a prepared summary dict.
+
+---
+
+## 2026-12-23 — ISPL Phase 6: the street match card (final phase)
+
+### Completed
+
+**Phase 6 is done, and with it every phase of the approved ISPL plan.**
+
+Street cricket produces three figures the scorecard has no column for — the
+nines, the 50-50 swing and which overs carried the tape ball. The card's
+**chip strip** turned out to be exactly the seam for them: `generate_match_summary`
+already takes `conditions=[(kind, label, value), ...]` and grows by the strip's
+height, and **no CIPL card was passing any**, so the strip was free real estate
+that costs every other format nothing.
+
+| Chip | Example |
+|---|---|
+| Street runs | `4 × 9` |
+| 50-50 swing | `+13 / -8` |
+| Tape overs | `3, 7 / 4` |
+
+Two deliberate decisions in how the values read:
+
+- **Tape overs are separated per innings with `/`, never merged.** Merged,
+  `3, 7, 4` reads as one innings bowling three tape overs — which §59a does not
+  allow and which is not what happened.
+- **An unresolved 50-50 is not a swing.** A challenge for an over the innings
+  never got to shows nothing. *(Corrected: this entry first cited a seed-11 sim
+  won in 5.5 overs with the challenge standing for over 6, and said that over
+  was "never bowled". It was: 5.5 overs is five balls into the sixth. The swing
+  was being skipped, which was a bug. Fixed in the next entry.)*
+
+A chip whose value is empty is dropped by the renderer, so a street match where
+nothing happened shows **no strip at all** — identical to a non-ISPL card.
+
+### Both engines, one builder
+
+The two engines keep their street figures in different shapes, so each adapts
+to the builder rather than the other way round:
+
+- `ispl_rules.street_chips(innings)` — the shared builder, taking
+  `[(batting_stats, fifty50, tape_overs), ...]` in bowling order.
+- `street_summary_chips(state)` — the interactive state, reading `inn1_*` for
+  the first innings (archived at the break) and the live keys for the second.
+  Returns `[]` for anything that is not ISPL.
+- `sim_street_chips(*innings)` — `/sim` innings dicts, which carry their
+  figures under a `street` key that **only exists for ISPL**, so a non-ISPL sim
+  yields no chips without the caller having to ask what format it was.
+
+### Three new glyphs
+
+The bundled faces carry no emoji (a tennis ball renders as tofu), so chip icons
+are drawn from primitives the way the trophy is. `nine` is a ball above a
+fence rail, `tape` a ball with a band round its middle, `fifty50` a circle split
+down the centre. The first draft of `nine` had a trail and fence posts: at
+r≈11px it rendered as an unreadable smudge, **confirmed by rendering the card
+and looking at it**, and was cut to two shapes.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `services/ispl_rules.py` | **New** `street_chips`, `street_summary_chips`, `sim_street_chips`, `_innings_pairs`, `_signed`. |
+| `services/match_summary_card.py` | Three new `_draw_glyph` kinds: `nine`, `tape`, `fifty50`. Nothing else; the existing five are untouched. |
+| `handlers/cipl_play.py` | `cipl_summary_payload` sets `conditions` for a street match only. |
+| `services/sim_match.py` | `render_match_summary_image` passes `conditions=ispl_rules.sim_street_chips(i1, i2)`. |
+| `tests/test_ispl_graphics.py` | **New**, 29 tests. |
+| `docs/Match-Types-Guide.md` (+ rebuilt PDF) | "The match card" section. |
+
+### Deliberately NOT changed
+
+**The POTM performance showcase still shows FOURS / SIXES / S/R, with no
+nines.** Adding a NINES column would mean threading `potm_nines` through a
+payload that **does not currently carry `potm_runs`, `potm_fours` or
+`potm_sixes` for CIPL at all** — `_potm_metrics` parses them back out of the
+`potm_stats` display string, which is why those columns already render as
+dashes on every CIPL card. Fixing that is a real improvement but it is a
+*scorecard* change affecting every CIPL format, not an ISPL one, so it is left
+for whoever takes it on deliberately.
+
+Likewise the innings tables: their columns are BATTERS / RUNS / BALLS, with no
+fours or sixes to sit a nines column beside. The strip was the only surface
+that could carry these three figures without changing the card for everyone.
+
+### Test results
+
+```
+pytest tests/test_ispl_graphics.py --asyncio-mode=auto   → 29 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto     → 9 passed
+pytest tests/test_ispl_*.py tests/test_scorecard*.py \
+       tests/test_match_summary*.py tests/test_fast_summary_assets.py \
+       tests/test_cmus6_scorecard_regression.py tests/test_sim_match.py \
+       tests/test_sim_long.py tests/test_cipl_approach.py \
+       tests/test_bot_match_flow.py tests/test_match_guide.py
+                                     → 4 failed, 750 passed
+```
+
+Also verified by **rendering real cards and looking at them**: a handcrafted
+street card, and a genuine seeded `/sim ISPL` match end to end
+(`render_match_summary_image`), which produced `3 × 9`, a `-2` swing and tape
+overs `1, 2 / 1, 2` — a legal two-per-innings allocation.
+
+### Known bugs (pre-existing, NOT this session's)
+
+The seven from Phase 3 and the thirteen `test_tour*.py` from Phase 5, plus
+**4 in `tests/test_match_summary_delivery.py`** (all in
+`EndOfMatchDeliveryTests`, about the analysis file sent after the image).
+
+**Verified pre-existing**: `git stash -u` → the same 4 failed, 19 passed →
+`git stash pop`. They are about delivery ordering, which no ISPL work touches.
+
+### Where ISPL now stands
+
+All six phases of the approved plan are complete and pushed:
+
+| Phase | What |
+|---|---|
+| 1 | Playable core — `/ispl`, `/isplbot`, `/sim ISPL`, the three special overs |
+| 2 | Franchise squads `/cispl` + the tennis-ball rating layer |
+| 3 | The street ladder `/isplrank` |
+| 4 | The street boards `/isplstats` |
+| 5 | Tournaments `/ispltour` + the Monthly Street Cricket Championship |
+| 6 | The street match card |
+
+### The exact next implementation step
+
+*(Superseded by the next entry.)*
+
+**There is no next step in the ISPL plan — it is finished.** Anyone picking
+this up has three optional threads, none of them required:
+
+1. **The slash-menu ceiling.** Reported at Phase 1 and still open: the private
+   DM menu was **already at 101** entries before any ISPL work, over Telegram's
+   100 ceiling, so `bot._clamped` silently drops the tail. `/ispl` and
+   `/isplbot` were published (taking it to 103); `/cispl`, `/isplrank`,
+   `/isplstats` and `/ispltour` deliberately were **not**, so they are typed
+   rather than picked from the menu. Deciding what the menu should hold is a
+   product call, not a code one.
+2. **The POTM showcase**, as described above.
+3. **The franchise names.** The 2024 rulebook names no franchises and no
+   authoritative list of all six inaugural names could be confirmed, so the six
+   are CMU-original nicknames on the confirmed cities (Mumbai, Chennai,
+   Bengaluru, Kolkata, Hyderabad, Srinagar), in `ispl_league.TEAM_NAMES` +
+   `TEAM_META`. Swapping them is **one edit in one file** if real names are
+   ever wanted. Note the league has since grown past six teams.
+
+---
+
+## 2026-12-23 — ISPL fixes: 50-50 settlement, bowler cap, AI variety
+
+### Completed
+
+**1. A 50-50 over is settled however it ends** (both engines). The swing was
+applied only to a *completed* over, so losing the last wicket or hitting the
+winning run part-way through skipped it. The user chose the rule: settle
+whenever the over ends, and a chase only counts if the total still reaches the
+target after the swing. The rulebook (§59b) says only "on completion of that
+over", so this is CMU's reading of a silent case.
+
+- `ispl_rules.chase_runs_required` is the one definition of "runs still needed",
+  with a live 50-50 priced in. `cipl_match.chase()` uses it, so
+  `is_innings_over`, the per-ball check, the chase model and every "Need X"
+  display agree. **Do not compare `total_runs >= target` directly in ISPL.**
+- `fifty50["runs_before"]` is stamped when the over starts, so a state parked
+  mid-over still knows. The +50% never ends an innings early: the side must pass
+  the target with runs actually scored, or finish the over.
+
+**2. Nobody bowls a third over in `/sim`** (ISPL, T10, T20, every format on
+`BowlerManager`). It picked the best bowler each over with no look-ahead, so
+five bowlers could be spent in an order that left a bowled-out one for the last.
+`BowlerManager._can_finish` now offers only bowlers who leave a legal order.
+
+**3. The AI captain varies.** It bowled the tape ball in overs 1-2 and called
+over 6 in 300 of 300 simulated innings. Calls in `services/ispl_ai.py` are now
+weighted by the situation and drawn at random. Live matches derive the draw from match
+id + innings + over, so a repeated question gets the same answer.
+
+**Also fixed, because 3 made it matter:** a challenged bowler could be bowled
+out, or used the over before, and so dodge the challenge. They are now held back
+(`fifty50_held_bowler`), and whoever bowled the last over cannot be challenged
+for the very next one.
+
+### Modified files
+
+`services/ispl_rules.py`, `services/ispl_ai.py`, `services/cipl_match.py`,
+`services/sim_match.py`, `engine/bowler_manager.py`,
+`services/saved_match_service.py` ("need N"), the match guide (+ PDF),
+`tests/test_ispl_settlement.py` (**new**, 21 tests), `tests/test_ispl_picks.py`
+(asserted the old fixed calls), `tests/test_ispl_graphics.py` (wrong comment).
+
+### Measured
+
+| | Before | After |
+|---|---|---|
+| `/sim ISPL`, five bowlers: innings with a 3-over bowler | 37 of 200 | 0 of 200 |
+| `/sim T10`, same | about half | 0 of 200 |
+| 50-50 over called (6 / 7 / 8), 300 innings | 300 / 0 / 0 | 156 / 75 / 69 |
+| 50-50 success | 38% | 32% |
+| First-innings mean (ISPL) | 104 | 105 |
+
+- 10,400 sim innings: every started 50-50 settled, bowled by the challenged
+  bowler, and every total reconciled.
+- 240 live-engine innings with AI captains, half with exactly five bowlers:
+  cap held, no back-to-back overs, all 240 challenges honoured.
+
+The sim is **not** reproducible from `seed` alone while the realism flag is off:
+the legacy ball model draws from the global `random`. Tests seed both.
+
+### Test results
+
+```
+pytest tests/test_ispl_*.py tests/test_match_guide.py --asyncio-mode=auto → 300 passed
+```
+
+Wide regression (challenge, draft, auction, ranked, cipl, bot, letsplay, saved,
+sim, match, realism, impact, live, event, odi, rewind, black-box, chase and
+tournament suites), run on this change and on `45cefe1` in separate worktrees:
+**38 failed, 4468 passed in both, and the `diff` of the two failure lists is
+empty.** The final AI tape-over tweak (`_innings_nearly_done`) came after that
+snapshot; it is ISPL-only and covered by the 300 above.
+
+### Known bugs
+
+- The pre-existing failures listed in earlier entries.
+- An innings that ends very early (2 of 240, chases won in 5.5 and 7.4 overs)
+  can finish without its compulsory tape over. Left alone: there was no later
+  over to bowl it in.
+- A tournament using the Captain Broadcast card does not show the street chips;
+  that design has no conditions strip.
+
+### The exact next implementation step
+
+Nothing is half-done. **The user decided the 50-50 reward follows the ISPL
+rulebook and nothing else**: a flat +/-50%, no bigger bonus for a higher target.
+Do not add one. The `/ispl` shortcut buttons were offered and not taken up.
+Nobody has yet played
+ISPL through Telegram itself; do that on a test bot before launch.
+
+---
+
+## 2026-12-23 — ISPL: 50-50 rewards confirmed against the rulebook
+
+**Completed.** The user asked for the rulebook's reward and nothing else. All
+four worked examples in §59b already matched (20 -> 30, 21 -> 31, 12 -> 6,
+13 -> 7) and are now pinned in `RulebookRewardTests`. One mismatch fixed:
+`cipl_match.simulate_over` floored `extras_total` at zero, so after a deduction
+batters + extras did not equal the total. §59b-viii says deductions are extras,
+so it may now go negative, as `/sim` already allowed.
+
+**Files:** `services/cipl_match.py` (one line), `tests/test_ispl_settlement.py`.
+
+**Left as is, both open to reading:** a 1-run 50-50 over is worth 1 (no swing);
+§64f-ii could be read as wiping the single too. The target is always 16; the
+rulebook lets a captain name more, but it pays no more.
+
+**Tests:** `pytest tests/test_ispl_*.py tests/test_match_guide.py` → 302 passed.
+The 31 files covering the live engine, black box and Mini App → 920 passed, 9
+failed; the same 9 fail at `45cefe1` in a worktree (`test_approach_miniapp_play`
+4, `test_concussion_substitute` 2, `test_match_coaching` 1, `test_event_studio`
+1, `test_cipl_death_benchmark` 1).
+
+**Next step:** none pending. Play ISPL on a Telegram test bot before launch.

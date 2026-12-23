@@ -19,6 +19,18 @@ FORMATS = {
         "powerplay_end": 3, "death_start": 8,
         "expected_rr": {"Powerplay": 10.0, "Middle": 10.6, "Death": 12.6},
     },
+    # ISPL (Indian Street Premier League) T10 street cricket. Same length and
+    # bowler quota as T10, but with three special-rules overs (50-50, tape ball,
+    # 9-run) and a captain-chosen powerplay layered on top by services.ispl_rules
+    # and the ISPL over wrapper in services.cipl_match. The static powerplay_end
+    # here is the MANDATORY bowling powerplay (overs 1-2); the single extra
+    # batting powerplay is chosen live (overs 3-9), not encoded in these windows.
+    "ISPL": {
+        "label": "ISPL", "overs": 10, "max_bowler_overs": 2,
+        "powerplay_end": 2, "death_start": 8,
+        "expected_rr": {"Powerplay": 10.0, "Middle": 10.6, "Death": 12.6},
+        "ispl": True,
+    },
     "T20": {
         "label": "T20", "overs": 20, "max_bowler_overs": 4,
         "powerplay_end": 6, "death_start": 16,
@@ -42,6 +54,7 @@ FORMATS = {
 
 _ALIASES = {
     "T10": "T10", "10": "T10",
+    "ISPL": "ISPL", "STREET": "ISPL", "STREETCRICKET": "ISPL",
     "T20": "T20", "20": "T20",
     "ODI": "ODI", "50": "ODI", "ONEDAY": "ODI", "OD": "ODI", "50OV": "ODI",
     "TEST": "Test", "TESTMATCH": "Test", "5DAY": "Test", "5DAYS": "Test",

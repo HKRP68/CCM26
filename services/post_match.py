@@ -135,6 +135,31 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                         session, match.user1_id, match.user2_id,
                         winner_id=match.winner_id, tie=tie, match_id=match.id)
                 summary["rivalry"] = rivalry_service.record_match(session, match)
+                # The street ladder is a second, format-specific ladder: an
+                # ISPL match rates on both. Its own eligibility rules are
+                # stricter (ISPL only), so it reads the match itself rather
+                # than trusting the all-formats verdict above.
+                from services import ispl_rank_service
+                street = ispl_rank_service.apply_result(
+                    session, match, state, winner_id=match.winner_id, tie=tie,
+                    count_result=count_result)
+                if street.get("rated") or street.get("reason") != "not an ISPL match":
+                    summary["ispl_rank"] = street
+
+            # The per-cricketer street figures (nines, tape-ball spells, 50-50
+            # overs defended) are recorded for EVERY completed ISPL match,
+            # practice included: a nine is a nine whoever was in the other
+            # dugout, and these boards are about players, not about the ladder.
+            # Written outside the ranked branch above for that reason.
+            if count_result:
+                try:
+                    from services import ispl_stats_service
+                    written = ispl_stats_service.record_match(session, match, state)
+                    if written:
+                        summary["ispl_stats"] = {"players": written}
+                except Exception:
+                    logger.exception("ispl stats: recording match %s failed",
+                                     match.id)
 
             row.rated = bool((summary["ranked"] or {}).get("rated"))
             if row.rated:
@@ -205,6 +230,35 @@ def render_card(summary, users):
                          "or season points for the win.</i>")
     elif ranked.get("reason"):
         lines.append(f"📈 <i>Unrated — {html.escape(ranked['reason'], quote=False)}.</i>")
+
+    # The street ladder, on an ISPL match. Only its own line: the all-formats
+    # line above already reported the same match's other rating.
+    street = summary.get("ispl_rank") or {}
+    if street.get("rated"):
+        parts = []
+        for uid, p in (street.get("players") or {}).items():
+            sign = "+" if p["delta"] >= 0 else ""
+            move = ""
+            if p.get("promoted"):
+                move = f" ⬆️ <b>{p['division']}!</b>"
+            elif p.get("relegated"):
+                move = f" ⬇️ {p['division']}"
+            parts.append(f"{_name(users, int(uid))} {p['after']} "
+                         f"({sign}{p['delta']}) {p.get('emoji', '')}{move}")
+        lines.append("🎾 <b>Street ladder</b> · " + "  ·  ".join(parts))
+        nines = [f"{_name(users, int(uid))} {p['nines']}×9️⃣"
+                 for uid, p in (street.get("players") or {}).items()
+                 if p.get("nines")]
+        if nines:
+            lines.append("9️⃣ <b>Street runs</b> · " + "  ·  ".join(nines))
+        fifties = [f"{_name(users, int(uid))} {p['fifty50_won']}/{p['fifty50_called']}"
+                   for uid, p in (street.get("players") or {}).items()
+                   if p.get("fifty50_called")]
+        if fifties:
+            lines.append("🎲 <b>50-50 overs called</b> · " + "  ·  ".join(fifties))
+    elif street.get("reason"):
+        lines.append("🎾 <i>Street ladder unrated — "
+                     f"{html.escape(street['reason'], quote=False)}.</i>")
 
     riv = summary.get("rivalry") or {}
     if riv.get("is_rivalry"):

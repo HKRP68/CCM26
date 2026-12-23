@@ -44,6 +44,7 @@ chat with `/matchguide <topic>` — e.g. `/matchguide letsplay`.
 | 26 | [Ranked ladder, rivalries & rewards](#-26-ranked-ladder-rivalries--rewards) | `ranked` |
 | 27 | [During a match — pause, resume, fix](#-27-during-a-match--pause-resume-fix) | `controls` |
 | 28 | [Troubleshooting & FAQ](#-28-troubleshooting--faq) | `faq` |
+| 29 | [ISPL Street Cricket (T10)](#-29-ispl-street-cricket-t10) | `ispl` |
 
 ---
 
@@ -460,6 +461,7 @@ commentary file.
 ```text
 /sim            ← T20 vs an auto-generated Sim XI
 /sim T10
+/sim ISPL       ← street cricket, with the special overs (see 29)
 /sim 12         ← custom 1–20 overs
 /sim ODI        ← 50 overs
 /sim Test       ← five days: sessions, new balls, follow-ons, declarations, draws
@@ -469,6 +471,7 @@ commentary file.
 | Format | Overs | Max per bowler | Powerplay | Death from |
 |--------|-------|----------------|-----------|------------|
 | T10 | 10 | 2 | 1–3 | 8 |
+| ISPL | 10 | 2 | 1–2 + one you choose | 8 |
 | T20 | 20 | 4 | 1–6 | 16 |
 | ODI | 50 | 10 | 1–10 | 41 |
 | Test | 5 days | — | — | — |
@@ -876,6 +879,215 @@ and the 4th+ match of the day between the same pair are not rated.
 
 **Something else?** `/report <message>` or `/feedback <message>` reaches the
 admins.
+
+
+## 🎾 29. ISPL Street Cricket (T10)
+<!-- topic: ispl isplbot cispl isplrank isplstats ispltour street streetcricket tapeball fifty50 -->
+
+Ten overs a side, two overs a bowler, and three special overs that exist in no
+other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
+the street rules sit on top.
+
+| Command | What it is |
+|---|---|
+| `/ispl [@user]` | Challenge a player to an ISPL T10 with your own roster |
+| `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
+| `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
+| `/isplrank [@user\|board]` | Your street-cricket ladder card, or the season's table |
+| `/isplstats [board\|mine\|<player>]` | The street leaderboards: nines, 50-50 overs defended, tape-ball spells |
+| `/ispltour [@user]` | An official ISPL tournament fixture (`/ispltourtable` for the standings) |
+
+Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
+
+### The 50-50 over
+
+After over 5 the batting captain is offered a **strategic timeout**. Take it
+and you choose **which of overs 6, 7 or 8** carries the 50-50, and **which
+bowler** you challenge to bowl it — only a bowler who has bowled **at most one
+over** so far, and no U19 player.
+
+- Score **16 or more** in that over → your side gains **half the over's runs**
+  on top.
+- Fall short → you **lose half** of them.
+- The swing lands **however the over ends**. Lose your last wicket half way
+  through and it still counts. In a chase, passing the target inside the 50-50
+  over only wins if you are **still past it after the swing**; if not, the over
+  carries on.
+- A half run rounds **down**; a **1-run over or a maiden counts as 0**, so
+  there is nothing to lose and nothing to gain from one.
+- The swing is **team extras**. No batter's and no bowler's personal figures
+  move, however it goes.
+
+The challenged bowler **has to** bowl it, so they are held back until then, and
+you cannot challenge whoever bowled the last over for the very next one.
+
+**Decline** and over 8 becomes a **compulsory** 50-50 — with the bowling
+captain choosing who bowls it, not you.
+
+> 21 runs in the over → **+10** → the over is worth **31**.
+> 12 runs in the over → **−6** → the over is worth **6**.
+
+### The tape-ball over
+
+The bowling captain **must** bowl **one** tape-ball over and may bowl **two**,
+anywhere in the innings. The tape ball comes off the pitch quicker: harder to
+time, but it flies when the batter connects. You are asked before the over,
+once the bowler is set. If you reach the last over that could still carry it,
+it is bowled with the tape ball whether you like it or not. It is **never** the
+50-50 over.
+
+### Nine street runs
+
+A ball hit clean over the fence into the crowd is **9 runs**, credited to the
+**batter**. It needs power, timing and intent — play aggressively and you will
+see more of them. A nine is a crowd boundary: nobody runs, so the strike does
+not change.
+
+### The tactical power-play
+
+Overs **1-2** are the bowling power-play. The batting captain takes **one more**
+power-play in overs **3-9**, asked before each over; untaken by over 9, it is
+compulsory there. Only three fielders may stand outside the circle in it.
+
+### The franchises — `/cispl`
+
+`/cispl` is the ISPL as a **league**: you pick one of six street franchises and
+then your Playing XI from its squad, exactly as `/cipl` works for the IPL. The
+match is always ten overs under the street rules above.
+
+| Franchise | Code |
+|---|---|
+| 🔵 Mumbai Gullies | `MUG` |
+| 🟡 Chennai Streets | `CHS` |
+| 🔴 Bengaluru Tapeballers | `BTB` |
+| 🟣 Kolkata Alleys | `KOA` |
+| 🟠 Hyderabad Sixers | `HYS` |
+| 🟢 Srinagar Chinars | `SRC` |
+
+Every franchise carries a squad of 14 — a batting core, two keepers,
+all-rounders and specialist bowlers, so there is always a legal XI and room to
+move. The squads **ship with the bot**: they are built from the live card
+catalogue rather than typed in by an operator, so `/cispl` works on day one. No
+player turns out for two franchises, and a franchise's squad stays the same from
+match to match — it changes only when the card catalogue itself grows.
+
+### Tennis-ball ratings
+
+A tape ball is light and skids, so the street game rewards slightly different
+cricketers. In **every** ISPL match — `/ispl`, `/isplbot`, `/cispl` and
+`/sim ISPL` — a small adjustment is applied to what the engine reads:
+
+| | On a tape ball |
+|---|---|
+| Pace and seam bowlers | **Better** — the ball comes off the pitch quicker |
+| Spinners | **Worse** — a light ball grips less |
+| Power hitters | **Better** |
+| Batters who live on timing | **Worse** — less of the ball's own weight to use |
+
+Nothing moves by more than **6**, and your **cards are not changed** — the
+printed ratings stay exactly as they are, and the adjustment applies only inside
+an ISPL match. The XI picker tells you which way each pick leans
+(🎾 *Tape-ball specialist*, 💥 *Power hitter*, 🧊 *Built for the hard ball*), so
+the best T20 XI is not automatically the best street XI.
+
+### The street ladder — `/isplrank`
+
+Street cricket has **its own ladder**, beside `/rank`'s all-formats one. Ten
+overs, two an over, a 50-50 over to call and a tape ball to place is a different
+game, and being good at it is a separate skill — so an ISPL match rates on
+**both** tables. Nothing about `/rank` changed.
+
+| | |
+|---|---|
+| `/isplrank` | Your card: rating, division, nines hit, 50-50 record |
+| `/isplrank board` | The season's street table (also `top`, `ladder`) |
+| `/isplrank @user` | Somebody else's card |
+
+Divisions, on the same bands as `/rank`: 🥉 Street Rookie · 🥈 Gully Regular
+1050 · 🥇 Street Smart 1150 · 🔷 Tape Ball Pro 1250 · 🎾 Gully Master 1350 ·
+👑 Street Legend 1450. Three ranked street matches put you on the board, and
+the table resets with the monthly season (your rating carries half way back,
+your career best never resets).
+
+**What rates:** `/ispl` and `/cispl` against another captain. **What does not:**
+`/isplbot`, `/sim ISPL`, a spectated match, and anything that already does not
+count for stats. The same anti-boosting rules as `/rank` apply — three rated
+meetings per pair in a rolling 24 hours, with gains at 100%, 50%, 25%.
+
+A **forced** over-8 50-50 does not count towards your 50-50 record. It is
+compulsory when you decline, so crediting it would be crediting you for a
+decision the rulebook made.
+
+### The street boards — `/isplstats`
+
+Street cricket produces three things an ordinary scorecard has no column for,
+so each gets a board. They are about **cricketers**, not captains, and every
+completed ISPL match feeds them — practice included, because a nine is a nine
+whoever was in the other dugout.
+
+| | |
+|---|---|
+| `/isplstats` | 9️⃣ **Street runs** — who has hit the most balls into the crowd |
+| `/isplstats fifty50` | 🎲 **50-50 overs defended** — bowlers who held the batting side under the target |
+| `/isplstats tape` | 🎾 **Tape-ball specialists** — ranked on wickets, then on runs conceded |
+| `/isplstats mine` | Any board, narrowed to your own squads |
+| `/isplstats <player>` | One cricketer's whole street record |
+
+The 50-50 board ranks on **how many** overs a bowler defended, not on a
+percentage: defending your only one proves nothing. The tape board shows runs
+per tape-ball over beside the wickets.
+
+### The match card
+
+Street cricket produces three things the scorecard's columns cannot hold, so
+the match-summary graphic carries them in a strip of chips under the header:
+
+| | |
+|---|---|
+| **Street runs** | how many balls went into the crowd — `4 × 9` |
+| **50-50 swing** | what each innings' challenge cost or earned — `+13 / -8` |
+| **Tape overs** | which overs were bowled with the tape ball, per innings — `3, 7 / 4` |
+
+A chip appears only when there is something to say. A match with no nines
+simply has no nines chip, and a 50-50 over the innings never got to is not
+a swing, so it is not shown. Every other format's card is unchanged — without
+chips there is no strip, and the card is the one it has always been.
+
+### Tournaments and the monthly championship
+
+**`/ispltour`** is the official ISPL competition. It is the bot's ordinary
+tournament system pointed at the ISPL league, so everything that comes with a
+tournament comes with it — fixtures, a table (`/ispltourtable`), statistics
+(`/ispltourstats`) and the read-only hub (`/isplfixtures`). An admin creates one
+on the website against the **ISPL** league and picks which franchises take part;
+every fixture is then a ten-over street match under the rules above, whatever
+length the tournament was created at.
+
+**The Monthly Street Cricket Championship** is the street ladder itself: whoever
+tops `/isplrank board` when the month ends is that month's champion, and the
+title is recorded. `/isplrank champions` lists the past months' winners with the
+rating, record and nines they finished on. The ladder then resets into the new
+month — ratings carry half way back, career bests never reset — so each month is
+a fresh title race.
+
+### Playing one
+
+```
+/isplbot          ← practise against the AI first
+/ispl @friend     ← then the real thing, with your own roster
+/cispl @friend    ← or as street franchises, with their squads
+/sim ISPL         ← the whole match at once, the AI making every street call
+/isplrank         ← where you stand on the street ladder
+/isplstats        ← who is actually good at the street game
+/ispltour         ← the official competition
+```
+
+Per over you answer: your bowler → tape ball? → bowling plan → power-play? →
+batting plan. The AI answers whichever of those belong to it, instantly. Leave
+a street decision unanswered and the clock plays the AI's choice for you — a
+tactical toggle never costs you the match.
+
+**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/lpbot`, `/cipl`.
 
 ---
 

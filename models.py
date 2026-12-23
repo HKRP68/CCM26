@@ -6579,3 +6579,127 @@ class MatchRecorderJob(Base):
     destination_chat_id = Column(BigInteger, nullable=True)
     last_error = Column(String(100), nullable=True)
     __table_args__ = (Index("ix_match_recorder_due", "status", "due_at"),)
+
+
+class IsplLadder(Base):
+    """A captain's standing on the ISPL street-cricket ladder.
+
+    A ladder of its own, beside the all-formats one in ``ranked_ratings``: a
+    street T10 is a different game from a T20 — ten overs, two an over, a 50-50
+    over to call and a tape ball to place — and a captain who is good at it is
+    not necessarily good at anything else. An ISPL match moves **both** ladders;
+    this one says how you rank *at street cricket*.
+
+    One row per user, carrying its own monthly season (the same seasons as
+    ``services.season_service``), soft-reset lazily on the first touch of a new
+    one. The street columns are the part the all-formats ladder cannot hold:
+    the nines hit, and the 50-50 overs called and won, which are what street
+    captaincy actually consists of.
+
+    See ``services/ispl_rank_service.py``.
+    """
+    __tablename__ = "ispl_ladder"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, unique=True, index=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    rating = Column(Integer, nullable=False, default=1000)
+    peak_rating = Column(Integer, nullable=False, default=1000)
+    played = Column(Integer, nullable=False, default=0)
+    wins = Column(Integer, nullable=False, default=0)
+    losses = Column(Integer, nullable=False, default=0)
+    draws = Column(Integer, nullable=False, default=0)
+    # All-time best, never reset.
+    career_peak = Column(Integer, nullable=False, default=1000)
+    # ── street figures, this season ──
+    nines = Column(Integer, nullable=False, default=0)
+    fifty50_called = Column(Integer, nullable=False, default=0)
+    fifty50_won = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class IsplPlayerStat(Base):
+    """One cricketer's street figures in one completed ISPL match.
+
+    A sibling of ``PlayerMatchStats`` rather than extra columns on it: that
+    table is written for every match of every mode, and these five columns
+    would be zero in all but the ISPL handful. Here they are the whole point.
+
+    What the ordinary scorecard cannot show:
+
+    * ``nines`` — street runs, which are *not* sixes and must not be counted as
+      them (see ``services/ispl_rules.maybe_upgrade_six_to_nine``).
+    * the tape-ball spell — ``tape_overs`` is a list of over NUMBERS on the
+      match state, with no record of whose overs they were, so the only place
+      the bowler can be identified is as the over is bowled.
+    * ``fifty50_defended`` — a bowler challenged (or forced) into the 50-50 over
+      who holds the batting side under the target has done the hardest thing in
+      the format, and nothing in a normal bowling analysis would say so.
+
+    ``user_id`` is the captain who fielded them, so a board can be filtered to
+    one player's own squads. Written by ``services/ispl_stats_service.py``.
+    """
+    __tablename__ = "ispl_player_stats"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+
+    # Batting
+    nines = Column(Integer, nullable=False, default=0)
+    bat_runs = Column(Integer, nullable=False, default=0)
+    bat_balls = Column(Integer, nullable=False, default=0)
+    bat_fours = Column(Integer, nullable=False, default=0)
+    bat_sixes = Column(Integer, nullable=False, default=0)
+
+    # Bowling — the street spells
+    tape_overs = Column(Integer, nullable=False, default=0)
+    tape_runs = Column(Integer, nullable=False, default=0)
+    tape_wickets = Column(Integer, nullable=False, default=0)
+    fifty50_bowled = Column(Integer, nullable=False, default=0)
+    fifty50_defended = Column(Integer, nullable=False, default=0)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "player_id", name="uq_ispl_player_match"),
+        Index("ix_ispl_player_nines", "player_id", "nines"),
+    )
+
+
+class IsplChampion(Base):
+    """A finished month of the Monthly Street Cricket Championship.
+
+    The street ladder (``ispl_ladder``) carries one row per captain and is
+    soft-reset into each new month — the same way the all-formats ladder is. So
+    without this table a month's result is **gone** the first time anybody
+    touches their row in the next one: the ratings are halved back and the
+    season's played, wins, nines and 50-50 record are zeroed.
+
+    One row per captain per finished season, written by
+    ``services/ispl_rank_service.finalize_season`` before any reset, so the
+    championship has a history to show. ``rank`` is their place on that month's
+    board; the street figures are the ones they finished the month with.
+    """
+    __tablename__ = "ispl_champions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    rank = Column(Integer, nullable=False)
+    rating = Column(Integer, nullable=False)
+    division = Column(String(30), nullable=False)
+    played = Column(Integer, nullable=False, default=0)
+    wins = Column(Integer, nullable=False, default=0)
+    nines = Column(Integer, nullable=False, default=0)
+    fifty50_called = Column(Integer, nullable=False, default=0)
+    fifty50_won = Column(Integer, nullable=False, default=0)
+    recorded_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("season_key", "user_id", name="uq_ispl_champion_season"),
+    )

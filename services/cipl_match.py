@@ -18,6 +18,7 @@ import os
 from engine import match_random as random
 
 from engine.ball_outcome import calculate_outcome
+from services import ispl_rules
 from engine.delivery_extras import extra_marker, extra_kind
 from engine.realism import integration as realism_integration
 from engine.sim.rng import SimRng, ENGINE_VERSION
@@ -140,6 +141,10 @@ def format_label(state):
     if is_hundred(state):
         return _spec(state)["label"]
     overs = int(state.get("overs") or 20)
+    if ispl_rules.is_ispl(state):
+        # Street cricket: the special overs matter more than the length, so the
+        # label names the format rather than just "10 Overs".
+        return f"ISPL Street T10 · {overs} overs"
     return f"{overs} Over{'s' if overs != 1 else ''}"
 
 
@@ -177,6 +182,15 @@ def approach_phase(state):
     if odi_approach.is_odi(state):
         from engine.realism.phases import phase_for_ball
         return phase_for_ball((over - 1) * 6, total_balls(state), "ODI")
+    # ISPL (§55): the mandatory bowling powerplay is overs 1-2, and the over the
+    # batting side takes its one batting powerplay (3-9) also plays under field
+    # restrictions — so both score as a powerplay phase.
+    if ispl_rules.is_ispl(state):
+        if ispl_rules.is_bowling_pp_over(over) or (state or {}).get("batting_pp") == over:
+            return "powerplay"
+        if over > total - max(1, round(total * 0.2)):
+            return "death"
+        return "middle"
     if total >= 20:
         pp, death = _spec(state)["powerplay_units"], DEATH_UNITS
     else:
@@ -482,6 +496,8 @@ except Exception:  # pragma: no cover - defensive import guard
     _COMMENTARY = None
 
 _SYM = {0: "0️⃣", 1: "1️⃣", 2: "2️⃣", 3: "3️⃣", 4: "4️⃣", 6: "6️⃣",
+        # 9 is ISPL's nine street runs; it can only appear in an ISPL timeline.
+        9: "9️⃣",
         "W": "🟥", "WD": "↔️", "NB": "🅽🅱", "LB": "🅻🅱"}
 
 
@@ -727,7 +743,7 @@ def _save_scenario_engine(state, eng):
 # ════════════════════════════════════════════════════════════════════
 
 def _new_bat_stat():
-    return {"runs": 0, "balls": 0, "fours": 0, "sixes": 0, "dots": 0,
+    return {"runs": 0, "balls": 0, "fours": 0, "sixes": 0, "nines": 0, "dots": 0,
             "out": False, "how_out": "", "bowled_by": "",
             "confidence": batter_confidence.NEUTRAL}
 
@@ -742,7 +758,17 @@ def _new_bowl_stat():
             "this_over_balls": 0, "this_over_runs": 0, "maidens": 0,
             # Wickets this bowler took in their own most recent over — the
             # rhythm half of the approach momentum rule.
-            "last_over_wickets": 0}
+            "last_over_wickets": 0,
+            # ── ISPL street figures (zero in every other format) ──
+            # Which of this bowler's overs were bowled with the tape ball, and
+            # what they cost: `tape_overs` on the state records WHICH overs
+            # carried it but not whose they were, so the only place to record
+            # that is here, as the over is bowled. The 50-50 pair is the same:
+            # a bowler who is challenged and holds the batting side under the
+            # target has done the hardest thing in the format, and nothing else
+            # in the scorecard would show it.
+            "tape_overs": 0, "tape_runs": 0, "tape_wickets": 0,
+            "fifty50_bowled": 0, "fifty50_defended": 0}
 
 
 def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
@@ -752,8 +778,16 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
                      bat_team_code="", bowl_team_code="",
                      bat_team_emoji="🏏", bowl_team_emoji="🏏", conditions=None,
                      ball_format="T20", bat_bench=None, bowl_bench=None, odi_settings=None,
-                     rng_seed=None):
-    """Build the initial state dict for a Challenge League approach match."""
+                     rng_seed=None, ispl=False):
+    """Build the initial state dict for a Challenge League approach match.
+
+    ``ispl=True`` marks an ISPL (Indian Street Premier League) T10 match: a
+    10-over, 2-over-per-bowler match that additionally runs the ISPL special
+    overs (50-50, tape ball, nine street runs) and the ISPL power play. The ball
+    structure stays the ordinary 6-ball ``"T20"`` ball_format; the ISPL rules are
+    layered on by services.ispl_rules via the ``ispl`` flag and the per-innings
+    ``tape_overs`` / ``fifty50`` / ``batting_pp`` state below.
+    """
     if ball_format == "ODI":
         from services.match_formats import MEDIUM_OVERS_MIN
         overs = int(overs or 0)
@@ -771,7 +805,7 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
                    if ball_format == "ODI" and odi_settings["version"] == "odi-approach-2" else None)
     bat_stats = {str(p["roster_id"]): _new_bat_stat() for p in bat_xi}
     bowl_stats = {str(p["roster_id"]): _new_bowl_stat() for p in bowl_xi}
-    return {
+    state = {
         **({"odi_settings": odi_settings} if ball_format == "ODI" else {}),
         "mode": "cipl_approach",
         "match_id": match_id, "overs": overs,
@@ -862,7 +896,24 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         # docs/balanced_drama_engine.md for the integration status per mode.
         "drama_preset": None if ball_format == "ODI" else _drama_preset_at_creation(),
         "drama_engine_version": _DRAMA_VERSION,
+        # ── ISPL (Indian Street Premier League) T10 special rules ──
+        # ``ispl`` activates the special overs and power play in the ball loop.
+        # The per-innings decision state is reset at the innings break:
+        #   tape_overs : 1-based overs the bowling side bowls with the tape ball
+        #   fifty50    : the 50-50 challenge {over,target,bowler_*,resolved,...}
+        #   batting_pp : the chosen batting-powerplay over (None until taken)
+        **({"ispl": True, "match_format": "ISPL",
+            "tape_overs": [], "fifty50": None, "batting_pp": None} if ispl else {}),
     }
+    if ispl:
+        # The tennis-ball rating layer: pace and power tell on a tape ball,
+        # spin and timing tell less. Applied once, here, to what the engine
+        # reads — the printed card ratings are preserved (see
+        # ispl_rules.apply_street_ratings).
+        for side in (state["bat_xi"], state["bowl_xi"],
+                     state.get("bat_bench"), state.get("bowl_bench")):
+            ispl_rules.apply_street_ratings(side)
+    return state
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -951,6 +1002,10 @@ def eligible_bowlers(state):
     xi = [p for p in xi if not p.get("concussion_replacement") or overs_left(state, p) > 0]
     if odi_approach.is_odi(state):
         return odi_approach.candidates(state, xi)
+    # ISPL: a challenged bowler is kept for the 50-50 over they must bowl.
+    held = ispl_rules.fifty50_held_bowler(state, max_bowler_overs(state))
+    if held is not None:
+        xi = [p for p in xi if p.get("roster_id") != held]
     # Which bowler is blocked from taking the next unit. In T20 it is simply the
     # previous over's bowler (no back-to-back overs). In The Hundred a bowler may
     # bowl two consecutive sets (a 10-ball spell), so only block them once that
@@ -1862,7 +1917,8 @@ def _live_chase(state):
         if state.get("innings") != 2 or not state.get("target"):
             return None
         balls_left = chase_balls_left(state)
-        runs_needed = int(state["target"]) - int(state["total_runs"])
+        int(state["total_runs"])          # absent or garbled: not a live chase
+        runs_needed = ispl_rules.state_runs_required(state)
     except (KeyError, TypeError, ValueError):
         return None
     if balls_left <= 0 or runs_needed <= 0:
@@ -1994,7 +2050,7 @@ def chase_chance_now(state):
     if state.get("innings") != 2 or not state.get("target"):
         return None
     balls_left = total_balls(state) - balls_bowled(state)
-    runs_needed = int(state["target"]) - int(state["total_runs"])
+    runs_needed = ispl_rules.state_runs_required(state)
     if balls_left <= 0 or runs_needed <= 0:
         return None
     if odi_approach.is_odi(state):
@@ -2096,7 +2152,9 @@ def chase(state):
     if state.get("innings") != 2 or not state.get("target"):
         return None
     target = int(state["target"])
-    runs_req = max(0, target - int(state["total_runs"]))
+    # An unfinished ISPL 50-50 over is priced in, so passing the target only
+    # wins once the total also gets there after the swing.
+    runs_req = ispl_rules.state_runs_required(state)
     balls_left = max(0, total_balls(state) - balls_bowled(state))
     rrr = (runs_req / balls_left * 6.0) if balls_left > 0 else 0.0
     return {"target": target, "runs_required": runs_req,
@@ -2169,6 +2227,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     if state.get("concussion_pending"):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
+    _ispl = ispl_rules.is_ispl(state)
     if is_odi:
         odi.validate_reference(odi.settings(state))
     if is_odi and is_innings_over(state):
@@ -2282,7 +2341,16 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     ball_history = list(state.get("ball_history", []))
     streaks = dict(state.get("batter_streaks", {}))
     free_hit = state.get("free_hit", False)
-    chased = bool(target) and state["total_runs"] >= target
+    if (resume is None and ispl_rules.is_ispl(state)
+            and ispl_rules.is_fifty50_over(state)
+            and not state["fifty50"].get("resolved")):
+        state["fifty50"]["runs_before"] = state["total_runs"]
+
+    def _chase_done():
+        return (target is not None
+                and ispl_rules.state_runs_required(state) == 0)
+
+    chased = bool(target) and _chase_done()
 
     if resume is None:
         over_timeline = []
@@ -2381,9 +2449,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         eng_over_idx, eng_ball = divmod(balls_bowled(state), 6)
         required_rr = 0.0
         if target is not None and balls_left > 0:
-            required_rr = max(0, target - state["total_runs"]) / balls_left * 6.0
+            required_rr = ispl_rules.state_runs_required(state) / balls_left * 6.0
         streak = streaks.get(srid, {"boundaries": 0})
-        runs_needed = max(0, (target or 0) - state["total_runs"])
+        runs_needed = ispl_rules.state_runs_required(state) if target else 0
         if not is_odi:
             match_state = {
                 "innings": innings, "current_over": eng_over_idx,
@@ -2423,7 +2491,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # engine path with a clutch intent amplifier — so ratings + traits decide
             # the six/wicket, instead of the scenario engine's fixed scripted value.
             # CIPL never sets ``clutch_finale`` so its scripted finale is untouched.
-            runs_needed = (target - state["total_runs"]) if target is not None else 0
+            runs_needed = (ispl_rules.state_runs_required(state)
+                           if target is not None else 0)
             letsplay_finale = (
                 not official and bool(state.get("clutch_finale"))
                 and innings == 2 and target is not None
@@ -2637,6 +2706,15 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                            extra_free_ball_share=sum(split[:2]))
                           if chase_active else None)
             dynamics_hook = _make_dynamics_hook(state)
+            # ISPL tape-ball over (§59a): the current over was designated a
+            # tape-ball over. Never the 50-50 over (§59a-iii). Tilt the per-ball
+            # weights toward the extra pace off the pitch.
+            _this_over = over_idx + 1
+            _fifty50_over = (state.get("fifty50") or {}).get("over")
+            tape_hook = (ispl_rules.tape_ball_weight_hook()
+                         if (_ispl and _this_over in (state.get("tape_overs") or [])
+                             and _this_over != _fifty50_over)
+                         else None)
             weight_hook = _compose_hooks(trait_hook, env_hook,
                                          wicket_hook, drama_hook,
                                          floor_hook, corridor_hook, variance_hook,
@@ -2645,7 +2723,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          confidence_hook,
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
                                          clutch_hook, chase_hook, finisher_hook,
-                                         dynamics_hook)
+                                         dynamics_hook, tape_hook)
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.
@@ -2707,6 +2785,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # Batting side under the pump: the odd wicket becomes a mix-up.
             if not official and (not _realism_live or _drama("wicket_mixup")):
                 oc = match_drama.maybe_mixup(oc, bat_p, free_hit=is_free_hit_ball)
+            # ISPL nine street runs (§59c): a clean six into the crowd is worth
+            # nine, credited to the batter. Rare, gated by power + intent.
+            if _ispl:
+                oc = ispl_rules.maybe_upgrade_six_to_nine(
+                    oc, batting_rating=batter_adapted.get("batting_rating", 50.0),
+                    batting_approach=bat_app, rng=_ball_rng)
             if official or not (state.get('_planned_super_overs') or state.get('_planned_winner_user_id')):
                 oc = _resolve_running_wicket(oc, runs_needed)
 
@@ -2820,7 +2904,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                 capture(bs, bs_runs_before)
                 record_telemetry.capture(state, record_before, oc)
                 ball_history.append(make_ball_event(oc))
-                if target is not None and state["total_runs"] >= target:
+                if _chase_done():
                     chased = True
                 if pause_after_delivery and not chased:
                     delivery_pause = True
@@ -2974,6 +3058,11 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             elif runs == 6:
                 bs["sixes"] += 1
                 streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
+            elif runs == ispl_rules.NINE_RUNS:
+                # ISPL nine street runs (§59c): a boundary-and-then-some, not a
+                # six (kept out of the six tally), credited to the batter.
+                bs["nines"] = bs.get("nines", 0) + 1
+                streaks[srid] = {"boundaries": streak.get("boundaries", 0) + 1}
             else:
                 streaks[srid] = {"boundaries": 0}
             if not runs:
@@ -3033,7 +3122,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                  fh_prefix + (_ec(is_maiden=_maiden)
                                               or _run_text(runs, striker_name, bowler["name"])),
                                  runs=runs, event_key=_run_key)
-            if runs % 2 == 1:
+            # Nine street runs is a boundary into the crowd — no running, so no
+            # change of strike, even though 9 is odd.
+            if runs % 2 == 1 and runs != ispl_rules.NINE_RUNS:
                 _swap_strike(state)
 
         from services.batting_milestones import capture
@@ -3060,7 +3151,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         state["timeline"] = state["timeline"][-18:]
         ball_history.append(make_ball_event(oc))
         ball_history = ball_history[-BALL_HISTORY_WINDOW:]
-        if target is not None and state["total_runs"] >= target:
+        if _chase_done():
             chased = True
         if pause_now:
             break
@@ -3122,11 +3213,54 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     state["batter_streaks"] = streaks
     state["prev_bowler_rid"] = bowler["roster_id"]
     over_completed = balls_this_over >= bpu
+    # ISPL 50-50 over (§59b): if this was the designated 50-50 over, apply the
+    # ±50% team adjustment now, as extras — personal batting and bowling figures
+    # are untouched (over_runs/bs/bws already recorded above). An over cut short
+    # by the last wicket or the winning run is settled too: getting out of the
+    # over early must not get a side out of the swing.
+    if _ispl and (over_completed or is_innings_over(state)):
+        _f50 = state.get("fifty50") or {}
+        if (_f50 and not _f50.get("resolved")
+                and _f50.get("over") == state["current_over"]):
+            _target = ispl_rules.normalize_fifty50_target(
+                _f50.get("target", ispl_rules.FIFTY50_MIN_TARGET))
+            _adj = ispl_rules.fifty50_adjustment(over_runs, _target)
+            _new_total = max(0, state["total_runs"] + _adj)
+            _applied = _new_total - state["total_runs"]   # clamp at 0 total
+            state["total_runs"] = _new_total
+            # May go below zero: a deduction is "in the form of extras"
+            # (§59b-viii), and the scorecard has to add up to the total.
+            state["extras_total"] = state.get("extras_total", 0) + _applied
+            _f50["resolved"] = True
+            _f50["over_runs"] = over_runs
+            _f50["target"] = _target
+            _f50["adjustment"] = _applied
+            _f50["met"] = ispl_rules.fifty50_target_met(over_runs, _target)
+            state["fifty50"] = _f50
+            # Credit the bowler who actually bowled it, challenged or not: on a
+            # forced over 8 the batting captain never named one, so the record
+            # has to come from who held the ball.
+            bws["fifty50_bowled"] = bws.get("fifty50_bowled", 0) + 1
+            if not _f50["met"]:
+                bws["fifty50_defended"] = bws.get("fifty50_defended", 0) + 1
+            # The per-over series has to keep summing to the team total (the
+            # power-play tally and the second-innings comparison both read it),
+            # so the swing lands on this over's entry. ``over_runs`` itself is
+            # left alone: the over card and the 50-50 record must keep showing
+            # the raw figure the challenge was judged on.
+            if _applied and state["over_runs"]:
+                state["over_runs"][-1] = max(
+                    0, state["over_runs"][-1] + _applied)
     # Approach momentum + carry-over. The bowler's rhythm is their OWN wickets
     # this over (a run-out at the other end is not a spell on), and the special
     # combination's carry is resolved now that the over's result is known — it
     # lands on the next over through approach_context(). Both are cleared and
     # re-set every over, so nothing leaks past the over that earned it.
+    if _ispl and over_completed and ispl_rules.is_tape_over(state):
+        bws["tape_overs"] = bws.get("tape_overs", 0) + 1
+        bws["tape_runs"] = bws.get("tape_runs", 0) + over_runs
+        bws["tape_wickets"] = bws.get("tape_wickets", 0) + (
+            bws["wickets"] - bowl_wkts_before)
     bws["last_over_wickets"] = bws["wickets"] - bowl_wkts_before
     approach_carry = approach_modifiers.combo_carry(
         bat_app, bowl_app, over_runs, over_wkts) if over_completed else None
@@ -3274,6 +3408,23 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         "sledges": list(drama.get("sledges") or []),
         "pressure_moments": dict(drama.get("pressure") or {}),
     }
+    # ISPL special-over results for the over card (§59).
+    if _ispl:
+        _f50 = state.get("fifty50") or {}
+        if _f50.get("resolved") and _f50.get("over") == state["current_over"]:
+            summary["fifty50"] = {
+                "over": _f50.get("over"),
+                "target": _f50.get("target"),
+                "over_runs": _f50.get("over_runs"),
+                "adjustment": _f50.get("adjustment"),
+                "met": _f50.get("met"),
+                "bowler": _f50.get("bowler_name"),
+            }
+        if (over_idx + 1) in (state.get("tape_overs") or []):
+            summary["tape_ball"] = True
+        _nines = sum(1 for sym in over_timeline if sym == str(ispl_rules.NINE_RUNS))
+        if _nines:
+            summary["nines"] = _nines
     state.pop("over_drama", None)
 
     if over_completed and not is_innings_over(state):
@@ -3416,6 +3567,8 @@ def _run_text(runs, batsman, bowler):
         return f"FOUR! {batsman} finds the boundary."
     if runs == 6:
         return f"SIX! {batsman} goes big off {bowler}!"
+    if runs == ispl_rules.NINE_RUNS:
+        return f"NINE STREET RUNS! {batsman} smashes {bowler} clean into the crowd! 💥"
     return f"{runs} run(s), {batsman}."
 
 
@@ -3730,6 +3883,15 @@ def end_first_innings(state):
     state["bowl_stats"] = {str(p["roster_id"]): _new_bowl_stat() for p in state["bowl_xi"]}
 
     state["innings"] = 2
+    # ISPL: the 50-50 challenge, the tape-ball overs and the batting powerplay
+    # are per-innings, so the chasing side gets its own set (§55/§59). Archive
+    # the first innings' record FIRST — the reset wipes it, and the street
+    # ladder, the stat boards and the match summary all read it afterwards.
+    if ispl_rules.is_ispl(state):
+        state["inn1_fifty50"] = state.get("fifty50")
+        state["inn1_tape_overs"] = list(state.get("tape_overs") or [])
+        state["inn1_batting_pp"] = state.get("batting_pp")
+        ispl_rules.reset_innings_state(state)
     state["current_over"] = 1
     state["current_ball"] = 0
     state["total_runs"] = 0

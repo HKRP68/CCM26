@@ -153,6 +153,10 @@ def length_banner(mode, league):
     fifty, or a bare over count — so a shortened ODI announces its own
     length instead of silently reading as a T20.
     """
+    if mode == "ispl":
+        from services import ispl_rules
+        from services.match_formats import FORMATS
+        return f"🎾 ISPL Street T10 · {FORMATS[ispl_rules.FORMAT_KEY]['overs']} overs\n"
     if mode not in ("lp", "lpm"):
         return ""
     from services.match_formats import ODI_OVERS, is_medium_format
@@ -281,6 +285,11 @@ async def difficulty_callback(update, context):
         from handlers.ciplbot import ciplbot_handler
         context.args = [league] if league else []
         await ciplbot_handler(update, context)
+    elif mode == "ispl":
+        # /isplbot — a fixed ten overs, so nothing is banked in ``league``.
+        from handlers.ispl import isplbot_handler
+        context.args = []
+        await isplbot_handler(update, context)
     else:
         from handlers.lpbot import lpbot_handler
         context.args = [league] if league else []

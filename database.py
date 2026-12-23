@@ -268,6 +268,7 @@ def init_db():
     _seed_traits()
     _seed_competition_templates()
     _seed_community_arena()
+    _seed_ispl_league()
     t3 = _time.perf_counter()
     _restore_uploaded_assets()
     t4 = _time.perf_counter()
@@ -278,6 +279,25 @@ def init_db():
         "assets %.1fs | total %.1fs",
         t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0,
     )
+
+
+def _seed_ispl_league():
+    """The one ChallengeLeague row ISPL needs, so /ispltour has a league.
+
+    Everything else about ISPL works without the database — the built-in league
+    table resolves /cispl and the franchise squads are assembled from the card
+    catalogue — but a tournament hangs off a league ROW and its commands are
+    dispatched from that row. Idempotent, and best-effort: a seeding problem
+    must never stop the bot booting (everything except ISPL tournaments works
+    without it).
+    """
+    try:
+        from services import ispl_league
+        with get_session() as session:
+            if ispl_league.ensure_league(session) is not None:
+                session.commit()
+    except Exception:
+        log.exception("ISPL league seed skipped (non-fatal)")
 
 
 def _seed_community_arena():

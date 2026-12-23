@@ -265,11 +265,16 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/3tcclassic` 👥 | `/3tc classic` | **3TC Classic** — three captains select eight players each. Two halves of 18 overs, with six overs against each opponent. Ranked when eligible. A two-way tie for gold goes to a Super Over. See all three teams with `/mi` and replay the four cards with `/lsc` |
 | `/3tcresume` | `/r3tc` | Restore the current 3TC picker or break (any captain). Also works with `/rcl` and `/resume` |
 | `/3tcend` | `/end3tc` | Abandon the 3TC match running in this chat (any captain) |
-| `/sim` | `/simmatch` | Simulate a full match instantly — T10, T20, any length from 1 to 50 overs (21+ plays as an ODI), ODI or a 5-day Test |
+| `/sim` | `/simmatch` | Simulate a full match instantly — T10, ISPL street cricket, T20, any length from 1 to 50 overs (21+ plays as an ODI), ODI or a 5-day Test |
 | `/wpm` | — | Match lobby up to 20 overs (Mini App) — tag/reply to invite |
 | `/vsbot` | `/vsb` | Play a bot opponent in chat |
 | `/wpmbot` | `/wpmb` | Play a bot opponent in the Mini App |
 | `/lpbot` | `/lpb` `/letsplaybot` | Unranked Lets Play practice vs the bot — `/lpbot chat` plays it here, `/lpbot app` in the Mini App (remembered); pick your new batsman after a wicket |
+| `/ispl` | `/streetcricket` | **ISPL street cricket T10** — 10 overs, 2 an over per bowler, with the 50-50 over, 1-2 tape-ball overs, 9 street runs and your own power-play. Challenge a player with your own roster |
+| `/isplbot` | `/isplb` | Unranked ISPL street-cricket practice vs the bot — `/isplbot chat` plays it here, `/isplbot app` in the Mini App |
+| `/isplrank` | `/streetrank` · `/isplladder` | **The ISPL street ladder** — your street rating, division, nines and 50-50 record. `/isplrank board` shows the season's table, `/isplrank @user` somebody else's card. A street T10 is a different game, so it has a ladder of its own; an ISPL match rates on this **and** on `/rank` |
+| `/isplstats` | `/streetstats` · `/ispl9` | **The street leaderboards** — nines hit, 50-50 overs defended and tape-ball specialists. `/isplstats tape`, `/isplstats fifty50`, `/isplstats mine` for your own squads, or `/isplstats <player>` for one cricketer's street record |
+| `/ispltour` | `/isplfixtures` | **ISPL tournaments** — the official street competition, with `/ispltourtable` and `/ispltourstats` for its standings. Admins create one on the website against the ISPL league; every fixture is a ten-over street match |
 | `/ciplbot` | `/ciplb` `/challengeiplbot` | Unranked league practice vs the bot — add `chat` or `app` (e.g. `/ciplbot bbl app`) to choose where it is played; pick your new batsman after a wicket |
 | `/botvsbot` | `/bvb` | Configure a bot-versus-bot match |
 | `/botmatch` | `/spectate` | Spectate a bot-versus-bot match |
@@ -369,6 +374,7 @@ with a fixed non-T20 format (The Hundred) does not take a custom length.
 | `/cipl` · `/challengeIPL` | Start an IPL challenge |
 | `/cbbl` · `/challengeBBL` | Start a BBL challenge |
 | `/cint` · `/challengeINT` | Start an international challenge |
+| `/cispl` · `/challengeISPL` | **ISPL franchise street cricket** — pick one of the six street franchises and play a 10-over match under the ISPL rules (50-50 over, tape-ball overs, 9 street runs, your own power-play). The squads ship with the bot, so no admin setup is needed |
 | `/c<league>` | Any extra league an admin has added on the website answers the same way |
 | `/cmulti [overs\|100B]` | **Multi League** — the host picks a league, then a team from it; the guest does the same (e.g. MI vs Sydney Sixers). `/cmulti 10` plays 10 overs, `/cmulti 50` a 50-over ODI (21+ overs always is), `/cmulti 100B` plays The Hundred (`/cipl multi` still works). Admins choose which leagues appear with the **Include in Multi** tick on the website |
 
@@ -920,11 +926,18 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/cdraft` | `/cdraft` |
 | `/3tcclassic [league]` | `/3tcclassic` · `/3tc classic` · `/3tcclassic bbl` · `/3tcclassic @ana @bo` |
 | `/3tc [overs] [league]` *(two more players tap Join, or tag them)* | `/3tc` · `/3tc 10` · `/3tc 6 bbl` · `/3tc @ana @bo` |
-| `/sim [T10\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim 35` · `/sim ODI` · `/sim Test` |
+| `/sim [T10\|ISPL\|T20\|ODI\|Test\|<overs 1-50>]` | `/sim T10` · `/sim ISPL` · `/sim 35` · `/sim ODI` · `/sim Test` |
 | `/wpm <overs 1-20> [@user]` | `/wpm 10 @rahul` |
 | `/vsbot <overs 1-20>` *(default 5)* | `/vsbot 10` |
 | `/wpmbot <overs 1-20>` | `/wpmbot 20` |
 | `/lpbot [chat\|app]` | `/lpbot app` |
+| `/ispl [@user]` *(or reply)* | `/ispl @rahul` |
+| `/cispl` *(reply to a user, or `/cispl @username`)* — ISPL franchise match, always 10 overs | `/cispl` · `/cispl @rahul` |
+| `/isplbot [chat\|app]` | `/isplbot app` |
+| `/isplrank [@user\|board]` | `/isplrank` · `/isplrank board` |
+| `/isplstats [board\|mine\|<player>]` | `/isplstats tape` · `/isplstats mine` |
+| `/isplrank champions` — past months' street champions | `/isplrank champions` |
+| `/ispltour` *(reply to a user)* — an official ISPL tournament fixture | `/ispltour @rahul` |
 | `/lpmulti AI [overs] [chat\|app]` | `/lpmulti AI` · `/lpm AI 10` |
 | `/lpmulti [overs] @username` *(or reply)* | `/lpmulti @rahul` |
 | `/ciplbot [league] [chat\|app]` | `/ciplbot ipl app` |
@@ -1395,6 +1408,12 @@ admin panel, but the commands are not registered.
 | `/ladder`, `/rladder` | `/ranked` |
 | `/lb`, `/top`, `/leaderboard` | `/cmuleaderboard` |
 | `/letsplaybot`, `/lpb` | `/lpbot` |
+| `/isplb` | `/isplbot` |
+| `/streetcricket` | `/ispl` |
+| `/streetrank`, `/isplladder` | `/isplrank` |
+| `/streetstats`, `/ispl9` | `/isplstats` |
+| `/isplfixtures` | `/ispltour` (read-only hub) |
+| `/challengeispl` | `/cispl` |
 | `/lm` | `/lastmatch` |
 | `/lp` | `/letsplay` |
 | `/lpm`, `/letsplaymulti` | `/lpmulti` |
@@ -1492,6 +1511,7 @@ admin panel, but the commands are not registered.
 | `/gspin` | Every 8h |
 | `/cmuweekly` | Every 7 days (Platinum / Diamond) |
 | `/letsplay`, `/lpbot`, `/lpmulti`, `/c<league>` | 1–50 overs; 21 or more is an ODI (`/lp ODI`, `/cipl 50`) |
+| `/ispl`, `/isplbot`, `/cispl` | Always 10 overs, 2 an over per bowler (ISPL rulebook) |
 | `/sim` | 1–50 overs; 21+ plays as an ODI on the Conditions Engine (`/sim Test` five days) |
 | `/wpm`, `/wpmbot`, `/vsbot` | Up to 20 overs |
 | `/vsbot` default | 5 overs |
