@@ -3842,8 +3842,13 @@ def end_first_innings(state):
 
     state["innings"] = 2
     # ISPL: the 50-50 challenge, the tape-ball overs and the batting powerplay
-    # are per-innings, so the chasing side gets its own set (§55/§59).
+    # are per-innings, so the chasing side gets its own set (§55/§59). Archive
+    # the first innings' record FIRST — the reset wipes it, and the street
+    # ladder, the stat boards and the match summary all read it afterwards.
     if ispl_rules.is_ispl(state):
+        state["inn1_fifty50"] = state.get("fifty50")
+        state["inn1_tape_overs"] = list(state.get("tape_overs") or [])
+        state["inn1_batting_pp"] = state.get("batting_pp")
         ispl_rules.reset_innings_state(state)
     state["current_over"] = 1
     state["current_ball"] = 0

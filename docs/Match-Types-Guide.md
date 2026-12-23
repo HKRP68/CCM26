@@ -882,7 +882,7 @@ admins.
 
 
 ## 🎾 29. ISPL Street Cricket (T10)
-<!-- topic: ispl isplbot cispl street streetcricket tapeball fifty50 -->
+<!-- topic: ispl isplbot cispl isplrank street streetcricket tapeball fifty50 -->
 
 Ten overs a side, two overs a bowler, and three special overs that exist in no
 other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
@@ -893,8 +893,9 @@ the street rules sit on top.
 | `/ispl [@user]` | Challenge a player to an ISPL T10 with your own roster |
 | `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
 | `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
+| `/isplrank [@user\|board]` | Your street-cricket ladder card, or the season's table |
 
-Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`.
+Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`.
 
 ### The 50-50 over
 
@@ -980,6 +981,34 @@ an ISPL match. The XI picker tells you which way each pick leans
 (🎾 *Tape-ball specialist*, 💥 *Power hitter*, 🧊 *Built for the hard ball*), so
 the best T20 XI is not automatically the best street XI.
 
+### The street ladder — `/isplrank`
+
+Street cricket has **its own ladder**, beside `/rank`'s all-formats one. Ten
+overs, two an over, a 50-50 over to call and a tape ball to place is a different
+game, and being good at it is a separate skill — so an ISPL match rates on
+**both** tables. Nothing about `/rank` changed.
+
+| | |
+|---|---|
+| `/isplrank` | Your card: rating, division, nines hit, 50-50 record |
+| `/isplrank board` | The season's street table (also `top`, `ladder`) |
+| `/isplrank @user` | Somebody else's card |
+
+Divisions, on the same bands as `/rank`: 🥉 Street Rookie · 🥈 Gully Regular
+1050 · 🥇 Street Smart 1150 · 🔷 Tape Ball Pro 1250 · 🎾 Gully Master 1350 ·
+👑 Street Legend 1450. Three ranked street matches put you on the board, and
+the table resets with the monthly season (your rating carries half way back,
+your career best never resets).
+
+**What rates:** `/ispl` and `/cispl` against another captain. **What does not:**
+`/isplbot`, `/sim ISPL`, a spectated match, and anything that already does not
+count for stats. The same anti-boosting rules as `/rank` apply — three rated
+meetings per pair in a rolling 24 hours, with gains at 100%, 50%, 25%.
+
+A **forced** over-8 50-50 does not count towards your 50-50 record. It is
+compulsory when you decline, so crediting it would be crediting you for a
+decision the rulebook made.
+
 ### Playing one
 
 ```
@@ -987,6 +1016,7 @@ the best T20 XI is not automatically the best street XI.
 /ispl @friend     ← then the real thing, with your own roster
 /cispl @friend    ← or as street franchises, with their squads
 /sim ISPL         ← the whole match at once, the AI making every street call
+/isplrank         ← where you stand on the street ladder
 ```
 
 Per over you answer: your bowler → tape ball? → bowling plan → power-play? →

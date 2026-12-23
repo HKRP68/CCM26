@@ -272,6 +272,7 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/lpbot` | `/lpb` `/letsplaybot` | Unranked Lets Play practice vs the bot — `/lpbot chat` plays it here, `/lpbot app` in the Mini App (remembered); pick your new batsman after a wicket |
 | `/ispl` | `/streetcricket` | **ISPL street cricket T10** — 10 overs, 2 an over per bowler, with the 50-50 over, 1-2 tape-ball overs, 9 street runs and your own power-play. Challenge a player with your own roster |
 | `/isplbot` | `/isplb` | Unranked ISPL street-cricket practice vs the bot — `/isplbot chat` plays it here, `/isplbot app` in the Mini App |
+| `/isplrank` | `/streetrank` · `/isplladder` | **The ISPL street ladder** — your street rating, division, nines and 50-50 record. `/isplrank board` shows the season's table, `/isplrank @user` somebody else's card. A street T10 is a different game, so it has a ladder of its own; an ISPL match rates on this **and** on `/rank` |
 | `/ciplbot` | `/ciplb` `/challengeiplbot` | Unranked league practice vs the bot — add `chat` or `app` (e.g. `/ciplbot bbl app`) to choose where it is played; pick your new batsman after a wicket |
 | `/botvsbot` | `/bvb` | Configure a bot-versus-bot match |
 | `/botmatch` | `/spectate` | Spectate a bot-versus-bot match |
@@ -931,6 +932,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/ispl [@user]` *(or reply)* | `/ispl @rahul` |
 | `/cispl` *(reply to a user, or `/cispl @username`)* — ISPL franchise match, always 10 overs | `/cispl` · `/cispl @rahul` |
 | `/isplbot [chat\|app]` | `/isplbot app` |
+| `/isplrank [@user\|board]` | `/isplrank` · `/isplrank board` |
 | `/lpmulti AI [overs] [chat\|app]` | `/lpmulti AI` · `/lpm AI 10` |
 | `/lpmulti [overs] @username` *(or reply)* | `/lpmulti @rahul` |
 | `/ciplbot [league] [chat\|app]` | `/ciplbot ipl app` |
@@ -1403,6 +1405,7 @@ admin panel, but the commands are not registered.
 | `/letsplaybot`, `/lpb` | `/lpbot` |
 | `/isplb` | `/isplbot` |
 | `/streetcricket` | `/ispl` |
+| `/streetrank`, `/isplladder` | `/isplrank` |
 | `/challengeispl` | `/cispl` |
 | `/lm` | `/lastmatch` |
 | `/lp` | `/letsplay` |

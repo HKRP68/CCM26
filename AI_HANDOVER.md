@@ -6590,3 +6590,126 @@ is recorded — then decide whether ISPL gets its own ladder or a format column 
 the existing one. The ISPL match state already carries `ispl: True` and
 `match_format: "ISPL"`, so the format is identifiable at completion without any
 new plumbing.
+
+---
+
+## 2026-12-23 — ISPL Phase 3: the street ladder `/isplrank`
+
+### Completed
+
+**Phase 3 is done.** `/isplrank` (aliases `/streetrank`, `/isplladder`) is a
+**second, format-specific ranked ladder** for street cricket, beside `/rank`'s
+all-formats one.
+
+#### The first thing to know
+
+**ISPL matches already fed the main ranked ladder before this phase.** `/ispl`
+is `TYPE_LETSPLAY` and `/cispl` is `TYPE_CIPL`, both already in
+`post_match.py`'s allowed set, and ten overs clears
+`ranked_service.MIN_RANKED_OVERS = 5`. So nothing had to be added for that, and
+nothing about `/rank` changed. An ISPL match now rates on **both** ladders.
+
+#### What was built
+
+- `models.IsplLadder` (`ispl_ladder` table) — one row per captain, with its own
+  monthly season, plus the three street columns the all-formats ladder cannot
+  hold: `nines`, `fifty50_called`, `fifty50_won`. **No migration script
+  needed**: `database._create_missing_tables()` creates any newly mapped table
+  on start-up.
+- `services/ispl_rank_service.py` — **the Elo maths is not duplicated.**
+  `expected_score`, `k_factor`, `rating_delta`, `soft_reset`,
+  `pair_gain_multiplier`, `PAIR_DAILY_CAP` and `_pair_games_recent` are all
+  imported from `ranked_service`, so a change to the rating algorithm lands on
+  both ladders and they cannot drift. What is local: the street divisions
+  (same bands, street names), the eligibility rules, and the street figures.
+- `handlers/isplrank.py` — `/isplrank`, `/isplrank board`, `/isplrank @user`.
+- `post_match.py` — rates the street ladder beside the main one, and
+  `render_card` gained a 🎾 Street ladder line (plus nines and 50-50 lines).
+
+#### Two judgement calls worth keeping
+
+1. **A forced over-8 50-50 is not counted as a call.** Over 8 is compulsory
+   when the captain declines (§59b-iii), so counting it would credit a captain
+   for a decision the rulebook made for them, and would make the success rate
+   meaningless. `ispl_rules.declined_fifty50` already stamps `forced: True`, so
+   `street_figures` filters on it.
+2. **`street_figures` is keyed on a captain's user id, not on a side.** The
+   engine *swaps* `bat_team_id` and `bowl_team_id` at the innings break, so in a
+   finished state "the batting side" is whoever chased. `inn1_bat_team_id` is
+   the one stable record of who batted first.
+
+### Bug found and fixed in the Phase 1 engine
+
+**The first innings' 50-50 record was destroyed at the innings break.**
+`end_first_innings` archives `inn1_bat_stats`, `inn1_bowl_stats` and the rest,
+but the ISPL per-innings reset (`ispl_rules.reset_innings_state`) ran straight
+after and wiped `fifty50`, `tape_overs` and `batting_pp` with nothing archived.
+So the first innings' 50-50 was unrecoverable once the chase began — which the
+street ladder, the stat boards (Phase 4) and the match summary all need.
+`end_first_innings` now writes `inn1_fifty50`, `inn1_tape_overs` and
+`inn1_batting_pp` **before** the reset. Pinned by
+`test_ispl_rank.py::StreetFigureTests::test_a_first_innings_record_survives_the_innings_break`.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplLadder`. |
+| `services/ispl_rank_service.py` | **New.** Divisions, eligibility, `street_figures`, `apply_result`, `get_row`, `leaderboard`, `rank_of`. |
+| `handlers/isplrank.py` | **New.** The card and the board. |
+| `services/cipl_match.py` | `end_first_innings` archives the first innings' ISPL record before the per-innings reset (**the bug above**). |
+| `services/post_match.py` | Rates the street ladder; `render_card` shows it. |
+| `bot.py` | `CommandHandler(["isplrank", "streetrank", "isplladder"], ...)`. **Deliberately NOT published to `BOT_MENU_COMMANDS`** — the DM slash menu is already over Telegram's 100-entry ceiling (see the known-bugs note), so adding to it would drop another entry off the tail. The command works; it is just not in the menu. |
+| `tests/test_ispl_rank.py` | **New**, 40 tests. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/isplrank` rows and a "The street ladder" section. |
+
+### Test results
+
+```
+pytest tests/test_ispl_rank.py --asyncio-mode=auto                → 40 passed
+pytest tests/test_ispl_*.py + ranked/post-match/season/guide suites → 300 passed
+```
+
+End-to-end on a throwaway sqlite DB (`DATABASE_URL=sqlite:///tmp...`,
+`database.init_db()`): the `ispl_ladder` table was created with no migration,
+three real matches rated, and the street figures landed on the right captains
+across the innings swap — Ava 6 nines and 3/3 on her own calls, Ben 3 nines and
+0/0 because his only 50-50 was the forced over 8.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Re-verified this session by running the failures in a `git worktree` at
+`a05be7b` (the commit before Phase 2) — **all five fail there identically**:
+
+- `tests/test_match_dynamics.py` — 2 failures (`fake_innings() ... 'bat_form'`).
+- `tests/test_challenge_league_commands.py::CiplXiHybridTests::test_picker_blocks_tick_the_rules_the_text_ticks`.
+- `tests/test_cipl_death_benchmark.py::DramaIdentityTests::test_audited_drama_sources_and_configuration_unchanged`
+  — a source-hash audit failing on `engine/pressure_engine.py`, which no ISPL
+  work has touched.
+- `tests/test_auction_focus.py::TheCommandSetIsRealTests::test_every_dedicated_auction_command_is_allowed`
+  — about `handlers/auction.py`.
+- Plus `tests/test_match_summary_delivery.py` (4) and
+  `tests/test_bot_menu_commands.py` (2), as recorded in the Phase 1 entry.
+
+Full combined run this session:
+`tests/test_challenge*.py test_cipl*.py test_cdraft*.py test_auction*.py
+test_bot_match_flow.py test_sim_match.py test_sim_engine.py test_sim_handler.py
+test_match_dynamics.py` → **1909 passed, 5 failed**, every failure in that list.
+
+### The exact next implementation step
+
+**Phase 4 — ISPL stat boards (`/isplstats`).** The 9-run leaderboard, the 50-50
+success board and the tape-ball specialist board. The per-**captain** figures
+already persist in `ispl_ladder`, so a captain-level 9s/50-50 board can be built
+from that table today. What is **not** yet persisted is the per-**player**
+street line — which cricketer hit the nines, who was challenged and held, whose
+overs were the tape-ball ones. `PlayerMatchStats` is the precedent
+(`models.py:1892`: one row per player per match, written at match end) but has
+no street columns. So the first decision of Phase 4 is: add street columns to
+`PlayerMatchStats`, or add a sibling `IsplPlayerStat` table. **Recommend the
+sibling table** — `PlayerMatchStats` is written for every match of every mode
+and the street columns would be null in all but a handful. Write it from the
+same place `ispl_rank_service.apply_result` is called in `post_match.py`,
+reading `inn1_bat_stats` / `bat_stats` (nines are already on each batter's stat
+as `nines`) and `inn1_fifty50` / `fifty50` (which name the challenged bowler as
+`bowler_rid` / `bowler_name`) and `inn1_tape_overs` / `tape_overs`.

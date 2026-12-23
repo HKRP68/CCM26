@@ -2320,6 +2320,11 @@ def main():
         from handlers.ispl import ispl_handler, isplbot_handler
         app.add_handler(CommandHandler(["ispl", "streetcricket"], ispl_handler))
         app.add_handler(CommandHandler(["isplbot", "isplb"], isplbot_handler))
+        # /isplrank — the street-cricket ladder, separate from /rank's
+        # all-formats one (an ISPL match rates on both).
+        from handlers.isplrank import isplrank_handler
+        app.add_handler(CommandHandler(
+            ["isplrank", "streetrank", "isplladder"], isplrank_handler))
         # /lpmulti — your roster vs a Challenge League team (AI or a user).
         # Its pickers use the ``lpm_`` prefix (clear of /letsplay's ``lp_``).
         from handlers.lpmulti import lpmulti_handler, lpmulti_callback
