@@ -77,7 +77,9 @@ async def lpbot_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         from services import ispl_rules
         from services.match_formats import FORMATS
         ball_format = ispl_rules.FORMAT_KEY
-        overs, remaining, error = int(FORMATS[ball_format]["overs"]), [], None
+        # Nothing but the play-mode token is accepted, so anything left over
+        # is a typo and is reported rather than silently ignored.
+        overs, remaining, error = int(FORMATS[ball_format]["overs"]), list(tokens), None
     else:
         ball_format, overs, remaining, error = extract_approach_format(tokens)
     from handlers.botlevel import prompt_difficulty, take_pending_choice
