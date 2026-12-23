@@ -92,6 +92,28 @@ BROKEN_UP = 0.62
 MOVEMENT = (0.8, 1.2, 1.9)
 #: Grass left on a green top each morning. The seamers have two days.
 GRASS = ("Heavy", "Medium", "Little")
+#: What each pitch does over five days, for the captain who picks one.
+PITCH_HINTS = {
+    "Dusty": "turns from day one, a minefield by day four",
+    "Green": "seam and swing early, easier later",
+    "Dry": "low scores, and it turns more every day",
+    "Bouncy": "pace and carry for the quicks",
+    "Even": "a bit for everyone, often a draw",
+    "Hard": "true bounce, holds together to the end",
+    "Flat": "runs for days, hard to force a win",
+}
+#: The better call at the toss, and why. In 7,350 simulated Tests between equal
+#: sides it won 53 to 58% of the decided ones: a help, never the match.
+_LASTS = "so bat last and know what you need"
+TOSS = {
+    "Dusty": ("bat", "it turns more every day, so nobody wants to bat last"),
+    "Dry": ("bat", "the cracks widen, so get your runs before it breaks up"),
+    "Green": ("bowl", "your quicks get the grass and the new ball"),
+    "Bouncy": ("bowl", f"it keeps its bounce, {_LASTS}"),
+    "Even": ("bowl", f"it plays much the same all match, {_LASTS}"),
+    "Hard": ("bowl", "little in it, but the pitch lasts and the chase stays on"),
+    "Flat": ("bowl", f"it never breaks up, {_LASTS}"),
+}
 
 # ── what the captains choose ─────────────────────────────────────────
 

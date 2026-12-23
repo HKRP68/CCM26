@@ -152,9 +152,9 @@ def pitch_prompt_blocks(draft):
               R.paragraph([mention(draft.get("host")),
                            ", choose the pitch for this match:"])]
     if draft.get("mtest"):
-        from services.mtest_rules import PITCH_HINTS
+        from services.mtest_rules import pitch_hints
         blocks.append(R.table([[R.cell(R.bold(_pitch_label(p))), R.cell(hint)]
-                               for p, hint in PITCH_HINTS.items()],
+                               for p, hint in pitch_hints(draft["mtest"]).items()],
                               bordered=True, striped=True, compact=True))
     return blocks
 

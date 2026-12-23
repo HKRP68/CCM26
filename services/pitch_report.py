@@ -267,8 +267,9 @@ def _bar(score):
     return "▰" * score + "▱" * (5 - score)
 
 
-def format_pitch_report(pitch_type, conditions, eff, decision):
-    """Build the compact HTML Pitch Report card.
+def format_pitch_report(pitch_type, conditions, eff, decision, test=False):
+    """Build the compact HTML Pitch Report card. A five-day ``test`` says which
+    ball it uses, and leaves out the dew and the outfield, which it doesn't play.
 
     Every interpolated value is HTML-escaped because the result is sent with
     Telegram ``parse_mode="HTML"`` — e.g. the Bouncy blurb contains a literal
@@ -290,15 +291,22 @@ def format_pitch_report(pitch_type, conditions, eff, decision):
     spn = eff["spinners"]
     bts = eff["batters"]
 
+    when, dew = f"{e('day_night')} · {e('match_time')}", [f"❄️ Dew: {e('dew_text')}"]
+    ground = f"🌿 Grass: {e('grass')}  ·  🕳️ Pitch: {e('pitch_age')}  ·  🟩 Outfield: {e('outfield')}"
+    if test:
+        kind = "Day-night Test, pink ball" if c.get("day_night") == "Night" else "Day Test, red ball"
+        when, dew = f"{kind} · {e('match_time')}", []
+        ground = f"🌿 Grass: {e('grass')}  ·  🕳️ Pitch: {e('pitch_age')}"
+
     lines = [
         f"🌱 <b>PITCH REPORT</b> — <b>{display_pitch}</b>",
         f"<i>{blurb}</i>",
         "━━━━━━━━━━━━━━━",
         f"🌤️ {e('weather')}  ·  🌡️ {e('temperature')}°C",
-        f"{dn_icon} {e('day_night')} · {e('match_time')}",
+        f"{dn_icon} {when}",
         f"💧 Humidity: {e('humidity')}  ·  💨 {e('wind_direction')} ({e('wind_strength')})",
-        f"❄️ Dew: {e('dew_text')}",
-        f"🌿 Grass: {e('grass')}  ·  🕳️ Pitch: {e('pitch_age')}  ·  🟩 Outfield: {e('outfield')}",
+        *dew,
+        ground,
         "━━━━━━━━━━━━━━━",
         "<b>Effective for</b>",
         f"⚡ Pacers   {_bar(pac[0])} {escape(str(pac[1]))}",
@@ -311,18 +319,29 @@ def format_pitch_report(pitch_type, conditions, eff, decision):
     return "\n".join(lines)
 
 
-def build_pitch_report(pitch_type, rng=None, *, day_night=None):
+def build_pitch_report(pitch_type, rng=None, *, day_night=None, test=False):
     """Generate conditions + effectiveness + toss and return ``(text, conditions)``.
 
     The returned ``conditions`` dict also carries the computed ``best_toss`` so
     downstream code can reuse it without recomputing.
+
+    ``test``: a five-day Test. It starts on a new pitch at a Test's hours, and its
+    toss tip is its own: heavy dew and a flat track in the sun are reasons that
+    belong to one-day cricket.
     """
-    conditions = generate_conditions(pitch_type, rng=rng, day_night=day_night)
+    conditions, tip = generate_conditions(pitch_type, rng=rng, day_night=day_night), None
+    if test:
+        from services import fiveday_rules
+        pitch, night = conditions["pitch_type"], conditions["day_night"] == "Night"
+        conditions.update(match_time="starts 2:00 PM" if night else "starts 10:30 AM",
+                          pitch_age="Fresh", dew=None,
+                          grass=fiveday_rules.grass(pitch, 1) or conditions["grass"])
+        tip = fiveday_rules.TOSS.get(pitch)
     eff = pitch_effectiveness(pitch_type, conditions)
-    decision = best_toss_decision(pitch_type, conditions)
+    decision = tip or best_toss_decision(pitch_type, conditions)
     conditions["best_toss"] = decision[0]
     conditions["best_toss_reason"] = decision[1]
-    text = format_pitch_report(conditions["pitch_type"], conditions, eff, decision)
+    text = format_pitch_report(conditions["pitch_type"], conditions, eff, decision, test=test)
     return text, conditions
 
 

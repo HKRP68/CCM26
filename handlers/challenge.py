@@ -875,8 +875,8 @@ _PITCH_DESC = {
 def _pitch_desc(draft, pitch):
     """What a surface does, over the whole match if it is a Test."""
     if draft.get("mtest"):
-        from services.mtest_rules import PITCH_HINTS
-        return PITCH_HINTS.get(pitch)
+        from services.mtest_rules import pitch_hints
+        return pitch_hints(draft["mtest"]).get(pitch)
     return _PITCH_DESC.get(pitch)
 
 
@@ -1009,10 +1009,11 @@ def _apply_pitch(draft, pitch):
     """
     draft["pitch_type"] = pitch
     try:
-        from services.fiveday_rules import day_or_night
+        from services.fiveday_rules import day_or_night, is_fiveday
         from services.pitch_report import build_pitch_report
         report_text, conditions = build_pitch_report(
-            pitch, day_night=draft.get("fixture_day_night") or day_or_night(draft.get("mtest")))
+            pitch, day_night=draft.get("fixture_day_night") or day_or_night(draft.get("mtest")),
+            test=is_fiveday(draft.get("mtest")))
         draft["conditions"] = conditions
     except Exception:
         logger.exception("Failed to build pitch report")
@@ -1348,7 +1349,11 @@ def _team_emoji(team_name):
 
 
 def _draft_length_label(draft):
-    """``"6-over match"``, or ``"50-over ODI"`` once ODI rules apply."""
+    """``"6-over match"``, or ``"50-over ODI"`` once ODI rules apply. A Test has
+    two innings a side, so its overs say nothing about how long it is."""
+    if draft.get("mtest"):
+        from services.mtest_rules import describe
+        return describe(draft["mtest"])
     overs = draft.get("overs")
     if draft.get("ball_format") == "ODI":
         return f"{overs}-over ODI"

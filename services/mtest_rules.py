@@ -111,17 +111,22 @@ def describe(fmt):
     return f"{f['label']} · 2 × {f['overs']} overs, {f['wickets']} wickets"
 
 
-#: What each pitch does to a Test, for the captain who picks one. Checked against
-#: 1,050 simulated Classic Tests.
+#: What each pitch does in a Mini Test, checked against 5,250 simulated ones. A
+#: five-day pitch changes far more, so it has its own list.
 PITCH_HINTS = {
-    "Dusty": "turns from day one, a minefield by day four",
-    "Green": "seam and swing early, easier later",
-    "Dry": "low scores, and it turns more every day",
+    "Dusty": "half the wickets go to spin, runs are hard to find",
+    "Green": "four wickets in five go to the quicks",
+    "Dry": "low scores, and plenty for the spinners",
     "Bouncy": "pace and carry for the quicks",
     "Even": "a bit for everyone",
-    "Hard": "true bounce, holds together to the end",
-    "Flat": "runs for days, hard to force a win",
+    "Hard": "true bounce, good for batting",
+    "Flat": "runs everywhere, hard to force a win",
 }
+
+
+def pitch_hints(fmt):
+    """``{pitch: what it does}`` in a Test of this length."""
+    return fiveday_rules.PITCH_HINTS if fiveday_rules.is_fiveday(fmt) else PITCH_HINTS
 
 
 def match_overs(fmt):

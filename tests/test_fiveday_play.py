@@ -697,16 +697,34 @@ class Lobbies(shared.Launch):
         from handlers import challenge
         from services import letsplay_rich
         from services.match_constants import PITCH_TYPES
-        from services.mtest_rules import PITCH_HINTS
-        self.assertEqual(set(PITCH_HINTS), set(PITCH_TYPES))
+        from services.fiveday_rules import TOSS
+        from services.mtest_rules import pitch_hints
+        self.assertEqual(set(TOSS), set(PITCH_TYPES))
         draft = {"host": {"name": "Ana"}, "host_team": "Alpha", "target_team": "Beta"}
-        for test in (False, True):
-            draft["mtest"] = "day40" if test else None
-            league = [challenge._pitch_prompt(draft), str(challenge._pitch_prompt_blocks(draft))]
-            for text in league:
-                self.assertEqual("T20 track" in text, not test)
-                self.assertEqual("hard to force a win" in text, test)
-            self.assertEqual("hard to force a win" in str(letsplay_rich.pitch_prompt_blocks(draft)), test)
+        for fmt, words in ((None, None), ("mini", "runs everywhere"), ("day40", "runs for days")):
+            draft["mtest"] = fmt
+            if fmt:
+                self.assertEqual(set(pitch_hints(fmt)), set(PITCH_TYPES))
+            for text in (challenge._pitch_prompt(draft), str(challenge._pitch_prompt_blocks(draft))):
+                self.assertEqual("T20 track" in text, not fmt)
+                self.assertTrue(not fmt or words in text)
+            own = str(letsplay_rich.pitch_prompt_blocks(draft))
+            self.assertEqual("hard to force a win" in own, bool(fmt))
+            self.assertTrue(not fmt or words in own)
+
+    def test_the_recap_says_how_long_a_test_is(self):
+        from handlers import challenge
+        self.assertEqual(challenge._draft_length_label({"mtest": "day40", "overs": 20}),
+                         "Classic Test · 5 days, 40 overs a day")
+        self.assertEqual(challenge._draft_length_label({"overs": 20}), "20-over match")
+
+    def test_the_league_lobby_reports_on_a_test_pitch(self):
+        from handlers import challenge
+        draft = {"host_team": "Alpha", "target_team": "Beta", "mtest": "day40"}
+        self.assertIn("starts", challenge._apply_pitch(draft, "Dusty"))
+        self.assertIn("nobody wants to bat last", draft["conditions"]["best_toss_reason"])
+        draft = {"host_team": "Alpha", "target_team": "Beta", "mtest": "mini"}
+        self.assertIn("Dew", challenge._apply_pitch(draft, "Dusty"))
 
     async def test_league_teams(self):
         from database import get_session
@@ -740,7 +758,7 @@ class Lobbies(shared.Launch):
         draft.update(host_team="Alpha", target_team="Beta")
         with patch("services.fiveday_rules.DAY_NIGHT_CHANCE", 1.0):
             card = challenge._apply_pitch(draft, "Dry")
-        self.assertIn("Night", card)
+        self.assertIn("Day-night Test, pink ball", card)
         # The report the captains read is the weather they play the first day in.
         from models import Match
         match = Match(user1_id=users[0].id, user2_id=users[1].id, status="active",
