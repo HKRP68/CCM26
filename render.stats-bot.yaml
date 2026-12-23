@@ -1,0 +1,24 @@
+# Stats HQ: the tournament stats bot and its Mini App, in one web service.
+# It uses its own bot token and only reads the main bot's database.
+# Setup guide: docs/stats-bot.md
+services:
+  - type: web
+    name: cmu-stats-hq
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python stats_bot.py
+    healthCheckPath: /livez
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: STATS_BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      # Optional, see docs/stats-bot.md: the main bot's username without the @,
+      # and "all" if this bot is in groups that don't have the main bot.
+      - key: STATS_MAIN_BOT_USERNAME
+        sync: false
+      - key: STATS_GROUP_COMMANDS
+        sync: false

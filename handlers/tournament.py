@@ -1074,7 +1074,7 @@ async def tpotm_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await R.reply_rich(update.message, _leaderboard_blocks(tour, category, rows),
                            _render(tour, category, rows),
                            reply_markup=_keyboard(category, update.effective_user.id, tour.id,
-                                                  potm_only=not tour.is_active))
+                                                  potm_only=not tournament_service.followable(tour)))
     except Exception:
         logger.exception("/tpotm failed")
         await update.message.reply_text("Could not load POTM stats.")
@@ -1106,7 +1106,7 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         if tid is not None:
             from models import Tournament
             tour = session.get(Tournament, tid)
-            if tour is not None and not tour.is_active and cat not in ("potm", "potmall"):
+            if tour is not None and not tournament_service.followable(tour) and cat not in ("potm", "potmall"):
                 tour = None
         else:
             tour = tournament_service.get_active_tournament(session)
@@ -1116,7 +1116,7 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         rows = _leaders_for(session, tour, cat)
         await R.edit_rich(q, _leaderboard_blocks(tour, cat, rows),
                           _render(tour, cat, rows),
-                          reply_markup=_keyboard(cat, opener, tour.id, potm_only=not tour.is_active))
+                          reply_markup=_keyboard(cat, opener, tour.id, potm_only=not tournament_service.followable(tour)))
     except Exception:
         logger.exception("/tournamentstats callback failed")
     finally:
