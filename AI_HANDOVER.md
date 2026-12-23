@@ -1,23 +1,27 @@
-## 2026-12-23 — CIPL picture scoreboard: TV broadcast samples (SAMPLES ONLY, waiting for the owner's approval)
+## 2026-12-23 — CIPL picture scoreboard: "the ground" samples (SAMPLES ONLY, waiting for the owner's approval)
 
-**Asked for:** CIPL should have a picture scoreboard on its over-by-over card, as ISPL and 3TC do. The owner chose the "TV broadcast board" and asked for samples first. The bowler and Approach buttons stay.
+**Asked for:** CIPL should have a picture scoreboard on its over-by-over card, as ISPL and 3TC do. The first samples (a light TV board) were passed over: the owner sent another bot's dark cards (teams, ratings, turn bar, full innings card) and asked for that type, **without commentary**, much better and unique. The bowler and Approach buttons stay.
 
 **Completed**
-- `services/cipl_card_image.py` (new): `render(view, logos)` draws the board from plain values. Nothing in the bot imports it.
-- `tools/cipl_card_samples.py` (new): four made-up matches. `python3 -m tools.cipl_card_samples OUT` writes the PNGs.
-- Keep the looks apart: ISPL a painted street wall, 3TC a night arena, Tests an old ground's board, CIPL a bright daytime TV graphic.
+- `services/cipl_card_image.py`: rewritten. `live_view` / `render_live` draw the board: the ground from above, the match's own pitch (eight looks) with the last over's balls on it, batters left, bowlers right, a race track against par or the other innings, runs each over with the other side behind, and a bar saying whose pick it is. `innings_view` / `render_innings` draw a finished innings with each batter's time at the crease and the bowling. Nothing in the bot imports it.
+- `tools/cipl_card_samples.py`: plays a match in the real engine and draws five pictures: `DATABASE_URL=sqlite:////tmp/x.db python3 -m tools.cipl_card_samples OUT [seed]`.
+- `assets/fonts/Saira*.ttf` (new, SIL OFL 1.1), listed in the fonts README.
+- Keep the looks apart: ISPL a painted street wall, 3TC a night arena, Tests an old ground's board, CIPL the ground from above.
 
 **Pending (only after approval)**
-- `view_from_state`, the signed link and routing by an `"m": "cipl"` marker in `ispl_card_image.jpeg_for`, as `threetc_card_image` does.
-- Team logos and colours: `card_identity.team_logo_png` / `team_colour`, looked up once at match start, not every over. The signed token only has room for ids, not pictures. Two sides with similar colours need a fallback.
+- The signed link and routing by an `"m": "cipl"` marker in `ispl_card_image.jpeg_for`, as `threetc_card_image` does. The live view holds two innings of overs, so check it fits the token limit (1800 characters).
+- The turn bar changes with each pick, so a picture per pick (3 an over) unless the bar is left out. ISPL and 3TC keep one picture an over. Ask the owner or decide by load.
+- Team logos and colours: `card_identity.team_logo_png` / `team_colour`, looked up once at match start.
 - Website switch `cipl_graphic_card`, off by default (model, `database.py`, `config_service`, `admin.py`, settings page).
-- Order agreed as a proposal: league commands (T20 and custom overs to 20), then tournaments, then ODI, The Hundred and Lets Play.
+- Innings card: decide how it sits with the existing `scorecard_card` images and tournament themes.
+- The Hundred: `_overs`, `innings_view` and the economy count six balls an over. Not ready for it.
+- Order proposed: league commands (T20 and custom overs to 20), then tournaments, then ODI, The Hundred and Lets Play.
 
-**Tests:** no automated tests yet. The four samples and one stress case (long names, 200/10, 50 overs, nine balls, white against black, with a logo) were drawn and looked at. One picture takes about 0.05 s. No existing file but this one changed, so the test suite was not run.
+**Tests:** no automated tests yet. Drawn and looked at: five samples, plus similar team colours, white against black, logos, a 12-ball over, 50 overs, long names and all eight pitches. One innings card was added up by hand (runs, wickets, bowling). A live board takes about 0.08 to 0.12 s and is about 280 KB as JPEG. No existing code changed, so the test suite was not run.
 
-**Known limits:** real team logos are only in the live database, so the samples show team codes in the badge. Names in scripts the fonts lack are not handled yet.
+**Known limits:** real team logos are only in the live database, so the samples show team codes. Names in scripts the fonts lack fall back to "Batter" / "Bowler".
 
-**Exact next step:** get the owner's answer on the look. If approved, write `view_from_state` in `services/cipl_card_image.py`, following `threetc_card_image.view_from_state`.
+**Exact next step:** get the owner's answer on the look. If approved, connect `live_view` in `handlers/cipl_play._build_approach_card_blocks` next to `_threetc_picture_url`.
 
 ## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
 

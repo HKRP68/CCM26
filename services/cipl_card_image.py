@@ -1,37 +1,151 @@
-"""The CIPL over-by-over scoreboard, drawn as a daytime TV broadcast graphic.
+"""The CIPL scoreboards: the match laid out on its own cricket ground.
 
-DESIGN SAMPLE: nothing in the bot uses this yet. ``render`` draws a dict of
-plain values; ``tools/cipl_card_samples.py`` holds worked examples of it.
+DESIGN SAMPLE: nothing in the bot uses this yet. ``tools/cipl_card_samples.py``
+plays matches through the real engine and draws them.
 
-The look is CIPL's own: both sides' colours across the top, white panels below
-and a runs-per-over chart. ISPL is a painted street wall and 3TC a night arena.
+The live board is a ground seen from above. The match's own pitch runs down the
+middle, looking like the surface it is, with the last over's balls lying on it.
+Batters stand on one side and bowlers on the other. ``render_innings`` is the
+card for a finished innings, with each batter's stay drawn against the overs.
 
-A view has:
-``i`` innings, ``t`` title, ``k`` phase tag, ``hot`` true for a deciding over,
-``a``/``b`` batting and bowling colours, ``ac``/``bc`` their codes, ``an``/``bn``
-their names, ``s`` score,
-``o``/``n`` over and overs, ``bs`` the bowling side's total or None,
-``c`` ``[need, balls, rrr, crr]`` or ``r`` ``[projected, crr]``,
-``bat`` ``[name, runs, balls, milestone]`` (striker first), ``ps`` ``[runs, balls]``,
-``bowl`` ``[name, wickets, runs, overs]``, ``lw`` the last wicket or None, ``l`` last over's balls, ``lr`` its
-runs, ``or``/``ow`` runs and wickets per over, ``w`` batting win % or None.
+``live_view`` and ``innings_view`` reduce a match state to plain values;
+``render_live`` and ``render_innings`` draw them.
 """
 
+import random
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 FONTS = Path(__file__).resolve().parents[1] / "assets" / "fonts"
-WIDTH, TOP, BAND, STRIP, BOARD, FOOT = 1280, 76, 292, 104, 452, 76
-INK, PAPER, PANEL, WHITE = (15, 21, 33), (229, 233, 239), (255, 255, 255), (255, 255, 255)
-SOFT, RULE = (84, 94, 112), (214, 220, 228)
-RED, GREEN, AMBER = (212, 32, 48), (16, 138, 82), (255, 190, 26)
-_FILES = {"figure": "BebasNeue-Regular", "bold": "Montserrat-ExtraBold",
-          "text": "BricolageGrotesque-Regular"}
+WIDTH = 1280
+HEAD, CHASE, FIELD, OVERS, TURN = 264, 152, 476, 168, 96
+NIGHT, PLATE, WHITE, INK = (10, 15, 14), (13, 30, 22), (255, 255, 255), (14, 18, 20)
+SOFT, DIM = (196, 210, 202), (132, 150, 140)
+RED, GOLD, BLUE, PURPLE, GREEN = (214, 34, 46), (255, 196, 38), (32, 104, 220), (126, 52, 196), (64, 206, 122)
+_FILES = {"figure": "SairaCondensed-Black", "name": "SairaExtraCondensed-ExtraBold",
+          "text": "SairaCondensed-SemiBold"}
+#: What each surface looks like: colour, speckle, cracks, grass left on.
+SURFACES = {"Dusty": ((184, 142, 96), 17, 16, 0), "Green": ((150, 160, 98), 11, 0, .75),
+            "Dry": ((198, 162, 112), 12, 24, 0), "Bouncy": ((172, 142, 104), 7, 3, .12),
+            "Even": ((192, 168, 122), 8, 4, .1), "Hard": ((206, 182, 136), 6, 2, 0),
+            "Flat": ((214, 192, 148), 4, 0, 0), "Dead": ((206, 194, 166), 4, 0, 0)}
+BOWLER, PLAN, BAT = "bowler", "plan", "bat"
 
 
-@lru_cache(maxsize=96)
+# ── What the pictures show ───────────────────────────────────────────────
+
+def _latin(text, fallback=""):
+    clean = "".join(ch for ch in str(text or "") if ch.isprintable() and ord(ch) < 0x250)
+    return " ".join(clean.split()) or fallback
+
+
+def _overs(balls):
+    return f"{balls // 6}.{balls % 6}" if balls % 6 else str(balls // 6)
+
+
+def _batter(state, player):
+    from services import cipl_match as cm
+    row = (state.get("bat_stats") or {}).get(str(player["roster_id"])) or {}
+    return {"n": _latin(player.get("name"), "Batter"), "r": int(row.get("runs") or 0),
+            "b": int(row.get("balls") or 0), "4": int(row.get("fours") or 0), "6": int(row.get("sixes") or 0),
+            "rt": int(cm.display_rating(player, "bat_rating") or 0)}
+
+
+def _bowler(state, player):
+    from services import cipl_match as cm
+    row = (state.get("bowl_stats") or {}).get(str(player["roster_id"])) or {}
+    return {"n": _latin(player.get("name"), "Bowler"), "w": int(row.get("wickets") or 0),
+            "r": int(row.get("runs") or 0), "b": int(row.get("balls") or 0), "d": int(row.get("dots") or 0),
+            "rt": int(cm.display_rating(player, "bowl_rating") or 0)}
+
+
+def live_view(state, turn, *, colours, title="", win=None, projected=None, par=None):
+    """The drawn values before an over. ``turn`` is whose pick is being asked."""
+    from services import cipl_match as cm, score_projection
+    order, over, overs = state["batting_order"], int(state["current_over"]), int(state["overs"])
+    attack = {str(p["roster_id"]): p for p in state["bowl_xi"]}
+    current, last = state.get("current_bowler"), state.get("prev_bowler_rid")
+    used = [str(e["roster_id"]) for e in ([current] if current and turn != BOWLER else [])]
+    if last is not None and str(last) not in used:
+        used.append(str(last))
+    rest = sorted((r for r, s in state["bowl_stats"].items() if s.get("balls") and r not in used),
+                  key=lambda r: -state["bowl_stats"][r]["balls"])
+    used = [r for r in used + rest if r in attack][:2]
+    phase = cm.approach_phase(state)
+    view = {
+        "i": int(state["innings"]), "t": title, "colours": colours, "turn": turn, "o": over, "n": overs,
+        "a": [_latin(state["bat_team_code"], "BAT"), _latin(state["bat_team_name"], "Batting side")],
+        "b": [_latin(state["bowl_team_code"], "BOWL"), _latin(state["bowl_team_name"], "Bowling side")],
+        "s": [int(state["total_runs"]), int(state["total_wickets"])],
+        "tag": "Last over" if over == overs else "Powerplay" if phase == "powerplay" else "Death overs"
+               if phase == "death" else "",
+        "bat": [_batter(state, order[state["striker_idx"]]), _batter(state, order[state["non_striker_idx"]])],
+        "ps": [int(state.get("partnership_runs") or 0), int(state.get("partnership_balls") or 0)],
+        "bowl": [_bowler(state, attack[r]) for r in used], "now": bool(current) and turn != BOWLER,
+        "pitch": state.get("pitch_type") or "Even", "x": int(state.get("extras_total") or 0),
+        "l": [str(x) for x in state.get("last_over_timeline") or []][:12] if state["over_runs"] else [],
+        "or": [int(x) for x in state["over_runs"]], "ow": [int(x) for x in state["over_wkts"]],
+        "crr": f"{cm.current_run_rate(state):.2f}", "w": win, "p": projected, "par": par,
+        "out": None, "c": None, "gor": None,
+    }
+    if state["fow"]:
+        runs, wickets, name, when = state["fow"][-1]
+        view["out"] = [_latin(name, "Batter"), f"{runs}/{wickets}", str(when)]
+    chase = cm.chase(state)
+    if chase:
+        same = score_projection.compare_innings(state)
+        view["gor"] = [int(x) for x in state.get("inn1_over_runs") or []]
+        view["inn1"] = [int(state["inn1_runs"]), int(state["inn1_wickets"]), str(state["inn1_overs"])]
+        view["c"] = {"need": int(chase["runs_required"]), "balls": int(chase["balls_remaining"]),
+                     "rrr": f"{chase['rrr']:.2f}", "target": int(state["target"]),
+                     "then": [same["inn1"]["runs"], same["inn1"]["wkts"]] if same else None}
+    return view
+
+
+def innings_view(state, *, colours, title="", first=False):
+    """The finished innings: every batter's stay, and the bowling."""
+    from services import cipl_match as cm
+    key = "inn1_" if first else ""
+    order = state[f"{key}bat_xi"] if first else state["batting_order"]
+    bats, bowls = state[f"{key}bat_stats"], state[f"{key}bowl_stats"]
+    fow = {name: str(when) for _, _, name, when in state[f"{key}fow"]}
+    total = int(state["inn1_runs"] if first else state["total_runs"])
+    wickets = int(state["inn1_wickets"] if first else state["total_wickets"])
+    overs = str(state["inn1_overs"] if first else cm.format_overs(state)).split("/")[0]
+    side, other = (("inn1_bat_team", "inn1_bowl_team") if first else ("bat_team_name", "bowl_team_name"))
+
+    def ball(when):
+        whole, _, part = when.partition(".")
+        return int(whole) * 6 + int(part or 0)
+    end, ins, rows, waiting = ball(overs), [0, 0], [], []
+    for player in order:
+        row = bats[str(player["roster_id"])]
+        if not (row.get("balls") or row.get("out") or len(rows) < min(len(order), wickets + 2)):
+            waiting.append(_latin(player["name"]))
+            continue
+        # The next batter walks in when the first of the two in the middle goes.
+        came = ins.pop(0) if ins else end
+        left = ball(fow[player["name"]]) if player["name"] in fow else end
+        ins = sorted(ins + [left])
+        rows.append({**_batter({"bat_stats": bats}, player), "in": came, "to": left,
+                     "how": _latin(row.get("dismissal") or row.get("how_out"), "out") if row.get("out") else None})
+    attack = [_bowler({"bowl_stats": bowls}, p) for p in state[f"{key}bowl_xi"]
+              if bowls[str(p["roster_id"])].get("balls")]
+    attack.sort(key=lambda b: (-b["w"], b["r"] / b["b"]))
+    extras = total - sum(r["r"] for r in rows)
+    codes = (state["bowl_team_code"], state["bat_team_code"]) if first and state["innings"] == 2 else (
+        state["bat_team_code"], state["bowl_team_code"])
+    return {"t": title, "colours": colours, "a": [codes[0], _latin(state[side])], "b": [codes[1], _latin(state[other])],
+            "s": [total, wickets], "ov": overs, "n": int(state["overs"]), "rows": rows, "dnb": waiting,
+            "bowl": attack[:6], "x": extras, "rr": f"{total / end * 6:.2f}" if end else "0.00"}
+
+
+# ── Pieces ───────────────────────────────────────────────────────────────
+
+@lru_cache(maxsize=128)
 def _font(kind, size):
     return ImageFont.truetype(str(FONTS / f"{_FILES[kind]}.ttf"), size)
 
@@ -45,14 +159,32 @@ def _mix(a, b, part):
     return tuple(round(x + (y - x) * part) for x, y in zip(a, b))
 
 
+def _light(colour):
+    return .299 * colour[0] + .587 * colour[1] + .114 * colour[2]
+
+
 def _on(colour):
-    return INK if .299 * colour[0] + .587 * colour[1] + .114 * colour[2] > 150 else WHITE
+    return INK if _light(colour) > 150 else WHITE
+
+
+def paints(colours):
+    """Two sides' colours, moved apart when they would read as one."""
+    a, b = _rgb(colours[0]), _rgb(colours[1])
+    if sum(abs(x - y) for x, y in zip(a, b)) < 130:
+        b = max(((232, 236, 240), (36, 44, 58), GOLD), key=lambda c: sum(abs(x - y) for x, y in zip(a, c)))
+    return a, b
+
+
+def _bright(colour):
+    """A side's colour as it must be to show up on the dark."""
+    while _light(colour) < 92:
+        colour = _mix(colour, WHITE, .16)
+    return colour
 
 
 def _write(draw, x, y, text, kind, size, fill, *, anchor="ls", width=None):
     """Draw text, shrinking then trimming it to ``width``. Returns its width."""
-    text = str(text)
-    least = int(size * .72)
+    text, least = str(text), int(size * (.5 if kind == "name" else .7))
     while width and size > least and _font(kind, size).getlength(text) > width:
         size -= 2
     font = _font(kind, size)
@@ -64,274 +196,510 @@ def _write(draw, x, y, text, kind, size, fill, *, anchor="ls", width=None):
     return font.getlength(text)
 
 
-def _smooth(image, box, fill, paint):
+def _runs_of(draw, x, y, parts, *, gap=12, anchor="ls"):
+    """Several ``(text, kind, size, fill)`` on one baseline. Returns the end."""
+    wide = sum(_font(k, s).getlength(str(t)) for t, k, s, _ in parts) + gap * (len(parts) - 1)
+    x = x - wide if anchor == "rs" else x
+    for text, kind, size, fill in parts:
+        x += _write(draw, x, y, text, kind, size, fill) + gap
+    return x - gap
+
+
+def _smooth(image, box, fill, paint, alpha=255):
     """Fill the shape ``paint`` draws in ``box``, with clean edges."""
-    over, left, top = 4, int(box[0]), int(box[1])
+    over, left, top = 3, int(box[0]), int(box[1])
     w, h = int(box[2] - left) + 2, int(box[3] - top) + 2
     mask = Image.new("L", (w * over, h * over), 0)
-    paint(ImageDraw.Draw(mask), lambda x, y: ((x - left) * over, (y - top) * over))
-    image.paste(fill, (left, top), mask.resize((w, h), Image.LANCZOS))
+    paint(ImageDraw.Draw(mask), lambda x, y: ((x - left) * over, (y - top) * over), alpha)
+    image.paste(fill, (left, top), mask.resize((w, h), Image.BILINEAR))
 
 
-def _dot(image, x, y, r, fill):
-    box = (x - r, y - r, x + r, y + r)
-    _smooth(image, box, fill, lambda d, at: d.ellipse((*at(*box[:2]), *at(*box[2:])), fill=255))
+def _shape(image, points, fill, alpha=255):
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    _smooth(image, (min(xs), min(ys), max(xs), max(ys)), fill,
+            lambda d, at, a: d.polygon([at(*p) for p in points], fill=a), alpha)
 
 
-def _tile(image, box, fill):
-    _smooth(image, box, fill, lambda d, at: d.rounded_rectangle((*at(*box[:2]), *at(*box[2:])), 40, fill=255))
+def _disc(image, x, y, r, fill, alpha=255):
+    _smooth(image, (x - r, y - r, x + r, y + r), fill,
+            lambda d, at, a: d.ellipse((*at(x - r, y - r), *at(x + r, y + r)), fill=a), alpha)
 
 
-def _name(draw, x, y, name, size, fill, width):
-    """A side's name on one line, or two when that keeps it larger."""
-    words, font = name.upper().split(), _font("figure", size)
-    whole = " ".join(words)
-    if font.getlength(whole) <= width or len(words) < 2:
-        return _write(draw, x, y, whole, "figure", size, fill, width=width)
-    pairs = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
-    pair = min(pairs, key=lambda p: max(font.getlength(line) for line in p))
-    small = int(size * .92)
-    for step, line in enumerate(pair):
-        _write(draw, x, y + int((step * 1.0 - .5) * small), line, "figure", small, fill, width=width)
+def _plate(image, box, fill, alpha=255):
+    """A panel with one clipped corner."""
+    left, top, right, bottom = box
+    _shape(image, [(left, top), (right - 22, top), (right, top + 22), (right, bottom), (left, bottom)], fill, alpha)
 
 
-def _slab(size, colour, lean):
-    """A side's colour, lit from the outer edge."""
-    ramp = Image.linear_gradient("L").rotate(90 if lean > 0 else -90).resize(size)
-    dark = _mix(colour, (0, 0, 0), .3 if _on(colour) == WHITE else .1)
-    return ImageOps.colorize(ramp, _mix(colour, WHITE, .07), dark)
+@lru_cache(maxsize=4)
+def _turf(height, seed=3):
+    """Mown grass under lights: stripes along the pitch, brighter in the middle."""
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[0:height, 0:WIDTH].astype(np.float32)
+    stripe = (((x - WIDTH / 2 + 64) // 128) % 2) * .16 + .84
+    fall = 1.12 - .5 * np.hypot((x - WIDTH / 2) / (WIDTH * .62), (y - height / 2) / (height * .95))
+    grain = rng.normal(0, .055, (height // 2 + 1, WIDTH // 2)).repeat(2, 0).repeat(2, 1)[:height]
+    shade = np.clip(stripe * fall * (1 + grain), 0, 1.3)[..., None]
+    return Image.fromarray(np.clip(np.array((26, 92, 54), np.float32) * shade, 0, 255).astype(np.uint8))
+
+
+@lru_cache(maxsize=16)
+def _pitch(kind, width, height):
+    """The strip itself: colour, dust, cracks and grass for its surface."""
+    colour, speckle, cracks, grass = SURFACES.get(kind, SURFACES["Even"])
+    rng, dice = np.random.default_rng(len(kind) * 7 + ord(kind[0])), random.Random(kind)
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    base = np.ones((height, width, 3), np.float32) * np.array(colour, np.float32)
+    base += rng.normal(0, speckle, (height, width))[..., None]
+    base += rng.normal(0, 5, width)[None, :, None]                      # the roller
+    worn = np.exp(-((x - width / 2) / (width * .3)) ** 2) * 14
+    base += worn[..., None]
+    if grass:
+        small = Image.fromarray((rng.random((height // 14 + 1, width // 14 + 1)) * 255).astype(np.uint8))
+        patch = np.asarray(small.resize((width, height), Image.BICUBIC), np.float32) / 255
+        blades = np.clip(patch * 1.5 - .4, 0, 1) * grass * (.75 + rng.random((height, width)) * .4)
+        base += (np.array((74, 128, 60), np.float32) - base) * np.clip(blades, 0, 1)[..., None]
+    edge = np.minimum(np.minimum(x, width - 1 - x) / 10, 1)[..., None]
+    image = Image.fromarray(np.clip(base * (.78 + .22 * edge), 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(image, "RGBA")
+    for _ in range(cracks):
+        at = [dice.uniform(0, width), dice.uniform(0, height)]
+        turn, line = dice.uniform(0, 6.3), [tuple(at)]
+        for _ in range(dice.randint(4, 9)):
+            turn += dice.uniform(-.8, .8)
+            at = [at[0] + np.cos(turn) * 15, at[1] + np.sin(turn) * 15]
+            line.append(tuple(at))
+        draw.line(line, fill=(82, 54, 30, 170), width=2)
+    return image
+
+
+@lru_cache(maxsize=128)
+def _ball(size, colour, text):
+    """A cricket ball lit from the top left, with its result on it."""
+    big = size * 3
+    y, x = np.mgrid[0:big, 0:big].astype(np.float32)
+    u, v = (x - big / 2) / (big / 2), (y - big / 2) / (big / 2)
+    rr = u * u + v * v
+    z = np.sqrt(np.clip(1 - rr, 0, 1))
+    lit = np.clip(-.45 * u - .55 * v + .7 * z, 0, 1)
+    rgb = np.array(colour, np.float32) * (.42 + .72 * lit)[..., None] + (lit ** 18 * 120)[..., None]
+    alpha = np.where(rr <= 1, 255, 0)
+    image = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha]).astype(np.uint8), "RGBA")
+    draw, thread = ImageDraw.Draw(image), _mix(colour, WHITE if _light(colour) < 150 else INK, .5) + (190,)
+    for reach in (.70, .80, .90):        # the seam: three close rows, round one side
+        for step in range(-8, 9):
+            v0 = step / 10.5
+            px = big / 2 * (1 + reach * np.sqrt(1 - v0 * v0) * .97)
+            py = big / 2 * (1 + v0)
+            draw.line((px, py - big * .018, px, py + big * .018), fill=thread, width=max(3, big // 70))
+    if text == "•":
+        r = big * .1
+        draw.ellipse((big / 2 - r, big / 2 - r, big / 2 + r, big / 2 + r), fill=_on(colour))
+    else:
+        font = _font("figure", int(big * (.72 if len(text) == 1 else .42 if len(text) < 3 else .32)))
+        draw.text((big / 2, big / 2), text, font=font, fill=_on(colour), anchor="mm")
+    return image.resize((size, size), Image.LANCZOS)
+
+
+def _balls(image, balls, x, top, bottom):
+    """The last over laid down the pitch, first ball nearest the top."""
+    n = len(balls)
+    rows = max(n, 6)
+    step = (bottom - top) / rows
+    size, sway = (76, 50) if rows <= 6 else (max(48, 76 - (rows - 6) * 5), 54)
+    spots = [(x + (-sway if i % 2 == 0 else sway), top + step * (i + .5)) for i in range(n)]
+    for (cx, cy), ball in zip(spots, balls):
+        low = ball.lower()
+        out = "w" in low and not low.startswith("wd") or low.endswith("+w")
+        colour = (RED if out else BLUE if ball == "4" else PURPLE if ball == "6" else
+                  (72, 80, 84) if ball == "0" else (242, 240, 232))
+        shadow = Image.new("L", (size + 40, size + 40), 0)
+        ImageDraw.Draw(shadow).ellipse((26, 32, size + 24, size + 28), fill=130)
+        image.paste((50, 32, 16), (int(cx - size / 2 - 14), int(cy - size / 2 - 14)),
+                    shadow.filter(ImageFilter.GaussianBlur(6)))
+        text = "•" if ball == "0" else "W" if out and len(ball) < 3 else ball.upper()
+        art = _ball(size, colour, text)
+        image.paste(art, (int(cx - size / 2), int(cy - size / 2)), art)
 
 
 def _crest(image, cx, cy, size, code, colour, logo=None):
     """The side's logo on a white disc, or its code when it has none."""
-    over = 3
-    disc = Image.new("L", (size * over, size * over), 0)
-    ImageDraw.Draw(disc).ellipse((0, 0, size * over - 1, size * over - 1), fill=255)
-    disc = disc.resize((size, size), Image.LANCZOS)
-    at = (int(cx - size / 2), int(cy - size / 2))
-    image.paste(WHITE, at, disc)
+    _disc(image, cx, cy, size / 2, WHITE)
     if logo is not None:
-        inner = int(size * .74)
-        logo = ImageOps.contain(logo.convert("RGBA"), (inner, inner), Image.LANCZOS)
+        logo = ImageOps.contain(logo.convert("RGBA"), (int(size * .76),) * 2, Image.LANCZOS)
         image.paste(logo, (int(cx - logo.width / 2), int(cy - logo.height / 2)), logo)
         return
-    ink = colour if _on(colour) == WHITE else _mix(colour, INK, .72)
-    size_ = int(size * .52)
-    while _font("figure", size_).getlength(code) > size * .74:
-        size_ -= 2
-    box = _font("figure", size_).getbbox(code, anchor="ls")
-    ImageDraw.Draw(image).text((cx, cy - (box[1] + box[3]) / 2), code,
-                               font=_font("figure", size_), fill=ink, anchor="ms")
+    ink = colour if _light(colour) < 130 else _mix(colour, INK, .74)
+    _write(ImageDraw.Draw(image), cx, cy + 1, code[:5], "figure", int(size * .5), ink, anchor="mm", width=size * .8)
 
 
-def _header(image, view):
+def _slab(size, colour, seed):
+    """A side's half of the header: its colour with stadium light across it."""
+    w, h = size
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    beam = np.zeros((h, w), np.float32)
+    for at, wide, power in ((.16, 74, .16), (.36, 34, .12), (.62, 110, .1), (.9, 46, .15)):
+        near = at if seed else 1 - at
+        lean = (h - y) * (.5 if seed else -.5)
+        beam += np.clip(1 - np.abs(x - near * w - lean) / wide, 0, 1) * power
+    shade = (1.02 - .34 * y / h)[..., None]
+    base = np.array(colour, np.float32) * shade
+    base += (255 - base) * beam[..., None]
+    return Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+
+
+def _team(draw, x, y, name, fill, anchor, width):
+    """A side's name on one line, or two when that keeps it larger."""
+    words = name.upper().split()
+    font, whole = _font("name", 58), " ".join(words)
+    if len(words) < 2:
+        return _write(draw, x, y + 22, whole, "name", 58, fill, anchor=anchor, width=width)
+    pairs = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
+    pair = min(pairs, key=lambda p: max(font.getlength(line) for line in p))
+    for step, line in enumerate(pair):
+        _write(draw, x, y + step * 54, line, "name", 58, fill, anchor=anchor, width=width)
+
+
+def _header(image, view, a, b, logos, middle, under):
+    """Two sides facing each other across the score."""
+    image.paste(_slab((WIDTH // 2, HEAD), a, 1), (0, 0))
+    image.paste(_slab((WIDTH // 2, HEAD), b, 0), (WIDTH // 2, 0))
+    plate = [(388, 0), (892, 0), (836, HEAD), (444, HEAD)]
+    _shape(image, [(p + (14 if p > 640 else -14), q) for p, q in plate], WHITE, 70)
+    _shape(image, plate, NIGHT)
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, WIDTH, TOP), fill=INK)
-    room = 1190
-    if view.get("k"):
-        tag, hot = view["k"].upper(), view.get("hot")
-        wide = _font("figure", 46).getlength(tag) + 64
-        draw.rectangle((WIDTH - wide, 0, WIDTH, TOP), fill=RED if hot else AMBER)
-        _write(draw, WIDTH - wide / 2, 55, tag, "figure", 46, WHITE if hot else INK, anchor="ms")
-        room -= wide
-    _write(draw, 44, 55, view["t"].upper(), "figure", 46, WHITE, width=room)
+    _crest(image, 98, 94, 128, view["a"][0], a, logos[0])
+    _crest(image, WIDTH - 98, 94, 128, view["b"][0], b, logos[1])
+    _team(draw, 178, 84, view["a"][1], _on(a), "ls", 208)
+    _team(draw, WIDTH - 178, 84, view["b"][1], _on(b), "rs", 208)
+    _write(draw, 640, 170, f"{view['s'][0]}/{view['s'][1]}", "figure", 184, WHITE, anchor="ms", width=404)
+    _runs_of(draw, 640 - sum(_font(k, s).getlength(str(t)) for t, k, s, _ in middle) / 2 - 6 * (len(middle) - 1),
+             226, middle)
+    _runs_of(draw, 34, 232, [(*p, _on(a)) for p in under[0]])
+    _runs_of(draw, WIDTH - 34, 232, [(*p, _on(b)) for p in under[1]], anchor="rs")
 
 
-def _band(image, view, a, b, logos):
-    """Both sides across the frame, the batting side taking the larger share."""
-    y = TOP
-    image.paste(_slab((WIDTH, BAND), a, 1), (0, y))
-    over = 3                             # drawn large, so the slope is smooth
-    mask = Image.new("L", (WIDTH * over, BAND * over), 0)
-    edge = [(882, 0), (WIDTH, 0), (WIDTH, BAND), (818, BAND)]
-    ImageDraw.Draw(mask).polygon([(p * over, q * over) for p, q in edge], fill=255)
-    mask = mask.resize((WIDTH, BAND), Image.LANCZOS)
-    image.paste(_slab((WIDTH, BAND), b, -1), (0, y), mask)
+# ── The live board ───────────────────────────────────────────────────────
+
+def _chase_strip(image, view, a, b, top):
+    """Where the innings is heading, as a race along one track."""
     draw = ImageDraw.Draw(image)
-    for shift in range(-4, 5):
-        draw.line((882 + shift, y, 818 + shift, y + BAND), fill=WHITE, width=2)
-
-    front, back = _on(a), _on(b)
-    _crest(image, 138, y + 146, 188, view["ac"].upper(), a, logos[0])
-    x = 268
-    _write(draw, x, y + 72, view["an"].upper(), "figure", 62, front, width=560)
-    used = _write(draw, x - 6, y + 258, view["s"], "figure", 212, front, width=412)
-    room = 812 - (x + used + 22)
-    _write(draw, x + used + 22, y + 196, "OVER", "figure", 42, front, width=room)
-    _write(draw, x + used + 22, y + 256, f"{view['o']}/{view['n']}", "figure", 64, front, width=room)
-
-    _crest(image, 956, y + 88, 112, view["bc"].upper(), b, logos[1])
-    _name(draw, 1030, y + 106, view["bn"], 50, back, 222)
-    if view.get("bs"):
-        total, overs = view["bs"]
-        used = _write(draw, 900, y + 236, total, "figure", 100, back)
-        _write(draw, 900 + used + 18, y + 234, f"({overs})", "text", 36, back)
-    else:
-        _write(draw, 900, y + 226, "Yet to bat", "bold", 42, back, width=340)
-
-
-def _equation(image, view):
-    """What it will take, on one line across the frame."""
-    y = TOP + BAND
-    draw = ImageDraw.Draw(image)
-    hot = bool(view.get("hot"))
-    draw.rectangle((0, y, WIDTH, y + STRIP), fill=RED if hot else INK)
-    soft = WHITE if hot else (176, 186, 204)
-    if view.get("c"):
-        need, balls, rrr, crr = view["c"]
-        rates = [("REQ. RATE", rrr), ("RUN RATE", crr)]
-        words = f"NEED {need} FROM {balls} BALL{'' if balls == 1 else 'S'}"
-    else:
-        projected, crr = view["r"]
-        rates = [("RUN RATE", crr)] if projected else []
-        words = f"PROJECTED {projected}" if projected else "FIRST BALL COMING UP"
-    x = 1240
-    for label, value in reversed(rates):
-        x -= _write(draw, x, y + 72, value, "figure", 60, WHITE, anchor="rs") + 14
-        x -= _write(draw, x, y + 70, label, "figure", 38, soft, anchor="rs") + 40
-    _write(draw, 44, y + 80, words, "figure", 84, WHITE, width=x - 44)
-
-
-def _panel(draw, left, top, right, bottom):
-    draw.rectangle((left, top, right, bottom), fill=PANEL)
-
-
-def _ball(image, draw, cx, cy, size, ball):
-    low = ball.lower()
-    fill = (RED if low.startswith("w") and not low.startswith("wd") else
-            {"4": (24, 92, 200), "6": (108, 42, 168)}.get(ball, (226, 231, 238)))
-    half = size / 2
-    _tile(image, (cx - half, cy - half, cx + half, cy + half), fill)
-    if ball == "0":
-        _dot(image, cx, cy, 8, SOFT)
-        return
-    points = int(size * .74) if len(ball) == 1 else int(size * .56)
-    _write(draw, cx, cy + points * .35, ball.upper() if len(ball) == 1 else ball,
-           "figure", points, _on(fill), anchor="ms")
-
-
-def _people(image, view, a, b, y):
-    draw = ImageDraw.Draw(image)
-    _panel(draw, 24, y, 668, y + 252)
-    _panel(draw, 684, y, 1256, y + 252)
-    # A light side's colour is lost on white, so its marks get a dark edge.
-    draw.rectangle((24, y, 668, y + 7), fill=a)
-    draw.rectangle((684, y, 1256, y + 7), fill=b)
-
-    for i, (name, runs, balls, tag) in enumerate(view["bat"]):
-        line = y + 78 + i * 74
-        if i == 0:
-            _smooth(image, (44, line - 34, 66, line), RED, lambda d, at: d.polygon(
-                [at(44, line - 34), at(44, line - 2), at(66, line - 18)], fill=255))
-        right, wide = 640 - 78, _font("figure", 70).getlength(str(runs))
-        if tag:                          # the milestone lights up the figure
-            draw.rectangle((right - wide - 14, line - 54, right + 14, line + 14), fill=AMBER)
-        _write(draw, 640, line, balls, "text", 38, SOFT, anchor="rs")
-        _write(draw, right, line + 5, runs, "figure", 70, INK, anchor="rs")
-        _write(draw, 82, line, name, "bold" if i == 0 else "text", 38 if i == 0 else 41,
-               INK, width=right - wide - 24 - 82)
-    draw.line((44, y + 184, 648, y + 184), fill=RULE, width=2)
-    if view.get("ps"):
-        used = _write(draw, 44, y + 230, "Partnership", "text", 34, SOFT)
-        used += _write(draw, 44 + used + 16, y + 233, view["ps"][0], "figure", 48, INK) + 16
-        _write(draw, 44 + used + 12, y + 230, f"({view['ps'][1]})", "text", 34, SOFT)
-    else:
-        _write(draw, 44, y + 230, "Openers at the crease", "text", 34, SOFT)
-
-    tag = next((row[3] for row in view["bat"] if row[3]), None)
-    if tag:
-        pill = _font("figure", 40).getlength(tag) + 32
-        draw.rectangle((648 - pill, y + 196, 648, y + 240), fill=AMBER)
-        _write(draw, 648 - pill / 2, y + 233, tag, "figure", 40, INK, anchor="ms")
-
-    if not view["bowl"]:
-        _write(draw, 708, y + 78, f"{view['bc'].upper()} to open the bowling", "bold", 36, INK, width=524)
-        _write(draw, 708, y + 134, "Captain is choosing", "text", 38, SOFT, width=524)
-        return
-    for i, (name, wickets, runs, overs) in enumerate(view["bowl"]):
-        line = y + 78 + i * 74
-        _write(draw, 1232, line, f"{overs} ov", "text", 34, SOFT, anchor="rs")
-        used = _write(draw, 1232 - 104, line + 5, f"{wickets}/{runs}", "figure", 70, INK, anchor="rs")
-        _write(draw, 708, line, name, "text", 41, INK, width=1232 - 104 - used - 18 - 708)
-    draw.line((704, y + 184, 1236, y + 184), fill=RULE, width=2)
-    if view.get("lw"):
-        _write(draw, 708, y + 230, f"Last out: {view['lw']}", "text", 34, SOFT, width=524)
-    else:
-        _write(draw, 708, y + 230, "No wicket yet", "text", 34, SOFT)
-
-
-def _over(image, view, a, y):
-    """Last over, ball by ball, beside every over so far."""
-    draw = ImageDraw.Draw(image)
-    _panel(draw, 24, y, 668, y + 156)
-    _panel(draw, 684, y, 1256, y + 156)
-    if view["l"]:
-        _write(draw, 44, y + 48, "Last over", "text", 34, SOFT)
-        _write(draw, 648, y + 51, f"{view['lr']} RUN{'' if view['lr'] == 1 else 'S'}", "figure", 46, INK, anchor="rs")
-        count = max(6, len(view["l"]))
-        size = min(76, (604 - 10 * (count - 1)) / count)
-        for i, ball in enumerate(view["l"]):
-            _ball(image, draw, 44 + size / 2 + i * (size + 10), y + 104, size, ball)
-    else:
-        _write(draw, 44, y + 48, "Last over", "text", 34, SOFT)
-        for i in range(6):
-            _tile(image, (44 + i * 86, y + 66, 120 + i * 86, y + 142), RULE)
-            _tile(image, (47 + i * 86, y + 69, 117 + i * 86, y + 139), PANEL)
-
-    left, right, base, tall = 708, 1232, y + 138, 54
-    _write(draw, left, y + 48, "Runs per over", "text", 34, SOFT)
-    runs, wickets = view.get("or") or [], view.get("ow") or []
-    if runs:
-        _write(draw, right, y + 51, f"BEST {max(runs)}", "figure", 46, INK, anchor="rs")
-    step = (right - left) / max(view["n"], 1)
-    bar = max(3, step * .72)
-    colour = a if _on(a) == WHITE else _mix(a, INK, .12)
-    peak = max([12, *runs])
-    for n in range(view["n"]):
-        x = left + n * step
-        if n < len(runs):
-            top = base - max(3, tall * runs[n] / peak)
-            draw.rectangle((x, top, x + bar, base), fill=colour)
-            for w in range(min(2, wickets[n] if n < len(wickets) else 0)):
-                r = min(6, bar / 2)
-                middle, high = x + bar / 2, top - r - 3 - w * (r * 2 + 2)
-                _dot(image, middle, high, r, RED)
-        else:
-            draw.rectangle((x, base - 3, x + bar, base), fill=RULE)
-
-
-def _win(image, view, a, b, y):
-    """The chase as a tug of war, closing the frame in both colours."""
-    draw, win = ImageDraw.Draw(image), max(0, min(100, int(view["w"])))
-    middle = WIDTH * win / 100
-    draw.rectangle((0, y, WIDTH, y + FOOT), fill=b)
-    if win:
-        draw.rectangle((0, y, middle, y + FOOT), fill=a)
-    draw.rectangle((middle - 4, y, middle + 4, y + FOOT), fill=WHITE)
-    # A label only sits on its own colour, so a thin side's moves across.
-    mine, theirs = f"{view['ac'].upper()} {win}%", f"{view['bc'].upper()} {100 - win}%"
-    font = _font("figure", 56)
-    if middle > font.getlength(mine) + 70:
-        _write(draw, 44, y + 58, mine, "figure", 56, _on(a))
-    if WIDTH - middle > font.getlength(theirs) + 70:
-        _write(draw, 1236, y + 58, theirs, "figure", 56, _on(b), anchor="rs")
-    ink = _on(a) if win >= 50 else _on(b)
-    if 28 <= win <= 72:
-        _write(draw, (44 + font.getlength(mine) + middle) / 2 if win >= 50 else
-               (middle + 1236 - font.getlength(theirs)) / 2, y + 50, "Win chance", "text", 32, ink, anchor="ms")
-
-
-def render(view, logos=(None, None)):
-    """Draw a view. ``logos`` are the batting and bowling sides' PIL images."""
-    chase = view.get("w") is not None
-    image = Image.new("RGB", (WIDTH, TOP + BAND + STRIP + BOARD + (FOOT if chase else 0)), PAPER)
-    a, b = _rgb(view["a"]), _rgb(view["b"])
-    _header(image, view)
-    _band(image, view, a, b, logos)
-    _equation(image, view)
-    y = TOP + BAND + STRIP + 16
-    _people(image, view, a, b, y)
-    _over(image, view, a, y + 252 + 12)
+    draw.rectangle((0, top, WIDTH, top + CHASE), fill=NIGHT)
+    runs, chase = view["s"][0], view["c"]
+    left, right, line = 34, WIDTH - 34, top + 91
+    mine, ghost = _bright(a), _bright(b)
+    rates = [("RUN RATE", "text", 34, DIM), (view["crr"], "figure", 56, WHITE)]
+    marks = []                          # (runs, words, colour) under the track
     if chase:
-        _win(image, view, a, b, image.height - FOOT)
+        end = chase["target"]
+        words = [("NEED", "figure", 56, SOFT), (chase["need"], "figure", 80, GOLD),
+                 ("FROM", "figure", 56, SOFT), (chase["balls"], "figure", 80, WHITE),
+                 ("BALL" if chase["balls"] == 1 else "BALLS", "figure", 56, SOFT)]
+        rates = [("NEEDED", "text", 34, DIM), (chase["rrr"], "figure", 56, GOLD), (" ", "text", 20, DIM)] + rates
+        if chase["then"]:
+            then, down = chase["then"]
+            marks.append((then, f"{view['b'][0]} WERE {then}{'' if down is None else f'/{down}'} HERE", ghost))
+        tail = f"TARGET {end}"
+    elif view["p"]:
+        end = int(max(view["p"], view["par"] or 0) * 1.08)
+        words = [("HEADING FOR", "figure", 56, SOFT), (view["p"], "figure", 80, GOLD)]
+        if view["par"]:
+            marks.append((view["par"], f"PAR ON THIS PITCH {view['par']}", GOLD))
+        tail = ""
+    else:
+        end, words, rates, tail = 1, [("FIRST BALL COMING UP", "figure", 66, WHITE)], [], ""
+        if view["par"]:
+            words = [("PAR ON THIS PITCH", "figure", 56, SOFT), (view["par"], "figure", 80, GOLD)]
+            rates = [("FIRST BALL COMING UP", "text", 38, SOFT)]
+    _runs_of(draw, left, top + 68, words, gap=14)
+    if rates:
+        _runs_of(draw, right, top + 66, rates, anchor="rs")
+    at = lambda value: left + (right - left) * min(1, value / end)
+    draw.rounded_rectangle((left, line - 8, right, line + 8), 8, fill=(38, 50, 46))
+    if not chase and view["p"]:
+        for x in range(int(at(runs)), int(at(view["p"])) - 8, 22):    # still to come
+            draw.rectangle((x, line - 3, x + 11, line + 3), fill=_mix(NIGHT, mine, .7))
+    if runs:
+        draw.rounded_rectangle((left, line - 8, max(at(runs), left + 16), line + 8), 8, fill=mine)
+        _disc(image, at(runs), line, 15, WHITE)
+        _disc(image, at(runs), line, 10, mine)
+    draw = ImageDraw.Draw(image)
+    room = right - (_write(draw, right, top + 144, tail, "text", 32, SOFT, anchor="rs") + 30 if tail else 0)
+    lead = left
+    if chase and chase["then"]:
+        gap = runs - chase["then"][0]
+        said = f"{gap} AHEAD" if gap > 0 else f"{-gap} BEHIND" if gap else "LEVEL"
+        lead += _write(draw, left, top + 144, said, "figure", 36, GREEN if gap >= 0 else (255, 108, 98)) + 26
+    for value, words, colour in marks:
+        x = at(value)
+        _shape(image, [(x - 11, line + 24), (x + 11, line + 24), (x, line + 9)], colour)
+        draw = ImageDraw.Draw(image)
+        draw.line((x, line - 11, x, line + 11), fill=colour, width=4)
+        wide = _font("text", 32).getlength(words)
+        _write(draw, max(lead, min(x - wide / 2, room - wide)), top + 144, words, "text", 32, colour)
+
+
+def _chip(image, x, y, text, fill, ink, *, size=32, anchor="ls"):
+    """A small label. ``y`` is the text's baseline. Returns its width."""
+    wide = _font("name", size).getlength(text) + 22
+    x = x - wide if anchor == "rs" else x
+    box = (x, y - size * .86, x + wide, y + size * .22)
+    _smooth(image, box, fill, lambda d, at, a: d.rounded_rectangle((*at(*box[:2]), *at(*box[2:])), 18, fill=a))
+    _write(ImageDraw.Draw(image), x + 11, y, text, "name", size, ink)
+    return wide
+
+
+def _person(image, box, who, figure, facts, colour, *, main, chip, tag=None):
+    """One player: name and rating, a big figure, and the facts under it."""
+    left, top, right, bottom = box
+    tall = bottom - top
+    _plate(image, box, colour if main else PLATE, 255 if main else 214)
+    ink = _on(colour) if main else WHITE
+    faint = _mix(ink, colour, .2) if main else SOFT
+    draw = ImageDraw.Draw(image)
+    size = 116 if main else 76
+    used = _write(draw, right - 20, top + tall / 2 + size * .36, figure, "figure", size, ink, anchor="rs")
+    room = right - 20 - used - 22 - (left + 20)
+    line = top + (72 if main else 56)
+    _write(draw, left + 20, line, who["n"].upper(), "name", 62 if main else 50, ink, width=room)
+    below = bottom - (28 if main else 20)
+    x = left + 20
+    if who["rt"]:
+        x += _chip(image, x, below, f"{chip} {who['rt']}", ink if main else (44, 70, 57),
+                   colour if main and _light(colour) < 130 else WHITE if main and ink == INK else
+                   INK if main else WHITE, size=32) + 14
+    _write(ImageDraw.Draw(image), x, below, facts, "text", 34, faint, width=left + 20 + room - x)
+    if tag:
+        _chip(image, left + 20, top + 122, tag, GOLD, INK, size=36)
+
+
+def _striker_facts(p):
+    rate = f"SR {p['r'] / p['b'] * 100:.0f}" if p["b"] else "NEW IN"
+    return f"{p['b']} BALL{'' if p['b'] == 1 else 'S'}   {rate}"
+
+
+def _field(image, view, a, b, top):
+    ground = _turf(FIELD).copy()
+    ImageDraw.Draw(ground, "RGBA").ellipse((190, -190, 1090, FIELD + 190), outline=(255, 255, 255, 58), width=4)
+    image.paste(ground, (0, top))
+    draw = ImageDraw.Draw(image, "RGBA")
+    # The strip, its creases and both sets of stumps.
+    wide, x0, x1 = 232, 640 - 116, 640 + 116
+    draw.rectangle((x0 - 12, top, x1 + 12, top + FIELD), fill=(8, 30, 16, 90))
+    image.paste(_pitch(view["pitch"], wide, FIELD), (x0, top))
+    draw = ImageDraw.Draw(image, "RGBA")
+    for crease, stumps in ((top + 76, top + 58), (top + FIELD - 78, top + FIELD - 60)):
+        draw.line((x0 + 6, crease, x1 - 6, crease), fill=(255, 255, 255, 235), width=5)
+        for i in (-1, 0, 1):
+            draw.ellipse((640 + i * 15 - 6, stumps - 3, 640 + i * 15 + 7, stumps + 10), fill=(60, 36, 14, 130))
+            draw.ellipse((640 + i * 15 - 6, stumps - 7, 640 + i * 15 + 6, stumps + 5), fill=(250, 232, 190, 255))
+    if view["l"]:
+        _balls(image, view["l"], 640, top + 80, top + FIELD - 82)
+    total = f"LAST OVER: {view['or'][-1]}" if view["or"] else "OVER 1"
+    draw = ImageDraw.Draw(image)
+    _write(draw, 640, top + 37, total, "figure", 40, INK, anchor="ms", width=214)
+    _write(draw, 640, top + FIELD - 15, f"{view['pitch'].upper()} PITCH", "figure", 34, INK, anchor="ms", width=214)
+
+    y, left, right = top + 14, (24, 500), (780, 1256)
+    one, two = view["bat"]
+    tag = "HUNDRED" if one["r"] >= 100 else "FIFTY" if one["r"] >= 50 else None
+    _person(image, (left[0], y, left[1], y + 190), one, one["r"], _striker_facts(one), a, main=True, chip="BAT", tag=tag)
+    _person(image, (left[0], y + 202, left[1], y + 338), two, two["r"], _striker_facts(two), a, main=False, chip="BAT")
+    runs, balls = view["ps"]
+    boundaries = sum(p["4"] for p in view["bat"]), sum(p["6"] for p in view["bat"])
+    _plate(image, (left[0], y + 350, left[1], y + 448), PLATE, 214)
+    _facts(image, left[0], y + 350, left[1] - left[0],
+           [("PARTNERSHIP", f"{runs} ({balls})"), ("THEIR 4s", boundaries[0]), ("THEIR 6s", boundaries[1])])
+
+    for i in range(2):
+        box = (right[0], y, right[1], y + 190) if i == 0 else (right[0], y + 202, right[1], y + 338)
+        if i >= len(view["bowl"]):
+            _plate(image, box, PLATE, 214)
+            words = "Nobody has bowled yet" if i == 0 else "First change to come"
+            _write(ImageDraw.Draw(image), box[0] + 20, (box[1] + box[3]) / 2 + 14, words, "text", 40, SOFT)
+            continue
+        p = view["bowl"][i]
+        econ = f"ECON {p['r'] / p['b'] * 6:.1f}" if p["b"] else "FIRST OVER"
+        facts = f"{_overs(p['b'])} OV   {econ}" if p["b"] else econ
+        _person(image, box, p, f"{p['w']}/{p['r']}", facts, b, main=i == 0 and view["now"], chip="BOWL")
+        if i == 0 and p["b"]:
+            on = _on(b) if view["now"] else SOFT
+            _write(ImageDraw.Draw(image), box[0] + 20, y + 118, f"{p['d']} DOT BALL{'' if p['d'] == 1 else 'S'}", "text", 34, on)
+    _plate(image, (right[0], y + 350, right[1], y + 448), PLATE, 214)
+    out = view["out"]
+    _facts(image, right[0], y + 350, right[1] - right[0],
+           [("LAST OUT", out[0].upper()), ("AT", f"{out[1]} ({out[2]})")] if out else
+           [("LAST OUT", "NO WICKET YET"), ("EXTRAS", view["x"])], first=.62)
+
+
+def _facts(image, left, top, width, items, first=.46):
+    draw = ImageDraw.Draw(image)
+    spots = [0, first] if len(items) == 2 else [0, first, first + (1 - first) / 2]
+    for i, ((label, value), spot) in enumerate(zip(items, spots)):
+        x = left + 20 + (width - 20) * spot
+        room = (width - 20) * ((spots + [1])[i + 1] - spot) - 16
+        _write(draw, x, top + 36, label, "text", 28, DIM, width=room)
+        _write(draw, x, top + 82, value, "name", 46, WHITE, width=room)
+
+
+def _over_bars(image, view, a, b, top):
+    """Runs in every over, with the other side's innings standing behind."""
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, top, WIDTH, top + OVERS), fill=NIGHT)
+    left, right, base, tall = 34, WIDTH - 34, top + 132, 78
+    mine, ghost = _bright(a), _bright(b)
+    x = left + _write(draw, left, top + 38, "RUNS EACH OVER", "text", 32, SOFT) + 30
+    if view["gor"]:
+        draw.rectangle((x, top + 16, x + 22, top + 38), fill=mine)
+        x += 32 + _write(draw, x + 32, top + 38, view["a"][0], "text", 32, SOFT) + 26
+        draw.rectangle((x, top + 17, x + 21, top + 37), outline=ghost, width=3)
+        _write(draw, x + 32, top + 38, view["b"][0], "text", 32, SOFT)
+    if view["or"]:
+        _runs_of(draw, right, top + 38, [("BEST", "text", 32, SOFT), (max(view["or"]), "figure", 40, WHITE)], anchor="rs")
+    n, peak = view["n"], max([14, *view["or"], *(view["gor"] or [])])
+    step = (right - left) / n
+    wide = step * .74
+    for i in range(n):
+        x = left + i * step
+        draw.rectangle((x, base - 2, x + wide, base), fill=(52, 66, 60))
+        if view["gor"] and i < len(view["gor"]):
+            y = base - max(4, tall * view["gor"][i] / peak)
+            draw.rectangle((x, y, x + wide, base), fill=_mix(NIGHT, ghost, .16), outline=_mix(NIGHT, ghost, .72), width=2)
+        if i < len(view["or"]):
+            y = base - max(4, tall * view["or"][i] / peak)
+            inset = wide * .16 if view["gor"] else 0
+            draw.rectangle((x + inset, y, x + wide - inset, base), fill=mine)
+            for w in range(min(3, view["ow"][i])):
+                _disc(image, x + wide / 2, y - 9 - w * 15, 6, RED)
+            draw = ImageDraw.Draw(image)
+        if i == view["o"] - 1:           # the over about to be bowled
+            _shape(image, [(x + wide / 2 - 10, base + 20), (x + wide / 2 + 10, base + 20), (x + wide / 2, base + 5)], GOLD)
+            draw = ImageDraw.Draw(image)
+        elif (i + 1) % 5 == 0:
+            _write(draw, x + wide / 2, base + 28, i + 1, "text", 26, DIM, anchor="ms")
+
+
+def _turn(image, view, a, b, top):
+    """Whose pick it is, pointing at the buttons under the picture."""
+    colour, code = (a, view["a"][0]) if view["turn"] == BAT else (b, view["b"][0])
+    words = {BOWLER: f"PICK A BOWLER FOR OVER {view['o']}", PLAN: "PICK YOUR BOWLING PLAN",
+             BAT: "PICK YOUR BATTING APPROACH"}[view["turn"]]
+    image.paste(_slab((WIDTH, TURN), colour, 1), (0, top))
+    draw, ink = ImageDraw.Draw(image), _on(colour)
+    full = f"{code}, {words}"
+    wide = min(_font("figure", 60).getlength(full), 1000)
+    _write(draw, 640, top + 69, full, "figure", 60, ink, anchor="ms", width=1000)
+    for x in (640 - wide / 2 - 62, 640 + wide / 2 + 62):
+        for drop in (0, 22):
+            y = top + 28 + drop
+            _shape(image, [(x - 24, y), (x, y + 17), (x + 24, y), (x + 24, y + 11), (x, y + 28), (x - 24, y + 11)], ink)
+
+
+def render_live(view, logos=(None, None)):
+    a, b = paints(view["colours"])
+    image = Image.new("RGB", (WIDTH, HEAD + CHASE + FIELD + OVERS + TURN), NIGHT)
+    middle = [("OVER", "text", 36, SOFT), (f"{view['o']}/{view['n']}", "figure", 44, WHITE)]
+    if view["tag"]:
+        middle.append((view["tag"].upper(), "figure", 40, (255, 108, 98) if view["tag"] == "Last over" else GOLD))
+    big, small = ("figure", 62), ("text", 36)
+    if view["c"]:
+        mine, theirs = [("CHASING", *small)], [(f"({view['inn1'][2]})", *small), (f"{view['inn1'][0]}/{view['inn1'][1]}", *big)]
+        if view["w"] is not None:
+            mine = [(f"{view['w']}%", *big), ("TO WIN", *small)]
+    else:
+        mine, theirs = [("BATTING FIRST", "text", 40)], [("YET TO BAT", "text", 40)]
+    _header(image, view, a, b, logos, middle, (mine, theirs))
+    _chase_strip(image, view, a, b, HEAD)
+    _field(image, view, a, b, HEAD + CHASE)
+    _over_bars(image, view, a, b, HEAD + CHASE + FIELD)
+    _turn(image, view, a, b, image.height - TURN)
+    return image
+
+
+# ── The finished innings ─────────────────────────────────────────────────
+
+ROW = 78
+
+
+def render_innings(view, logos=(None, None)):
+    a, b = paints(view["colours"])
+    rows, bowl = view["rows"], view["bowl"]
+    lines = (len(bowl) + 1) // 2
+    body = 58 + ROW * len(rows) + (46 if view["dnb"] else 0) + 44
+    image = Image.new("RGB", (WIDTH, HEAD + body + 64 + lines * 72 + 20 + 92), NIGHT)
+    all_out = view["s"][1] >= 10
+    _header(image, view, a, b, logos,
+            [("OVERS", "text", 36, SOFT), (view["ov"], "figure", 44, WHITE)]
+            + ([("ALL OUT", "figure", 40, (255, 108, 98))] if all_out else []),
+            ([(view["t"].upper() or "INNINGS", "text", 40)], [("BOWLING", "text", 40)]))
+    image.paste(_turf(body), (0, HEAD))
+    image.paste(NIGHT, (0, HEAD, WIDTH, HEAD + body), Image.new("L", (WIDTH, body), 120))
+    draw = ImageDraw.Draw(image, "RGBA")
+    top, x0, x1 = HEAD + 58, 470, 830
+    balls = max(view["n"] * 6, 1)
+    at = lambda ball: x0 + (x1 - x0) * ball / balls
+    marks = range(0, view["n"] + 1, 5 if view["n"] <= 25 else 10)
+    _write(draw, 34, HEAD + 42, "BATTER", "text", 30, SOFT)
+    _write(draw, at(0) - 8, HEAD + 42, "TIME AT THE CREASE", "text", 30, SOFT)
+    cols = ((926, "R"), (1006, "B"), (1076, "4s"), (1146, "6s"), (1246, "SR"))
+    for x, label in cols:
+        _write(draw, x, HEAD + 42, label, "text", 30, SOFT, anchor="rs")
+    best = max(rows, key=lambda r: (r["r"], -r["b"])) if rows else None
+    for i, row in enumerate(rows):
+        y = top + i * ROW
+        if i % 2 == 0:
+            draw.rectangle((0, y, WIDTH, y + ROW), fill=(255, 255, 255, 13))
+        if row is best and row["r"]:
+            draw.rectangle((0, y, WIDTH, y + ROW), fill=(*GOLD, 44))
+    for over in marks:
+        draw.line((at(over * 6), top, at(over * 6), top + ROW * len(rows)), fill=(255, 255, 255, 34), width=2)
+    mine = _bright(a)
+    for i, row in enumerate(rows):
+        y = top + i * ROW
+        draw = ImageDraw.Draw(image, "RGBA")
+        _write(draw, 34, y + 40, row["n"].upper(), "name", 44, WHITE, width=410)
+        if row["how"]:
+            _write(draw, 34, y + 69, row["how"], "text", 27, SOFT, width=410)
+        else:
+            _write(draw, 34, y + 69, "not out", "text", 27, GREEN)
+        start, end = at(row["in"]), max(at(row["to"]), at(row["in"]) + 8)
+        draw.rectangle((start, y + 28, end, y + 50), fill=mine)
+        if row["how"]:
+            _disc(image, end, y + 39, 11, RED)
+        else:
+            _shape(image, [(end, y + 22), (end + 20, y + 39), (end, y + 56)], mine)
+        draw = ImageDraw.Draw(image)
+        gold = row is best and row["r"]
+        _write(draw, 926, y + 56, row["r"], "figure", 58, GOLD if gold else WHITE, anchor="rs")
+        rate = f"{row['r'] / row['b'] * 100:.0f}" if row["b"] else "–"
+        for x, value, strong in ((1006, row["b"], True), (1076, row["4"], row["4"]), (1146, row["6"], row["6"]),
+                                 (1246, rate, True)):
+            _write(draw, x, y + 52, value, "text", 38, SOFT if strong else (92, 112, 102), anchor="rs")
+    y = top + ROW * len(rows)
+    for over in marks[1:]:
+        _write(draw, at(over * 6), y + 34, over, "text", 28, DIM, anchor="ms")
+    _write(draw, at(0), y + 34, "Over", "text", 28, DIM, anchor="ms")
+    if view["dnb"]:
+        _write(draw, 34, y + 74, "Did not bat: " + ", ".join(view["dnb"]), "text", 30, SOFT, width=1210)
+    # The attack, best figures first, two to a line.
+    y = HEAD + body
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, y, WIDTH, image.height), fill=NIGHT)
+    _write(draw, 34, y + 46, f"{view['b'][0]} BOWLING", "text", 32, SOFT)
+    for i, p in enumerate(bowl):
+        left, line = (24, 646)[i % 2], y + 64 + (i // 2) * 72
+        lead = i == 0 and p["w"]
+        _plate(image, (left, line, left + 610, line + 62), _mix(b, NIGHT, .12) if lead else (22, 34, 29))
+        ink = _on(b) if lead else WHITE
+        draw = ImageDraw.Draw(image)
+        faint = ink if lead else SOFT
+        used = _write(draw, left + 584, line + 44, f"{_overs(p['b'])} ov   {p['r'] / p['b'] * 6:.1f}", "text", 32, faint, anchor="rs")
+        _write(draw, left + 400, line + 49, f"{p['w']}/{p['r']}", "figure", 50, ink, anchor="rs")
+        _write(draw, left + 18, line + 46, p["n"].upper(), "name", 42, ink, width=270)
+    y = image.height - 92
+    image.paste(_slab((WIDTH, 92), a, 1), (0, y))
+    draw, ink = ImageDraw.Draw(image), _on(a)
+    _runs_of(draw, 34, y + 65, [("EXTRAS", "text", 36, ink), (view["x"], "figure", 54, ink), ("  RUN RATE", "text", 36, ink),
+                                (view["rr"], "figure", 54, ink)])
+    _runs_of(draw, WIDTH - 34, y + 68, [("TOTAL", "text", 40, ink), (f"{view['s'][0]}/{view['s'][1]}", "figure", 74, ink)], anchor="rs")
     return image
