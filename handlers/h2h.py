@@ -18,7 +18,7 @@ from sqlalchemy import or_, and_
 from database import get_session
 from models import User, Match
 from services.telegram_user_service import resolve_command_target
-from services.match_outcome import two_sided_only
+from services.match_outcome import margin_phrase, two_sided_only
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,7 @@ def _margin_text(m):
     if m.margin_type == "super_over":
         return "Super Over"
     if m.margin_type and m.margin_value is not None:
-        return f"by {m.margin_value} {m.margin_type}"
+        return margin_phrase(m)
     return ""
 
 

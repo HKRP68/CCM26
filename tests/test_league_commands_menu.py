@@ -13,7 +13,7 @@ from services.command_catalog import COMMAND_CATEGORIES, categories_with_leagues
 
 MODES = ("letsplay", "lpmulti", "cdraft", "cmulti", "wpm", "cm", "ispl",
          "cispl", "3tc", "3tcclassic", "superover", "pbo", "hitfest", "hitsix",
-         "cmtours", "cltour", "lptour", "rcpl", "rewind", "sim")
+         "cmtours", "cltour", "lptour", "rcpl", "rewind", "sim", "mtest")
 SEASONS = ("cipl27", "csa20", "cthe100", "cwpl2027", "cwt20wc")
 TREE = ast.parse((Path(__file__).resolve().parent.parent / "bot.py").read_text())
 

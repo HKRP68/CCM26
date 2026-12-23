@@ -1917,7 +1917,7 @@ async def start_match_launch(context, q, draft, draft_id):
             await q.answer("Match already started — play on the board below 👇")
             # No action message means the prompt never landed (or was deleted):
             # put the board back in front of them.
-            if not state.get("action_msg_id"):
+            if not state.get("action_msg_id") and is_cipl_state(state):
                 await cipl_resume(context, draft["match_id"])
             return
         # Committed but never playable: clear the wreckage — the cancelled row
@@ -1940,7 +1940,7 @@ async def _live_cipl_state(context, draft):
         return None
     try:
         state = await _gs(context, mid)
-        if not is_cipl_state(state):
+        if not is_cipl_state(state) and (state or {}).get("mode") != "mtest":
             return None
         if await _get_next_action(context, mid) == A_COMPLETED:
             return None
@@ -2337,6 +2337,11 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             # Six legal balls in every league, including Hundred squads.
             overs, ball_format, odi_settings = 1, "T20", None
             match_type, expire_seconds = TYPE_SUPER_OVER, GAME_SECONDS
+        if draft.get("mtest"):
+            from services import mtest_rules
+            from services.match_outcome import TYPE_MTEST
+            overs = 2 * mtest_rules.spec(draft["mtest"])["overs"]   # a side, both innings
+            ball_format, odi_settings, match_type = "T20", None, TYPE_MTEST
         if ball_format == "ODI":
             # An ODI must be bowled out under the quota, so both XIs are
             # checked HERE — before the Match row exists. The league XI picker
@@ -2465,6 +2470,9 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         if draft.get("standalone_super_over"):
             fmt_label = "Unranked Super Over · 6 balls · 2 wickets"
             unit_flow = "ball by ball"
+        elif draft.get("mtest"):
+            from handlers.letsplay import draft_format_label
+            fmt_label = draft_format_label(draft)
         # The toss-result edit is cosmetic. If Telegram rejects it (the message was
         # deleted, a network blip, an "unmodified" reply) the match must still start
         # — an unguarded edit here used to abort the launch AFTER the Match row had
@@ -2577,6 +2585,11 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         except Exception:
             logger.exception("cipl: could not generate match conditions")
             conditions = None
+    if (draft or {}).get("mtest"):
+        await _begin_test(context, chat_id, match, draft, conditions, pitch_type,
+                          (bat_user, bat_xi, bat_team_name, bat_team_code, bat_team_emoji),
+                          (bowl_user, bowl_xi, bowl_team_name, bowl_team_code, bowl_team_emoji))
+        return
     state = cipl_match.build_cipl_state(
         match_id=match.id, overs=match.overs,
         bat_user_id=bat_user.id, bowl_user_id=bowl_user.id,
@@ -2757,10 +2770,29 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         await _prompt_bowler(context, match.id, state, first=True)
 
 
-async def _cleanup_setup_and_announce(context, state, draft):
-    """Delete the challenge setup messages (all but the toss result) and post +
-    pin the match announcement with its collapsed management controls."""
-    chat_id = state["chat_id"]
+async def _begin_test(context, chat_id, match, draft, conditions, pitch_type, *sides):
+    """Hand a saved /cmtest over to the Test play loop. ``sides``: bat, then bowl."""
+    from handlers import mtest_play
+    from handlers.challenge import _side_team_id
+    from services.mtest_match import build_team
+    crest = {draft.get(f"{side}_user_id"): _side_team_id(draft, side)
+             for side in ("host", "target")}
+    teams = [build_team(user.id, user.id, user.telegram_id, name, xi, code=code or "",
+                        emoji=emoji, challenge_team_id=crest.get(user.id))
+             for user, xi, name, code, emoji in sides]
+    if teams[0]["code"] == teams[1]["code"]:
+        teams[1]["code"] = teams[1]["code"][:3] + "2"
+    await _delete_setup_messages(context, chat_id, draft)
+    await mtest_play.begin(
+        context, match.id, draft["mtest"], teams, chat_id, pitch_type=pitch_type,
+        stadium=match.stadium, conditions=conditions,
+        meta={"league_name": draft.get("host_league_name")},
+        user_names={str(side[0].telegram_id): side[0].username or side[0].first_name or "Player"
+                    for side in sides})
+
+
+async def _delete_setup_messages(context, chat_id, draft):
+    """Delete the challenge setup messages, all but the toss result."""
     keep = (draft or {}).get("toss_result_msg_id")
     for mid_msg in list((draft or {}).get("setup_msg_ids", []) or []):
         if mid_msg == keep:
@@ -2770,6 +2802,12 @@ async def _cleanup_setup_and_announce(context, state, draft):
         except Exception:
             pass  # message too old / not deletable — leave it
 
+
+async def _cleanup_setup_and_announce(context, state, draft):
+    """Delete the challenge setup messages (all but the toss result) and post +
+    pin the match announcement with its collapsed management controls."""
+    chat_id = state["chat_id"]
+    await _delete_setup_messages(context, chat_id, draft)
     try:
         from services import live_match_centre as centre
         if centre.eligible(state):
@@ -4054,7 +4092,7 @@ def _captain_matches_elsewhere(context, tg_id, cid):
         if (isinstance(k, str) and k.startswith("ms_") and isinstance(v, dict)
                 and v.get("chat_id") != cid and tg_id is not None
                 and ((is_cipl_state(v) and tg_id in (v.get("bat_user_tg"), v.get("bowl_user_tg")))
-                     or (v.get("mode") == "threetc" and
+                     or (v.get("mode") in ("threetc", "mtest") and
                          any(t.get("user_tg") == tg_id for t in v.get("teams", ()))))):
             try:
                 mids.append(int(k.split("_", 1)[1]))
@@ -4090,7 +4128,8 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # by a typed id, or the one live in this chat — to its own resume path,
     # which re-renders the current picker under the 3TC lock. Imported inside
     # the function: threetc_play imports this module at load time.
-    from handlers import threetc_play
+    # A Mini Test keeps its own state the same way.
+    from handlers import mtest_play, threetc_play
 
     if args:
         found_mid = _parse_match_id(args[0])
@@ -4100,6 +4139,9 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         found_state = await _gs(context, found_mid)
         if threetc_play.is_threetc_state(found_state):
             await threetc_play.threetc_resume_handler(update, context, mid=found_mid)
+            return
+        if mtest_play.is_mtest_state(found_state):
+            await mtest_play.resume(update, context, found_mid)
             return
         if not is_cipl_state(found_state):
             await update.message.reply_text(
@@ -4122,6 +4164,14 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 tc_mid = None
             if tc_mid is not None:
                 await threetc_play.threetc_resume_handler(update, context, mid=tc_mid)
+                return
+            try:
+                test_mid = await mtest_play.match_in_chat(cid)
+            except Exception:
+                logger.exception("rcl: Test in-chat lookup failed for chat %s", cid)
+                test_mid = None
+            if test_mid is not None:
+                await mtest_play.resume(update, context, test_mid)
                 return
             # Nothing in this chat: now the caller's own Live Event fixture,
             # with no id to look up. The in-chat match always wins, so this can
@@ -6155,7 +6205,7 @@ def _approach_innings_label(state, innings):
     # ``innings`` is always 1. The phase suffix below is still correct, as it is
     # derived from the over within this innings.
     label = state.get("innings_label") or f"Innings {innings}"
-    if cipl_match.is_innings_over(state):
+    if state.get("mtest") or cipl_match.is_innings_over(state):
         return label
     unit = _unit_word(state)
     phase_labels = {"powerplay": "Powerplay", "middle": f"Middle {unit}s",
@@ -6282,6 +6332,8 @@ def _side_codes(state):
 
 def _projected_tag(state):
     """``'184'`` / ``'~184'`` (approximate) for a live first innings, else None."""
+    if state.get("mtest"):
+        return None              # captains declare, so a projection means little
     proj = score_projection.project_first_innings(state)
     if not proj or proj.get("complete"):
         return None
@@ -6333,6 +6385,8 @@ def _comparison_inner_lines_html(state, *, include_chance=True):
     deliberately not surfaced on the card; only the Projected figure on the
     rate line remains. Returns [] when there is nothing to compare yet.
     """
+    if state.get("mtest"):
+        return []                # the Test cards print their own forecast
     comp = score_projection.compare_innings(state)
     lines = []
     if comp:
@@ -6373,7 +6427,7 @@ def _comparison_collapsible_html(state, *, include_chance=True):
 
 def _comparison_blocks(state):
     """Innings comparison, status and RRR trend for the collapsed insight."""
-    comp = score_projection.compare_innings(state)
+    comp = None if state.get("mtest") else score_projection.compare_innings(state)
     if not comp:
         return []
     unit = _unit_short(state)
@@ -6484,6 +6538,9 @@ def _vs_line_html(state):
     bowl_emoji = state.get("bowl_team_emoji", "🏏")
     bowl_code = html.escape(str(state.get("bowl_team_code") or "")) or html.escape(
         str(state["bowl_team_name"]))
+    if state.get("mtest"):
+        return (f"<i>vs {bowl_emoji} {bowl_code}</i>  "
+                + html.escape(state["mtest"].get("opponent") or ""))
     if state.get("innings", 1) == 2:
         return (f"<i>vs {bowl_emoji} {bowl_code}</i>  "
                 f"{state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
@@ -6495,7 +6552,8 @@ def _vs_line_html(state):
 
 def _approach_win_probability(state):
     """One visible chase estimate shared by both card renderings."""
-    if state.get("innings") != 2 or cipl_match.is_innings_over(state):
+    if (state.get("innings") != 2 or state.get("mtest")
+            or cipl_match.is_innings_over(state)):
         return []
     bat = score_projection.chase_win_chance(state)
     if bat is None or not 0 <= bat <= 100:
@@ -6655,7 +6713,10 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
     # ── Score table: a row per side. The team emoji rides inside its name
     #    cell (not a column of its own); the opponent's row spans all three
     #    columns with its total (2nd inns) or "Yet to bat". ──
-    if inn == 2:
+    if state.get("mtest"):
+        opp = [R.bold(f"vs {bowl_emoji} {bowl_code}"),
+               f"  {state['mtest'].get('opponent') or ''}"]
+    elif inn == 2:
         opp = [R.bold(f"vs {bowl_emoji} {bowl_code}"),
                f"  {state.get('inn1_runs', 0)}/{state.get('inn1_wickets', 0)} "
                f"({state.get('inn1_overs', '')})"]

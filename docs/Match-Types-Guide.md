@@ -45,6 +45,7 @@ chat with `/matchguide <topic>` — e.g. `/matchguide letsplay`.
 | 27 | [During a match — pause, resume, fix](#-27-during-a-match--pause-resume-fix) | `controls` |
 | 28 | [Troubleshooting & FAQ](#-28-troubleshooting--faq) | `faq` |
 | 29 | [ISPL Street Cricket (T10)](#-29-ispl-street-cricket-t10) | `ispl` |
+| 30 | [Mini Test Championship](#-30-mini-test-championship) | `mtest` |
 
 ---
 
@@ -113,6 +114,7 @@ message.
 | **Draft** both XIs pick by pick | `/cdraft` 👥 | drafted | 20 | ✅ | ✅ |
 | Play **3TC Classic** | `/3tcclassic` 👥 | three squads of eight | 6 + 6 each | ✅ | Season points |
 | Play **three captains** in one match | `/3tc` 👥 | league teams or yours | 6 each (1–20) | ✅ (5+ each) | Season points |
+| Play a **Test match**, two innings each | `/mtest`, `/cmtest` | your roster + traits, or league teams | 5, 10 or 20 an innings | ✅ Test Championship | ✅ (win or loss) |
 | Control **every ball** (delivery + shot) | `/playmatch` | your roster | 1–20 (guest picks) | ✅ | ✅ |
 | A quick 2-wicket shoot-out | `/cm` | your roster | up to 2 | — | ✅ |
 | Play inside the **Mini App** | `/wpm`, `/wpmbot` | your roster | 1–20 | `/wpm` ✅ | ✅ |
@@ -125,7 +127,7 @@ message.
 | Bid against friends and AI managers in a group | `/rcpl` 👥 | auctioned squad | 20 | ❌ | group standings |
 
 **Short version:** new → `/lpbot`. With a friend → `/letsplay`. Franchise
-cricket → `/cipl`. Three of you → `/3tc`. In a hurry → `/sim`.
+cricket → `/cipl`. Three of you → `/3tc`. Two innings each → `/mtest`. In a hurry → `/sim`.
 Competitive → tournaments (§19–20).
 
 ---
@@ -1094,6 +1096,115 @@ a street decision unanswered and the clock plays the AI's choice for you — a
 tactical toggle never costs you the match.
 
 **Related** — `/matchhelp` (the Approach game), `/letsplay`, `/lpbot`, `/cipl`.
+
+---
+
+## 🏏 30. Mini Test Championship
+<!-- topic: mtest cmtest minitest testchampionship declare mtctable mtcrank mtcstats mtchonours mace followon -->
+
+Two innings each, played over by over, with a championship that ends in a Grand
+Final every month.
+
+| Format | Command | Overs an innings | Wickets | Match overs | Follow-on lead | Bowler limit |
+|--------|---------|------------------|---------|-------------|----------------|--------------|
+| **Mini** | `/mtest @user` | 5 | 5 | 20 | 25 | 2 |
+| **Classic** | `/mtest 10 @user` | 10 | 7 | 40 | 50 | 3 |
+| **Grand** | `/mtest 20 @user` | 20 | 10 | 80 | 90 | 5 |
+
+`/mtest` uses your own Playing XI and traits. `/cmtest` takes the same lengths
+with **league teams**: the host picks a league, then each captain picks a team.
+Both count for the championship. The invitation, pitch and toss work as in
+`/letsplay` and `/cipl`. There is no Impact Player.
+
+### Time is a resource
+
+The first three innings stop at the format's overs. **The last innings gets
+every over still left in the match.** Bowl a side out early, or declare, and you
+buy more time to win.
+
+* **Declare** — the button on the batting captain's card, or `/declare`. Any
+  time between overs in the first three innings, after at least one over.
+* **Follow-on** — lead by the number in the table after the first innings and
+  you choose: make them bat again at once, or bat again yourself.
+* **Play for the draw** — see below.
+
+### How a Test ends
+
+| What happens in the last innings | Result |
+|----------------------------------|--------|
+| The target is passed | Win by wickets |
+| Bowled out, or short when the overs run out | **Loss by runs** |
+| Scores level | Tie |
+| You called the draw and survived | Draw |
+| You called the draw and were bowled out | Loss |
+
+A side can also win by an innings, without batting twice.
+
+**A draw has to be earned.** In the last innings, with at least 2 overs left (4
+in Classic, 8 in Grand), tap **Play for the draw**. You give up the chase for
+good and can only choose Defensive or Rotate Strike. Survive every over and the
+match is drawn. Fall short without calling it and you lose.
+
+### What changes during a match
+
+* **The ball** — new, it swings and seams. Then it goes soft and batting is
+  easiest. Old, it reverses and grips. After 15 overs of an innings the bowling
+  captain may take a **new ball**.
+* **The pitch** wears through all four innings, so batting last is hardest.
+* **Tired players** — long stays wear batters down, and a bowler's first-innings
+  workload still counts in the second. The card names anyone tiring.
+* **Five days** — the overs are split into five days, with a stumps score at the
+  end of each.
+* **The forecast** — every over card shows the chance of each result, such as
+  `ALP 46% · Draw 21% · BET 33%`. It only describes the match. It never changes
+  a ball.
+
+### Your turn, and leaving
+
+You are reminded after **3 minutes** and lose the match after **10**. `/rcl`
+brings the current buttons back. `/endmatch` concedes: it counts as a loss, with
+no coin fine.
+
+### The championship
+
+| Result | Points |
+|--------|--------|
+| Win | 12 |
+| Tie | 6 |
+| Draw | 4 |
+| Loss | 0 |
+
+* `/mtctable` ranks captains by the **share of points won**, so playing more
+  never beats playing better. You need **5 matches** in the month to qualify.
+* Two captains can play **3 rated Tests against each other in 24 hours**. After
+  that, or when the XIs are 10 or more rating points apart in `/mtest`, the
+  match is unranked.
+* If a captain quits or times out before an innings is complete, they take the
+  loss but the opponent earns no points.
+* `/mtcrank` is a separate Test ladder with its own divisions. Tests do not move
+  `/rank`.
+* A win or loss pays the normal match coins and gems. Draws, ties and matches
+  that were conceded pay none.
+
+### The Grand Final and the Mace
+
+When the month ends the top two have **7 days** to play `/mtest final`, a Grand
+Test with their own teams. A win takes the **Mace**. If the final is drawn, tied
+or not played, the table leader keeps it, so second place has to win.
+`/mtctable champions` lists every holder.
+
+### Stats and the Honours Boards
+
+* `/mtcstats` shows the leading run scorers and wicket takers;
+  `/mtcstats Joe Root` one player's Test career: average, best innings and match
+  figures, fifties, hundreds and five-fors. Test figures stay out of T20 career
+  stats.
+* `/mtchonours` lists the grounds with an **Honours Board**, and
+  `/mtchonours Eden Gardens` opens one. One innings gets a name on it: 40 runs or
+  4 wickets in a Mini Test, 75 or 4 in a Classic, 100 or 5 in a Grand. A true
+  hundred or five-for is marked 🥇 in any format. Names are never removed.
+
+**Related** — `/matchhelp` (the Approach game), `/letsplay`, `/cipl`, `/lsc`.
 
 ---
 

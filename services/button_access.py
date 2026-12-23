@@ -357,6 +357,9 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     # stronger, restart-proof check, as for the cl_ and cdj_ prefixes above.
     "tc_",
     "tcp_",
+    # A Mini Test alternates between two captains the same way;
+    # handlers/mtest_play.py checks every press against the captain to act.
+    "mtx_",
 )
 
 # ════════════════════════════════════════════════════════════════════

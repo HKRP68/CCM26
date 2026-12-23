@@ -421,6 +421,8 @@ PRIVATE_ONLY_COMMANDS = frozenset({
     # Personal conversions, status and reference pages. Out of the group menu so
     # the live league commands fit in it.
     "coins2gems", "botstatus", "traitlist", "report",
+    # A table to read; the group slot is /mtest, whose card points here.
+    "mtctable",
 })
 
 # The stat and inventory readouts that answer in DM only. Their handlers are
@@ -601,6 +603,8 @@ BOT_MENU_COMMANDS = (
     ("ciplbot", "Practice a league match against the bot (unranked)"),
     ("3tc", "3-Team Cricket: three captains in one match"),
     ("3tcclassic", "3TC Classic: three captains, eight players each"),
+    ("mtest", "Mini Test: two innings each, in the Test Championship"),
+    ("mtctable", "Test Championship table, champions and Grand Final"),
     # /3tcresume and /3tcend are in-match controls, reached from the match's
     # own cards, so they take no menu slot.
     ("change", "Change your XI/batting order during match setup"),
@@ -2240,6 +2244,21 @@ def main():
             filters.TEXT & ~filters.COMMAND & filters.ChatType.GROUPS,
             tc_quickselect,
         ), group=12)
+        # ── /mtest — CMU Mini Test Championship ──────────────────────
+        # Two innings a side on the approach engine. The lobbies are Lets
+        # Play's (/mtest) and /cispl's (/cmtest); mtx_ buttons play the match.
+        from handlers.mtest import mtest_handler, cmtest_handler
+        from handlers.mtest_play import callback as mtest_callback, declare_handler
+        from handlers.mtc import (mtchonours_handler, mtcrank_handler, mtcstats_handler,
+                                  mtctable_handler)
+        app.add_handler(CommandHandler("mtest", mtest_handler))
+        app.add_handler(CommandHandler("cmtest", cmtest_handler))
+        app.add_handler(CommandHandler("declare", declare_handler))
+        app.add_handler(CommandHandler("mtctable", mtctable_handler))
+        app.add_handler(CommandHandler("mtcrank", mtcrank_handler))
+        app.add_handler(CommandHandler("mtcstats", mtcstats_handler))
+        app.add_handler(CommandHandler("mtchonours", mtchonours_handler))
+        app.add_handler(CallbackQueryHandler(mtest_callback, pattern=r"^mtx_"))
         from handlers.live_batting import manage_handler, batting_callback
         app.add_handler(CommandHandler(
             ["managebatting", "retire", "retireout", "liveorder", "lbo"], manage_handler))
@@ -3237,6 +3256,9 @@ def main():
             if app.job_queue:
                 app.job_queue.run_repeating(_season_rollover_job, interval=3600,
                                              first=150, name="season_rollover")
+                from handlers.mtc import season_job as _mtc_season_job
+                app.job_queue.run_repeating(_mtc_season_job, interval=3600,
+                                             first=180, name="mtc_season")
                 logger.info("Season rollover job scheduled (hourly)")
         except Exception:
             logger.exception("Failed to schedule season rollover")
