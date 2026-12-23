@@ -507,6 +507,18 @@ def test_a_declaration_closes_the_innings_and_costs_the_changeover():
     assert state["next_action"] == M.A_BREAK
 
 
+def test_nobody_declares_the_third_innings_while_behind(monkeypatch):
+    every_ball(monkeypatch)
+    state = new()
+    give_innings(state, 200), give_innings(state, 290)
+    view = T.start_innings(state)
+    spell(state)
+    with pytest.raises(ValueError, match="still trail by 90"):
+        T.declare(state)
+    view["total_runs"] = 90
+    assert T.can_declare(state)
+
+
 def test_the_last_innings_cannot_be_declared(monkeypatch):
     every_ball(monkeypatch)
     state = new()

@@ -1127,7 +1127,8 @@ every over still left in the match.** Bowl a side out early, or declare, and you
 buy more time to win.
 
 * **Declare** — the button on the batting captain's card, or `/declare`. Any
-  time between overs in the first three innings, after at least one over.
+  time between overs in the first three innings, after at least one over. Not in
+  the third while you are still behind, which could only lose.
 * **Follow-on** — lead by the number in the table after the first innings and
   you choose: make them bat again at once, or bat again yourself.
 * **Play for the draw** — see below.
@@ -1292,7 +1293,8 @@ who are set.
 * **The ball** — new it swings, old it reverses and grips. When the overs in the
   table are up, the captain in the field may tick **Take the new ball**.
 * **The pitch** — a green top helps the quicks early, then flattens out. A dry or
-  dusty one turns more every day.
+  dusty one turns more every day, so bat first there. Elsewhere batting last is a
+  small help, because you know what you need. The pitch menu says what each does.
 * **Confidence, rhythm and stamina** — the same meters as in the Mini Test (see
   30). A bowler kept on all day is tired on the next. A night's sleep brings back
   about half.
@@ -1304,7 +1306,8 @@ who are set.
 ### Captain's calls
 
 * **Declare** — the button on the batting captain's card, or `/declare`. Between
-  spells, in the first three innings. Changing innings costs an over or two.
+  spells, in the first three innings, but not in the third while you are still
+  behind. Changing innings costs an over or two.
 * **Follow-on** — lead by the number in the table and you choose. Enforce it and
   your bowlers get no rest.
 * **Nightwatchman** — tick it before the last spell of a day. If a wicket falls, a

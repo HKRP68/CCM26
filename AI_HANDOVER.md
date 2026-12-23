@@ -39,7 +39,8 @@
   - **Final cards count as delivered** (`handlers/mtest_play.py` `_send_card`): the last innings and the poster went out without their match number, so `/lsc` drew them again and said the chat "never received" them. Both kinds of Test.
   - `/mtchonours` names the Classic Test's marks (100 runs, 5 wickets) with the Grand's.
   - **Hardly anyone is run out while digging in** (`fiveday_rules.NO_QUICK_SINGLE`, 0.85): that share of such run outs are bowled instead. Same number of wickets, balance unchanged over 2,500 matches.
-- **Checks, step 6.** Each alone: `test_fiveday_match` 78, `test_fiveday_play` 45, `test_pitch_report` 11, `test_mtest_play` 35, `test_mtest_match` 31, `test_mtest_graphics` 22, `test_mtest_form` 18, `test_mtc_service` 21, `test_sim_engine` 66, `test_sim_long` 46: all pass. The new tests fail on the code before them.
+  - **No declaring the third innings while behind** (`services/mtest_match.py` `still_behind`, `why_no_declaration`). One `/declare` typed too soon lost the match by an innings; now it is refused with the reason, and the button is hidden. Both kinds of Test. Behind in the second innings stays allowed, as a real tactic.
+- **Checks, step 6.** Each alone: `test_fiveday_match` 79, `test_fiveday_play` 45, `test_pitch_report` 11, `test_mtest_play` 35, `test_mtest_match` 32, `test_mtest_graphics` 22, `test_mtest_form` 18, `test_mtc_service` 21, `test_sim_engine` 66, `test_sim_long` 46: all pass. The new tests fail on the code before them.
 - **Next step:** run every test file alone with its own SQLite file and compare the failures with `main`; then a staging match between two real accounts.
 
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)

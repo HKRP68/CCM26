@@ -337,14 +337,30 @@ def _open_decision(state):
         A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH, A_PICK_BAT_APPROACH)
 
 
+def still_behind(state):
+    """Runs the side batting third has yet to wipe off. Declaring before then can
+    only lose by an innings, so it is never offered."""
+    return max(0, -lead(state)) if state["innings_no"] == 3 and state["view"] else 0
+
+
 def can_declare(state):
-    return _open_decision(state) and R.can_declare(state["view"])
+    return (_open_decision(state) and R.can_declare(state["view"])
+            and not still_behind(state))
+
+
+def why_no_declaration(state, when):
+    """What to tell a captain who can't declare. ``when`` is when they could."""
+    behind = still_behind(state)
+    if behind:
+        return (f"You still trail by {behind}: declaring now would lose by an innings. "
+                "To give up the match, use /endmatch.")
+    return f"You can declare {when}, in any innings but the last."
 
 
 def declare(state):
     if not can_declare(state):
-        raise ValueError("You can declare between overs, after batting at least one "
-                         "over, in any innings but the last.")
+        raise ValueError(why_no_declaration(
+            state, "between overs, after batting at least one over"))
     state["declared"].append(state["innings_no"])
     close_innings(state, declared=True)
 

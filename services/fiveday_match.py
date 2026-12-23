@@ -829,8 +829,8 @@ def can_declare(state):
 def declare(state):
     """Close the innings. Returns a report, since it can also end the session."""
     if not can_declare(state):
-        raise ValueError("You can declare between spells, once your innings has started, "
-                         "in any innings but the last.")
+        raise ValueError(M.why_no_declaration(
+            state, "between spells, once your innings has started"))
     view = state["view"]
     report = _open_report(state, [], None, None)
     state["declared"].append(state["innings_no"])

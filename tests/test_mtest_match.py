@@ -64,6 +64,25 @@ def test_declaring_hands_its_overs_to_the_last_innings():
     assert not M.can_declare(state)                 # never in the last innings
 
 
+def test_nobody_declares_the_third_innings_while_behind():
+    """It could only lose by an innings, and /endmatch is there to give up."""
+    state = new("classic")
+    fake_innings(state, 40); fake_innings(state, 60)
+    view = M.start_innings(state)
+    over(state)
+    view["total_runs"] = 19
+    assert not M.can_declare(state)
+    with pytest.raises(ValueError, match="still trail by 1: .*endmatch"):
+        M.declare(state)
+    view["total_runs"] = 20                         # level: brave, but there is a match left
+    assert M.can_declare(state)
+    state = new("classic")
+    fake_innings(state, 60)
+    M.start_innings(state)
+    over(state)
+    assert M.can_declare(state)                     # behind in the second is a real tactic
+
+
 @pytest.mark.parametrize("enforce,order", [(True, [0, 1, 1, 0]), (False, [0, 1, 0, 1])])
 def test_follow_on_choice(enforce, order):
     state = new()
