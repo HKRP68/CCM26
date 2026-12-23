@@ -189,7 +189,7 @@ async def _announce(context, state):
         lines.append(f"🏆 {html.escape(str(state['league_name']))}")
     if state.get("unranked_reason"):
         lines.append(f"Unranked · {html.escape(state['unranked_reason'])}")
-    lines += ["", f"{_mention(state, 0)} bat first.", "",
+    lines += ["", f"{_mention(state, 0)} bats first.", "",
               f"• The last innings gets every one of the {R.match_overs(fmt)} overs still left.",
               f"• Lead by {f['follow_on']} after the first innings and you may enforce the follow-on.",
               "• Falling short in the last innings loses. To save the match, tap "

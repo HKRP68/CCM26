@@ -222,6 +222,16 @@ def match_type_label(match, opponent_is_bot=False, both_bots=False):
     return "PvP", True
 
 
+def margin_phrase(match):
+    """``by 12 runs`` for a row with a margin, worded for a Test's own results."""
+    kind, value = match.margin_type, match.margin_value
+    if kind == "drawn":
+        return "Drawn"
+    if kind == "innings":
+        return f"by an innings and {value} run{'' if value == 1 else 's'}"
+    return f"by {value} {kind}"
+
+
 def match_type_family(match, opponent_is_bot=False, both_bots=False):
     """Coarse bucket for the mode — ``pvp`` / ``ai`` / ``spectate``.
 

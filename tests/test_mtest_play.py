@@ -498,6 +498,17 @@ class Commands(Base):
             self.assertIn("to pick a bowler", update.message.reply_text.await_args.args[0])
         await self.tap(await Conceding.concede(self, TG[0]), TG[0])
 
+    def test_history_wording(self):
+        from handlers.h2h import _margin_text
+        from services.match_outcome import margin_phrase
+        for kind, value, text in (("runs", 12, "by 12 runs"), ("drawn", None, "Drawn"),
+                                  ("innings", 1, "by an innings and 1 run"),
+                                  ("innings", 7, "by an innings and 7 runs")):
+            row = SimpleNamespace(margin_type=kind, margin_value=value)
+            self.assertEqual(margin_phrase(row), text)
+            if value:
+                self.assertEqual(_margin_text(row), text)
+
     def test_parse_format(self):
         from handlers.mtest import parse_format
         self.assertEqual(parse_format([]), ("mini", []))
