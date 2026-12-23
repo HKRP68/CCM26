@@ -70,7 +70,8 @@ def forecast(state):
     ``None`` when no innings is in progress or the table is missing, so a card
     leaves the bar out instead of showing an invented number.
     """
-    if state.get("view") is None or M.is_completed(state):
+    if (state.get("view") is None or M.is_completed(state)
+            or "overs" not in R.spec(state["fmt"])):
         return None
     key, x = features(state)
     weights = _table().get(key)

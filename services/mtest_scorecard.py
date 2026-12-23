@@ -14,7 +14,7 @@ from services.sim_long import _plain           # the card fonts have no emoji
 def is_test_card(payload):
     """True for an innings card made here. Two of them are not a finished match."""
     title = str((payload or {}).get("match_title") or "")
-    return any(title.startswith(f["label"].upper() + " · ") for f in R.FORMATS.values())
+    return any(title.startswith(label.upper() + " · ") for label in R.labels())
 
 
 def score_text(inn):
@@ -107,10 +107,10 @@ def innings_cards(state, inn):
 
 
 def player_of_the_match(state):
-    """Runs plus 15 a wicket (less in longer formats), with a nod to the winners."""
+    """Runs, and what a wicket is worth in this format, with a nod to the winners."""
     if not state["archive"] or state["result"]["kind"] == "forfeit":
         return None
-    wicket = {"mini": 12, "classic": 16, "grand": 22}[state["fmt"]]
+    wicket = R.spec(state["fmt"])["wicket_worth"]
     totals = {}
 
     def row(idx, p):

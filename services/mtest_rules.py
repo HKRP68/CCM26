@@ -23,6 +23,7 @@ MODE = "mtest"
 INNINGS = 4
 DAYS = 5
 
+#: ``wicket_worth`` is what a wicket counts in runs for player of the match.
 #: ``draw_from`` is the fewest overs that must remain to play for the draw.
 #: ``wicket_cap`` is the ceiling on one ball's dismissal chance. T20s stop at
 #: 12%, which leaves a side bowled out in five overs almost impossible.
@@ -30,19 +31,19 @@ FORMATS = {
     "mini": {
         "label": "Mini Test", "overs": 5, "wickets": 5, "follow_on": 25,
         "quota": 2, "draw_from": 2, "wicket": 2.4, "wicket_cap": 0.30,
-        "draw_wicket": 1.45, "bat_tired": 24,
+        "draw_wicket": 1.45, "bat_tired": 24, "wicket_worth": 12,
         "honour_runs": 40, "honour_wickets": 4,
     },
     "classic": {
         "label": "Classic Test", "overs": 10, "wickets": 7, "follow_on": 50,
         "quota": 3, "draw_from": 4, "wicket": 1.46, "wicket_cap": 0.26,
-        "draw_wicket": 1.12, "bat_tired": 45,
+        "draw_wicket": 1.12, "bat_tired": 45, "wicket_worth": 16,
         "honour_runs": 75, "honour_wickets": 4,
     },
     "grand": {
         "label": "Grand Test", "overs": 20, "wickets": 10, "follow_on": 90,
         "quota": 5, "draw_from": 8, "wicket": 1.0, "wicket_cap": 0.22,
-        "draw_wicket": 0.52, "bat_tired": 80,
+        "draw_wicket": 0.52, "bat_tired": 80, "wicket_worth": 22,
         "honour_runs": 100, "honour_wickets": 5,
     },
 }
@@ -95,6 +96,19 @@ def spec(fmt):
 
 def known(fmt):
     return fmt in FORMATS or fiveday_rules.is_fiveday(fmt)
+
+
+def labels():
+    """What the CMU Tests are called."""
+    return {f["label"] for f in (*FORMATS.values(), *fiveday_rules.FORMATS.values())}
+
+
+def describe(fmt):
+    """The format in one line, for invitations and pitch reports."""
+    f = spec(fmt)
+    if fiveday_rules.is_fiveday(fmt):
+        return f"{f['label']} · 5 days, {f['per_day']} overs a day"
+    return f"{f['label']} · 2 × {f['overs']} overs, {f['wickets']} wickets"
 
 
 def match_overs(fmt):

@@ -57,11 +57,13 @@ def _rng(state, *parts):
 # ════════════════════════════════════════════════════════════════════
 
 def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Even", stadium=None,
-                is_private=False, rng_seed=None, day_night=None, sky=None, grass=None):
+                is_private=False, rng_seed=None, day_night=None, sky=None, today=None,
+                grass=None):
     """``teams`` is ``[batting first, bowling first]``, after the toss.
 
-    The weather comes from the ground's climate unless ``sky`` fixes it for
-    every day, and ``grass`` overrides what is left on the pitch.
+    The weather comes from the ground's climate unless ``today`` fixes it for
+    day one (the toss was held under it) or ``sky`` for every day. ``grass``
+    overrides what is left on the pitch.
     """
     if not D.is_fiveday(fmt):
         raise ValueError(f"{fmt!r} is not a five-day format.")
@@ -74,11 +76,22 @@ def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Even", stadium=Non
         engine_version=ENGINE_VERSION, night=bool(day_night), grass=grass,
         clock={"day": 1, "pos": 0}, lost=0, hot=0, rained=0,
         # What the forecast says for each day. The captains can see it.
-        sky=[asdict(sky or weather.from_climate(dict(ground.climate), rng.derive(day)))
+        sky=[asdict(sky or (today if day == 1 else None)
+                    or weather.from_climate(dict(ground.climate), rng.derive(day)))
              for day in range(1, D.DAYS + 1)],
-        form=[{}, {}], session=_blank_session(), sessions=[])
+        form=[{}, {}], session=_blank_session(), sessions=[], today=_blank_day())
     _wake(state)
     return state
+
+
+def opening_day(conditions):
+    """:func:`build_state` options that match a Pitch Report the captains have
+    already seen, or none when they haven't seen one."""
+    if not conditions:
+        return {}
+    from engine.sim.hook import weather_from
+    return {"today": weather_from(conditions),
+            "day_night": conditions.get("day_night") == "Night"}
 
 
 def _ground(state):
@@ -88,6 +101,11 @@ def _ground(state):
 
 def _blank_session():
     return {"runs": [0, 0], "wickets": [0, 0], "overs": 0}
+
+
+def _blank_day():
+    """Runs by batter and ``[wickets, runs]`` by bowler since the morning."""
+    return {"bat": {}, "bowl": {}}
 
 
 def _wake(state):
@@ -126,7 +144,8 @@ def start_innings(state):
         "fow": [], "over_runs": [], "over_wkts": [],
         "target": M.target(state) if n == R.INNINGS else None,
         "ball": asdict(ball_aging.new_ball("Pink" if state["night"] else "Red")),
-        "ball_kept": False, "last_bowler": None, "pair": [], "field": None, "reviews": D.REVIEWS, "streak": {}, "watched": 0,
+        "ball_kept": False, "last_bowler": None, "pair": [], "field": None,
+        "reviews": D.REVIEWS, "streak": {}, "watched": 0,
     }
     F.open_innings(state, view, bat_i, bowl_i)
     state["view"], state["next_action"] = view, A_PICK_CIPL_BOWLER
@@ -215,6 +234,16 @@ def ball_label(view):
             "Soft ball" if old < 55 else "Old ball")
 
 
+def movement(state, new_ball=False):
+    """``{"swing", "seam", "turn"}``: 0 to 3, what the next over offers."""
+    x, ball = setting(state), BallState(**state["view"]["ball"])
+    if new_ball:
+        ball = ball_aging.new_ball(ball.color, ball.number + 1)
+    fs = factors.compose(conditions(state, x), ball, x.cfg)
+    return {name: sum(fs[channel] >= level for level in D.MOVEMENT)
+            for name, channel in (("swing", "swing"), ("seam", "seam"), ("turn", "spin"))}
+
+
 def pitch_label(state):
     wear = ((state["clock"]["day"] - 1) * 3 + session_index(state)) / (D.DAYS * 3)
     return ("Fresh" if wear < 0.2 else "Settled" if wear < 0.45 else
@@ -242,7 +271,8 @@ def setting(state):
                        is_day_night=state["night"],
                        ball_color="Pink" if state["night"] else "Red",
                        start_hour=14.0 if state["night"] else 10.5),
-        base=D.base_odds(per_day(state)), pitch=[D.surface(state["pitch_type"], state["clock"]["day"], spin) for spin in (0, 1)],
+        base=D.base_odds(per_day(state)),
+        pitch=[D.surface(state["pitch_type"], state["clock"]["day"], spin) for spin in (0, 1)],
         bat={_id(p): to_batter(p, cfg) for p in view["batting_order"]},
         bowl={_id(p): to_bowler(p, cfg) for p in view["bowl_xi"]})
 
@@ -487,6 +517,18 @@ def _close_session(state, s, report):
         F.overnight(state["view"], rest=D.BREAK_REST, lost=D.BREAK_FOCUS)
 
 
+def _stars(state):
+    """``[[name, side, runs], [name, side, wickets, runs]]``: the best of the day
+    with bat and ball, ``None`` for nobody."""
+    who = {_id(p): (p["name"], side) for side, team in enumerate(state["teams"])
+           for p in team["xi"]}
+    bat = max(state["today"]["bat"].items(), key=lambda kv: kv[1], default=(None, 0))
+    bowl = max(state["today"]["bowl"].items(), key=lambda kv: (kv[1][0], -kv[1][1]),
+               default=(None, [0, 0]))
+    return [[*who[bat[0]], bat[1]] if bat[1] else None,
+            [*who[bowl[0]], *bowl[1]] if bowl[1][0] else None]
+
+
 def _close_day(state, report):
     """Stumps. After the last one the match is drawn."""
     clock, view = state["clock"], state["view"]
@@ -498,9 +540,10 @@ def _close_day(state, report):
            "wickets": view["total_wickets"] if view else last["wickets"],
            "all_out": bool(last and last["all_out"]), "declared": bool(last and last["declared"]),
            "overs": cm.format_overs(view) if view else last["overs"],
-           "situation": M.situation(state)}
+           "situation": M.situation(state), "stars": _stars(state)}
     state["days"].append(day)
     report["days"].append(day)
+    state["today"] = _blank_day()
     if clock["day"] >= D.DAYS:
         _time_up(state)
         return
@@ -543,7 +586,8 @@ def _over(state, x, rid, plan, tempo, night_watch, report, log):
         if sid not in faced:
             faced[sid] = odds(x, fs, x.bat[sid], bowler, plan, tempo, F.confidence(view, sid))
         table, quality = faced[sid]
-        res = outcome.resolve(x.base, _with_form(view, dict(table), sid, rid), rng, x.cfg,
+        table = _with_traits(state, x, _with_form(view, dict(table), sid, rid), sid, rid, report)
+        res = outcome.resolve(x.base, table, rng, x.cfg,
                               bowler=bowler, fs=fs, shot_quality=quality, bounds=BOUNDS)
         label = f"{view['current_over'] - 1}.{view['current_ball'] + 1}"
         out = _dismissal(state, x, res, rid, plan, tempo, fs, rng, label, report) if res.is_wicket else None
@@ -583,6 +627,35 @@ def _with_form(view, table, sid, rid):
             for bucket, value in effect.items():
                 table[bucket] *= 1 + (value - 1) * strength
     return table
+
+
+def _with_traits(state, x, table, sid, rid, report):
+    """The odds, moved by any traits these two carry (own rosters only).
+
+    An innings has no powerplay or death overs, but each ball has a beginning
+    and an end: new-ball traits work for its first three overs, and death and
+    yorker traits for the last three before the next one is due.
+    """
+    view, need = state["view"], None
+    batter = next(p for p in view["batting_order"] if _id(p) == sid)
+    bowler = next(p for p in view["bowl_xi"] if _id(p) == rid)
+    if not (batter.get("traits") or bowler.get("traits")):
+        return table
+    n, left = per_day(state), overs_left(state)
+    if view["target"]:
+        need = 6 * (view["target"] - view["total_runs"]) / max(1, 6 * left - view["current_ball"])
+    ctx = cm._trait_ctx({**view, "current_over": ball_overs(view) + 1}, batter, bowler,
+                        view["bat_stats"][sid], view["bowl_stats"][rid], None, D.new_ball_due(n),
+                        state["innings_no"], need or 0, 6 * left, view["target"],
+                        state["pitch_type"])
+    fired = report.setdefault("traits", {"bat": [], "bowl": []})
+    seen = {side: set(names) for side, names in fired.items()}
+    odds = {bucket: x.base[bucket] * value for bucket, value in table.items()}
+    moved = cm._apply_trait_weights(odds, batter.get("traits"), bowler.get("traits"), ctx, seen)
+    for side in fired:
+        fired[side] = sorted(seen[side])
+    return {bucket: value * moved[bucket] / odds[bucket] if odds[bucket] else value
+            for bucket, value in table.items()}
 
 
 def _cool_off(view, rid):
@@ -660,8 +733,12 @@ def _score_ball(state, sid, pid, rid, res, out, label, tempo, cost, night_watch,
     view["extras_total"] += res.extra_runs
     state["session"]["runs"][side] += total
     bat["runs"] += res.runs
+    today = state["today"]
+    today["bat"][sid] = today["bat"].get(sid, 0) + res.runs
+    figures = today["bowl"].setdefault(rid, [0, 0])
     if res.extra_type not in ("Leg Bye", "Bye"):
         bowl["runs"] += total
+        figures[1] += total
     if off_bat and res.runs in (4, 6):
         bat["fours" if res.runs == 4 else "sixes"] += 1
     if res.extra_type != "Wide":
@@ -695,15 +772,16 @@ def _fall(state, sid, rid, out, label, night_watch, report):
     state["session"]["wickets"][side] += 1
     if out["credit"]:
         view["bowl_stats"][rid]["wickets"] += 1
+        state["today"]["bowl"][rid][0] += 1
     view["fow"].append([view["total_runs"], view["total_wickets"], name, label])
     view["partnership_history"].append({
         "wicket": view["total_wickets"], "runs": view["partnership_runs"],
         "balls": view["partnership_balls"],
         "batsman1": order[view["striker_idx"]]["name"],
         "batsman2": order[view["non_striker_idx"]]["name"]})
+    brief = f"{name} {out['how']} {stat['runs']} ({stat['balls']})"
     report["events"].append(story.event(
-        view, "wicket", f"{name} {out['how']} {stat['runs']} ({stat['balls']}). {out['words']}", label,
-        out["out"], stat["runs"]))
+        view, "wicket", f"{brief}. {out['words']}", label, out["out"], stat["runs"], brief))
     view.update(partnership_runs=0, partnership_balls=0)
     if view["total_wickets"] >= 10:
         return

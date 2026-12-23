@@ -104,10 +104,11 @@ EVENTS = {
 }
 
 
-def event(view, kind, text, label=None, who=None, size=0):
-    """``size`` is how big a thing it was, in runs or wickets. ``who`` did it."""
+def event(view, kind, text, label=None, who=None, size=0, brief=None):
+    """``size`` is how big a thing it was, in runs or wickets. ``who`` did it.
+    ``brief`` is the text without the colour, for a day's highlights."""
     return {"k": kind, "at": label or cm.format_overs(view), "text": text, "who": who, "size": size,
-            "score": f"{view['total_runs']}/{view['total_wickets']}"}
+            "brief": brief or text, "score": f"{view['total_runs']}/{view['total_wickets']}"}
 
 
 def emoji(kind):

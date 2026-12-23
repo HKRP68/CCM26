@@ -1,9 +1,16 @@
-"""Mini Test cricket: the over-by-over play loop in chat.
+"""Test cricket in chat: the over-by-over loop, and the shell every Test shares.
 
 Modelled on ``handlers.threetc_play``: ``services.mtest_match`` holds the match,
 and the innings in progress is an ordinary Challenge League view, so the bowler
 and approach pickers and the over card come straight from ``cipl_play``. What is
 new is what only a Test asks: declare, follow-on, play for the draw, new ball.
+
+A five-day Classic Test asks its questions a spell at a time, in
+``handlers.fiveday_play``. Everything else is common and lives here: launch,
+turn clock, ``/rcl``, ``/declare``, ``/endmatch`` and settlement. :func:`_loop`
+says which module is asking. Both have the same four names: ``STEPS`` (the
+prompt for each ``next_action``), ``ACTIONS`` (the buttons), ``WAITING`` (what a
+captain is being asked to do) and ``EITHER`` (buttons for either captain).
 
 Buttons are ``mtx_<action>_<match id>_<value>``. The irreversible ones need a
 second tap. A captain who is away is reminded, then loses; the clock's start is
@@ -14,6 +21,7 @@ import asyncio
 import html
 import logging
 import re
+import sys
 import time
 from datetime import datetime
 
@@ -23,8 +31,9 @@ from telegram.ext import ContextTypes
 from database import get_session
 from handlers import cipl_play as cp
 from models import Match, User
-from services import (cipl_match as cm, cipl_picks, mtest_forecast, mtest_match as M,
-                      mtest_rules as R, mtest_scorecard, post_match, scorecard_delivery)
+from services import (cipl_match as cm, cipl_picks, fiveday_match as T, mtest_forecast,
+                      mtest_match as M, mtest_rules as R, mtest_scorecard, post_match,
+                      scorecard_delivery)
 from services import mtest_form as F
 from engine.approach_modifiers import BATTING_APPROACHES
 from services.match_outcome import (
@@ -51,6 +60,14 @@ MAX_RETRIES = 6
 
 def is_mtest_state(state):
     return bool(state) and state.get("mode") == M.MODE
+
+
+def _loop(state):
+    """The module that asks this match's questions."""
+    if T.is_state(state):
+        from handlers import fiveday_play
+        return fiveday_play
+    return sys.modules[__name__]
 
 
 def side_for_user(state, tg_id):
@@ -98,7 +115,7 @@ def forecast_line(state):
     return f"📈 {codes[0]} {pct[0]}% · Draw {odds['draw']}% · {codes[1]} {pct[1]}%"
 
 
-def _conditions_line(state):
+def conditions_line(state):
     view = state["view"]
     used = M.match_overs_bowled(state)
     day = min(R.DAYS, R.days_done(state["fmt"], used) + 1)
@@ -138,7 +155,7 @@ def form_lines(view, *, bowler=None):
 def _extra_prompt(state, *, picking=False):
     """``picking``: the bowler is still to be chosen, and the buttons show stamina."""
     view = state["view"]
-    lines = [_conditions_line(state), M.situation(state),
+    lines = [conditions_line(state), M.situation(state),
              *form_lines(view, bowler=None if picking else view.get("current_bowler")),
              forecast_line(state)]
     return [[line] for line in lines if line]
@@ -169,13 +186,20 @@ def _sync_view(state):
 
 async def begin(context, match_id, fmt, teams, chat_id, *, pitch_type, stadium=None,
                 conditions=None, user_names=None, meta=None, rng_seed=None):
-    """Start a Test on an already saved Match row. ``teams[0]`` bats first."""
-    state = M.build_state(match_id, fmt, teams, chat_id, pitch_type=pitch_type,
-                          stadium=stadium, conditions=conditions,
-                          is_private=chat_id > 0, rng_seed=rng_seed)
+    """Start a Test on an already saved Match row. ``teams[0]`` bats first.
+
+    ``conditions``: the Pitch Report the captains saw before the toss, if any.
+    """
+    ground = dict(pitch_type=pitch_type, stadium=stadium, is_private=chat_id > 0,
+                  rng_seed=rng_seed)
+    if T.D.is_fiveday(fmt):
+        state = T.build_state(match_id, fmt, teams, chat_id, **ground,
+                              **T.opening_day(conditions))
+    else:
+        state = M.build_state(match_id, fmt, teams, chat_id, conditions=conditions, **ground)
     state["user_names"] = dict(user_names or {})
     state.update(meta or {})
-    M.start_innings(state)
+    _open_innings(state)
     # Held across the announcement and first picker, so nothing can act on a
     # match that has no buttons yet.
     async with get_match_lock(match_id):
@@ -185,9 +209,13 @@ async def begin(context, match_id, fmt, teams, chat_id, *, pitch_type, stadium=N
         except Exception:
             await asyncio.to_thread(_abandon_unstarted, match_id)
             raise
-        await _announce(context, state)
-        await _prompt_bowler(context, match_id, state, first=True)
+        await _loop(state).announce(context, state)
+        await _restore(context, match_id, state)
     return state
+
+
+def _open_innings(state):
+    return (T if T.is_state(state) else M).start_innings(state)
 
 
 def _abandon_unstarted(mid):
@@ -206,7 +234,7 @@ def _abandon_unstarted(mid):
         session.close()
 
 
-async def _announce(context, state):
+async def announce(context, state):
     f, fmt = R.spec(state["fmt"]), state["fmt"]
     a, b = state["teams"]
     lines = [f"🏏 <b>{'GRAND FINAL · ' if state.get('mtc_final') else ''}"
@@ -245,7 +273,8 @@ async def _say(context, state, text, rows=None):
 # Prompts
 # ════════════════════════════════════════════════════════════════════
 
-async def _prompt_bowler(context, mid, state, first=False):
+async def _prompt_bowler(context, mid, state, first=True):
+    """``first``: nothing has been bowled since the last prompt was cleared."""
     view = _sync_view(state)
     if not first:
         try:
@@ -281,11 +310,17 @@ async def _prompt_bat_approach(context, mid, state):
     return await _deliver(context, mid, state, text, rows, blocks, A_PICK_BAT_APPROACH)
 
 
+def _message_owner(state):
+    """Whichever dict tracks this match's messages: its borrowed view, or itself."""
+    borrowed = state.get("view") is not None and not T.is_state(state)
+    return state["view"] if borrowed else state
+
+
 async def _deliver(context, mid, state, text, rows, blocks, next_action):
     """Save, show the picker, start the captain's clock."""
     _start_turn(state, next_action)
     await cp._ss(context, mid, state, next_action=next_action)
-    target = state["view"] if state.get("view") is not None else state
+    target = _message_owner(state)
     try:
         await cp._edit_action_message(context, target, text, rows, extras=False, blocks=blocks)
         shown = True
@@ -337,14 +372,18 @@ async def _follow_on(context, mid, state):
         [_button(mid, "follow")("🏏 Bat again", 0)]], None, M.A_FOLLOW_ON)
 
 
+STEPS = {A_PICK_CIPL_BOWLER: _prompt_bowler, A_PICK_BOWL_APPROACH: _prompt_bowl_approach,
+         A_PICK_BAT_APPROACH: _prompt_bat_approach, M.A_BREAK: _break,
+         M.A_FOLLOW_ON: _follow_on}
+WAITING = {A_PICK_CIPL_BOWLER: "pick a bowler", A_PICK_BOWL_APPROACH: "set the bowling plan",
+           A_PICK_BAT_APPROACH: "set the batting plan", M.A_BREAK: "start the innings",
+           M.A_FOLLOW_ON: "decide on the follow-on"}
+
+
 async def _restore(context, mid, state):
     """Show whatever the match is waiting for."""
-    step = {A_PICK_CIPL_BOWLER: lambda: _prompt_bowler(context, mid, state, first=True),
-            A_PICK_BOWL_APPROACH: lambda: _prompt_bowl_approach(context, mid, state),
-            A_PICK_BAT_APPROACH: lambda: _prompt_bat_approach(context, mid, state),
-            M.A_BREAK: lambda: _break(context, mid, state),
-            M.A_FOLLOW_ON: lambda: _follow_on(context, mid, state)}.get(state["next_action"])
-    return await step() if step else False
+    step = _loop(state).STEPS.get(state["next_action"])
+    return await step(context, mid, state) if step else False
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -438,8 +477,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         _, action, mid, value = query.data.split("_", 3)
         mid = int(mid)
-        handler = _ACTIONS[action]
-    except (KeyError, ValueError):
+    except ValueError:
         await query.answer("That button is not valid.", show_alert=True)
         return
     async with get_match_lock(mid):
@@ -452,7 +490,12 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if side is None:
             await query.answer("Only the two captains can use these buttons.", show_alert=True)
             return
-        if action != "concede" and side != M.actor_idx(state):
+        loop = _loop(state)
+        handler = loop.ACTIONS.get(action)
+        if handler is None:
+            await query.answer("That button is not valid.", show_alert=True)
+            return
+        if action not in loop.EITHER and side != M.actor_idx(state):
             await query.answer(f"{state['teams'][M.actor_idx(state)]['name']} to play. "
                                "Wait for your turn.", show_alert=True)
             return
@@ -503,8 +546,8 @@ async def _on_next(query, context, mid, state, side, value):
         logger.debug("mtest: could not clear the break buttons", exc_info=True)
     state.pop("action_msg_id", None)
     state.pop("over_msg_ids", None)
-    M.start_innings(state)
-    await _prompt_bowler(context, mid, state, first=True)
+    _open_innings(state)
+    await _restore(context, mid, state)
 
 
 async def _on_follow(query, context, mid, state, side, value):
@@ -513,7 +556,7 @@ async def _on_follow(query, context, mid, state, side, value):
         return
     M.choose_follow_on(state, value == "1")
     await query.answer("Follow-on enforced." if value == "1" else "You bat again.")
-    await _break(context, mid, state)
+    await _restore(context, mid, state)
 
 
 async def _on_new_ball(query, context, mid, state, side, value):
@@ -522,12 +565,17 @@ async def _on_new_ball(query, context, mid, state, side, value):
         return
     M.take_new_ball(state)
     await query.answer("New ball taken.")
-    await _prompt_bowler(context, mid, state, first=True)
+    await _prompt_bowler(context, mid, state)
+
+
+def _stamp(state):
+    """Which moment of the match a button belongs to."""
+    view = state["view"]
+    return f"{state['innings_no']}x{view['current_over'] if view else 0}"
 
 
 def _stale(state, value):
-    view = state["view"]
-    return view is None or value != f"{state['innings_no']}x{view['current_over']}"
+    return state["view"] is None or value != _stamp(state)
 
 
 async def _on_declare(query, context, mid, state, side, value):
@@ -540,10 +588,10 @@ async def _on_declare(query, context, mid, state, side, value):
                            "Tap Declare again to confirm.", show_alert=True)
         return
     await query.answer("Declared.")
-    await _declare(context, mid, state)
+    await _loop(state).declare(context, mid, state)
 
 
-async def _declare(context, mid, state):
+async def declare(context, mid, state):
     view, team = state["view"], state["teams"][M.batting_idx(state)]
     M.declare(state)
     state.pop("action_msg_id", None)
@@ -577,9 +625,12 @@ async def _on_concede(query, context, mid, state, side, value):
     await _forfeit(context, mid, state, side, f"🏳️ {_mention(state, side)} conceded the match.")
 
 
-_ACTIONS = {"bowler": _on_pick, "bowlapp": _on_pick, "batapp": _on_pick, "next": _on_next,
-            "follow": _on_follow, "newball": _on_new_ball, "declare": _on_declare,
-            "draw": _on_draw, "concede": _on_concede}
+#: Buttons that mean the same in every Test.
+SHARED = {"next": _on_next, "follow": _on_follow, "declare": _on_declare, "concede": _on_concede}
+ACTIONS = {**SHARED, "bowler": _on_pick, "bowlapp": _on_pick, "batapp": _on_pick,
+           "newball": _on_new_ball, "draw": _on_draw}
+#: Buttons that don't wait for a turn.
+EITHER = frozenset(("concede",))
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -606,7 +657,7 @@ async def _run_over(context, mid, state):
     if state["view"] is None:
         await _innings_over(context, mid, state, view)
     else:
-        await _prompt_bowler(context, mid, state)
+        await _prompt_bowler(context, mid, state, first=False)
 
 
 # A Test has no Impact Player, so the borrowed card's reminder is dropped.
@@ -629,14 +680,18 @@ async def _post_over(context, state, view, summary, stumps):
         logger.exception("mtest: could not post the over card for match %s", state["match_id"])
 
 
-async def _innings_over(context, mid, state, view):
-    """Scorecards for the innings just closed, then a decision, break or result."""
+async def _innings_over(context, mid, state, view=None):
+    """Scorecards for the innings just closed, then a decision, break or result.
+
+    ``view``: whose tracked messages to clear away first, if any.
+    """
     done = M.is_completed(state)
     await cp._ss(context, mid, state, next_action=state["next_action"], force=done)
-    try:
-        await cp._delete_prev_over(context, view)
-    except Exception:
-        logger.debug("mtest: could not tidy the innings", exc_info=True)
+    if view is not None:
+        try:
+            await cp._delete_prev_over(context, view)
+        except Exception:
+            logger.debug("mtest: could not tidy the innings", exc_info=True)
     if done:
         await _finish(context, mid, state)
         return
@@ -646,10 +701,7 @@ async def _innings_over(context, mid, state, view):
             mtest_scorecard.innings_cards(state, state["archive"][-1]))
     except Exception:
         logger.exception("mtest: innings cards failed for match %s", mid)
-    if state["next_action"] == M.A_FOLLOW_ON:
-        await _follow_on(context, mid, state)
-    else:
-        await _break(context, mid, state)
+    await _restore(context, mid, state)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -868,7 +920,7 @@ async def declare_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text("Only the captain who is batting can declare.")
             return
         try:
-            await _declare(context, mid, state)
+            await _loop(state).declare(context, mid, state)
         except ValueError as exc:
             await message.reply_text(str(exc))
 
@@ -928,12 +980,11 @@ async def live_info_for(context, tg_id):
         return None
     if M.is_completed(state):
         return f"{result_card(state)}\n\nUse <code>/rcl {mid}</code> to save the result."
-    waiting = {A_PICK_CIPL_BOWLER: "pick a bowler", A_PICK_BOWL_APPROACH: "set the bowling plan",
-               A_PICK_BAT_APPROACH: "set the batting plan", M.A_BREAK: "start the innings",
-               M.A_FOLLOW_ON: "decide on the follow-on"}.get(state["next_action"], "play")
+    loop = _loop(state)
+    waiting = loop.WAITING.get(state["next_action"], "play")
     lines = [f"🏏 <b>{R.spec(state['fmt'])['label']} · #{mid}</b>", scoreboard(state), ""]
     if state["view"] is not None:
-        lines += [_conditions_line(state), forecast_line(state)]
+        lines += [loop.conditions_line(state), forecast_line(state)]
     lines += [html.escape(M.situation(state)),
               f"{_mention(state, M.actor_idx(state))} to {waiting}",
               f"<code>/rcl {mid}</code> brings the buttons back"]

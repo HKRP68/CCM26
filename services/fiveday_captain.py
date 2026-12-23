@@ -15,6 +15,9 @@ from services import mtest_match as M
 #: How much of a fresh bowler's value a captain sees in one with nothing left,
 #: before counting what tiredness does to the bowling: legs are needed tomorrow.
 KEEP_LEGS = 0.55
+#: A new ball is for the quicks: how a captain rates a spinner until it is
+#: ``NEW_BALL_OVERS`` of a 90-over day old.
+SPIN_WITH_THE_NEW_BALL, NEW_BALL_OVERS = 0.85, 10
 #: The shakier batter's confidence, as the fielding captain reads it.
 NEW_AT_THE_CREASE, WELL_SET = 38.0, 60.0
 
@@ -62,6 +65,8 @@ def bowler_scores(state):
             threat /= (1 + (table["Four"] - 1) * strength) ** 0.5
         threat *= KEEP_LEGS + (1 - KEEP_LEGS) * legs / F.FULL
         threat *= 1 + (F.rhythm(view, rid) - F.NEUTRAL) / 400
+        if bowler.is_spin and ball.overs_old < NEW_BALL_OVERS:
+            threat *= SPIN_WITH_THE_NEW_BALL
         scores[rid] = threat
     return dict(sorted(scores.items(), key=lambda kv: -kv[1]))
 

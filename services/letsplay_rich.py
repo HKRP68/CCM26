@@ -41,6 +41,11 @@ def _format_text(draft):
     return f"{draft.get('overs') or 20} Overs"
 
 
+def _test_name(draft):
+    from services import mtest_rules
+    return mtest_rules.spec(draft["mtest"])["label"]
+
+
 def _guarded(what):
     """Wrap a builder so a renderer bug costs the rendering, not the card."""
     def decorate(build):
@@ -92,7 +97,7 @@ def invite_blocks(draft, host_preview=None):
     heading = ("🏆 Lets Play Tournament — Fixture Invitation" if lpt
                else "🌐 Lets Play Multi — Match Invitation" if lpm
                else "👑 Test Championship — Grand Final" if draft.get("mtc_final")
-               else "🏏 Mini Test — Match Invitation" if draft.get("mtest")
+               else f"🏏 {_test_name(draft)} — Match Invitation" if draft.get("mtest")
                else "🏏 Lets Play — Match Invitation")
     blocks = [R.heading(heading, size=2)]
 

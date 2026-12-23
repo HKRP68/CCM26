@@ -22,7 +22,9 @@ import _module_swap  # noqa: E402
 MODULES = (
     "database", "models", "models_events", "config", "handlers.challenge", "handlers.match",
     "handlers.cipl_play", "handlers.letsplay", "handlers.threetc_play", "handlers.mtest",
-    "handlers.mtest_play", "handlers.mtc", "services.post_match", "services.ranked_service",
+    "handlers.mtest_play", "handlers.fiveday_play", "handlers.mtc", "services.post_match",
+    "services.ranked_service", "services.fiveday_match", "services.fiveday_captain",
+    "services.fiveday_story",
     "services.season_service", "services.match_rewards", "services.mtest_scorecard",
     "services.mtc_service", "services.mtc_honours", "services.scorecard_delivery",
     "services.match_state_store", "services.cipl_match", "services.cipl_picks",

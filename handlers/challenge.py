@@ -567,7 +567,7 @@ def is_street_draft(draft):
     ISPL, or when every side that has picked has picked ISPL. A draft with one
     ISPL side and one of another league is not an ISPL match — there is no
     single rulebook to play it under, so it plays as an ordinary one. A /cmtest
-    is a Test whichever league it borrows its teams from.
+    or /ctest is a Test whichever league it borrows its teams from.
     """
     draft = draft or {}
     if draft.get("mtest"):
@@ -1001,8 +1001,10 @@ def _apply_pitch(draft, pitch):
     """
     draft["pitch_type"] = pitch
     try:
+        from services.fiveday_rules import day_or_night
         from services.pitch_report import build_pitch_report
-        report_text, conditions = build_pitch_report(pitch, day_night=draft.get("fixture_day_night"))
+        report_text, conditions = build_pitch_report(
+            pitch, day_night=draft.get("fixture_day_night") or day_or_night(draft.get("mtest")))
         draft["conditions"] = conditions
     except Exception:
         logger.exception("Failed to build pitch report")
@@ -2362,7 +2364,7 @@ async def _send_league_team_picker(update, context, *, challenger, target, leagu
         # /cispl: one league for the match. The host picks it, and the guest
         # goes straight to that league's teams.
         "host_picks_league": bool(host_picks_league),
-        # /cmtest: the Test format key, or None.
+        # /cmtest and /ctest: the Test format key, or None.
         "mtest": mtest,
         "turn": "host",
         "host": {

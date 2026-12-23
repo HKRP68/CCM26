@@ -14,6 +14,8 @@ Constants and pure functions only. The match is ``services.fiveday_match``.
 Re-run ``python -m tools.calibrate_fiveday`` after changing a number here.
 """
 
+import random
+
 from engine.sim.config import get_config
 
 DAYS = 5
@@ -86,6 +88,8 @@ SURFACE = {
 #: How much of the engine's doubled spin on days four and five of a dry pitch is
 #: kept. What is left still says the pitch has broken up.
 BROKEN_UP = 0.62
+#: How much swing, seam or turn earns one, two and three dots on a card.
+MOVEMENT = (0.8, 1.2, 1.9)
 #: Grass left on a green top each morning. The seamers have two days.
 GRASS = ("Heavy", "Medium", "Little")
 
@@ -154,6 +158,13 @@ def key_for(per_day):
 
 def is_fiveday(fmt):
     return fmt in FORMATS
+
+
+def day_or_night(fmt):
+    """``"Day"`` or ``"Night"`` for a new Classic Test, ``None`` for anything else."""
+    if not is_fiveday(fmt):
+        return None
+    return "Night" if random.random() < DAY_NIGHT_CHANCE else "Day"
 
 
 def per_day(fmt):
