@@ -1,3 +1,14 @@
+## 2026-12-23 — Stats HQ: a separate stats bot with its own Mini App (IN PROGRESS on the branch, not on `main`)
+- Branch `claude/eloquent-cori-gy3c2g`. Not on `main`, no pull request.
+- **Why.** The owner wants a different bot, with a Mini App, for tournament stats, help, points table, teams, every stat type and media, "better than /cricinfo" with "better UI". Example given: github.com/HalcyonVector/Cricket-Intelligence-Lab (inspiration only, nothing copied).
+- **Plan.** (1) data and web layer [DONE]; (2) the Mini App in `static/statshub/` [NEXT]; (3) `stats_bot.py` + `handlers/stats_bot.py` (token `STATS_BOT_TOKEN`, like `franchise_bot.py`; never writes to the database, never runs `init_db`); (4) `render.stats-bot.yaml`, `stats-bot.env.example`, `docs/stats-bot.md`; (5) tests; (6) baseline re-run.
+- **Done, step 1.** New package `services/stats_hub/`, read-only:
+  - `book.py`: one tournament's figures from its scorecards and ball-by-ball record, cached. `METRICS` lists every stat. `views.py`: the JSON for each screen. `records.py`: records across tournaments. `media.py`: crests, faces, cards, scorecards, posts, drawn two at a time. `web.py`: the Flask app (GET only) and a background server; needs `static/statshub/index.html`.
+  - `services/live_records.py`: `live_tournament_matches` split out of `live_snapshot`, so other pages can use it; behaviour of `/cricinfo` unchanged.
+- **Checks.** Each file alone with its own SQLite file, `python3 -m pytest --asyncio-mode=auto -q <file>`. `test_live_records` 9, `test_cricket_portal_routes` 4, `test_cricket_portal_statistics` 17 pass; `test_webapp_tournament` 10 pass, 1 fail. On two seeded tournaments every board figure (1,323) equals `tournament_service.stat_leaders`.
+- **Failing before this work** (seen on a clean checkout): `test_webapp_tournament::test_live_payload_renders_in_miniapp`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`.
+- **Next step.** Write `static/statshub/index.html`, `style.css`, `charts.js`, `app.js` against the routes in `services/stats_hub/web.py`.
+
 ## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE on the branch, not on `main`)
 - Branch `claude/youthful-wright-ckemfj`. Not on `main`, no pull request.
 - **Why.** The owner asked for "a classic test too", 30, 40, 50 or 60 overs a day, "proper Test match vibes" and a "proper Test match simulation engine".

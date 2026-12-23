@@ -81,12 +81,18 @@ def _commentary(state):
 
 
 def live_snapshot(session, series, season=None, *, include_context=False):
-    from models import LeagueSeason, Match, MatchState
-    from services.cipl_match import balls_bowled, balls_per_unit
+    from models import LeagueSeason
     selected = session.query(LeagueSeason).filter_by(series_id=series.id)
     if season is not None:
         selected = selected.filter(LeagueSeason.id == season.id)
-    tournament_ids = [r.tournament_id for r in selected if r.tournament_id is not None]
+    return live_tournament_matches(session, [r.tournament_id for r in selected if r.tournament_id is not None],
+                                   include_context=include_context)
+
+
+def live_tournament_matches(session, tournament_ids, *, include_context=False):
+    """Public scores of the matches being played in these tournaments."""
+    from models import Match, MatchState
+    from services.cipl_match import balls_bowled, balls_per_unit
     if not tournament_ids:
         return dict(matches=[], updated_at=int(time.time()))
     rows = (session.query(Match, MatchState).join(MatchState, MatchState.match_id == Match.id)
@@ -124,7 +130,7 @@ def live_snapshot(session, series, season=None, *, include_context=False):
             except Exception:
                 # The public live scoreboard remains available if telemetry is incomplete.
                 pass
-        matches.append(dict(id=match.id, innings=_number(state.get('innings')) or 1,
+        matches.append(dict(id=match.id, tournament_id=match.tournament_id, innings=_number(state.get('innings')) or 1,
             batting_team=str(state.get('bat_team_name') or 'Batting side'),
             bowling_team=str(state.get('bowl_team_name') or 'Bowling side'),
             runs=_number(state.get('total_runs')), wickets=_number(state.get('total_wickets')),

@@ -1,0 +1,272 @@
+"""The Mini App's web server: one page, a read-only JSON API and pictures.
+
+Every address is GET. The figures are public, like ``/stats`` on the main
+website, so a shared link opens in any browser. Telegram's signed ``initData``
+is only used to say which teams are yours.
+"""
+import gzip
+import hashlib
+import json
+import logging
+import re
+from pathlib import Path
+
+from flask import Flask, Response, abort, request, send_from_directory
+
+logger = logging.getLogger(__name__)
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT / "static" / "statshub"
+KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
+CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+       "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org")
+
+
+def _version():
+    """One stamp for the page's own files, so an update is never half cached."""
+    mark = hashlib.sha1()
+    for path in sorted(ASSETS.glob("*.*")):
+        mark.update(path.read_bytes())
+    return mark.hexdigest()[:10]
+
+
+def create_app(token=None, health=None):
+    """``token`` checks Mini App sign-ins; ``health()`` reports on the bot."""
+    app = Flask("stats_hub", static_folder=None)
+    app.json.sort_keys = False
+    version = _version()
+    page = (ASSETS / "index.html").read_text(encoding="utf-8").replace("{{v}}", version)
+
+    # ── Plumbing ─────────────────────────────────────────────────────
+    def reply(data, status=200, seconds=0):
+        body = json.dumps(data, separators=(",", ":"), ensure_ascii=False, default=str).encode()
+        tag = hashlib.sha1(body).hexdigest()[:20]
+        response = Response(body, status=status, mimetype="application/json")
+        response.headers["Cache-Control"] = f"public, max-age={seconds}" if seconds else "no-cache"
+        response.set_etag(tag)
+        if status == 200 and request.if_none_match.contains_weak(tag):
+            return response.make_conditional(request)
+        if len(body) > 1400 and "gzip" in request.headers.get("Accept-Encoding", ""):
+            response.set_data(gzip.compress(body, 5))
+            response.headers["Content-Encoding"] = "gzip"
+            # The same figures in another encoding: a weak tag says so.
+            response.set_etag(tag, weak=True)
+        response.headers["Vary"] = "Accept-Encoding"
+        return response
+
+    def database(view):
+        """Run ``view(session)`` and always give the session back unwritten."""
+        from database import get_session
+        session = get_session()
+        try:
+            return view(session)
+        finally:
+            session.rollback()
+            session.close()
+
+    def answer(view, seconds=0):
+        data = database(view)
+        if data is None:
+            return reply(dict(error="not_found", message="That page isn't available."), 404)
+        return reply(data, seconds=seconds)
+
+    def scoped(tournament_id, view, seconds=0):
+        """The same, for one tournament that may be shown."""
+        from services.stats_hub import book
+
+        def run(session):
+            tour = book.visible(session, tournament_id)
+            return None if tour is None else view(session, tour)
+        return answer(run, seconds)
+
+    def picture(build, seconds=3600):
+        from services.stats_hub import media
+        try:
+            found = database(build)
+        except media.Busy:
+            return Response("Drawing other pictures. Try again shortly.", 503, {"Retry-After": "3"})
+        if not found:
+            # Remembered briefly so a list of faceless players stays quiet.
+            return Response(status=404, headers={"Cache-Control": "public, max-age=300"})
+        response = Response(found[0], mimetype=found[1])
+        response.headers["Cache-Control"] = f"public, max-age={seconds}"
+        response.set_etag(hashlib.sha1(found[0]).hexdigest())
+        return response.make_conditional(request)
+
+    @app.after_request
+    def headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = CSP
+        return response
+
+    @app.errorhandler(404)
+    def missing(_error):
+        return reply(dict(error="not_found", message="That page isn't available."), 404)
+
+    @app.errorhandler(500)
+    def broken(_error):
+        return reply(dict(error="unavailable", message="The figures couldn't be loaded. Try again shortly."), 500)
+
+    # ── The page ─────────────────────────────────────────────────────
+    @app.get("/")
+    @app.get("/app")
+    def index():
+        return Response(page, mimetype="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/assets/<path:name>")
+    def asset(name):
+        folder = ROOT / "static" / "fonts" if name.endswith(".woff2") and not (ASSETS / name).is_file() else ASSETS
+        response = send_from_directory(folder, name)
+        response.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
+                                             if request.args.get("v") == version or name.endswith(".woff2") else "no-cache")
+        return response
+
+    @app.get("/livez")
+    def livez():
+        return dict(service="stats-hq", status="alive")
+
+    @app.get("/healthz")
+    def healthz():
+        state = health() if health else dict(ready=True, status="ready")
+        return dict(service="stats-hq", **state), 200 if state["ready"] else 503
+
+    # ── Figures ──────────────────────────────────────────────────────
+    from services.stats_hub import media, records, views
+
+    @app.get("/api/home")
+    def home():
+        return answer(views.home)
+
+    @app.get("/api/live")
+    def live():
+        return answer(views.live)
+
+    @app.get("/api/search")
+    def search():
+        return answer(lambda s: views.search(s, request.args.get("q", "")))
+
+    @app.get("/api/news/<int:article_id>")
+    def article(article_id):
+        return answer(lambda s: views.article(s, article_id))
+
+    @app.get("/api/records")
+    def all_time():
+        return answer(lambda s: records.all_time(s, request.args.get("scope", "")[:20]))
+
+    @app.get("/api/me")
+    def me():
+        from services.webapp_auth import get_user_id, verify_init_data
+        raw = request.headers.get("Authorization", "").removeprefix("tma ")
+        user = get_user_id(verify_init_data(raw, token)) if raw and token else None
+        if user is None:
+            return reply(dict(teams=[]))
+        response = answer(lambda s: dict(teams=views.my_teams(s, user)))
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/api/t/<int:tid>")
+    def overview(tid):
+        return scoped(tid, views.overview)
+
+    @app.get("/api/t/<int:tid>/players")
+    def players(tid):
+        return scoped(tid, views.players)
+
+    @app.get("/api/t/<int:tid>/player/<key>")
+    def player(tid, key):
+        if not KEY.fullmatch(key):
+            abort(404)
+        return scoped(tid, lambda s, t: views.player(s, t, key))
+
+    @app.get("/api/t/<int:tid>/duel")
+    def duel(tid):
+        left, right = request.args.get("a", ""), request.args.get("b", "")
+        if not KEY.fullmatch(left) or not KEY.fullmatch(right) or left == right:
+            abort(404)
+        return scoped(tid, lambda s, t: views.duel(s, t, left, right))
+
+    @app.get("/api/t/<int:tid>/team/<int:team_id>")
+    def team(tid, team_id):
+        return scoped(tid, lambda s, t: views.team(s, t, team_id))
+
+    @app.get("/api/t/<int:tid>/rivalry")
+    def rivalry(tid):
+        left, right = request.args.get("a", type=int), request.args.get("b", type=int)
+        if not left or not right:
+            abort(404)
+        return scoped(tid, lambda s, t: records.rivalry(s, t, left, right))
+
+    @app.get("/api/t/<int:tid>/match/<int:match_id>")
+    def match(tid, match_id):
+        return scoped(tid, lambda s, t: views.match(s, t, match_id))
+
+    @app.get("/api/t/<int:tid>/media")
+    def gallery(tid):
+        return scoped(tid, media.gallery)
+
+    @app.get("/api/t/<int:tid>/guide")
+    def guide(tid):
+        return scoped(tid, views.guide)
+
+    # ── Pictures ─────────────────────────────────────────────────────
+    @app.get("/media/team/<int:team_id>.png")
+    def team_logo(team_id):
+        return picture(lambda s: media.team_logo(s, team_id))
+
+    @app.get("/media/face/<int:player_id>")
+    def face(player_id):
+        return picture(lambda s: media.face(s, player_id))
+
+    @app.get("/media/card/<int:player_id>")
+    def card(player_id):
+        return picture(lambda s: media.player_card(s, player_id))
+
+    @app.get("/media/news/<int:article_id>.jpg")
+    def news_image(article_id):
+        return picture(lambda s: media.news_image(s, article_id))
+
+    @app.get("/media/scorecard/<int:card_id>")
+    def scorecard(card_id):
+        return picture(lambda s: media.scorecard(s, card_id))
+
+    @app.get("/media/post/<int:post_id>")
+    def post(post_id):
+        return picture(lambda s: media.post(s, post_id))
+
+    @app.get("/media/xi/<int:tid>")
+    def xi(tid):
+        return picture(lambda s: media.team_photo(s, tid), seconds=300)
+
+    return app
+
+
+class Server:
+    """The app on a background thread, beside the bot's event loop."""
+
+    def __init__(self, app, port, host="0.0.0.0"):
+        import threading
+        from werkzeug.serving import WSGIRequestHandler, make_server
+
+        class Quiet(WSGIRequestHandler):
+            protocol_version = "HTTP/1.1"
+            timeout = 20
+
+            def log_request(self, *_args):
+                return
+        self.server = make_server(host, port, app, threaded=True, request_handler=Quiet)
+        self.server.daemon_threads = True
+        self.port = self.server.server_port
+        self.thread = threading.Thread(target=self.server.serve_forever, name="stats-hq-web", daemon=True)
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+
+
+__all__ = ["create_app", "Server"]
