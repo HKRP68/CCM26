@@ -5,9 +5,9 @@ only its scoreboard. The three street calls each get a banner of their own: the
 tape-ball over, the 50-50 over and the power-plays.
 
 ``view_from_state`` reduces a match state to the few values that are drawn, so
-the picture (and its URL) changes only when something on it does. The URL
-carries those values, signed, and ``admin.py`` draws the picture when Telegram
-asks for it. Nothing is stored, so it works across processes and restarts.
+the picture (and its link) changes only when something on it does. The link
+carries those values, signed. ``services/ispl_card_sender.py`` uploads the
+picture it names; ``admin.py`` can also serve it. Nothing is stored.
 """
 
 import base64
@@ -32,8 +32,8 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 WIDTH, HEIGHT, BANNER = 1280, 800, 176
 #: The 50-50 verdict gets a deeper banner: it carries the sum as well.
 RESULT_BANNER = 252
-#: After Telegram refuses a picture, send plain cards for this long.
-RETRY_SECONDS = 600
+#: After Telegram refuses a picture every way, leave that one off this long.
+RETRY_SECONDS = 60
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
 VERSION = 1
 
@@ -48,7 +48,7 @@ TAPE, FIFTY, BAT_PP, BOWL_PP = "tape", "5050", "batpp", "bowlpp"
 RESULT = "5050result"
 GREEN, TEAL_LIGHT = (24, 130, 72), (191, 238, 233)
 
-_paused_until = 0.0
+_refused = {}       # token -> when it may be tried again
 
 
 # ── What the picture shows ───────────────────────────────────────────────
@@ -173,25 +173,28 @@ def decode(token):
         return None
 
 
-def note_refused():
-    """Telegram could not use a picture: send plain cards for a while."""
-    global _paused_until
-    _paused_until = time.monotonic() + RETRY_SECONDS
-    logger.warning("ISPL card pictures paused for %ss after a refused image", RETRY_SECONDS)
+def note_refused(token):
+    """Telegram would not take this picture. Others are not held back by it."""
+    now = time.monotonic()
+    for old in [key for key, until in _refused.items() if until <= now]:
+        del _refused[old]
+    _refused[token] = now + RETRY_SECONDS
+    logger.warning("ISPL card picture refused every way; text card for %ss", RETRY_SECONDS)
 
 
 def picture_url(state, **kwargs):
-    """Public URL of this over's scoreboard, or None to use the plain card."""
-    if (not ispl_rules.is_ispl(state) or not _secret()
-            or time.monotonic() < _paused_until):
+    """The link naming this over's scoreboard, or None to use the plain card."""
+    if not ispl_rules.is_ispl(state) or not _secret():
         return None
     try:
         from services.config_service import get_ispl_graphic_card
         from services.match_broadcast import _webapp_host
-        host = _webapp_host()
-        if not host or not get_ispl_graphic_card():
+        if not get_ispl_graphic_card():
             return None
-        return f"{host}/ispl-card/{encode(view_from_state(state, **kwargs))}.jpg"
+        token = encode(view_from_state(state, **kwargs))
+        if time.monotonic() < _refused.get(token, 0):
+            return None
+        return f"{_webapp_host() or ''}/ispl-card/{token}.jpg"
     except Exception:
         logger.exception("ISPL card picture skipped")
         return None
@@ -504,5 +507,5 @@ def jpeg_for(token):
 
 def jpeg(view):
     out = io.BytesIO()
-    render(view).save(out, "JPEG", quality=88)
+    render(view).save(out, "JPEG", quality=84)
     return out.getvalue()

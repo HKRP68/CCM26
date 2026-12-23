@@ -1394,6 +1394,9 @@ def generate_match_summary(*,
     special_graphics_type=1,
     tournament_name=None,
     season_number=None,
+    # ISPL: each innings' street calls (ispl_rules.street_innings). Given them,
+    # the match gets the street card instead of the broadcast one.
+    street=None,
 ) -> bytes | None:
     """Render the match summary card. Returns PNG bytes or ``None`` on failure.
 
@@ -1409,6 +1412,12 @@ def generate_match_summary(*,
     if special_graphics:
         from services.captain_broadcast_branding import VARIANT as CAPTAIN_BROADCAST
         special_graphics = special_graphics_type != CAPTAIN_BROADCAST
+    if street and not special_graphics:
+        try:
+            from services.ispl_summary_card import generate
+            return generate(dict(locals()))
+        except Exception:
+            logger.exception("ISPL summary card failed; drawing the broadcast card")
     if special_graphics or normalize_theme(theme) in HTML_SUMMARY_THEMES:
         payload = dict(locals())
         from services.tournament_summary_card import generate_tournament_summary
