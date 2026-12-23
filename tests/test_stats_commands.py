@@ -349,7 +349,7 @@ class LeagueSeasonTests(BotCase):
             self.assertEqual(len(people), len({p["id"] for p in people}), scope)
 
     def test_captains_of_a_cancelled_season_are_not_counted(self):
-        from services.stats_hub import records, seasons
+        from services.stats_hub import seasons
         s, draft = self.session, self.session.get(models.Tournament, self.draft_id)
         draft.status = "completed"
         sides = [models.TournamentTeam(tournament_id=draft.id, name=n) for n in ("Hidden A", "Hidden B")]
@@ -362,8 +362,32 @@ class LeagueSeasonTests(BotCase):
         self.assertIn("Secret Skipper", names())
         draft.status = "cancelled"
         s.commit()
-        records.clear()
         self.assertNotIn("Secret Skipper", names())
+
+    def test_cancelling_a_finished_season_hides_it_at_once(self):
+        """Its awards were copied to the season, and its figures may be in the cache."""
+        from services.stats_hub import seasons, web
+        s, tour = self.session, self.session.get(models.Tournament, self.tour_id)
+        link = s.query(models.LeagueSeason).filter_by(tournament_id=tour.id).one()
+        link.honours_json = '{"champion": {"team": "Gone Giants"}, "mvp": {"player": "Gone Hero", "team": "Gone Giants"}, "best_xi": {"players": ["Gone Hero"]}}'
+        tour.status, tour.is_active = "completed", False
+        s.commit()
+        client = web.create_app("1:x").test_client()
+        paths = ["/api/home", f"/api/seasons?scope={self.key}", f"/api/records?scope={self.key}"] + [f"/api/seasons/{self.key}/{x}" for x in ("players", "history")]
+        read = lambda: " ".join(client.get(p).get_data(as_text=True) for p in paths)
+        before = read()
+        self.assertIn("Gone Giants", before)
+        self.assertIn("Gone Hero", before)
+        self.assertIn(tour.name, before)
+        tour.status = "cancelled"
+        s.commit()
+        after = read()   # no clearing of the cache here
+        for word in ("Gone Giants", "Gone Hero", tour.name):
+            self.assertNotIn(word, after)
+        season = next(x for x in seasons.index(s, self.key)["seasons"] if x["no"] == 3)
+        self.assertEqual(("Cancelled", False, 0, None), (season["stage"], season["done"], season["players"], season["ended"]))
+        people = {p["name"]: p for p in seasons.people(s, self.key)["players"]}
+        self.assertEqual(70, people[self.star]["r"])
 
     async def test_hub_opens_a_league_that_has_no_tournament_to_show(self):
         s = self.session

@@ -38,9 +38,9 @@ def _series_rows(session, series_id):
 def members(session, series_id):
     """A competition's seasons, first one first, with only what may be shown.
 
-    A season whose tournament is still a draft keeps its place in the list, but
-    the tournament itself stays out, and so does the season's name: the website
-    copies it from the tournament.
+    A season whose tournament is a draft or cancelled keeps its place in the
+    list, but nothing from the tournament is given: not the name or the awards
+    either, which the website copies onto the season.
     """
     from services import league_season_service as LS
     series = LS.get_series(session, series_id)
@@ -50,8 +50,11 @@ def members(session, series_id):
     for season in LS.seasons(session, series):
         linked = LS.season_tournament(session, season)
         tour = B.visible(session, linked.id) if linked else None
-        title = f"Season {season.season_no}" if linked and not tour else LS.season_title(season)
-        out.append(dict(id=season.id, no=season.season_no, title=title, season=season, tour=tour, saved=None if linked else LS.season_saved(session, season)))
+        hidden = linked is not None and tour is None
+        out.append(dict(id=season.id, no=season.season_no, season=season, tour=tour, hidden=hidden,
+                        title=f"Season {season.season_no}" if hidden else LS.season_title(season),
+                        honours={} if hidden else LS.honours(season),
+                        saved=None if linked else LS.season_saved(session, season)))
     return out
 
 
@@ -140,8 +143,19 @@ def _snapshot(rows):
             for season, row in rows]
 
 
+def _shown_now(session):
+    """Changes when a tournament is hidden or shown, or a season is linked anew."""
+    from models import LeagueSeason, Tournament
+    tours = tuple(t for t, in B.visible_query(session).with_entities(Tournament.id).order_by(Tournament.id))
+    links = tuple(tuple(x) for x in session.query(LeagueSeason.id, LeagueSeason.series_id, LeagueSeason.season_no, LeagueSeason.tournament_id,
+                                                  LeagueSeason.stats_season_id).order_by(LeagueSeason.id))
+    return hash((tours, links))
+
+
 def _cached(session, key, build, ttl=TTL):
-    key = (str(session.get_bind().url), *key)
+    """Figures may be a little old, but never from something hidden since: the
+    website is another process, so its changes are looked up, not signalled."""
+    key = (str(session.get_bind().url), _shown_now(session), *key)
     with _LOCK:
         held = _CACHE.get(key)
     if held and time.monotonic() - held[0] < ttl:

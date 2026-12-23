@@ -72,7 +72,7 @@
       .sort((a, b) => m.way * (b[key] - a[key]) || (m.key === "w" ? a.rc - b.rc : 0) || b.r - a.r || b.w - a.w);
   }
   const reason = (p, key) => ["avg", "sr"].includes(key) ? `${p.r} off ${p.b}` : ["econ", "bavg", "bsr"].includes(key) ? `${p.w} for ${p.rc}` : plural(p.m, "match", "matches");
-  const person = (ctx, p, m, i) => link(ctx.L("player/" + encodeURIComponent(p.id)), { class: "row person" }, rank(i + 1), avatar(p), who(p.name, [p.team, reason(p, m.key)].filter(Boolean).join(", ")), value(best(p, m.key), m.unit));
+  const person = (ctx, p, m, i) => link(ctx.L("player/" + encodeURIComponent(p.id)), { class: "row person" }, rank(i < 0 ? "" : i + 1), avatar(p), who(p.name, [p.team, reason(p, m.key)].filter(Boolean).join(", ")), value(best(p, m.key), m.unit));
   function boards(ctx) {
     const box = h("div"), draw = (g) => box.replaceChildren(h("div", { class: "boards" }, STATS[g][1].map(([key]) => { const m = METRIC[key], rows = ranked(ctx, m); return rows.length > 0 && h("section", null, h("div", { class: "block-head" }, h("h3", null, m.label), more(ctx.L("stats/" + key), "All")), h("div", { class: "list" }, rows.slice(0, 3).map((p, i) => person(ctx, p, m, i)))); }).filter(Boolean)));
     draw(0);
@@ -106,7 +106,7 @@
       played(x) && numbers(ctx, [x]),
       prizes(x).length > 0 && section("Awards", null, h("div", { class: "panel" }, prizeList(x))),
       x.xi.length > 0 && section("Team of the season", null, h("p", { class: "note" }, x.xi.join(", "))),
-      ctx.people.length > 0 ? boards(ctx) : empty(x.done ? "No player figures" : x.stage, x.done ? "This season was recorded by hand, so only its results are known." : "Figures appear after the first match."),
+      ctx.people.length > 0 ? boards(ctx) : empty(x.done ? "No player figures" : x.stage, x.done ? "This season was recorded by hand, so only its results are known." : x.stage === "Cancelled" ? "" : "Figures appear after the first match."),
       played(x) && !x.t && note("Its tournament was deleted with the stats kept, so there are totals but no scorecards.")];
   }
 
@@ -127,8 +127,10 @@
     let by = METRIC.r, text = "", n = 30;
     const list = h("div", { class: "list" });
     const draw = () => {
-      const word = text.trim().toLowerCase(), pool = word ? ctx.people.filter((p) => (p.name || "").toLowerCase().includes(word)).sort((a, b) => b.r - a.r || b.w - a.w) : ranked(ctx, by);
-      list.replaceChildren(...pool.slice(0, n).map((p, i) => person(ctx, p, by, i)), ...(pool.length > n ? [h("button", { type: "button", class: "row more", style: { width: "100%", "justify-content": "center" }, onclick: () => { n += 50; draw(); } }, "Show more")] : []), ...(pool.length ? [] : [empty("Nobody found", word ? "Check the spelling, or try part of the name." : "Player figures appear after the first match.")]));
+      const word = text.trim().toLowerCase(), order = ranked(ctx, by), place = new Map(order.map((p, i) => [p, i]));
+      /* Everybody is here: those without a place on this list come after those with one. */
+      const pool = [...order, ...ctx.people.filter((p) => !place.has(p)).sort((a, b) => b.r - a.r || b.w - a.w)].filter((p) => (p.name || "").toLowerCase().includes(word));
+      list.replaceChildren(...pool.slice(0, n).map((p) => person(ctx, p, by, place.has(p) ? place.get(p) : -1)), ...(pool.length > n ? [h("button", { type: "button", class: "row more", style: { width: "100%", "justify-content": "center" }, onclick: () => { n += 50; draw(); } }, "Show more")] : []), ...(pool.length ? [] : [empty("Nobody found", word ? "Check the spelling, or try part of the name." : "Player figures appear after the first match.")]));
     };
     draw();
     return [h("h1", { class: "sr" }, "Players"), h("div", { class: "filters many" }, h("label", { class: "field" }, h("span", null, "Find a player"), h("input", { type: "search", placeholder: "Name", autocomplete: "off", oninput: (e) => { text = e.target.value; n = 30; draw(); } })),

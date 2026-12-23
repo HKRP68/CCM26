@@ -52,6 +52,8 @@
       if (!home) { slow = setTimeout(() => main.replaceChildren(waiting()), 80); home = await get("/api/home"); }
       /* The league screens follow the website: a league added while the app is open must open too. */
       else if (!route.name || route.name === "league") { if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160); home = await get("/api/home").catch(() => home); }
+      /* Someone may have moved on while that was loading; what follows is shared by every screen. */
+      if (mark !== turn) return clearTimeout(slow);
       if (!route.name && home.leagues.some((l) => l.series)) route.name = "hub", route.path = "/";
       if (!route.name) {
         const known = home.tournaments.find((t) => String(t.id) === store.get("t")) || home.tournaments[0];

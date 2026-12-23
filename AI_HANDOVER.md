@@ -15,6 +15,8 @@
 
 **After review (PR #684):** a season on a draft or cancelled tournament no longer shows the name the website copied from it (`records.members`), and its captains are not counted (`league_history.captains(only=)`, a new optional argument; the main bot's calls are unchanged). `/hub` works when a league has only hand-recorded or saved seasons. The league screens re-read `/api/home`, the opening screen notices a match starting, a season not worked out yet says so, and tile names wrap. Tests now: `test_stats_commands.py` 37 passed, `test_stats_bot.py test_stats_hub.py` 34 passed, `test_league_history.py test_season_history_fallback.py` 11 passed.
 
+**Second review pass:** a hidden season gives no awards or end date either (`members()` returns `hidden` and `honours`; use that, not `LS.honours`, for anything public). `records._cached` keys include which tournaments may be shown and how seasons are linked, so cancelling one takes effect at once. The app ignores a slow screen the reader has left. Players lists everybody, those without a place last. Now `test_stats_commands.py` 38 passed; the other four files together 45 passed. The bot's `/seasons` runs the main bot's own handler, so it still names a season as the main bot does.
+
 **Known limits:** all-time rates need 100 balls. The bot's `/seasons` has fielding and owners that the league page doesn't. Not tried against the live database. No new failures known; the pre-existing ones are listed in the sections below.
 
 **Exact next step:** the owner merges PR #684, then let Render redeploy `cmu-stats-hq`, then open a league and compare one season's champion with the website.

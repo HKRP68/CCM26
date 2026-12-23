@@ -42,10 +42,10 @@ def home_scope(session, tour, available=None):
     return scope
 
 
-def _honours(session, link, tour, given):
+def _honours(session, filed, tour, given):
     """The awards on record; a finished tournament nobody has filed yet is read directly."""
     from services import league_season_service as LS
-    prizes = {**(LS.honours(link) if link else {}), **given}
+    prizes = {**filed, **given}
     if tour is not None and tour.status == "completed" and not (prizes.get("champion") or {}).get("team"):
         prizes = {**LS._computed_honours(session, tour), **prizes}
     return prizes
@@ -63,9 +63,9 @@ def _entries(session, scope):
     if scope[0] == "s" and scope[1:].isdigit():
         for m in reversed(records.members(session, int(scope[1:]))):
             stage = LS.season_stage(session, m["season"])
-            ended = m["season"].completed_at or (m["tour"] or m["saved"] or SimpleNamespace(completed_at=None)).completed_at
+            ended = None if m["hidden"] else m["season"].completed_at or (m["tour"] or m["saved"] or SimpleNamespace(completed_at=None)).completed_at
             title = m["title"] if m["title"] != f"Season {m['no']}" else m["tour"].name if m["tour"] else ""
-            yield dict(ref=str(m["no"]), link=m["season"], tour=m["tour"], no=m["no"], name=title, ended=ended, live=stage["key"] == "playing",
+            yield dict(ref=str(m["no"]), filed=m["honours"], tour=m["tour"], no=m["no"], name=title, ended=ended, live=stage["key"] == "playing",
                        stage=STAGES.get(stage["key"], stage["label"]), done=stage["key"] == "completed", rows=rows[(m["no"], m["id"])])
         return
     links = session.query(LeagueSeason).all()
@@ -76,7 +76,8 @@ def _entries(session, scope):
         season = named[order]
         tour = B.visible(session, season["ref"]) if season["ref"] else None
         live = bool(tour and tour.status != "completed")
-        yield dict(ref=ref_of(scope, order), link=(by_tour if order[0] else by_saved).get(order[1]), tour=tour, no=None, name=season["name"], live=live, done=not live,
+        link = (by_tour if order[0] else by_saved).get(order[1])
+        yield dict(ref=ref_of(scope, order), filed=LS.honours(link) if link else {}, tour=tour, no=None, name=season["name"], live=live, done=not live,
                    ended=tour.completed_at if tour else dates.get(order[1]), stage=STAGES["playing" if live else "completed"], rows=rows[order])
 
 
@@ -91,7 +92,7 @@ def _index(session, scope):
     seasons, wins = [], defaultdict(list)
     for e in entries:
         tour = e["tour"]
-        prizes = _honours(session, e["link"], tour, given.get(tour.id, {}) if tour else {})
+        prizes = _honours(session, e["filed"], tour, given.get(tour.id, {}) if tour else {})
         rows = [dict(B.base_figures(r), name=r.name, team=r.team_name, key=B.player_key(vars(r)) if tour else None) for r in e["rows"]]
         total = lambda k: sum(num(r[k]) for r in rows)
         top = lambda k, tie: [dict(name=r["name"], team=r["team"], key=r["key"], v=r[k]) for r in sorted((r for r in rows if r[k]), key=lambda r: (-r[k], tie(r)))[:5]]
@@ -144,7 +145,7 @@ def leagues(session, tours):
             for m in reversed(records.members(session, int(key[1:]))):
                 stage = LS.season_stage(session, m["season"])
                 tour = known.get(m["tour"].id) if m["tour"] else None
-                champion = (LS.honours(m["season"]).get("champion") or {}).get("team") or (tour and (winners.get(tour["id"]) or (tour["champion"] or {}).get("name")))
+                champion = (m["honours"].get("champion") or {}).get("team") or (tour and (winners.get(tour["id"]) or (tour["champion"] or {}).get("name")))
                 rows.append(line(str(m["no"]), m["no"], m["title"], tour and tour["id"], champion if stage["done"] else None,
                                  STAGES.get(stage["key"], stage["label"]), stage["key"] == "playing"))
         else:
