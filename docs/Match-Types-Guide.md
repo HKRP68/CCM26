@@ -887,8 +887,8 @@ admins.
 <!-- topic: ispl isplbot cispl isplrank isplstats ispltour street streetcricket tapeball fifty50 -->
 
 Ten overs a side, two overs a bowler, and three special overs that exist in no
-other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
-the street rules sit on top.
+other CMU format. Same roster, same buttons and same cards as `/letsplay`, but
+ISPL has **its own match engine**, built for ten overs.
 
 | Command | What it is |
 |---|---|
@@ -908,6 +908,27 @@ both scores, each side's 50-50 result, tape-ball overs and nines, the top player
 and the Player of the Match.
 
 Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
+
+### How a street over is decided
+
+- **Batter against bowler** still counts most. The stronger side wins more often,
+  not every time.
+- **Your plan against theirs.** Every plan has a good answer. Ultra Attack hurts a
+  Defensive field, Variation is the answer to a slogger, Rotate Strike beats Mixed,
+  and Defensive or Aggressive batting stands up to Aggressive bowling.
+- **Don't repeat yourself.** From the third over in a row on the same plan, the
+  other side starts to read you.
+- **New batters are at risk** for their first few balls, then settle. After about
+  28 balls they tire.
+- **Need runs? Your batters swing harder.** That means more boundaries and more
+  wickets. A side that is cruising takes fewer risks.
+- **The field reacts.** After a big over it drops back; after a quiet one it comes
+  in and there are gaps to hit. It works the same for both sides.
+- **The special overs matter.** The tape ball is a weapon for a pace bowler and a
+  gift from a spinner. Batters go hard in the 50-50 over and the power play, and
+  get out more too.
+
+`/sim ISPL` and the win chance on the cards use the same engine.
 
 ### The 50-50 over
 
@@ -941,7 +962,7 @@ captain choosing who bowls it, not you.
 
 The bowling captain **must** bowl **one** tape-ball over and may bowl **two**,
 anywhere in the innings. The tape ball comes off the pitch quicker: harder to
-time, but it flies when the batter connects. You are asked before the over,
+time, but it flies when the batter connects. Save it for a **pace** bowler. You are asked before the over,
 once the bowler is set. If you reach the last over that could still carry it,
 it is bowled with the tape ball whether you like it or not. It is **never** the
 50-50 over.

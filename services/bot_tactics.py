@@ -57,6 +57,7 @@ from engine.realism import win_probability
 from engine.realism import odi, odi_v2
 from services import odi_approach
 from services import cipl_match
+from services import ispl_engine
 
 logger = logging.getLogger(__name__)
 
@@ -713,6 +714,10 @@ def _fingerprint(state, bowler):
         balls_faced, round(sr, 1),
         None if not ch else (ch["runs_required"], ch["balls_remaining"]),
         _context_fingerprint(_approach_context(state, bowler)),
+        # The special overs change what an ISPL over is worth.
+        (tuple((state or {}).get("tape_overs") or ()), (state or {}).get("batting_pp"),
+         tuple(sorted((str(k), str(v)) for k, v in ((state or {}).get("fifty50") or {}).items())))
+        if ispl_engine.is_live(state) else None,
     )
 
 
@@ -778,6 +783,8 @@ def payoff_matrix(state, bowler=None):
     """
     if odi_approach.is_odi(state):
         return _odi_payoff_matrix(state, bowler)
+    if ispl_engine.is_live(state):
+        return ispl_engine.state_payoffs(state, bowler)
     base = ball_probabilities(state, bowler)
     bowl = bowler if bowler is not None else ((state or {}).get("current_bowler") or {})
     bowl_rating = rating(bowl, "bowl_rating", default=60.0) if bowl else 60.0

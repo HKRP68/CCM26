@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from engine.bowler_manager import BowlerManager
 from services import cipl_match as cm
-from services import ispl_ai, ispl_rules as R, match_formats, sim_match
+from services import ispl_ai, ispl_engine, ispl_rules as R, match_formats, sim_match
 from tests.test_ispl_engine import _ispl_state, _run_over
 
 
@@ -33,9 +33,10 @@ WICKET = dict(type="wicket", runs=0, is_extra=False, batter_out=True,
 def _bowl(state, outcomes):
     state["current_bowler"] = cm.eligible_bowlers(state)[0]
     state["batting_approach"] = state["bowling_approach"] = "balanced"
-    # Nine street runs are a dice roll on every six; off, so a six is a six.
-    with patch.object(R, "nine_run_probability", return_value=0.0), \
-            patch.object(cm, "calculate_outcome", side_effect=list(outcomes)) as ball:
+    # ISPL has its own engine; every other format uses the shared one.
+    engine, name = ((ispl_engine, "bowl") if R.is_ispl(state)
+                    else (cm, "calculate_outcome"))
+    with patch.object(engine, name, side_effect=list(outcomes)) as ball:
         summary = cm.simulate_over(state)
     return summary, ball.call_count
 
@@ -118,7 +119,7 @@ class LiveSettlementTests(unittest.TestCase):
         state = _at_fifty50(target=64)
         state["current_bowler"] = cm.eligible_bowlers(state)[0]
         state["batting_approach"] = state["bowling_approach"] = "balanced"
-        with patch.object(cm, "calculate_outcome", side_effect=[_run(4), _run(4)]):
+        with patch.object(ispl_engine, "bowl", side_effect=[_run(4), _run(4)]):
             cm.simulate_over(state, pause_after_delivery=True)
             self.assertFalse(cm.is_innings_over(state))
             state = json.loads(json.dumps(state))
