@@ -8,7 +8,8 @@ The captain in the field ticks two bowlers and taps a plan. The plan is a secret
 the batting captain sees who will bowl, answers with a tempo, and both choices
 are shown with the spell. One message walks through all of that and ends up as
 the spell's card, which the next spell clears away. What stays in the chat is the
-match itself: a card at every Lunch, Tea and Stumps, and the scorecards.
+match itself: a card at every Lunch, Tea and Stumps (the last as a picture), and
+the scorecards.
 
 ``state["desk"]`` is what a captain has ticked but not yet confirmed, and
 ``state["story"]`` the highlights since the last break.
@@ -16,6 +17,7 @@ match itself: a card at every Lunch, Tea and Stumps, and the scorecards.
 
 import asyncio
 import html
+import io
 import logging
 
 from handlers import cipl_play as cp
@@ -28,13 +30,14 @@ from services import fiveday_story as story
 from services import mtest_form as F
 from services import mtest_match as M
 from services import mtest_rules as R
+from services import mtest_scorecard, scorecard_delivery
 from services.match_state_store import A_PICK_BAT_APPROACH, A_PICK_CIPL_BOWLER
 from services.player_name_display import compact_match_player_names
 
 logger = logging.getLogger(__name__)
 
 #: The most events a card lists. The biggest are kept.
-SPELL_EVENTS, SESSION_EVENTS = 7, 6
+SPELL_EVENTS, SESSION_EVENTS, CAPTION_EVENTS = 7, 6, 5
 #: What is worth telling again at the end of a session.
 HIGHLIGHT_FROM = 50
 
@@ -50,10 +53,6 @@ def _names(view):
                     compact_match_player_names(p["name"] for p in players)))
 
 
-def _overs(n):
-    return f"{n} over{'' if n == 1 else 's'}"
-
-
 def clock_line(state):
     clock = state["clock"]
     return f"📅 Day {clock['day']} · {T.session_name(state)}"
@@ -63,7 +62,7 @@ def conditions_line(state):
     """For ``/matchinfo``."""
     view = state["view"]
     return (f"{clock_line(state)} · over {view['current_over']} · "
-            f"{_overs(T.spell_left(state))} to {T.next_break(state)} · {T.ball_label(view)} · "
+            f"{story.count(T.spell_left(state), 'over')} to {T.next_break(state)} · {T.ball_label(view)} · "
             f"{T.pitch_label(state)} pitch")
 
 
@@ -76,7 +75,7 @@ def situation_line(state):
     if safe and view["total_runs"] < safe:
         text += f" · {safe - view['total_runs']} more save the follow-on"
     if state["innings_no"] == R.INNINGS or state["clock"]["day"] >= D.DAYS - 1:
-        text += f" · {_overs(T.overs_left(state))} left in the match"
+        text += f" · {story.count(T.overs_left(state), 'over')} left in the match"
     return text
 
 
@@ -118,7 +117,7 @@ def _ball_line(state, new_ball=False):
     if new_ball:
         return f"{icon} New ball"
     old, due = T.ball_overs(view), " · new ball due" if T.new_ball_due(view) else ""
-    return f"{icon} {T.ball_label(view)}" + (f", {_overs(old)} old" if old else "") + due
+    return f"{icon} {T.ball_label(view)}" + (f", {story.count(old, 'over')} old" if old else "") + due
 
 
 def _movement_line(state, new_ball=False):
@@ -132,7 +131,7 @@ def _head(state, names):
     stand = [f"🤝 Stand {view['partnership_runs']} ({view['partnership_balls']})"
              ] if view["partnership_balls"] else []
     return [f"{clock_line(state)} · over {view['current_over']} · "
-            f"<b>{_overs(T.spell_left(state))} to {T.next_break(state)}</b>", "",
+            f"<b>{story.count(T.spell_left(state), 'over')} to {T.next_break(state)}</b>", "",
             shell.scoreboard(state), html.escape(situation_line(state)), "",
             *batter_lines(view, names), *stand]
 
@@ -179,6 +178,10 @@ async def announce(context, state):
               "• Out of time is a <b>draw</b>, whoever is ahead. Declare early enough to win.",
               "", "/declare · close your innings   /rcl · bring back the buttons"]
     await shell._say(context, state, "\n".join(lines))
+
+
+def finish_line(state):
+    return story.finish_line(state)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -266,10 +269,10 @@ async def _break(context, mid, state):
              f"<b>{html.escape(M.situation(state))}</b>"]
     if n == R.INNINGS:
         need = M.target(state)
-        lines.append(f"⏳ {_overs(left)} left, {need / max(1, left):.1f} an over. "
+        lines.append(f"⏳ {story.count(left, 'over')} left, {need / max(1, left):.1f} an over. "
                      "Still batting at the end, and it's a draw.")
     else:
-        lines.append(f"⏳ {_overs(left)} left in the match")
+        lines.append(f"⏳ {story.count(left, 'over')} left in the match")
     if state["follow_on"] and n == 3:
         lines.append("Follow-on enforced.")
     lines += ["", f"{clock_line(state)} · {T.pitch_label(state)} pitch",
@@ -452,14 +455,14 @@ async def _after(context, mid, state, view, report):
     state.pop("offer", None)
     told = state.setdefault("story", [])
     told += [e for e in report["events"] if story.weight(e) >= HIGHLIGHT_FROM]
-    cards = [spell_card(state, view, report), *break_cards(state, report, told)]
+    cards = [(spell_card(state, view, report), None), *break_cards(state, report, told)]
     if report["sessions"]:
         state["story"] = []
     # Saved before any message: a failed send must never replay the spell.
     await cp._ss(context, mid, state, next_action=state["next_action"], force=done)
-    await _show_spell(context, state, cards[0], keep=state["view"] is None)
-    for card in cards[1:]:
-        await shell._say(context, state, card)
+    await _show_spell(context, state, cards[0][0], keep=state["view"] is None)
+    for text, board in cards[1:]:
+        await _post_break(context, state, text, board)
     if state["view"] is None:
         await shell._innings_over(context, mid, state)
     else:
@@ -481,6 +484,21 @@ async def _show_spell(context, state, text, *, keep):
     # An innings ends on its last spell, so that card stays in the chat.
     shown = state.pop("action_msg_id", None)
     state["over_msg_ids"] = [shown] if shown and not keep else []
+
+
+async def _post_break(context, state, text, board):
+    """A card that stays. ``board`` is its picture and caption; without one, or if
+    it can't be drawn or sent, the words say it all."""
+    if board:
+        payload, caption = board
+        try:
+            png = await asyncio.to_thread(mtest_scorecard.render_stumps, payload)
+            if png and await scorecard_delivery.send_photo_with_retry(
+                    context.bot, state["chat_id"], lambda: io.BytesIO(png), caption=caption):
+                return
+        except Exception:
+            logger.exception("test: no picture at Stumps for match %s", state["match_id"])
+    await shell._say(context, state, text)
 
 
 def _biggest(events, limit):
@@ -509,7 +527,7 @@ def spell_card(state, view, report):
     span = (f"over {report['from_over']}" if n == 1 else
             f"overs {report['from_over']} to {report['to_over']}")
     lines = [f"🏏 <b>{html.escape(story.headline(state, report))}</b>", f"{where} · {span}", "",
-             f"<b>{html.escape(code)} {report['runs']}/{report['wickets']}</b> in {_overs(n)}",
+             f"<b>{html.escape(code)} {report['runs']}/{report['wickets']}</b> in {story.count(n, 'over')}",
              _over_marks(report["overs"]),
              f"{html.escape(bowl)} {plan['emoji']} {plan['label']} <b>v</b> "
              f"{html.escape(code)} {tempo['emoji']} {tempo['label']}"]
@@ -539,27 +557,38 @@ def _highlights(events):
             for e in _biggest(events, SESSION_EVENTS)]
 
 
+def _standing(state):
+    """The scores, where the match stands and who is not out."""
+    text = state["result"]["text"] if M.is_completed(state) else situation_line(state)
+    pair = story.not_out(state["view"]) if state["view"] else ""
+    return [shell.scoreboard(state), f"<b>{html.escape(text)}</b>",
+            *([f"🏏 {html.escape(pair)}"] if pair else [])]
+
+
 _BREAK_ICONS = {"Lunch": "🍽️", "Tea": "☕", "Dinner": "🍽️"}
 
 
 def break_cards(state, report, told):
-    """The permanent cards this report calls for: Lunch, Tea and Stumps."""
+    """The permanent cards this report calls for, Lunch, Tea and Stumps, as
+    ``(text, (picture data, caption) or None)``."""
     if M.is_completed(state) and not report["days"]:
         return []                                   # won on the stroke of a break
     cards, closed = [], {d["day"] for d in report["days"]}
     played = [s for s in report["sessions"] if s["day"] not in closed]
     for day in report["days"]:
-        cards.append(stumps_card(state, day, told))
+        board = None if M.is_completed(state) else (
+            mtest_scorecard.stumps_payload(state, day), stumps_caption(state, day, told))
+        cards.append((stumps_card(state, day, told), board))
         told = []
     if played:
         names = D.NIGHT_SESSIONS if state["night"] else D.DAY_SESSIONS
         last = played[-1]
         name = D.break_name(last["day"], 2 * names.index(last["name"]) + 1, state["night"])
-        cards.append("\n".join([
+        cards.append(("\n".join([
             f"{_BREAK_ICONS[name]} <b>{name.upper()} · DAY {last['day']}</b>", "",
-            shell.scoreboard(state), f"<b>{html.escape(situation_line(state))}</b>", "",
+            *_standing(state), "",
             *(html.escape(story.session_line(state, s)) for s in played),
-            *_highlights(told)]))
+            *_highlights(told)]), None))
     return cards
 
 
@@ -571,9 +600,24 @@ def sessions_line(state):
             f" · shared {won.count(None)}")
 
 
+def _stumps_title(state, day):
+    return (f"🌙 <b>STUMPS · DAY {day['day']}</b> · "
+            f"{html.escape(story.day_line(state, day['day']))}")
+
+
+def _tomorrow(state, day):
+    return f"🗓️ Day {day['day'] + 1}: {story.sky_line(state['sky'][day['day']])}"
+
+
+def stumps_caption(state, day, told):
+    """What the board at Stumps can't say: how the evening went."""
+    return "\n".join([_stumps_title(state, day), html.escape(situation_line(state)),
+                      *_highlights(told)[-CAPTION_EVENTS:], _tomorrow(state, day)])
+
+
 def stumps_card(state, day, told):
-    lines = [f"🌙 <b>STUMPS · DAY {day['day']}</b>", "", shell.scoreboard(state),
-             f"<b>{html.escape(day['situation'])}</b>", ""]
+    """The same day in words only."""
+    lines = [_stumps_title(state, day), "", *_standing(state), ""]
     lines += [f"• {html.escape(story.session_line(state, s))}"
               for s in state["sessions"] if s["day"] == day["day"]]
     lines += _highlights(told)
@@ -585,7 +629,7 @@ def stumps_card(state, day, told):
         lines.append("🏅 Best of the day: " + " · ".join(stars))
     lines.append(f"📊 {sessions_line(state)}")
     if day["day"] < D.DAYS and not M.is_completed(state):
-        lines.append(f"🗓️ Day {day['day'] + 1}: {story.sky_line(state['sky'][day['day']])}")
+        lines.append(_tomorrow(state, day))
     odds = shell.forecast_line(state)
     if odds:
         lines.append(odds)

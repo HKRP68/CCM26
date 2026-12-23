@@ -13,6 +13,7 @@ from services import fiveday_captain as C
 from services import fiveday_match as T
 from services import fiveday_rules as D
 from services import fiveday_story as story
+from services import mtest_forecast
 from services import mtest_form as F
 from services import mtest_match as M
 
@@ -600,3 +601,137 @@ def test_resting_a_tired_bowler_is_suggested():
     best = C.suggest_bowlers(state)
     view["mtest"]["stamina"] = {best[0]: 5.0}
     assert best[0] not in C.suggest_bowlers(state)
+
+
+# ── the win / draw / loss bar ────────────────────────────────────────
+
+def stand_at(closed, day, pos, runs, wickets, per_day=40, **options):
+    """A match with these innings done and this one going, at that point of the clock."""
+    state = new(per_day, **options)
+    for total in closed:
+        if state["next_action"] == M.A_FOLLOW_ON:
+            M.choose_follow_on(state, False)
+        give_innings(state, total)
+    if state["next_action"] == M.A_FOLLOW_ON:
+        M.choose_follow_on(state, False)
+    view = T.start_innings(state)
+    view.update(total_runs=runs, total_wickets=wickets)
+    state["clock"] = {"day": day, "pos": pos}
+    return state
+
+
+@pytest.mark.parametrize("n", D.PER_DAY)
+def test_the_bar_adds_up_all_match_long(n):
+    state = new(n, seed=n, sky=None)
+    seen = set()
+    while not M.is_completed(state):
+        bar = mtest_forecast.forecast(state)
+        if state["view"] is None:
+            assert bar is None
+        else:
+            seen.add(state["innings_no"])
+            assert sum(bar.values()) == 100 and min(bar.values()) >= 0
+        C.step(state)
+    assert mtest_forecast.forecast(state) is None
+    assert seen == set(range(1, len(state["archive"]) + 1))
+
+
+@pytest.mark.parametrize("n", D.PER_DAY)
+def test_the_bar_knows_a_match_that_is_as_good_as_over(n):
+    def bar(closed, day, left, runs, wickets):
+        return mtest_forecast.forecast(stand_at(closed, day, n - left, runs, wickets, n))
+    out_of_time = bar([200, 200, 149], 5, 1, 0, 2)
+    assert out_of_time["bat"] == 0 and out_of_time["draw"] >= 97
+    assert bar([200, 200, 149], 5, 20, 140, 0)["bat"] >= 97
+    assert bar([200, 200, 199], 5, 25, 0, 9)["bowl"] >= 75
+    # Last pair, last few overs: anybody's.
+    assert 25 <= bar([200, 200, 199], 5, 2, 0, 9)["draw"] <= 85
+
+
+def test_rain_on_the_way_makes_a_draw_likelier():
+    dry = stand_at([200, 200], 3, 0, 80, 3)
+    wet = json.loads(json.dumps(dry))
+    for sky in wet["sky"][3:]:
+        sky["rain_chance"] = 90
+    assert mtest_forecast.forecast(wet)["draw"] > mtest_forecast.forecast(dry)["draw"]
+
+
+# ── how it is told ───────────────────────────────────────────────────
+
+def test_a_draw_says_how_close_it_was():
+    def drawn(closed, runs, wickets):
+        state = stand_at(closed, 5, 39, runs, wickets)
+        T._time_up(state)
+        return story.finish_line(state)
+    chase = [200, 200, 149]
+    assert drawn(chase, 100, 9) == "Nine down, and BRA's last pair hold out, 50 short"
+    assert drawn(chase, 100, 7) == "BRA hang on with 3 wickets left, 50 short"
+    assert drawn(chase, 100, 2) == "BRA finish 50 short with 8 wickets left"
+    assert drawn([300, 200], 20, 4) == "ALP were 120 ahead when time ran out"
+    assert drawn([300], 180, 4) == "BRA were 120 behind when time ran out"
+    assert drawn([300], 300, 4) == "Scores were level when time ran out"
+
+
+def test_shaking_hands_is_part_of_the_story():
+    state = stand_at([200, 200, 149], 5, 34, 50, 4)
+    T.shake_hands(state)
+    assert story.finish_line(state) == (
+        "BRA finish 100 short with 6 wickets left. Hands shaken with 6 overs to go")
+
+
+def test_a_win_says_what_kind_it_was():
+    def won(closed, runs, wickets, day=5, pos=20, follow_on=False):
+        state = stand_at(closed, day, pos, runs, wickets)
+        state["follow_on"] = follow_on
+        T._end_innings(state, state["view"])
+        return story.finish_line(state)
+    chase = [200, 200, 149]
+    assert won(chase, 150, 9) == "It does not get closer than that"          # by one wicket
+    assert won(chase, 145, 10) == "It does not get closer than that"         # by four runs
+    assert won(chase, 150, 3, pos=38) == "Won with 2 overs left in the match"
+    assert won(chase, 150, 3, pos=40) == "Won in the last over of the match"
+    assert won(chase, 150, 3, day=4) == "Won on day 4, with 60 overs to spare"
+    assert won(chase, 150, 3, day=3) == "All over inside three days"
+    level = stand_at(chase, 5, 20, 149, 10)
+    T._end_innings(level, level["view"])
+    assert story.finish_line(level) == "Four innings, five days, and nothing between them"
+
+
+def test_winning_after_following_on_is_never_missed():
+    state = new(40)
+    give_innings(state, 400)
+    give_innings(state, 200)
+    M.choose_follow_on(state, True)
+    give_innings(state, 350)
+    view = T.start_innings(state)
+    view.update(total_runs=50, total_wickets=10)
+    T._end_innings(state, view)
+    assert state["result"]["winner"] == 1
+    assert "followed on, and won" in story.finish_line(state)
+
+
+def test_a_forfeit_has_no_finish():
+    state, _view = opened()
+    M.forfeit(state, 0)
+    assert story.finish_line(state) == ""
+
+
+def test_the_day_goes_to_whoever_won_more_of_it():
+    state = new()
+    def day(*winners):
+        state["sessions"] = [{"day": 1, "winner": w if w != "rain" else None, "washed": w == "rain"}
+                             for w in winners] + [{"day": 2, "winner": 1, "washed": False}]
+        return story.day_line(state, 1)
+    assert day(0, 0, 1) == "ALP's day, 2 sessions to 1"
+    assert day(1, None, "rain") == "BRA's day, 1 session to 0"
+    assert day(0, 1, None) == day(None, None, None) == "An even day"
+    assert day("rain", "rain", "rain") == "The weather won the day"
+
+
+def test_not_out_batters_are_named_once_they_have_faced_a_ball():
+    state, view = opened()
+    assert story.not_out(view) == ""
+    spell(state, "dig", "contain")
+    pair = [view["batting_order"][view[k]] for k in ("striker_idx", "non_striker_idx")]
+    for player in pair:
+        assert f"{player['name']} {view['bat_stats'][str(player['roster_id'])]['runs']}*" in story.not_out(view)

@@ -275,9 +275,13 @@ def sky_icon(sky):
             "☁️" if cloud >= 60 else "⛅" if cloud >= 25 else "☀️")
 
 
-def sky_line(sky):
+def sky_words(sky):
     look = "overcast" if sky["cloud_cover"] >= 60 else "some cloud" if sky["cloud_cover"] >= 25 else "clear"
-    return f"{sky_icon(sky)} {round(sky['temperature_c'])}°C, {look}, rain {round(sky['rain_chance'])}%"
+    return f"{round(sky['temperature_c'])}°C, {look}, rain {round(sky['rain_chance'])}%"
+
+
+def sky_line(sky):
+    return f"{sky_icon(sky)} {sky_words(sky)}"
 
 
 def lost_line(stop):
@@ -285,15 +289,44 @@ def lost_line(stop):
     return f"🌧️ Rain stops play, {overs}" if stop["kind"] == "rain" else f"🌥️ Bad light, {overs}"
 
 
-def session_line(state, done):
-    """``Morning: ALP 84/2 in 10 overs. ALP's session``"""
-    if done["washed"]:
-        return f"{done['name']}: hardly any play"
+def session_parts(state, done):
+    """``(["ALP 84/2"], "ALP's session")``: what each side did, and whose it was."""
     codes = [t["code"] for t in state["teams"]]
     played = [f"{codes[i]} {done['runs'][i]}/{done['wickets'][i]}" for i in (0, 1)
               if done["runs"][i] or done["wickets"][i]]
-    verdict = "Honours even" if done["winner"] is None else f"{codes[done['winner']]}'s session"
+    if done["washed"]:
+        return played, "Hardly any play" if done["overs"] else "No play"
+    return played, ("Honours even" if done["winner"] is None else
+                    f"{codes[done['winner']]}'s session")
+
+
+def session_line(state, done):
+    """``Morning: ALP 84/2 in 10 overs. ALP's session``"""
+    played, verdict = session_parts(state, done)
+    if done["washed"]:
+        return f"{done['name']}: {verdict.lower()}"
     return f"{done['name']}: {', '.join(played) or 'no runs'} in {done['overs']} overs. {verdict}"
+
+
+def day_line(state, number):
+    """``LIO's day, 2 sessions to 1``"""
+    played = [s["winner"] for s in state["sessions"] if s["day"] == number and not s["washed"]]
+    if not played:
+        return "The weather won the day"
+    best = max((0, 1), key=played.count)
+    more, less = played.count(best), played.count(1 - best)
+    if more == less:
+        return "An even day"
+    return f"{state['teams'][best]['code']}'s day, {count(more, 'session')} to {less}"
+
+
+def not_out(view):
+    """``Imran Ali 52* · Samir Rao 8*``, or an empty string before the first ball."""
+    pair = [view["batting_order"][i] for i in
+            dict.fromkeys((view["striker_idx"], view["non_striker_idx"]))]
+    if not cm.balls_bowled(view):
+        return ""
+    return " · ".join(f"{p['name']} {view['bat_stats'][_id(p)]['runs']}*" for p in pair)
 
 
 def close_line(day):
@@ -301,6 +334,46 @@ def close_line(day):
     score = (f"{day['runs']} all out" if day["all_out"] else
              f"{day['runs']}/{day['wickets']}" + (" dec" if day["declared"] else ""))
     return f"Stumps, Day {day['day']}: {day['code']} {score} ({day['situation']})"
+
+
+def count(n, thing):
+    """``1 over``, ``2 overs``"""
+    return f"{n} {thing}{'' if n == 1 else 's'}"
+
+
+def finish_line(state):
+    """How close it was, to go under the result. Empty after a forfeit."""
+    result, clock = state["result"], state["clock"]
+    if result["kind"] not in (M.RUNS, M.WICKETS, M.INNINGS_WIN, M.DRAW, M.TIE):
+        return ""
+    last = state["archive"][-1]
+    left = D.per_day(state["fmt"]) * (D.DAYS + 1 - clock["day"]) - clock["pos"]
+    code = M.team(state, last["bat"])["code"]
+    if result["kind"] == M.DRAW:
+        if last["n"] == M.R.INNINGS:
+            short, standing = M.target(state) - last["runs"], 10 - last["wickets"]
+            line = (f"Nine down, and {code}'s last pair hold out, {short} short" if standing == 1 else
+                    f"{code} hang on with {standing} wickets left, {short} short" if standing <= 3 else
+                    f"{code} finish {short} short with {standing} wickets left")
+        else:
+            gap = M.lead(state, last["bat"])
+            line = (f"{code} were {abs(gap)} {'ahead' if gap > 0 else 'behind'} when time ran out"
+                    if gap else "Scores were level when time ran out")
+        return line + (f". Hands shaken with {count(state['shaken'], 'over')} to go"
+                       if state.get("shaken") else "")
+    if result["kind"] == M.TIE:
+        return "Four innings, five days, and nothing between them"
+    if state["follow_on"] and result["winner"] == state["order"][2]:
+        return "They followed on, and won! Test cricket hardly ever sees it"
+    if (result["kind"], result["margin"]) == (M.WICKETS, 1) or (
+            result["kind"] == M.RUNS and result["margin"] <= 10):
+        return "It does not get closer than that"
+    if left <= D.per_day(state["fmt"]) // 6:
+        return (f"Won with {count(left, 'over')} left in the match" if left else
+                "Won in the last over of the match")
+    if clock["day"] <= 3:
+        return f"All over inside {('two', 'three')[max(0, clock['day'] - 2)]} days"
+    return f"Won on day {clock['day']}, with {count(left, 'over')} to spare"
 
 
 def headline(state, report):

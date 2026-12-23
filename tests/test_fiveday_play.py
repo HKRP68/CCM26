@@ -5,6 +5,7 @@ shell (clock, settlement, ``/endmatch``) is tested there and only spot-checked
 here with a five-day match inside it.
 """
 
+import html
 import json
 import os
 import random
@@ -30,6 +31,10 @@ class FiveDay(shared.Base):
         from handlers import fiveday_play
         from services import fiveday_captain, fiveday_match
         self.five, self.T, self.C = fiveday_play, fiveday_match, fiveday_captain
+        # Stumps in words, unless a test wants the picture.
+        p = patch.object(fiveday_play.mtest_scorecard, "render_stumps", return_value=None)
+        self.render_stumps = p.start()
+        self.addCleanup(p.stop)
 
     def texts(self):
         return [m.text or "" for m in self.ctx.sent]
@@ -106,6 +111,8 @@ class Matches(FiveDay):
         await self.captains()
         row, texts = self.settled()[0], self.texts()
         self.assertEqual((row.kind, row.points1, row.points2), ("drawn", 4, 4))
+        result = next(t for t in texts if "Classic Test · Result" in t)
+        self.assertRegex(result, r"<b>Match drawn</b>\n<i>.+</i>")
         self.assertIsNone(self.row().winner_id)
         self.assertEqual(sum("STUMPS · DAY 5" in t for t in texts), 1)
         self.assertFalse(any("Day 6" in t for t in texts))
@@ -436,8 +443,10 @@ class Cards(FiveDay):
                           lambda *a, **k: reports.append(real(*a, **k)) or reports[-1]):
             await self.captains(lambda s: len(s["days"]) >= 1)
         day = self.state["days"][0]
-        card = next(t for t in self.texts() if "STUMPS · DAY 1" in t)
+        card = html.unescape(next(t for t in self.texts() if "STUMPS · DAY 1" in t))
         self.assertIn(day["situation"], card)
+        self.assertRegex(card, r"STUMPS · DAY 1</b> · (An even day|\w+'s day, \d sessions? to \d)")
+        self.assertRegex(card, r"🏏 P\d+ \d+\* · P\d+ \d+\*|End of innings|need|trail|lead")
         for name in ("Morning", "Afternoon", "Evening") if not self.state["night"] else (
                 "Afternoon", "Evening", "Night"):
             self.assertIn(f"• {name}:", card)
@@ -445,6 +454,29 @@ class Cards(FiveDay):
         self.assertIn("Best of the day", card)
         self.assertEqual(sum(sum(s["runs"]) for s in self.state["sessions"][:3]),
                          sum(r["runs"] for r in reports))
+
+    async def test_stumps_is_a_picture_with_the_story_under_it(self):
+        self.render_stumps.return_value = b"png"
+        await self.begin(seed=6, fmt="day40")
+        await self.captains()
+        photos = [c.kwargs for c in self.ctx.bot.send_photo.await_args_list]
+        self.assertEqual(self.render_stumps.call_count, len(photos))
+        self.assertGreaterEqual(len(photos), 2)
+        for number, photo in enumerate(photos, 1):
+            caption = photo["caption"]
+            self.assertIn(f"STUMPS · DAY {number}", caption)
+            self.assertIn(f"Day {number + 1}:", caption)
+            self.assertLess(len(caption), 1024)
+            # The same Stumps is not told a second time in words.
+            self.assertFalse(any(f"STUMPS · DAY {number}<" in t for t in self.texts()))
+
+    async def test_stumps_falls_back_to_words(self):
+        self.render_stumps.side_effect = RuntimeError("no fonts")
+        await self.begin(seed=6, fmt="day40")
+        await self.captains(lambda s: len(s["days"]) >= 1)
+        self.assertFalse(self.ctx.bot.send_photo.await_count)
+        card = next(t for t in self.texts() if "STUMPS · DAY 1" in t)
+        self.assertIn("Best of the day", card)
 
     async def test_a_washed_out_day_is_told_once(self):
         await self.begin(seed=1)
@@ -455,7 +487,7 @@ class Cards(FiveDay):
         both = "\n".join(self.texts()[said:])
         self.assertEqual(both.count("STUMPS · DAY 1"), 1)
         self.assertNotIn("LUNCH", both)
-        self.assertIn("hardly any play", both)
+        self.assertIn(f"• {'Night' if state['night'] else 'Evening'}: no play", both)
         self.assertRegex(both, r"Rain stops play, \d+ overs lost")
         self.assertEqual(self.state["clock"]["day"], 2)
 

@@ -46,7 +46,8 @@ CLASSIC_USAGE = (
     "Watch the clock, the weather and the pitch.\n\n"
     "Shorter Tests: /mtest · Instant one: <code>/sim Test 40</code>\n" + _LINKS)
 
-_WORDS = {"mini": "mini", "classic": "classic", "grand": "grand",
+#: The ten-over Test was called Classic before the five-day one took the name.
+_WORDS = {"mini": "mini", "major": "classic", "classic": "classic", "grand": "grand",
           **{str(f["overs"]): key for key, f in R.FORMATS.items()}}
 _WRONG_LENGTH = "A Test is 5, 10 or 20 overs an innings.\n\n" + USAGE
 _WRONG_DAY = "A day is 30, 40, 50 or 60 overs.\n\n" + CLASSIC_USAGE

@@ -115,6 +115,11 @@ def forecast_line(state):
     return f"📈 {codes[0]} {pct[0]}% · Draw {odds['draw']}% · {codes[1]} {pct[1]}%"
 
 
+def finish_line(state):
+    """A second line under the result, for formats with a story to tell there."""
+    return ""
+
+
 def conditions_line(state):
     view = state["view"]
     used = M.match_overs_bowled(state)
@@ -764,6 +769,9 @@ def result_card(state, championship=None):
     result, label = state["result"], R.spec(state["fmt"])["label"]
     lines = [f"🏆 <b>{label} · Result</b>", "", scoreboard(state), "",
              f"<b>{html.escape(result['text'])}</b>"]
+    story = _loop(state).finish_line(state)
+    if story:
+        lines.append(f"<i>{html.escape(story)}</i>")
     champ = championship or {}
     if champ.get("rated"):
         lines.append("")

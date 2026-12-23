@@ -268,5 +268,5 @@ def test_the_forecast_always_adds_up(fmt):
 
 
 def test_every_innings_of_every_format_has_a_forecast():
-    want = {f"{fmt}/{n}" for fmt in R.FORMATS for n in range(1, R.INNINGS + 1)}
+    want = {f"{fmt}/{n}" for fmt in (*R.FORMATS, "day") for n in range(1, R.INNINGS + 1)}
     assert set(F._table()) == want | {f"{fmt}/{R.INNINGS}d" for fmt in R.FORMATS}

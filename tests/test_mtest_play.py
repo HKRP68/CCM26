@@ -631,7 +631,7 @@ class Launch(Base):
         self.ctx.args = ["10", "@bo"]
         await mtest.mtest_handler(update, self.ctx)
         text = update.effective_message.reply_text.await_args.args[0]
-        self.assertIn("Classic Test", text)
+        self.assertIn("Major Test", text)
         draft = next(v for v in self.ctx.bot_data.values()
                      if isinstance(v, dict) and v.get("mtest"))
         self.assertEqual((draft["mtest"], draft["overs"]), ("classic", 20))

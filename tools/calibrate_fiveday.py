@@ -53,11 +53,12 @@ def make_xi(rng, base, level):
 
 
 def play(per_day, seed, *, levels=None, fixed=None, trace=False):
-    """One match. ``fixed`` pins ``{("bat" | "bowl", team): choice}``."""
+    """One match. ``fixed`` pins ``{("bat" | "bowl", team): choice}``. ``trace`` keeps
+    what the forecast sees at every spell."""
     logging.disable(logging.CRITICAL)
     from engine.sim import stadium
     from services import (fiveday_captain as C, fiveday_match as T, fiveday_rules as D,
-                          fiveday_story as S, mtest_match as M)
+                          fiveday_story as S, mtest_forecast as F, mtest_match as M)
     rng = random.Random(f"{per_day}/{seed}")
     levels = levels or [rng.randint(*LEVELS) for _ in range(2)]
     teams = [M.build_team(i + 1, i + 1, i + 1, f"Team {i}", make_xi(rng, 100 * (i + 1), lv))
@@ -68,7 +69,7 @@ def play(per_day, seed, *, levels=None, fixed=None, trace=False):
     kinds, spells, points, legs = Counter(), 0, [], []
     while not M.is_completed(state):
         if trace and state["view"] is not None:
-            points.append(trace(state))
+            points.append((M.batting_idx(state), F.features(state)))
         if state["view"] is None or C.should_declare(state):
             report = C.step(state)
         else:
@@ -101,9 +102,9 @@ def _play(args):
     return play(per_day, seed, **options)
 
 
-def run(per_day, n, workers=4, **options):
+def run(per_day, n, workers=4, first=0, **options):
     with ProcessPoolExecutor(workers) as pool:
-        return list(pool.map(_play, ((per_day, s, options) for s in range(n)), chunksize=8))
+        return list(pool.map(_play, ((per_day, first + s, options) for s in range(n)), chunksize=8))
 
 
 def _share(rows, test):

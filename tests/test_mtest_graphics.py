@@ -1,4 +1,4 @@
-"""The Mini Test cards: every result draws, and no other format changes look."""
+"""The Test cards: every result draws, and no other format changes look."""
 
 import io
 import json
@@ -6,10 +6,12 @@ import json
 import pytest
 from PIL import Image
 
+from services import fiveday_captain, fiveday_match
 from services import mtest_graphics as G
 from services import mtest_match as M
 from services import mtest_scorecard as S
 from services import scorecard_delivery as D
+from tests.test_fiveday_match import new as new_fiveday
 from tests.test_mtest_match import new, over
 
 
@@ -92,3 +94,72 @@ def test_t20_cards_do_not_use_the_test_board(monkeypatch):
     payload = archived(S.innings_cards(finished(), finished()["archive"][0])[0])
     payload["match_title"] = "CHALLENGE LEAGUE"
     assert size(D.render_card(D.CARD_BATTING, payload))[0] > 0
+
+
+# ── the five-day Test ────────────────────────────────────────────────
+
+def boards(seed=1, per_day=40, **changes):
+    """``(finished state, the board at every Stumps)`` of a whole Classic Test."""
+    state, out = new_fiveday(per_day, seed, sky=None), []
+    state.update(changes)
+    while not M.is_completed(state):
+        fiveday_captain.step(state)
+        while len(out) < len(state["days"]) and not M.is_completed(state):
+            board = S.stumps_payload(state, state["days"][len(out)])
+            out.append(json.loads(json.dumps(board)))
+    return state, out
+
+
+@pytest.mark.parametrize("changes", ({}, {"night": True}, {"mtc_final": "2026-12"}))
+def test_every_stumps_board_draws(changes):
+    _state, payloads = boards(seed=3, **changes)
+    assert len(payloads) >= 2
+    for number, p in enumerate(payloads, 1):
+        assert (p["day"], len(p["sessions"]), sum(p["odds"] or [100])) == (number, 3, 100)
+        width, height = size(G.stumps(p))
+        assert width == G.W and 1200 < height < 1700
+
+
+def test_the_board_at_an_innings_break_says_who_is_next():
+    state = new_fiveday(40, 1)
+    fiveday_match.start_innings(state)
+    while state["view"] is not None:
+        fiveday_captain.step(state)
+    day = {"day": 1, "stars": [None, None]}
+    p = S.stumps_payload(state, day)
+    assert (p["crease"], p["odds"], p["crease_title"]) == ([], None, "Innings break")
+    assert p["crease_foot"] == "BRA start their 1st innings tomorrow"
+    assert size(G.stumps(p))
+
+
+def test_hard_names_fit_on_the_board():
+    state = new_fiveday(40, 1, sky=None)
+    for team, name in zip(state["teams"], ("Royal Challengers Bangalore Super Kings Eleven " * 2,
+                                           "Бенгальские Тигры 🐯")):
+        team["name"] = name
+    while not state["days"]:
+        fiveday_captain.step(state)
+    assert size(G.stumps(S.stumps_payload(state, state["days"][0]), {"logo0": b"not an image"}))
+
+
+def test_a_five_day_poster_tells_the_finish_and_the_sessions():
+    state, _ = boards(seed=3, night=True)
+    cards = S.final_cards(state)
+    payload = archived(cards[-1])
+    assert payload["note"] and payload["pink"]
+    told = [w for day in payload["days"] for w in day["sessions"]]
+    assert len(told) == len(state["sessions"]) and set(told) <= {0, 1, None, "rain"}
+    for card in cards:
+        assert archived(card)["fiveday"]
+        assert size(D.render_card(card["card_type"], archived(card)))
+    assert "note" not in archived(S.summary_card(finished())) or not archived(
+        S.summary_card(finished()))["note"]
+
+
+def test_a_side_keeps_its_colour_only_when_the_two_can_be_told_apart():
+    own = lambda a, b: G._sides({"colour0": a, "colour1": b}) != G.SIDES
+    assert own("#FDB913", "#004BA0")                      # yellow and blue
+    assert not own("#FDB913", "#F9CD05")                  # two yellows
+    assert not own("#0C291F", "#FDB913")                  # invisible on the board
+    assert not own("#D6D0BC", "#004BA0")                  # looks like the draw
+    assert not own(None, "#004BA0") and not own(None, None)

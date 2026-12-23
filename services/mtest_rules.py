@@ -35,7 +35,7 @@ FORMATS = {
         "honour_runs": 40, "honour_wickets": 4,
     },
     "classic": {
-        "label": "Classic Test", "overs": 10, "wickets": 7, "follow_on": 50,
+        "label": "Major Test", "overs": 10, "wickets": 7, "follow_on": 50,
         "quota": 3, "draw_from": 4, "wicket": 1.46, "wicket_cap": 0.26,
         "draw_wicket": 1.12, "bat_tired": 45, "wicket_worth": 16,
         "honour_runs": 75, "honour_wickets": 4,

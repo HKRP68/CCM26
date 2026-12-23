@@ -847,4 +847,5 @@ def can_shake(state):
 def shake_hands(state):
     if not can_shake(state):
         raise ValueError("A draw can only be agreed in the last session of day five.")
+    state["shaken"] = overs_left(state)
     _time_up(state)
