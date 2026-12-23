@@ -53,6 +53,8 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+#: Seconds until a question that never reached the chat is asked again.
+ASK_AGAIN = (3, 10, 30, 60)
 #: A result that did not save is tried again, waiting twice as long each time.
 RETRY_AFTER = 60
 MAX_RETRIES = 6
@@ -324,9 +326,12 @@ async def _deliver(context, mid, state, text, rows, blocks, next_action):
     try:
         await cp._edit_action_message(context, target, text, rows, extras=False, blocks=blocks)
         shown = True
+        if state.pop("unshown", None):              # their time starts when they can see it
+            state["turn_at"], state["reminded"] = time.time(), False
     except Exception:
         logger.exception("mtest: could not show the %s prompt for match %s", next_action, mid)
         shown = False
+        state["unshown"] = state.get("unshown", 0) + 1
     # The message id is only known now.
     await cp._ss(context, mid, state, next_action=next_action)
     _arm_clock(context, mid, state)
@@ -431,6 +436,8 @@ def _arm_clock(context, mid, state, least=1.0):
     if M.is_completed(state):
         return
     due = state["turn_at"] + (FORFEIT_AFTER if state.get("reminded") else REMIND_AFTER)
+    if state.get("unshown"):
+        due = time.time() + ASK_AGAIN[min(state["unshown"], len(ASK_AGAIN)) - 1]
     jobs.run_once(_on_clock, max(least, due - time.time()), name=_clock_name(mid),
                   data={"match_id": mid, "turn": list(state["turn"])})
 
@@ -447,6 +454,9 @@ async def _tick(context, mid, turn):
                 or await _settled_elsewhere(context, mid)):
             return
         idle, late = time.time() - state["turn_at"], M.actor_idx(state)
+        if state.get("unshown") and idle < FORFEIT_AFTER:
+            await _restore(context, mid, state)
+            return
         if state.get("reminded") and idle >= FORFEIT_AFTER:
             await _forfeit(context, mid, state, late,
                            f"⌛ {_mention(state, late)} ran out of time.", by_clock=True)
