@@ -6316,3 +6316,74 @@ nine-run guard on its `runs % 2 == 1` strike swap (~line 843), the tape-ball
 weight hook, and the 50-50 forced bowler + resolution, with
 `services/ispl_ai.py` making all four decisions. Then surface `fifty50` /
 `tape_ball` / `nines` on the over card and the scorecard.
+
+### ISPL step 10 — /sim ISPL
+
+`/sim ISPL` (and `/sim street`) now plays the street rules. The instant sim is a
+**separate engine** from the Approach one, so the rules had to be ported into
+`services/sim_match.py` rather than shared — but the *decisions* are shared:
+
+- `simulate_innings` builds a small `street` dict per innings (the slice of
+  state the shared helpers read: `bowl_xi`, `bowl_stats`, `current_bowler`,
+  `current_over`, `total_wickets`, `tape_overs`, `fifty50`, `batting_pp`). Per
+  innings **is** the reset the rulebook wants, so there is nothing to clear.
+- The AI's four calls go through `services.ispl_ai` → **`cipl_picks.apply`**,
+  the same application path a human tap takes in `/ispl`, so the two surfaces
+  cannot drift. `_street_before_over` runs the strategic timeout and returns the
+  challenged bowler; `_street_after_bowler` makes the tape-ball and batting
+  power-play calls once the bowler is known.
+- The challenged bowler is forced onto the 50-50 over **only if BowlerManager
+  still has them eligible** — the quota and the no-consecutive-overs rule win,
+  and the over is still a 50-50 with somebody else bowling it, exactly as the
+  live handler behaves.
+- The tape-ball tilt is composed onto the ball hook **before** the drama
+  overlay, which must stay last.
+- `maybe_upgrade_six_to_nine` is applied **after** `_normalize_outcome`, or the
+  nine would be clamped back to a six. `nines` added to `_new_bat_stat`; a nine
+  is not counted as a six; and the `runs % 2 == 1` strike swap is guarded, since
+  a nine is odd but nobody ran it.
+- The 50-50 resolves at the end of its over on **`total_runs - over_runs_before`**
+  — the team total's movement, extras included (§59b) — not on the bowler's
+  figures, which exclude byes and leg byes.
+
+**The swing gets its own extras key.** `extras["fifty50"]` (signed), counted in
+`extras_total` and rendered as `50-50 +8` / `50-50 -4` in the card's extras
+detail. Folding it into `legbyes` would have been a lie; giving it a key keeps
+the innings total reconciling (`batter runs + extras_total == runs`, asserted
+over 50 innings) while naming what it is. The key is absent in every other
+format, so those cards are byte-identical.
+
+`render_innings_card` also shows `9s:` for a batter with nines, and
+`simulate_innings` returns a `street` record (`fifty50`, `tape_overs`,
+`batting_pp`) — ISPL only.
+
+- `tests/test_ispl_sim.py` — **new**, 15 tests over 25 seeded matches (50
+  innings): the tape quota (1-2, mandatory one bowled, never the 50-50 over),
+  the 50-50 window/target/settlement arithmetic, the challenged bowler actually
+  bowling it, the swing being extras and nobody's personal figures, the power
+  play inside its window, nines occurring under the tuned ceiling and never
+  counted as sixes, the innings total reconciling, **and that plain T20/T10 sims
+  are untouched** (no `street`, no `fifty50` extras, no nines, same seeded
+  result) — the hooks sit in the shared ball loop, so that last one matters.
+
+Docs: `/sim ISPL` added to `handlers/sim.py`'s usage and docstring, to
+`BOT_COMMANDS.md`, and to sections 13 and 29 of the match guide (PDF rebuilt).
+
+Verify:
+- `python -m pytest tests/test_ispl_*.py tests/test_sim_long.py
+  tests/test_match_guide.py --asyncio-mode=auto` → **139 passed**, 0 failed.
+- Baseline check: `python -m pytest tests/test_sim_match.py
+  tests/test_sim_engine.py tests/test_sim_handler.py tests/test_match_dynamics.py
+  tests/test_cipl_approach.py --asyncio-mode=auto` → **190 passed, 2 failed** —
+  exactly the baseline recorded at the start of this work (the two
+  `test_match_dynamics.py` failures, `fake_innings() got an unexpected keyword
+  argument 'bat_form'`).
+
+**Next step (exact).** Surfacing in the over-by-over game: `services/cipl_match.py`
+already puts `fifty50` / `tape_ball` / `nines` on its over-summary dict, but
+`handlers/cipl_play.py`'s over card does not render them yet, and neither does
+the innings scorecard. Add: a tape-ball marker and a 50-50 line (target, runs,
+the ± swing) to the over card, `9s` beside `4s`/`6s` on the batting scorecard,
+and the street record to the end-of-match summary. After that, Phase 1 is done;
+Phase 2 onwards (`/cispl` franchise squads, `/isplrank`, `/isplstats`,
+`/ispltour`, graphics) is untouched by design.

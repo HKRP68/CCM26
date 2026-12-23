@@ -1,6 +1,7 @@
 """/sim — instant auto-simulated match (your XI vs an auto-generated Sim XI).
 
-Formats: T10, T20 (default), a custom 1-50 overs (21 and up play as an ODI
+Formats: T10, ISPL (street cricket — see services/ispl_rules.py), T20
+(default), a custom 1-50 overs (21 and up play as an ODI
 on the Conditions Engine, at that length), ``/sim ODI`` (50 overs) and
 ``/sim Test`` (five days). The long formats run on the Conditions Engine via
 services.sim_long — real grounds, weather, new balls, sessions, follow-ons,
@@ -220,7 +221,7 @@ def _xi_from_roster(session, user_id, roster):
 def _parse_format(args):
     """Resolve the /sim argument into a format config.
 
-    Accepts a format name (T10 / T20 / ODI / Test) or a custom over count from
+    Accepts a format name (T10 / ISPL / T20 / ODI / Test) or a custom over count from
     1 to :data:`MAX_OVERS`, defaulting to T20. A count of 21 or more plays
     under ODI rules on the Conditions Engine — the same rule the interactive
     modes use (``services.match_formats.ball_format_for_overs``) — so one over
@@ -235,7 +236,7 @@ def _parse_format(args):
     try:
         n = int(token)
     except (ValueError, TypeError):
-        return None, "Use a format (T10, T20, ODI, Test) or a number of overs."
+        return None, "Use a format (T10, ISPL, T20, ODI, Test) or a number of overs."
     if n < 1 or n > MAX_OVERS:
         return None, f"Overs must be between 1 and {MAX_OVERS}."
     from services.match_formats import is_medium_format
@@ -251,7 +252,7 @@ async def sim_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     fmt, err = _parse_format(context.args)
     if err:
         await update.message.reply_text(
-            f"❌ {err}\nUsage: <code>/sim [T10|T20|ODI|Test | overs 1-{MAX_OVERS}]</code>",
+            f"❌ {err}\nUsage: <code>/sim [T10|ISPL|T20|ODI|Test | overs 1-{MAX_OVERS}]</code>",
             parse_mode="HTML")
         return
     overs = fmt["overs"]

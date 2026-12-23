@@ -461,6 +461,7 @@ commentary file.
 ```text
 /sim            ← T20 vs an auto-generated Sim XI
 /sim T10
+/sim ISPL       ← street cricket, with the special overs (see 29)
 /sim 12         ← custom 1–20 overs
 /sim ODI        ← 50 overs
 /sim Test       ← five days: sessions, new balls, follow-ons, declarations, draws
@@ -470,6 +471,7 @@ commentary file.
 | Format | Overs | Max per bowler | Powerplay | Death from |
 |--------|-------|----------------|-----------|------------|
 | T10 | 10 | 2 | 1–3 | 8 |
+| ISPL | 10 | 2 | 1–2 + one you choose | 8 |
 | T20 | 20 | 4 | 1–6 | 16 |
 | ODI | 50 | 10 | 1–10 | 41 |
 | Test | 5 days | — | — | — |
@@ -941,6 +943,7 @@ compulsory there. Only three fielders may stand outside the circle in it.
 ```
 /isplbot          ← practise against the AI first
 /ispl @friend     ← then the real thing
+/sim ISPL         ← the whole match at once, the AI making every street call
 ```
 
 Per over you answer: your bowler → tape ball? → bowling plan → power-play? →
