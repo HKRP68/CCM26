@@ -114,6 +114,33 @@ class _Patched:
         return False
 
 
+class HeadingTests(unittest.TestCase):
+    """``@ana vs @bo · 151/10 vs 160/4``: each score has to sit under its own side."""
+
+    def heading(self, innings=None, **row):
+        row = _match(inn1_runs=151, inn1_wickets=10, inn2_runs=160, inn2_wickets=4, **row)
+        people = {1: SimpleNamespace(telegram_id=11, username="ana", first_name="Ana"),
+                  2: SimpleNamespace(telegram_id=22, username="bo", first_name="Bo")}
+        session = SimpleNamespace(
+            get=lambda model, pk: row if model.__name__ == "Match" else people.get(pk))
+        with mock.patch("services.mtest_scorecard.saved_scores", lambda session, match: innings):
+            return hm._describe_scorecard_match(session, 5)
+
+    def test_the_names_stand_in_batting_order_like_the_scores(self):
+        self.assertTrue(self.heading().startswith("@ana vs @bo · 151/10 vs 160/4"))
+        self.assertTrue(self.heading(batting_first_id=1).startswith("@ana vs @bo · 151/10"))
+        self.assertTrue(self.heading(batting_first_id=2).startswith("@bo vs @ana · 151/10"))
+
+    def test_a_test_gives_every_innings_and_says_when_it_was_drawn(self):
+        said = self.heading(["151 & 236", "279/8 d & 90/9"], batting_first_id=2,
+                            match_type="mtest", margin_type="drawn")
+        self.assertEqual("@bo vs @ana · 151 &amp; 236 vs 279/8 d &amp; 90/9 · Match drawn", said)
+        # No poster saved: the totals still say who scored what.
+        said = self.heading(batting_first_id=2, match_type="mtest", margin_type="innings",
+                            margin_value=9, winner_id=1)
+        self.assertEqual("@bo vs @ana · 151/10 vs 160/4 · @ana won by an innings and 9 runs", said)
+
+
 class ArgumentTests(unittest.TestCase):
     def test_a_non_numeric_argument_gets_the_usage_line(self):
         update, context = _update(), _context(["yesterday"])

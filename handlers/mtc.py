@@ -201,9 +201,13 @@ def render_ground(session, text):
 
 
 def render_grounds(session, me=None):
-    from services import mtest_rules as R
-    marks = " · ".join(f"{f['label'].split()[0]} {f['honour_runs']} runs or "
-                       f"{f['honour_wickets']} wickets" for f in R.FORMATS.values())
+    from services import fiveday_rules, mtest_rules as R
+    by_mark = {}
+    for f in (*R.FORMATS.values(), *fiveday_rules.FORMATS.values()):
+        names = by_mark.setdefault((f["honour_runs"], f["honour_wickets"]), {})
+        names[f["label"].split()[0]] = True
+    marks = " · ".join(f"{' and '.join(names)} {runs} runs or {wickets} wickets"
+                       for (runs, wickets), names in by_mark.items())
     lines = ["🏛️ <b>TEST HONOURS BOARDS</b>", RULE]
     rows = H.grounds(session)
     lines += [f"• {html.escape(g)} · {n} name{'s' if n != 1 else ''}" for g, n in rows]

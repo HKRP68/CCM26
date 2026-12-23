@@ -3,9 +3,10 @@
 Formats: T10, ISPL (street cricket — see services/ispl_rules.py), T20
 (default), a custom 1-50 overs (21 and up play as an ODI
 on the Conditions Engine, at that length), ``/sim ODI`` (50 overs) and
-``/sim Test`` (five days). The long formats run on the Conditions Engine via
-services.sim_long — real grounds, weather, new balls, sessions, follow-ons,
-declarations and draws — while the short ones keep services.sim_match.
+``/sim Test`` (five days of 90 overs; ``/sim Test 40`` plays 40 a day). The
+long formats run on the Conditions Engine via services.sim_long — real grounds,
+weather, new balls, sessions, follow-ons, declarations and draws — while the
+short ones keep services.sim_match.
 
 Unlike /wpm and /cm (interactive, ball-by-ball via the Mini App), /sim resolves a
 whole match server-side and posts the scorecard, a winner announcement, and the
@@ -48,7 +49,7 @@ from services.match_formats import resolve_format, get_format, custom_format
 from engine import pitch_registry
 from services.ground_conditions import list_pitches, get_pitch_meta
 from services.sim_team import append_distinct_base_players, distinct_base_players
-from services import sim_long
+from services import fiveday_rules, sim_long
 from services.player_service import not_career
 
 logger = logging.getLogger(__name__)
@@ -225,12 +226,18 @@ def _parse_format(args):
     1 to :data:`MAX_OVERS`, defaulting to T20. A count of 21 or more plays
     under ODI rules on the Conditions Engine — the same rule the interactive
     modes use (``services.match_formats.ball_format_for_overs``) — so one over
-    count never means two different engines. Returns (fmt_dict, error).
+    count never means two different engines. ``Test`` may be followed by the
+    overs in a day. Returns (fmt_dict, error).
     """
     if not args:
         return get_format("T20"), None
     token = args[0]
     fk = resolve_format(token)
+    if fk == "Test" and len(args) > 1 and str(args[1]).isdigit():
+        if int(args[1]) not in fiveday_rules.PACE:
+            days = ", ".join(map(str, fiveday_rules.PACE))
+            return None, f"A Test day can be {days} overs."
+        return {**get_format("Test"), "overs": int(args[1])}, None
     if fk:
         return get_format(fk), None
     try:
@@ -252,13 +259,14 @@ async def sim_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     fmt, err = _parse_format(context.args)
     if err:
         await update.message.reply_text(
-            f"❌ {err}\nUsage: <code>/sim [T10|ISPL|T20|ODI|Test | overs 1-{MAX_OVERS}]</code>",
+            f"❌ {err}\nUsage: <code>/sim [T10|ISPL|T20|ODI|Test | overs 1-{MAX_OVERS}]</code>"
+            "\n<code>/sim Test 40</code> plays 40 overs a day (30, 40, 50, 60 or 90).",
             parse_mode="HTML")
         return
     overs = fmt["overs"]
     long_format = bool(fmt.get("long_format"))
-    fmt_banner = ("Test (5 days)" if fmt["label"] == "Test"
-                  else f"{fmt['label']} ({overs} ov)")
+    fmt_banner = (f"Test (5 days, {overs or fiveday_rules.FULL_DAY} overs a day)"
+                  if fmt["label"] == "Test" else f"{fmt['label']} ({overs} ov)")
 
     # Acknowledge the command before the heavier DB reads, match simulation, and
     # image rendering so users get an immediate bot reply in busy chats.

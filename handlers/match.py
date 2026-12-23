@@ -19,7 +19,7 @@ from services.match_engine import (
 from services.flags import get_flag
 from services.match_outcome import (
     margin_phrase,
-    mark_end, TYPE_CRIC, TYPE_PLAYMATCH,
+    mark_end, TYPE_CRIC, TYPE_MTEST, TYPE_PLAYMATCH,
     END_AUTO, END_COMPLETED, END_ENDED_BY_USER, END_CLEARED_BY_USER,
 )
 from services.activity_service import log_activity
@@ -1657,6 +1657,7 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
                 return "—"
             return f"@{usr.username}" if usr.username else (usr.first_name or "Player")
 
+        from services.mtest_scorecard import saved_scores
         lines = ["🏏 <b>YOUR RECENT MATCHES</b>", "━━━━━━━━━━━━━━━━━━━"]
         btns = []
         for m in matches:
@@ -1678,10 +1679,16 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
             elif m.margin_type and m.margin_value is not None:
                 margin = margin_phrase(m)
             score = ""
-            if m.inn1_runs is not None and m.inn2_runs is not None:
+            innings = saved_scores(session, m)
+            if innings:
+                score = " · " + html.escape(" vs ".join(innings))
+            elif m.inn1_runs is not None and m.inn2_runs is not None:
                 score = f" · {m.inn1_runs}/{m.inn1_wickets or 0} vs {m.inn2_runs}/{m.inn2_wickets or 0}"
             when = m.completed_at.strftime("%d %b") if m.completed_at else ""
             lines.append(f"{icon} vs {opp} — {margin}{score} <i>({when})</i>")
+            if m.match_type == TYPE_MTEST:      # the Mini App has no page for a Test
+                lines[-1] += f" · <code>/lsc {m.id}</code>"
+                continue
             # Scorecard button (deep link into Mini App read-only scorecard)
             if bot_username:
                 if miniapp_name:
@@ -1772,9 +1779,15 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"🏟️ {m.stadium or '—'} · {m.pitch_type or '—'}",
             f"",
         ]
-        if m.inn1_runs is not None:
+        from services.mtest_scorecard import saved_scores
+        innings = saved_scores(session, m)
+        if innings:
+            names = {m.user1_id: u1_label, m.user2_id: u2_label}
+            lines += [f"{dot} {html.escape(names[uid])}: <b>{html.escape(score)}</b>"
+                      for dot, uid, score in zip("🔴🟢", _batting_order(m), innings)]
+        elif m.inn1_runs is not None:
             lines.append(f"🔴 1st: <b>{m.inn1_runs}/{m.inn1_wickets or 0}</b>")
-        if m.inn2_runs is not None:
+        if m.inn2_runs is not None and not innings:
             lines.append(f"🟢 2nd: <b>{m.inn2_runs}/{m.inn2_wickets or 0}</b>")
         lines.append("")
         if winner:
@@ -1853,6 +1866,12 @@ def _three_team_history(session, match, *, compact=False):
     return "\n".join(lines)
 
 
+def _batting_order(m):
+    """Both captains' ids, the side that batted first in front, as the scores are kept."""
+    ids = (m.user1_id, m.user2_id)
+    return ids[::-1] if getattr(m, "batting_first_id", None) == m.user2_id else ids
+
+
 def _describe_scorecard_match(session, match_id):
     """One-line header for a replayed scorecard: who played, and the result."""
     m = session.get(Match, match_id) if match_id else None
@@ -1870,8 +1889,12 @@ def _describe_scorecard_match(session, match_id):
     if getattr(m, "user3_id", None):
         return "3TC · " + " vs ".join(html.escape(_label(uid)) for uid in
                                       (m.user1_id, m.user2_id, m.user3_id))
-    parts = [f"{_label(m.user1_id)} vs {_label(m.user2_id)}"]
-    if m.inn1_runs is not None and m.inn2_runs is not None:
+    parts = [" vs ".join(_label(uid) for uid in _batting_order(m))]
+    from services.mtest_scorecard import saved_scores
+    innings = saved_scores(session, m)
+    if innings:
+        parts.append(" vs ".join(innings))
+    elif m.inn1_runs is not None and m.inn2_runs is not None:
         parts.append(f"{m.inn1_runs}/{m.inn1_wickets or 0} vs "
                      f"{m.inn2_runs}/{m.inn2_wickets or 0}")
     if m.winner_id:
@@ -1885,6 +1908,8 @@ def _describe_scorecard_match(session, match_id):
         elif m.margin_type and m.margin_value is not None:
             margin = f"won {margin_phrase(m)}"
         parts.append(f"{_label(m.winner_id)} {margin}".strip())
+    elif getattr(m, "match_type", None) == TYPE_MTEST:
+        parts.append("Match tied" if m.margin_type == "tie" else "Match drawn")
     return " · ".join(html.escape(p) for p in parts)
 
 

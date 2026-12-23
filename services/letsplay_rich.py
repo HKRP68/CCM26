@@ -41,6 +41,11 @@ def _format_text(draft):
     return f"{draft.get('overs') or 20} Overs"
 
 
+def _test_name(draft):
+    from services import mtest_rules
+    return mtest_rules.spec(draft["mtest"])["label"]
+
+
 def _guarded(what):
     """Wrap a builder so a renderer bug costs the rendering, not the card."""
     def decorate(build):
@@ -92,7 +97,7 @@ def invite_blocks(draft, host_preview=None):
     heading = ("🏆 Lets Play Tournament — Fixture Invitation" if lpt
                else "🌐 Lets Play Multi — Match Invitation" if lpm
                else "👑 Test Championship — Grand Final" if draft.get("mtc_final")
-               else "🏏 Mini Test — Match Invitation" if draft.get("mtest")
+               else f"🏏 {_test_name(draft)} — Match Invitation" if draft.get("mtest")
                else "🏏 Lets Play — Match Invitation")
     blocks = [R.heading(heading, size=2)]
 
@@ -143,9 +148,15 @@ def invite_blocks(draft, host_preview=None):
 @_guarded("pitch prompt")
 def pitch_prompt_blocks(draft):
     """"Host, pick the pitch" — the question above the pitch buttons."""
-    return [R.heading("🌱 Pitch Selection", size=3),
-            R.paragraph([mention(draft.get("host")),
-                         ", choose the pitch for this match:"])]
+    blocks = [R.heading("🌱 Pitch Selection", size=3),
+              R.paragraph([mention(draft.get("host")),
+                           ", choose the pitch for this match:"])]
+    if draft.get("mtest"):
+        from services.mtest_rules import pitch_hints
+        blocks.append(R.table([[R.cell(R.bold(_pitch_label(p))), R.cell(hint)]
+                               for p, hint in pitch_hints(draft["mtest"]).items()],
+                              bordered=True, striped=True, compact=True))
+    return blocks
 
 
 @_guarded("pitch locked")

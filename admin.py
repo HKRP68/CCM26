@@ -37,7 +37,7 @@ from services import auction_service as auction_svc
 from services import auction_sets_io as auction_sets_io
 from services import retention_negotiation as retention_rn
 from services.match_outcome import (
-    mark_end, derive_end_reason, end_reason_filter, match_type_label,
+    mark_end, derive_end_reason, end_reason_filter, margin_phrase, match_type_label,
     match_type_family, END_REASONS, END_REASON_LABELS, END_REASON_HINTS,
     END_REASON_TONES, END_REASON_ICONS, END_ENDED_BY_ADMIN,
     MATCH_TYPE_LABELS,
@@ -15990,12 +15990,16 @@ def _completed_row(m, people):
         winner = _person(people, m.winner_id, "—")
         if margin in ("runs", "wickets") and m.margin_value:
             result = f"by {m.margin_value} {margin}"
+        elif margin == "innings":
+            result = margin_phrase(m)
         elif margin:
             result = margin
         else:
             result = ""
     elif margin in ("tie", "tied"):
         winner, result = "Tied", ""
+    elif margin == "drawn":
+        winner, result = "Drawn", ""
     else:
         winner, result = "", ""
 

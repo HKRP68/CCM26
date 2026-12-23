@@ -263,6 +263,10 @@ class Stats(Case):
         T.roll(self.s, datetime(2027, 3, 1))
         self.assertEqual(H.grounds(self.s), [("Lord's", 4)])
 
+    def test_the_boards_name_every_mark(self):
+        self.assertIn("Mini 40 runs or 4 wickets · Major 75 runs or 4 wickets · "
+                      "Grand and Classic 100 runs or 5 wickets", boards.render_grounds(self.s))
+
     def test_unrated_matches_earn_no_honours(self):
         _, out = self.play(1, 2, 1, archive=self.archive(), unranked_reason="x")
         self.assertEqual((out["honours"], H.grounds(self.s)), ([], []))

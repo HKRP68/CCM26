@@ -124,8 +124,7 @@ def is_ispl_draft(draft):
 def draft_format_label(draft):
     if (draft or {}).get("mtest"):
         from services import mtest_rules
-        f = mtest_rules.spec(draft["mtest"])
-        return f"{f['label']} · 2 × {f['overs']} overs, {f['wickets']} wickets"
+        return mtest_rules.describe(draft["mtest"])
     if is_ispl_draft(draft):
         return cipl_match.format_label({"ispl": True, "overs": draft_overs(draft)})
     return cipl_match.format_label({"ball_format": draft.get("ball_format"),
@@ -582,7 +581,7 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     three special overs of the 2024 rulebook. The length is not negotiable, so
     no over count is parsed off the command.
 
-    ``test`` is set by /mtest (handlers/mtest.py): ``{"fmt": ...}``, plus
+    ``test`` is set by /mtest and /test (handlers/mtest.py): ``{"fmt": ...}``, plus
     ``final`` and ``guest_user_id`` for the Grand Final. Same invitation, pitch,
     toss and XIs; the match itself is played by ``handlers.mtest_play``.
     """
@@ -604,7 +603,7 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         ball_format = ispl_rules.FORMAT_KEY
     elif test:
         from services import mtest_rules
-        overs = 2 * mtest_rules.spec(test["fmt"])["overs"]      # a side, both innings
+        overs = mtest_rules.side_overs(test["fmt"])
     elif not tour_ctx:
         from services.match_formats import (
             ball_format_for_overs, extract_approach_format, extract_overs_arg)
@@ -670,8 +669,8 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
             guest_user, reason = resolve_command_target(
                 session, update, context, "letsplay")
         if not guest_user and test:
-            from handlers.mtest import USAGE
-            await msg.reply_text(USAGE, parse_mode="HTML")
+            from handlers.mtest import usage
+            await msg.reply_text(usage(test["fmt"]), parse_mode="HTML")
             return
         if not guest_user and multi:
             from handlers.lpmulti import USAGE_HTML
@@ -805,7 +804,8 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     heading = ("🏆 <b>LETS PLAY TOURNAMENT — Fixture Invitation</b>"
                if lpt else "🌐 <b>LETS PLAY MULTI — Match Invitation</b>"
                if lpm else "👑 <b>TEST CHAMPIONSHIP — Grand Final</b>"
-               if draft.get("mtc_final") else "🏏 <b>MINI TEST — Match Invitation</b>"
+               if draft.get("mtc_final") else
+               f"🏏 <b>{mtest_rules.spec(test['fmt'])['label'].upper()} — Match Invitation</b>"
                if test else "🏏 <b>LETS PLAY — Match Invitation</b>")
     text = (
         f"{heading}\n"
@@ -1228,6 +1228,10 @@ async def _prompt_pitch(context, draft):
         rows.append(row)
     text = (f"🌱 <b>Pitch Selection</b>\n\n"
             f"{_m(draft['host'])}, choose the pitch for this match:")
+    if draft.get("mtest"):
+        from services.mtest_rules import pitch_hints
+        text += "\n\n" + "\n".join(f"{_PITCH_EMOJI.get(p, '🏏')} <b>{p}</b>: {hint}"
+                                   for p, hint in pitch_hints(draft["mtest"]).items())
     sent = await R.send_rich_message(
         context.bot, draft["chat_id"], lpr.pitch_prompt_blocks(draft), text,
         reply_markup=InlineKeyboardMarkup(rows))
@@ -2725,8 +2729,10 @@ async def _launch_match(context, draft, decision, winner_side):
 
 async def _launch_test(context, draft, match_id, *sides, pitch_type, stadium,
                        conditions, traits_on):
-    """Hand a saved /mtest over to the Test play loop. ``sides``: bat, then bowl."""
+    """Hand a saved /mtest or /test over to the Test play loop. ``sides``: bat, then
+    bowl."""
     from handlers import mtest_play
+    from services import fiveday_rules
     from services.mtest_match import build_team
     from services.player_stats_service import is_stat_farming_mismatch
     teams = [build_team(info["user_id"], info["user_id"], info["tg_id"], name, xi,
@@ -2740,6 +2746,8 @@ async def _launch_test(context, draft, match_id, *sides, pitch_type, stadium,
     if not draft.get("mtc_final") and is_stat_farming_mismatch(sides[0][1], sides[1][1]):
         meta.update(stats_disabled=True,
                     unranked_reason="the two XIs are 10 or more rating points apart")
+    if fiveday_rules.is_fiveday(draft["mtest"]):
+        conditions = None           # made up at launch: the ground's own climate is better
     await mtest_play.begin(
         context, match_id, draft["mtest"], teams, draft["chat_id"], pitch_type=pitch_type,
         stadium=stadium, conditions=conditions, meta=meta,

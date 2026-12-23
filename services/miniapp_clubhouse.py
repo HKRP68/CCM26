@@ -6,7 +6,9 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
 from models import ActivityLog, Giveaway, GiveawayEntry, Match, MatchScorecard, MatchState, MiniappGift
-from services.match_outcome import derive_end_reason, end_reason_label, match_type_label
+from services.match_outcome import (
+    derive_end_reason, end_reason_label, margin_phrase, match_type_label,
+)
 
 PAGE_SIZE = 15
 
@@ -59,9 +61,10 @@ def matches(session, user, before):
     recent = []
     for match, card in rows:
         result = (("Won" if match.winner_id == user.id else "Lost") if match.winner_id else
-                  ("Tied" if match.margin_type in ("tie", "tied") else end_reason_label(derive_end_reason(match)[0])))
-        margin = (f"{match.margin_value} {match.margin_type}"
-                  if match.margin_type in ("runs", "wickets") and match.margin_value is not None else None)
+                  ("Tied" if match.margin_type in ("tie", "tied") else
+                   "Drawn" if match.margin_type == "drawn" else end_reason_label(derive_end_reason(match)[0])))
+        margin = (margin_phrase(match).removeprefix("by ")
+                  if match.margin_type in ("runs", "wickets", "innings") and match.margin_value is not None else None)
         scores = [{"runs": runs, "wickets": wickets} for runs, wickets in (
             (match.inn1_runs, match.inn1_wickets), (match.inn2_runs, match.inn2_wickets)
         ) if runs is not None]

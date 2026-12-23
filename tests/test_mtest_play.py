@@ -22,7 +22,10 @@ import _module_swap  # noqa: E402
 MODULES = (
     "database", "models", "models_events", "config", "handlers.challenge", "handlers.match",
     "handlers.cipl_play", "handlers.letsplay", "handlers.threetc_play", "handlers.mtest",
-    "handlers.mtest_play", "handlers.mtc", "services.post_match", "services.ranked_service",
+    "handlers.mtest_play", "handlers.fiveday_play", "handlers.mtc", "handlers.h2h",
+    "services.post_match",
+    "services.ranked_service", "services.fiveday_match", "services.fiveday_captain",
+    "services.fiveday_story",
     "services.season_service", "services.match_rewards", "services.mtest_scorecard",
     "services.mtc_service", "services.mtc_honours", "services.scorecard_delivery",
     "services.match_state_store", "services.cipl_match", "services.cipl_picks",
@@ -111,7 +114,10 @@ def make_context():
     bot.edit_message_text = AsyncMock(side_effect=edit)
     bot.delete_message = AsyncMock()
     bot.edit_message_reply_markup = AsyncMock()
-    bot.send_photo = AsyncMock(side_effect=lambda chat_id, **kw: send(chat_id, kw.get("caption")))
+
+    async def send_photo(chat_id, caption=None, **_kw):
+        return await send(chat_id, caption or "")
+    bot.send_photo = AsyncMock(side_effect=send_photo)
     return SimpleNamespace(bot=bot, bot_data={}, job_queue=Jobs(), sent=sent, args=[])
 
 
@@ -224,7 +230,8 @@ class FullMatch(Base):
                 self.assertEqual(len(self.settled()), 1)
                 self.assertTrue(any("Result" in (m.text or "") for m in self.ctx.sent))
                 self.assertEqual(self.ctx.job_queue.jobs, [])
-                self.assertEqual(self.deliver_card.await_args.args[2]["card_type"], "summary")
+                poster = self.deliver_card.await_args.args[2]
+                self.assertEqual((poster["card_type"], poster["match_id"]), ("summary", self.mid))
 
     async def test_wins_pay_coins_and_points(self):
         from database import get_session
@@ -244,8 +251,8 @@ class FullMatch(Base):
 
     async def test_over_card_shows_the_match_situation(self):
         await self.begin()
-        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] >= 1)
-        text = "\n".join(m.text or "" for m in self.ctx.sent)
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] > 1)
+        text = next(m.text for m in self.ctx.sent if "End of Over" in (m.text or ""))
         self.assertRegex(text, r"📈 ALP \d+% · Draw \d+% · BET \d+%")
         self.assertNotIn("Impact Player", text)
         self.assertNotIn("Projected", text)
@@ -367,6 +374,44 @@ class Recovery(Base):
             return last
         self.assertEqual(await run(False), await run(True))
 
+    async def test_rcl_posts_the_buttons_at_the_bottom_of_the_chat(self):
+        """An edit in place would change a message nobody can see any more."""
+        await self.begin()
+        for _ in range(2):                                   # a picker, then an approach
+            old, before = self.state["view"]["action_msg_id"], self.buttons()
+            for call in ("delete_message", "send_message", "edit_message_text"):
+                getattr(self.ctx.bot, call).reset_mock()
+            self.ctx.bot_data.pop(f"rcl_cd_{self.mid}", None)
+            await self.play.resume(self.update(), self.ctx, self.mid)
+            self.ctx.bot.delete_message.assert_awaited_once_with(CHAT, old)
+            self.ctx.bot.edit_message_text.assert_not_awaited()
+            self.assertEqual(self.ctx.bot.send_message.await_count, 1)
+            self.assertEqual(self.buttons(), before)
+            tracked = self.state["view"]
+            self.assertNotEqual(tracked["action_msg_id"], old)
+            self.assertNotIn(old, tracked["over_msg_ids"])
+            await self.step(random.Random(1))
+
+    async def test_rcl_edits_a_prompt_too_old_to_delete(self):
+        await self.begin()
+        old = self.state["view"]["action_msg_id"]
+        self.ctx.bot.delete_message.side_effect = RuntimeError("message can't be deleted")
+        self.ctx.bot.send_message.reset_mock()
+        await self.play.resume(self.update(), self.ctx, self.mid)
+        self.assertEqual(self.ctx.bot.edit_message_text.await_args.kwargs["message_id"], old)
+        self.ctx.bot.send_message.assert_not_awaited()
+        self.assertTrue(self.buttons())
+
+    async def test_a_card_that_cannot_be_made_never_costs_the_result(self):
+        from services import mtest_scorecard
+        await self.begin(seed=2)
+        with patch.object(mtest_scorecard, "final_cards", side_effect=RuntimeError("bad card")):
+            await self.play_until(lambda s: False, 2)
+        self.assertEqual(self.row().status, "completed")
+        self.assertEqual(len(self.settled()), 1)
+        self.assertTrue(any("Result" in (m.text or "") for m in self.ctx.sent))
+        self.assertIsNone(self.state)
+
     async def test_strangers_cannot_resume(self):
         await self.begin()
         update = self.update(4242)
@@ -433,11 +478,23 @@ class Clock(Base):
         await self.fire()
         self.assertTrue(any("your turn" in (m.text or "") for m in self.ctx.sent))
         self.assertEqual(self.row().status, "active")
+        self.assertEqual(self.ctx.bot.send_message.await_args.kwargs["reply_to_message_id"],
+                         self.state["view"]["action_msg_id"], "a tap jumps to the buttons")
         self.state["turn_at"] -= 600
         await self.fire()
         row = self.row()
         self.assertEqual((row.status, row.margin_type), ("completed", "forfeit"))
         self.assertEqual(row.winner_id, self.users[0])         # the bowling captain was away
+
+    async def test_the_reminder_is_cleared_away_once_they_have_played(self):
+        await self.begin()
+        self.state["turn_at"] -= 200
+        await self.fire()
+        reminder = self.ctx.sent[-1]
+        self.assertIn("your turn", reminder.text)
+        await self.play_until(lambda s: s["view"]["current_over"] > 1)
+        deleted = [c.args[1] for c in self.ctx.bot.delete_message.await_args_list]
+        self.assertEqual(deleted.count(reminder.message_id), 1)
 
     async def test_a_forfeit_that_cannot_be_saved_waits_quietly(self):
         await self.begin()
@@ -491,6 +548,24 @@ class Conceding(Base):
         self.assertEqual(row.winner_id, self.users[1])
         self.assertEqual((row.points1, row.points2), (0, None))
 
+    async def test_conceding_shows_the_score_and_takes_the_buttons_down(self):
+        await self.begin()
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] > 2)
+        view, data = self.state["view"], await self.concede(TG[0])
+        prompt, score = view["action_msg_id"], f"{view['total_runs']}/{view['total_wickets']}"
+        query = SimpleNamespace(data=data, from_user=SimpleNamespace(id=TG[0]), message=MagicMock(),
+                                answer=AsyncMock(), edit_message_reply_markup=AsyncMock())
+        with patch.object(self.play, "_write_result", return_value=None):
+            await self.play.callback(SimpleNamespace(callback_query=query), self.ctx)
+        query.edit_message_reply_markup.assert_not_awaited()      # not saved: try again
+        await self.play.callback(SimpleNamespace(callback_query=query), self.ctx)
+        query.edit_message_reply_markup.assert_awaited_once_with(reply_markup=None)
+        card = self.ctx.sent[-1].text
+        self.assertIn("conceded", card)
+        self.assertIn(score, card)
+        self.assertNotIn("⏳", card)
+        self.assertIn(prompt, [c.args[1] for c in self.ctx.bot.delete_message.await_args_list])
+
     async def test_quitting_after_an_innings_pays_the_winner(self):
         await self.begin()
         await self.play_until(lambda s: s["innings_no"] == 2)
@@ -527,6 +602,44 @@ class Commands(Base):
             await match.info_handler(update, self.ctx)
             self.assertIn("to pick a bowler", update.message.reply_text.await_args.args[0])
         await self.tap(await Conceding.concede(self, TG[0]), TG[0])
+
+    async def test_history_shows_every_innings_not_a_sum(self):
+        """Two innings a side used to read as one "541/20", and as "1st" and "2nd"."""
+        from database import get_session
+        from handlers import h2h, match
+        from models import Match
+        await self.begin()
+        await self.play_until(lambda s: s["innings_no"] == 3)
+        first, second = ("&amp;".join(f" {i['runs']}{'' if i['all_out'] else '/' + str(i['wickets'])}"
+                                      + (" d" if i["declared"] else "") + " " for i in
+                                      self.state["archive"] if i["bat"] == side).strip()
+                         for side in (0, 1))
+        await self.tap(await Conceding.concede(self, TG[0]), TG[0])
+
+        async def say(handler, *args):
+            update, self.ctx.args = self.update(), list(args)
+            await handler(update, self.ctx)
+            sent = update.message.reply_text.await_args
+            return sent.args[0], sent.kwargs.get("reply_markup")
+
+        text, _ = await say(match.lastmatch_handler)
+        self.assertIn(f"🔴 @ana: <b>{first}", text)
+        self.assertIn(f"🟢 @bo: <b>{second}</b>", text)
+        with patch.dict(os.environ, BOT_USERNAME="cmu_bot"):
+            text, buttons = await say(match.recentmatches_handler)
+        self.assertRegex(text, rf"{re.escape(first)}.* vs {re.escape(second)}.*/lsc {self.mid}</code>")
+        self.assertNotIn(f"sc_{self.mid}", str(buttons))      # the Mini App has no page for it
+        text, _ = await say(h2h.h2h_handler, "@bo")
+        self.assertRegex(text, rf"{re.escape(first)}.* vs {re.escape(second)}")
+        session = get_session()
+        try:
+            row = session.get(Match, self.mid)
+            self.assertIn(f"@ana vs @bo · {first}", match._describe_scorecard_match(session, self.mid))
+            row.batting_first_id = row.user2_id
+            self.assertIn(f"@bo vs @ana · {first}", match._describe_scorecard_match(session, self.mid))
+        finally:
+            session.rollback()
+            session.close()
 
     def test_history_wording(self):
         from handlers.h2h import _margin_text
@@ -629,7 +742,7 @@ class Launch(Base):
         self.ctx.args = ["10", "@bo"]
         await mtest.mtest_handler(update, self.ctx)
         text = update.effective_message.reply_text.await_args.args[0]
-        self.assertIn("Classic Test", text)
+        self.assertIn("Major Test", text)
         draft = next(v for v in self.ctx.bot_data.values()
                      if isinstance(v, dict) and v.get("mtest"))
         self.assertEqual((draft["mtest"], draft["overs"]), ("classic", 20))

@@ -15,6 +15,7 @@ import random
 from engine import match_random
 from engine.sim.rng import SimRng
 from services import cipl_match as cm
+from services import mtest_form as F
 from services import mtest_rules as R
 from services.match_state_store import (
     A_COMPLETED, A_PICK_BAT_APPROACH, A_PICK_BOWL_APPROACH, A_PICK_CIPL_BOWLER,
@@ -52,7 +53,7 @@ def build_team(team_id, user_id, user_tg, name, xi, *, code="", emoji="🏏", ca
 def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Hard", stadium=None,
                 conditions=None, is_private=False, rng_seed=None):
     """``teams`` is ``[batting first, bowling first]``, after the toss."""
-    if fmt not in R.FORMATS:
+    if not R.known(fmt):
         raise ValueError(f"Unknown Test format {fmt!r}.")
     if len(teams) != 2 or any(len(t["xi"]) != 11 for t in teams):
         raise ValueError("A Test needs two teams of eleven.")
@@ -62,7 +63,7 @@ def build_state(match_id, fmt, teams, chat_id, *, pitch_type="Hard", stadium=Non
         # Day cricket: evening dew has no place in it.
         conditions = {k: v for k, v in conditions.items() if not k.startswith("dew")}
     return {
-        "mode": MODE, "match_id": match_id, "fmt": fmt, "overs": R.spec(fmt)["overs"],
+        "mode": MODE, "match_id": match_id, "fmt": fmt, "overs": R.spec(fmt).get("overs"),
         "teams": list(teams), "chat_id": chat_id, "is_private": is_private,
         "pitch_type": pitch_type or "Hard", "stadium": stadium, "conditions": conditions,
         "rng_seed": rng_seed, "engine_version": cm.ENGINE_VERSION,
@@ -160,13 +161,12 @@ def innings_label(state, n=None):
 
 # ── innings lifecycle ────────────────────────────────────────────────
 
-def _balls_by_player(state, idx, key):
-    """``{roster id: balls}`` a team has faced or bowled in finished innings."""
+def balls_faced(state, idx):
+    """``{roster id: balls}`` a team has faced in finished innings."""
     out = {}
-    side = "bat" if key == "bat_stats" else "bowl"
     for inn in state["archive"]:
-        if inn[side] == idx:
-            for rid, stat in inn[key].items():
+        if inn["bat"] == idx:
+            for rid, stat in inn["bat_stats"].items():
                 out[rid] = out.get(rid, 0) + int(stat.get("balls") or 0)
     return out
 
@@ -195,9 +195,9 @@ def start_innings(state):
     view["mtest"] = {
         "fmt": state["fmt"], "innings": n, "draw": False, "new_ball_at": 0,
         "balls_before": state["overs_used"] * 6,
-        "bat_before": _balls_by_player(state, bat_i, "bat_stats"),
-        "bowl_before": _balls_by_player(state, bowl_i, "bowl_stats"),
+        "bat_before": balls_faced(state, bat_i),
     }
+    F.open_innings(state, view, bat_i, bowl_i)
     if n == R.INNINGS:
         previous = state["archive"][-1]
         view.update(innings=2, target=target(state), inn1_runs=target(state) - 1,
@@ -216,19 +216,22 @@ def play_over(state, bowler, bat_approach, bowl_approach):
     view.update(current_bowler=bowler, batting_approach=bat_approach,
                 bowling_approach=bowl_approach)
     before = match_overs_bowled(state)
+    F.before_over(view)
     with seeded(state, "mtest-over", state["innings_no"], view["current_over"]):
         summary = cm.simulate_over(view)
     passed = mt["draw"] and view["total_runs"] >= target(state)
-    _record_days(state, before)
+    F.after_over(view, bowler["roster_id"])
+    if _record_days(state, before):
+        F.overnight(view)
     if passed or cm.is_innings_over(view):
-        _close_innings(state)
+        close_innings(state)
     else:
         state["next_action"] = A_PICK_CIPL_BOWLER
     return summary
 
 
 def _record_days(state, before):
-    """Note close of play for each day this over completed."""
+    """Note close of play for each day this over completed. True if one was."""
     view = state["view"]
     done = R.days_done(state["fmt"], before + 1)
     for day in range(R.days_done(state["fmt"], before) + 1, done + 1):
@@ -236,13 +239,29 @@ def _record_days(state, before):
             "day": day, "code": team(state, batting_idx(state))["code"],
             "runs": view["total_runs"], "wickets": view["total_wickets"],
             "situation": situation(state)})
+    return done > R.days_done(state["fmt"], before)
 
 
-def _close_innings(state, *, declared=False):
+def _filed(state, view, declared=False):
+    """An innings as the archive keeps it."""
+    return dict(
+        {k: view.get(k) for k in _ARCHIVE_KEYS},
+        n=state["innings_no"], bat=batting_idx(state), bowl=bowling_idx(state),
+        runs=view["total_runs"], wickets=view["total_wickets"], balls=cm.balls_bowled(view),
+        overs=cm.format_overs(view), max_overs=view["overs"], declared=declared,
+        all_out=view["total_wickets"] >= view["wicket_limit"])
+
+
+def close_innings(state, *, declared=False, drew=None, rest=F.INNINGS_REST):
+    """File the innings in progress and move on: next innings, choice or result.
+
+    ``drew``: the side batting last can no longer win, so it saves the match
+    unless it was bowled out. Left out, it is whether that captain called it.
+    """
     view = state["view"]
+    drew = view["mtest"]["draw"] if drew is None else drew
     n = state["innings_no"]
-    balls = cm.balls_bowled(view)
-    used = -(-balls // 6)
+    used = -(-cm.balls_bowled(view) // 6)
     if view.get("partnership_balls") or view.get("partnership_runs"):
         order = view["batting_order"]
         view.setdefault("partnership_history", []).append({
@@ -250,15 +269,10 @@ def _close_innings(state, *, declared=False):
             "batsman1": order[view["striker_idx"]]["name"],
             "batsman2": order[view["non_striker_idx"]]["name"],
             "runs": view.get("partnership_runs", 0), "balls": view.get("partnership_balls", 0)})
-    state["archive"].append(dict(
-        {k: view.get(k) for k in _ARCHIVE_KEYS},
-        n=n, bat=batting_idx(state), bowl=bowling_idx(state), runs=view["total_runs"],
-        wickets=view["total_wickets"], balls=balls, overs=cm.format_overs(view),
-        max_overs=view["overs"], declared=declared,
-        all_out=view["total_wickets"] >= view["wicket_limit"]))
-    drew = view["mtest"]["draw"]
+    state["archive"].append(_filed(state, view, declared))
+    F.close_innings(state, view, batting_idx(state), bowling_idx(state), rest)
     if n == R.INNINGS:
-        _finish(state, drew)
+        _settle_last(state, drew)
         return
     state["view"] = None
     state["overs_used"] += used
@@ -271,12 +285,12 @@ def _close_innings(state, *, declared=False):
         behind = -lead(state, batted)
         # Level at this point still needs one run, so the last innings is played.
         if behind > 0:
-            _result(state, INNINGS_WIN, 1 - batted, behind)
+            finish(state, INNINGS_WIN, 1 - batted, behind)
             return
     state["next_action"] = A_BREAK
 
 
-def _finish(state, drew):
+def _settle_last(state, drew):
     """Settle the last innings. The view is kept until the score is read."""
     inn = state["archive"][-1]
     chasing, short = inn["bat"], target(state) - 1 - state["view"]["total_runs"]
@@ -285,20 +299,21 @@ def _finish(state, drew):
     if drew:
         # Shut out, a side can no longer win, but it hasn't lost from in front.
         if inn["all_out"] and short > 0:
-            _result(state, RUNS, 1 - chasing, short)
+            finish(state, RUNS, 1 - chasing, short)
         elif inn["all_out"] and short == 0:
-            _result(state, TIE)
+            finish(state, TIE)
         else:
-            _result(state, DRAW)
+            finish(state, DRAW)
     elif short < 0:
-        _result(state, WICKETS, chasing, R.spec(state["fmt"])["wickets"] - inn["wickets"])
+        finish(state, WICKETS, chasing, R.spec(state["fmt"])["wickets"] - inn["wickets"])
     elif short == 0:
-        _result(state, TIE)
+        finish(state, TIE)
     else:
-        _result(state, RUNS, 1 - chasing, short)
+        finish(state, RUNS, 1 - chasing, short)
 
 
-def _result(state, kind, winner=None, margin=0):
+def finish(state, kind, winner=None, margin=0):
+    """End the match with this result."""
     if kind == DRAW:
         text = "Match drawn"
     elif kind == TIE:
@@ -322,16 +337,32 @@ def _open_decision(state):
         A_PICK_CIPL_BOWLER, A_PICK_BOWL_APPROACH, A_PICK_BAT_APPROACH)
 
 
+def still_behind(state):
+    """Runs the side batting third has yet to wipe off. Declaring before then can
+    only lose by an innings, so it is never offered."""
+    return max(0, -lead(state)) if state["innings_no"] == 3 and state["view"] else 0
+
+
 def can_declare(state):
-    return _open_decision(state) and R.can_declare(state["view"])
+    return (_open_decision(state) and R.can_declare(state["view"])
+            and not still_behind(state))
+
+
+def why_no_declaration(state, when):
+    """What to tell a captain who can't declare. ``when`` is when they could."""
+    behind = still_behind(state)
+    if behind:
+        return (f"You still trail by {behind}: declaring now would lose by an innings. "
+                "To give up the match, use /endmatch.")
+    return f"You can declare {when}, in any innings but the last."
 
 
 def declare(state):
     if not can_declare(state):
-        raise ValueError("You can declare between overs, after batting at least one "
-                         "over, in any innings but the last.")
+        raise ValueError(why_no_declaration(
+            state, "between overs, after batting at least one over"))
     state["declared"].append(state["innings_no"])
-    _close_innings(state, declared=True)
+    close_innings(state, declared=True)
 
 
 def can_play_for_draw(state):
@@ -383,9 +414,19 @@ def actor_idx(state):
     return batting_idx(state)
 
 
+def innings_played(state):
+    """Every innings with a score, and the one a forfeit cut short."""
+    return state["archive"] + ([state["cut_short"]] if state.get("cut_short") else [])
+
+
 def forfeit(state, idx):
-    """Team ``idx`` gives the match up; the other captain wins."""
+    """Team ``idx`` gives the match up; the other captain wins.
+
+    The innings in progress is kept for the scoreboard. It counts for nothing.
+    """
     winner = 1 - idx
+    if state["view"] is not None and cm.balls_bowled(state["view"]):
+        state["cut_short"] = _filed(state, state["view"])
     state["view"] = None
     state["status"] = "completed"
     state["next_action"] = A_COMPLETED

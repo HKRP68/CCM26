@@ -1,12 +1,13 @@
-"""Fit ``config/mtest_forecast.json`` from simulated Mini Tests, then check it.
+"""Fit ``config/mtest_forecast.json`` from simulated Tests, then check it.
 
-    python -m tools.fit_mtest_forecast --mini 4000 --classic 2000 --grand 3000
+    python -m tools.fit_mtest_forecast --mini 4000 --classic 2000 --grand 3000 --day 1500
 
-One small softmax model per format, innings and "draw called". The matches are
-split in three, and each third is forecast by a fit of the other two, so every
-line of the calibration table comes from matches that fit never saw. The models
-written to the file use them all. Overs of one match share its result, so a band
-is judged by its matches.
+One small softmax model per format, innings and "draw called"; the four lengths
+of a five-day Test share theirs, and ``--day`` is how many matches of each. The
+matches are split in three, and each third is forecast by a fit of the other two,
+so every line of the calibration table comes from matches that fit never saw. The
+models written to the file use them all. Overs of one match share its result, so
+a band is judged by its matches.
 The balance report for the same matches is printed first. A format given 0
 matches keeps the models it already has.
 """
@@ -17,17 +18,19 @@ from collections import defaultdict
 
 import numpy as np
 
+from services import fiveday_rules as D
 from services import mtest_forecast as F
+from tools import calibrate_fiveday
 from tools.calibrate_mtest import report, run
 
 
-def points(games):
-    """Every over of every match as ``key -> [(inputs, outcome, match)]``."""
+def points(games, fmt):
+    """Every over of every match as ``key -> [(inputs, outcome, match, format)]``."""
     out = defaultdict(list)
     for number, g in enumerate(games):
         for batting, (key, x) in g["points"]:
             result = 1 if g["winner"] is None else 0 if g["winner"] == batting else 2
-            out[key].append((x, result, number))
+            out[key].append((x, result, number, fmt))
     return out
 
 
@@ -68,14 +71,13 @@ def check(rows_by_key):
         for key, rows in rows_by_key.items():
             if key not in models:
                 continue
-            for x, result, number in rows:
+            for x, result, number, fmt in rows:
                 if number % 3 != fold:
                     continue
                 for k, p in enumerate(F.softmax(models[key], x)):
                     if k == 0 and key.endswith("d"):
                         continue
-                    b = bands[(key.split("/")[0], ("win", "draw", "loss")[k],
-                               min(4, int(p * 5)))]
+                    b = bands[(fmt, ("win", "draw", "loss")[k], min(4, int(p * 5)))]
                     b[0] += 1
                     b[1] += p
                     b[2] += result == k
@@ -95,18 +97,25 @@ def check(rows_by_key):
 
 def main():
     ap = argparse.ArgumentParser()
-    for fmt, n in (("mini", 4000), ("classic", 2000), ("grand", 3000)):
+    for fmt, n in (("mini", 4000), ("classic", 2000), ("grand", 3000), ("day", 1500)):
         ap.add_argument(f"--{fmt}", type=int, default=n)
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     data, kept = defaultdict(list), {}
-    for fmt in ("mini", "classic", "grand"):
-        if not getattr(a, fmt):
+    for fmt in ("mini", "classic", "grand", "day"):
+        n = getattr(a, fmt)
+        if not n:
             kept.update({k: v for k, v in F._table().items() if k.startswith(fmt + "/")})
-            continue
-        games = run([(fmt, 50_000 + s, {"trace": True}) for s in range(getattr(a, fmt))], a.workers)
-        report(fmt, games)
-        data.update(points(games))
+        elif fmt != "day":
+            games = run([(fmt, 50_000 + s, {"trace": True}) for s in range(n)], a.workers)
+            report(fmt, games)
+            data.update(points(games, fmt))
+        else:
+            for a_day in D.PER_DAY:
+                games = calibrate_fiveday.run(a_day, n, a.workers, first=50_000, trace=True)
+                calibrate_fiveday.report(a_day, games)
+                for key, rows in points(games, D.key_for(a_day)).items():
+                    data[key] += rows
     check(data)
     F.PATH.write_text(json.dumps({
         "_readme": "Written by python -m tools.fit_mtest_forecast. Do not edit by hand.",

@@ -85,6 +85,19 @@ def test_results_distinguish_win_loss_tie_and_unrecorded_winner_and_keep_links()
     assert len(text) < 700
 
 
+def test_a_drawn_test_is_a_result_and_an_innings_win_says_by_how_much():
+    db = MagicMock()
+    rows = [SimpleNamespace(id=i, user1_id=1, user2_id=2, winner_id=winner, margin_type=kind, margin_value=value,
+                            completed_at=datetime(2026, 12, 23), result_message_id=None, chat_id=-100123)
+            for i, winner, kind, value in ((1, None, "drawn", 0), (2, 1, "innings", 60), (3, 2, "innings", 1))]
+    db.query.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = rows
+    db.get.return_value = owner(id=2, username="Bo")
+    text, _ = P._format_results(db, owner())
+    for fact in ("🤝 #1", "Draw", "won by an innings and 60 runs", "lost by an innings and 1 run"):
+        assert fact in text, (fact, text)
+    assert "No Result" not in text
+
+
 @pytest.mark.parametrize("native", [True, False])
 @pytest.mark.parametrize("tab,title", [("info", "YOUR PROFILE"), ("stats", "YOUR CAREER STATS"),
                                        ("news", "YOUR RECENT ACTIVITY"), ("results", "YOUR RECENT RESULTS"),

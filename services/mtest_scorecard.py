@@ -1,20 +1,24 @@
-"""Mini Test scorecards.
+"""Test scorecards.
 
 Builds the archived payloads; ``services.mtest_graphics`` draws them. They keep
 the ordinary batting and bowling shape, so the text scorecard reads them too.
 """
 
 import html
+import json
 
-from services import mtest_match as M, mtest_rules as R
+from services import cipl_match as cm
+from services import fiveday_match as T, fiveday_rules as D, fiveday_story as story
+from services import mtest_forecast, mtest_match as M, mtest_rules as R
 from services import scorecard_delivery as delivery
+from services.match_outcome import TYPE_MTEST
 from services.sim_long import _plain           # the card fonts have no emoji
 
 
 def is_test_card(payload):
     """True for an innings card made here. Two of them are not a finished match."""
     title = str((payload or {}).get("match_title") or "")
-    return any(title.startswith(f["label"].upper() + " · ") for f in R.FORMATS.values())
+    return any(title.startswith(label.upper() + " · ") for label in R.labels())
 
 
 def score_text(inn):
@@ -22,6 +26,22 @@ def score_text(inn):
     if inn["all_out"]:
         return f"{inn['runs']}"
     return f"{inn['runs']}/{inn['wickets']}{' d' if inn['declared'] else ''}"
+
+
+def saved_scores(session, match):
+    """``["151 & 236", "279/8 d & 90/9"]`` in batting order, off a finished Test's
+    poster. ``None`` for any other match, or when there is no poster to read."""
+    if getattr(match, "match_type", None) != TYPE_MTEST:
+        return None
+    from models import MatchScorecardImage as Card
+    saved = (session.query(Card.payload_json)
+             .filter(Card.match_id == match.id, Card.card_type == delivery.CARD_SUMMARY).first())
+    try:
+        innings = json.loads(saved[0])["innings"]
+        return [" & ".join(i["score_text"] for i in innings if i["side"] == side) or "did not bat"
+                for side in (0, 1)]
+    except (TypeError, ValueError, KeyError):
+        return None
 
 
 def _overs(balls):
@@ -84,7 +104,7 @@ def innings_cards(state, inn):
               "board_title": "GRAND FINAL" if state.get("mtc_final") else "CMU TEST",
               "score_note": f"{inn['wickets']} wkts dec" if inn["declared"]
               else "all out" if inn["all_out"] else f"for {inn['wickets']}",
-              "run_rate": _run_rate(inn)}
+              "run_rate": _run_rate(inn), **_look(state)}
     head = html.escape(f"{bat['name']} {score_text(inn)} ({inn['overs']}) · {_label(state, inn)}")
     return [
         {"card_type": delivery.CARD_BATTING, "innings": inn["n"],
@@ -107,10 +127,10 @@ def innings_cards(state, inn):
 
 
 def player_of_the_match(state):
-    """Runs plus 15 a wicket (less in longer formats), with a nod to the winners."""
+    """Runs, and what a wicket is worth in this format, with a nod to the winners."""
     if not state["archive"] or state["result"]["kind"] == "forfeit":
         return None
-    wicket = {"mini": 12, "classic": 16, "grand": 22}[state["fmt"]]
+    wicket = R.spec(state["fmt"])["wicket_worth"]
     totals = {}
 
     def row(idx, p):
@@ -149,17 +169,32 @@ def _best(inn):
               "overs": r["overs"]} for r in bowl])
 
 
+def _look(state):
+    """What a five-day Test's cards have that a Mini Test's don't."""
+    return {"fiveday": True, "pink": state["night"]} if D.is_fiveday(state["fmt"]) else {}
+
+
 def _place(state):
     return " · ".join(str(v) for v in (state.get("stadium"), f"Match {state['match_id']}") if v)
+
+
+def _sides(state):
+    """Who is playing, in the shape both big cards read."""
+    people = state.get("user_names") or {}
+    return {"sides": [_plain(t["name"]) for t in state["teams"]],
+            "captains": [_plain(str(people.get(str(t["user_tg"])) or "").lstrip("@"))
+                         for t in state["teams"]],
+            "users": [t["user_id"] for t in state["teams"]],
+            "crests": [t.get("challenge_team_id") for t in state["teams"]]}
 
 
 def summary_card(state, championship=None):
     """The poster's archived payload."""
     f, result, final = R.spec(state["fmt"]), state["result"], bool(state.get("mtc_final"))
-    winner, people = result["winner"], state.get("user_names") or {}
-    names = [_plain(t["name"]) for t in state["teams"]]
+    winner, sides = result["winner"], _sides(state)
+    names = sides["sides"]
     innings, batted = [], [0, 0]
-    for inn in state["archive"]:
+    for inn in M.innings_played(state):
         batters, bowlers = _best(inn)
         batted[inn["bat"]] += 1
         innings.append({"side": inn["bat"], "turn": batted[inn["bat"]], "team": names[inn["bat"]],
@@ -167,6 +202,7 @@ def summary_card(state, championship=None):
                         "declared": inn["declared"], "all_out": inn["all_out"],
                         "follow_on": inn["n"] == 3 and bool(state.get("follow_on")),
                         "score_text": score_text(inn), "batters": batters, "bowlers": bowlers})
+    fiveday = D.is_fiveday(state["fmt"])
     days = [{"line": f"{d['code']} {d['runs']}/{d['wickets']}"} for d in state["days"]]
     verdict = (f"{state['teams'][winner]['code']} win" if winner is not None
                else "Tied" if result["kind"] == "tie" else "Drawn")
@@ -174,20 +210,23 @@ def summary_card(state, championship=None):
         days[-1].update(line=verdict, final=True)
     else:
         days.append({"line": verdict, "final": True})
+    if fiveday:
+        for number, day in enumerate(days, 1):
+            day["sessions"] = ["rain" if s["washed"] else s["winner"]
+                               for s in state["sessions"] if s["day"] == number]
     title = "Grand Final" if final else f["label"]
     best = player_of_the_match(state)
-    cells = ([[f"{best['runs']}", f"{best['balls']} balls"]] if best and best["batted"] else []) + (
+    # A tailender's 1 is no reason to be Player of the Match.
+    bat = best and best["batted"] and (best["runs"] >= 10 or not best["wickets"])
+    cells = ([[f"{best['runs']}", f"{best['balls']} balls"]] if bat else []) + (
         [[f"{best['wickets']}/{best['conceded']}", f"{_overs(best['bowl_balls'])} overs"]]
         if best and best["bowled"] else [])
     payload = {
         "mode": M.MODE, "match_id": state["match_id"], "final": final,
         "title": "GRAND FINAL" if final else "CMU TEST",
-        "place": f"{'Test Mace' if final else f['label']} · {_place(state)}",
-        "sides": names, "captains": [
-            _plain(str(people.get(str(t["user_tg"])) or "").lstrip("@")) for t in state["teams"]],
-        "users": [t["user_id"] for t in state["teams"]],
-        "crests": [t.get("challenge_team_id") for t in state["teams"]],
-        "innings": innings, "days": days, "winner": winner,
+        "place": f"{'Test Mace' if final else f['label']} · {_place(state)}", **sides,
+        "innings": innings, "days": days, "winner": winner, **_look(state),
+        "note": story.finish_line(state) if fiveday else "",
         "forfeit": result["kind"] == "forfeit",
         "result": _plain(result["text"]), "heading": title,
         "mace": (championship or {}).get("mace"),
@@ -196,6 +235,71 @@ def summary_card(state, championship=None):
     }
     return {"card_type": delivery.CARD_SUMMARY, "innings": delivery.WHOLE_MATCH,
             "caption": f"🏆 <b>{title}</b> · {html.escape(result['text'])}", "payload": payload}
+
+
+def _score_row(state, inn, live=False):
+    """An innings as the board at Stumps shows it."""
+    return {"side": inn["bat"], "runs": inn["runs"], "wickets": inn["wickets"],
+            "overs": inn["overs"], "declared": inn["declared"], "all_out": inn["all_out"],
+            "follow_on": inn["n"] == 3 and bool(state.get("follow_on")), "live": live}
+
+
+def _sky_kind(sky):
+    return ("rain" if sky["rain_chance"] >= 45 else "cloud" if sky["cloud_cover"] >= 60 else
+            "part" if sky["cloud_cover"] >= 25 or sky["rain_chance"] >= 25 else "sun")
+
+
+def stumps_payload(state, day):
+    """The board at the end of ``day`` (an entry of ``state["days"]``) of a five-day
+    Test that goes on tomorrow."""
+    view, final = state["view"], bool(state.get("mtc_final"))
+    codes = [t["code"] for t in state["teams"]]
+    innings = [_score_row(state, i) for i in state["archive"]]
+    if view:
+        idx, order = M.batting_idx(state), view["batting_order"]
+        innings.append(_score_row(state, {
+            "bat": idx, "n": state["innings_no"], "runs": view["total_runs"],
+            "wickets": view["total_wickets"], "overs": cm.format_overs(view),
+            "declared": False, "all_out": False}, live=True))
+        crease = [[p["name"], f"{s['runs']}*", f"{s['balls']} balls"] for p, s in (
+            (order[i], view["bat_stats"][str(order[i]["roster_id"])])
+            for i in dict.fromkeys((view["striker_idx"], view["non_striker_idx"])))]
+        title, foot = "At the crease", (f"Stand of {view['partnership_runs']} from "
+                                        f"{view['partnership_balls']} balls")
+    else:
+        crease, title = [], "Innings break"
+        foot = (f"{codes[M.actor_idx(state)]} to decide on the follow-on"
+                if state["next_action"] == M.A_FOLLOW_ON else
+                f"{codes[M.batting_idx(state)]} start their {M.innings_label(state)} tomorrow")
+    bat, bowl = day["stars"]
+    won = [s["winner"] for s in state["sessions"] if not s["washed"]]
+    sessions = []
+    for s in (s for s in state["sessions"] if s["day"] == day["day"]):
+        played, verdict = story.session_parts(state, s)
+        sessions.append({"name": s["name"], "winner": s["winner"],
+                         "score": " · ".join(played) or ("No runs" if s["overs"] else verdict),
+                         "verdict": verdict if s["overs"] else "",
+                         "overs": story.count(s["overs"], "over")})
+    odds = mtest_forecast.forecast(state)
+    if odds:
+        pair = (odds["bat"], odds["bowl"])
+        odds = [pair[M.batting_idx(state)], odds["draw"], pair[1 - M.batting_idx(state)]]
+    sky, verdict = state["sky"][day["day"]], story.day_line(state, day["day"])
+    opening = state["innings_no"] == 1          # nobody leads or trails yet
+    return {
+        "mode": M.MODE, "match_id": state["match_id"], "final": final, "day": day["day"],
+        "live": True, "title": f"STUMPS, DAY {day['day']}",
+        "place": f"{'Test Mace' if final else R.spec(state['fmt'])['label']} · {_place(state)}",
+        **_sides(state), **_look(state), "codes": codes, "innings": innings, "winner": None,
+        "forfeit": False, "result": verdict if opening else M.situation(state),
+        "note": "" if opening else verdict, "sessions": sessions,
+        "crease_title": title, "crease": crease, "crease_foot": foot,
+        "best": ([[bat[0], str(bat[2]), "runs"]] if bat else []) + (
+            [[bowl[0], f"{bowl[2]}/{bowl[3]}", "wickets"]] if bowl else []),
+        "best_foot": f"Sessions won: {codes[0]} {won.count(0)} · {codes[1]} {won.count(1)}"
+                     f" · shared {won.count(None)}",
+        "odds": odds, "foot": [_sky_kind(sky), f"Day {day['day'] + 1}: {story.sky_words(sky)}",
+                               f"{T.overs_left(state)} overs left in the match"]}
 
 
 def final_cards(state, championship=None):
@@ -233,6 +337,21 @@ def render_summary(payload):
                 "colour0": v.get("inn1_color"), "colour1": v.get("inn2_color"),
                 "card": v.get("potm_card_png"), "photo": v.get("potm_photo_png")}
     return mtest_graphics.poster(payload, _visuals(find))
+
+
+def render_stumps(payload):
+    """PNG of the board at Stumps."""
+    from services import mtest_graphics
+
+    def find(identity, session):
+        v = identity.summary_visuals(
+            session, inn1_team=payload["sides"][0], inn2_team=payload["sides"][1],
+            inn1_user_id=payload["users"][0], inn2_user_id=payload["users"][1],
+            inn1_challenge_team_id=payload["crests"][0],
+            inn2_challenge_team_id=payload["crests"][1], include_style=False)
+        return {"logo0": v.get("inn1_logo_png"), "logo1": v.get("inn2_logo_png"),
+                "colour0": v.get("inn1_color"), "colour1": v.get("inn2_color")}
+    return mtest_graphics.stumps(payload, _visuals(find))
 
 
 def render_innings(card_type, payload):

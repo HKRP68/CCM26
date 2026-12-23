@@ -15,11 +15,12 @@ to rebalance.
 | The rules, one module each | `engine/sim/` — `pitch`, `weather`, `time_of_day`, `stadium`, `ball_aging`, `situation`, `drama`, `rain_dls` |
 | Composing them / the ball outcome | `engine/sim/factors.py`, `engine/sim/outcome.py` |
 | Standalone match loop, commentary, summary | `engine/sim/match.py`, `commentary.py`, `report.py` |
+| Five-day Tests | `services/fiveday_match.py` and its `fiveday_*` neighbours |
 | Live hook for /letsplay + CIPL | `engine/sim/hook.py`, called from `services/cipl_match.simulate_over` |
 | Play a match | `python -m tools.sim_match` |
-| Balance sweep (standalone) | `python -m tools.sim_calibration` |
+| Balance sweep (standalone) | `python -m tools.sim_calibration`, `python -m tools.calibrate_fiveday` |
 | Balance sweep (live engine) | `python -m tools.pitch_calibration --conditions` |
-| Tests | `tests/test_sim_engine.py` |
+| Tests | `tests/test_sim_engine.py`, `tests/test_fiveday_match.py` |
 
 ## Playing a match
 
@@ -32,6 +33,7 @@ climate, and ground modifiers. Older stadium imports can still contain
 python -m tools.sim_match --format T20 --stadium Wankhede --seed 7
 python -m tools.sim_match --format ODI --stadium "Eden Gardens" --session Afternoon --daynight --seed 42
 python -m tools.sim_match --format Test --stadium Chepauk --pitch Dusty --seed 3 --summary-only
+python -m tools.sim_match --format Test --overs 40 --seed 3 --summary-only     # 40 overs a day
 python -m tools.sim_match --team1 my_xi.json --team2 England --cloud 85 --humidity 88 --json out.json
 ```
 
@@ -78,18 +80,18 @@ Dot × ratio^0.5            Extras × (1/accuracy)^0.6
 | Heat > 35 °C: stamina ×1.5, crack ×1.3 | `weather.heat` | |
 | Wind > 25 km/h: spin drift ×1.3, six +10% downwind | `weather.wind` | The spinner bowling *into* the wind gets drift; the batter then hits downwind. |
 | Humidity > 80%: swing window +5 overs | `weather.humidity` | |
-| Rain → lost overs, DLS; Test → time lost. Very rare | `weather.rain` | ~0.6% of T20s, ~1.5% of ODIs at rain chance 50. Standalone only (see below). |
+| Rain → lost overs, DLS. Very rare | `weather.rain` | ~0.6% of T20s, ~1.5% of ODIs at rain chance 50. Standalone only (see below). A Test has its own five-day sky. |
 | Boundary bands 1.5 / 1.2 / 1.0 / 0.75 | `stadium.sixProbBands` | Averaged over the four regions. Altitude and wind shorten the *effective* boundary first. |
 | Outfield 1/2/3 → 4 when shotPower > 100 − speed | `stadium.outfield` | See "Where the spec was not taken literally". |
 | dewFactor > 60 after 6 pm | `stadium.dew.threshold` | One dew rule: at or above the threshold it is full dew; below, it scales down. |
 | Altitude > 800 m: carry +8%, swing ×0.85, six +10% | `stadium.altitude` | +4% more per 1000 m above, so Dharamsala (1300 m) reads +12%. |
-| Ball aging bands, reverse swing, soft ball | `ballAging` | ODI: one ball per end. Test: new ball every 80 overs. |
+| Ball aging bands, reverse swing, soft ball | `ballAging` | ODI: one ball per end. Test: a new ball after 80 overs of a 90-over day, sooner on shorter days. |
 | Pressure RRR > 8 (T20): aggression ×1.4, wicket ×1.6 | `situation.pressure` | Ramped, see below. |
 | Momentum +5%, new batter ×0.8 for 5 balls, tail ×0.5 below 8 | `situation.*` | |
 | Choke: target < 50, 5+ wickets in hand | `situation.choke` | |
 | Death overs: specialist ×1.3, yorker accuracy +20%, max aggression | `situation.death` | T20 16–20, ODI 45–50. |
 | dramaSlider, event chance = slider/1000 per over | `drama` | Dropped catch, direct hit, stumping, huge over, DRS overturn, rain scare, crunch misfield. |
-| Formats | `formats` | T20, ODI (two balls, DLS), Test (5 days × 3 sessions, 90 overs/day, follow-on 200 — optional, declarations). |
+| Formats | `formats` | T20, ODI (two balls, DLS). Test: `services/fiveday_rules.py` (5 days × 3 sessions, 30–90 overs a day, optional follow-on, declarations). |
 
 ## Where the spec was not taken literally, and why
 
@@ -161,15 +163,17 @@ Examples of the live delta (striker 80, bowler 85):
 
 Standalone, `python -m tools.sim_calibration` (first-innings means):
 
-| Pitch | T20 (n=150) | ODI (n=60) | Test (n=20) |
-|---|---|---|---|
-| Dusty | 170 | 266 | 246 |
-| Green | 174 | 259 | 322 |
-| Dry | 180 | 286 | 286 |
-| Bouncy | 188 | 276 | 343 |
-| Even | 195 | 298 | 332 |
-| Hard | 219 | 323 | 365 |
-| Flat | 234 | 364 | 407 |
+| Pitch | T20 (n=150) | ODI (n=60) | Test, 40 overs a day (n=40) | Test, 90 overs a day (n=40) |
+|---|---|---|---|---|
+| Dusty | 170 | 266 | 180 | 282 |
+| Green | 174 | 259 | 182 | 263 |
+| Dry | 180 | 286 | 206 | 355 |
+| Bouncy | 188 | 276 | 232 | 383 |
+| Even | 195 | 298 | 218 | 438 |
+| Hard | 219 | 323 | 230 | 397 |
+| Flat | 234 | 364 | 275 | 452 |
+
+The Test columns are `tools.calibrate_fiveday` teams of equal strength.
 
 Live engine, `python -m tools.pitch_calibration --n 250` (first-innings median):
 
@@ -187,16 +191,43 @@ All three runs fail one to three chase-band rows per sweep, and different rows
 each time — the harness's documented Monte-Carlo noise at n=250, not the hook.
 Sub-100 all-outs stay at 0.3%.
 
-Test draws: Tests used to finish inside five days almost every time (0%
-draws). Three knobs bring back the time lost in real Tests. `formats.Test.overShortfallPerDay`
-(4–12) is the overs a day loses to slow over rates and bad light.
-`weather.rain.testMaxInterruptions` / `testProbMultiplier` allow more than one
-interruption and make rain likelier over five days. `situation.saveMatch`
-makes a 4th-innings side whose target is out of reach bat for the draw. A
-30-Test sweep per pitch now shows about 11% draws (Dusty lowest, flat tracks
-highest) with first-innings averages unchanged. Close-of-play reports land in
-the result's `stumps` list. `/sim ODI` and `/sim Test` play on this engine
-(`services/sim_long.py`).
+### Tests: the five-day engine
+
+A Test is played by `services/fiveday_match.py`, which uses this engine for the
+pitch, sky, clock, ball and each delivery's factors, and adds what only a Test
+has. `/sim Test` runs it through `services/fiveday_sim.py` with two AI captains
+(`services/fiveday_captain.py`). Its numbers are in `services/fiveday_rules.py`,
+not in `config/sim_engine.json`.
+
+* **Overs a day:** 30, 40, 50, 60 or 90 (`/sim Test 40`, `--overs 40`). Each
+  length has its own wicket and scoring pace, so a short day still gives a
+  result. The ball and the bowlers age at the same share of a day.
+* **Spells:** the captains choose two bowlers, a plan and a tempo for a spell of
+  about a sixth of a day, and again after two quick wickets, for the new ball
+  and after rain.
+* **Players:** batters build confidence, bowlers find rhythm and get tired, and
+  a night or an innings off gives legs back (`services/mtest_form.py`). A nervy
+  pair pays more for attacking and gains more from digging in; a settled one the
+  other way round. A bowler below 40 stamina gets worse quickly.
+* **Pitch:** `SURFACE` keeps spin and pace within reach of each other. The
+  engine alone makes a spinner on a day-five dust bowl six times as dangerous as
+  a quick, which a match of 40 wickets can't stand; here it is about 2.5 times.
+* **Time:** rain, bad light and changes of innings use up overs. A match that
+  runs out of time is a draw.
+
+`python -m tools.calibrate_fiveday --n 200` plays full matches with real cards
+(`--tempos` and `--plans` compare fixed choices). Measured on 220 matches a
+length, teams rated 74 to 90, all pitches:
+
+| Overs a day | 1st innings | Draws | Batting first wins* | Hundreds a match |
+|---|---|---|---|---|
+| 30 | 167 | 15% | 48% | 0.3 |
+| 40 | 212 | 15% | 50% | 0.5 |
+| 50 | 260 | 16% | 49% | 1.0 |
+| 60 | 291 | 15% | 47% | 1.5 |
+| 90 | 367 | 11% | 54% | 2.4 |
+
+*of matches with a winner. Percentages move by 3 or 4 points between samples of this size.
 
 Known gaps: the CLI's country XIs are picked by rating from
 `data/players.json`, which mixes men's and women's cards — pass a team file for

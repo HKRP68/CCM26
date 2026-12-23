@@ -2340,7 +2340,7 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
         if draft.get("mtest"):
             from services import mtest_rules
             from services.match_outcome import TYPE_MTEST
-            overs = 2 * mtest_rules.spec(draft["mtest"])["overs"]   # a side, both innings
+            overs = mtest_rules.side_overs(draft["mtest"])
             ball_format, odi_settings, match_type = "T20", None, TYPE_MTEST
         if ball_format == "ODI":
             # An ODI must be bowled out under the quota, so both XIs are
@@ -2472,7 +2472,10 @@ async def _launch_after_toss(context, q, draft, draft_id, decision, winner_side)
             unit_flow = "ball by ball"
         elif draft.get("mtest"):
             from handlers.letsplay import draft_format_label
+            from services import fiveday_rules
             fmt_label = draft_format_label(draft)
+            if fiveday_rules.is_fiveday(draft["mtest"]):
+                unit_flow = "spell by spell"
         # The toss-result edit is cosmetic. If Telegram rejects it (the message was
         # deleted, a network blip, an "unmodified" reply) the match must still start
         # — an unguarded edit here used to abort the launch AFTER the Match row had
@@ -2771,9 +2774,11 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
 
 
 async def _begin_test(context, chat_id, match, draft, conditions, pitch_type, *sides):
-    """Hand a saved /cmtest over to the Test play loop. ``sides``: bat, then bowl."""
+    """Hand a saved /cmtest or /ctest over to the Test play loop. ``sides``: bat,
+    then bowl."""
     from handlers import mtest_play
     from handlers.challenge import _side_team_id
+    from services import fiveday_rules
     from services.mtest_match import build_team
     crest = {draft.get(f"{side}_user_id"): _side_team_id(draft, side)
              for side in ("host", "target")}
@@ -2782,6 +2787,8 @@ async def _begin_test(context, chat_id, match, draft, conditions, pitch_type, *s
              for user, xi, name, code, emoji in sides]
     if teams[0]["code"] == teams[1]["code"]:
         teams[1]["code"] = teams[1]["code"][:3] + "2"
+    if fiveday_rules.is_fiveday(draft["mtest"]):
+        conditions = draft.get("conditions")            # only the ones the captains saw
     await _delete_setup_messages(context, chat_id, draft)
     await mtest_play.begin(
         context, match.id, draft["mtest"], teams, chat_id, pitch_type=pitch_type,
@@ -3008,7 +3015,8 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
+def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None, tag_for=None):
+    """The bowler picker. ``tag_for(player)`` may add a note to each button."""
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -3021,6 +3029,8 @@ def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
         left = cipl_match.overs_left(state, p)
         if cipl_match.odi_approach.is_odi(state):
             tag += " · " + cipl_match.odi_approach.bowler_workload(state, p).label
+        if tag_for:
+            tag += tag_for(p)
         row.append(button(f"{name} ({cipl_match.display_rating(p, 'bowl_rating')}) "
                           f"· {left} left{tag}", p["roster_id"]))
         if len(row) == 2:

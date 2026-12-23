@@ -20,7 +20,7 @@ from engine import match_random as random
 from engine.ball_outcome import calculate_outcome
 from services import ispl_engine
 from services import ispl_rules
-from services import mtest_rules
+from services import mtest_form, mtest_rules
 from engine.delivery_extras import extra_marker, extra_kind
 from engine.realism import integration as realism_integration
 from engine.sim.rng import SimRng, ENGINE_VERSION
@@ -273,13 +273,16 @@ def approach_context(state, bowler=None):
     bowl = bowler if bowler is not None else (state or {}).get("current_bowler")
     bowl = bowl or {}
     bpu = balls_per_unit(state)
-    stats = ((state or {}).get("bowl_stats") or {}).get(
+    # A Test's bowlers have their own stamina and rhythm (services.mtest_form),
+    # so the over's generic versions of both stand down.
+    test = mtest_rules.is_test(state)
+    stats = {} if test else ((state or {}).get("bowl_stats") or {}).get(
         str(bowl.get("roster_id")), {})
     return approach_modifiers.make_context(
         pitch=(state or {}).get("pitch_type"),
         phase=approach_phase(state),
         bowling_type=approach_bowling_type(bowl) if bowl else None,
-        bowler_over_index=bowling_spell_unit(state, bowl),
+        bowler_over_index=1 if test else bowling_spell_unit(state, bowl),
         partnership_overs=float((state or {}).get("partnership_balls") or 0) / max(1, bpu),
         # The batting side of "momentum" is now the tracked accumulator in
         # engine.momentum, applied per ball through _make_mpi_hook. Feeding the
@@ -2203,7 +2206,7 @@ def is_innings_over(state):
 # ════════════════════════════════════════════════════════════════════
 
 def _make_test_hook(state, striker, bowler, bowling_type):
-    """Ball age, tired legs and the draw fielders (``services.mtest_rules``)."""
+    """Ball age, form, stamina and the draw fielders (``services.mtest_rules``)."""
     if not mtest_rules.is_test(state):
         return None
     return _mult_hook(mtest_rules.multipliers(
@@ -2339,6 +2342,10 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     fielding_q = _fielding_quality(
         impact_player.active_players(state.get("bowl_xi")))
     bws = state["bowl_stats"].setdefault(bowler_rid, _new_bowl_stat())
+    if _test:
+        _style = bowl_adapted.get("bowling_type")
+        _over_cost = mtest_form.over_cost(
+            state, _style, approach_modifiers.is_spin(_style), bowl_app)
 
     # An over that stopped on a wicket for the batting captain to pick the new
     # batsman (see pause_on_wicket) carries on from where it stopped: same
@@ -2723,6 +2730,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # can respond to its own events, including after a wicket/resume.
             # Distinct from permanent settling and team-wide momentum/MPI.
             def confidence_hook(weights):
+                if _test:              # services.mtest_form has the Test's own
+                    return weights
                 weights = batter_confidence.apply(weights, bs)
                 return batter_confidence.rotate_after_long_innings(weights, bs["balls"], required_rr)
             # LetsPlay clutch amplifier — layered AFTER traits so trait deltas
@@ -2991,6 +3000,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         # through to the same dismissal/partnership handling as a legal one.
         dismissed = None
         wkts_before_ball = bws["wickets"]
+        # Read now: a run or a dismissal moves the pair about below.
+        _partner = state["batting_order"][state["non_striker_idx"]]
         if not illegal:
             free_hit = False
             # Hat-trick streak baseline — compared once the outcome is applied.
@@ -3210,6 +3221,13 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
 
         if not is_extra and otype != "wicket" and not batter_out:
             batter_confidence.record(bs, runs)
+        if _test and not illegal:
+            mtest_form.after_ball(
+                state, striker["roster_id"], _partner["roster_id"], bowler_rid, runs=runs,
+                out_rid=dismissed["roster_id"] if dismissed else None,
+                bowlers_wicket=bws["wickets"] > wkts_before_ball, off_bat=not is_extra,
+                beaten=oc.get("duel") == "beaten", dropped=bool(oc.get("dropped_catch")),
+                approach=bat_app, cost=_over_cost)
 
         _ball_out = bool(otype == "wicket" or batter_out)
         if oc.get("misfield") and bowl_p >= PRESSURE_CALLOUT:

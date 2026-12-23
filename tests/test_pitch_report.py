@@ -69,6 +69,30 @@ def test_report_contains_every_required_label_and_conclusion():
     assert conditions["best_toss_reason"] in text
 
 
+def test_a_five_day_test_gets_its_own_report():
+    from services import fiveday_rules
+    for pitch in PITCH_TYPES:
+        for period, words in (("Day", "Day Test, red ball · starts 10:30 AM"),
+                              ("Night", "Day-night Test, pink ball · starts 2:00 PM")):
+            text, c = build_pitch_report(pitch, rng=random.Random(5), day_night=period, test=True)
+            assert words in text
+            assert "Pitch: Fresh" in text
+            assert "Dew" not in text and "Outfield" not in text
+            call, reason = fiveday_rules.TOSS[pitch]
+            assert (c["best_toss"], c["best_toss_reason"]) == (call, reason)
+            assert reason in text and f"{call.upper()} first" in text
+    _, green = build_pitch_report("Green", rng=random.Random(5), test=True)
+    assert green["grass"] == "Heavy"
+
+
+def test_the_test_report_changes_nothing_for_other_matches():
+    for seed in range(30):
+        text, c = build_pitch_report("Even", rng=random.Random(seed))
+        again = generate_conditions("Even", rng=random.Random(seed))
+        assert {k: c[k] for k in again} == again
+        assert "Dew: " in text and "Outfield: " in text and "red ball" not in text
+
+
 def test_effectiveness_scores_in_range():
     for pitch in PITCH_TYPES:
         c = generate_conditions(pitch, rng=random.Random(11))

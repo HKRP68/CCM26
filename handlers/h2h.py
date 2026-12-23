@@ -139,6 +139,7 @@ async def h2h_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             lines.append("\n🤝 The series is level.")
 
+        from services.mtest_scorecard import saved_scores
         from services.rivalry_service import RIVALRY_THRESHOLD
         if len(matches) >= RIVALRY_THRESHOLD:
             lines.append("⚔️ <i>This is a rivalry — rounds and bonuses on "
@@ -157,7 +158,10 @@ async def h2h_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 icon = "🤝"
             margin = _margin_text(m)
             score = ""
-            if m.inn1_runs is not None and m.inn2_runs is not None:
+            innings = saved_scores(session, m)
+            if innings:
+                score = " · " + html.escape(" vs ".join(innings))
+            elif m.inn1_runs is not None and m.inn2_runs is not None:
                 score = (f" · {m.inn1_runs}/{m.inn1_wickets or 0}"
                          f" vs {m.inn2_runs}/{m.inn2_wickets or 0}")
             when = m.completed_at.strftime("%d %b") if m.completed_at else ""

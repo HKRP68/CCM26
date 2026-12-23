@@ -1,8 +1,9 @@
-"""Mini Test cards, drawn as an old hand-operated ground scoreboard.
+"""Test cards, drawn as an old hand-operated ground scoreboard.
 
-Painted timber boards, white lettering, numbers on tin plates. A red ball stands
-for each day and wears as the match goes on. A Grand Final swaps the green paint
-for black and gold and hangs the Mace on the board.
+Painted timber boards, white lettering, numbers on tin plates. A ball stands for
+each day and wears as the match goes on: red, or pink for a day-night Test. A
+Grand Final swaps the green paint for black and gold and hangs the Mace on the
+board.
 
 Drawn from archived data only, so ``/lsc`` can redraw a card at any time.
 """
@@ -20,13 +21,18 @@ FALLBACK = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 W, EDGE = 1600, 58
 DAYS = 5
-CHERRY, WORN, STITCH = (166, 22, 40), (112, 66, 50), (240, 226, 200)
+#: Leather new, leather old, seam.
+RED = (166, 22, 40), (112, 66, 50), (240, 226, 200)
+PINK = (232, 52, 124), (158, 92, 104), (30, 24, 30)
 TIN, DIGIT, BULB = (13, 16, 15), "#F8F5EA", "#FFC83A"
 
 GREEN = {"board": (19, 60, 46), "panel": (12, 41, 31), "line": (52, 98, 80),
          "paint": "#F4F1E6", "title": "#F4F1E6", "soft": "#A9C4B5", "win": (138, 20, 36), "edge": (236, 232, 218)}
 MACE = {"board": (33, 27, 20), "panel": (20, 16, 11), "line": (92, 74, 42),
         "paint": "#F6EEDB", "title": "#F3CC6C", "soft": "#BBA67C", "win": (138, 20, 36), "edge": (214, 170, 84)}
+#: The two sides when their own colours are missing, too dark or too alike, and a
+#: draw. Checked for colour-blind readers on both boards.
+SIDES, LEVEL = ((217, 130, 43), (57, 135, 229)), (214, 208, 188)
 
 
 # ── lettering ────────────────────────────────────────────────────────
@@ -125,12 +131,13 @@ def _plates(img, right, y, value, height, slots=0):
 
 
 @lru_cache(maxsize=32)
-def _ball(size, wear):
+def _ball(size, wear, pink=False):
     """A cricket ball, from shiny new (0) to scuffed (1)."""
     n, rng = size * 4, random.Random(int(wear * 100) + 3)
+    new, old, stitch = PINK if pink else RED
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    base = [a + (b - a) * wear for a, b in zip(CHERRY, WORN)]
+    base = [a + (b - a) * wear for a, b in zip(new, old)]
     for i in range(40):                                # shading, dark rim to lit side
         t = i / 39
         r, k = n * (0.5 - 0.42 * t), 0.45 + 0.75 * t ** 0.7
@@ -144,7 +151,7 @@ def _ball(size, wear):
     for _ in range(int(60 * wear)):
         x, y, r = rng.uniform(.14, .82) * n, rng.uniform(.14, .82) * n, rng.uniform(.006, .022) * n
         d.ellipse((x - r * 2, y - r, x + r * 2, y + r), fill=(196, 160, 128, 120))
-    seam = tuple(int(c * (1 - 0.25 * wear)) for c in STITCH)
+    seam = tuple(int(c * (1 - 0.25 * wear)) for c in stitch)
     seams = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     sd = ImageDraw.Draw(seams)
     for off in (-0.045, 0.0, 0.045):
@@ -222,11 +229,38 @@ def _crest(img, d, png, cx, cy, size, name, colour):
 
 
 def _rgb(value, default=(150, 158, 152)):
+    if isinstance(value, tuple):
+        return value
     value = str(value or "").lstrip("#")
     try:
         return tuple(int(value[i:i + 2], 16) for i in (0, 2, 4)) if len(value) == 6 else default
     except ValueError:
         return default
+
+
+def _lab(rgb):
+    """OKLab, where distance is how different two colours look."""
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+               for c in (v / 255 for v in rgb))
+    l, m, s = (max(0.0, v) ** (1 / 3) for v in (
+        0.4122 * r + 0.5363 * g + 0.0515 * b, 0.2119 * r + 0.6807 * g + 0.1074 * b,
+        0.0883 * r + 0.2817 * g + 0.6300 * b))
+    return (0.2105 * l + 0.7936 * m - 0.0041 * s, 1.9780 * l - 2.4286 * m + 0.4506 * s,
+            0.0259 * l + 0.7828 * m - 0.8087 * s)
+
+
+def _apart(a, b):
+    return 100 * sum((p - q) ** 2 for p, q in zip(_lab(a), _lab(b))) ** 0.5
+
+
+def _sides(visuals):
+    """One colour a side: their own when the two can be told apart on the board."""
+    own = [_rgb(visuals.get(f"colour{side}"), None) for side in (0, 1)]
+    board = GREEN["panel"]
+    if None in own or _apart(*own) < 18 or min(_apart(c, board) for c in own) < 22 or min(
+            _apart(c, LEVEL) for c in own) < 12:
+        return SIDES
+    return tuple(own)
 
 
 def _png(img):
@@ -235,10 +269,10 @@ def _png(img):
     return out.getvalue()
 
 
-def _sign(img, d, theme, final, title, line, logo_png=None):
+def _sign(img, d, theme, final, title, line, ball=None):
     """The painted name board across the top of every card."""
     x = EDGE + 6
-    if _picture(img, logo_png or _logo(), (x, 48, x + 150, 198)):
+    if _picture(img, _logo(), (x, 48, x + 150, 198)):
         x += 178
     _text(d, x, 98, title, 96, theme["title"], face="plate", width=W - x - 260)
     _text(d, x, 176, line, 42, theme["soft"], width=W - x - 260)
@@ -246,7 +280,7 @@ def _sign(img, d, theme, final, title, line, logo_png=None):
         mace = _mace(176)
         img.paste(mace, (W - EDGE - 80 - mace.width // 2, 40), mace)
     else:
-        ball = _ball(140, 0.0)
+        ball = ball or _ball(140, 0.0)
         img.paste(ball, (W - EDGE - 152, 53), ball)
     d.line((EDGE, 214, W - EDGE, 214), fill=theme["edge"], width=4)
 
@@ -267,8 +301,16 @@ def _score_note(inn):
     return "all out" if inn["all_out"] else f"for {inn['wickets']}"
 
 
+def _blank_note(p, side, turn, played):
+    """What a board says where there is no score."""
+    if not p.get("live"):
+        return "did not bat" if p["winner"] is None or p["forfeit"] else "not needed"
+    return "yet to bat" if turn == 0 and not played else ""
+
+
 def _scores(img, d, theme, p, visuals, y):
     """Two sides down, two innings across: the board itself."""
+    colours = _sides(visuals)
     _panel(d, (EDGE, y, W - EDGE, y + 474), theme)
     ends = (1130, 1500)
     for x, label in zip(ends, ("1st innings", "2nd innings")):
@@ -276,8 +318,8 @@ def _scores(img, d, theme, p, visuals, y):
     for side in (0, 1):
         top, name = y + 62 + side * 206, p["sides"][side]
         d.line((EDGE + 20, top, W - EDGE - 20, top), fill=theme["line"], width=2)
-        colour = visuals.get(f"colour{side}")
-        d.rectangle((EDGE + 2, top + 2, EDGE + 14, top + 203), fill=_rgb(colour))
+        colour = colours[side]
+        d.rectangle((EDGE + 2, top + 2, EDGE + 14, top + 203), fill=colour)
         _crest(img, d, visuals.get(f"logo{side}"), EDGE + 94, top + 103, 122, name, colour)
         _text(d, EDGE + 176, top + 90, name, 76, theme["paint"], width=630)
         won = p["winner"] == side
@@ -289,23 +331,26 @@ def _scores(img, d, theme, p, visuals, y):
                 inn = played[k]
                 _plates(img, end, top + 22, inn["runs"], 118, 3)
                 note = _score_note(inn) + f"  ({inn['overs']})" + ("  f/o" if inn["follow_on"] else "")
-                _text(d, end, top + 172, note, 36, theme["paint"], anchor="rm", width=330)
+                _text(d, end, top + 172, note, 36, BULB if inn.get("live") else theme["paint"],
+                      anchor="rm", width=330)
             else:
                 _plates(img, end, top + 22, "", 118, 3)
-                _text(d, end, top + 172, "did not bat" if p["winner"] is None or p["forfeit"] else "not needed",
-                      36, theme["soft"], anchor="rm")
+                _text(d, end, top + 172, _blank_note(p, side, k, played), 36, theme["soft"], anchor="rm")
     return y + 474
 
 
 def _verdict(img, d, theme, p, y):
-    drawn = p["winner"] is None
+    """The result on a painted plank, and under it how close it was."""
+    drawn, note = p["winner"] is None, p.get("note")
     fill = (233, 226, 203) if drawn else theme["win"]
-    ink = "#1B2A23" if drawn else "#FFF6E2"
-    d.rectangle((EDGE + 5, y + 7, W - EDGE + 5, y + 119), fill=(5, 12, 9))
-    d.rectangle((EDGE, y, W - EDGE, y + 112), fill=fill)
-    d.rectangle((EDGE + 8, y + 8, W - EDGE - 8, y + 104), outline=ink, width=2)
+    ink, height = "#1B2A23" if drawn else "#FFF6E2", 156 if note else 112
+    d.rectangle((EDGE + 5, y + 7, W - EDGE + 5, y + height + 7), fill=(5, 12, 9))
+    d.rectangle((EDGE, y, W - EDGE, y + height), fill=fill)
+    d.rectangle((EDGE + 8, y + 8, W - EDGE - 8, y + height - 8), outline=ink, width=2)
     _text(d, W / 2, y + 57, p["result"], 74, ink, face="plate", anchor="mm", width=W - 2 * EDGE - 70)
-    return y + 112
+    if note:
+        _text(d, W / 2, y + 121, note, 42, ink, anchor="mm", width=W - 2 * EDGE - 70)
+    return y + height
 
 
 def _best(img, d, theme, p, y):
@@ -337,15 +382,27 @@ def _best(img, d, theme, p, y):
     return y + height
 
 
-def _days(img, d, theme, p, y):
+def _marks(d, theme, cx, y, winners, colours):
+    """A painted dot for each session of a day, in the colour of who won it: empty
+    when it was shared, a dash when there was hardly any play."""
+    for k, winner in enumerate(winners):
+        x = cx + (k - (len(winners) - 1) / 2) * 34
+        if winner == "rain":
+            d.line((x - 9, y, x + 9, y), fill=theme["soft"], width=4)
+            continue
+        d.ellipse((x - 11, y - 11, x + 11, y + 11), outline=theme["soft"], width=2,
+                  fill=theme["panel"] if winner is None else colours[winner])
+
+
+def _days(img, d, theme, p, visuals, y):
     """A ball for each day, wearing as the match goes on."""
-    step = (W - 2 * EDGE) / DAYS
+    step, sessions = (W - 2 * EDGE) / DAYS, any(day.get("sessions") for day in p["days"])
     d.line((EDGE + step / 2, y + 62, W - EDGE - step / 2, y + 62), fill=theme["line"], width=4)
     for i in range(DAYS):
         cx = round(EDGE + step * (i + 0.5))
         day = p["days"][i] if i < len(p["days"]) else None
         if day:
-            ball = _ball(96, i / (DAYS - 1))
+            ball = _ball(96, i / (DAYS - 1), bool(p.get("pink")))
             img.paste(ball, (cx - 48, y + 14), ball)
         else:
             d.ellipse((cx - 34, y + 28, cx + 34, y + 96), fill=theme["panel"], outline=theme["line"], width=3)
@@ -353,7 +410,14 @@ def _days(img, d, theme, p, y):
         _text(d, cx, y + 138, f"Day {i + 1}", 36, theme["soft"], anchor="mm")
         _text(d, cx, y + 180, day["line"] if day else "No play", 44,
               BULB if last else theme["paint"] if day else theme["soft"], anchor="mm", width=step - 20)
-    return y + 206
+        if day and sessions:
+            _marks(d, theme, cx, y + 226, day.get("sessions") or (), _sides(visuals))
+    if sessions:
+        won = [w for day in p["days"] for w in day.get("sessions") or ()]
+        _text(d, W / 2, y + 268, f"Sessions won: {p['sides'][0]} {won.count(0)} · {p['sides'][1]} "
+              f"{won.count(1)} · shared {won.count(None)}", 36, theme["soft"], anchor="mm",
+              width=W - 2 * EDGE)
+    return y + (290 if sessions else 206)
 
 
 def _player(img, d, theme, p, visuals, y):
@@ -378,14 +442,118 @@ def poster(p, visuals=None):
     height = 238 + 474 + 112 + 420 + 206 + 236 + 5 * gap + 34
     if not p.get("potm_name"):
         height -= 236 + gap
+    height += 44 * bool(p.get("note")) + 84 * any(day.get("sessions") for day in p["days"])
     img, d, theme = _board(height, final)
-    _sign(img, d, theme, final, p["title"], p.get("mace") or p["place"])
+    _sign(img, d, theme, final, p["title"], p.get("mace") or p["place"],
+          _ball(140, 0.0, bool(p.get("pink"))))
     y = _scores(img, d, theme, p, visuals, 238) + gap
     y = _verdict(img, d, theme, p, y) + gap
     y = _best(img, d, theme, p, y) + gap
-    y = _days(img, d, theme, p, y) + gap
+    y = _days(img, d, theme, p, visuals, y) + gap
     if p.get("potm_name"):
         _player(img, d, theme, p, visuals, y)
+    return _png(img)
+
+
+# ── the board at Stumps ──────────────────────────────────────────────
+
+def _sessions(d, theme, p, visuals, y):
+    """The three sessions of the day, each under the colour of who won it."""
+    colours, gap, height = _sides(visuals), 24, 172
+    wide = (W - 2 * EDGE - 2 * gap) / 3
+    for k, s in enumerate(p["sessions"][:3]):
+        x = EDGE + k * (wide + gap)
+        _panel(d, (x, y, x + wide, y + height), theme)
+        d.rectangle((x + 2, y + 2, x + wide - 2, y + 14),
+                    fill=theme["line"] if s["winner"] is None else colours[s["winner"]])
+        _text(d, x + 24, y + 46, s["name"], 38, theme["soft"])
+        _text(d, x + wide - 24, y + 46, s["overs"], 34, theme["soft"], anchor="rm")
+        _text(d, x + 24, y + 94, s["score"], 54, theme["paint"], face="plate", width=wide - 48)
+        _text(d, x + 24, y + 146, s["verdict"], 36, theme["paint"], width=wide - 48)
+    return y + height
+
+
+def _pair(img, d, theme, p, y):
+    """Who is batting overnight, beside the best of the day."""
+    height, half = 232, (W - 2 * EDGE - 24) // 2
+    for k, (title, rows, foot) in enumerate(((p["crease_title"], p["crease"], p["crease_foot"]),
+                                             ("Best of the day", p["best"], p["best_foot"]))):
+        x = EDGE + k * (half + 24)
+        _panel(d, (x, y, x + half, y + height), theme)
+        _text(d, x + 26, y + 38, title, 38, BULB)
+        for i, (name, figure, small) in enumerate(rows[:2]):
+            mid = y + 94 + i * 54
+            _text(d, x + 26, mid + 2, name, 46, theme["paint"], width=half - 330)
+            _text(d, x + half - 158, mid, figure, 46, theme["paint"], face="plate", anchor="rm")
+            _text(d, x + half - 26, mid + 2, small, 32, theme["soft"], anchor="rm", width=118)
+        if rows:
+            _text(d, x + 26, y + height - 30, foot, 34, theme["soft"], width=half - 52)
+        else:
+            _text(d, x + 26, y + 122, foot, 46, theme["paint"], width=half - 52)
+    return y + height
+
+
+def _odds(d, theme, p, visuals, y):
+    """Who wins from here: one bar in three parts, every share written out."""
+    height, x0, x1 = 142, EDGE + 26, W - EDGE - 26
+    _panel(d, (EDGE, y, W - EDGE, y + height), theme)
+    colours = _sides(visuals)
+    parts = [(p["odds"][0], colours[0]), (p["odds"][1], LEVEL), (p["odds"][2], colours[1])]
+    names = (p["codes"][0], "Draw", p["codes"][1])
+    for (share, colour), name, anchor, x in zip(parts, names, "lmr", (x0, W / 2, x1)):
+        label = f"{name} {share}%"
+        size = _font("sign", 46, label.upper()).getlength(label.upper())
+        left = x if anchor == "l" else x - size / 2 - 20 if anchor == "m" else x - size - 40
+        d.ellipse((left, y + 30, left + 26, y + 56), fill=colour)
+        _text(d, left + 40, y + 45, label, 46, theme["paint"])
+    gap, shown = 8, [q for q in parts if q[0] > 0]
+    room, x = x1 - x0 - gap * (len(shown) - 1), float(x0)
+    for share, colour in shown:
+        end = x + room * share / 100
+        d.rounded_rectangle((round(x), y + 78, max(round(x) + 8, round(end)), y + 118), 8, fill=colour)
+        x = end + gap
+    return y + height
+
+
+def _sky(d, x, y, kind, ink):
+    """A little sun, cloud or shower, ``x`` being its middle."""
+    cloud = lambda dx, dy: [d.ellipse((x + a + dx, y + b + dy, x + a + dx + w, y + b + dy + w), fill=ink)
+                            for a, b, w in ((-26, -6, 26), (-12, -18, 32), (6, -6, 24))] + [
+        d.rectangle((x - 14 + dx, y + 4 + dy, x + 18 + dx, y + 19 + dy), fill=ink)]
+    if kind in ("sun", "part"):
+        dx, dy, r = (-12, -8, 11) if kind == "part" else (0, 0, 14)
+        for k in range(8):
+            a, b = ((1, 0), (.7, .7), (0, 1), (-.7, .7), (-1, 0), (-.7, -.7), (0, -1), (.7, -.7))[k]
+            d.line((x + dx + a * (r + 5), y + dy + b * (r + 5), x + dx + a * (r + 12), y + dy + b * (r + 12)),
+                   fill=BULB, width=4)
+        d.ellipse((x + dx - r, y + dy - r, x + dx + r, y + dy + r), fill=BULB)
+    if kind != "sun":
+        cloud(4 if kind == "part" else 0, 4 if kind == "part" else -4 if kind == "rain" else 0)
+    if kind == "rain":
+        for k in (-14, 0, 14):
+            d.line((x + k + 4, y + 20, x + k - 4, y + 32), fill="#7FB4E6", width=4)
+
+
+def stumps(p, visuals=None):
+    """The board at the end of a day. ``p`` is ``mtest_scorecard.stumps_payload``'s."""
+    visuals, final, gap = visuals or {}, bool(p.get("final")), 24
+    odds, rows = p.get("odds"), bool(p["sessions"])
+    height = (238 + 474 + 112 + 232 + 64 + 4 * gap + 40 + 44 * bool(p.get("note"))
+              + rows * (172 + gap) + bool(odds) * (142 + gap))
+    img, d, theme = _board(height, final)
+    _sign(img, d, theme, final, p["title"], p["place"],
+          _ball(140, (p["day"] - 1) / (DAYS - 1), bool(p.get("pink"))))
+    y = _scores(img, d, theme, p, visuals, 238) + gap
+    y = _verdict(img, d, theme, p, y) + gap
+    if rows:
+        y = _sessions(d, theme, p, visuals, y) + gap
+    y = _pair(img, d, theme, p, y) + gap
+    if odds:
+        y = _odds(d, theme, p, visuals, y) + gap
+    kind, tomorrow, clock = p["foot"]
+    _sky(d, EDGE + 40, y + 32, kind, theme["paint"])
+    _text(d, EDGE + 88, y + 34, tomorrow, 42, theme["paint"], width=880)
+    _text(d, W - EDGE - 10, y + 34, clock, 42, theme["soft"], anchor="rm", width=520)
     return _png(img)
 
 
@@ -395,7 +563,8 @@ ROW = 64
 
 
 def _innings_head(img, d, theme, p, visuals, name, line):
-    _sign(img, d, theme, bool(p.get("final")), p.get("board_title") or "CMU TEST", p["match_title"])
+    _sign(img, d, theme, bool(p.get("final")), p.get("board_title") or "CMU TEST", p["match_title"],
+          _ball(140, 0.0, bool(p.get("pink"))))
     colour = visuals.get("accent_hex")
     _panel(d, (EDGE, 236, W - EDGE, 420), theme)
     d.rectangle((EDGE + 2, 238, EDGE + 14, 418), fill=_rgb(colour))
@@ -474,7 +643,8 @@ def bowling(p, visuals=None):
     _innings_head(img, d, theme, p, visuals, p["team_name"], f"Bowling to {p['opponent_name']}")
     _score_plates(img, d, theme, p["opp_score"], f"{p['score_note']}  ({p['opp_overs']})")
     cols, y = (980, 1090, 1200, 1310, 1506), 442
-    _head_row(d, theme, y, "Bowler", zip(cols, ("Overs", "Dots", "Runs", "Wkts", "Econ")))
+    quiet, tidy = ("Mdns", "maidens") if p.get("fiveday") else ("Dots", "dots")
+    _head_row(d, theme, y, "Bowler", zip(cols, ("Overs", quiet, "Runs", "Wkts", "Econ")))
     y += 54
     best = min(rows, key=lambda r: (-r["wickets"], r["runs_conceded"]), default=None)
     for i, r in enumerate(rows):
@@ -484,9 +654,9 @@ def bowling(p, visuals=None):
         ink = BULB if lit else theme["paint"]
         end = EDGE + 26 + _text(d, EDGE + 26, mid, r["name"], 46, ink, width=420)
         for k in range(r["wickets"]):
-            ball = _ball(30, 0.0)
+            ball = _ball(30, 0.0, bool(p.get("pink")))
             img.paste(ball, (round(end + 20 + k * 35), mid - 17), ball)
-        for x, value in zip(cols, (r["overs"], r["dots"], r["runs_conceded"], r["wickets"],
+        for x, value in zip(cols, (r["overs"], r[tidy], r["runs_conceded"], r["wickets"],
                                    f"{r['economy']:.2f}")):
             wicket = x == cols[3]
             _text(d, x, mid, value, 46 if wicket else 44, ink if wicket else theme["paint"],

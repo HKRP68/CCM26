@@ -149,9 +149,9 @@ def test_no_scope_has_duplicates():
 UNPUBLISHED_ON_PURPOSE = {
     # In-match 3-Team Cricket controls, reached from the match's own cards.
     "3tcresume", "r3tc", "3tcend", "end3tc",
-    # The Mini Test Championship has one group slot, /mtest, whose help lists
-    # these. All are in /commands; the group menu is at its 100-entry limit.
-    "cmtest", "declare", "mtcrank", "mtcstats", "mtchonours",
+    # Test cricket has one group slot, /mtest, whose help lists these. All are
+    # in /commands; the group menu is at its 100-entry limit.
+    "ctest", "cmtest", "declare", "mtcrank", "mtcstats", "mtchonours",
     # Retired to make room for the game modes and the live league commands. All
     # are in /commands; the lobby controls are also on the lobby card and the
     # Lets Play Tournament views are buttons on /lpt.

@@ -26,7 +26,7 @@ botvsbot bvb botmatch spectate cmtours createtour cltour cltours cmulti
 auctionleague al rcpl rcplbid bid alplay simtolast alsim simset alresume skipplayer altrade
 unscramble u ju su lucky7 powerplay pp score21 s21 wordchase wc bluff mole
 cartel fantasy fl ipl160 16o iplsim 16-0ipl wsp wspbot wspb
-3tc threetc 3tcclassic mtest cmtest
+3tc threetc 3tcclassic test ctest mtest cmtest
 """.split())
 CONTINUE_COMMANDS = frozenset("""
 rcl resumecl resume r continue unpause playapp appmode playchat chatmode

@@ -8,7 +8,7 @@ import pytest
 from services import cipl_match as cm
 from services import mtest_forecast as F
 from services import mtest_match as M
-from services import mtest_rules as R
+from services import mtest_form, mtest_rules as R
 from tools.calibrate_mtest import bat_plan, bowl_plan, decide, make_xi, play
 
 
@@ -24,7 +24,7 @@ def fake_innings(state, runs, wickets=2, overs=None):
     view = M.start_innings(state)
     view["total_runs"], view["total_wickets"] = runs, wickets
     view["current_over"] = (overs or view["overs"]) + 1
-    M._close_innings(state)
+    M.close_innings(state)
 
 
 def over(state, bat="balanced", bowl="balanced"):
@@ -62,6 +62,25 @@ def test_declaring_hands_its_overs_to_the_last_innings():
     M.start_innings(state)
     over(state)
     assert not M.can_declare(state)                 # never in the last innings
+
+
+def test_nobody_declares_the_third_innings_while_behind():
+    """It could only lose by an innings, and /endmatch is there to give up."""
+    state = new("classic")
+    fake_innings(state, 40); fake_innings(state, 60)
+    view = M.start_innings(state)
+    over(state)
+    view["total_runs"] = 19
+    assert not M.can_declare(state)
+    with pytest.raises(ValueError, match="still trail by 1: .*endmatch"):
+        M.declare(state)
+    view["total_runs"] = 20                         # level: brave, but there is a match left
+    assert M.can_declare(state)
+    state = new("classic")
+    fake_innings(state, 60)
+    M.start_innings(state)
+    over(state)
+    assert M.can_declare(state)                     # behind in the second is a real tactic
 
 
 @pytest.mark.parametrize("enforce,order", [(True, [0, 1, 1, 0]), (False, [0, 1, 0, 1])])
@@ -121,7 +140,7 @@ def test_last_innings_results(score, wickets, draw, kind, winner, text):
         M.play_for_draw(state)
     view["total_runs"], view["total_wickets"] = score, wickets
     view["current_over"] = view["overs"] + 1
-    M._close_innings(state)
+    M.close_innings(state)
     r = state["result"]
     assert (r["kind"], r["winner"], r["text"]) == (kind, winner, text)
     assert M.is_completed(state) and state["view"] is None and M.actor_idx(state) is None
@@ -166,7 +185,8 @@ def test_wear_and_workload_carry_across_innings():
     fake_innings(state, 20, 5, overs=3)
     view = M.start_innings(state)                   # Alpha bat again, Beta bowl again
     assert R.wear(view) == pytest.approx(4 / 40)
-    assert view["mtest"]["bowl_before"][str(bowler["roster_id"])] == 6
+    # An innings off with the bat gives back half of what one over cost.
+    assert 80 < mtest_form.stamina(view, bowler["roster_id"]) < 100
     assert R.ball_state(view) == "new"              # a fresh ball every innings
 
 
@@ -191,7 +211,7 @@ def test_tired_players_and_draw_fields_change_the_odds():
     view["mtest"]["bat_before"][str(s["roster_id"])] = 60
     assert R.multipliers(view, s, b, False)["Wicket"] > fresh["Wicket"]
     view["mtest"]["bat_before"].clear()
-    view["mtest"]["bowl_before"][str(b["roster_id"])] = 60
+    view["mtest"]["stamina"][str(b["roster_id"])] = 15
     assert R.multipliers(view, s, b, False)["Wicket"] < fresh["Wicket"]
 
 
@@ -244,6 +264,18 @@ def test_forfeit_gives_the_match_to_the_other_captain():
     M.start_innings(state)
     M.forfeit(state, 0)
     assert state["result"]["winner"] == 1 and M.is_completed(state)
+    assert M.innings_played(state) == [], "not a ball was bowled"
+
+
+def test_a_forfeit_keeps_the_score_of_the_innings_it_cut_short():
+    state = new()
+    view = M.start_innings(state)
+    over(state)
+    runs, wickets = view["total_runs"], view["total_wickets"]
+    M.forfeit(state, 0)
+    (cut,) = M.innings_played(state)
+    assert (cut["runs"], cut["wickets"], cut["overs"]) == (runs, wickets, "1.0")
+    assert state["archive"] == [], "it counts for nothing"
 
 
 def test_an_ordinary_match_is_never_a_test():
@@ -267,5 +299,5 @@ def test_the_forecast_always_adds_up(fmt):
 
 
 def test_every_innings_of_every_format_has_a_forecast():
-    want = {f"{fmt}/{n}" for fmt in R.FORMATS for n in range(1, R.INNINGS + 1)}
+    want = {f"{fmt}/{n}" for fmt in (*R.FORMATS, "day") for n in range(1, R.INNINGS + 1)}
     assert set(F._table()) == want | {f"{fmt}/{R.INNINGS}d" for fmt in R.FORMATS}

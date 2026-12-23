@@ -3,6 +3,7 @@
     python -m tools.calibrate_mtest                    # every format
     python -m tools.calibrate_mtest --fmt mini --n 400
     python -m tools.calibrate_mtest --approaches       # is any one pick dominant?
+    python -m tools.calibrate_mtest --meters           # does reading the meters pay?
 
 The captains here attack with wickets in hand, declare on a safe lead and shut
 up shop when a chase has gone. They are not clever, only plausible, which is
@@ -38,8 +39,8 @@ def make_xi(rng, base, level):
     return xi
 
 
-def bat_plan(state, rng):
-    from services import mtest_match as M, mtest_rules as R
+def bat_plan(state, rng, *, reads=False):
+    from services import mtest_form as F, mtest_match as M, mtest_rules as R
     view = state["view"]
     if view["mtest"]["draw"]:
         return rng.choice(("defensive", "defensive", "rotate"))
@@ -51,8 +52,23 @@ def bat_plan(state, rng):
         # Spend the wickets over the overs: many in hand, little time, swing.
         mood = hand / max(1.0, left) * (1.0 if state["fmt"] == "mini" else 1.8) - 1.0
     mood += rng.uniform(-0.8, 0.8)
+    if reads:
+        # Play yourself in, then cash in.
+        pair = [F.confidence(view, view["batting_order"][view[k]]["roster_id"])
+                for k in ("striker_idx", "non_striker_idx")]
+        mood += (sum(pair) / 2 - 45) / 30
     return ("defensive" if mood < -1.3 else "rotate" if mood < -0.3 else
             "balanced" if mood < 0.6 else "aggressive" if mood < 1.7 else "ultra")
+
+
+def pick_bowler(state, rng, *, reads=False):
+    from services import cipl_match as cm, mtest_form as F
+    view = state["view"]
+    five = cm.eligible_bowlers(view)[:5]
+    if not reads:
+        return rng.choice(five)
+    return max(five, key=lambda p: min(60, F.stamina(view, p["roster_id"]))
+               + 0.4 * F.rhythm(view, p["roster_id"]) + rng.random())
 
 
 def bowl_plan(state, rng):
@@ -82,12 +98,14 @@ def decide(state, rng):
     return False
 
 
-def play(fmt, seed, *, fixed=None, trace=False):
-    """One match. ``fixed`` pins ``{team: approach}`` for the dominance test."""
+def play(fmt, seed, *, fixed=None, reader=None, trace=False):
+    """One match. ``fixed`` pins ``{(side, team): approach}`` for the dominance
+    test. ``reader`` is the team whose captain goes by the form meters: ``(team,
+    "bat" | "bowl" | "both")``."""
     logging.disable(logging.CRITICAL)
-    from services import cipl_match as cm, mtest_match as M, mtest_rules as R
+    from services import mtest_match as M, mtest_rules as R
     rng = random.Random(f"{fmt}/{seed}")
-    levels = [rng.randint(76, 90) for _ in range(2)] if not fixed else [83, 83]
+    levels = [rng.randint(76, 90) for _ in range(2)] if not (fixed or reader) else [83, 83]
     pitch = PITCHES[seed % len(PITCHES)]
     teams = [M.build_team(i + 1, i + 1, i + 1, f"Team {i}", make_xi(rng, 100 * i + 1, lv))
              for i, lv in enumerate(levels)]
@@ -104,8 +122,11 @@ def play(fmt, seed, *, fixed=None, trace=False):
         if trace:
             points.append((M.batting_idx(state), snapshot(state)))
         view = state["view"]
-        bowler = rng.choice(cm.eligible_bowlers(view)[:5])
-        bat = (fixed or {}).get(("bat", M.batting_idx(state))) or bat_plan(state, rng)
+        reads = {side: bool(reader) and reader[0] == idx and reader[1] in (side, "both")
+                 for side, idx in (("bat", M.batting_idx(state)), ("bowl", M.bowling_idx(state)))}
+        bowler = pick_bowler(state, rng, reads=reads["bowl"])
+        bat = (fixed or {}).get(("bat", M.batting_idx(state))) or bat_plan(
+            state, rng, reads=reads["bat"])
         if view["mtest"]["draw"] and bat not in R.DRAW_APPROACHES:
             bat = "defensive"
         bowl = (fixed or {}).get(("bowl", M.bowling_idx(state))) or bowl_plan(state, rng)
@@ -173,9 +194,20 @@ def approaches(fmt, n, workers):
     for side, keys in (("bat", BAT), ("bowl", BOWL)):
         for key in keys:
             games = run([(fmt, s, {"fixed": {(side, s % 2): key}}) for s in range(n)], workers)
-            won = sum(1.0 if g["winner"] == s % 2 else 0.5 if g["winner"] is None else 0
-                      for s, g in enumerate(games))
-            print(f"  {side:4} {key:10} {won / n:.0%}")
+            print(f"  {side:4} {key:10} {share(games):.0%}")
+
+
+def share(games):
+    """Share of the points taken by the side under test, team ``seed % 2``."""
+    return sum(1.0 if g["winner"] == s % 2 else 0.5 if g["winner"] is None else 0
+               for s, g in enumerate(games)) / len(games)
+
+
+def meters(fmt, n, workers):
+    """Win share of a captain who reads the form meters against one who doesn't."""
+    print(f"\n{fmt}: win share (draw = half) for a captain who reads the meters")
+    for side in ("bat", "bowl", "both"):
+        print(f"  {side:5} {share(run([(fmt, s, {'reader': (s % 2, side)}) for s in range(n)], workers)):.0%}")
 
 
 def main():
@@ -185,10 +217,13 @@ def main():
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--approaches", action="store_true")
+    ap.add_argument("--meters", action="store_true")
     a = ap.parse_args()
     for fmt in [a.fmt] if a.fmt else ("mini", "classic", "grand"):
         if a.approaches:
             approaches(fmt, a.n, a.workers)
+        elif a.meters:
+            meters(fmt, a.n, a.workers)
         else:
             report(fmt, run([(fmt, a.start + s, {}) for s in range(a.n)], a.workers))
 
