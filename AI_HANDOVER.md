@@ -74,6 +74,19 @@
 - **Regression:** the 98 test files mentioning mtest, mtc_, simulate_over, bowler_prompt, cipl_play or the guide, each run alone with its own SQLite file. Every failing test is in the earlier `main` list; no new ones. The whole suite was not rerun for this change.
 - **Next:** a pull request when the owner asks, then a staging match between two real accounts. Live Telegram is untested.
 
+## 2026-12-23 — 3TC graphics of its own: the night arena
+- Branch `claude/busy-heisenberg-7jyrf2`, from `main` at 737b606 (PR #679 merged). No pull request yet.
+- **Request.** 3TC should have graphics like `/cispl` has. A first version reused the ISPL street wall; the owner then asked for a **different theme, not the same as ISPL**. That version was dropped. Keep the three looks apart: ISPL is a painted street wall, Tests an old ground's board, 3TC a floodlit arena at night.
+- **What.**
+  - Live board on every over-by-over card: a run ring per side with the batting score in LED dots, a white mark at the score to beat, three side panels, what is needed, batters, bowlers, last over, and who bowls next (Classic: who is in the dugout). Strips for powerplay, last over, new leaders and the gold Super Over.
+  - A picture at every break, with the text and Start button under it.
+  - Innings cards and the final podium redrawn in the same look. These replace the old navy cards always, also on `/lastscorecard`; they do not depend on the switch.
+- **Switch.** Website → Scorecard settings → "3-Team Cricket Scoreboard" (`GameConfig.threetc_graphic_card`), **on by default**. Column added in `models.py`, `database.py`, `services/config_service.py`, `admin.py`, `templates/admin_scorecard_settings.html`.
+- **Files.** `services/threetc_theme.py` (new: colours, fonts, `Arena` drawing pieces). `services/threetc_card_image.py` (new: state to drawn values, live and break boards; bump `VERSION` when the drawing changes). `services/threetc_graphics.py` (rewritten: innings card, podium). `services/threetc_scorecard.py` (payload also carries `color`, `bats`, `bowls`, `fours`, `sixes`, `idx`; older archives draw without them). `handlers/threetc_play.py` (`_sync_view` puts `threetc_board` on the innings view; `_break_blocks`). `handlers/cipl_play.py` (`_threetc_picture_url`). `services/ispl_card_image.py`: `link`, `batter_rows` and `bowler_rows` split out so 3TC can use them, and `jpeg_for` hands views marked `"m": "threetc"` to 3TC. ISPL pictures are byte-identical (12 views compared). 3TC pictures travel by the ISPL signed link and sender, so a refused picture falls back to the text card in the same way.
+- **Tests.** New `tests/test_threetc_card_image.py` (22 pass). `python -m pytest --asyncio-mode=auto -q <file>` on 160 related files, each alone: 15 files have failures; those 15 were rerun on a clean `main` worktree and the same tests fail there. No new failures. `test_odi_engine_v2` is skipped in this container on both versions, so it checked nothing.
+- **Known limits.** Names in scripts the fonts lack (Hindi, Kannada) show as "Team 2" on the pictures; the text keeps the real name. Not checked in live Telegram.
+- **Next:** deploy, play one `/3tc` and one `/3tcclassic` in a test group, and check the picture stays through the picks and at each break. If plain cards appear, look in the logs for "ISPL picture refused" (shared sender) or "3TC card picture skipped".
+
 ## 2026-12-23 — ISPL has its own simulation engine
 - Branch `claude/ispl-competitive-179801960019355`, from `main` at a85bbbe (PR #678 merged). No pull request yet.
 - **Request.** Make the simulation better and matches more competitive; then: "ISPL should have own simulation engine".

@@ -83,6 +83,32 @@ def _fifty50_result(state):
     return None
 
 
+def batter_rows(state, names):
+    """``[name, runs, balls]`` for whoever is at the crease, striker first."""
+    out = []
+    for key in ("striker_idx", "non_striker_idx"):
+        if key == "non_striker_idx" and state.get("last_man"):
+            continue
+        player = state["batting_order"][state[key]]
+        rid = str(player["roster_id"])
+        row = (state.get("bat_stats") or {}).get(rid, {})
+        out.append([_latin(names.get(("bat", rid)) or player.get("name"), "Batter"),
+                    int(row.get("runs") or 0), int(row.get("balls") or 0)])
+    return out
+
+
+def bowler_rows(bowlers, names):
+    """``[name, overs, runs, wickets]`` for the last two who bowled."""
+    out = []
+    for entry in list(bowlers)[:2]:
+        row, rid = entry.get("stats") or {}, str(entry.get("roster_id"))
+        balls = int(row.get("balls") or 0)
+        out.append([_latin(names.get(("bowl", rid)) or entry.get("name"), "Bowler"),
+                    f"{balls // 6}.{balls % 6}" if balls % 6 else str(balls // 6),
+                    int(row.get("runs") or 0), int(row.get("wickets") or 0)])
+    return out
+
+
 def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), names=None):
     """The drawn values, JSON-safe. ``ask`` is the street call being offered.
 
@@ -97,22 +123,6 @@ def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), na
     bat = bat or DEFAULT_COLOURS[innings - 1]
     if not bowl or bowl == bat:
         bowl = next(c for c in DEFAULT_COLOURS if c != bat)
-    batters = []
-    for key in ("striker_idx", "non_striker_idx"):
-        if key == "non_striker_idx" and state.get("last_man"):
-            continue
-        player = state["batting_order"][state[key]]
-        rid = str(player["roster_id"])
-        row = (state.get("bat_stats") or {}).get(rid, {})
-        batters.append([_latin(names.get(("bat", rid)) or player.get("name"), "Batter"),
-                        int(row.get("runs") or 0), int(row.get("balls") or 0)])
-    attack = []
-    for entry in list(bowlers)[:2]:
-        row, rid = entry.get("stats") or {}, str(entry.get("roster_id"))
-        balls = int(row.get("balls") or 0)
-        attack.append([_latin(names.get(("bowl", rid)) or entry.get("name"), "Bowler"),
-                       f"{balls // 6}.{balls % 6}" if balls % 6 else str(balls // 6),
-                       int(row.get("runs") or 0), int(row.get("wickets") or 0)])
     chase = cm.chase(state)
     kind, power = _banner(state, ask)
     f50 = state.get("fifty50") or {}
@@ -123,7 +133,7 @@ def view_from_state(state, *, ask=None, win=None, projected=None, bowlers=(), na
         "bc": _latin(state.get("bowl_team_code") or state.get("bowl_team_name"), "BOWL"),
         "s": cm.format_score(state), "o": ispl_rules.current_over(state),
         "n": int(state.get("overs") or 10),
-        "bat": batters, "bowl": attack,
+        "bat": batter_rows(state, names), "bowl": bowler_rows(bowlers, names),
         "l": [str(x) for x in (state.get("last_over_timeline") or [])][:12] if over_runs else [],
         "lr": int(over_runs[-1]) if over_runs else 0,
         "w": win, "k": kind, "p": power, "q": bool(ask),
@@ -182,19 +192,24 @@ def note_refused(token):
     logger.warning("ISPL card picture refused every way; text card for %ss", RETRY_SECONDS)
 
 
+def link(view):
+    """The signed link naming a view, or None while it is being left alone."""
+    from services.match_broadcast import _webapp_host
+    token = encode(view)
+    if not _secret() or time.monotonic() < _refused.get(token, 0):
+        return None
+    return f"{_webapp_host() or ''}/ispl-card/{token}.jpg"
+
+
 def picture_url(state, **kwargs):
     """The link naming this over's scoreboard, or None to use the plain card."""
     if not ispl_rules.is_ispl(state) or not _secret():
         return None
     try:
         from services.config_service import get_ispl_graphic_card
-        from services.match_broadcast import _webapp_host
         if not get_ispl_graphic_card():
             return None
-        token = encode(view_from_state(state, **kwargs))
-        if time.monotonic() < _refused.get(token, 0):
-            return None
-        return f"{_webapp_host() or ''}/ispl-card/{token}.jpg"
+        return link(view_from_state(state, **kwargs))
     except Exception:
         logger.exception("ISPL card picture skipped")
         return None
@@ -500,9 +515,12 @@ def render(view):
 def jpeg_for(token):
     """The picture a signed link asks for, or None when the link is not ours."""
     view = decode(token)
-    if view is None or view.get("v") != VERSION:
+    if view is None:
         return None
-    return jpeg(view)
+    if view.get("m") == "threetc":      # 3TC shares the link, not the drawing
+        from services import threetc_card_image
+        return threetc_card_image.jpeg(view)
+    return jpeg(view) if view.get("v") == VERSION else None
 
 
 def jpeg(view):
