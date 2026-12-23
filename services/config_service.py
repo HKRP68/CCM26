@@ -78,6 +78,8 @@ DEFAULTS = {
     "scorecard_potm_card_inline": True,
     # Which cards /wpm and /cm post to the lobby chat on completion.
     "wpm_result_cards": "summary",
+    # The ISPL over-by-over scoreboard as a picture (services/ispl_card_image.py).
+    "ispl_graphic_card": False,
     # Maintenance mode
     "is_maintenance": False,
     "maintenance_message": None,
@@ -225,6 +227,7 @@ def get_match_style(session=None):
 # Module-level cache (refreshed when admin saves)
 _CACHE = {"data": None, "loaded_at": None}
 _CHEMISTRY_CACHE = {"data": None, "loaded_at": 0.0}
+_ISPL_CARD_CACHE = {"on": None, "loaded_at": 0.0}
 
 
 def get_chemistry_config():
@@ -242,6 +245,14 @@ def get_chemistry_config():
             ("chemistry_variety_target", "chemistry_variety_versions_json")
         }, loaded_at=now)
     return dict(_CHEMISTRY_CACHE["data"])
+
+
+def get_ispl_graphic_card():
+    """Whether ISPL cards carry the picture. A website change lands in 15s."""
+    now = monotonic()
+    if _ISPL_CARD_CACHE["on"] is None or now - _ISPL_CARD_CACHE["loaded_at"] >= 15:
+        _ISPL_CARD_CACHE.update(on=bool(_refresh().get("ispl_graphic_card")), loaded_at=now)
+    return _ISPL_CARD_CACHE["on"]
 
 
 def get_config(session=None, *, fresh=False, strict=False):
@@ -327,6 +338,7 @@ def save_config(session, updates, updated_by=None, allow_null=()):
     # Invalidate cache so next get_config re-reads
     _CACHE["data"] = None
     _CHEMISTRY_CACHE["data"] = None
+    _ISPL_CARD_CACHE["on"] = None
     return row
 
 

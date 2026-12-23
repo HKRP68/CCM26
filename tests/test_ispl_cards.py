@@ -56,7 +56,7 @@ class OverCardTests(unittest.TestCase):
             "over": 6, "target": 16, "over_runs": 21, "adjustment": 10,
             "met": True, "bowler": "Bowler Bob"}})
         text = " ".join(lines)
-        self.assertIn("50-50 OVER HIT", text)
+        self.assertIn("50-50 PASSED", text)
         self.assertIn("Bowler Bob", text)
         self.assertIn("21", text)
         self.assertIn("16", text)
@@ -68,7 +68,7 @@ class OverCardTests(unittest.TestCase):
             "over": 8, "target": 16, "over_runs": 12, "adjustment": -6,
             "met": False, "bowler": None}})
         text = " ".join(lines)
-        self.assertIn("50-50 OVER MISSED", text)
+        self.assertIn("50-50 FAILED", text)
         self.assertIn("-6", text)
 
     def test_a_maiden_fifty50_explains_why_nothing_changed(self):
@@ -76,7 +76,7 @@ class OverCardTests(unittest.TestCase):
             "over": 8, "target": 16, "over_runs": 0, "adjustment": 0,
             "met": False, "bowler": None}})
         text = " ".join(lines)
-        self.assertIn("50-50 OVER MISSED", text)
+        self.assertIn("50-50 FAILED", text)
         self.assertIn("no bonus, no penalty", text)
 
     def test_a_players_name_cannot_inject_html_into_the_card(self):
@@ -165,7 +165,7 @@ class EndToEndCardTests(unittest.TestCase):
         self.assertEqual(summary["fifty50"]["over_runs"], 21)
         self.assertEqual(summary["fifty50"]["adjustment"], 10)
         card = self._rendered(st, summary)
-        self.assertIn("50-50 OVER HIT", card)
+        self.assertIn("50-50 PASSED", card)
         self.assertIn("+10", card)
         self.assertIn("Bwl1", card)
 

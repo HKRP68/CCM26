@@ -899,6 +899,10 @@ the street rules sit on top.
 | `/isplstats [board\|mine\|<player>]` | The street leaderboards: nines, 50-50 overs defended, tape-ball spells |
 | `/ispltour [@user]` | An official ISPL tournament fixture (`/ispltourtable` for the standings) |
 
+**Street scoreboard.** An admin can turn on a picture scoreboard for ISPL matches
+(website → Scorecard settings). Tape-ball, 50-50 and power-play overs each get
+their own banner; the buttons work the same.
+
 Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
 
 ### The 50-50 over
