@@ -882,7 +882,7 @@ admins.
 
 
 ## 🎾 29. ISPL Street Cricket (T10)
-<!-- topic: ispl isplbot cispl isplrank street streetcricket tapeball fifty50 -->
+<!-- topic: ispl isplbot cispl isplrank isplstats street streetcricket tapeball fifty50 -->
 
 Ten overs a side, two overs a bowler, and three special overs that exist in no
 other CMU format. Same roster, same Approach game, same cards as `/letsplay` —
@@ -894,8 +894,9 @@ the street rules sit on top.
 | `/isplbot [chat\|app]` | ISPL T10 against the AI captain — unranked practice |
 | `/cispl [@user]` | The **franchise** league — pick a street franchise, pick your XI from its squad |
 | `/isplrank [@user\|board]` | Your street-cricket ladder card, or the season's table |
+| `/isplstats [board\|mine\|<player>]` | The street leaderboards: nines, 50-50 overs defended, tape-ball spells |
 
-Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`.
+Aliases: `/streetcricket`, `/isplb`, `/challengeISPL`, `/streetrank`, `/streetstats`.
 
 ### The 50-50 over
 
@@ -1009,6 +1010,25 @@ A **forced** over-8 50-50 does not count towards your 50-50 record. It is
 compulsory when you decline, so crediting it would be crediting you for a
 decision the rulebook made.
 
+### The street boards — `/isplstats`
+
+Street cricket produces three things an ordinary scorecard has no column for,
+so each gets a board. They are about **cricketers**, not captains, and every
+completed ISPL match feeds them — practice included, because a nine is a nine
+whoever was in the other dugout.
+
+| | |
+|---|---|
+| `/isplstats` | 9️⃣ **Street runs** — who has hit the most balls into the crowd |
+| `/isplstats fifty50` | 🎲 **50-50 overs defended** — bowlers who held the batting side under the target |
+| `/isplstats tape` | 🎾 **Tape-ball specialists** — ranked on wickets, then on runs conceded |
+| `/isplstats mine` | Any board, narrowed to your own squads |
+| `/isplstats <player>` | One cricketer's whole street record |
+
+The 50-50 board ranks on **how many** overs a bowler defended, not on a
+percentage: defending your only one proves nothing. The tape board shows runs
+per tape-ball over beside the wickets.
+
 ### Playing one
 
 ```
@@ -1017,6 +1037,7 @@ decision the rulebook made.
 /cispl @friend    ← or as street franchises, with their squads
 /sim ISPL         ← the whole match at once, the AI making every street call
 /isplrank         ← where you stand on the street ladder
+/isplstats        ← who is actually good at the street game
 ```
 
 Per over you answer: your bowler → tape ball? → bowling plan → power-play? →

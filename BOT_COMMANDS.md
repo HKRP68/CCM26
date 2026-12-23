@@ -273,6 +273,7 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/ispl` | `/streetcricket` | **ISPL street cricket T10** — 10 overs, 2 an over per bowler, with the 50-50 over, 1-2 tape-ball overs, 9 street runs and your own power-play. Challenge a player with your own roster |
 | `/isplbot` | `/isplb` | Unranked ISPL street-cricket practice vs the bot — `/isplbot chat` plays it here, `/isplbot app` in the Mini App |
 | `/isplrank` | `/streetrank` · `/isplladder` | **The ISPL street ladder** — your street rating, division, nines and 50-50 record. `/isplrank board` shows the season's table, `/isplrank @user` somebody else's card. A street T10 is a different game, so it has a ladder of its own; an ISPL match rates on this **and** on `/rank` |
+| `/isplstats` | `/streetstats` · `/ispl9` | **The street leaderboards** — nines hit, 50-50 overs defended and tape-ball specialists. `/isplstats tape`, `/isplstats fifty50`, `/isplstats mine` for your own squads, or `/isplstats <player>` for one cricketer's street record |
 | `/ciplbot` | `/ciplb` `/challengeiplbot` | Unranked league practice vs the bot — add `chat` or `app` (e.g. `/ciplbot bbl app`) to choose where it is played; pick your new batsman after a wicket |
 | `/botvsbot` | `/bvb` | Configure a bot-versus-bot match |
 | `/botmatch` | `/spectate` | Spectate a bot-versus-bot match |
@@ -933,6 +934,7 @@ Everything in `<angle brackets>` is yours to fill in. Everything in
 | `/cispl` *(reply to a user, or `/cispl @username`)* — ISPL franchise match, always 10 overs | `/cispl` · `/cispl @rahul` |
 | `/isplbot [chat\|app]` | `/isplbot app` |
 | `/isplrank [@user\|board]` | `/isplrank` · `/isplrank board` |
+| `/isplstats [board\|mine\|<player>]` | `/isplstats tape` · `/isplstats mine` |
 | `/lpmulti AI [overs] [chat\|app]` | `/lpmulti AI` · `/lpm AI 10` |
 | `/lpmulti [overs] @username` *(or reply)* | `/lpmulti @rahul` |
 | `/ciplbot [league] [chat\|app]` | `/ciplbot ipl app` |
@@ -1406,6 +1408,7 @@ admin panel, but the commands are not registered.
 | `/isplb` | `/isplbot` |
 | `/streetcricket` | `/ispl` |
 | `/streetrank`, `/isplladder` | `/isplrank` |
+| `/streetstats`, `/ispl9` | `/isplstats` |
 | `/challengeispl` | `/cispl` |
 | `/lm` | `/lastmatch` |
 | `/lp` | `/letsplay` |

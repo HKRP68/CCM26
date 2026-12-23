@@ -6713,3 +6713,133 @@ same place `ispl_rank_service.apply_result` is called in `post_match.py`,
 reading `inn1_bat_stats` / `bat_stats` (nines are already on each batter's stat
 as `nines`) and `inn1_fifty50` / `fifty50` (which name the challenged bowler as
 `bowler_rid` / `bowler_name`) and `inn1_tape_overs` / `tape_overs`.
+
+---
+
+## 2026-12-23 — ISPL Phase 4: the street boards `/isplstats`
+
+### Completed
+
+**Phase 4 is done.** `/isplstats` (aliases `/streetstats`, `/ispl9`) gives three
+leaderboards over the street figures no ordinary scorecard records, with
+inline tabs to switch between them:
+
+- **9️⃣ Street runs** — ranked on nines hit.
+- **🎲 50-50 overs defended** — ranked on **how many** a bowler defended, *not*
+  on a percentage. Defending your only 50-50 puts you on 100% and proves
+  nothing; having done it repeatedly is the achievement.
+- **🎾 Tape-ball specialists** — ranked on wickets, then on runs conceded, with
+  runs per tape-ball over shown.
+
+Plus `/isplstats mine` (your own squads only) and `/isplstats <player>` (one
+cricketer's whole street record).
+
+### The gap this phase had to close first
+
+The street figures **cannot be recovered from a finished scorecard**:
+
+- A nine is not a six and is counted separately (`bat_stats[...]["nines"]`), so
+  it was already there.
+- But `tape_overs` on the match state is a list of over **numbers** with no
+  record of **whose** overs they were — so a tape-ball specialist board was
+  impossible from stored data.
+- And nothing anywhere recorded that a bowler was challenged into the 50-50
+  over and held the batting side under the target, which is the hardest thing
+  in the format.
+
+So `_new_bowl_stat()` in **both** engines gained five keys —`tape_overs`,
+`tape_runs`, `tape_wickets`, `fifty50_bowled`, `fifty50_defended` — accumulated
+as the over is bowled, which is the only moment the bowler is known. They are 0
+in every other format. `ispl_rules.is_tape_over(state, over)` was added for the
+check.
+
+Note: the 50-50 credit goes to **whoever actually bowled the over**, challenged
+or not. On a forced over 8 the batting captain never named a bowler, so the
+record has to come from who held the ball.
+
+### Storage
+
+`models.IsplPlayerStat` (`ispl_player_stats`) — one row per cricketer per
+completed ISPL match, with a `UniqueConstraint(match_id, player_id)` so a
+replayed completion updates rather than doubles. A **sibling** of
+`PlayerMatchStats` rather than columns on it, because that table is written for
+every match of every mode and these columns would be zero in all but the ISPL
+handful. No migration script: `database._create_missing_tables()` creates it.
+
+`ispl_stats_service.collect` reuses `player_stats_service._build_lookup` /
+`_rid_key` / `valid_stat_lookups` — the same roster-id → `Player.id` mapping the
+career-stats writer uses — so a street row always points at the real card. A
+cricketer with **no** street figure is left out, so an ordinary ISPL match
+writes a handful of rows rather than twenty-two, and every board's match count
+means "matches with a street figure".
+
+**Recorded for every completed ISPL match, practice included** — written
+*outside* the human-vs-human ranked branch in `post_match.py` on purpose. The
+ladder is about captains; these boards are about players, and a nine is a nine
+whoever was in the other dugout.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `models.py` | **New** `IsplPlayerStat`. |
+| `services/ispl_stats_service.py` | **New.** `collect`, `record_match`, `board`, `player_card`, `tape_economy`, `fifty50_rate`. |
+| `handlers/isplstats.py` | **New.** The three boards, the tabs, the player card. |
+| `services/ispl_rules.py` | **New** `is_tape_over(state, over)`. |
+| `services/cipl_match.py` | Five street keys on `_new_bowl_stat()`; the tape spell and the 50-50 credited at the end of the over. |
+| `services/sim_match.py` | The same five keys and the same two credits, plus an `over_bowler_wkts_before` snapshot (the innings wicket count includes run-outs at the other end). |
+| `services/post_match.py` | Calls `ispl_stats_service.record_match` for every completed ISPL match that counts for stats. |
+| `bot.py` | `CommandHandler(["isplstats", "streetstats", "ispl9"], ...)` + `CallbackQueryHandler(pattern=r"^isplst_")`. Again **not** published to the slash menu (the ceiling problem). |
+| `tests/test_ispl_stats.py` | **New**, 38 tests. |
+| `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` (+ rebuilt PDF) | `/isplstats` rows and a "The street boards" section. |
+
+### A note on the test fixture
+
+`tests/test_ispl_stats.py` builds its own **in-memory** engine and sessionmaker
+(`Base.metadata.create_all`, the pattern `tests/test_admin_bulk_rewards.py`
+uses) rather than repointing `database`'s global engine. The first draft set
+`DATABASE_URL` and reloaded `database` per class, which (a) broke every class
+after the first, because the earlier sessions were bound to a database that no
+longer existed, and (b) would have been one more source of the cross-suite
+pollution CLAUDE.md warns about. Every service here takes a session as an
+argument, so nothing needs patching.
+
+### Test results
+
+```
+pytest tests/test_ispl_stats.py --asyncio-mode=auto                     → 38 passed
+pytest tests/test_ispl_*.py + sim/cipl/bot-flow/saved/stall/guide/rank  → 495 passed
+pytest the nine scorecard suites                                        → 223 passed
+pytest tests/test_match_guide.py                                        → 9 passed
+```
+
+End-to-end on a throwaway sqlite DB: two captains, six cricketers, one
+completed match with nines in innings 1, a tape spell in innings 1 and a 50-50
+in innings 2 → 2 rows written (the cricketer with no street figure correctly
+left out), a second `record_match` wrote 2 again rather than 4, all three boards
+ordered correctly, `mine` filtered to one captain, and the player card summed
+both innings.
+
+### Known bugs (pre-existing, NOT this session's)
+
+Unchanged — see the Phase 3 entry for the list of seven and how each was
+verified at `a05be7b` in a `git worktree`.
+
+### The exact next implementation step
+
+**Phase 5 — ISPL tournaments (`/ispltour`) and the Monthly Street Cricket
+Championship.** The repository already has a full tournament system; the
+question is whether ISPL needs its own command or whether an existing
+tournament can be *created as* an ISPL tournament. Start by reading
+`handlers/tournament*.py` and `services/tournament_*.py` for how a tournament's
+format is chosen at creation (the admin panel already offers T20, List A, T10
+and a custom 1-50 — see the `tournament_overs` handling at
+`handlers/cipl_play.py:2301`), and check whether adding `"ISPL"` there is enough
+to make every fixture a street match. **If it is, `/ispltour` should be a thin
+view over the existing system rather than a parallel one** — the street rules
+already ride on the match state, and `handlers/cipl_play.py`'s
+`_street_match(draft)` reads the draft, so a tournament draft carrying an ISPL
+league key would already play street cricket today. Verify that before building
+anything. The Monthly Street Cricket Championship then wants
+`services/season_service.py` (the monthly season the street ladder already
+uses) rather than a new scheduler.

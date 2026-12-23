@@ -341,6 +341,12 @@ def is_fifty50_over(state, over_1based=None) -> bool:
     return fifty50_over_of(state) == over
 
 
+def is_tape_over(state, over_1based=None) -> bool:
+    """True when ``over`` is bowled with the tape ball (§59a)."""
+    over = current_over(state) if over_1based is None else int(over_1based)
+    return over in ((state or {}).get("tape_overs") or [])
+
+
 def tape_overs_used(state) -> int:
     return len((state or {}).get("tape_overs") or [])
 

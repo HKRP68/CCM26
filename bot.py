@@ -2325,6 +2325,13 @@ def main():
         from handlers.isplrank import isplrank_handler
         app.add_handler(CommandHandler(
             ["isplrank", "streetrank", "isplladder"], isplrank_handler))
+        # /isplstats — the street leaderboards (nines, 50-50 overs defended,
+        # tape-ball spells). Its tabs use the ``isplst_`` prefix.
+        from handlers.isplstats import isplstats_handler, isplstats_callback
+        app.add_handler(CommandHandler(
+            ["isplstats", "streetstats", "ispl9"], isplstats_handler))
+        app.add_handler(CallbackQueryHandler(isplstats_callback,
+                                             pattern=r"^isplst_"))
         # /lpmulti — your roster vs a Challenge League team (AI or a user).
         # Its pickers use the ``lpm_`` prefix (clear of /letsplay's ``lp_``).
         from handlers.lpmulti import lpmulti_handler, lpmulti_callback

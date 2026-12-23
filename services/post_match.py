@@ -146,6 +146,21 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                 if street.get("rated") or street.get("reason") != "not an ISPL match":
                     summary["ispl_rank"] = street
 
+            # The per-cricketer street figures (nines, tape-ball spells, 50-50
+            # overs defended) are recorded for EVERY completed ISPL match,
+            # practice included: a nine is a nine whoever was in the other
+            # dugout, and these boards are about players, not about the ladder.
+            # Written outside the ranked branch above for that reason.
+            if count_result:
+                try:
+                    from services import ispl_stats_service
+                    written = ispl_stats_service.record_match(session, match, state)
+                    if written:
+                        summary["ispl_stats"] = {"players": written}
+                except Exception:
+                    logger.exception("ispl stats: recording match %s failed",
+                                     match.id)
+
             row.rated = bool((summary["ranked"] or {}).get("rated"))
             if row.rated:
                 from models import User

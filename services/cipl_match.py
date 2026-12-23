@@ -758,7 +758,17 @@ def _new_bowl_stat():
             "this_over_balls": 0, "this_over_runs": 0, "maidens": 0,
             # Wickets this bowler took in their own most recent over — the
             # rhythm half of the approach momentum rule.
-            "last_over_wickets": 0}
+            "last_over_wickets": 0,
+            # ── ISPL street figures (zero in every other format) ──
+            # Which of this bowler's overs were bowled with the tape ball, and
+            # what they cost: `tape_overs` on the state records WHICH overs
+            # carried it but not whose they were, so the only place to record
+            # that is here, as the over is bowled. The 50-50 pair is the same:
+            # a bowler who is challenged and holds the batting side under the
+            # target has done the hardest thing in the format, and nothing else
+            # in the scorecard would show it.
+            "tape_overs": 0, "tape_runs": 0, "tape_wickets": 0,
+            "fifty50_bowled": 0, "fifty50_defended": 0}
 
 
 def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
@@ -3206,6 +3216,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             _f50["adjustment"] = _applied
             _f50["met"] = ispl_rules.fifty50_target_met(over_runs, _target)
             state["fifty50"] = _f50
+            # Credit the bowler who actually bowled it, challenged or not: on a
+            # forced over 8 the batting captain never named one, so the record
+            # has to come from who held the ball.
+            bws["fifty50_bowled"] = bws.get("fifty50_bowled", 0) + 1
+            if not _f50["met"]:
+                bws["fifty50_defended"] = bws.get("fifty50_defended", 0) + 1
             # The per-over series has to keep summing to the team total (the
             # power-play tally and the second-innings comparison both read it),
             # so the swing lands on this over's entry. ``over_runs`` itself is
@@ -3219,6 +3235,11 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
     # combination's carry is resolved now that the over's result is known — it
     # lands on the next over through approach_context(). Both are cleared and
     # re-set every over, so nothing leaks past the over that earned it.
+    if _ispl and over_completed and ispl_rules.is_tape_over(state):
+        bws["tape_overs"] = bws.get("tape_overs", 0) + 1
+        bws["tape_runs"] = bws.get("tape_runs", 0) + over_runs
+        bws["tape_wickets"] = bws.get("tape_wickets", 0) + (
+            bws["wickets"] - bowl_wkts_before)
     bws["last_over_wickets"] = bws["wickets"] - bowl_wkts_before
     approach_carry = approach_modifiers.combo_carry(
         bat_app, bowl_app, over_runs, over_wkts) if over_completed else None

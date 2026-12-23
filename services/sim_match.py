@@ -168,7 +168,11 @@ def _new_bat_stat():
 
 
 def _new_bowl_stat():
-    return {"balls": 0, "runs": 0, "wickets": 0, "maidens": 0}
+    # The four ISPL figures stay 0 in every other format. See the same keys in
+    # services/cipl_match._new_bowl_stat for why they are recorded per bowler.
+    return {"balls": 0, "runs": 0, "wickets": 0, "maidens": 0,
+            "tape_overs": 0, "tape_runs": 0, "tape_wickets": 0,
+            "fifty50_bowled": 0, "fifty50_defended": 0}
 
 
 def _eligible_bowlers(bowling_xi):
@@ -669,6 +673,9 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
         tape_hook = ispl_rules.tape_ball_weight_hook() if tape_this_over else None
 
         over_bowler_runs = 0
+        # Snapshotted so a tape-ball over can report the bowler's OWN wickets
+        # in it: the innings wicket count includes run-outs at the other end.
+        over_bowler_wkts_before = bw.get("wickets", 0)
         over_had_extra = False
         balls_this_over = 0
         over_timeline = []
@@ -1027,8 +1034,18 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                         "met": ispl_rules.fifty50_target_met(
                             _f50_over_runs, _f50_target)})
                     street["fifty50"] = _f50
+                    # Credit whoever actually bowled it — on a forced over 8
+                    # the batting captain never named anybody.
+                    bw["fifty50_bowled"] = bw.get("fifty50_bowled", 0) + 1
+                    if not _f50["met"]:
+                        bw["fifty50_defended"] = bw.get("fifty50_defended", 0) + 1
                     if target is not None and total_runs >= target:
                         chased = True
+            if tape_this_over:
+                bw["tape_overs"] = bw.get("tape_overs", 0) + 1
+                bw["tape_runs"] = bw.get("tape_runs", 0) + over_bowler_runs
+                bw["tape_wickets"] = bw.get("tape_wickets", 0) + (
+                    bw.get("wickets", 0) - over_bowler_wkts_before)
             _record_over_summary(over_idx + 1, last_bowler_name, over_timeline, legal_balls)
             striker_i, non_striker_i = non_striker_i, striker_i
             if drama is not None:

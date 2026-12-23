@@ -6617,3 +6617,54 @@ class IsplLadder(Base):
     fifty50_called = Column(Integer, nullable=False, default=0)
     fifty50_won = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class IsplPlayerStat(Base):
+    """One cricketer's street figures in one completed ISPL match.
+
+    A sibling of ``PlayerMatchStats`` rather than extra columns on it: that
+    table is written for every match of every mode, and these five columns
+    would be zero in all but the ISPL handful. Here they are the whole point.
+
+    What the ordinary scorecard cannot show:
+
+    * ``nines`` — street runs, which are *not* sixes and must not be counted as
+      them (see ``services/ispl_rules.maybe_upgrade_six_to_nine``).
+    * the tape-ball spell — ``tape_overs`` is a list of over NUMBERS on the
+      match state, with no record of whose overs they were, so the only place
+      the bowler can be identified is as the over is bowled.
+    * ``fifty50_defended`` — a bowler challenged (or forced) into the 50-50 over
+      who holds the batting side under the target has done the hardest thing in
+      the format, and nothing in a normal bowling analysis would say so.
+
+    ``user_id`` is the captain who fielded them, so a board can be filtered to
+    one player's own squads. Written by ``services/ispl_stats_service.py``.
+    """
+    __tablename__ = "ispl_player_stats"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    player_id = Column(Integer, ForeignKey("players.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+
+    # Batting
+    nines = Column(Integer, nullable=False, default=0)
+    bat_runs = Column(Integer, nullable=False, default=0)
+    bat_balls = Column(Integer, nullable=False, default=0)
+    bat_fours = Column(Integer, nullable=False, default=0)
+    bat_sixes = Column(Integer, nullable=False, default=0)
+
+    # Bowling — the street spells
+    tape_overs = Column(Integer, nullable=False, default=0)
+    tape_runs = Column(Integer, nullable=False, default=0)
+    tape_wickets = Column(Integer, nullable=False, default=0)
+    fifty50_bowled = Column(Integer, nullable=False, default=0)
+    fifty50_defended = Column(Integer, nullable=False, default=0)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "player_id", name="uq_ispl_player_match"),
+        Index("ix_ispl_player_nines", "player_id", "nines"),
+    )
