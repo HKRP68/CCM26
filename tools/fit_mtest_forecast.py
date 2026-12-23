@@ -1,0 +1,98 @@
+"""Fit ``config/mtest_forecast.json`` from simulated Mini Tests, then check it.
+
+    python -m tools.fit_mtest_forecast --mini 1500 --classic 500 --grand 300
+
+One small softmax model per format, innings and "draw called". A fifth of the
+matches never see the fit; the calibration table printed at the end is theirs.
+"""
+
+import argparse
+import json
+from collections import defaultdict
+
+import numpy as np
+
+from services import mtest_forecast as F
+from tools.calibrate_mtest import run
+
+
+def points(games):
+    """Every over of every match as ``key -> [(inputs, outcome)]``."""
+    out = defaultdict(list)
+    for g in games:
+        for batting, (key, x) in g["points"]:
+            result = 1 if g["winner"] is None else 0 if g["winner"] == batting else 2
+            out[key].append((x, result))
+    return out
+
+
+def fit_one(rows, ridge=2.0, steps=60):
+    """Multinomial logistic regression by damped Newton steps."""
+    x = np.array([r[0] for r in rows])
+    y = np.eye(3)[[r[1] for r in rows]]
+    n, d = x.shape
+    w = np.zeros((3, d))
+    penalty = np.full(d, ridge)
+    penalty[0] = 0.01
+    for _ in range(steps):
+        z = x @ w.T
+        p = np.exp(z - z.max(1, keepdims=True))
+        p /= p.sum(1, keepdims=True)
+        moved = 0.0
+        for k in range(3):
+            grad = x.T @ (p[:, k] - y[:, k]) + penalty * w[k]
+            curve = (x * (p[:, k] * (1 - p[:, k]))[:, None]).T @ x + np.diag(penalty + 1e-6)
+            step = 0.5 * np.linalg.solve(curve, grad)
+            w[k] -= step
+            moved = max(moved, float(np.abs(step).max()))
+        if moved < 1e-4:
+            break
+    return [[round(float(v), 4) for v in row] for row in w]
+
+
+def check(models, held):
+    """Calibration of the held-out matches in five bands, worst gap first."""
+    bands = defaultdict(lambda: [0, 0.0, 0])
+    for key, rows in held.items():
+        if key not in models:
+            continue
+        for x, result in rows:
+            for k, p in enumerate(F.softmax(models[key], x)):
+                if k == 0 and key.endswith("d"):
+                    continue
+                b = bands[(key.split("/")[0], ("win", "draw", "loss")[k], min(4, int(p * 5)))]
+                b[0] += 1; b[1] += p; b[2] += result == k
+    worst = 0.0
+    for (fmt, what, band), (n, said, was) in sorted(bands.items()):
+        gap = 100 * (said - was) / n
+        flag = ""
+        if n >= 400:
+            worst = max(worst, abs(gap)); flag = "  <--" if abs(gap) > 7 else ""
+        print(f"  {fmt:8}{what:5}{band * 20:3}-{band * 20 + 20:<4} n={n:<6} "
+              f"said {said / n:.0%} was {was / n:.0%}{flag}")
+    print(f"worst band with 400+ overs: {worst:.1f} points")
+    return worst
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    for fmt, n in (("mini", 1500), ("classic", 500), ("grand", 300)):
+        ap.add_argument(f"--{fmt}", type=int, default=n)
+    ap.add_argument("--workers", type=int, default=4)
+    a = ap.parse_args()
+    train, held = defaultdict(list), defaultdict(list)
+    for fmt in ("mini", "classic", "grand"):
+        games = run([(fmt, 50_000 + s, {"trace": True}) for s in range(getattr(a, fmt))], a.workers)
+        for side, part in ((train, games[len(games) // 5:]), (held, games[:len(games) // 5])):
+            for key, rows in points(part).items():
+                side[key] += rows
+    models = {key: fit_one(rows) for key, rows in sorted(train.items()) if len(rows) >= 40}
+    check(models, held)
+    F.PATH.write_text(json.dumps({
+        "_readme": "Written by python -m tools.fit_mtest_forecast. Do not edit by hand.",
+        "models": models}, separators=(",", ":")) + "\n")
+    print("wrote", F.PATH, {k: len(v) for k, v in sorted(train.items())})
+
+
+if __name__ == "__main__":
+    main()

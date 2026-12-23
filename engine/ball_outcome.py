@@ -1796,7 +1796,8 @@ def calculate_outcome(
     # effective ceiling and the two do not double-count — the looser clamp
     # only ever binds when this one is disabled (free hits, ListA).
     if not _is_lista and not free_hit:
-        _share = T20_WICKET_SHARE_CAP
+        # A Test innings passes its own ceiling; every other caller keeps this one.
+        _share = (match_context or {}).get("wicket_share_cap", T20_WICKET_SHARE_CAP)
         _w = raw_weights.get("Wicket", 0.0)
         _other = max(0.0, total_weight - _w)
         _wcap = (_share / (1.0 - _share)) * _other

@@ -1,3 +1,17 @@
+## 2026-12-23 — Mini Test Championship (IN PROGRESS, not for `main` yet)
+- Branch `claude/youthful-wright-ckemfj`, from `main` at 9bdae1d. No pull request. **One release:** nothing goes to `main` until all seven phases are done.
+- **Approved design.** Two innings a side, over by over with the Approach game. `/mtest` (5 overs, 5 wickets), `/mtest 10` (7 wickets), `/mtest 20` (10 wickets), and `/cmtest` with league teams. The last innings gets every match over left. Declarations, follow-on, and a draw only by calling "Play for the draw" and surviving; falling short otherwise loses. Monthly championship (win 12, tie 6, draw 4; ranked by percentage), separate Elo, top-2 Grand Final, Honours Board by ground. Extras chosen: win/draw/loss bar, Honours Board. Not wanted now: bot opponent, rivalry trophies, Mini App screens, Quad Cricket.
+- **Done, Phase 1 (engine).**
+  - `services/mtest_rules.py` (new): formats and every tunable number.
+  - `services/mtest_match.py` (new): four-innings super-state, `mode: "mtest"`, wrapping one CIPL view per innings like `threetc_match`.
+  - `services/cipl_match.py`: branches gated on `mtest_rules.is_test(view)`: phase always "middle", own bowler quota, match-long wear, T20 props off (floor, no-collapse, chase model, last-over drama, finisher), new `_make_test_hook`.
+  - `engine/ball_outcome.py`: the 12% wicket cap can be raised by `match_context["wicket_share_cap"]`; only Tests pass it.
+  - `tests/test_mtest_match.py` (26 pass).
+- **Started, Phase 2 (balance).** `tools/calibrate_mtest.py` plays whole matches; `services/mtest_forecast.py` and `tools/fit_mtest_forecast.py` make the win/draw/loss bar.
+- **Checks.** Seeded T20, 5-over, ODI, Hundred, ISPL and 3TC matches on three pitches are byte-identical before and after the engine edits. `python -m pytest --asyncio-mode=auto -q tests/test_mtest_match.py`: 26 passed.
+- **Known bugs.** None in the new code. Baseline of every test file run alone on clean `main` is still being recorded.
+- **Next:** run `python -m tools.fit_mtest_forecast` to write `config/mtest_forecast.json`, then Phase 3: `handlers/mtest.py` and `handlers/mtest_play.py` (callbacks `mtx_*`), modelled on `handlers/threetc_play.py`.
+
 ## 2026-12-23 — Every live game mode in /commands and the slash menu (complete)
 - Branch `claude/determined-thompson-guy09c`, from `main` at f2a2c37. No pull request yet.
 - **Why.** `/commands` lacked 11 working modes, and the slash menu lacked the same number. Both player menus held 103 entries, so Telegram's limit of 100 was already dropping `/mole`, `/cartel` and `/fantasy` in groups.

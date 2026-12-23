@@ -19,6 +19,7 @@ from engine import match_random as random
 
 from engine.ball_outcome import calculate_outcome
 from services import ispl_rules
+from services import mtest_rules
 from engine.delivery_extras import extra_marker, extra_kind
 from engine.realism import integration as realism_integration
 from engine.sim.rng import SimRng, ENGINE_VERSION
@@ -110,6 +111,9 @@ def _spec(state):
 def approach_engine_format(state):
     """Select mechanics independently of the match's reference identity."""
     overs = int((state or {}).get("overs") or 20)
+    if mtest_rules.is_test(state):
+        # The last innings can pass 20 overs, which would otherwise select ListA.
+        return _fmt_to_engine_fmt(None, 20)
     if odi_approach.is_odi(state):
         from services.match_formats import MEDIUM_OVERS_MIN
         if not MEDIUM_OVERS_MIN <= overs <= FORMAT_SPECS["ODI"]["units"]:
@@ -177,6 +181,8 @@ def approach_phase(state):
     wrong plan and never know why. Short formats scale both windows down so a
     5-over game still has all three phases.
     """
+    if mtest_rules.is_test(state):
+        return "middle"      # no powerplay or death in a Test
     total = max(1, int((state or {}).get("overs") or 20))
     over = max(1, int((state or {}).get("current_over") or 1))
     if odi_approach.is_odi(state):
@@ -964,6 +970,9 @@ def quota_for(state, p):
     """Per-bowler over cap: the regular quota for specialists, but emergency
     part-timers are capped at PART_TIME_MAX_OVERS (and never more than a
     specialist could bowl)."""
+    if mtest_rules.is_test(state):
+        limit = mtest_rules.quota(state)
+        return min(limit, PART_TIME_MAX_OVERS) if is_part_time_bowler(p) else limit
     base = max_bowler_overs(state)
     if state.get("threetc_classic"):
         return 1 if state.get("classic_super") else 3
@@ -1482,7 +1491,10 @@ def _make_dps_hook(state, pitch):
     the same one both sides played on, and different by the time the chase gets
     to it.
     """
-    if state.get("innings") != 2:
+    if mtest_rules.is_test(state):
+        if state["mtest"]["innings"] < 3:
+            return None
+    elif state.get("innings") != 2:
         return None
     mult = pitch_state.innings2_effects(
         pitch,
@@ -1990,7 +2002,8 @@ def chase_model_active(state):
     rain-shortened innings, a Hundred set (5 balls) and an over that starts with
     fewer balls left than a full unit all land in the right place by themselves.
     """
-    if odi_approach.is_odi(state) or not CHASE_MODEL_CONTROL:
+    if (odi_approach.is_odi(state) or mtest_rules.is_test(state)
+            or not CHASE_MODEL_CONTROL):
         return False
     if int(state.get("total_wickets", 0)) >= state.get("wicket_limit", WICKET_LIMIT):
         return False
@@ -2005,7 +2018,8 @@ def chase_model_display(state):
     but is the honest estimate for the whole second innings, and the chart has
     no reason to fall back to a model that reads a routine chase as 20%.
     """
-    return CHASE_MODEL_CONTROL and bool(_live_chase(state))
+    return (CHASE_MODEL_CONTROL and not mtest_rules.is_test(state)
+            and bool(_live_chase(state)))
 
 
 def _make_chase_hook(state, fielding_quality=None, free_hit=False,
@@ -2176,6 +2190,14 @@ def is_innings_over(state):
 # Over simulation
 # ════════════════════════════════════════════════════════════════════
 
+def _make_test_hook(state, striker, bowler, bowling_type):
+    """Ball age, tired legs and the draw fielders (``services.mtest_rules``)."""
+    if not mtest_rules.is_test(state):
+        return None
+    return _mult_hook(mtest_rules.multipliers(
+        state, striker, bowler, approach_modifiers.is_spin(bowling_type)))
+
+
 def _make_set_finisher_hook(state):
     """Modest final-ball edge for the set striker when chase steering is off."""
     situation = chase(state)
@@ -2228,6 +2250,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
     _ispl = ispl_rules.is_ispl(state)
+    _test = mtest_rules.is_test(state)
     if is_odi:
         odi.validate_reference(odi.settings(state))
     if is_odi and is_innings_over(state):
@@ -2447,6 +2470,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         # engine its native 6-ball-over view of the innings (divmod by 6).
         balls_left = innings_balls - balls_bowled(state)
         eng_over_idx, eng_ball = divmod(balls_bowled(state), 6)
+        if _test:
+            eng_over_idx = mtest_rules.NEUTRAL_OVER
         required_rr = 0.0
         if target is not None and balls_left > 0:
             required_rr = ispl_rules.state_runs_required(state) / balls_left * 6.0
@@ -2582,8 +2607,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
 
             # Section 2: wear is measured across the MATCH, not the innings —
             # otherwise the chase is bowled on a brand-new square every time.
-            pitch_wear = pitch_state.carry_wear(innings, balls_bowled(state),
-                                                innings_balls)
+            pitch_wear = (mtest_rules.wear(state) if _test else
+                          pitch_state.carry_wear(innings, balls_bowled(state),
+                                                 innings_balls))
             # /letsplay traits: build a per-ball weight hook from the striker's
             # and bowler's active traits (None for Challenge League players, who
             # carry no traits — so the engine call is unchanged for /cipl).
@@ -2631,13 +2657,15 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # chase; retired where the controller is in charge, since its fixed
             # multipliers were tuned by feel against no outcome distribution.
             drama_hook = _make_last_over_drama_hook(
-                not official and state["current_over"] >= overs_total and not chase_active,
+                not official and not _test
+                and state["current_over"] >= overs_total and not chase_active,
                 bool(target) and not chased)
             # Pitch Rule Engine layers: Sub-100 floor guard, the anti-capitulation
             # fighting-match corridor (2nd innings), and the per-innings variance
             # mood. All bounded nudges on top of the rating/trait weights.
-            floor_hook = None if official else _make_floor_hook(state, pitch)
-            corridor_hook = None if official else _make_no_collapse_hook(state)
+            # Both prop up a T20 innings. A Test side is allowed to fall apart.
+            floor_hook = None if official or _test else _make_floor_hook(state, pitch)
+            corridor_hook = None if official or _test else _make_no_collapse_hook(state)
             variance_hook = None if official else _make_variance_hook(state.get("innings_variance"))
             # v3.0 layers: how this surface has changed for the chase (section 2)
             # and where the batting side's head is (sections 8A-8C). Both are
@@ -2699,7 +2727,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             bat_p_hook = match_drama.make_bat_pressure_hook(bat_p)
             big_ask = match_drama.final_over_big_ask(innings, runs_needed, balls_left, bpu)
             bowl_p_hook, bowl_p_kwargs = match_drama.bowl_pressure_effects(bowl_p, big_ask)
-            finisher_hook = None if official or chase_active else _make_set_finisher_hook(state)
+            finisher_hook = None if official or _test or chase_active else _make_set_finisher_hook(state)
             sledge_hook = sledging.make_hook(state, srid)
             split = bowl_p_kwargs.get("extras_split", [0.40, 0.25, 0.20, 0.15])
             chase_hook = (_make_chase_hook(state, fielding_q, is_free_hit_ball,
@@ -2723,7 +2751,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          confidence_hook,
                                          bat_p_hook, bowl_p_hook, sledge_hook, maiden_hook,
                                          clutch_hook, chase_hook, finisher_hook,
-                                         dynamics_hook, tape_hook)
+                                         dynamics_hook, tape_hook,
+                                         _make_test_hook(state, striker, bowler,
+                                                         bowl_adapted.get("bowling_type")))
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.
@@ -2777,6 +2807,10 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                     "balls_bowled": balls_bowled(state),
                     "target": int(target) if target else None,
                     "innings_balls": total_balls(state),
+                    **({"balls_bowled": mtest_rules.NEUTRAL_OVER * 6 + state["current_ball"],
+                        "innings_balls": mtest_rules.NEUTRAL_BALLS, "target": None,
+                        "wicket_share_cap": mtest_rules.wicket_cap(state)}
+                       if _test else {}),
                 },
                 rng=_ball_rng,
                 **({"official_play": True, "realism_profile": state.get("event_realism_profile")}
