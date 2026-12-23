@@ -1281,7 +1281,7 @@ turns for each captain.
 
 `/test` uses your own Playing XI and traits. `/ctest` takes the same lengths with
 **league teams**. Shorter days mean faster scoring and more wickets, so every
-length gives a real contest: about one Test in seven is drawn.
+length gives a real contest: about one Test in six is drawn.
 
 ### A spell
 
