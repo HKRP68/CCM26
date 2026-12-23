@@ -33,7 +33,7 @@ from handlers import cipl_play as cp
 from models import Match, User
 from services import (cipl_match as cm, cipl_picks, fiveday_match as T, mtest_forecast,
                       mtest_match as M, mtest_rules as R, mtest_scorecard, post_match,
-                      scorecard_delivery)
+                      rich_message, scorecard_delivery)
 from services import mtest_form as F
 from engine.approach_modifiers import BATTING_APPROACHES
 from services.match_outcome import (
@@ -53,6 +53,8 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+#: Seconds until a question that never reached the chat is asked again.
+ASK_AGAIN = (3, 10, 30, 60)
 #: A result that did not save is tried again, waiting twice as long each time.
 RETRY_AFTER = 60
 MAX_RETRIES = 6
@@ -128,17 +130,6 @@ def conditions_line(state):
             f"{R.BALL_LABELS[R.ball_state(view)]} · {R.pitch_label(R.wear(view))} pitch")
 
 
-def _bar(value):
-    """Five blocks. A player with anything left never shows an empty bar."""
-    full = max(1 if value > 0 else 0, min(5, round(value / 20)))
-    return "▰" * full + "▱" * (5 - full)
-
-
-def _moved(view, meter, rid):
-    step = F.change(view, meter, rid)
-    return f" ▲{step}" if step > 0 else f" ▼{-step}" if step < 0 else ""
-
-
 def form_lines(view, *, bowler=None):
     """The meters: both batters' confidence, then the bowler's rhythm and stamina."""
     lines = []
@@ -146,13 +137,13 @@ def form_lines(view, *, bowler=None):
         p = view["batting_order"][idx]
         rid = p["roster_id"]
         value = F.confidence(view, rid)
-        lines.append(f"🏏 {p['name']} {_bar(value)} {value:.0f}{_moved(view, 'confidence', rid)}"
+        lines.append(f"🏏 {p['name']} {F.bar(value)} {value:.0f}{F.moved(view, 'confidence', rid)}"
                      f" · {F.confidence_label(value)}"
                      + (" · 😓 tiring" if R.batter_tiredness(view, rid) > 0 else ""))
     if bowler:
         rid = bowler["roster_id"]
         value, left = F.rhythm(view, rid), F.stamina(view, rid)
-        lines.append(f"🎳 {bowler['name']} {_bar(value)} {value:.0f} · {F.rhythm_label(value)}"
+        lines.append(f"🎳 {bowler['name']} {F.bar(value)} {value:.0f} · {F.rhythm_label(value)}"
                      f" · 🔋 {left:.0f}% {F.stamina_label(left)}")
     return lines
 
@@ -263,14 +254,18 @@ async def announce(context, state):
     await _say(context, state, "\n".join(lines))
 
 
-async def _say(context, state, text, rows=None, under=None):
-    """``under``: a message to answer, so a tap on this one jumps to it."""
+async def _say(context, state, text, rows=None, under=None, blocks=None):
+    """``under``: a message to answer, so a tap on this one jumps to it. ``blocks``:
+    the same message as a rich one."""
     from telegram import InlineKeyboardMarkup
+    options = dict(reply_to_message_id=under, allow_sending_without_reply=True,
+                   reply_markup=InlineKeyboardMarkup(rows) if rows else None)
     try:
+        if blocks:
+            return await rich_message.send_rich_message(
+                context.bot, state["chat_id"], blocks, text, **options)
         return await context.bot.send_message(
-            state["chat_id"], text, parse_mode="HTML", disable_web_page_preview=True,
-            reply_to_message_id=under, allow_sending_without_reply=True,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+            state["chat_id"], text, parse_mode="HTML", disable_web_page_preview=True, **options)
     except Exception:
         logger.exception("mtest: could not post to chat %s", state.get("chat_id"))
         return None
@@ -331,9 +326,12 @@ async def _deliver(context, mid, state, text, rows, blocks, next_action):
     try:
         await cp._edit_action_message(context, target, text, rows, extras=False, blocks=blocks)
         shown = True
+        if state.pop("unshown", None):              # their time starts when they can see it
+            state["turn_at"], state["reminded"] = time.time(), False
     except Exception:
         logger.exception("mtest: could not show the %s prompt for match %s", next_action, mid)
         shown = False
+        state["unshown"] = state.get("unshown", 0) + 1
     # The message id is only known now.
     await cp._ss(context, mid, state, next_action=next_action)
     _arm_clock(context, mid, state)
@@ -438,6 +436,8 @@ def _arm_clock(context, mid, state, least=1.0):
     if M.is_completed(state):
         return
     due = state["turn_at"] + (FORFEIT_AFTER if state.get("reminded") else REMIND_AFTER)
+    if state.get("unshown"):
+        due = time.time() + ASK_AGAIN[min(state["unshown"], len(ASK_AGAIN)) - 1]
     jobs.run_once(_on_clock, max(least, due - time.time()), name=_clock_name(mid),
                   data={"match_id": mid, "turn": list(state["turn"])})
 
@@ -454,6 +454,9 @@ async def _tick(context, mid, turn):
                 or await _settled_elsewhere(context, mid)):
             return
         idle, late = time.time() - state["turn_at"], M.actor_idx(state)
+        if state.get("unshown") and idle < FORFEIT_AFTER:
+            await _restore(context, mid, state)
+            return
         if state.get("reminded") and idle >= FORFEIT_AFTER:
             await _forfeit(context, mid, state, late,
                            f"⌛ {_mention(state, late)} ran out of time.", by_clock=True)

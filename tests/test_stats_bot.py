@@ -80,7 +80,12 @@ class CommandNameTests(unittest.TestCase):
         self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | SC.NAMES, names)
         self.assertLessEqual({n for n, _w in SC.MENU}, SC.NAMES)
         self.assertFalse(SC.NAMES & {n for n, _w in H.BOT_COMMANDS})
-        self.assertLessEqual(len(H.BOT_COMMANDS) + len(SC.MENU), 100)  # Telegram's limit
+        menu = SC.slash_menu()
+        self.assertEqual(sorted(names), sorted(n for n, _w in menu))  # all of them, once each
+        self.assertLessEqual(len(menu), 100)  # Telegram's limit
+        for name, what in menu:
+            self.assertRegex(name, r"^[a-z0-9_]{1,32}$")
+            self.assertTrue(3 <= len(what) <= 256, name)
 
 
 class LinkTests(unittest.TestCase):

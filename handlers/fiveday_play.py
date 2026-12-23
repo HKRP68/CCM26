@@ -11,6 +11,9 @@ the spell's card, which the next spell clears away. What stays in the chat is th
 match itself: a card at every Lunch, Tea and Stumps (the last as a picture), and
 the scorecards.
 
+``services.fiveday_rich`` draws the cards. Every one is sent as a rich message, with
+the same card in ordinary text for a chat that can't show one.
+
 ``state["desk"]`` is what a captain has ticked but not yet confirmed, and
 ``state["story"]`` the highlights since the last break.
 """
@@ -25,19 +28,18 @@ from handlers import mtest_play as shell
 from services import cipl_match as cm
 from services import fiveday_captain as C
 from services import fiveday_match as T
+from services import fiveday_rich as X
 from services import fiveday_rules as D
 from services import fiveday_story as story
-from services import mtest_form as F
 from services import mtest_match as M
 from services import mtest_rules as R
 from services import mtest_scorecard, scorecard_delivery
 from services.match_state_store import A_PICK_BAT_APPROACH, A_PICK_CIPL_BOWLER
-from services.player_name_display import compact_match_player_names
 
 logger = logging.getLogger(__name__)
 
-#: The most events a card lists. The biggest are kept.
-SPELL_EVENTS, SESSION_EVENTS, CAPTION_EVENTS = 7, 6, 5
+#: The most events under the picture at Stumps, which has less room than a card.
+CAPTION_EVENTS = 5
 #: What is worth telling again at the end of a session.
 HIGHLIGHT_FROM = 50
 
@@ -45,13 +47,6 @@ HIGHLIGHT_FROM = 50
 # ════════════════════════════════════════════════════════════════════
 # Pieces of a card
 # ════════════════════════════════════════════════════════════════════
-
-def _names(view):
-    """Short names of both sides by roster id, not escaped."""
-    players = [*view["batting_order"], *view["bowl_xi"]]
-    return dict(zip((T._id(p) for p in players),
-                    compact_match_player_names(p["name"] for p in players)))
-
 
 def clock_line(state):
     clock = state["clock"]
@@ -61,91 +56,25 @@ def clock_line(state):
 def conditions_line(state):
     """For ``/matchinfo``."""
     view = state["view"]
-    return (f"{clock_line(state)} · over {view['current_over']} · "
-            f"{story.count(T.spell_left(state), 'over')} to {T.next_break(state)} · {T.ball_label(view)} · "
-            f"{T.pitch_label(state)} pitch")
+    return (f"{clock_line(state)} · over {view['current_over']} · {X.until_break(state)} · "
+            f"{T.ball_label(view)} · {T.pitch_label(state)} pitch")
 
 
 def situation_line(state):
     """Where the match stands, with the clock when the clock matters."""
-    text, view = M.situation(state), state["view"]
-    if view is None:
-        return text
-    safe = T.follow_on_saved_at(state)
-    if safe and view["total_runs"] < safe:
-        text += f" · {safe - view['total_runs']} more save the follow-on"
-    if state["innings_no"] == R.INNINGS or state["clock"]["day"] >= D.DAYS - 1:
-        text += f" · {story.count(T.overs_left(state), 'over')} left in the match"
-    return text
+    text, more = X.situation(state)
+    return " · ".join([text, *more])
 
 
-def batter_lines(view, names):
-    lines = []
-    for idx in dict.fromkeys((view["striker_idx"], view["non_striker_idx"])):
-        rid = T._id(view["batting_order"][idx])
-        stat, value = view["bat_stats"][rid], F.confidence(view, rid)
-        lines.append(f"🏏 <b>{html.escape(names[rid])}</b> {stat['runs']} ({stat['balls']}) "
-                     f"{shell._bar(value)} {value:.0f}{shell._moved(view, 'confidence', rid)} "
-                     f"{F.confidence_label(value)}"
-                     + (" · 😓 tiring" if R.batter_tiredness(view, rid) > 0 else ""))
-    return lines
-
-
-def _mood(view, rid):
-    value = F.rhythm(view, rid)
-    return " 🔥" if value >= 65 else " ❄️" if value < 35 else ""
-
-
-def _kind(player):
-    return "🌀" if T.is_spin(player) else "⚡"
-
-
-def bowler_line(view, player, names, *, rating=True):
-    """``⚡ Khan 88 · 12-3-31-2 · 🔋 84% 🔥``"""
-    rid = T._id(player)
-    stat = view["bowl_stats"][rid]
-    figures = (f"{stat['balls'] // 6}-{stat['maidens']}-{stat['runs']}-{stat['wickets']}"
-               if stat["balls"] else "yet to bowl")
-    return (f"{_kind(player)} <b>{html.escape(names[rid])}</b>"
-            + (f" {cm.display_rating(player, 'bowl_rating')}" if rating else "")
-            + f" · {figures} · 🔋 {F.stamina(view, rid):.0f}%{_mood(view, rid)}")
-
-
-def _ball_line(state, new_ball=False):
-    view = state["view"]
-    icon = "🩷" if state["night"] else "🔴"
-    if new_ball:
-        return f"{icon} New ball"
-    old, due = T.ball_overs(view), " · new ball due" if T.new_ball_due(view) else ""
-    return f"{icon} {T.ball_label(view)}" + (f", {story.count(old, 'over')} old" if old else "") + due
-
-
-def _movement_line(state, new_ball=False):
-    dots = lambda n: "●" * n + "○" * (3 - n)
-    return " · ".join(f"{name.capitalize()} {dots(level)}"
-                      for name, level in T.movement(state, new_ball).items())
-
-
-def _head(state, names):
-    view = state["view"]
-    stand = [f"🤝 Stand {view['partnership_runs']} ({view['partnership_balls']})"
-             ] if view["partnership_balls"] else []
-    return [f"{clock_line(state)} · over {view['current_over']} · "
-            f"<b>{story.count(T.spell_left(state), 'over')} to {T.next_break(state)}</b>", "",
-            shell.scoreboard(state), html.escape(situation_line(state)), "",
-            *batter_lines(view, names), *stand]
-
-
-def _foot(state, new_ball=False):
-    odds = shell.forecast_line(state)
-    return [f"{story.sky_line(state['weather'])} · {T.pitch_label(state)} pitch",
-            _ball_line(state, new_ball), _movement_line(state, new_ball), *([odds] if odds else [])]
-
-
-def _hints(options, *more, first=()):
-    """What a captain may want to look up, folded away."""
-    lines = [f"{o['emoji']} <b>{o['label']}</b>: {o['hint']}" for o in options.values()]
-    return "<blockquote expandable>" + "\n".join([*first, *lines, *more]) + "</blockquote>"
+def _card(state, build, brief, *args):
+    """A card as ``(ordinary text, blocks)``. One that can't be built must not stop
+    the match: ``brief`` stands in for it."""
+    try:
+        blocks = build(state, *args)
+        return X.plain(blocks), blocks
+    except Exception:
+        logger.exception("test: no %s for match %s", build.__name__, state["match_id"])
+        return brief, None
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -219,35 +148,30 @@ def _draw_row(mid, state):
     return [[shell._button(mid, "shake")("🤝 Offer a draw", at)]]
 
 
+async def _ask(context, mid, state, action, build, rows, *args):
+    """Put a question to a captain: the card, and the buttons under it."""
+    brief = (f"{shell.scoreboard(state)}\n\n{shell._mention(state, M.actor_idx(state))}, "
+             f"{WAITING[action]}.")
+    text, blocks = _card(state, build, brief, *args)
+    return await shell._deliver(context, mid, state, text, rows, blocks, action)
+
+
 async def _prompt_field(context, mid, state):
     view, desk = state["view"], _desk(state)
-    names, at, tick = _names(view), shell._stamp(state), shell._button(mid, "tick")
-    attack = T.bowling_options(view)
-    lines = [f"🎳 {shell._mention(state, M.bowling_idx(state))}, set your field",
-             *_head(state, names), "", *_foot(state, desk["new_ball"]),
-             _hints(D.PLANS, "Close catchers trouble a nervy batter. A settled one enjoys the gaps.",
-                    "⚡ quick · 🌀 spinner · 🔋 stamina · 🔥 in rhythm · ❄️ struggling",
-                    first=[*(bowler_line(view, p, names) for p in attack), ""]),
-             "Tick two bowlers, then tap a plan."]
-    rows = _pairs([tick(f"{'✅ ' if T._id(p) in desk['bowlers'] else ''}{_kind(p)} "
-                        f"{names[T._id(p)]} 🔋{F.stamina(view, T._id(p)):.0f}%{_mood(view, T._id(p))}",
-                        f"{at}x{view['bowl_xi'].index(p)}") for p in attack])
+    names, at, tick = X.names(view), shell._stamp(state), shell._button(mid, "tick")
+    rows = _pairs([tick(f"{'✅' if T._id(p) in desk['bowlers'] else X.kind(p)} {names[T._id(p)]} "
+                        f"{cm.display_rating(p, 'bowl_rating')}", f"{at}x{view['bowl_xi'].index(p)}")
+                   for p in T.bowling_options(view)])
     if T.new_ball_due(view):
         rows.append([shell._button(mid, "ball")(
             f"{'✅' if desk['new_ball'] else '⬜'} Take the new ball", at)])
     rows += _choices(mid, state, "plan", D.PLANS) + _draw_row(mid, state)
-    return await shell._deliver(context, mid, state, "\n".join(lines), rows, None,
-                                A_PICK_CIPL_BOWLER)
+    return await _ask(context, mid, state, A_PICK_CIPL_BOWLER, X.field_card, rows,
+                      desk["new_ball"])
 
 
 async def _prompt_tempo(context, mid, state):
-    view, desk = state["view"], _desk(state)
-    names, at, field = _names(view), shell._stamp(state), view["field"]
-    bowlers = [next(p for p in view["bowl_xi"] if T._id(p) == rid) for rid in field["bowlers"]]
-    lines = [f"🏏 {shell._mention(state, M.batting_idx(state))}, how will you bat?",
-             *_head(state, names), "", *(bowler_line(view, p, names) for p in bowlers),
-             "🤫 <i>Their plan comes out with the spell.</i>", "", *_foot(state, field["new_ball"]),
-             _hints(D.TEMPOS, "Dig in while a batter is nervy, score when both are settled.")]
+    desk, at = _desk(state), shell._stamp(state)
     rows = _choices(mid, state, "tempo", D.TEMPOS)
     if _can_watch(state):
         rows.append([shell._button(mid, "night")(
@@ -255,35 +179,24 @@ async def _prompt_tempo(context, mid, state):
     if T.can_declare(state):
         rows.append([shell._button(mid, "declare")("🏳️ Declare", at)])
     rows += _draw_row(mid, state)
-    return await shell._deliver(context, mid, state, "\n".join(lines), rows, None,
-                                A_PICK_BAT_APPROACH)
+    return await _ask(context, mid, state, A_PICK_BAT_APPROACH, X.tempo_card, rows)
 
 
 async def _break(context, mid, state):
     """Between innings."""
-    n, idx = state["innings_no"], M.batting_idx(state)
-    last, team = state["archive"][-1], state["teams"][idx]
-    end = "declared" if last["declared"] else "all out" if last["all_out"] else "innings closed"
-    left = T.overs_left(state)
-    lines = [f"🛑 <b>End of innings {n - 1} of 4</b> · {end}", "", shell.scoreboard(state), "",
-             f"<b>{html.escape(M.situation(state))}</b>"]
-    if n == R.INNINGS:
-        need = M.target(state)
-        lines.append(f"⏳ {story.count(left, 'over')} left, {need / max(1, left):.1f} an over. "
-                     "Still batting at the end, and it's a draw.")
-    else:
-        lines.append(f"⏳ {story.count(left, 'over')} left in the match")
-    if state["follow_on"] and n == 3:
-        lines.append("Follow-on enforced.")
-    lines += ["", f"{clock_line(state)} · {T.pitch_label(state)} pitch",
-              story.sky_line(state["weather"]), "",
-              f"{shell._mention(state, idx)} to start the innings."]
-    return await shell._deliver(context, mid, state, "\n".join(lines), [[shell._button(mid, "next")(
-        f"▶️ {team['code']} · {M.innings_label(state)}", n)]], None, M.A_BREAK)
+    team = state["teams"][M.batting_idx(state)]
+    return await _ask(context, mid, state, M.A_BREAK, X.innings_card, [[shell._button(mid, "next")(
+        f"▶️ {team['code']} · {M.innings_label(state)}", state["innings_no"])]])
+
+
+async def _follow_on(context, mid, state):
+    follow = shell._button(mid, "follow")
+    return await _ask(context, mid, state, M.A_FOLLOW_ON, X.follow_on_card, [
+        [follow("⚔️ Enforce follow-on", 1)], [follow("🏏 Bat again", 0)]])
 
 
 STEPS = {A_PICK_CIPL_BOWLER: _prompt_field, A_PICK_BAT_APPROACH: _prompt_tempo,
-         M.A_BREAK: _break, M.A_FOLLOW_ON: shell._follow_on}
+         M.A_BREAK: _break, M.A_FOLLOW_ON: _follow_on}
 WAITING = {**shell.WAITING, A_PICK_CIPL_BOWLER: "set the field",
            A_PICK_BAT_APPROACH: "choose how to bat"}
 
@@ -353,7 +266,7 @@ async def _on_night(query, context, mid, state, side, value):
         return await _too_late(query)
     desk = _desk(state)
     desk["night"] = not desk["night"]
-    who = _names(state["view"])[T._id(T.night_watchman(state["view"]))]
+    who = X.names(state["view"])[T._id(T.night_watchman(state["view"]))]
     await query.answer(f"{who} will go in if a wicket falls." if desk["night"] else
                        "No nightwatchman.")
     await _prompt_tempo(context, mid, state)
@@ -459,20 +372,26 @@ async def _after(context, mid, state, view, report):
     # Saved before anything is told: a card that fails must never replay the spell.
     await cp._ss(context, mid, state, next_action=state["next_action"], force=done)
     spell, breaks = spell_card(state, view, report), break_cards(state, report, told)
-    await _show_spell(context, state, spell, keep=state["view"] is None)
-    for text, board in breaks:
-        await _post_break(context, state, text, board)
+    await _show_spell(context, state, *spell, keep=state["view"] is None)
+    for text, blocks, board in breaks:
+        await _post_break(context, state, text, blocks, board)
     if state["view"] is None:
         await shell._innings_over(context, mid, state)
     else:
         await shell._restore(context, mid, state)
 
 
-async def _show_spell(context, state, text, *, keep):
+def spell_card(state, view, report):
+    code = html.escape(state["teams"][report["bat"]]["code"])
+    return _card(state, X.spell_card, f"<b>{code} {view['total_runs']}/{view['total_wickets']}</b>",
+                 view, report)
+
+
+async def _show_spell(context, state, text, blocks, *, keep):
     """Turn the prompt into the spell's card, and clear the last one away."""
     old = [m for m in state.get("over_msg_ids") or [] if m != state.get("action_msg_id")]
     try:
-        await cp._edit_action_message(context, state, text, [], extras=False)
+        await cp._edit_action_message(context, state, text, [], extras=False, blocks=blocks)
     except Exception:
         logger.exception("test: could not post the spell of match %s", state["match_id"])
     for message_id in old:
@@ -496,7 +415,7 @@ def _board(state, day, told):
         return None
 
 
-async def _post_break(context, state, text, board):
+async def _post_break(context, state, text, blocks, board):
     """A card that stays. ``board`` is its picture and caption; without one, or if
     it can't be drawn or sent, the words say it all."""
     if board:
@@ -508,63 +427,11 @@ async def _post_break(context, state, text, board):
                 return
         except Exception:
             logger.exception("test: no picture at Stumps for match %s", state["match_id"])
-    await shell._say(context, state, text)
-
-
-def _biggest(events, limit):
-    """The ``limit`` events that matter most, in the order they happened."""
-    top = sorted(range(len(events)), key=lambda i: (-story.weight(events[i]), -i))[:limit]
-    return [events[i] for i in sorted(top)]
-
-
-def _over_marks(overs):
-    """``4 · 1W · M · 12``: runs, a W for each wicket, M for a maiden."""
-    return " · ".join(("M" if maiden else str(runs)) + "W" * wickets
-                      for runs, wickets, maiden in overs)
-
-
-def spell_card(state, view, report):
-    names, code = _names(view), state["teams"][report["bat"]]["code"]
-    where = f"📅 Day {report['day']} · {report['session']}"
-    if not report["overs"]:                         # a declaration
-        lines = [f"🏳️ <b>{html.escape(state['teams'][report['bat']]['name'])} declare at "
-                 f"{view['total_runs']}/{view['total_wickets']}</b>", where]
-        lines += [story.lost_line(s) for s in report["lost"]]
-        return "\n".join(lines)
-    plan, tempo = D.PLANS[report["plan"]], D.TEMPOS[report["tempo"]]
-    bowl = state["teams"][1 - report["bat"]]["code"]
-    n = len(report["overs"])
-    span = (f"over {report['from_over']}" if n == 1 else
-            f"overs {report['from_over']} to {report['to_over']}")
-    lines = [f"🏏 <b>{html.escape(story.headline(state, view, report))}</b>", f"{where} · {span}", "",
-             f"<b>{html.escape(code)} {report['runs']}/{report['wickets']}</b> in {story.count(n, 'over')}",
-             _over_marks(report["overs"]),
-             f"{html.escape(bowl)} {plan['emoji']} {plan['label']} <b>v</b> "
-             f"{html.escape(code)} {tempo['emoji']} {tempo['label']}"]
-    events = _biggest(report["events"], SPELL_EVENTS)
-    if events:
-        lines += ["", *(f"<code>{e['at']}</code> {story.emoji(e['k'])} {html.escape(e['text'])}"
-                        for e in events)]
-    lines.append("")
-    if state["view"] is not None:
-        lines += batter_lines(view, names)
-    lines += [bowler_line(view, p, names, rating=False) for rid in report["bowlers"]
-              for p in view["bowl_xi"] if T._id(p) == rid]
-    fired = [html.escape(t) for side in ("bat", "bowl") for t in (report.get("traits") or {})[side]
-             ] if report.get("traits") else []
-    if fired:
-        lines.append("✨ " + ", ".join(fired))
-    lines += ["", shell.scoreboard(state), f"<b>{html.escape(situation_line(state))}</b>"]
-    odds = shell.forecast_line(state)
-    if odds:
-        lines.append(odds)
-    lines += [story.lost_line(s) for s in report["lost"]]
-    return "\n".join(lines)
+    await shell._say(context, state, text, blocks=blocks)
 
 
 def _highlights(events):
-    return [f"{story.emoji(e['k'])} {html.escape(e.get('brief') or e['text'])}"
-            for e in _biggest(events, SESSION_EVENTS)]
+    return [html.escape(line) for line in story.highlights(events, X.SESSION_EVENTS)]
 
 
 def _standing(state):
@@ -575,28 +442,22 @@ def _standing(state):
             *([f"🏏 {html.escape(pair)}"] if pair else [])]
 
 
-_BREAK_ICONS = {"Lunch": "🍽️", "Tea": "☕", "Dinner": "🍽️"}
-
-
 def break_cards(state, report, told):
     """The permanent cards this report calls for, Lunch, Tea and Stumps, as
-    ``(text, (picture data, caption) or None)``."""
+    ``(text, blocks, (picture data, caption) or None)``."""
     if M.is_completed(state) and not report["days"]:
         return []                                   # won on the stroke of a break
     cards, closed = [], {d["day"] for d in report["days"]}
     played = [s for s in report["sessions"] if s["day"] not in closed]
     for day in report["days"]:
-        cards.append((stumps_card(state, day, told), _board(state, day, told)))
+        cards.append((stumps_card(state, day, told), None, _board(state, day, told)))
         told = []
     if played:
         names = D.NIGHT_SESSIONS if state["night"] else D.DAY_SESSIONS
         last = played[-1]
         name = D.break_name(last["day"], 2 * names.index(last["name"]) + 1, state["night"])
-        cards.append(("\n".join([
-            f"{_BREAK_ICONS[name]} <b>{name.upper()} · DAY {last['day']}</b>", "",
-            *_standing(state), "",
-            *(html.escape(story.session_line(state, s)) for s in played),
-            *_highlights(told)]), None))
+        brief = f"<b>{name.upper()} · DAY {last['day']}</b>\n\n" + "\n".join(_standing(state))
+        cards.append((*_card(state, X.session_card, brief, name, played, told), None))
     return cards
 
 

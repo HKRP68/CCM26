@@ -146,11 +146,10 @@ async def _heartbeat(context):
 async def _sync_menu(context):
     """Commands and the menu button. Polling never waits for these."""
     from telegram import BotCommand, MenuButtonWebApp, WebAppInfo
-    from handlers.stats_bot import BOT_COMMANDS
-    from handlers.stats_commands import MENU
+    from handlers.stats_commands import slash_menu
     attempt, site = int(context.job.data or 0), context.application.bot_data.get("stats_site")
     try:
-        await context.bot.set_my_commands([BotCommand(*item) for item in (*BOT_COMMANDS[:-1], *MENU, BOT_COMMANDS[-1])])
+        await context.bot.set_my_commands([BotCommand(*item) for item in slash_menu()])
         if site:
             await context.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("Stats HQ", WebAppInfo(site + "/")))
     except Exception as exc:

@@ -521,6 +521,61 @@ class Clock(Base):
                                              job_queue=self.ctx.job_queue, job=stale))
         self.assertEqual(self.row().status, "active")
 
+    async def lose_the_next_question(self):
+        """Tap with Telegram down. Returns what brings it back."""
+        from telegram.error import TimedOut
+        bot = self.ctx.bot
+        working = bot.send_message.side_effect, bot.edit_message_text.side_effect
+        pick = next(b for b in self.buttons() if "_bowler_" in b)
+        bot.send_message.side_effect = bot.edit_message_text.side_effect = TimedOut()
+        await self.tap(pick)
+
+        def restore():
+            bot.send_message.side_effect, bot.edit_message_text.side_effect = working
+        return restore
+
+    def next_tick(self):
+        return round(self.ctx.job_queue.jobs[-1].when)
+
+    async def test_a_question_that_never_arrived_is_asked_again(self):
+        await self.begin()
+        restore = await self.lose_the_next_question()
+        told = len(self.ctx.sent)
+        waits = [self.next_tick()]
+        for _ in range(5):                                      # still down
+            await self.fire()
+            waits.append(self.next_tick())
+        self.assertEqual(waits, [3, 10, 30, 60, 60, 60])
+        self.assertEqual(len(self.ctx.sent), told)
+        restore()
+        self.state["turn_at"] -= 170
+        await self.fire()
+        self.assertEqual(len(self.ctx.sent), told + 1)
+        self.assertTrue(any("_bowlapp_" in b for b in self.buttons()))
+        # Their time starts when they can see the question.
+        self.assertLess(time.time() - self.state["turn_at"], 5)
+        self.assertGreater(self.next_tick(), self.play.REMIND_AFTER - 5)
+        await self.play_until(lambda s: s["view"]["current_over"] > 1)
+
+    async def test_a_restart_still_asks_the_question_again(self):
+        await self.begin()
+        restore = await self.lose_the_next_question()
+        self.ctx.job_queue.jobs.clear()
+        restore()
+        await self.play.heartbeat(self.ctx, self.mid, self.state)
+        await self.fire()
+        self.assertTrue(any("_bowlapp_" in b for b in self.buttons()))
+
+    async def test_a_chat_that_cannot_be_reached_does_not_hold_the_match_for_ever(self):
+        await self.begin()
+        await self.lose_the_next_question()
+        for _ in range(40):
+            if self.state is None or self.M.is_completed(self.state):
+                break
+            self.state["turn_at"] -= self.next_tick()           # the time it waited
+            await self.fire()
+        self.assertEqual(self.row().margin_type, "forfeit")
+
     async def test_heartbeat_gives_a_restarted_match_time(self):
         await self.begin()
         self.state["turn_at"] -= 9000

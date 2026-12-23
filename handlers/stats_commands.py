@@ -82,7 +82,7 @@ BUTTONS = (
 OWN = {"ttable": "table", "tfixtures": "fixtures", "tpending": "fixtures", "tlive": "live", "tresults": "results", "tcompare": "compare",
        "tform": "form", "tfinishers": "leaders finisher", "treport": "poster", "tanalytics": "phases", "tscout": "scout"}
 NAMES = frozenset(name for names, _path, _about in VIEWS for name in names.split()) | frozenset(OWN)
-# The ones worth a line in Telegram's "/" menu; the rest are aliases.
+# Every card once, under its best-known name; ``slash_menu`` adds the aliases.
 MENU = (
     ("statstour", "Any player's stats, with filters"), ("tournamentstats", "Every leaderboard"), ("fieldingstats", "Catches, drops and lives"),
     ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "Every season, records and awards"),
@@ -91,12 +91,24 @@ MENU = (
     ("ctteams", "Teams and owners"), ("teamtourstats", "A team in numbers"), ("clsd", "One team's schedule"), ("clsquad", "A squad and its ratings"),
     ("ctinjuries", "Who is injured"), ("ctqual", "Who can still qualify"), ("tnrr", "How net run rate was worked out"),
     ("tteam", "Team of the Tournament"), ("tbracket", "Playoff bracket"), ("lpt", "Lets Play tournament"), ("lptable", "Lets Play points table"),
-    ("lptfixtures", "Lets Play fixtures"), ("lptstats", "Lets Play leaderboards"), ("mtctable", "Test Championship table"),
-    ("mtcstats", "Test Championship stats"), ("tourhelp", "Every tournament command"),
+    ("lptfixtures", "Lets Play fixtures"), ("lptteams", "Lets Play teams"), ("lptstats", "Lets Play leaderboards"),
+    ("teamowner", "Who owns each team"), ("cttoday", "Today's matches"), ("ctschedule", "The daily schedule"),
+    ("ctactivity", "How active each captain is"), ("ctfitness", "Fitness of a squad"),
+    ("mtctable", "Test Championship table"), ("mtcrank", "Test Championship rankings"),
+    ("mtcstats", "Test Championship stats"), ("mtchonours", "Test Championship honours"), ("tourhelp", "Every tournament command"),
 )
 # Where "Open in Stats HQ" goes under a card, when a page matches it.
 PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
          "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
+def slash_menu():
+    """All the names this bot answers, for Telegram's "/" menu (at most 100)."""
+    from handlers.stats_bot import BOT_COMMANDS
+    listed = {name for name, _what in MENU}
+    same = [(name, next(n for n in names.split() if n in listed)) for names, _path, _about in VIEWS for name in names.split() if name not in listed]
+    same += [(name, target) for name, target in OWN.items()]
+    return [*BOT_COMMANDS[:-1], *MENU, *((name, f"Same as /{target}") for name, target in same), BOT_COMMANDS[-1], ("start", "Start the bot")]
+
+
 MAIN_ONLY = ("Playing matches, drafts and admin tools run in the main bot, where the live match is. "
              "Everything that shows tables, stats and records works here: /help lists it.")
 
