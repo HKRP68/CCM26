@@ -56,6 +56,19 @@
 - **Regression:** the 98 test files mentioning mtest, mtc_, simulate_over, bowler_prompt, cipl_play or the guide, each run alone with its own SQLite file. Every failing test is in the earlier `main` list; no new ones. The whole suite was not rerun for this change.
 - **Next:** a pull request when the owner asks, then a staging match between two real accounts. Live Telegram is untested.
 
+## 2026-12-23 — ISPL has its own simulation engine
+- Branch `claude/ispl-competitive-179801960019355`, from `main` at a85bbbe (PR #678 merged). No pull request yet.
+- **Request.** Make the simulation better and matches more competitive; then: "ISPL should have own simulation engine".
+- **What was wrong.** ISPL was bowled by the shared T20 engine. AI against AI, equal teams, 120 matches: 3.0 wickets an innings, 23% of innings lost 0-1 wickets, nobody bowled out, 50-50 passed 23%, 29% of matches reached the last over, 29% one-sided. A side 8 rating points better won about 90%.
+- **New file `services/ispl_engine.py`.** One pure ball model (`Ball`, `weights`, `bowl`): phase and pitch, batter against bowler, the 5x5 approaches with a `MATCHUP` table, being read when repeating a plan (3rd over on), new/settled/tired batters, tape ball (pace gains, spin loses), power play, 50-50, risk from the match situation, and a field that answers the last 12 balls (`heat`/`FIELD`). All effects apply to whichever side is batting; nothing looks at who should win. `payoffs`, `chase_win_probability` and `expected_runs` are solved from the same model.
+- **Connected in** `services/cipl_match.py` (`simulate_over`, `chase_chance_now`, no approach carry-over for ISPL), `services/sim_match.py` (`/sim ISPL`, AI captains now pick approaches), `services/bot_tactics.py` (`payoff_matrix`, cache key). Still shared: player traits, weather, tournament captaincy, sledges, dismissal types.
+- **Saved matches.** New ISPL matches carry `street_engine`. One started before the update has no such key and finishes on the old engine. Official events (`official_event`) also keep the shared engine.
+- **Now** (300-400 fresh matches a row, real game code, AI both sides): equal 82-rated sides 109 a first innings, 5.7 wickets, 14% all out, 44% reach the last over, 16% one-sided, 50-50 passed 41%, batting first wins 44%. 90 v 82: the better side wins 63% batting first and 79% chasing; 31% / 16% one-sided. The displayed win chance matches results (said 50% won 53%, said 70% won 70%). One-sided means 35+ runs, or 3+ overs to spare.
+- **Traps.** Small samples mislead here: 220 matches said 41% for a version that 500 matches put at 32%. Measure 400+ before believing a retune. `_UNSEEN` (forecast) has to be refitted if scoring changes. The numbers are game balance, not fitted to real ISPL data. Teams used were made up; human captains will differ.
+- Tests: new `tests/test_ispl_street_engine.py`; `test_ispl_engine.py`, `test_ispl_settlement.py`, `test_ispl_cards.py` now force balls through `ispl_engine.bowl`. 147 related files run with `--asyncio-mode=auto`; files with failures were rerun on a clean `main` worktree and the same tests fail there, apart from `test_live_event_gameplay_registration` `fresh_picker`, whose failing cases change every run (random on `main` too).
+- Not checked in live Telegram.
+- **Next:** deploy, play some `/ispl` matches between people and see whether scores (about 80-135) and wickets feel right. Tuning constants are at the top of `services/ispl_engine.py`.
+
 ## 2026-12-23 — ISPL picture dropping out, and an ISPL match summary of its own
 - Branch `claude/ispl-picture-summary-179801708030568`, from `main` at b711ac6 (PR #676 merged). No pull request yet.
 - **Report.** With the street scoreboard live, "sometimes" the plain card came back. No production logs were available; these causes were found in the code and each is now covered by a test.

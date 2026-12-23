@@ -1,7 +1,7 @@
 """Engine-level integration tests for ISPL special overs through
 services.cipl_match.simulate_over (the over-by-over Approach engine).
 
-Outcomes are forced by patching cipl_match.calculate_outcome, so the over
+Outcomes are forced by patching services.ispl_engine.bowl, so the over
 totals — and therefore the 50-50 adjustment — are deterministic.
 """
 
@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from services import cipl_match as cm
-from services import ispl_rules
+from services import ispl_engine, ispl_rules
 from tests.test_cipl_approach import _mk
 
 
@@ -30,7 +30,7 @@ def _run_over(st, ball_runs):
     st["batting_approach"] = st["bowling_approach"] = "balanced"
     outcomes = [dict(type="run", runs=r, is_extra=False, batter_out=False)
                 for r in ball_runs]
-    with patch.object(cm, "calculate_outcome", side_effect=outcomes):
+    with patch.object(ispl_engine, "bowl", side_effect=outcomes):
         return cm.simulate_over(st)
 
 
@@ -123,10 +123,9 @@ class NineRunEngineTests(unittest.TestCase):
         st["current_bowler"] = cm.eligible_bowlers(st)[0]
         st["batting_approach"] = st["bowling_approach"] = "balanced"
         striker_rid = str(st["batting_order"][st["striker_idx"]]["roster_id"])
-        six = dict(type="run", runs=6, is_extra=False, batter_out=False)
-        # Force every six to become a nine.
-        with patch.object(cm, "calculate_outcome", return_value=six), \
-                patch.object(ispl_rules, "nine_run_probability", return_value=1.0):
+        # Every ball a six, and every six into the crowd.
+        with patch.object(ispl_engine, "weights", return_value={"Six": 1.0}), \
+                patch.object(ispl_engine, "nine_chance", return_value=1.0):
             cm.simulate_over(st)
         bs = st["bat_stats"][striker_rid]
         # Striker faced all six balls (no strike rotation on a nine) and each was 9.

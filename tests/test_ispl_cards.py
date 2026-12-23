@@ -172,9 +172,7 @@ class EndToEndCardTests(unittest.TestCase):
     def test_a_tape_over_and_a_nine_reach_the_card(self):
         st = _ispl_state()
         st["tape_overs"] = [1]
-        with unittest.mock.patch.object(
-                ispl_rules, "nine_run_probability", return_value=1.0):
-            summary = _run_over(st, [6, 0, 0, 0, 0, 0])
+        summary = _run_over(st, [9, 0, 0, 0, 0, 0])
         card = self._rendered(st, summary)
         self.assertIn("tape ball", card)
         self.assertIn("NINE STREET RUNS", card)

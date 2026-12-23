@@ -18,6 +18,7 @@ import os
 from engine import match_random as random
 
 from engine.ball_outcome import calculate_outcome
+from services import ispl_engine
 from services import ispl_rules
 from services import mtest_form, mtest_rules
 from engine.delivery_extras import extra_marker, extra_kind
@@ -911,7 +912,11 @@ def build_cipl_state(match_id, overs, bat_user_id, bowl_user_id,
         #   tape_overs : 1-based overs the bowling side bowls with the tape ball
         #   fifty50    : the 50-50 challenge {over,target,bowler_*,resolved,...}
         #   batting_pp : the chosen batting-powerplay over (None until taken)
+        # ``street_engine`` says the match is bowled by services.ispl_engine; a
+        # match saved before that engine existed has no such key and is
+        # finished on the shared one.
         **({"ispl": True, "match_format": "ISPL",
+            "street_engine": ispl_engine.VERSION,
             "tape_overs": [], "fifty50": None, "batting_pp": None} if ispl else {}),
     }
     if ispl:
@@ -2075,6 +2080,13 @@ def chase_chance_now(state):
         return {"runs_needed": runs_needed, "wickets_lost": wickets,
                 "wickets_remaining": 10 - wickets,
                 "chasing_chance": round(100 * odi_approach.forecast(state))}
+    if ispl_engine.is_live(state):
+        chasing = int(round(_clamp_pct(100 * ispl_engine.state_chase_chance(state))))
+        lost = int(state["total_wickets"])
+        return {"runs_needed": runs_needed, "wickets_lost": lost,
+                "wickets_remaining": state.get("wicket_limit", WICKET_LIMIT) - lost,
+                "chasing_chance": chasing, "defending_chance": 100 - chasing,
+                "source": "street"}
     # Same dict shape as final_chase_chance, so chase_history, the analysis
     # report and the arena win bar are all unchanged.
     if chase_model_display(state):
@@ -2253,6 +2265,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         raise ValueError("Play is paused for a concussion substitute.")
     is_odi = odi_approach.is_odi(state)
     _ispl = ispl_rules.is_ispl(state)
+    _street = ispl_engine.is_live(state)
     _test = mtest_rules.is_test(state)
     if is_odi:
         odi.validate_reference(odi.settings(state))
@@ -2579,6 +2592,35 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                     oc["batter_out"], oc["wicket_type"] = False, None
                 else:
                     oc.update(type="run", runs=runs_needed, batter_out=False, wicket_type=None)
+        elif _street:
+            # ISPL has its own ball model. Of the shared per-ball layers only
+            # those that belong to a player, the weather or a tournament carry
+            # over; everything about the state of the game is the engine's.
+            _tick = state.get("_rng_tick", 0)
+            state["_rng_tick"] = _tick + 1
+            _ball_rng = SimRng(state["rng_seed"]).derive("street", innings, _tick)
+            _over_ctx = {"over": state["current_over"], "innings": innings}
+            oc = ispl_engine.bowl(
+                ispl_engine.from_state(
+                    state, bowler=bowler, striker=striker,
+                    over_runs=state["total_runs"] - runs_before,
+                    balls_this_over=balls_this_over, free_hit=free_hit,
+                    fielding=fielding_q),
+                _ball_rng, bowling_type=bowl_adapted.get("bowling_type"),
+                hooks=(_make_trait_hook(
+                           striker.get("traits"), bowler.get("traits"),
+                           _trait_ctx(state, striker, bowler, bs, bws, streak,
+                                      overs_total, innings, required_rr, balls_left,
+                                      target, pitch),
+                           collector=over_traits),
+                       _make_conditions_hook(state, striker, bowler, _over_ctx)
+                       or _make_environment_hook(
+                           state.get("conditions"),
+                           dict(_over_ctx, total_overs=overs_total)),
+                       _make_dynamics_hook(state),
+                       sledging.make_hook(state, srid)))
+            if not (state.get("_planned_super_overs") or state.get("_planned_winner_user_id")):
+                oc = _resolve_running_wicket(oc, runs_needed)
         elif scenario_override:
             oc = _normalize_outcome(scenario_override)
         else:
@@ -3315,7 +3357,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             bws["wickets"] - bowl_wkts_before)
     bws["last_over_wickets"] = bws["wickets"] - bowl_wkts_before
     approach_carry = approach_modifiers.combo_carry(
-        bat_app, bowl_app, over_runs, over_wkts) if over_completed else None
+        bat_app, bowl_app, over_runs, over_wkts) if over_completed and not _street else None
     if is_odi_v2:
         approach_carry = {"rotate": True} if over_completed and combo_name == "Tactical Chess" else None
     state["approach_carry"] = approach_carry

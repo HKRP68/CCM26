@@ -16,6 +16,7 @@ Team setup:
 The module is pure (no Telegram / asyncio). The handler layer drives it.
 """
 
+import dataclasses
 import logging
 import math
 import random
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 from engine.format_config import get_format, FORMAT_REGISTRY, FormatConfig, Phase
 from engine.bowler_manager import BowlerManager
 from services import batting_order_service as _bos
+from services import ispl_engine
 from services import ispl_rules
 
 # Wicket type → commentary event key.
@@ -408,6 +410,9 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
     _ispl = ispl_rules.is_ispl(fmt)
     street = None
     if _ispl:
+        # ISPL has its own ball model (services/ispl_engine.py), so the T20
+        # drama overlay has nothing to shape.
+        drama = None
         from services import cipl_picks as _ispl_picks
         from services import ispl_ai as _ispl_ai
         # The tennis-ball rating layer, on the adapted copies the sim works
@@ -616,6 +621,37 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             _ispl_picks.apply(street, _ispl_picks.PICK_BATTING_PP,
                               _ispl_ai.choose_batting_pp(street, _street_rng))
 
+    def _street_ball(over_index, bowler):
+        """The over as the street engine sees it, with both AI captains' plans
+        already picked. The per-ball numbers are filled in as it is bowled."""
+        over_no, f50 = over_index + 1, street.get("fifty50") or {}
+        idx = min(striker_i, len(batting_order) - 1)
+        in_f50 = f50.get("over") == over_no and not f50.get("resolved")
+        ball = ispl_engine.Ball(
+            bat=float(batting_order[idx].get("batting_rating", 50.0)),
+            bowl=float(bowler.get("bowling_rating", 50.0)),
+            family=ispl_rules.bowling_family(bowler),
+            part_timer=bowler.get("category") not in (None, "", "Bowler", "All-rounder"),
+            bat_app=street.get("bat_plan", "balanced"),
+            bowl_app=street.get("bowl_plan", "balanced"),
+            bat_repeat=street.get("bat_repeat", 0) + 1,
+            bowl_repeat=street.get("bowl_repeat", 0) + 1,
+            bowled=over_index * 6, balls=overs * 6, wickets=total_wkts,
+            faced=bat_stats[id(batting_order[idx])]["balls"],
+            need=_runs_required() if target is not None else None, pitch=pitch_type,
+            tape=over_no in street["tape_overs"], batting_pp=street.get("batting_pp") == over_no,
+            f50_need=(ispl_rules.normalize_fifty50_target(f50.get("target"))
+                      if in_f50 else None))
+        edge = ispl_engine.team_edge(batting_order, bowling_adapted)
+        plans = ispl_engine.pick_approaches(ball, _street_rng, edge)
+        for side, plan in zip(("bat", "bowl"), plans):
+            again = plan == street.get(f"{side}_plan")
+            street[f"{side}_repeat"] = street.get(f"{side}_repeat", 0) + 1 if again else 1
+            street[f"{side}_plan"] = plan
+        return dataclasses.replace(
+            ball, bat_app=plans[0], bowl_app=plans[1],
+            bat_repeat=street["bat_repeat"], bowl_repeat=street["bowl_repeat"])
+
     def _runs_required():
         """Runs left in the chase, with an unfinished 50-50 over priced in."""
         f50 = (street or {}).get("fifty50") or {}
@@ -679,12 +715,12 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
 
         if street is not None:
             _street_after_bowler(over_idx + 1, bowler)
+            street_ball = _street_ball(over_idx, bowler)
         # The 50-50 is settled on the runs scored in the over, extras included
         # (§59b), which is the team total's movement — not the bowler's figures.
         over_runs_before = total_runs
         tape_this_over = (street is not None
                           and (over_idx + 1) in street["tape_overs"])
-        tape_hook = ispl_rules.tape_ball_weight_hook() if tape_this_over else None
 
         over_bowler_runs = 0
         # Snapshotted so a tape-ball over can report the bowler's OWN wickets
@@ -801,22 +837,6 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                             w = weights
                     return _ov.apply(w)
 
-            # ISPL: the tape ball comes off the pitch quicker (§59a). Shaped
-            # before the drama overlay, which must stay last.
-            if tape_hook is not None:
-                _bh1 = _base_hook
-
-                def _base_hook(weights, _bh1=_bh1, _th=tape_hook):
-                    w = weights
-                    if _bh1 is not None:
-                        try:
-                            hooked = _bh1(weights)
-                            if hooked:
-                                w = hooked
-                        except Exception:
-                            w = weights
-                    return _th(w)
-
             _drama_holder = {}
             if drama is not None:
                 _edge = (striker.get("batting_rating") or striker.get("rating") or 60.0) \
@@ -832,7 +852,19 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                 _dctx = None
                 _ball_hook = _base_hook
 
-            oc = _normalize_outcome(calculate_outcome(
+            oc = ispl_engine.bowl(
+                dataclasses.replace(
+                    street_ball, bat=float(striker.get("batting_rating", 50.0)),
+                    bowled=legal_balls, wickets=total_wkts, faced=bs["balls"],
+                    need=needed if target is not None and balls_left > 0 else None,
+                    f50_need=(street_ball.f50_need - (total_runs - over_runs_before)
+                              if street_ball.f50_need is not None else None),
+                    f50_left=max(1, 6 - balls_this_over), free_hit=bool(free_hit),
+                    heat=ispl_engine.heat(
+                        street.get("last_over_runs", 0) + total_runs - over_runs_before,
+                        (6 if over_idx else 0) + balls_this_over)),
+                rng, bowling_type=bowler.get("bowling_type", ""),
+            ) if _ispl else _normalize_outcome(calculate_outcome(
                 batter=batter_with_form,
                 bowler=bowler_effective,
                 pitch=pitch_type,
@@ -860,12 +892,6 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
                 },
                 rng=rng,
             ))
-
-            if _ispl:
-                # After normalisation, so the nine is not clamped back to a six.
-                oc = ispl_rules.maybe_upgrade_six_to_nine(
-                    oc, batting_rating=striker.get("batting_rating", 50.0),
-                    rng=rng)
 
             otype = oc.get("type")        # "run" | "wicket" | "extra"
             runs = oc.get("runs", 0)
@@ -1027,6 +1053,7 @@ def simulate_innings(batting_xi, bowling_xi, overs, pitch_type,
             # last wicket or the winning run is settled too: getting out of the
             # over early must not get a side out of the swing.
             if street is not None:
+                street["last_over_runs"] = total_runs - over_runs_before
                 _f50 = street.get("fifty50") or {}
                 if (_f50 and not _f50.get("resolved")
                         and _f50.get("over") == over_idx + 1):
