@@ -3,6 +3,7 @@
 import json
 import random
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 
@@ -735,3 +736,72 @@ def test_not_out_batters_are_named_once_they_have_faced_a_ball():
     pair = [view["batting_order"][view[k]] for k in ("striker_idx", "non_striker_idx")]
     for player in pair:
         assert f"{player['name']} {view['bat_stats'][str(player['roster_id'])]['runs']}*" in story.not_out(view)
+
+
+def test_the_ball_moves_the_way_the_wicket_needs():
+    """An outswinger finds the edge. It takes an inswinger to hit the pads."""
+    class Movement(dict):
+        reverse = False
+    quick = SimpleNamespace(is_spin=False, pace=80)
+    fast = SimpleNamespace(is_spin=False, pace=90)
+    hooping, reverse = Movement(swing=1.6, seam=1), Movement(swing=1, seam=1)
+    reverse.reverse = True
+    seaming, plain = Movement(swing=1, seam=1.5), Movement(swing=1, seam=1)
+    leaving = ("outswing", "away", "outside off", "climbed")
+    coming_in = ("inswing", "back in", "back off", "reversed in", "full", "low")
+    rng = T.SimRng(8)
+    for fs, bowler in ((hooping, quick), (reverse, quick), (seaming, quick), (plain, fast), (plain, quick)):
+        inward = {story.wicket_words(rng, kind, None, fs, bowler).lower()
+                  for kind in ("Bowled", "LBW") for _ in range(120)}
+        edged = {story.wicket_words(rng, "Caught", post, fs, bowler).lower()
+                 for post in ("keeper", "second slip") for _ in range(120)}
+        assert not [w for w in inward if any(sign in w for sign in leaving)]
+        assert not [w for w in edged if any(sign in w for sign in coming_in)]
+        assert any(sign in w for w in inward for sign in coming_in)
+        assert any(sign in w for w in edged for sign in leaving)
+
+
+def said(state, view, overs, runs, *events, down=0, end=None):
+    """The headline for a spell of ``overs`` overs, with these events."""
+    view["total_wickets"] = down
+    wickets = sum(e["k"] == "wicket" for e in events)
+    return story.headline(state, view, {
+        "bat": 0, "overs": [None] * overs, "runs": runs, "wickets": wickets, "events": list(events),
+        "innings_end": end})
+
+
+def test_the_headline_is_the_biggest_thing_that_happened():
+    state, view = opened()
+    who = view["batting_order"][3]
+    out = lambda runs: story.event(view, "wicket", "gone", "9.1", T._id(who), runs)
+    five = story.event(view, "five", "FIVE-FOR for P208, 5 for 40", "9.1")
+    hundred = story.event(view, "hundred", "HUNDRED for P103, 101 from 190 balls", "9.1")
+    view["total_runs"] = 142
+    assert said(state, view, 5, 9, out(4), down=10, end="all out") == "ALP are bowled out for 142"
+    view["total_runs"] = 73
+    assert said(state, view, 5, 9, five, down=10, end="all out") == "ALP are skittled for 73"
+    assert [said(state, view, 5, 9, down=n, end="won") for n in (2, 5, 9)] == [
+        "ALP stroll home", "ALP get home", "ALP scramble home"]
+    assert said(state, view, 5, 9, out(4), five, down=7) == "FIVE-FOR for P208"
+    assert said(state, view, 5, 9, out(4), five, hundred, down=7) == "HUNDRED for P103"
+    assert said(state, view, 5, 9, out(71), down=4) == f"The big one! {who['name']} is out for 71"
+    assert said(state, view, 5, 9, out(3), out(50), down=4) == f"Two wickets, {who['name']} among them"
+    assert "last pair" in said(state, view, 5, 9, down=9)
+    assert said(state, view, 0, 0) == "No play"
+    assert said(state, view, 0, 0, end="declared") == "ALP declare"
+
+
+def test_the_same_kind_of_spell_is_not_told_the_same_way_twice_running():
+    state, view = opened()
+    out = lambda: story.event(view, "wicket", "gone", "9.1", "x", 4)
+    for overs, wickets in ((5, 1), (2, 2), (5, 2)):
+        told = [said(state, view, overs, 6, *(out() for _ in range(wickets)), down=down)
+                for down in range(wickets, 10, wickets)]
+        assert all(a != b for a, b in zip(told, told[1:])), told
+    for runs in (0, 10, 16, 40):
+        told = []
+        for end in D.marks(30, 2):
+            state["clock"] = {"day": 2, "pos": end}
+            told.append(said(state, view, 5, runs, down=3))
+        assert all(a != b for a, b in zip(told, told[1:])), told
+    assert "quick" in " ".join(story._SAID["quick"]) and "quick" not in " ".join(story._SAID["two"])

@@ -536,7 +536,7 @@ def spell_card(state, view, report):
     n = len(report["overs"])
     span = (f"over {report['from_over']}" if n == 1 else
             f"overs {report['from_over']} to {report['to_over']}")
-    lines = [f"🏏 <b>{html.escape(story.headline(state, report))}</b>", f"{where} · {span}", "",
+    lines = [f"🏏 <b>{html.escape(story.headline(state, view, report))}</b>", f"{where} · {span}", "",
              f"<b>{html.escape(code)} {report['runs']}/{report['wickets']}</b> in {story.count(n, 'over')}",
              _over_marks(report["overs"]),
              f"{html.escape(bowl)} {plan['emoji']} {plan['label']} <b>v</b> "

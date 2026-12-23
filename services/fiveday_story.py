@@ -147,7 +147,7 @@ def upheld(rng, who, left):
 
 # ── how a wicket fell ────────────────────────────────────────────────
 
-_BOWLED = ("through the gate", "off stump knocked back", "past the outside edge, into off stump",
+_BOWLED = ("through the gate", "off stump knocked back", "middle stump out of the ground",
            "a big gap between bat and pad", "chopped on")
 _LBW = ("plumb in front", "trapped on the crease", "hit on the knee roll", "beaten on the inside edge")
 _STUMPED = ("beaten in the flight, a long way down", "drawn forward and past the bat",
@@ -156,21 +156,25 @@ _RUN_OUT = ("a mix-up, sent back too late", "a direct hit, short of the crease",
             "a second run that was never there")
 
 
-def _movement(rng, fs, bowler):
-    """What the ball did, as a sentence opener."""
+def _movement(rng, fs, bowler, away=False):
+    """What the ball did, as a sentence opener. It leaves the bat (``away``) to
+    find an edge, and comes in to hit pad or stumps."""
     if bowler.is_spin:
         if fs["spin"] >= 1.5:
             return rng.choice(("Sharp turn", "It ripped out of the rough", "Big turn and bounce"))
         return rng.choice(("The arm ball", "Drift, then a little turn", "Slower through the air"))
     if fs.reverse:
-        return rng.choice(("Late reverse swing", "It reversed in late"))
+        return rng.choice(("Late reverse swing", "It reversed away late" if away else "It reversed in late"))
     if fs["swing"] >= 1.35:
-        return rng.choice(("It swung late", "A hooping outswinger", "Late swing"))
+        return rng.choice(("It swung away late", "A hooping outswinger", "Late swing") if away else
+                          ("It swung back in late", "A hooping inswinger", "Late swing"))
     if fs["seam"] >= 1.25:
-        return rng.choice(("It nipped back off the seam", "Seam movement", "It jagged away"))
+        return rng.choice(("It nipped away off the seam", "Seam movement", "It jagged away") if away else
+                          ("It nipped back off the seam", "Seam movement", "It jagged back in"))
     if bowler.pace >= 84:
-        return rng.choice(("Too quick", "Sheer pace", "It climbed off a length"))
-    return rng.choice(("A nagging length", "It kept a little low", "Full and straight"))
+        return rng.choice(("Too quick", "Sheer pace", "It climbed off a length" if away else "Quick and full"))
+    return rng.choice(("A nagging length", "Just a hint of movement", "Tempted outside off") if away else
+                      ("A nagging length", "It kept a little low", "Full and straight"))
 
 
 def wicket_words(rng, kind, post, fs, bowler):
@@ -186,9 +190,10 @@ def wicket_words(rng, kind, post, fs, bowler):
     if post == "bowler":
         return "Driven straight back, held in the follow-through"
     if post == "keeper":
-        return f"{_movement(rng, fs, bowler)}, {rng.choice(('a thin edge behind', 'feathered through to the keeper'))}"
+        return (f"{_movement(rng, fs, bowler, away=True)}, "
+                f"{rng.choice(('a thin edge behind', 'feathered through to the keeper'))}")
     if "slip" in post:
-        return f"{_movement(rng, fs, bowler)}, edged to {post}"
+        return f"{_movement(rng, fs, bowler, away=True)}, edged to {post}"
     if post in ("gully", "leg gully"):
         return f"{rng.choice(('Squared up', 'Fending at it'))}, taken at {post}"
     if post in ("short leg", "silly point"):
@@ -376,36 +381,63 @@ def finish_line(state):
     return f"Won on day {clock['day']}, with {count(left, 'over')} to spare"
 
 
-def headline(state, report):
-    """The spell in one sentence."""
+#: Ways to sum up a spell. Each list is used in turn, so the same kind of spell
+#: doesn't read the same twice running.
+_SAID = {
+    "collapse": ("{bat} are collapsing", "{bowl} run through {bat}", "Wickets tumble for {bat}"),
+    "quick": ("Two quick wickets for {bowl}", "{bowl} strike twice in a hurry",
+              "A double blow, and {bat} are rocking"),
+    "two": ("{bowl} strike twice", "Two wickets, and it's {bowl}'s spell", "A double blow for {bat}"),
+    "one": ("{bowl} strike", "A breakthrough for {bowl}", "{bowl} get the wicket they wanted"),
+    "runs": ("A wicket, but the runs keep coming", "{bowl} strike, {bat} hit back"),
+    "drop": ("A let-off that could cost plenty", "A chance goes down"),
+    "last": ("The last pair hang on", "The last pair won't go away"),
+    "fast": ("{bat} cut loose", "{bat} take on the bowling", "Runs everywhere for {bat}"),
+    "slow": ("Hard, patient Test cricket", "{bowl} give nothing away", "Every run has to be earned"),
+    "build": ("{bat} dig in and build", "Solid work from {bat}", "{bat} see off the spell"),
+    "top": ("{bat} on top", "{bat} keep the board moving", "{bat} look at home"),
+}
+#: A hat-trick, a hundred or a five-for is the story of any spell it comes in.
+_FEAT = 85
+
+
+def _spells_so_far(state):
+    """How many of the match's set spells are over."""
+    clock = state["clock"]
+    return 6 * clock["day"] + sum(end <= clock["pos"] for end in
+                                  D.marks(D.per_day(state["fmt"]), clock["day"]))
+
+
+def headline(state, view, report):
+    """The spell in one sentence. ``view`` is the innings it was bowled in."""
     codes = [t["code"] for t in state["teams"]]
     bat, bowl = codes[report["bat"]], codes[1 - report["bat"]]
-    overs, runs, wickets = len(report["overs"]), report["runs"], report["wickets"]
+    overs, wickets, down = len(report["overs"]), report["wickets"], view["total_wickets"]
     if report["innings_end"] == "declared":
         return f"{bat} declare"
     if not overs:
         return "No play"
     if report["innings_end"] == "all out":
-        return f"{bat} are bowled out"
+        return f"{bat} are {'skittled' if view['total_runs'] < 100 else 'bowled out'} for {view['total_runs']}"
     if report["innings_end"] == "won":
-        return f"{bat} get home"
-    kinds = {e["k"] for e in report["events"]}
-    rate = runs / overs
-    if "hat" in kinds:
-        return "A hat-trick turns the match"
-    if wickets >= 3:
-        return f"{bat} are collapsing"
-    if wickets == 2:
-        return f"Two quick wickets, {bowl} on top"
-    if "hundred" in kinds:
-        return "A century to remember"
-    par = D.PACE[D.per_day(state["fmt"])]["rate"]
-    if wickets == 1:
-        return "A wicket, but the runs keep coming" if rate > 1.25 * par else f"{bowl} strike"
-    if "drop" in kinds:
-        return "A let-off that could cost plenty"
-    if rate >= 1.4 * par:
-        return f"{bat} cut loose"
-    if rate <= 0.6 * par:
-        return "Hard, patient Test cricket"
-    return f"{bat} dig in and build" if rate < par else f"{bat} on top"
+        return f"{bat} {'scramble' if down >= 8 else 'stroll' if down <= 3 else 'get'} home"
+    feats = [e for e in report["events"] if weight(e) >= _FEAT]
+    if feats:
+        return max(feats, key=weight)["text"].split(",")[0]
+    if wickets in (1, 2):
+        gone = max((e for e in report["events"] if e["k"] == "wicket"), key=lambda e: e["size"])
+        if gone["size"] >= 50:
+            name = _name(view["batting_order"], gone["who"])
+            return (f"The big one! {name} is out for {gone['size']}" if wickets == 1 else
+                    f"Two wickets, {name} among them")
+    rate, par = report["runs"] / overs, D.PACE[D.per_day(state["fmt"])]["rate"]
+    if wickets:
+        kind = ("collapse" if wickets > 2 else ("quick" if overs <= 3 else "two") if wickets == 2 else
+                "runs" if rate > 1.25 * par else "one")
+        turn = down // wickets
+    else:
+        kind = ("drop" if any(e["k"] == "drop" for e in report["events"]) else "last" if down == 9 else
+                "fast" if rate >= 1.4 * par else "slow" if rate <= 0.6 * par else
+                "build" if rate < par else "top")
+        turn = _spells_so_far(state)
+    return _SAID[kind][turn % len(_SAID[kind])].format(bat=bat, bowl=bowl)

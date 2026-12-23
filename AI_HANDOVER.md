@@ -27,6 +27,10 @@
 - **Balance after step 2's captain change** (1,500 matches a length): first innings 170 / 217 / 255 / 290 at 30 / 40 / 50 / 60 overs a day; draws 15 to 16%; batting first wins 46 to 50% of decided matches; the better side 73 to 75%; follow-on offered in 17 to 19%.
 - **Checks, steps 3 and 4.** Each alone: `test_fiveday_match` 73, `test_fiveday_play` 39, `test_mtest_graphics` 21, `test_mtest_match` 30, `test_mtest_form` 18, `test_mtest_play` 30, `test_mtc_service` 21: all pass. `test_fiveday_play` takes 90 s in one go; one process per class takes 30 s.
 - **Done, step 5 (docs).** `docs/Match-Types-Guide.md` has a new section 31, Classic Test (topic `test`, moved there from `/sim`), and the PDF is rebuilt with `python3 tools/make_match_guide.py`. `BOT_COMMANDS.md` and `handlers/howto.py` name `/test` and `/ctest`. `test_match_guide` 9 pass, `test_matchhelp` 22 pass.
+- **Done, step 6 (hardening and wording).**
+  - `handlers/fiveday_play.py` `_after`: the state is saved before any card is built, so a card or picture that fails can't replay or lose a spell. `_board` returns nothing instead of raising.
+  - `services/fiveday_story.py`: the ball's movement fits the dismissal (an outswinger finds the edge, an inswinger the pads or stumps). `headline(state, view, report)` takes turns through several lines a situation and names the hundred, five-for or big wicket; one line used to head 23% of spells, now none is above 8%. The lists kept their lengths, so 100 seeded matches are ball for ball the same as before.
+- **Checks, step 6.** Each alone: `test_fiveday_match` 76, `test_fiveday_play` 41, `test_mtest_play` 30, `test_sim_engine` 66, `test_sim_long` 46: all pass.
 - **Next step:** run every test file alone with its own SQLite file and compare the failures with `main`; then a staging match between two real accounts.
 
 ## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (COMPLETE on the branch, not on `main`)
