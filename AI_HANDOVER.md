@@ -1,3 +1,14 @@
+## 2026-12-23 — ISPL street scoreboard picture on the over-by-over card
+- Branch `claude/ispl-graphic-card-179801413323567`, from `main` at 9bdae1d. No pull request yet.
+- **What.** ISPL over-by-over cards can lead with a drawn scoreboard (brick wall in the batting side's colour, asphalt, chalk, torn tape). The tape-ball over, the 50-50 over and the power-plays each have a banner, both when the captain is asked and in the over itself. Text, mention, tap-to-open sections and buttons stay. The tables it replaces are folded into "Full scoreboard".
+- **Off by default.** Switch: website → Scorecard settings → "ISPL Street Scoreboard" (`GameConfig.ispl_graphic_card`; column added in `models.py`, `database.py`, `services/config_service.py`, `admin.py`, `templates/admin_scorecard_settings.html`).
+- `services/ispl_card_image.py` (new): state to drawn values, signed link (HMAC with `BOT_TOKEN`), Pillow drawing. `admin.py` serves `/ispl-card/<token>.jpg`; Telegram fetches it from the `WEBAPP_URL` host. Nothing is stored. Bump `VERSION` when the drawing changes. Textures in `assets/ispl_card/`.
+- `handlers/cipl_play.py`: `_ispl_picture_url`, `_picture_card_blocks`, `_ispl_ask_blocks`. A picture card that Telegram will not turn into plain text is replaced. The bowler just picked is left off the picture so it does not change during the picks.
+- `services/rich_message.py`: a refused or timed-out picture pauses pictures for 10 minutes; the full text card is sent instead.
+- Tests: new `tests/test_ispl_card_image.py`. `python -m pytest --asyncio-mode=auto -q` on 191 related files in 4 groups; the 22 files with a failure were rerun alone on `main` and here. No new failures. `test_telegram_keeps_completed_overs_beside_a_fresh_picker[T20-…]` is random (a milestone alert on a four): 12 runs each gave 9 failures on `main`, 10 here.
+- Not checked in live Telegram: whether it fetches the picture quickly and whether it blinks when buttons change. Mini App screens are unchanged.
+- **Next:** deploy, tick the switch, play one `/ispl` in a test group through a tape-ball, 50-50 and power-play over. If good, extend to `/cipl` and `/letsplay`.
+
 ## 2026-12-23 — Every live game mode in /commands and the slash menu (complete)
 - Branch `claude/determined-thompson-guy09c`, from `main` at f2a2c37. No pull request yet.
 - **Why.** `/commands` lacked 11 working modes, and the slash menu lacked the same number. Both player menus held 103 entries, so Telegram's limit of 100 was already dropping `/mole`, `/cartel` and `/fantasy` in groups.

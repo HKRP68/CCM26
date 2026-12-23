@@ -976,7 +976,11 @@ async def _edit_action_message(context, state, text, keyboard, extras=True,
             detail = str(exc).lower()
             if "not modified" in detail:
                 return  # already rendered; no replacement message
-            if "not found" not in detail:
+            if "no text in the message" in detail:
+                # A card that carries a picture cannot always become plain
+                # text. Replace it, so its old buttons never stay behind.
+                await context.bot.delete_message(state["chat_id"], mid_msg)
+            elif "not found" not in detail:
                 raise  # do not duplicate on formatting/permission failures
             state["action_msg_id"] = None
             state["over_msg_ids"] = [m for m in state.get("over_msg_ids", []) if m != mid_msg]
@@ -3447,6 +3451,22 @@ async def _ispl_after_bowl_approach(context, mid, state):
     return True
 
 
+#: The banner each ISPL question gets on its picture.
+_ISPL_ASK_BANNER = {A_PICK_F50_OVER: "5050", A_PICK_F50_BOWLER: "5050",
+                    A_PICK_TAPE_OVER: "tape", A_PICK_BATTING_PP: "batpp"}
+
+
+def _ispl_ask_blocks(state, text, action):
+    """The question under its own street banner, or None for the text card."""
+    url = _ispl_picture_url(state, ask=_ISPL_ASK_BANNER.get(action))
+    if not url:
+        return None
+    from services.event_rich import photo
+    from services.rich_layout import lines_from_html, plain
+    return [photo(url)] + [R.paragraph(line) for line in lines_from_html(text)
+                           if plain(line).strip()]
+
+
 async def _ispl_send_prompt(context, mid, state, text, rows, action, fresh=False):
     """Render one ISPL decision card in the chat and arm its clock.
 
@@ -3457,7 +3477,8 @@ async def _ispl_send_prompt(context, mid, state, text, rows, action, fresh=False
     """
     try:
         send = _new_action_message if fresh else _edit_action_message
-        await send(context, state, text, rows)
+        await send(context, state, text, rows,
+                   blocks=_ispl_ask_blocks(state, text, action))
         delivered = True
     except Exception as exc:
         _flag_chat_unreachable(state, exc)
@@ -6542,6 +6563,36 @@ def _approach_card(state, *, win_probability=None, commentary_rows=None):
     return card
 
 
+def _ispl_picture_url(state, ask=None):
+    """This over's street scoreboard, or None to show the ordinary card.
+
+    ``ask`` is the street call being offered (see services/ispl_card_image).
+    """
+    if not ispl_rules.is_ispl(state):
+        return None
+    from services import ispl_card_image
+    try:
+        projected = score_projection.project_first_innings(state) or {}
+        return ispl_card_image.picture_url(
+            state, ask=ask, win=score_projection.chase_win_chance(state),
+            projected=None if projected.get("complete") else projected.get("expected"),
+            # Without the bowler just picked, so the picture holds still
+            # while the captains choose.
+            bowlers=_recent_bowler_entries({**state, "current_bowler": None}),
+            names=_approach_table_player_names(state))
+    except Exception:
+        logger.exception("ispl: scoreboard picture skipped")
+        return None
+
+
+def _picture_card_blocks(url, blocks):
+    """Lead with the picture and fold the tables it replaces behind a tap."""
+    folds = [b for b in blocks if b.get("type") == "details"]
+    text = [b for b in blocks if b.get("type") in ("table", "paragraph")]
+    from services.event_rich import photo
+    return [photo(url), R.details(R.bold("📋 Full scoreboard — tap to expand"), text), *folds]
+
+
 def _approach_card_renderings(state, prompt, *, emoji_registry=None):
     """Build both send paths from one live probability snapshot."""
     win_probability = _approach_win_probability(state)
@@ -6693,6 +6744,10 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
                               caption=bowl_caption))
     else:
         blocks.append(R.paragraph(bowl_caption))
+
+    picture = _ispl_picture_url(state)
+    if picture:
+        blocks = _picture_card_blocks(picture, blocks)
 
     # ── Every bowler, collapsed so the approach buttons stay on screen ──
     brows = _bowler_rows(state)
