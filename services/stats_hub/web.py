@@ -162,6 +162,14 @@ def create_app(token=None, health=None, bot=None):
     def all_seasons():
         return answer(lambda s: seasons.index(s, request.args.get("scope", "")[:20], request.args.get("t", type=int)))
 
+    @app.get("/api/seasons/<scope>/players")
+    def season_players(scope):
+        return answer(lambda s: seasons.people(s, scope[:20]))
+
+    @app.get("/api/seasons/<scope>/history")
+    def season_history(scope):
+        return answer(lambda s: seasons.history(s, scope[:20]))
+
     @app.get("/api/me")
     def me():
         from services.webapp_auth import get_user_id, verify_init_data

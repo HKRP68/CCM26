@@ -220,5 +220,19 @@ class FrontEndTests(unittest.TestCase):
         self.assertEqual(set(), keys - set(book.METRICS))
 
 
+class PageScriptTests(unittest.TestCase):
+    def test_no_function_is_defined_twice_in_one_script(self):
+        """The later one silently replaces the earlier, and only one page breaks."""
+        import re
+        from collections import Counter
+        from pathlib import Path
+        for script in sorted((Path(__file__).resolve().parent.parent / "static" / "statshub").glob("*.js")):
+            names = Counter(re.findall(r"^  (?:async )?(?:function|const|let) (\w+)", script.read_text(encoding="utf-8"), re.M))
+            self.assertEqual([], [n for n, count in names.items() if count > 1], script.name)
+            # However it is indented, and wherever it sits: no name is used for two functions.
+            named = Counter(re.findall(r"\bfunction\s*\*?\s+(\w+)", script.read_text(encoding="utf-8")))
+            self.assertEqual([], [n for n, count in named.items() if count > 1], script.name)
+
+
 if __name__ == "__main__":
     unittest.main()

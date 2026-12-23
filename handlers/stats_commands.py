@@ -85,7 +85,7 @@ NAMES = frozenset(name for names, _path, _about in VIEWS for name in names.split
 # Every card once, under its best-known name; ``slash_menu`` adds the aliases.
 MENU = (
     ("statstour", "Any player's stats, with filters"), ("tournamentstats", "Every leaderboard"), ("fieldingstats", "Catches, drops and lives"),
-    ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "Every season, records and awards"),
+    ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "League Seasons: champions, awards, records"),
     ("tvs", "Batter v bowler"), ("svs", "Batter v bowler, all seasons"), ("frivalry", "Two teams across seasons"), ("th2h", "Captain v captain"),
     ("ctour", "Tournament front page"), ("cttable", "League points table"), ("ctfixtures", "This round's fixtures"),
     ("ctteams", "Teams and owners"), ("teamtourstats", "A team in numbers"), ("clsd", "One team's schedule"), ("clsquad", "A squad and its ratings"),

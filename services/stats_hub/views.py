@@ -52,7 +52,7 @@ def _brief(tour, counts=None, champion=None):
     kind = TS.tournament_kind(tour)
     counts = counts or {}
     return dict(id=tour.id, name=tour.name, kind=kind, kind_label=KIND_LABEL.get(kind, ""),
-                league=tour.league_name, status=tour.status, live=bool(tour.is_active and tour.status == "active"),
+                league=tour.league_name, league_id=tour.league_id, status=tour.status, live=bool(tour.is_active and tour.status == "active"),
                 overs=tour.overs, played=counts.get("completed", 0), total=sum(counts.values()),
                 champion=champion, ended=tour.completed_at.isoformat() if tour.completed_at else None)
 
@@ -713,6 +713,7 @@ def guide(session, tour):
 
 def home(session):
     """The opening screen: what is on, what just happened, and the news."""
+    from services.stats_hub import seasons
     tours = tournaments(session)
-    return dict(tournaments=tours, live=live(session, [t["id"] for t in tours if t["status"] != "completed"]),
+    return dict(tournaments=tours, leagues=seasons.leagues(session, tours), live=live(session, [t["id"] for t in tours if t["status"] != "completed"]),
                 news=news(session, 6), now=int(time.time()))

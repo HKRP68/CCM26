@@ -270,6 +270,150 @@ class SeasonTests(BotCase):
         self.assertEqual(404, client.get(f"/api/t/{self.draft_id}/explore").status_code)
 
 
+class LeagueSeasonTests(BotCase):
+    """The website's League Seasons: one competition, new squads every season."""
+
+    def setUp(self):
+        super().setUp()
+        from services.stats_hub import records
+        records.clear()
+        self.addCleanup(records.clear)
+        s = self.session
+        tour = s.get(models.Tournament, self.tour_id)
+        self.series = models.LeagueSeries(name="CMU Cup")
+        saved = models.StatsSeason(name="Cup S2", kind="challenge", league_id=901)
+        s.add_all([self.series, saved])
+        s.flush()
+        star = s.query(models.TournamentPlayerStats).filter_by(tournament_id=tour.id).order_by(models.TournamentPlayerStats.bat_runs.desc()).first()
+        self.star, self.star_runs = star.name, star.bat_runs
+        # The same cricketer on another card edition, so with another player id.
+        s.add(models.StatsSeasonPlayer(season_id=saved.id, player_id=99999, name=star.name, team_name="Old Kings", matches=2, bat_innings=2, bat_runs=70, bat_balls=50, bat_outs=1))
+        link = lambda no, **k: models.LeagueSeason(series_id=self.series.id, season_no=no, **k)
+        s.add_all([link(1, honours_json='{"champion": {"team": "Old Kings"}, "mvp": {"player": "Legend", "team": "Old Kings"}}'),
+                   link(2, stats_season_id=saved.id, honours_json='{"champion": {"team": "Old Kings"}}'),
+                   link(3, tournament_id=tour.id), # The website copies the tournament's name onto the season.
+                   link(4, tournament_id=self.draft_id, name=s.get(models.Tournament, self.draft_id).name)])
+        s.commit()
+        self.key = f"s{self.series.id}"
+
+    def test_the_competition_comes_first_with_every_season(self):
+        from services.stats_hub import seasons
+        data = seasons.index(self.session, None, self.tour_id)
+        self.assertEqual((self.key, "CMU Cup", True), (data["scope"], data["label"], data["series"]))
+        self.assertEqual([4, 3, 2, 1], [x["no"] for x in data["seasons"]])
+        by = {x["no"]: x for x in data["seasons"]}
+        self.assertEqual("Legend", by[1]["mvp"]["player"])       # typed in by an admin, no figures
+        self.assertEqual(70, by[2]["r"])                          # kept from a deleted tournament
+        self.assertEqual(self.tour_id, by[3]["t"])
+        self.assertEqual([("Old Kings", 2)], [(t["team"], t["n"]) for t in data["titles"]])
+
+    def test_a_draft_season_gives_nothing_away(self):
+        from services.stats_hub import seasons
+        draft = self.session.get(models.Tournament, self.draft_id)
+        season = seasons.index(self.session, self.key)["seasons"][0]
+        self.assertEqual((None, 0, "Starting soon"), (season["t"], season["players"], season["stage"]))
+        self.assertNotIn(draft.name, str(seasons.index(self.session, self.key)))
+
+    def test_a_player_is_one_person_over_all_seasons(self):
+        from services.stats_hub import records, seasons
+        people = {p["name"]: p for p in seasons.people(self.session, self.key)["players"]}
+        self.assertEqual(self.star_runs + 70, people[self.star]["r"])
+        self.assertEqual([2, 3], [x["no"] for x in people[self.star]["seasons"]])
+        best = next(b for b in records.all_time(self.session, self.key)["boards"] if b["key"] == "r")["rows"]
+        self.assertEqual(self.star_runs + 70, next(r["v"] for r in best if r["name"] == self.star))
+
+    def test_team_history_and_unknown_competitions(self):
+        from services.stats_hub import web
+        client = web.create_app("1:x").test_client()
+        teams = {t["name"]: t for t in client.get(f"/api/seasons/{self.key}/history").get_json()["teams"]}
+        self.assertEqual(2, teams["Old Kings"]["titles"])
+        self.assertEqual(200, client.get(f"/api/seasons/{self.key}/players").status_code)
+        for path in ("s999", "challenge", "x", "s"):
+            self.assertEqual(404, client.get(f"/api/seasons/{path}/history").status_code, path)
+
+    def test_the_opening_screen_lists_the_league_and_its_seasons(self):
+        from services.stats_hub import seasons, web
+        home = web.create_app("1:x").test_client().get("/api/home").get_json()
+        league = home["leagues"][0]
+        self.assertEqual((self.key, "CMU Cup", True), (league["key"], league["label"], league["series"]))
+        self.assertEqual(["4", "3", "2", "1"], [x["ref"] for x in league["seasons"]])
+        self.assertEqual([None, self.tour_id, None, None], [x["t"] for x in league["seasons"]])
+        self.assertEqual("Old Kings", league["seasons"][3]["champion"])
+        self.assertNotIn(self.session.get(models.Tournament, self.draft_id).name, str(home["leagues"]))
+        # A league page joins the three answers on "ref", so each must use the same one.
+        for scope in [x["key"] for x in home["leagues"]]:
+            refs = {x["ref"] for x in seasons.index(self.session, scope)["seasons"]}
+            self.assertLessEqual({x["ref"] for x in next(l for l in home["leagues"] if l["key"] == scope)["seasons"]}, refs, scope)
+            people = seasons.people(self.session, scope)["players"]
+            self.assertLessEqual({x["ref"] for p in people for x in p["seasons"]}, refs, scope)
+            self.assertEqual(len(people), len({p["id"] for p in people}), scope)
+
+    def test_captains_of_a_cancelled_season_are_not_counted(self):
+        from services.stats_hub import seasons
+        s, draft = self.session, self.session.get(models.Tournament, self.draft_id)
+        draft.status = "completed"
+        sides = [models.TournamentTeam(tournament_id=draft.id, name=n) for n in ("Hidden A", "Hidden B")]
+        s.add_all(sides)
+        s.flush()
+        s.add(models.TournamentMatch(tournament_id=draft.id, match_no=1, team1_id=sides[0].id, team2_id=sides[1].id, winner_team_id=sides[0].id, match_id=987001, status="completed"))
+        s.add(models.CaptainMatchPerformance(tournament_id=draft.id, source_match_id=987001, tournament_team_id=sides[0].id, captain_name="Secret Skipper", evidence_available=True))
+        s.commit()
+        names = lambda: [c["name"] for c in seasons.history(s, self.key)["captains"]]
+        self.assertIn("Secret Skipper", names())
+        draft.status = "cancelled"
+        s.commit()
+        self.assertNotIn("Secret Skipper", names())
+
+    def test_cancelling_a_finished_season_hides_it_at_once(self):
+        """Its awards were copied to the season, and its figures may be in the cache."""
+        from services.stats_hub import seasons, web
+        s, tour = self.session, self.session.get(models.Tournament, self.tour_id)
+        link = s.query(models.LeagueSeason).filter_by(tournament_id=tour.id).one()
+        link.honours_json = '{"champion": {"team": "Gone Giants"}, "mvp": {"player": "Gone Hero", "team": "Gone Giants"}, "best_xi": {"players": ["Gone Hero"]}}'
+        tour.status, tour.is_active = "completed", False
+        s.commit()
+        client = web.create_app("1:x").test_client()
+        paths = ["/api/home", f"/api/seasons?scope={self.key}", f"/api/records?scope={self.key}"] + [f"/api/seasons/{self.key}/{x}" for x in ("players", "history")]
+        read = lambda: " ".join(client.get(p).get_data(as_text=True) for p in paths)
+        before = read()
+        self.assertIn("Gone Giants", before)
+        self.assertIn("Gone Hero", before)
+        self.assertIn(tour.name, before)
+        tour.status = "cancelled"
+        s.commit()
+        after = read()   # no clearing of the cache here
+        for word in ("Gone Giants", "Gone Hero", tour.name):
+            self.assertNotIn(word, after)
+        season = next(x for x in seasons.index(s, self.key)["seasons"] if x["no"] == 3)
+        self.assertEqual(("Cancelled", False, 0, None), (season["stage"], season["done"], season["players"], season["ended"]))
+        people = {p["name"]: p for p in seasons.people(s, self.key)["players"]}
+        self.assertEqual(70, people[self.star]["r"])
+
+    async def test_hub_opens_a_league_that_has_no_tournament_to_show(self):
+        s = self.session
+        for tour in s.query(models.Tournament):
+            tour.status = "draft"
+        s.commit()
+        sent = await self.say("/hub")
+        self.assertIn("Open Stats HQ", str(sent[-1][1]["reply_markup"].to_dict()))
+        s.query(models.LeagueSeason).delete()
+        s.commit()
+        self.assertIn("No tournament has started yet", self.words(await self.say("/hub")))
+
+    def test_a_shared_league_link_is_answered(self):
+        from handlers import stats_bot
+        self.assertIn("CMU Cup", str(vars(stats_bot.opened(self.session, f"/l/{self.key}/3"))))
+        self.assertIsNone(stats_bot.opened(self.session, "/l/s999"))
+        tour = self.session.get(models.Tournament, self.tour_id)
+        self.assertEqual(f"/l/{self.key}", stats_bot.league_path(self.session, tour))
+
+    async def test_the_bot_offers_league_seasons(self):
+        for text in ("/start", "/hub"):
+            sent = await self.say(text)
+            self.assertIn("League Seasons", str(sent[-1][1].get("reply_markup") and sent[-1][1]["reply_markup"].to_dict()), text)
+        self.assertIn("CMU Cup", self.words(await self.say("/seasons")))
+
+
 class LookTests(BotCase):
     def look(self, **changes):
         tour = self.session.get(models.Tournament, self.tour_id)

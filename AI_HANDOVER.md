@@ -1,3 +1,45 @@
+## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "when we open IPL it show all stats, then we go specific season". This replaces the League Seasons tab described in the next section.
+
+**Completed**
+- The Mini App opens on a list of leagues (`LeagueSeries`). `/l/<scope>` is a league over all seasons, `/l/<scope>/<ref>` one season; both have Overview, Stats, Players, Teams, Seasons. Changing season keeps the page. With no `LeagueSeries` set up, it still opens on the running tournament.
+- `ref` names a season in an address: its number in a competition, else `t<tournament id>` or `v<saved season id>` (`seasons.ref_of`).
+
+**Files**
+- `static/statshub/league.js` (new): the opening screen, league, season and career pages, and `HQ.seasonStrip` on tournament home pages. `app.js`: `/l/` addresses, `l-` start links, league tabs, picker. `stats.js`: the old seasons screens removed; `stats/seasons` forwards to the league. `pages.js`, `core.js`, `style.css`, `index.html`: small parts of the same.
+- `services/stats_hub/seasons.py`: `leagues()`, `ref_of()`, `home_scope()`; `people()` adds id, face and more figures. `views.py`: `/api/home` has `leagues`.
+- `handlers/stats_bot.py`: League Seasons and `/alltime` buttons open the league; `l-...` start links.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 35 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed. In a browser: 67 screens at 320 px, none broken or too wide; click-through passes with no page errors; also opened with a database that has no competition.
+
+**After review (PR #684):** a season on a draft or cancelled tournament no longer shows the name the website copied from it (`records.members`), and its captains are not counted (`league_history.captains(only=)`, a new optional argument; the main bot's calls are unchanged). `/hub` works when a league has only hand-recorded or saved seasons. The league screens re-read `/api/home`, the opening screen notices a match starting, a season not worked out yet says so, and tile names wrap. Tests now: `test_stats_commands.py` 37 passed, `test_stats_bot.py test_stats_hub.py` 34 passed, `test_league_history.py test_season_history_fallback.py` 11 passed.
+
+**Second review pass:** a hidden season gives no awards or end date either (`members()` returns `hidden` and `honours`; use that, not `LS.honours`, for anything public). `records._cached` keys include which tournaments may be shown and how seasons are linked, so cancelling one takes effect at once. The app ignores a slow screen the reader has left. Players lists everybody, those without a place last. Now `test_stats_commands.py` 38 passed; the other four files together 45 passed. The bot's `/seasons` runs the main bot's own handler, so it still names a season as the main bot does.
+
+**Known limits:** all-time rates need 100 balls. The bot's `/seasons` has fielding and owners that the league page doesn't. Not tried against the live database. No new failures known; the pre-existing ones are listed in the sections below.
+
+**Exact next step:** the owner merges PR #684, then let Render redeploy `cmu-stats-hq`, then open a league and compare one season's champion with the website.
+
+## 2026-12-23 — Stats HQ: League Seasons in the Mini App (COMPLETE on the branch, not on `main`)
+
+**Asked for:** the owner deployed Stats HQ, it works, and asked where League Seasons is.
+
+**Cause:** the Mini App grouped seasons by `Tournament.league_id`. The website's League Seasons are `LeagueSeries`, and each season usually has its own `ChallengeLeague`, so real competitions never appeared. The first demo database used one league for every season, which hid it.
+
+**Completed**
+- `services/stats_hub/records.py`: competitions (`s<series id>`) come first in `scopes()`; `members()`, `scope_for()`, `scoped_rows()`. Over a competition, players match by name, as `league_season_service` does, because each card edition has its own player id. `career()` does the same for other tournaments.
+- `services/stats_hub/seasons.py`: every season of a competition is listed, including hand-recorded, saved and not-yet-started ones; `people()` and `history()` (teams and captains, from `league_history`). "All seasons" in Filters follows the competition. A season on a draft tournament shows only its number and "Starting soon".
+- `services/stats_hub/web.py`: `/api/seasons/<scope>/players`, `/api/seasons/<scope>/history`.
+- `static/statshub/{stats,pages}.js`, `style.css`: League Seasons tab with Seasons, Players, Teams, Captains, Compare; a section on the home page.
+- `handlers/stats_bot.py`: a League Seasons button under `/start` and `/hub`; `/alltime` uses the competition.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 33 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed, including a new check for a function defined twice in one page script (that broke the All players page during this work). No main-bot file changed. Clicked through in a browser at 320, 390 and 1280 px.
+
+**Known limits:** the bot's `/seasons` has fielding, owners and record boards that the Mini App page doesn't. Captains need scorecards that name the captain. Not tried against the live database.
+
+**Exact next step:** get this onto `main` and let Render redeploy, then open Stats > League Seasons and compare one season's champion with the website.
+
 ## 2026-12-23 — Stats HQ: every tournament command, in pictures, with seasons and filters (COMPLETE on the branch, not on `main`)
 
 **Asked for:** all tournament commands in the stats bot, answered with the main graphics or the tournament's own; every `/statstour` type; season and all-seasons stats; plus suggestions.

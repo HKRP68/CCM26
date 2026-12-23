@@ -90,13 +90,13 @@ class CommandNameTests(unittest.TestCase):
 
 class LinkTests(unittest.TestCase):
     def test_links_survive_the_round_trip(self):
-        for path in ("/t/12", "/t/12/table", "/t/12/p/r55", "/t/12/m/9/charts", "/t/12/stats/compare/r5/n0a1b2c3d4e5f", "/news/4"):
+        for path in ("/t/12", "/t/12/table", "/t/12/p/r55", "/t/12/m/9/charts", "/t/12/stats/compare/r5/n0a1b2c3d4e5f", "/news/4", "/l/s1", "/l/s12/5", "/l/challenge/t3/stats/sr", "/l/s1/all/teams"):
             token = H.token_for(path)
             self.assertRegex(token, r"^[A-Za-z0-9_-]{1,64}$")
             self.assertEqual(path, H.path_for(token))
 
     def test_other_tokens_are_refused(self):
-        for token in ("", "ref123", "t", "t12/../x", "news-x", "t12-<b>"):
+        for token in ("", "ref123", "t", "t12/../x", "news-x", "t12-<b>", "l-", "l-x1", "l-s1-<b>"):
             self.assertIsNone(H.path_for(token))
 
 

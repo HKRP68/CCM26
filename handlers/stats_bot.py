@@ -27,7 +27,7 @@ BOT_COMMANDS = [
     ("help", "What this bot can do")]
 SORRY = "The figures couldn't be loaded. Try again in a minute."
 NONE = "No tournament has started yet. Tables and stats appear here when one does."
-TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})")
+TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 
 # What people type after /leaders, and the stat it means.
@@ -294,12 +294,9 @@ def poster_card(session, tour, _arg=""):
 def alltime_card(session, tour, arg=""):
     """The record book across every season, saved ones included."""
     from services.stats_hub import records
-    from services.tournament_service import tournament_kind
-    leagues = {s["key"] for s in records.scopes(session)}
-    scope = f"l{tour.league_id}" if f"l{tour.league_id}" in leagues else tournament_kind(tour)
-    data = records.all_time(session, scope, 10)
+    data = records.all_time(session, records.scope_for(session, tour), 10)
     label = next((s["label"] for s in data["scopes"] if s["key"] == data["scope"]), "All time")
-    path = f"/t/{tour.id}/stats/records/{data['scope']}"
+    path = f"/l/{data['scope']}/all/stats"
     key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower()))
     boards = {b["key"]: b for b in data["boards"]}
     board = boards.get("bfv" if key == "bf" else key) if key else None
@@ -523,6 +520,8 @@ def path_for(token):
         return None
     if found[3]:
         return f"/news/{found[3]}"
+    if found[4]:
+        return f"/l/{found[4].replace('-', '/')}"
     return f"/t/{found[1]}" + (f"/{found[2].replace('-', '/')}" if found[2] else "")
 
 
@@ -638,10 +637,23 @@ async def start(update, context):
     if context.args:
         await update.effective_message.reply_text("That link isn't one of ours. Try /hub or /help.")
         return
+    held = context.chat_data.get("tournament")
     card = Card("Stats HQ", "/", button="Open Stats HQ")
     card.text("Points tables, scorecards, every kind of player and team stat, records and pictures from CricMaster Ultra tournaments.")
     card.text("Tap the button for the full thing, or ask here: /table, /live, /leaders, /player, /team. /help lists the rest.")
-    await _send(update, context, card)
+
+    def build(session):
+        tour, _rest = choose(session, "", held)
+        if tour:
+            card.extra = [("League Seasons", league_path(session, tour))]
+        return card, ()
+    await _answer(update, context, build)
+
+
+def league_path(session, tour):
+    """The page with every season of the league a tournament belongs to."""
+    from services.stats_hub import seasons
+    return f"/l/{seasons.home_scope(session, tour)}"
 
 
 def opened(session, path):
@@ -652,6 +664,10 @@ def opened(session, path):
         from services.stats_hub import views
         story = views.article(session, int(parts[1]))
         return Card(story["title"], path, button="Read the story").text((story["body"] or "")[:280]) if story else None
+    if parts[0] == "l":
+        from services.stats_hub import records
+        label = next((s["label"] for s in records.scopes(session) if s["key"] == parts[1]), None)
+        return Card(label, path).text("All-time stats, every season, its champions and its players.") if label else None
     tour = B.visible(session, int(parts[1]))
     if tour is None:
         return None
@@ -673,8 +689,14 @@ async def hub(update, context):
     held = context.chat_data.get("tournament")
 
     def build(session):
+        from services.stats_hub import records
         tour, _rest = choose(session, "", held)
-        return tour and (Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats and media."), ())
+        if not tour:  # a league can hold only hand-recorded or saved seasons
+            leagues = [s["label"] for s in records.scopes(session) if s.get("series")]
+            return (Card("Stats HQ", "/", button="Open Stats HQ").text(f"Every season of {', '.join(leagues)[:200]}."), ()) if leagues else None
+        card = Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats, League Seasons and media.")
+        card.extra = [("League Seasons", league_path(session, tour))]
+        return card, ()
     await _answer(update, context, build)
 
 

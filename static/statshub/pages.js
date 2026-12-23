@@ -32,8 +32,8 @@
     const mine = (HQ.mine || []).filter((m) => m.t === t.id).map((m) => ov.table.find((r) => r.team_id === m.id)).filter(Boolean);
     const progress = t.status === "completed" ? (t.champion ? `${t.champion.name || t.champion} won it` : "Finished") : t.league_total ? `${t.league_played} of ${t.league_total} league matches played` : "";
     const stories = ov.stories.slice(0, 7);
-    if (!ov.fixtures.length && !ov.teams.some((x) => x.played)) return [slot, empty("Nothing played yet", "Scores, tables and stats appear here after the first match.", link(T("guide"), { class: "btn" }, "How it works"))];
-    return [slot,
+    if (!ov.fixtures.length && !ov.teams.some((x) => x.played)) return [HQ.seasonStrip(t.id), slot, empty("Nothing played yet", "Scores, tables and stats appear here after the first match.", link(T("guide"), { class: "btn" }, "How it works"))];
+    return [HQ.seasonStrip(t.id), slot,
       h("p", { class: "note" }, [t.kind_label, `${t.overs} overs a side`, plural(t.teams, "team"), progress].filter(Boolean).join(" · ")),
       mine.length > 0 && section(mine.length > 1 ? "Your teams" : "Your team", null, h("div", { class: "list" }, mine.map((r) => link(T("team/" + r.team_id), { class: "row" }, crest(HQ.teams[r.team_id]), h("span", { class: "who" }, h("b", null, r.name), h("small", null, r.qual_note || `${r.won} won, ${r.lost} lost`)), h("span", { class: "val" }, h("b", null, HQ.ordinal(r.pos)), h("small", null, `${r.points} pts`)))))),
       stories.length > 0 && section(t.status === "completed" ? "The story of the season" : "The story so far", null, h("div", { class: "facts" }, stories.map((x, i) => fact(x, i === 0)))),
