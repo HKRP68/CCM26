@@ -15189,6 +15189,7 @@ def admin_scorecard_settings():
                     "scorecard_potm_card_inline": _checked("scorecard_potm_card_inline"),
                     "scorecard_potm_card": _checked("scorecard_potm_card"),
                     "ispl_graphic_card": _checked("ispl_graphic_card"),
+                    "threetc_graphic_card": _checked("threetc_graphic_card"),
                 }, updated_by=session.get("admin_user", "admin"))
                 db.commit()
                 log_admin(db, "scorecard_settings_save", "config", 0,
@@ -15216,6 +15217,7 @@ def admin_scorecard_settings():
                                text_fields=SCORECARD_TEXT_FIELDS,
                                potm_card_inline=_on("scorecard_potm_card_inline"),
                                potm_card_photo=_on("scorecard_potm_card"),
+                               threetc_graphic_card=_on("threetc_graphic_card"),
                                wpm_result_cards=get_wpm_result_cards(db))
     finally:
         db.close()

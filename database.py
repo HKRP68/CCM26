@@ -1121,6 +1121,7 @@ def _migrate_add_columns():
         # Which cards /wpm and /cm post to the lobby chat on completion.
         "wpm_result_cards": "VARCHAR(120) DEFAULT 'summary'",
         "ispl_graphic_card": "BOOLEAN DEFAULT FALSE",
+        "threetc_graphic_card": "BOOLEAN DEFAULT TRUE",
         # Maintenance mode
         "is_maintenance": "BOOLEAN DEFAULT FALSE",
         "maintenance_message": "TEXT",

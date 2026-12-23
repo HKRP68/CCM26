@@ -1407,6 +1407,8 @@ class GameConfig(Base):
     # Draw the scoreboard of the ISPL over-by-over card as a picture. Off until
     # an admin ticks it; the text card is used whenever a picture cannot be sent.
     ispl_graphic_card = Column(Boolean, default=False)
+    # The same for 3-Team Cricket. On unless an admin unticks it.
+    threetc_graphic_card = Column(Boolean, default=True)
     # ── Maintenance mode ──
     # When is_maintenance is True, all bot commands except those from a
     # bypass user return maintenance_message instead of running. Matches

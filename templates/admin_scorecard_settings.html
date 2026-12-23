@@ -201,6 +201,21 @@
 
   <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
     <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
+      🔺 3-Team Cricket Scoreboard
+    </h2>
+    <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">
+      Shows all three scores as a street-wall picture on every 3TC over-by-over card
+      and at each break. Buttons stay the same. If Telegram cannot load a picture,
+      the text card is sent. The innings cards and match summary do not depend on this.
+    </p>
+    <label style="display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .8rem; border:1px solid var(--border); border-radius:8px; cursor:pointer; background:var(--card);">
+      <input type="checkbox" name="threetc_graphic_card" {% if threetc_graphic_card %}checked{% endif %}>
+      Use the picture scoreboard in 3TC matches
+    </label>
+  </div>
+
+  <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
+    <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
       🏅 Player of the Match Card
     </h2>
     <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">

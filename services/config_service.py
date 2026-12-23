@@ -80,6 +80,7 @@ DEFAULTS = {
     "wpm_result_cards": "summary",
     # The ISPL over-by-over scoreboard as a picture (services/ispl_card_image.py).
     "ispl_graphic_card": False,
+    "threetc_graphic_card": True,
     # Maintenance mode
     "is_maintenance": False,
     "maintenance_message": None,
@@ -228,6 +229,7 @@ def get_match_style(session=None):
 _CACHE = {"data": None, "loaded_at": None}
 _CHEMISTRY_CACHE = {"data": None, "loaded_at": 0.0}
 _ISPL_CARD_CACHE = {"on": None, "loaded_at": float("-inf")}
+_THREETC_CARD_CACHE = {"on": None, "loaded_at": float("-inf")}
 
 
 def get_chemistry_config():
@@ -249,16 +251,26 @@ def get_chemistry_config():
 
 def get_ispl_graphic_card():
     """Whether ISPL cards carry the picture. A website change lands in 15s."""
+    return _picture_switch(_ISPL_CARD_CACHE, "ispl_graphic_card")
+
+
+def get_threetc_graphic_card():
+    """Whether 3TC cards carry the picture. On unless an admin unticks it."""
+    return _picture_switch(_THREETC_CARD_CACHE, "threetc_graphic_card")
+
+
+def _picture_switch(cache, key):
     now = monotonic()
-    if now - _ISPL_CARD_CACHE["loaded_at"] >= 15:
+    if now - cache["loaded_at"] >= 15:
         try:
-            on = bool(_refresh(strict=True).get("ispl_graphic_card"))
+            value = _refresh(strict=True).get(key)
+            on = DEFAULTS[key] if value is None else bool(value)
         except Exception:
             # A failed read is not "off": keep the pictures as they were.
-            logger.warning("ISPL card switch could not be read; keeping it as it was", exc_info=True)
-            on = bool(_ISPL_CARD_CACHE["on"])
-        _ISPL_CARD_CACHE.update(on=on, loaded_at=now)
-    return _ISPL_CARD_CACHE["on"]
+            logger.warning("%s could not be read; keeping it as it was", key, exc_info=True)
+            on = DEFAULTS[key] if cache["on"] is None else cache["on"]
+        cache.update(on=on, loaded_at=now)
+    return cache["on"]
 
 
 def get_config(session=None, *, fresh=False, strict=False):
