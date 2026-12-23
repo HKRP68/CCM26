@@ -389,6 +389,9 @@ def render_card(card_type, payload, *, capture_broadcast=False):
             from services.mtest_scorecard import render_summary
             return render_summary(payload)
         if card_type in (CARD_BATTING, CARD_BOWLING):
+            from services.mtest_scorecard import is_test_card, render_innings
+            if is_test_card(payload):
+                return render_innings(card_type, payload)
             from services.scorecard_card import (generate_batting_scorecard,
                                                  generate_bowling_scorecard)
             generate = (generate_batting_scorecard if card_type == CARD_BATTING
