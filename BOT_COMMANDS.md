@@ -374,7 +374,7 @@ with a fixed non-T20 format (The Hundred) does not take a custom length.
 | `/cipl` · `/challengeIPL` | Start an IPL challenge |
 | `/cbbl` · `/challengeBBL` | Start a BBL challenge |
 | `/cint` · `/challengeINT` | Start an international challenge |
-| `/cispl` · `/challengeISPL` | **ISPL franchise street cricket** — pick one of the six street franchises and play a 10-over match under the ISPL rules (50-50 over, tape-ball overs, 9 street runs, your own power-play). The squads ship with the bot, so no admin setup is needed |
+| `/cispl` · `/challengeISPL` | **ISPL franchise street cricket** — pick a street team and play a 10-over match under the ISPL rules (50-50 over, tape-ball overs, 9 street runs, your own power-play). Teams and squads come from **Challenge Data → ISPL** in the admin panel; until a team is added there, six built-in franchises are used |
 | `/c<league>` | Any extra league an admin has added on the website answers the same way |
 | `/cmulti [overs\|100B]` | **Multi League** — the host picks a league, then a team from it; the guest does the same (e.g. MI vs Sydney Sixers). `/cmulti 10` plays 10 overs, `/cmulti 50` a 50-over ODI (21+ overs always is), `/cmulti 100B` plays The Hundred (`/cipl multi` still works). Admins choose which leagues appear with the **Include in Multi** tick on the website |
 

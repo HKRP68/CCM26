@@ -775,7 +775,7 @@ def build_xi_from_draft(session, draft, side, *, xi_args=None):
     selected_ids = [int(pid) for pid in selection.get("player_ids", [])]
     # A /cdraft or Auction League squad lives on the draft itself — there are
     # no ChallengePlayer rows to query.
-    rows = inline_squad_cards(draft, side)
+    rows = inline_squad_cards(draft, side, session)
     if rows is None:
         rows = (session.query(ChallengePlayer)
                 .filter(ChallengePlayer.id.in_(selected_ids))
@@ -823,7 +823,7 @@ def build_bench_from_draft(session, draft, side):
         selected_ids = {int(pid) for pid in selection.get("player_ids", [])}
 
         from handlers.challenge import inline_squad_cards
-        rows = inline_squad_cards(draft, side)
+        rows = inline_squad_cards(draft, side, session)
         team_id = None
         if rows is None:
             from services.challenge_squad import team_id_for_players

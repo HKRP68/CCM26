@@ -124,7 +124,7 @@
           <span>·</span><span>{{ 'Same-team allowed' if league.same_team_allowed else 'Same-team blocked' }}</span>
           {% if league.multi_enabled %}<span>·</span><span>🔀 In Multi</span>{% endif %}
           {% if league.auction_enabled is not sameas false %}<span>·</span><span>🏷 In RCPL</span>{% endif %}
-          <span>·</span><span>🏏 {{ 'The Hundred' if league.match_format == 'The100' else '20 Over' }}</span>
+          <span>·</span><span>🏏 {{ 'The Hundred' if league.match_format == 'The100' else ('ISPL Street T10' if league.short_code == 'ISPL' else '20 Over') }}</span>
           {% if league.overseas_rule_mode == 'none' %}<span>·</span><span>Overseas Rule: Disabled</span>{% elif league.min_overseas or league.max_overseas < 11 %}<span>·</span><span>✈️ Overseas {{ league.min_overseas }}–{{ league.max_overseas }}</span>{% endif %}
           {% if league.home_country %}<span>·</span><span>🏠 {{ league.home_country }}</span>{% endif %}
         </div>
@@ -152,13 +152,18 @@
   {% endif %}
 
   {% if page == 'league' %}
+  {% if league.short_code == 'ISPL' %}
+  <div class="cm-card">🎾 <strong>/cispl plays with the teams and players on this page.</strong>
+    {% if teams %}Every match is 10 overs under the ISPL street rules.
+    {% else %}There are none yet, so it is using the six built-in franchises. They are replaced as soon as you add your first team, so add each team with at least 11 players, including a keeper and five bowling options.{% endif %}</div>
+  {% endif %}
   <form method="POST" enctype="multipart/form-data" class="cm-card">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="save_league">
     <div class="save-bar"><a class="btn btn-ghost" href="{{ url_for('admin_challenge_data') }}">Back to Leagues</a><button class="btn btn-primary" type="submit">Save Changes</button></div>
     <div class="cm-form-grid" style="margin-top:1rem;">
       <div><label>League name</label><input name="league_name" value="{{ league.name }}" required></div>
-      <div><label>Short code</label><input name="short_code" value="{{ league.short_code or '' }}"></div>
+      <div><label>Short code</label><input name="short_code" value="{{ league.short_code or '' }}"{% if league.short_code == 'ISPL' %} readonly title="Fixed: this code switches the street rules on"{% endif %}></div>
       <div><label>Command</label><input name="command" value="{{ league.command or '' }}" placeholder="/cipl"></div>
       <div><label>Tournament Command</label><input name="tournament_command" value="{{ league.tournament_command or '' }}" placeholder="/cipl_tournament"></div>
       <div><label>Fixtures Command <span style="text-transform:none;opacity:.7;">(public, read-only)</span></label><input name="fixtures_command" value="{{ league.fixtures_command or '' }}" placeholder="/iplfixtures"></div>
@@ -177,7 +182,9 @@
       {{ overseas_settings(league.overseas_rule_mode, league.min_overseas,
                            league.max_overseas, home_country=league.home_country) }}
       <div><label>Match format 🏏</label><select name="match_format">
-        {% if league.match_format == 'The100' %}
+        {% if league.short_code == 'ISPL' %}
+          <option value="ISPL" selected>ISPL Street T10 (10 overs, fixed)</option>
+        {% elif league.match_format == 'The100' %}
           <option value="T20">20 Over (T20)</option>
           <option value="The100" selected>The Hundred (100-ball)</option>
         {% else %}
