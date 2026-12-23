@@ -147,14 +147,14 @@ def test_no_scope_has_duplicates():
 # This is an allowlist, not an amnesty: a command added without a menu entry
 # and without a line here still fails the test below.
 UNPUBLISHED_ON_PURPOSE = {
-    # 3-Team Cricket. Both player menus are already one command over Telegram's
-    # 100-per-scope ceiling, so adding these three would unpublish three
-    # existing entries from the tail (publishing /3tc alone cost /fantasystats
-    # and /cartel their slots). The mode is reachable by typing and is
-    # documented in BOT_COMMANDS.md, docs/Match-Types-Guide.md and /matchhelp;
-    # /3tcresume and /3tcend are in-match controls anyway, reached from the
-    # match's own cards, exactly like /rcl's relatives.
-    "3tc", "threetc", "3tcclassic", "3tcresume", "r3tc", "3tcend", "end3tc",
+    # In-match 3-Team Cricket controls, reached from the match's own cards.
+    "3tcresume", "r3tc", "3tcend", "end3tc",
+    # Retired to make room for the game modes and the live league commands. All
+    # are in /commands; the lobby controls are also on the lobby card and the
+    # Lets Play Tournament views are buttons on /lpt.
+    "playmatch", "vsbot", "wpmbot", "botvsbot", "botmatch", "ipl160",
+    "ju", "su", "eu", "cu", "endchase",
+    "lptable", "lptfixtures", "lptteams", "lptstats",
     # Documented match controls and championship tools reached from the
     # corresponding match or WTC workflow. No additional global menu slots.
     "managebatting", "matchremind", "restorematch", "wtctoday",
@@ -172,9 +172,6 @@ UNPUBLISHED_ON_PURPOSE = {
     "svs", "frivalry", "handover",
     # Public match calls are discoverable in /tourhelp and /commands.
     "tagteam",
-    # Lets Play Multi (your roster vs a league team) — in BOT_COMMANDS.md and the
-    # /help catalog; the player menus are at Telegram's 100-command ceiling.
-    "lpmulti",
     # Live giveaways — every announcement and the ending-soon reminder carry
     # the Participate button, and it is in BOT_COMMANDS.md; the player menus
     # are at Telegram's 100-command ceiling.
@@ -260,6 +257,15 @@ UNPUBLISHED_ON_PURPOSE = {
 }
 
 
+def test_retired_commands_are_still_in_the_commands_list():
+    from services.command_catalog import COMMAND_CATEGORIES
+    text = "\n".join(line for _c, lines in COMMAND_CATEGORIES for line in lines)
+    for command in ("playmatch", "vsbot", "wpmbot", "botvsbot", "botmatch",
+                    "ipl160", "ju", "su", "eu", "cu", "endchase", "lptable",
+                    "lptfixtures", "lptteams", "lptstats"):
+        assert re.search(rf"/{command}\b", text), command
+
+
 def test_every_registered_command_is_published_somewhere():
     published = set().union(*(set(v) for v in _scopes().values()))
     primary, _every = _registered_commands()
@@ -296,8 +302,16 @@ def test_menu_entries_all_have_a_handler():
     _primary, every = _registered_commands()
     # The Challenge League commands are served by a regex MessageHandler rather
     # than a CommandHandler, so they have no literal registration to match.
-    league = {"challengeipl", "challengebbl", "challengeint"}
-    orphans = [c for c in menu if c not in every and c not in league]
+    league = {"cmulti", "cispl"}
+    # These register themselves from their own handler module.
+    modules = {"rcpl": "auction_league", "rewind": "rewind",
+               "hitfest": "hitfest", "hitsix": "hitsix"}
+    for command, module in modules.items():
+        source = (BOT_PY.parent / "handlers" / f"{module}.py").read_text()
+        assert f'"{command}"' in source, command
+        assert f"from handlers.{module} import register" in SRC, module
+    orphans = [c for c in menu
+               if c not in every and c not in league and c not in modules]
     assert not orphans, f"menu advertises commands with no handler: {orphans}"
 
 
