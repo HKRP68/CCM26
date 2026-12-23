@@ -118,7 +118,9 @@ def _slanted(image, x, y, words, size, width):
         part = text[taken:taken + len(word) + 1]
         taken += len(word) + 1
         d.text((cursor + 4, layer.height // 2 + 5), part, font=font, fill=(0, 0, 0, 120) if sum(words[0][1]) > 300 else (255, 255, 255, 190), anchor="lm")
-        d.text((cursor, layer.height // 2), part, font=font, fill=colour, anchor="lm")
+        # Themes put moons, lights and flags up here, so light letters get an edge.
+        edge = dict(stroke_width=4, stroke_fill=(8, 12, 26, 255)) if sum(colour[:3]) > 300 else {}
+        d.text((cursor, layer.height // 2), part, font=font, fill=colour, anchor="lm", **edge)
         cursor += font.getlength(part)
     lean = int(layer.height * shear)
     layer = layer.transform((layer.width + lean, layer.height), Image.Transform.AFFINE,
