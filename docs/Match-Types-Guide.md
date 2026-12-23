@@ -1317,8 +1317,8 @@ who are set.
   dusty one turns more every day, so bat first there. Elsewhere batting last is a
   small help, because you know what you need. The pitch menu says what each does.
 * **Confidence, rhythm and stamina** — the same meters as in the Mini Test (see
-  30). A bowler kept on all day is tired on the next. A night's sleep brings back
-  about half.
+  30). A bowler kept on all day is tired on the next, spinners included, so turn
+  to a third and a fourth bowler in time. A night's sleep brings back about half.
 * **The weather** — rain and bad light take overs out of the match for good. Each
   evening's card shows tomorrow's forecast, so plan your declaration around it.
 * **Day-Night Tests** — about one in seven, with a pink ball that swings more

@@ -83,7 +83,7 @@ SURFACE = {
     "Green": ((1.36, 0.98), (1.70, 1.45)), "Hard": ((1.17, 1.20), (1.17, 1.20)),
     "Flat": ((1.18, 1.23), (1.18, 1.23)), "Dead": ((1.05, 1.05), (1.05, 1.05)),
     "Bouncy": ((1.10, 1.02), (1.10, 1.02)), "Even": ((1.02, 0.94), (1.02, 0.88)),
-    "Dry": ((1.14, 0.97), (0.92, 0.84)), "Dusty": ((1.12, 1.00), (0.71, 0.68)),
+    "Dry": ((1.22, 1.04), (0.97, 0.89)), "Dusty": ((1.25, 1.12), (0.75, 0.72)),
 }
 #: How much of the engine's doubled spin on days four and five of a dry pitch is
 #: kept. What is left still says the pitch has broken up.
@@ -102,8 +102,8 @@ PITCH_HINTS = {
     "Hard": "true bounce, holds together to the end",
     "Flat": "runs for days, hard to force a win",
 }
-#: The better call at the toss, and why. In 7,350 simulated Tests between equal
-#: sides it won 53 to 58% of the decided ones: a help, never the match.
+#: The better call at the toss, and why. In 2,800 simulated Tests between equal
+#: sides it won 54 to 59% of the decided ones: a help, never the match.
 _LASTS = "so bat last and know what you need"
 TOSS = {
     "Dusty": ("bat", "it turns more every day, so nobody wants to bat last"),
@@ -140,6 +140,10 @@ PLANS = {
     "bouncers": {"label": "Bouncers", "emoji": "💥", "hint": "quicks only, hard on the legs",
                  "legs": 1.55, "odds": {"Wicket": 1.20, "Four": 1.14, "Six": 1.7}},
 }
+#: What an over takes out of a spinner, where a medium pacer's is 1 and an express
+#: quick's about 1.2. At the Mini Test's 0.65 one spinner had an end to himself for
+#: a whole match on a turning pitch, and ten wickets in two of every three.
+SPIN_LEGS = 0.95
 #: Where one choice answers the other. (tempo, plan) -> extra odds.
 CLASH = {
     ("attack", "contain"): {"Wicket": 1.24, "Four": 0.92},      # holing out in the deep

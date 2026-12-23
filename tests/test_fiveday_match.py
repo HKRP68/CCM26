@@ -616,6 +616,19 @@ def test_resting_a_tired_bowler_is_suggested():
     assert best[0] not in C.suggest_bowlers(state)
 
 
+def test_even_on_a_turner_a_spinner_cannot_bowl_one_end_all_match():
+    """One end is half the overs. The best spinner should get close to it only now and then."""
+    shares = []
+    for seed in range(24):
+        state = new(40, seed, sky=None, pitch_type="Dusty")
+        list(C.play_out(state))
+        shares += [max(b.get("balls", 0) for b in inn["bowl_stats"].values()) / inn["balls"]
+                   for inn in state["archive"] if inn["balls"] >= 24 * 6]
+    owned = sum(share > 0.44 for share in shares) / len(shares)
+    assert len(shares) > 40 and owned < 0.35, (len(shares), owned)
+    assert sum(shares) / len(shares) > 0.33            # but he is still the main man
+
+
 # ── the win / draw / loss bar ────────────────────────────────────────
 
 def stand_at(closed, day, pos, runs, wickets, per_day=40, **options):
@@ -657,8 +670,11 @@ def test_the_bar_knows_a_match_that_is_as_good_as_over(n):
     assert out_of_time["bat"] == 0 and out_of_time["draw"] >= 97
     assert bar([200, 200, 149], 5, 20, 140, 0)["bat"] >= 97
     assert bar([200, 200, 199], 5, 25, 0, 9)["bowl"] >= 75
-    # Last pair, last few overs: anybody's.
-    assert 25 <= bar([200, 200, 199], 5, 2, 0, 9)["draw"] <= 85
+    # Ten and eleven at the crease, 60 short, two overs to survive. Played out they
+    # last 61% of the time at 40 overs a day and 73% at 60.
+    last_pair = stand_at([230, 215, 190], 5, n - 2, 146, 9, n)
+    last_pair["view"].update(striker_idx=9, non_striker_idx=10, next_batsman_idx=11)
+    assert 45 <= mtest_forecast.forecast(last_pair)["draw"] <= 85
 
 
 def test_rain_on_the_way_makes_a_draw_likelier():

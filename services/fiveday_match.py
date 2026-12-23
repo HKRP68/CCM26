@@ -576,7 +576,7 @@ def _over(state, x, rid, plan, tempo, night_watch, report, log):
     ball = BallState(**view["ball"])
     where = conditions(state, x, "A" if view["current_over"] % 2 else "B")
     fs = factors.compose(where, ball, x.cfg, bowler=bowler)
-    style = F.SPIN_COST if bowler.is_spin else 1 + (bowler.pace - 74) * 0.0125
+    style = D.SPIN_LEGS if bowler.is_spin else 1 + (bowler.pace - 74) * 0.0125
     cost = F.PACE[state["fmt"]]["over"] * style * D.PLANS[plan]["legs"] * fs["stamina_drain"]
     before, faced = (view["total_runs"], view["total_wickets"]), {}
     stat = view["bowl_stats"][rid]

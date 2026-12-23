@@ -14,7 +14,7 @@ from services import mtest_match as M
 
 #: How much of a fresh bowler's value a captain sees in one with nothing left,
 #: before counting what tiredness does to the bowling: legs are needed tomorrow.
-KEEP_LEGS = 0.55
+KEEP_LEGS = 0.45
 #: A new ball is for the quicks: how a captain rates a spinner until it is
 #: ``NEW_BALL_OVERS`` of a 90-over day old.
 SPIN_WITH_THE_NEW_BALL, NEW_BALL_OVERS = 0.85, 10
