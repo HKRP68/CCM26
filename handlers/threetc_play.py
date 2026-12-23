@@ -38,7 +38,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from models import Match, User
 from services import (cipl_picks, post_match, ranked_service, scorecard_delivery,
-                      threetc_match as T, threetc_scorecard)
+                      threetc_card_image, threetc_match as T, threetc_scorecard)
 from services.match_outcome import (
     END_COMPLETED, END_ENDED_BY_USER, TYPE_THREETC, mark_end,
 )
@@ -353,6 +353,13 @@ def _sync_view(state):
         view["innings_label"] = (
             T.classic_label(state) if state.get("classic") else
             f"Innings {state.get('current_innings', 0) + 1} of {total}")
+        # All three scores for the picture that leads the borrowed card, which
+        # is handed the view alone and so cannot see the other two sides.
+        try:
+            view["threetc_board"] = threetc_card_image.board(state)
+        except Exception:
+            logger.exception("3tc: no scoreboard picture for match %s", state.get("match_id"))
+            view.pop("threetc_board", None)
     return view
 
 
@@ -758,10 +765,27 @@ def _classic_break(mid, state):
     return lines, [[InlineKeyboardButton(f"▶️ {label}", callback_data=f"tcp_next_{mid}_{n}")]]
 
 
+def _break_blocks(state, lines):
+    """The break under its three-team picture, or None for the text card."""
+    url = threetc_card_image.break_url(state)
+    if not url:
+        return None
+    from services import rich_message as R
+    from services.event_rich import photo
+    from services.rich_layout import lines_from_html, plain
+
+    def paragraphs(text):
+        return [R.paragraph(line) for line in lines_from_html(text) if plain(line).strip()]
+    scores = _scoreboard(state)
+    return [photo(url), *paragraphs("\n".join(line for line in lines if line != scores)),
+            R.details(R.bold("📋 Scores — tap to expand"), paragraphs(scores))]
+
+
 async def _innings_break(context, mid, state):
     lines, rows = (_classic_break if state.get("classic") else _standard_break)(mid, state)
     try:
-        await cp._edit_action_message(context, state, "\n".join(lines), rows, extras=False)
+        await cp._edit_action_message(context, state, "\n".join(lines), rows, extras=False,
+                                      blocks=_break_blocks(state, lines))
     except Exception:
         logger.exception("3TC break prompt failed for match %s", mid)
         return False

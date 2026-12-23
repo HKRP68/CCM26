@@ -390,6 +390,12 @@ team’s score. The next batting captain starts play.
 | `/rcl` · `/resumecl` · `/resume` · `/r` | Restore the controls in the original group. From a DM use `/rcl 1234` with the match ID |
 | `/3tcend` · `/end3tc` · `/endmatch` · `/em` | Abandon the match (any captain), with no fine |
 
+**Night arena scoreboard.** The over card and each break lead with a picture of all
+three sides: a ring per team filling with runs, a white mark at the score to beat,
+and who bowls next. Powerplay, last over, new leaders and the gold Super Over get
+their own strip. An admin can turn it off (website → Scorecard settings); the
+buttons work the same either way.
+
 Each innings card shows the batting side and both opponents’ bowling figures.
 The final **Match Summary** shows the podium and each captain’s rating change.
 Use `/lastscorecard` or `/lsc 1234` to replay the images by match ID.

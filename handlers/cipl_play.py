@@ -6643,6 +6643,24 @@ def _ispl_picture_url(state, ask=None):
         return None
 
 
+def _threetc_picture_url(state):
+    """This over's three-team scoreboard, or None. ``state`` is a 3TC innings
+    view; ``handlers/threetc_play._sync_view`` puts ``threetc_board`` on it."""
+    if not state.get("threetc_board"):
+        return None
+    from services import threetc_card_image
+    try:
+        projected = score_projection.project_first_innings(state) or {}
+        return threetc_card_image.picture_url(
+            state, projected=None if projected.get("complete") else projected.get("expected"),
+            # As for ISPL: the picture holds still while the captains choose.
+            bowlers=_recent_bowler_entries({**state, "current_bowler": None}),
+            names=_approach_table_player_names({**state, "current_bowler": None}))
+    except Exception:
+        logger.exception("3tc: scoreboard picture skipped")
+        return None
+
+
 def _picture_card_blocks(url, blocks):
     """Lead with the picture and fold the tables it replaces behind a tap."""
     folds = [b for b in blocks if b.get("type") == "details"]
@@ -6806,7 +6824,7 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
     else:
         blocks.append(R.paragraph(bowl_caption))
 
-    picture = _ispl_picture_url(state)
+    picture = _ispl_picture_url(state) or _threetc_picture_url(state)
     if picture:
         blocks = _picture_card_blocks(picture, blocks)
 

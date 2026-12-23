@@ -3,6 +3,7 @@
 import html
 
 from services import scorecard_delivery as delivery, threetc_match as T
+from services.threetc_theme import colours
 
 
 def _figures(stat, fields):
@@ -20,6 +21,7 @@ def half_line(team):
 def innings_card(state, number):
     idx = state["bat_order"][number - 1]
     team = state["teams"][idx]
+    paint = colours(state["teams"])
     view = state["innings_archive"][str(idx)]
     batting = []
     for pos, player in enumerate(view["batting_order"]):
@@ -44,12 +46,14 @@ def innings_card(state, number):
                 rows.append(dict(name=player["name"], rid=rid,
                                  **_figures(stat, ("balls", "runs", "wickets", "maidens", "dots"))))
         if rows:
-            bowling.append(dict(name=state["teams"][opponent]["name"], idx=opponent, rows=rows))
+            bowling.append(dict(name=state["teams"][opponent]["name"], idx=opponent,
+                                color=paint[opponent], rows=rows))
 
     payload = dict(mode=T.MODE, number=number, match_id=state["match_id"], idx=idx,
                    name=team["name"], runs=team["bat_runs"], wickets=team["bat_wickets"],
                    overs=team["bat_overs"], balls=team["bat_balls"], extras=view["extras_total"],
-                   batting=batting, bowling=bowling, fow=view.get("fow") or [])
+                   batting=batting, bowling=bowling, fow=view.get("fow") or [],
+                   color=paint[idx], total_overs=state["overs"])
     if state.get("classic"):
         payload.update(classic=True, half_runs=team["half_runs"], half_wickets=team["half_wickets"])
     return dict(match_id=state["match_id"], card_type=delivery.CARD_BATTING,
@@ -77,13 +81,17 @@ def final_cards(state, ranking=None):
     teams = []
     for idx, place in T.placements(state).items():
         inn = by_team[idx]
-        bat = max(inn["batting"], key=lambda r: (r["runs"], -r["balls"]), default=None)
-        bowl = max(figures[idx].values(), default=None,
-                   key=lambda r: (r["wickets"], -r["runs"], r["balls"]))
+        bats = sorted(inn["batting"], key=lambda r: (-r["runs"], r["balls"]))[:2]
+        bowls = sorted(figures[idx].values(),
+                       key=lambda r: (-r["wickets"], r["runs"], -r["balls"]))[:2]
         captain = (state.get("user_names") or {}).get(str(state["teams"][idx]["user_tg"]))
-        teams.append(dict(name=inn["name"], captain=captain, place=place,
+        teams.append(dict(name=inn["name"], idx=idx, captain=captain, place=place,
                           runs=inn["runs"], wickets=inn["wickets"], overs=inn["overs"],
-                          bat=bat, bowl=bowl, rating=ranking.get("by_team", {}).get(idx)))
+                          balls=inn["balls"], color=inn["color"],
+                          bat=bats[0] if bats else None, bowl=bowls[0] if bowls else None,
+                          bats=bats, bowls=bowls,
+                          fours=sum(r["fours"] for r in inn["batting"]),
+                          sixes=sum(r["sixes"] for r in inn["batting"]), rating=ranking.get("by_team", {}).get(idx)))
         if state.get("classic"):
             teams[-1].update(half_runs=inn["half_runs"], half_wickets=inn["half_wickets"])
     payload = dict(mode=T.MODE, match_id=state["match_id"], teams=teams,
