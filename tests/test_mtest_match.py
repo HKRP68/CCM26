@@ -8,7 +8,7 @@ import pytest
 from services import cipl_match as cm
 from services import mtest_forecast as F
 from services import mtest_match as M
-from services import mtest_rules as R
+from services import mtest_form, mtest_rules as R
 from tools.calibrate_mtest import bat_plan, bowl_plan, decide, make_xi, play
 
 
@@ -166,7 +166,8 @@ def test_wear_and_workload_carry_across_innings():
     fake_innings(state, 20, 5, overs=3)
     view = M.start_innings(state)                   # Alpha bat again, Beta bowl again
     assert R.wear(view) == pytest.approx(4 / 40)
-    assert view["mtest"]["bowl_before"][str(bowler["roster_id"])] == 6
+    # An innings off with the bat gives back half of what one over cost.
+    assert 80 < mtest_form.stamina(view, bowler["roster_id"]) < 100
     assert R.ball_state(view) == "new"              # a fresh ball every innings
 
 
@@ -191,7 +192,7 @@ def test_tired_players_and_draw_fields_change_the_odds():
     view["mtest"]["bat_before"][str(s["roster_id"])] = 60
     assert R.multipliers(view, s, b, False)["Wicket"] > fresh["Wicket"]
     view["mtest"]["bat_before"].clear()
-    view["mtest"]["bowl_before"][str(b["roster_id"])] = 60
+    view["mtest"]["stamina"][str(b["roster_id"])] = 15
     assert R.multipliers(view, s, b, False)["Wicket"] < fresh["Wicket"]
 
 

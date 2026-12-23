@@ -3008,7 +3008,8 @@ async def _prompt_in_app(context, mid, state, action, actor_tg, lead="",
     await _mark_prompt_delivered(context, mid, state, delivered, action)
 
 
-def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
+def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None, tag_for=None):
+    """The bowler picker. ``tag_for(player)`` may add a note to each button."""
     elig = cipl_match.eligible_bowlers(state)
     names = compact_match_player_names(p["name"] for p in elig)
     # When the front-line attack is exhausted, eligible_bowlers falls back to
@@ -3021,6 +3022,8 @@ def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None):
         left = cipl_match.overs_left(state, p)
         if cipl_match.odi_approach.is_odi(state):
             tag += " · " + cipl_match.odi_approach.bowler_workload(state, p).label
+        if tag_for:
+            tag += tag_for(p)
         row.append(button(f"{name} ({cipl_match.display_rating(p, 'bowl_rating')}) "
                           f"· {left} left{tag}", p["roster_id"]))
         if len(row) == 2:

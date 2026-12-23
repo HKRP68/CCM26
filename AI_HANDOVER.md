@@ -1,3 +1,14 @@
+## 2026-12-23 — Mini Test: confidence, rhythm and stamina meters (IN PROGRESS: final regression)
+- Branch `claude/youthful-wright-ckemfj`, restarted from `main` at a85bbbe after PR #677 merged. No new pull request.
+- **Why.** The owner asked for a different Test simulation with a confidence meter and bowler fatigue like Real Cricket 20, "but better". Tests only; no other format changes.
+- `services/mtest_form.py` (new): the model and all its tunables. Batter **confidence** (approach decides what a dot costs), bowler **rhythm**, bowler **stamina** (style and plan decide the cost). Stamina returns with overs off, overnight (days now matter) and an innings off; an enforced follow-on gives no such rest. Kept in `view["mtest"]` during an innings and `state["form"]` between them; matches saved before this read as fresh and neutral.
+- `services/cipl_match.py`: gated on `_test`. `mtest_form.after_ball` runs after each legal ball. For Tests the generic spell fatigue, bowler momentum and `batter_confidence` nudges stand down so nothing counts twice.
+- `services/mtest_rules.py`, `services/mtest_match.py`: old `BOWL_FATIGUE` / `bowl_before` replaced; `wicket` and `draw_wicket` retuned. `handlers/mtest_play.py`: meters on every over card, stamina and 🔥/❄️ on bowler buttons, tired attack shown on the follow-on choice. `handlers/cipl_play.py`: `bowler_prompt(tag_for=...)`.
+- `tools/calibrate_mtest.py --meters`: a captain who reads the meters wins about 55 to 60% against an equal one who ignores them.
+- Tests: new `tests/test_mtest_form.py`; `test_mtest_match.py` updated. With `--asyncio-mode=auto`: form + match 44 pass, `test_mtest_play.py` 30 pass. Seeded T20, ODI, Hundred, ISPL and 3TC output is byte-identical to `main`.
+- **Earlier full regression of the #677 code:** 594 files. One new failure, `test_cdraft` `test_the_backstop_still_frees_an_abandoned_lobby`: not from Tests. It fails on older `main` too whenever the machine has been up for less than the draft expiry, because `_expire_challenge_draft` compares `monotonic()` with a default of 0. Not fixed.
+- **Next:** finish the forecast refit (`config/mtest_forecast.json`), run the related test files, then a staging match between two real accounts. Live Telegram is untested.
+
 ## 2026-12-23 — ISPL picture dropping out, and an ISPL match summary of its own
 - Branch `claude/ispl-picture-summary-179801708030568`, from `main` at b711ac6 (PR #676 merged). No pull request yet.
 - **Report.** With the street scoreboard live, "sometimes" the plain card came back. No production logs were available; these causes were found in the code and each is now covered by a test.
@@ -10,7 +21,7 @@
 - Not checked in live Telegram.
 - **Next:** deploy, play one `/ispl` to the end and check the picture stays on every over. If plain cards still appear, look in the logs for "ISPL picture refused" or "ISPL picture edit failed".
 
-## 2026-12-23 — Mini Test Championship (CODE COMPLETE, awaiting a staging match; not on `main`)
+## 2026-12-23 — Mini Test Championship (MERGED in PR #677; live Telegram untested)
 - Branch `claude/youthful-wright-ckemfj`, from `main` at 9bdae1d. No pull request. **One release:** nothing goes to `main` until all seven phases are done.
 - **Approved design.** Two innings a side, over by over with the Approach game. `/mtest` (5 overs, 5 wickets), `/mtest 10` (7 wickets), `/mtest 20` (10 wickets), and `/cmtest` with league teams. The last innings gets every match over left. Declarations, follow-on, and a draw only by calling "Play for the draw" and surviving; falling short otherwise loses. Monthly championship (win 12, tie 6, draw 4; ranked by percentage), separate Elo, top-2 Grand Final, Honours Board by ground. Extras chosen: win/draw/loss bar, Honours Board. Not wanted now: bot opponent, rivalry trophies, Mini App screens, Quad Cricket.
 - **Done, Phase 1 (engine).**

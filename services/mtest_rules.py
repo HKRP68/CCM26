@@ -7,7 +7,8 @@ What makes it a Test rather than two short T20s is here:
   every over left in the match, so a declaration or a quick bowling-out buys
   time to win.
 * **The ball and the pitch age** across the whole match, not per innings.
-* **People tire.** Long stays and first-innings bowling both cost something.
+* **People feel it.** Batters gain and lose confidence, bowlers find rhythm and
+  run out of stamina (``services.mtest_form``), and long stays wear batters down.
 * **A draw is earned.** Falling short loses, unless the batting captain gave up
   the chase in time and then survived.
 
@@ -15,6 +16,8 @@ Pure functions and constants only. The match itself is ``services.mtest_match``,
 the ball loop ``services.cipl_match``. Weights are measured with
 ``python -m tools.calibrate_mtest``; re-run it after changing any of them.
 """
+
+from services import mtest_form
 
 MODE = "mtest"
 INNINGS = 4
@@ -26,20 +29,20 @@ DAYS = 5
 FORMATS = {
     "mini": {
         "label": "Mini Test", "overs": 5, "wickets": 5, "follow_on": 25,
-        "quota": 2, "draw_from": 2, "wicket": 2.3, "wicket_cap": 0.30,
-        "draw_wicket": 1.8, "bat_tired": 24, "bowl_tired": 12,
+        "quota": 2, "draw_from": 2, "wicket": 2.4, "wicket_cap": 0.30,
+        "draw_wicket": 1.65, "bat_tired": 24,
         "honour_runs": 40, "honour_wickets": 4,
     },
     "classic": {
         "label": "Classic Test", "overs": 10, "wickets": 7, "follow_on": 50,
-        "quota": 3, "draw_from": 4, "wicket": 1.4, "wicket_cap": 0.26,
-        "draw_wicket": 1.25, "bat_tired": 45, "bowl_tired": 24,
+        "quota": 3, "draw_from": 4, "wicket": 1.46, "wicket_cap": 0.26,
+        "draw_wicket": 1.12, "bat_tired": 45,
         "honour_runs": 75, "honour_wickets": 4,
     },
     "grand": {
         "label": "Grand Test", "overs": 20, "wickets": 10, "follow_on": 90,
-        "quota": 5, "draw_from": 8, "wicket": 0.95, "wicket_cap": 0.22,
-        "draw_wicket": 0.65, "bat_tired": 80, "bowl_tired": 48,
+        "quota": 5, "draw_from": 8, "wicket": 1.0, "wicket_cap": 0.22,
+        "draw_wicket": 0.52, "bat_tired": 80,
         "honour_runs": 100, "honour_wickets": 5,
     },
 }
@@ -75,7 +78,6 @@ WORN = {"Wicket": 1.22, "Four": 0.92, "Six": 0.90}
 
 #: The most tiredness can do, reached at twice the tiring point.
 BAT_FATIGUE = {"Wicket": 1.30, "Four": 0.90, "Six": 0.85}
-BOWL_FATIGUE = {"Wicket": 0.80, "Four": 1.12, "Six": 1.12}
 
 #: Shutting up shop: only these approaches may be picked.
 DRAW_APPROACHES = ("defensive", "rotate")
@@ -151,13 +153,6 @@ def batter_tiredness(view, rid):
                   spec(mt["fmt"])["bat_tired"])
 
 
-def bowler_tiredness(view, rid):
-    mt = view["mtest"]
-    bowled = (view["bowl_stats"].get(str(rid)) or {}).get("balls", 0)
-    return _tired(bowled + int(mt["bowl_before"].get(str(rid), 0)),
-                  spec(mt["fmt"])["bowl_tired"])
-
-
 def multipliers(view, striker, bowler, is_spin):
     """Outcome multipliers for one ball of a Test."""
     mt = view["mtest"]
@@ -171,7 +166,8 @@ def multipliers(view, striker, bowler, is_spin):
     add(_BALL[(ball_state(view), bool(is_spin))])
     add(WORN, max(0.0, wear(view) * 2 - 1))
     add(BAT_FATIGUE, batter_tiredness(view, striker["roster_id"]))
-    add(BOWL_FATIGUE, bowler_tiredness(view, bowler["roster_id"]))
+    for table, strength in mtest_form.tables(view, striker["roster_id"], bowler["roster_id"]):
+        add(table, strength)
     if mt.get("draw"):
         # Every fielder is round the bat and nobody is on the rope.
         add({"Wicket": f["draw_wicket"]})

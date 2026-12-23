@@ -25,6 +25,7 @@ from handlers import cipl_play as cp
 from models import Match, User
 from services import (cipl_match as cm, cipl_picks, mtest_forecast, mtest_match as M,
                       mtest_rules as R, mtest_scorecard, post_match, scorecard_delivery)
+from services import mtest_form as F
 from engine.approach_modifiers import BATTING_APPROACHES
 from services.match_outcome import (
     END_COMPLETED, END_ENDED_BY_USER, TYPE_MTEST, mark_end,
@@ -105,23 +106,50 @@ def _conditions_line(state):
             f"{R.BALL_LABELS[R.ball_state(view)]} · {R.pitch_label(R.wear(view))} pitch")
 
 
-def _tired_line(state):
-    view = state["view"]
-    names = []
+def _bar(value):
+    """Five blocks. A player with anything left never shows an empty bar."""
+    full = max(1 if value > 0 else 0, min(5, round(value / 20)))
+    return "▰" * full + "▱" * (5 - full)
+
+
+def _moved(view, meter, rid):
+    step = F.change(view, meter, rid)
+    return f" ▲{step}" if step > 0 else f" ▼{-step}" if step < 0 else ""
+
+
+def form_lines(view, *, bowler=None):
+    """The meters: both batters' confidence, then the bowler's rhythm and stamina."""
+    lines = []
     for idx in dict.fromkeys((view["striker_idx"], view["non_striker_idx"])):
         p = view["batting_order"][idx]
-        if R.batter_tiredness(view, p["roster_id"]) > 0:
-            names.append(p["name"])
-    bowler = view.get("current_bowler")
-    if bowler and R.bowler_tiredness(view, bowler["roster_id"]) > 0:
-        names.append(bowler["name"])
-    return f"😓 Tiring: {', '.join(names)}" if names else ""
+        rid = p["roster_id"]
+        value = F.confidence(view, rid)
+        lines.append(f"🏏 {p['name']} {_bar(value)} {value:.0f}{_moved(view, 'confidence', rid)}"
+                     f" · {F.confidence_label(value)}"
+                     + (" · 😓 tiring" if R.batter_tiredness(view, rid) > 0 else ""))
+    if bowler:
+        rid = bowler["roster_id"]
+        value, left = F.rhythm(view, rid), F.stamina(view, rid)
+        lines.append(f"🎳 {bowler['name']} {_bar(value)} {value:.0f} · {F.rhythm_label(value)}"
+                     f" · 🔋 {left:.0f}% {F.stamina_label(left)}")
+    return lines
 
 
-def _extra_prompt(state):
-    lines = [_conditions_line(state), M.situation(state), _tired_line(state),
+def _extra_prompt(state, *, picking=False):
+    """``picking``: the bowler is still to be chosen, and the buttons show stamina."""
+    view = state["view"]
+    lines = [_conditions_line(state), M.situation(state),
+             *form_lines(view, bowler=None if picking else view.get("current_bowler")),
              forecast_line(state)]
     return [[line] for line in lines if line]
+
+
+def _bowler_tag(view):
+    def tag(p):
+        value = F.rhythm(view, p["roster_id"])
+        mood = " 🔥" if value >= 65 else " ❄️" if value < 35 else ""
+        return f" · 🔋{F.stamina(view, p['roster_id']):.0f}%{mood}"
+    return tag
 
 
 def _sync_view(state):
@@ -195,6 +223,7 @@ async def _announce(context, state):
     lines += ["", f"{_mention(state, 0)} bats first.", "",
               f"• The last innings gets every one of the {R.match_overs(fmt)} overs still left.",
               f"• Lead by {f['follow_on']} after the first innings and you may enforce the follow-on.",
+              "• Confidence, rhythm and stamina 🔋 move with every ball. Rest your quicks.",
               "• Falling short in the last innings loses. To save the match, tap "
               "<b>Play for the draw</b> in time and survive.",
               "", "/declare · close your innings   /rcl · bring back the buttons"]
@@ -224,7 +253,8 @@ async def _prompt_bowler(context, mid, state, first=False):
         except Exception:
             logger.debug("mtest: could not tidy the previous over", exc_info=True)
     text, rows, blocks = cp.bowler_prompt(view, _button(mid, "bowler"),
-                                          extra_prompt=_extra_prompt(state))
+                                          extra_prompt=_extra_prompt(state, picking=True),
+                                          tag_for=_bowler_tag(view))
     if M.can_take_new_ball(state):
         rows = rows + [[_button(mid, "newball")("🔴 Take the new ball", 0)]]
     return await _deliver(context, mid, state, text, rows, blocks, A_PICK_CIPL_BOWLER)
@@ -286,12 +316,22 @@ async def _break(context, mid, state):
         f"▶️ {team['code']} · {M.innings_label(state)}", n)]], None, M.A_BREAK)
 
 
+def _attack_line(state, idx):
+    """How tired the bowlers are who would have to go straight back out."""
+    legs = (state.get("form") or [{}, {}])[idx].get("stamina") or {}
+    names = {str(p["roster_id"]): p["name"] for p in state["teams"][idx]["xi"]}
+    used = sorted((v, names[rid]) for rid, v in legs.items() if rid in names)
+    return "🔋 Your attack: " + ", ".join(
+        f"{html.escape(name)} {value:.0f}%" for value, name in used[:4]) if used else ""
+
+
 async def _follow_on(context, mid, state):
     leader = M.actor_idx(state)
     trail = state["teams"][1 - leader]
     lines = ["🛑 <b>Follow-on available</b>", "", scoreboard(state), "",
              f"{_mention(state, leader)}, you lead by <b>{M.lead(state, leader)}</b>.",
-             f"Enforce it and {html.escape(trail['name'])} bat again now, or bat again yourself."]
+             f"Enforce it and {html.escape(trail['name'])} bat again now, or bat again yourself.",
+             _attack_line(state, leader)]
     return await _deliver(context, mid, state, "\n".join(lines), [
         [_button(mid, "follow")("⚔️ Enforce follow-on", 1)],
         [_button(mid, "follow")("🏏 Bat again", 0)]], None, M.A_FOLLOW_ON)

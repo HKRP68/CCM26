@@ -154,6 +154,7 @@ PAGES = [
         "• /3tc — three captains, ranked from 5 overs each. Replay with /lsc.\n"
         "• /3tcclassic — three teams of eight, six overs against each opponent.\n"
         "• /mtest — two innings each: declare, enforce the follow-on or play for the draw. "
+        "Batters gain confidence, bowlers find rhythm and run out of stamina. "
         "/cmtest uses league teams.\n\n"
         "<b>Start playing</b>\n"
         "Challenge someone, agree on the format, choose your XI and complete the toss. "

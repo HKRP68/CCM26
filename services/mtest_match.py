@@ -15,6 +15,7 @@ import random
 from engine import match_random
 from engine.sim.rng import SimRng
 from services import cipl_match as cm
+from services import mtest_form as F
 from services import mtest_rules as R
 from services.match_state_store import (
     A_COMPLETED, A_PICK_BAT_APPROACH, A_PICK_BOWL_APPROACH, A_PICK_CIPL_BOWLER,
@@ -160,13 +161,12 @@ def innings_label(state, n=None):
 
 # ── innings lifecycle ────────────────────────────────────────────────
 
-def _balls_by_player(state, idx, key):
-    """``{roster id: balls}`` a team has faced or bowled in finished innings."""
+def _balls_faced(state, idx):
+    """``{roster id: balls}`` a team has faced in finished innings."""
     out = {}
-    side = "bat" if key == "bat_stats" else "bowl"
     for inn in state["archive"]:
-        if inn[side] == idx:
-            for rid, stat in inn[key].items():
+        if inn["bat"] == idx:
+            for rid, stat in inn["bat_stats"].items():
                 out[rid] = out.get(rid, 0) + int(stat.get("balls") or 0)
     return out
 
@@ -195,9 +195,9 @@ def start_innings(state):
     view["mtest"] = {
         "fmt": state["fmt"], "innings": n, "draw": False, "new_ball_at": 0,
         "balls_before": state["overs_used"] * 6,
-        "bat_before": _balls_by_player(state, bat_i, "bat_stats"),
-        "bowl_before": _balls_by_player(state, bowl_i, "bowl_stats"),
+        "bat_before": _balls_faced(state, bat_i),
     }
+    F.open_innings(state, view, bat_i, bowl_i)
     if n == R.INNINGS:
         previous = state["archive"][-1]
         view.update(innings=2, target=target(state), inn1_runs=target(state) - 1,
@@ -216,10 +216,13 @@ def play_over(state, bowler, bat_approach, bowl_approach):
     view.update(current_bowler=bowler, batting_approach=bat_approach,
                 bowling_approach=bowl_approach)
     before = match_overs_bowled(state)
+    F.before_over(view)
     with seeded(state, "mtest-over", state["innings_no"], view["current_over"]):
         summary = cm.simulate_over(view)
     passed = mt["draw"] and view["total_runs"] >= target(state)
-    _record_days(state, before)
+    F.after_over(view, bowler["roster_id"])
+    if _record_days(state, before):
+        F.overnight(view)
     if passed or cm.is_innings_over(view):
         _close_innings(state)
     else:
@@ -228,7 +231,7 @@ def play_over(state, bowler, bat_approach, bowl_approach):
 
 
 def _record_days(state, before):
-    """Note close of play for each day this over completed."""
+    """Note close of play for each day this over completed. True if one was."""
     view = state["view"]
     done = R.days_done(state["fmt"], before + 1)
     for day in range(R.days_done(state["fmt"], before) + 1, done + 1):
@@ -236,6 +239,7 @@ def _record_days(state, before):
             "day": day, "code": team(state, batting_idx(state))["code"],
             "runs": view["total_runs"], "wickets": view["total_wickets"],
             "situation": situation(state)})
+    return done > R.days_done(state["fmt"], before)
 
 
 def _close_innings(state, *, declared=False):
@@ -256,6 +260,7 @@ def _close_innings(state, *, declared=False):
         wickets=view["total_wickets"], balls=balls, overs=cm.format_overs(view),
         max_overs=view["overs"], declared=declared,
         all_out=view["total_wickets"] >= view["wicket_limit"]))
+    F.close_innings(state, view, batting_idx(state), bowling_idx(state))
     drew = view["mtest"]["draw"]
     if n == R.INNINGS:
         _finish(state, drew)

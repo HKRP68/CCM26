@@ -1151,13 +1151,38 @@ match is drawn. Fall short without calling it and you lose.
   easiest. Old, it reverses and grips. After 15 overs of an innings the bowling
   captain may take a **new ball**.
 * **The pitch** wears through all four innings, so batting last is hardest.
-* **Tired players** — long stays wear batters down, and a bowler's first-innings
-  workload still counts in the second. The card names anyone tiring.
+* **Long stays** wear batters down. The card marks anyone tiring.
 * **Five days** — the overs are split into five days, with a stumps score at the
   end of each.
 * **The forecast** — every over card shows the chance of each result, such as
   `ALP 46% · Draw 21% · BET 33%`. It only describes the match. It never changes
   a ball.
+
+### Confidence, rhythm and stamina
+
+Every over card shows how the players in the middle are feeling:
+
+```
+🏏 J Root ▰▰▰▱▱ 63 ▲14 · In control
+🏏 B Stokes ▰▰▱▱▱ 31 · Nervy
+🎳 M Starc ▰▰▰▱▱ 66 · In rhythm · 🔋 41% Tiring
+```
+
+* **Confidence** — a new batter is short of it. Runs build it and dot balls drain
+  it. A blocked ball *helps* a batter told to play **Defensive**, but hurts one
+  who is swinging. Low confidence costs wickets. High confidence brings
+  boundaries and safety. It drops when a partner is out, a catch goes down, or
+  play stops for the night.
+* **Rhythm** — dots and wickets build it, boundaries break it. The bowler buttons
+  show 🔥 for a bowler in rhythm and ❄️ for one who is struggling.
+* **Stamina 🔋** — quicks burn it fastest, spinners slowest, and an **Aggressive**
+  plan costs the most. Under 65% a bowler starts to lose bite.
+* **Rest** — bowlers recover a little with each over off, more overnight, and
+  half of what they have lost while their side bats. Enforce the **follow-on**
+  and they get no such rest.
+
+A captain can play a new batter in, then attack once they are set, and save the
+quicks for when the ball or the pitch helps them. Card ratings never change.
 
 ### Your turn, and leaving
 
