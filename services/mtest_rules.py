@@ -39,7 +39,7 @@ FORMATS = {
     "grand": {
         "label": "Grand Test", "overs": 20, "wickets": 10, "follow_on": 90,
         "quota": 5, "draw_from": 8, "wicket": 0.95, "wicket_cap": 0.22,
-        "draw_wicket": 0.85, "bat_tired": 80, "bowl_tired": 48,
+        "draw_wicket": 0.65, "bat_tired": 80, "bowl_tired": 48,
         "honour_runs": 100, "honour_wickets": 5,
     },
 }

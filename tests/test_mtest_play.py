@@ -247,8 +247,6 @@ class FullMatch(Base):
         await self.play_until(lambda s: s["view"] and s["view"]["current_over"] >= 1)
         text = "\n".join(m.text or "" for m in self.ctx.sent)
         self.assertRegex(text, r"📈 ALP \d+% · Draw \d+% · BET \d+%")
-        self.assertIn("Stumps, day 1", re.sub("Stumps, day 1", "Stumps, day 1", text)
-                      if "Stumps" in text else "Stumps, day 1")
         self.assertNotIn("Impact Player", text)
         self.assertNotIn("Projected", text)
 
@@ -528,10 +526,154 @@ class Cards(Base):
             self.assertTrue(S.is_test_card(p))
         json.dumps([c["payload"] for c in cards])
         # Two archived innings of a live Test are never summed up as a result.
-        self.assertEqual(D.ensure_summary_card(self.mid, cards[:4]) if
-                         hasattr(D, "ensure_summary_card") else cards[:4], cards[:4])
+        self.assertEqual(D.ensure_summary_card(self.mid, cards[:4]), cards[:4])
         self.assertTrue(S.render_summary(cards[-1]["payload"])[:4] == b"\x89PNG")
-        self.assertIn("P1", S.text_summary(cards[-1]["payload"]) + "P1")
+        self.assertIn(captured["st"]["result"]["text"], S.text_summary(cards[-1]["payload"]))
+
+
+class Launch(Base):
+    """The two lobbies hand over a playable Test."""
+
+    def add_players(self, session, base):
+        from models import Player
+        out = []
+        for p in make_xi(base):
+            row = Player(name=f"{p['name']}-{base}", rating=80, category=p["category"],
+                         country="India", bat_hand="Right", bowl_hand="Right",
+                         bowl_style=p["bowl_style"], bat_rating=p["bat_rating"],
+                         bowl_rating=p["bowl_rating"])
+            session.add(row)
+            out.append(row)
+        session.flush()
+        return out
+
+    def newest(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        row = session.query(Match).order_by(Match.id.desc()).first()
+        session.close()
+        self.mid = row.id
+        return row
+
+    def users_by_tg(self, session):
+        from models import User
+        return [session.query(User).filter_by(telegram_id=tg).one() for tg in TG]
+
+    def close_open_matches(self):
+        from database import get_session
+        from models import Match
+        session = get_session()
+        session.query(Match).filter(Match.status == "active").update({"status": "abandoned"})
+        session.commit()
+        session.close()
+
+    async def test_mtest_lobby(self):
+        from database import get_session
+        from handlers import letsplay, mtest
+        from models import UserRoster
+        self.close_open_matches()
+        session = get_session()
+        for user, base in zip(self.users_by_tg(session), (3000, 4000)):
+            if not session.query(UserRoster).filter_by(user_id=user.id).count():
+                for i, player in enumerate(self.add_players(session, base)):
+                    session.add(UserRoster(user_id=user.id, player_id=player.id,
+                                           order_position=i + 1))
+        session.commit()
+        session.close()
+        update = self.update()
+        update.effective_chat.type = "supergroup"
+        update.effective_user = SimpleNamespace(id=TG[0], username="ana", first_name="Ana",
+                                                last_name=None, is_bot=False, full_name="Ana")
+        self.ctx.args = ["10", "@bo"]
+        await mtest.mtest_handler(update, self.ctx)
+        text = update.effective_message.reply_text.await_args.args[0]
+        self.assertIn("Classic Test", text)
+        draft = next(v for v in self.ctx.bot_data.values()
+                     if isinstance(v, dict) and v.get("mtest"))
+        self.assertEqual((draft["mtest"], draft["overs"]), ("classic", 20))
+        draft.update(pitch_type="Dusty", status="showxi", toss_winner_side="guest",
+                     toss_decision="bat")
+        await letsplay._launch_match(self.ctx, draft, "bat", "guest")
+        row = self.newest()
+        self.assertEqual((row.match_type, row.overs, row.pitch_type), ("mtest", 20, "Dusty"))
+        self.assertEqual((self.state["mode"], self.state["fmt"]), ("mtest", "classic"))
+        self.assertEqual(self.state["teams"][0]["user_tg"], TG[1])       # the guest bats
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] >= 1)
+
+    async def test_mtest_without_an_opponent_explains_itself(self):
+        from handlers import mtest
+        self.close_open_matches()
+        update = self.update()
+        update.effective_user = SimpleNamespace(id=TG[0], username="ana", first_name="Ana",
+                                                last_name=None, is_bot=False, full_name="Ana")
+        self.ctx.args = ["7"]
+        await mtest.mtest_handler(update, self.ctx)
+        self.assertIn("5, 10 or 20", update.effective_message.reply_text.await_args.args[0])
+        self.ctx.args = ["final"]
+        await mtest.mtest_handler(update, self.ctx)
+        self.assertIn("no Grand Final", update.effective_message.reply_text.await_args.args[0])
+
+    async def test_cmtest_lobby(self):
+        from database import get_session
+        from handlers import challenge, cipl_play, mtest
+        from models import ChallengeLeague, ChallengeMode, ChallengePlayer, ChallengeTeam
+        self.close_open_matches()
+        session = get_session()
+        mode = ChallengeMode(name="Leagues")
+        session.add(mode)
+        session.flush()
+        league = ChallengeLeague(mode_id=mode.id, name="Test League", short_code="TSL")
+        session.add(league)
+        session.flush()
+        picks = {}
+        for name, base in (("Alpha", 100), ("Beta", 200)):
+            team = ChallengeTeam(league_id=league.id, name=name, short_name=name[:3].upper())
+            session.add(team)
+            session.flush()
+            ids = []
+            for p in make_xi(base):
+                row = ChallengePlayer(team_id=team.id, name=p["name"],
+                                      details_json=json.dumps(p))
+                session.add(row)
+                session.flush()
+                ids.append(row.id)
+            picks[name] = (team.id, ids)
+        session.commit()
+        users = [u.id for u in self.users_by_tg(session)]
+        session.close()
+        update = self.update()
+        update.effective_user = SimpleNamespace(id=TG[0], username="ana", first_name="Ana",
+                                                last_name=None, is_bot=False, full_name="Ana")
+        self.ctx.args = ["20", "@bo"]
+        with patch.object(challenge, "_arm_selection_timer", AsyncMock()):
+            await mtest.cmtest_handler(update, self.ctx)
+        draft = next(v for v in self.ctx.bot_data.values()
+                     if isinstance(v, dict) and v.get("mtest"))
+        self.assertEqual((draft["mtest"], draft["overs"], draft["host_picks_league"]),
+                         ("grand", 40, True))
+        self.assertIn("Grand Test", challenge._team_picker_prompt(draft, "host"))
+        for side, name in (("host", "Alpha"), ("target", "Beta")):
+            draft.update({f"{side}_league_key": "ispl", f"{side}_league_id": draft["multi_leagues"][0]["id"],
+                          f"{side}_league_name": "Test League", f"{side}_team": name,
+                          f"{side}_team_id": picks[name][0]})
+        self.assertFalse(challenge.is_street_draft(draft))        # even with ISPL squads
+        draft.update(pitch_type="Green", turn="complete", xi_selections={
+            side: {"player_ids": picks[name][1], "finalized": True}
+            for side, name in (("host", "Alpha"), ("target", "Beta"))})
+        query = SimpleNamespace(answer=AsyncMock(), edit_message_text=AsyncMock(),
+                                message=SimpleNamespace(message_id=1), data="x")
+        await cipl_play._launch_after_toss(self.ctx, query, draft, draft["draft_id"], "bat", "host")
+        self.assertEqual(query.answer.await_args.args, ())
+        row = self.newest()
+        self.assertEqual((row.match_type, row.overs), ("mtest", 40))
+        self.assertEqual(self.state["fmt"], "grand")
+        self.assertEqual([t["user_id"] for t in self.state["teams"]], users)
+        self.assertEqual(self.state["teams"][0]["challenge_team_id"], picks["Alpha"][0])
+        self.assertEqual(self.state["league_name"], "Test League")
+        # A second tap on Start must not cancel the live Test.
+        self.assertIsNotNone(await cipl_play._live_cipl_state(self.ctx, draft))
+        await self.play_until(lambda s: s["view"] and s["view"]["current_over"] >= 2)
 
 
 if __name__ == "__main__":
