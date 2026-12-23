@@ -1,11 +1,14 @@
 """Fit ``config/mtest_forecast.json`` from simulated Mini Tests, then check it.
 
-    python -m tools.fit_mtest_forecast --mini 4000 --classic 2000 --grand 1400
+    python -m tools.fit_mtest_forecast --mini 4000 --classic 2000 --grand 3000
 
-One small softmax model per format, innings and "draw called". A third of the
-matches never see the fit; the calibration table printed at the end is theirs.
-Overs of one match share its result, so a band is judged by its matches.
-The balance report for the same matches is printed first.
+One small softmax model per format, innings and "draw called". The matches are
+split in three, and each third is forecast by a fit of the other two, so every
+line of the calibration table comes from matches that fit never saw. The models
+written to the file use them all. Overs of one match share its result, so a band
+is judged by its matches.
+The balance report for the same matches is printed first. A format given 0
+matches keeps the models it already has.
 """
 
 import argparse
@@ -52,21 +55,31 @@ def fit_one(rows, ridge=2.0, steps=60):
     return [[round(float(v), 4) for v in row] for row in w]
 
 
-def check(models, held):
-    """Calibration of the held-out matches in five bands, worst gap first."""
+def fit(rows_by_key):
+    return {key: fit_one(rows) for key, rows in sorted(rows_by_key.items()) if len(rows) >= 40}
+
+
+def check(rows_by_key):
+    """Three-fold calibration in five bands. Returns the worst gap, in points."""
     bands = defaultdict(lambda: [0, 0.0, 0, set()])
-    for key, rows in held.items():
-        if key not in models:
-            continue
-        for x, result, number in rows:
-            for k, p in enumerate(F.softmax(models[key], x)):
-                if k == 0 and key.endswith("d"):
+    for fold in range(3):
+        models = fit({key: [r for r in rows if r[2] % 3 != fold]
+                      for key, rows in rows_by_key.items()})
+        for key, rows in rows_by_key.items():
+            if key not in models:
+                continue
+            for x, result, number in rows:
+                if number % 3 != fold:
                     continue
-                b = bands[(key.split("/")[0], ("win", "draw", "loss")[k], min(4, int(p * 5)))]
-                b[0] += 1
-                b[1] += p
-                b[2] += result == k
-                b[3].add(number)
+                for k, p in enumerate(F.softmax(models[key], x)):
+                    if k == 0 and key.endswith("d"):
+                        continue
+                    b = bands[(key.split("/")[0], ("win", "draw", "loss")[k],
+                               min(4, int(p * 5)))]
+                    b[0] += 1
+                    b[1] += p
+                    b[2] += result == k
+                    b[3].add(number)
     worst = 0.0
     for (fmt, what, band), (n, said, was, seen) in sorted(bands.items()):
         gap = 100 * (said - was) / n
@@ -82,24 +95,23 @@ def check(models, held):
 
 def main():
     ap = argparse.ArgumentParser()
-    for fmt, n in (("mini", 4000), ("classic", 2000), ("grand", 1400)):
+    for fmt, n in (("mini", 4000), ("classic", 2000), ("grand", 3000)):
         ap.add_argument(f"--{fmt}", type=int, default=n)
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
-    train, held = defaultdict(list), defaultdict(list)
+    data, kept = defaultdict(list), {}
     for fmt in ("mini", "classic", "grand"):
+        if not getattr(a, fmt):
+            kept.update({k: v for k, v in F._table().items() if k.startswith(fmt + "/")})
+            continue
         games = run([(fmt, 50_000 + s, {"trace": True}) for s in range(getattr(a, fmt))], a.workers)
         report(fmt, games)
-        third = len(games) // 3
-        for side, part in ((train, games[third:]), (held, games[:third])):
-            for key, rows in points(part).items():
-                side[key] += rows
-    models = {key: fit_one(rows) for key, rows in sorted(train.items()) if len(rows) >= 40}
-    check(models, held)
+        data.update(points(games))
+    check(data)
     F.PATH.write_text(json.dumps({
         "_readme": "Written by python -m tools.fit_mtest_forecast. Do not edit by hand.",
-        "models": models}, separators=(",", ":")) + "\n")
-    print("wrote", F.PATH, {k: len(v) for k, v in sorted(train.items())})
+        "models": {**kept, **fit(data)}}, separators=(",", ":")) + "\n")
+    print("wrote", F.PATH, {k: len(v) for k, v in sorted(data.items())})
 
 
 if __name__ == "__main__":
