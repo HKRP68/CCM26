@@ -25,6 +25,8 @@ KEEP = {"declare", "shake", "accept", "refuse"}
 
 class FiveDay(shared.Base):
     fmt = "day30"
+    #: The line of a spell's card that shows both captains' choices.
+    SPELL = re.compile(r"</b>  v  \S+ \w+ [🛡️🧱🎯⚔️]")
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -225,8 +227,8 @@ class SettingTheField(FiveDay):
         self.assertIn("how will you bat", prompt)
         self.assertNotIn("Contain", prompt)
         await self.tap(self.button("tempo", "positive"))
-        card = next(t for t in reversed(self.texts()) if " <b>v</b> " in t)
-        self.assertRegex(card, r"BET 🧤 Contain <b>v</b> ALP 🎯 Positive")
+        card = next(t for t in reversed(self.texts()) if self.SPELL.search(t))
+        self.assertIn("BET 🧤 <b>Contain</b>  v  🟦 ALP 🎯 <b>Positive</b>", card)
 
     async def test_wrong_captains_and_strangers_are_refused(self):
         await self.begin()
@@ -433,7 +435,7 @@ class Cards(FiveDay):
         self.assertGreater(len(deleted), 10)
         self.assertNotIn("set your field", both)
         self.assertNotIn("how will you bat", both)
-        self.assertLessEqual(len(re.findall(r"<b>v</b> \w+ [🛡️🧱🎯⚔️]", both)), 4)
+        self.assertIn(len(self.SPELL.findall(both)), range(1, 5))
 
     async def test_stumps_adds_up(self):
         reports = []
@@ -501,9 +503,8 @@ class Cards(FiveDay):
     async def test_spell_card_lists_the_biggest_events_in_order(self):
         events = [{"k": k, "at": str(i), "text": k} for i, k in enumerate(
             ["ball", "wicket", "night", "fifty", "wicket", "review", "hundred", "stand"])]
-        self.assertEqual([e["at"] for e in self.five._biggest(events, 4)], ["1", "3", "4", "6"])
-        self.assertEqual(self.five._over_marks([[4, 0, False], [0, 1, True], [7, 2, False]]),
-                         "4 · MW · 7WW")
+        self.assertEqual([e["at"] for e in self.five.story.biggest(events, 4)],
+                         ["1", "3", "4", "6"])
 
     async def test_traits_that_fired_are_shown(self):
         await self.begin()
@@ -512,6 +513,86 @@ class Cards(FiveDay):
                                  "display_name": "Wicket Hunter"}]
         await self.spell()
         self.assertTrue(any("✨ 🎯 Wicket Hunter Lv.3" in t for t in self.texts()))
+
+
+class RichCards(FiveDay):
+    """The same match in a chat that takes rich messages."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        from services import rich_message
+        self.rich = rich_message
+        rich_message.reset_support_latch()
+        self.addCleanup(rich_message.reset_support_latch)
+        p = patch.object(rich_message.config, "RICH_TEXT_ENABLED", True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.posts, self.refuse = [], None
+
+        async def post(endpoint, payload):
+            content = payload["rich_message"]
+            self.posts.append((endpoint, payload))
+            if self.refuse:
+                raise self.refuse
+            edited = payload.get("message_id")
+            self.ctx.sent.append(SimpleNamespace(
+                chat_id=payload["chat_id"], text=self.five.X.plain(content["blocks"]),
+                markup=payload.get("reply_markup"), message_id=edited or 10**6 + len(self.posts)))
+            return {"message_id": self.ctx.sent[-1].message_id, "date": 0,
+                    "chat": {"id": payload["chat_id"], "type": "supergroup"}}
+        self.ctx.bot._post = AsyncMock(side_effect=post)
+
+    def html_sent(self):
+        """What went out as ordinary text instead."""
+        bot = self.ctx.bot
+        return [c.kwargs.get("text") or next(a for a in c.args if isinstance(a, str))
+                for f in (bot.send_message, bot.edit_message_text) for c in f.await_args_list]
+
+    async def test_every_card_of_a_match_goes_out_rich(self):
+        await self.begin(seed=6, fmt="day40")
+        await self.captains()
+        self.assertIsNone(self.state)
+        cards = [json.dumps(p["rich_message"]["blocks"], ensure_ascii=False) for _, p in self.posts]
+        for words in ("tick two bowlers", "how will you bat?", "Plan guide", "Tempo guide",
+                      "LUNCH · DAY 1", "TEA · DAY 1", "End of innings 1 of 4", "  v  "):
+            self.assertTrue(any(words in card for card in cards), words)
+        for text in self.html_sent():
+            self.assertNotRegex(text, "set your field|how will you bat|LUNCH|TEA ·|End of innings")
+            self.assertIsNone(self.SPELL.search(text))
+        # One message is asked, answered and ends up as the spell.
+        prompt = next(i for i, card in enumerate(cards) if "tick two bowlers" in card)
+        ends = [(e, p.get("message_id")) for e, p in self.posts[prompt + 1:prompt + 3]]
+        self.assertEqual([e for e, _ in ends], ["editMessageText"] * 2)
+        self.assertEqual(len({m for _, m in ends}), 1)
+        self.assertNotIn("reply_markup", self.posts[prompt + 2][1])
+
+    async def test_a_refused_card_goes_out_in_words(self):
+        from telegram.error import BadRequest
+        await self.begin()
+        self.refuse = BadRequest("can't parse rich message blocks")
+        await self.tap(self.button("plan", "contain"))
+        self.assertEqual(self.state["next_action"], TEMPO)
+        text = self.html_sent()[-1]
+        self.assertIn("how will you bat", text)
+        self.assertIn("🟦 ALP 🏏", html.unescape(text))
+        self.assertTrue(self.button("tempo", "steady"))
+        await self.tap(self.button("tempo", "steady"))
+        self.assertTrue(any(self.SPELL.search(t) for t in self.html_sent()))
+        self.assertEqual(self.state["next_action"], FIELD)
+
+    async def test_a_card_that_cannot_be_drawn_still_asks_the_question(self):
+        broken = {name: patch.object(self.five.X, name, side_effect=KeyError(name))
+                  for name in ("standing", "over_by_over")}
+        await self.begin()
+        for p in broken.values():
+            p.start()
+            self.addCleanup(p.stop)
+        await self.tap(self.button("plan", "attack"))
+        self.assertRegex(self.texts()[-1], r"@ana</a>, choose how to bat\.$")
+        await self.tap(self.button("tempo", "steady"))
+        self.assertRegex(self.texts()[-1], r"@bo</a>, set the field\.$")
+        self.assertRegex(self.texts()[-2], r"^<b>ALP \d+/\d+</b>$")
+        self.assertGreater(self.state["view"]["current_over"], 1)
 
 
 class Recovery(FiveDay):

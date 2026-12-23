@@ -119,6 +119,17 @@ def weight(entry):
     return EVENTS[entry["k"]][1]
 
 
+def biggest(events, limit):
+    """The ``limit`` events that matter most, in the order they happened."""
+    top = sorted(range(len(events)), key=lambda i: (-weight(events[i]), -i))[:limit]
+    return [events[i] for i in sorted(top)]
+
+
+def highlights(events, limit):
+    """``🔴 Imran Ali b Shah 84 (201)``: the biggest events, a line each."""
+    return [f"{emoji(e['k'])} {e.get('brief') or e['text']}" for e in biggest(events, limit)]
+
+
 def new_ball(number):
     return "The new ball is taken" if number == 2 else "Another new ball is taken"
 

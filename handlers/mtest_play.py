@@ -33,7 +33,7 @@ from handlers import cipl_play as cp
 from models import Match, User
 from services import (cipl_match as cm, cipl_picks, fiveday_match as T, mtest_forecast,
                       mtest_match as M, mtest_rules as R, mtest_scorecard, post_match,
-                      scorecard_delivery)
+                      rich_message, scorecard_delivery)
 from services import mtest_form as F
 from engine.approach_modifiers import BATTING_APPROACHES
 from services.match_outcome import (
@@ -128,17 +128,6 @@ def conditions_line(state):
             f"{R.BALL_LABELS[R.ball_state(view)]} · {R.pitch_label(R.wear(view))} pitch")
 
 
-def _bar(value):
-    """Five blocks. A player with anything left never shows an empty bar."""
-    full = max(1 if value > 0 else 0, min(5, round(value / 20)))
-    return "▰" * full + "▱" * (5 - full)
-
-
-def _moved(view, meter, rid):
-    step = F.change(view, meter, rid)
-    return f" ▲{step}" if step > 0 else f" ▼{-step}" if step < 0 else ""
-
-
 def form_lines(view, *, bowler=None):
     """The meters: both batters' confidence, then the bowler's rhythm and stamina."""
     lines = []
@@ -146,13 +135,13 @@ def form_lines(view, *, bowler=None):
         p = view["batting_order"][idx]
         rid = p["roster_id"]
         value = F.confidence(view, rid)
-        lines.append(f"🏏 {p['name']} {_bar(value)} {value:.0f}{_moved(view, 'confidence', rid)}"
+        lines.append(f"🏏 {p['name']} {F.bar(value)} {value:.0f}{F.moved(view, 'confidence', rid)}"
                      f" · {F.confidence_label(value)}"
                      + (" · 😓 tiring" if R.batter_tiredness(view, rid) > 0 else ""))
     if bowler:
         rid = bowler["roster_id"]
         value, left = F.rhythm(view, rid), F.stamina(view, rid)
-        lines.append(f"🎳 {bowler['name']} {_bar(value)} {value:.0f} · {F.rhythm_label(value)}"
+        lines.append(f"🎳 {bowler['name']} {F.bar(value)} {value:.0f} · {F.rhythm_label(value)}"
                      f" · 🔋 {left:.0f}% {F.stamina_label(left)}")
     return lines
 
@@ -263,14 +252,18 @@ async def announce(context, state):
     await _say(context, state, "\n".join(lines))
 
 
-async def _say(context, state, text, rows=None, under=None):
-    """``under``: a message to answer, so a tap on this one jumps to it."""
+async def _say(context, state, text, rows=None, under=None, blocks=None):
+    """``under``: a message to answer, so a tap on this one jumps to it. ``blocks``:
+    the same message as a rich one."""
     from telegram import InlineKeyboardMarkup
+    options = dict(reply_to_message_id=under, allow_sending_without_reply=True,
+                   reply_markup=InlineKeyboardMarkup(rows) if rows else None)
     try:
+        if blocks:
+            return await rich_message.send_rich_message(
+                context.bot, state["chat_id"], blocks, text, **options)
         return await context.bot.send_message(
-            state["chat_id"], text, parse_mode="HTML", disable_web_page_preview=True,
-            reply_to_message_id=under, allow_sending_without_reply=True,
-            reply_markup=InlineKeyboardMarkup(rows) if rows else None)
+            state["chat_id"], text, parse_mode="HTML", disable_web_page_preview=True, **options)
     except Exception:
         logger.exception("mtest: could not post to chat %s", state.get("chat_id"))
         return None

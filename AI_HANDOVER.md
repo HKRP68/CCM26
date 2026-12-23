@@ -1,3 +1,17 @@
+## 2026-12-23 — Classic Test: the captains' cards as rich messages (IN PROGRESS, on the branch, not on `main`)
+- Branch `claude/youthful-wright-ckemfj`, on top of `main` at d984bbd.
+- **Why.** The owner said the approach card in `/test` and `/ctest` "looks very scattered" and asked for one "filled with Rich Text". It was a loose stack of lines: the question sat furthest from the buttons, one 🏏 did four jobs, and the spell's card repeated the scoreboard of the card under it.
+- **Done.**
+  - `services/fiveday_rich.py` (new): every Classic Test card except the Stumps picture, as blocks. A captain's card reads the same way every time: clock, both sides' two innings, the situation, the win/draw/loss row with ten squares, then batters, bowlers and ball on one grid. The guide and the full figures are folded; the question is last, right above the buttons. The guide is open for a captain's first go. `plain(blocks)` renders the same blocks as ordinary HTML for a chat without rich messages.
+  - `handlers/fiveday_play.py`: its text helpers are gone. `_card` builds a card and falls back to one plain sentence if a builder raises, so a bad card can't stop a match. `_ask` posts a question with its buttons. Bowler buttons are `⚡ N Ashdown 85` (✅ replaces the mark when ticked), which no phone cuts off.
+  - `handlers/mtest_play.py`: `_say(..., blocks=)` can send rich. `_bar` and `_moved` moved to `services/mtest_form.py` as `bar` and `moved`. `services/fiveday_story.py`: `biggest`, `highlights`.
+  - No game rule, number or button action changed.
+  - Docs: `docs/rich-text-messages.md`, section 31 of `docs/Match-Types-Guide.md` and its PDF.
+- **Width.** No visible table needs more than 263 px, against 240 to 305 px for the live T20 card's, so nothing wraps on a 320 px phone.
+- **Tests.** New `tests/test_fiveday_rich.py` (15); `tests/test_fiveday_play.py` has a new class `RichCards` (rich delivery, refusal by Telegram, a card that can't be drawn). Baseline on the untouched code, each file alone with `python3 -m pytest -q --asyncio-mode=auto <file>`, all passing: `test_mtest_match` 32, `test_mtest_form` 18, `test_fiveday_match` 84, `test_mtc_service` 22, `test_mtest_play` 36, `test_mtest_graphics` 22, `test_rich_text_surfaces` 40, `test_cipl_card_rich` 31, `test_match_heartbeat` 1, `test_button_access` 32, `test_matchhelp` 22, `test_match_guide` 9, `test_rich_message_api_10_4` 13, `test_rich_message_latency` 3, `test_telegram_rich_http` 7, `test_fiveday_play` 45, `test_rich_message_defaults` 19, `test_event_rich_ui` 9, `test_threetc_play` 69.
+- **Pending.** Whole matches of every length and squad source through the real bot code, the wider regression, before and after pictures for the owner. Live Telegram is untested.
+- **Next step:** run the list above against the new code, then a rehearsal of `/test` and `/ctest`.
+
 ## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE, on `main`)
 - Branch `claude/youthful-wright-ckemfj`, merged into `main` as PR #681 (d984bbd). `main` is identical to 072f3c5, the commit the results below were taken on.
 - **Why.** The owner asked for "a classic test too", 30, 40, 50 or 60 overs a day, "proper Test match vibes" and a "proper Test match simulation engine".
