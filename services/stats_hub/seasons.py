@@ -24,15 +24,22 @@ def index(session, scope=None, tournament_id=None):
     available = records.scopes(session)
     tour = B.visible(session, tournament_id) if tournament_id else None
     if not scope and tour is not None:
-        scope = records.scope_for(session, tour, available)
-        if scope in ("challenge", "letsplay") and available[0].get("series"):
-            scope = available[0]["key"]
+        scope = home_scope(session, tour, available)
     chosen = next((s for s in available if s["key"] == scope), available[0] if available else None)
     if chosen is None:
         return dict(scopes=[], scope=None, seasons=[], titles=[])
     key = chosen["key"]
     return dict(records._cached(session, ("seasons", key), lambda: _index(session, key)), scopes=available, scope=key, label=chosen["label"],
                 series=bool(chosen.get("series")))
+
+
+def home_scope(session, tour, available=None):
+    """Which league to open from a tournament: its own, else the first competition there is."""
+    available = records.scopes(session) if available is None else available
+    scope = records.scope_for(session, tour, available)
+    if scope in ("challenge", "letsplay") and available[0].get("series"):
+        return available[0]["key"]
+    return scope
 
 
 def _honours(session, link, tour, given):
@@ -58,7 +65,7 @@ def _entries(session, scope):
             stage = LS.season_stage(session, m["season"])
             ended = m["season"].completed_at or (m["tour"] or m["saved"] or SimpleNamespace(completed_at=None)).completed_at
             title = m["title"] if m["title"] != f"Season {m['no']}" else m["tour"].name if m["tour"] else ""
-            yield dict(link=m["season"], tour=m["tour"], no=m["no"], name=title, ended=ended, live=stage["key"] == "playing",
+            yield dict(ref=str(m["no"]), link=m["season"], tour=m["tour"], no=m["no"], name=title, ended=ended, live=stage["key"] == "playing",
                        stage=STAGES.get(stage["key"], stage["label"]), done=stage["key"] == "completed", rows=rows[(m["no"], m["id"])])
         return
     links = session.query(LeagueSeason).all()
@@ -69,7 +76,7 @@ def _entries(session, scope):
         season = named[order]
         tour = B.visible(session, season["ref"]) if season["ref"] else None
         live = bool(tour and tour.status != "completed")
-        yield dict(link=(by_tour if order[0] else by_saved).get(order[1]), tour=tour, no=None, name=season["name"], live=live, done=not live,
+        yield dict(ref=ref_of(scope, order), link=(by_tour if order[0] else by_saved).get(order[1]), tour=tour, no=None, name=season["name"], live=live, done=not live,
                    ended=tour.completed_at if tour else dates.get(order[1]), stage=STAGES["playing" if live else "completed"], rows=rows[order])
 
 
@@ -90,7 +97,7 @@ def _index(session, scope):
         top = lambda k, tie: [dict(name=r["name"], team=r["team"], key=r["key"], v=r[k]) for r in sorted((r for r in rows if r[k]), key=lambda r: (-r[k], tie(r)))[:5]]
         shown = {a: _prize(prizes.get(a)) for a in AWARDS}
         seasons.append(dict(
-            shown, t=tour.id if tour else None, name=e["name"], no=e["no"], live=e["live"], done=e["done"], stage=e["stage"],
+            shown, ref=e["ref"], min_bat=num(tour.min_balls_for_sr) if tour else 20, min_bowl=num(tour.min_balls_for_econ) if tour else 12, t=tour.id if tour else None, name=e["name"], no=e["no"], live=e["live"], done=e["done"], stage=e["stage"],
             ended=e["ended"].isoformat() if e["ended"] else None, players=len(rows),
             others=[dict(p, label=AWARD_LABEL.get(a, "").partition(" ")[2] or a.replace("_", " ").capitalize())
                     for a in AWARD_KEYS if a not in AWARDS for p in [_prize(prizes.get(a))] if p],
@@ -110,6 +117,45 @@ def _prize(value):
     return dict(team=value.get("team"), player=value.get("player"), value=str(value["value"]) if value.get("value") not in (None, "") else None)
 
 
+def ref_of(scope, order):
+    """How an address names a season: its number, or the tournament or saved copy it is."""
+    if scope[0] == "s" and scope[1:].isdigit():
+        return str(order[0])
+    return f"{'t' if order[0] else 'v'}{order[1]}"
+
+
+def leagues(session, tours):
+    """What the opening screen lists: each league and its seasons, newest first.
+
+    ``tours`` are ``views.tournaments`` rows, which already know who won.
+    """
+    from models import TournamentHonour
+    from services import league_season_service as LS
+    known = {t["id"]: t for t in tours}
+    winners = dict(session.query(TournamentHonour.tournament_id, TournamentHonour.team_name).filter(
+        TournamentHonour.award == "champion", TournamentHonour.tournament_id.in_(list(known) or [0])))
+
+    def line(ref, no, name, t, champion, stage, live):
+        return dict(ref=ref, no=no, name=name, t=t, champion=champion, stage=stage, live=live)
+    out = []
+    for scope in records.scopes(session):
+        key, rows = scope["key"], []
+        if scope.get("series"):
+            for m in reversed(records.members(session, int(key[1:]))):
+                stage = LS.season_stage(session, m["season"])
+                tour = known.get(m["tour"].id) if m["tour"] else None
+                champion = (LS.honours(m["season"]).get("champion") or {}).get("team") or (tour and (winners.get(tour["id"]) or (tour["champion"] or {}).get("name")))
+                rows.append(line(str(m["no"]), m["no"], m["title"], tour and tour["id"], champion if stage["done"] else None,
+                                 STAGES.get(stage["key"], stage["label"]), stage["key"] == "playing"))
+        else:
+            for tour in sorted((t for t in tours if key in (t["kind"], f"l{t['league_id']}")), key=lambda t: -t["id"]):
+                live = tour["status"] != "completed"
+                rows.append(line(f"t{tour['id']}", None, tour["name"], tour["id"], winners.get(tour["id"]) or (tour["champion"] or {}).get("name"),
+                                 STAGES["playing" if live else "completed"], live))
+        out.append(dict(key=key, label=scope["label"], series=bool(scope.get("series")), seasons=rows))
+    return out
+
+
 def _known(session, scope):
     return scope if any(s["key"] == scope for s in records.scopes(session)) else None
 
@@ -120,18 +166,23 @@ def people(session, scope):
         return None
 
     def build():
+        from models import Player
         by_name = scope[0] == "s" and scope[1:].isdigit()
         groups = defaultdict(list)
         for season, row in records._snapshot(records.scoped_rows(session, scope)):
             groups[("n", norm(row.name)) if by_name else records._identity(row)].append((season, row))
         out = []
-        keep = ("m", "r", "b", "out", "avg", "sr", "hs", "hsn", "f50", "f100", "s4", "s6", "w", "rc", "bb", "econ", "bavg", "bf", "bfv", "w5", "potm")
-        for entries in groups.values():
+        keep = ("m", "bi", "r", "b", "out", "avg", "sr", "hs", "hsn", "f50", "f100", "dk", "s4", "s6", "wi", "w", "rc", "bb", "econ", "bavg", "bsr", "bf", "bfv", "w3", "w5", "ht", "potm")
+        for (kind, value), entries in groups.items():
             entries.sort(key=lambda p: p[0]["order"])
-            lines = [dict({k: v for k, v in B.base_figures(r).items() if k in keep}, no=s["order"][0] if by_name else None, name=s["name"], team=r.team_name,
+            lines = [dict({k: v for k, v in B.base_figures(r).items() if k in keep}, ref=ref_of(scope, s["order"]), no=s["order"][0] if by_name else None, name=s["name"], team=r.team_name,
                           t=s["ref"], key=B.player_key(vars(r)) if s["ref"] else None) for s, r in entries]
             total = {k: v for k, v in records._total([r for _s, r in entries]).items() if k in keep}
-            out.append(dict(total, name=entries[-1][1].name, team=entries[-1][1].team_name, seasons=lines))
+            pid = next((r.player_id for _s, r in reversed(entries) if r.player_id), None)
+            out.append(dict(total, id=f"{kind}{value}", pid=pid, name=entries[-1][1].name, team=entries[-1][1].team_name, seasons=lines))
+        faces = {i for i, url in session.query(Player.id, Player.image_url).filter(Player.id.in_({p["pid"] for p in out if p["pid"]})) if (url or "").strip()}
+        for person in out:
+            person["face"] = person["pid"] in faces
         out.sort(key=lambda p: (-num(p["r"]), -num(p["w"]), p["name"] or ""))
         return dict(players=out)
     return records._cached(session, ("people", scope), build, 300)

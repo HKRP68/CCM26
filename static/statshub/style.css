@@ -239,3 +239,18 @@ code{font:500 14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:var(--pa
 .extra{margin-bottom:20px}.extra .filters{margin-top:12px}.block-head+.note{margin:-4px 0 12px}
 .season.line>summary{min-height:56px}.season.line>summary .who b{font:600 15px/1.3 var(--body)}.season.line .rank{flex:none}.season.line .scroll{margin:0 -14px;border-radius:0}.season .grid th,.season .grid td{background:var(--panel-2)}
 .filters.many+.note{margin:0 0 12px}
+
+/* Leagues: the season strip, the opening cards, the league's own board */
+.strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--pad)*-1) 16px;padding:2px var(--pad)}.strip::-webkit-scrollbar{display:none}
+.chip{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 13px;border-radius:9px;background:var(--panel);color:var(--ink-2);font-weight:500;font-size:14px;white-space:nowrap}
+.chip.on{background:var(--ink);color:var(--bg)}.chip.on-now::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--cherry)}
+.strip.in{margin:0;padding:0 14px 14px}.strip.in .chip,.league-row .chip{background:var(--panel-2)}
+.league-cards{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}.league-card{background:var(--panel);border-radius:var(--r);overflow:hidden}
+.league-open{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:16px 14px 14px}.league-open .who b{font:700 30px/1.2 var(--big);white-space:normal}.league-open>.icon{color:var(--ink-3)}
+.league-won small{display:block}.league-won b{color:var(--hot);font-weight:600}.league-open .league-won{grid-column:1/-1}.league-open .league-won small{color:var(--ink-2)}
+.league-row{flex-wrap:wrap}.league-row .who{flex:1 1 100%}.chips{display:flex;flex-wrap:wrap;gap:6px}
+.league-head{margin-bottom:12px}.league-head h1{font:700 36px/1.02 var(--big);margin:0 0 4px}.league-head p{color:var(--board-dim)}.league-head .league-won{margin-top:8px}.league-head .league-won b{color:var(--straw);font:700 24px/1.1 var(--big)}
+.tile small+b+small,.tile b+small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.page>.tiles .tile{background:var(--panel)}
+.league-player{display:flex;align-items:center;gap:14px;margin-bottom:16px}.league-player h1{line-height:1.05}
+.season-head{display:flex;align-items:center;gap:12px;min-height:62px;padding:10px 0}.season-head .who{flex:1;min-width:0}.season-head .who b{font:700 21px/1.1 var(--big)}.season-head small{display:block;color:var(--ink-2)}.season-head>.icon{width:18px;color:var(--ink-3)}
+.season.open .prizes{margin:4px 0 0}.panel>.prizes{margin:0}.tool.first{margin-left:-10px}

@@ -330,6 +330,30 @@ class LeagueSeasonTests(BotCase):
         for path in ("s999", "challenge", "x", "s"):
             self.assertEqual(404, client.get(f"/api/seasons/{path}/history").status_code, path)
 
+    def test_the_opening_screen_lists_the_league_and_its_seasons(self):
+        from services.stats_hub import seasons, web
+        home = web.create_app("1:x").test_client().get("/api/home").get_json()
+        league = home["leagues"][0]
+        self.assertEqual((self.key, "CMU Cup", True), (league["key"], league["label"], league["series"]))
+        self.assertEqual(["4", "3", "2", "1"], [x["ref"] for x in league["seasons"]])
+        self.assertEqual([None, self.tour_id, None, None], [x["t"] for x in league["seasons"]])
+        self.assertEqual("Old Kings", league["seasons"][3]["champion"])
+        self.assertNotIn(self.session.get(models.Tournament, self.draft_id).name, str(home["leagues"]))
+        # A league page joins the three answers on "ref", so each must use the same one.
+        for scope in [x["key"] for x in home["leagues"]]:
+            refs = {x["ref"] for x in seasons.index(self.session, scope)["seasons"]}
+            self.assertLessEqual({x["ref"] for x in next(l for l in home["leagues"] if l["key"] == scope)["seasons"]}, refs, scope)
+            people = seasons.people(self.session, scope)["players"]
+            self.assertLessEqual({x["ref"] for p in people for x in p["seasons"]}, refs, scope)
+            self.assertEqual(len(people), len({p["id"] for p in people}), scope)
+
+    def test_a_shared_league_link_is_answered(self):
+        from handlers import stats_bot
+        self.assertIn("CMU Cup", str(vars(stats_bot.opened(self.session, f"/l/{self.key}/3"))))
+        self.assertIsNone(stats_bot.opened(self.session, "/l/s999"))
+        tour = self.session.get(models.Tournament, self.tour_id)
+        self.assertEqual(f"/l/{self.key}", stats_bot.league_path(self.session, tour))
+
     async def test_the_bot_offers_league_seasons(self):
         for text in ("/start", "/hub"):
             sent = await self.say(text)

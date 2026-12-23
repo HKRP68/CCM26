@@ -4,6 +4,8 @@
   const { h, icon, get, link, T, crest, avatar, empty, plural, store, pages } = HQ;
   const main = document.getElementById("main"), top = document.getElementById("top"), tabs = document.getElementById("tabs"), sheet = document.getElementById("sheet");
   const TABS = [["", "Home", "home"], ["table", "Table", "table"], ["matches", "Matches", "matches"], ["stats", "Stats", "stats"], ["media", "Media", "media"]];
+  /* Inside a league the bar at the bottom is about all of its seasons, or the one picked. */
+  const LEAGUE_TABS = [["", "Overview", "home"], ["stats", "Stats", "stats"], ["players", "Players", "person"], ["teams", "Teams", "table"], ["seasons", "Seasons", "matches"]];
   const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
@@ -13,12 +15,13 @@
   function read(path) {
     const parts = String(path || "").split("/").filter(Boolean);
     if (parts[0] === "news" && parts[1]) return { name: "article", args: parts.slice(1), path };
+    if (parts[0] === "l" && /^([sl]\d+|challenge|letsplay)$/.test(parts[1] || "")) return { name: "league", scope: parts[1], season: parts[2] || "all", args: parts.slice(3).map(decodeURIComponent), path };
     if (parts[0] !== "t" || !/^\d+$/.test(parts[1] || "")) return { name: "", args: [], path: "" };
     const name = parts[2] || "home";
     return { name: Object.hasOwn(pages, name) ? name : "home", tid: +parts[1], args: parts.slice(3), path };
   }
   /* t12-p-r55 in a Telegram link is /t/12/p/r55 here. */
-  const fromToken = (token) => { const m = /^t(\d+)(?:-([A-Za-z0-9-]+))?$/.exec(token || ""); if (m) return `/t/${m[1]}${m[2] ? "/" + m[2].replace(/-/g, "/") : ""}`; const n = /^news-(\d+)$/.exec(token || ""); return n ? "/news/" + n[1] : null; };
+  const fromToken = (token) => { const m = /^t(\d+)(?:-([A-Za-z0-9-]+))?$/.exec(token || ""); if (m) return `/t/${m[1]}${m[2] ? "/" + m[2].replace(/-/g, "/") : ""}`; const n = /^news-(\d+)$/.exec(token || ""), l = /^l-([a-z0-9A-Z-]+)$/.exec(token || ""); return n ? "/news/" + n[1] : l ? "/l/" + l[1].replace(/-/g, "/") : null; };
   const toToken = (path) => path.replace(/^\/t\//, "t").replace(/^\//, "").replace(/\//g, "-");
   const query = new URLSearchParams(location.search);
   const first = () => query.get("p") || fromToken(launch.get("tgWebAppStartParam") || query.get("tgWebAppStartParam") || query.get("start"));
@@ -47,6 +50,7 @@
     let slow = 0;
     try {
       if (!home) { slow = setTimeout(() => main.replaceChildren(waiting()), 80); home = await get("/api/home"); }
+      if (!route.name && home.leagues.some((l) => l.series)) route.name = "hub", route.path = "/";
       if (!route.name) {
         const known = home.tournaments.find((t) => String(t.id) === store.get("t")) || home.tournaments[0];
         if (!known) { clearTimeout(slow); HQ.route = { name: "none", args: [], path: "/" }; frame(null); return main.replaceChildren(await pages.none()); }
@@ -54,13 +58,12 @@
         return render("/t/" + known.id, y);
       }
       if (route.name === "article") route.tid = HQ.tid || (home.tournaments[0] || {}).id;
-      const moved = route.tid !== HQ.tid;
-      HQ.tid = route.tid; HQ.route = route;
+      HQ.home = home; HQ.tid = route.tid; HQ.route = route;
       if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160);
       const ov = route.tid ? await get("/api/t/" + route.tid, quiet) : null;
       if (mark !== turn) return clearTimeout(slow);
       if (ov) { HQ.teams = Object.fromEntries(ov.teams.map((t) => [t.id, t])); if (route.name !== "article") store.set("t", route.tid); }
-      if (moved || !top.firstChild) frame(ov); else frame(ov);
+      frame(ov);
       HQ.refresh = !!quiet;
       const body = await pages[route.name](route, ov);
       HQ.refresh = false;
@@ -80,19 +83,28 @@
       frame(null);
       const gone = error.status === 404;
       main.replaceChildren(empty(gone ? "Page not found" : "Something went wrong", gone ? "This tournament, player or match isn't available any more." : error.status || /connection/.test(error.message) ? error.message : "This page couldn't be drawn. Try again.",
-        h("div", { class: "actions", style: { "justify-content": "center" } }, gone ? h("a", { class: "btn", href: "/", onclick: (e) => { e.preventDefault(); store.set("t", ""); HQ.go("/"); } }, "Go to the current tournament") : h("button", { type: "button", class: "btn", onclick: () => { turn++; render(path, y); } }, "Try again"))));
+        h("div", { class: "actions", style: { "justify-content": "center" } }, gone ? h("a", { class: "btn", href: "/", onclick: (e) => { e.preventDefault(); store.set("t", ""); HQ.go("/"); } }, "Go to the start") : h("button", { type: "button", class: "btn", onclick: () => { turn++; render(path, y); } }, "Try again"))));
     }
     back();
     schedule();
   }
 
   function frame(ov) {
-    const r = HQ.route, t = ov && ov.tournament, many = home && home.tournaments.length > 1;
+    const r = HQ.route, t = ov && ov.tournament, league = r.name === "league" && home && home.leagues.find((l) => l.key === r.scope), hub = home && home.leagues.some((l) => l.series), many = home && (home.tournaments.length > 1 || hub);
+    const name = t ? t.name : league ? league.label : "Stats HQ";
     top.replaceChildren(h("div", { class: "top-in" },
-      h("button", { type: "button", class: "pick", onclick: picker, disabled: !home || !home.tournaments.length, "aria-label": t ? `${t.name}. Change tournament` : "Stats HQ" }, h("b", null, t ? t.name : "Stats HQ"), many ? icon("down") : null),
+      hub && r.name !== "hub" && link("/", { class: "tool first", "aria-label": "All leagues" }, icon("grid")),
+      h("button", { type: "button", class: "pick", onclick: picker, disabled: !home || !home.tournaments.length, "aria-label": t || league ? `${name}. Change league or tournament` : "Stats HQ" }, h("b", null, name), many ? icon("down") : null),
       h("button", { type: "button", class: "tool", "aria-label": "Search", onclick: search }, icon("search")),
       HQ.tid && link(T("guide"), { class: "tool", "aria-label": "Help" }, icon("help"))));
     const now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name;
+    if (league) {
+      const at = r.args[0] === "player" ? "players" : r.args[0] === "captains" ? "teams" : r.args[0] || "", list = LEAGUE_TABS.filter(([k]) => league.series || k !== "teams");
+      tabs.replaceChildren(...list.map(([key, text, ic]) => link(`/l/${r.scope}/${r.season}${key ? "/" + key : ""}`, { class: "tab" + (key === at ? " on" : ""), "aria-current": key === at ? "page" : null }, icon(ic), text)));
+      tabs.style.gridTemplateColumns = `repeat(${list.length},1fr)`; tabs.hidden = false;
+      return;
+    }
+    tabs.style.gridTemplateColumns = "";
     tabs.replaceChildren(...(HQ.tid ? TABS.map(([key, text, ic]) => link(T(key), { class: "tab" + (key === now && r.name !== "guide" ? " on" : ""), "aria-current": key === now && r.name !== "guide" ? "page" : null }, icon(ic), text)) : []));
     tabs.hidden = !HQ.tid;
   }
@@ -100,8 +112,9 @@
   /* ── Live scores ───────────────────────────────────────────────── */
   function schedule() {
     clearTimeout(timer);
-    const on = main.querySelector(".live-board"), r = HQ.route, open = r.name === "m" && main.querySelector(".live-slot");
+    const on = main.querySelector(".live-slot .live-board"), r = HQ.route, open = r.name === "m" && main.querySelector(".live-slot");
     if (on || open) timer = setTimeout(tick, on ? 8000 : 25000);
+    else if (r.name === "hub" && main.querySelector(".live")) timer = setTimeout(tick, 30000);
     else if (["home", "table", "matches"].includes(r.name) && home && home.tournaments.some((t) => t.id === HQ.tid && t.status === "active")) timer = setTimeout(tick, 60000);
   }
   async function tick() {
@@ -147,9 +160,11 @@
   });
   function picker() {
     const group = (title, rows) => rows.length > 0 && [h("p", { class: "day" }, title), h("div", { class: "list" }, rows.map((t) => link("/t/" + t.id, { class: "row", "aria-current": t.id === HQ.tid ? "page" : null }, h("span", { class: "who" }, h("b", null, t.name), h("small", null, t.champion ? `Won by ${t.champion.name}` : [t.kind_label, t.total ? `${t.played} of ${t.total} played` : null].filter(Boolean).join(", "))), t.live && h("em", { class: "live" }, "Live"), t.id === HQ.tid && icon("check"))))];
-    const all = home.tournaments, list = h("div"), draw = (text) => { const q = text.trim().toLowerCase(), rows = all.filter((t) => t.name.toLowerCase().includes(q)); list.replaceChildren(...[group("On now", rows.filter((t) => t.status !== "completed")), group("Finished", rows.filter((t) => t.status === "completed"))].flat().filter(Boolean)); if (!list.firstChild) list.append(empty("No tournament by that name")); };
+    const season = (l, x) => link(x.t && x.t !== HQ.tid && HQ.tid ? "/t/" + x.t : `/l/${l.key}/${x.ref}`, { class: "chip" + (x.live ? " on-now" : "") }, x.no ? "S" + x.no : x.name);
+    const leagues = (q) => { const rows = home.leagues.filter((l) => l.series && (l.label + " " + l.seasons.map((x) => x.name).join(" ")).toLowerCase().includes(q)); return rows.length > 0 && [h("p", { class: "day" }, "Leagues"), h("div", { class: "list" }, rows.map((l) => h("div", { class: "row league-row" }, link("/l/" + l.key, { class: "who" }, h("b", null, l.label), h("small", null, `All-time stats, ${plural(l.seasons.length, "season")}`)), h("span", { class: "chips" }, l.seasons.slice(0, 6).map((x) => season(l, x))))))]; };
+    const all = home.tournaments, list = h("div"), draw = (text) => { const q = text.trim().toLowerCase(), rows = all.filter((t) => t.name.toLowerCase().includes(q)); list.replaceChildren(...[leagues(q), group("On now", rows.filter((t) => t.status !== "completed")), group("Finished", rows.filter((t) => t.status === "completed"))].flat().filter(Boolean)); if (!list.firstChild) list.append(empty("No tournament by that name")); };
     draw("");
-    open("Tournaments", all.length > 8 && h("div", { class: "search" }, h("input", { type: "search", placeholder: "Find a tournament", "aria-label": "Find a tournament", oninput: (e) => draw(e.target.value) })), list);
+    open(home.leagues.some((l) => l.series) ? "Leagues and tournaments" : "Tournaments", all.length > 8 && h("div", { class: "search" }, h("input", { type: "search", placeholder: "Find a tournament", "aria-label": "Find a league or tournament", oninput: (e) => draw(e.target.value) })), list);
   }
   function search() {
     const out = h("div", { "aria-live": "polite" }, h("p", { class: "note" }, "Players, teams and tournaments, past and present.")); let wait = 0, last = "";
@@ -201,7 +216,7 @@
   function back() {
     const b = HQ.tg && HQ.tg.BackButton;
     if (!b || !HQ.tg.isVersionAtLeast("6.1")) return;
-    const r = HQ.route; if (sheet.firstChild || depth > 0 || (r.name && r.name !== "home" && r.name !== "none")) b.show(); else b.hide();
+    const r = HQ.route; if (sheet.firstChild || depth > 0 || (r.name && !["home", "none", "hub"].includes(r.name))) b.show(); else b.hide();
   }
   function telegram() {
     const script = h("script", { src: "https://telegram.org/js/telegram-web-app.js", async: true });
@@ -211,7 +226,7 @@
       HQ.tg = tg; tg.ready(); tg.expand();
       HQ.initData = tg.initData || HQ.initData;
       tg.onEvent("themeChanged", paint);
-      tg.BackButton.onClick(() => { if (sheet.firstChild) close(); else if (depth > 0) history.back(); else HQ.go(T(), { replace: true }); });
+      tg.BackButton.onClick(() => { if (sheet.firstChild) close(); else if (depth > 0) history.back(); else HQ.go(HQ.tid && HQ.route.name !== "home" ? T() : "/", { replace: true }); });
       paint(); back();
     });
     document.head.append(script);

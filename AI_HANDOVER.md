@@ -1,3 +1,22 @@
+## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "when we open IPL it show all stats, then we go specific season". This replaces the League Seasons tab described in the next section.
+
+**Completed**
+- The Mini App opens on a list of leagues (`LeagueSeries`). `/l/<scope>` is a league over all seasons, `/l/<scope>/<ref>` one season; both have Overview, Stats, Players, Teams, Seasons. Changing season keeps the page. With no `LeagueSeries` set up, it still opens on the running tournament.
+- `ref` names a season in an address: its number in a competition, else `t<tournament id>` or `v<saved season id>` (`seasons.ref_of`).
+
+**Files**
+- `static/statshub/league.js` (new): the opening screen, league, season and career pages, and `HQ.seasonStrip` on tournament home pages. `app.js`: `/l/` addresses, `l-` start links, league tabs, picker. `stats.js`: the old seasons screens removed; `stats/seasons` forwards to the league. `pages.js`, `core.js`, `style.css`, `index.html`: small parts of the same.
+- `services/stats_hub/seasons.py`: `leagues()`, `ref_of()`, `home_scope()`; `people()` adds id, face and more figures. `views.py`: `/api/home` has `leagues`.
+- `handlers/stats_bot.py`: League Seasons and `/alltime` buttons open the league; `l-...` start links.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_stats_commands.py` 35 passed; `tests/test_stats_bot.py tests/test_stats_hub.py` 34 passed. In a browser: 67 screens at 320 px, none broken or too wide; click-through passes with no page errors; also opened with a database that has no competition. No main-bot file changed.
+
+**Known limits:** all-time rates need 100 balls. The bot's `/seasons` has fielding and owners that the league page doesn't. Not tried against the live database. No new failures known; the pre-existing ones are listed in the sections below.
+
+**Exact next step:** get this onto `main`, let Render redeploy `cmu-stats-hq`, then open a league and compare one season's champion with the website.
+
 ## 2026-12-23 — Stats HQ: League Seasons in the Mini App (COMPLETE on the branch, not on `main`)
 
 **Asked for:** the owner deployed Stats HQ, it works, and asked where League Seasons is.
