@@ -16,6 +16,7 @@ from models_events import (
 from services import cipl_picks as picks, event_studio as studio, event_studio_cricket as cricket
 from services.match_state_store import A_INNINGS_BREAK
 from services import event_studio_entry as entry_rules
+from services import event_studio_missions as missions
 from services import event_studio_notices as notices
 from services import event_studio_progress as progress, event_studio_rules as rules, event_studio_schedule as schedule
 from services.activity_service import log_activity
@@ -339,7 +340,7 @@ def setup_fixture(db, user, event_id, game_id, previous_attempt, now, *,
     if saved != setups.get(slot, {}):
         setups[slot] = saved
         entry.match_setup = setups
-    effective = rules.fixture_rules(config, key)
+    effective = rules.fixture_rules(config, key, team=entry.team_key)
     toss = ({key: saved[key] for key in ("coin", "call", "winner", "decision")} if saved else None)
     if toss:
         toss["human_won"] = saved["winner"] == entry.team_key
@@ -354,7 +355,7 @@ def setup_fixture(db, user, event_id, game_id, previous_attempt, now, *,
             "squad": [{key: p.get(key) for key in ("roster_id", "name", "version", "rating", "category", "is_overseas")}
                       for p in squad],
             "default_xi": [p["roster_id"] for p in default],
-            "objectives": [{**row, "title": rules.OBJECTIVES[row["key"]][0]} for row in effective["objectives"]]}
+            "objectives": [missions.describe(row) for row in effective["objectives"]]}
 
 
 def _opponent_xi(team, config, mode):
@@ -534,7 +535,7 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
     if user_game and kind in ("completed", "success", "failed"):
         detail["performance"] = progress.contribution(game.state, entry.team_key)
     if user_game and kind in ("completed", "success", "failed"):
-        detail.update(cricket.objectives(rules.fixture_rules(config, game.fixture_key),
+        detail.update(cricket.objectives(rules.fixture_rules(config, game.fixture_key, team=entry.team_key),
                                          game.state, entry.team_key, kind, winner))
         if game.state.get("event_moment"):
             detail["continuation"] = cricket.view(game.state, entry.team_key)["moment"]
@@ -580,6 +581,11 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
         reward_config = rules.fixture_rules(config, game.fixture_key)["rewards"]
         bundle = reward_config.get(game.tier, {}).get(source_outcome, {})
         _entitle(db, entry, game, game.fixture_key, bundle, expires, track_zero=config["kind"] != "live")
+    if config.get("event_missions"):
+        studio.lock(db, StudioEnrollment, entry.id)
+        for mission in missions.event_progress(config, entry.team_key, _game_rows(db, entry)):
+            if mission["met"] and mission.get("reward"):
+                _entitle(db, entry, game, "mission:" + mission["id"], mission["reward"], expires)
     if config["milestones"]:
         studio.lock(db, StudioEnrollment, entry.id)
         earned_stars = _stars(db, entry, config)
@@ -1030,12 +1036,12 @@ def game_view(game, result, human, now, config, *, paused=False, track="tourname
     if personal and game.status in PENDING:
         opponent = game.away if game.home == human else game.home
         squad = _opponent_xi(names[opponent], rules.fixture_rules(config, game.fixture_key), track)
-        assignments = rules.fixture_rules(config, game.fixture_key)["objectives"]
+        assignments = rules.fixture_rules(config, game.fixture_key, team=human)["objectives"]
         view["scouting"] = {
             "opponent": names[opponent]["name"],
             "average_rating": round(sum(p["rating"] for p in squad) / len(squad), 1),
             "xi": [{"name": p["name"], "rating": p["rating"], "role": p["category"]} for p in squad],
-            "objectives": [{**row, "title": rules.OBJECTIVES[row["key"]][0]} for row in assignments],
+            "objectives": [missions.describe(row) for row in assignments],
         }
     if personal and game.status == "in_progress" and game.state:
         state = game.state
@@ -1044,7 +1050,7 @@ def game_view(game, result, human, now, config, *, paused=False, track="tourname
             cricket.prepare_pick(state, game.seed, game.step, human)
         view["score"] = cricket.view(state, human)
         view["score"]["objectives"] = cricket.objective_progress(
-            rules.fixture_rules(config, game.fixture_key), game.state, human)
+            rules.fixture_rules(config, game.fixture_key, team=human), game.state, human)
         if paused or player_paused or under_review:
             view["score"]["choices"] = None
     if result:
@@ -1149,7 +1155,7 @@ def detail(db, user, event_id, now):
         "tier": "Rewards use the active tier at launch. The cricket rules are the same across tiers.",
     }, modes=config["mode"], teams=[{"key": key, "name": names[key]["name"]} for key in keys],
                    claim_days=config["claim_days"], rewards_preview=preview_rules["rewards"], survival=_ladder(config),
-                   milestones=config["milestones"], community_xp=config["community"]["completion_xp"],
+                   milestones=config["milestones"], event_missions=missions.catalog(config) if not entry else [], community_xp=config["community"]["completion_xp"],
                    # A Live Event's ground is per fixture, so there is no one pitch, venue or
                    # weather to advertise here; each fixture reports its own in setup_fixture.
                    enrollment_cutoff=schedule.utc_text(_cutoff(event, config)),
@@ -1158,12 +1164,14 @@ def detail(db, user, event_id, now):
                    weather=None if config["kind"] == "live" else config.get("weather"),
                    difficulty=config.get("difficulty"),
                    attempt_limit=config["attempts"] if config["kind"] != "live" else None,
-                   objectives=[{**row, "title": rules.OBJECTIVES[row["key"]][0]} for row in preview_rules["objectives"]],
+                   objectives=[missions.describe(row) for row in preview_rules["objectives"]],
                    moment=({key: challenge[key] for key in ("side", "goal", "start_over", "start_runs",
                                                            "start_wickets", "overs", "goal_type", "target")} if challenge else None))
     if entry is None:
         return summary
     rows = _game_rows(db, entry)
+    if config.get("event_missions"):
+        summary["event_missions"] = missions.event_progress(config, entry.team_key, rows)
     rewards = db.scalars(select(StudioEntitlement).filter_by(enrollment_id=entry.id)
                          .order_by(StudioEntitlement.id))
     team = names[entry.team_key]

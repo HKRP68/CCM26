@@ -166,3 +166,71 @@ Set **AI difficulty override** to Easy, Normal, Hard or Hard++. A fixture can ov
 - **Challenges.** Bounded segments and chases from recorded or generated checkpoints, Boss Battles, attempt limits and daily or weekly editions.
 - **Progression.** Objectives, standings, player statistics, track leaderboards, trophies, wallet claims, optional Community XP and fixture reminders.
 - **Rollout.** All publishing switches default off. Own Roster requires a separate Hard++ evaluation switch. The operations runbook records measurements and known limits.
+
+## Quick Tour missions
+
+Quick Tour creates a personal campaign. Select a league and verify team numbering.
+Choose Easy, Medium or Hard objective difficulty to set automatic win, batting
+and six-hitting goals. A chase-adjusted batting goal is capped at the actual chase
+target. Custom goals take precedence. Three independently met goals earn one
+star each, even if the match is lost. For explicitly timed matches, the end is
+a hard cutoff. Local times are IST unless an offset is provided.
+
+Upload a match list, or include event missions in an object:
+
+```json
+{
+  "matches": [
+    {
+      "match": 1,
+      "home": 1,
+      "away": 2,
+      "start": "2027-01-01 10:00",
+      "end": "2027-01-01 23:59",
+      "objectives": {
+        "home": ["beat:2", "player_runs:Rohit Sharma:50", "player_wickets:Jasprit Bumrah:2"],
+        "away": ["win", "batter_runs:50", "bowler_wickets:3"]
+      }
+    }
+  ],
+  "event_missions": [
+    {"goal": "beat:2", "team": 1, "reward": {"coins": 100}},
+    {"goal": "player_runs:Rohit Sharma:500", "team": 1},
+    "three_star_matches:1"
+  ]
+}
+```
+
+Team numbers refer to the displayed order. Generic match lists apply to both
+teams; flat lists containing named players or `beat:N` apply to the home team.
+Use an object with home/away arrays to specify each side explicitly. Resolve
+unambiguous player names within the relevant squad, and freeze the card IDs
+on publication. Player selection still matters: omitting the named player
+from the XI means the mission cannot be completed.
+
+Available match codes: `win`, `beat:N`, `runs:N`, `chase_runs:N`,
+`boundaries:N`, `wickets:N`, `sixes:N`, `batter_runs:N`,
+`bowler_wickets:N`, `player_runs:Name:N`, `player_wickets:Name:N`,
+`powerplay_runs:N`, `death_runs:N`, `partnership:N`, `restrict:N`
+(at most N opponent runs), `win_balls_left:N`, `economy:N` (full bowling
+quota, at most N runs conceded), `dismiss_under:Name:N` (opposing
+batter dismissed strictly below N), `allrounder:Runs:Wickets`,
+`powerplay_no_wickets` and `finisher_runs:N` (No. 6 or lower).
+
+Event mission codes: `beat:2,3`, `runs:N`, `player_runs:Name:N`,
+`player_wickets:Name:N`, `single_batter_runs:N`,
+`single_bowler_wickets:N`, `win_streak:N`, `sixes:N`, `centuries:N`,
+`different_fifties:N` (50+ includes centuries), `beat_all`
+(all scheduled opponents), `three_star_matches:N`, `undefeated`
+(complete all personal matches with no losses, ties permitted).
+Use a numbered `team` to scope event missions. Named player missions are
+automatically scoped to the player's team. A specific opponent mission is
+not shown to a participant playing as that opponent. For a team-scoped beat
+mission all targets must be scheduled opponents.
+
+Event missions are tracked separately from match stars and may award an
+explicit coins, gems or quest_points bundle once per enrollment through the
+existing claim ledger. Quick Tour reserves worst-case liability across the
+maximum participants and shows it for review. Without a reward, progress is
+still tracked. Existing multiplayer and tournament objective systems are
+unchanged.

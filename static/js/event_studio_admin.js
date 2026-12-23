@@ -1368,10 +1368,16 @@
     if (!body) return;
     const rows = fixtureList(config);
     const state = modeState(config);
-    const enabled = [state.solo && 'Solo', state.multi && 'Team (multiplayer)',
-                     state.own_roster && 'Own Roster'].filter(Boolean);
-    const objectives = objectiveRows(config);
-    const stars = objectives.reduce((total, row) => total + (Number(row?.stars) || 0), 0);
+    const enabled = config.objective_scope === 'fixture' ?
+      [config.mode?.includes('tournament_team') && 'Personal campaign', state.own_roster && 'Own Roster'].filter(Boolean) :
+      [state.solo && 'Solo', state.multi && 'Team (multiplayer)', state.own_roster && 'Own Roster'].filter(Boolean);
+    const fixtureScope = config.objective_scope === 'fixture';
+    const objectives = fixtureScope ? (config.objectives || []) : objectiveRows(config);
+    const stars = fixtureScope ? (config.kind === 'live' ?
+      Math.max(0, ...teamList(config).map(t => rows.filter(r => r.home === t.key || r.away === t.key ||
+        r.stage === 'playoff' && [r.home,r.away].some(k => k?.includes(':'))).length)) * objectives.length :
+      objectives.length + (config.kind === 'moment' || config.challenge_style === 'moment' ? 1 : 0)) :
+      objectives.reduce((total, row) => total + (Number(row?.stars) || 0), 0);
     const report = fit(config);
     const league = rows.filter(row => row.stage !== 'playoff').length;
     const entries = [
@@ -1388,6 +1394,7 @@
       ['Maximum participants', config.max_users],
       ['Objectives', objectives.length ? `${objectives.length} objective(s)` : 'None'],
       ['Maximum stars', stars || 0],
+      ['Event missions', (config.event_missions || []).length],
       ['Event Pass', config.competition?.event_pass
         ? `${(config.milestones ?? []).length} milestone(s)` : 'Disabled'],
       ['Star Shop', config.competition?.star_shop

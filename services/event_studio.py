@@ -99,7 +99,7 @@ def defaults():
                    "checkpoint": None, "objective_baseline": "earned"},
         "awards": {}, "awards_exclusive": False, "star_shop": [],
         "fixtures": [], "fixture_overrides": {}, "objectives": [], "rewards": {}, "reward_locks": [],
-        "objectives_locked": False, "milestones": [],
+        "objectives_locked": False, "milestones": [], "event_missions": [],
         "objective_scope": "fixture", "objective_preset": "balanced", "tournament_objectives": [], "objective_ladders": None, "ladder_generator": {},
         "competition": {"modes": ["solo", "multi"], "registration_minutes": 60,
                         "early_start": True, "auto_start_full": True, "min_humans": 1, "match_rewards": True,
@@ -344,7 +344,7 @@ def normalize(raw):
     if len(config["fixture_overrides"]) > schedule.MAX_FIXTURES:
         raise ValueError("Too many fixture overrides.")
     for key, override in config["fixture_overrides"].items():
-        if not KEY.fullmatch(key) or not isinstance(override, dict) or set(override) - {"objectives", "rewards", "difficulty", "pitch", "weather", "venue"}:
+        if not KEY.fullmatch(key) or not isinstance(override, dict) or set(override) - {"objectives", "objectives_by_team", "rewards", "difficulty", "pitch", "weather", "venue"}:
             raise ValueError(f"{key}: unsupported fixture override.")
         if override.get("difficulty") not in (None, "easy", "normal", "hard", "hard_plus"):
             raise ValueError(f"{key}: choose Easy, Normal, Hard or Hard++.")
@@ -358,6 +358,14 @@ def normalize(raw):
             if tournament_goals.tournament(config):
                 raise ValueError("Tournament objectives cannot be overridden per fixture.")
             rules.validate_objectives({**config, **override})
+        if "objectives_by_team" in override:
+            by_team = override["objectives_by_team"]
+            if tournament_goals.tournament(config) or config["kind"] != "live" or not isinstance(by_team, dict):
+                raise ValueError("Use team-specific missions in personal campaigns.")
+            for team_key, assignments in by_team.items():
+                if team_key not in {team["key"] for team in config["teams"]} or not isinstance(assignments, list) or len(assignments) != len(config["objectives"]):
+                    raise ValueError("Team missions must match the default number of objectives.")
+                rules.validate_objectives({**config, "objectives": assignments})
         if "rewards" in override and not isinstance(override["rewards"], dict):
             raise ValueError(f"{key}: rewards must be a tier object.")
     for tier_rewards in config["rewards"].values():
@@ -796,7 +804,7 @@ def upgraded_edition(db, source, name, slug, actor):
         raise ValueError("Choose a published legacy Live Event to create an upgraded edition.")
     config = deepcopy({key: value for key, value in published.config.items() if key in defaults()})
     config.update(objective_scope="tournament", opens_at="", closes_at="", mode=["tournament_team"],
-                  fixtures=[], fixture_overrides={}, generation={}, objectives=[], objectives_locked=False)
+                  fixtures=[], fixture_overrides={}, generation={}, objectives=[], objectives_locked=False, event_missions=[])
     config["competition"] = defaults()["competition"]
     config["competition"]["lobby_v2"] = True
     config["rotation"] = defaults()["rotation"]
@@ -858,6 +866,8 @@ def validate_publish(db, config, now):
                               "salt": inventory_snapshot.get("salt") or shop_snapshot["salt"]}
 
     frozen = snapshot_teams(db, config)
+    from services.event_studio_missions import validate_published
+    validate_published(config, frozen)
     pitches = {config["pitch"],
                *(row["pitch"] for row in config["fixtures"] if "pitch" in row),
                *(row["pitch"] for row in config["fixture_overrides"].values() if "pitch" in row)}

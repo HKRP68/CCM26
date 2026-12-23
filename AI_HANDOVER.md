@@ -1,3 +1,29 @@
+## 2026-12-22 — Quick Tour missions (complete for review)
+- services/event_quick_tour.py resolves player names within imported squads, maps home/away goals, accepts flat schedules or matches/event_missions wrapper, generates Easy/Medium/Hard default objectives and reserves explicit repeat-safe event mission wallet rewards.
+- services/event_studio_missions.py computes all requested match and campaign targets, validates published squad and team scope, previews catalog and aggregates official results. services/event_studio_play.py uses correct participant objectives and awards one entitlement per mission through existing claim ledger. services/event_studio_operations.py retains mission config. Quick Tour/admin/hub UI and docs explain and display missions, targets and reward progress. Updated review summary for fixture stars.
+- Baseline six Quick Tour tests passed on prior PR. python -m unittest discover -s tests -p test_event_quick_tour.py passed 6; python -m unittest discover -s tests -p test_event_studio_missions.py passed 6; python -m compileall -q services tests, node --check for all three changed JS files, Jinja parse passed. Added integration regression tests/test_event_studio_mission_integration.py for wallet idempotency; could not execute because pytest/Flask/SQLAlchemy and full clone unavailable in this sandbox. No known new failures; no live DB access.
+- Next: CI/staging run full Events Studio suite including mission wallet integration, open the authenticated Quick Tour editor and play/claim a real fixture. No schema migration, merge, deploy or production writes.
+
+## 2026-12-22 — Quick Tour missions (implementation checkpoint)
+- Added pure mission validation and match/campaign evaluators in services/event_studio_missions.py, extended rules and fixture-specific team selection, integrated official match scoring and publish squad checks.
+- Baseline six Quick Tour unittest tests, Python compile, Jinja parse and JS syntax passed on fetched PR branch. After checkpoint python -m compileall -q services and python -m unittest discover -s tests -p test_event_quick_tour.py passed 6. Flask and SQLAlchemy unavailable here. No live DB writes.
+- Next: wire Quick Tour JSON and difficulty, event reward entitlements, progress UI and focused tests. No production merge/deploy. No known new failures.
+
+## 2026-12-21 Quick Tour match dates
+- services/event_quick_tour.py reads optional start/end pairs (IST or explicit offset), computes tour bounds and sets zero grace for fixed deadlines. Existing automatic fixtures retain their grace. templates/admin_event_studio.html and static/js/event_quick_tour.js explain the fields and generate dated examples. tests/test_event_quick_tour.py covers invalid times, overlap, mixed timing and contiguous matches.
+- python -m unittest discover -s tests -p test_event_quick_tour.py passed 6. node --check static/js/event_quick_tour.js && node /tmp/check.cjs passed with mocked DOM. /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed.
+- Next verify uploaded times in the authenticated staging review screen. No known new bugs. Full browser and Flask checks still unavailable as above.
+
+## 2026-12-21 Quick Tour review
+- templates/admin_event_studio.html and static/js/event_quick_tour.js add league preview, reorder, example download, schedule upload and review. tests/test_event_quick_tour.py checks scheduling, errors and scoring.
+- python -m unittest discover -s tests -p test_event_quick_tour.py passed 3. node --check static/js/event_quick_tour.js and /usr/bin/python3 -c 'import jinja2;jinja2.Environment().parse(open("templates/admin_event_studio.html").read())' passed. node /tmp/check.cjs used local mocked DOM and fetch. python /tmp/ui.py blocked by missing Chromium executable. No live database writes.
+- Next verify in staging with authenticated Flask, choose a real league, submit schedule and validate draft. No known new failures. No changes to shared multiplayer or reward settlement.
+
+## 2026-12-21 Quick Tour draft creation
+- services/event_quick_tour.py validates team order, schedules and three goals per match. services/event_studio_admin.py previews the league and saves a fixture-scored draft only after checking the snapshot.
+- Baseline python -m compileall -q services && node --check static/js/event_studio_admin.js passed on GitHub-fetched modules. After changes compileall passed. PYTHONPATH=/tmp python inline smoke using extracted studio.defaults and actual schedule.generate produced 6/12/1 fixtures for four teams single/double/custom. No known new bugs. Flask, SQLAlchemy and pytest unavailable for integration here.
+- Next add the creation panel, JS and regression tests.
+
 ## 2026-12-21 — Classic edge cases and review handoff
 
 - services/cipl_match.py counts a partial first-half over towards a Classic

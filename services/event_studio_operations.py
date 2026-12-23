@@ -23,7 +23,7 @@ STEPS = {
     "match": ("difficulty", "impact_player", "attempts", "points", "ai_managers", "moment", "chapter",
               "competition.double_no_show_points"),
     "objectives": ("objective_scope", "objective_preset", "objectives_locked", "ladder_generator",
-                   "objective_ladders", "tournament_objectives", "objectives", "mode", "generation.objectives"),
+                   "objective_ladders", "tournament_objectives", "objectives", "event_missions", "mode", "generation.objectives"),
     "rewards": ("budget", "max_users", "rewards", "reward_locks", "awards", "awards_exclusive",
                 "competition.event_pass", "pass_inventory", "milestones", "competition.star_shop", "star_shop",
                 "community", "generation.rewards"),

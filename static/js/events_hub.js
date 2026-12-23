@@ -244,14 +244,24 @@ const EventHub = (() => {
       objectives.append(element('summary', 'Objectives'));
       const items = element('ul');
       for (const objective of event.objectives) {
-        items.append(element('li', objective.key === 'win' ? objective.title : `${objective.title} · ${objective.threshold}`));
+        items.append(element('li', objective.key === 'win' ? objective.title : `${objective.title} · ${objective.comparator || '≥'} ${objective.threshold}`));
       }
       objectives.append(items);
       header.append(objectives);
     }
     root.append(header);
     if (!event.joined) {
-      root.append(rewardsPreview(event));
+      if (!event.joined && event.event_missions?.length) {
+      const missions = element('details', null, 'ev-panel');
+      missions.append(element('summary', 'Event missions'));
+      for (const goal of event.event_missions) {
+        missions.append(element('p', `${goal.title} · ${goal.target}` +
+          (goal.team_name ? ' · ' + goal.team_name : '') +
+          (assets(goal.reward) ? ' · ' + assets(goal.reward) : ''), 'ev-meta'));
+      }
+      root.append(missions);
+    }
+    root.append(rewardsPreview(event));
       if (event.chapter_lock) root.append(element('p', event.chapter_lock, 'ev-meta'));
       if (event.participation_block) {
         const current = event.participation_block;
@@ -319,6 +329,15 @@ const EventHub = (() => {
     root.append(fixtures);
     if (event.table.length) root.append(standings(event.table));
     if (event.kind === 'live') renderStatistics(event);
+    if (event.event_missions?.length) {
+      const missions = element('section', null, 'ev-panel');
+      missions.append(element('h3', 'Event missions'));
+      for (const goal of event.event_missions) {
+        missions.append(element('p', `${goal.met ? '✓' : '○'} ${goal.title} · ${goal.measured}/${goal.target}` +
+          (assets(goal.reward) ? ' · ' + assets(goal.reward) : ''), 'ev-meta'));
+      }
+      root.append(missions);
+    }
     root.append(progression(event), rewards(event));
   }
 
@@ -344,7 +363,7 @@ const EventHub = (() => {
       content.replaceChildren(element('p', `${setup.team} v ${setup.opponent}`),
         element('p', info.join(' · '), 'ev-meta'), deadline);
       for (const goal of setup.objectives) {
-        content.append(element('p', goal.key === 'win' ? goal.title : `${goal.title} · ${goal.threshold}`, 'ev-meta'));
+        content.append(element('p', goal.key === 'win' ? goal.title : `${goal.title} · ${goal.comparator || '≥'} ${goal.threshold}`, 'ev-meta'));
       }
       const actions = element('div', null, 'ev-actions');
 
@@ -462,7 +481,7 @@ const EventHub = (() => {
       const details = element('details');
       details.append(element('summary', `${game.result.stars} stars · Objective results`));
       for (const obj of game.result.objectives) {
-        details.append(element('p', `${obj.title} · ${obj.measured}/${obj.threshold} · ${obj.met ? 'Met' : obj.status === 'not_applicable' ? 'Insufficient opportunity' : 'Missed'}`, 'ev-meta'));
+        details.append(element('p', `${obj.title} · ${obj.measured} · Target ${obj.comparator || '≥'} ${obj.threshold} · ${obj.met ? 'Met' : obj.status === 'not_applicable' ? 'Insufficient opportunity' : 'Missed'}`, 'ev-meta'));
       }
       row.append(details);
     }
@@ -582,7 +601,9 @@ const EventHub = (() => {
       action: 'claim', event_id: event.id
     }));
     for (const item of event.rewards) {
-      const text = element('p', `${assets(item.assets)} · ${title(item.status)} · ${title(item.tier)}`, 'ev-meta');
+      const mission = event.event_missions?.find(goal => item.source === 'mission:' + goal.id);
+      const text = element('p', (mission ? mission.title + ' · ' : '') +
+        `${assets(item.assets)} · ${title(item.status)} · ${title(item.tier)}`, 'ev-meta');
       if (item.receipt) text.append(` · Receipt #${item.receipt}`);
       if (item.status === 'claimable') {
         text.append(' · Claim by ', timeNode(item.expires_at, event.timezone));
