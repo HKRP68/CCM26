@@ -1,7 +1,7 @@
-## 2026-12-23 — Stats HQ: a separate stats bot with its own Mini App (IN PROGRESS on the branch, not on `main`)
+## 2026-12-23 — Stats HQ: a separate stats bot with its own Mini App (COMPLETE on the branch, not on `main`)
 - Branch `claude/eloquent-cori-gy3c2g`. Not on `main`, no pull request.
 - **Why.** The owner wants a different bot, with a Mini App, for tournament stats, help, points table, teams, every stat type and media, "better than /cricinfo" with "better UI". Example given: github.com/HalcyonVector/Cricket-Intelligence-Lab (inspiration only, nothing copied).
-- **Plan.** (1) data and web layer [DONE]; (2) the Mini App in `static/statshub/` [DONE]; (3) [NEXT] `stats_bot.py` + `handlers/stats_bot.py` (token `STATS_BOT_TOKEN`, like `franchise_bot.py`; never writes to the database, never runs `init_db`); (4) `render.stats-bot.yaml`, `stats-bot.env.example`, `docs/stats-bot.md`; (5) tests; (6) baseline re-run.
+- **Plan.** (1) data and web layer [DONE]; (2) the Mini App in `static/statshub/` [DONE]; (3) `stats_bot.py` + `handlers/stats_bot.py` [DONE] (token `STATS_BOT_TOKEN`, like `franchise_bot.py`; never writes to the database, never runs `init_db`); (4) deployment files and guide [DONE]; (5) tests [DONE]; (6) baseline re-run [DONE].
 - **Done, step 1.** New package `services/stats_hub/`, read-only:
   - `book.py`: one tournament's figures from its scorecards and ball-by-ball record, cached. `METRICS` lists every stat. `views.py`: the JSON for each screen. `records.py`: records across tournaments. `media.py`: crests, faces, cards, scorecards, posts, drawn two at a time. `web.py`: the Flask app (GET only) and a background server; needs `static/statshub/index.html`.
   - `services/live_records.py`: `live_tournament_matches` split out of `live_snapshot`, so other pages can use it; behaviour of `/cricinfo` unchanged.
@@ -10,7 +10,14 @@
 - **Done, step 2.** `static/statshub/` (plain JavaScript, no build step): `core.js` elements, data, scoreboard, shared rows; `charts.js` SVG charts; `pages.js` home, table, matches, media, guide; `stats.js` leaders, all players, compare, teams, records, grounds, lab; `detail.js` player, team, match; `app.js` addresses, search, live polling, Telegram. Address is `?p=/t/12/p/r55`; the same page as a Telegram start parameter is `t12-p-r55`. Fonts: Geist from `static/fonts`, Big Shoulders (OFL, licence beside it). Chart colours pass the palette validator on both themes.
   - Bug found and fixed on the way: a cached book kept database rows from a closed session and broke the second request (`book._plain`).
   - Checked in Chromium on seeded data: 30 screens at 390 px, several at 1280 px, both themes, no sideways overflow or page errors; 25 tap-through checks pass. `telegram.org` is blocked here, so `telegram-web-app.js` itself is untested; the launch data it reads was simulated.
-- **Next step.** Write `stats_bot.py` and `handlers/stats_bot.py` (model: `franchise_bot.py`), starting `services.stats_hub.web.Server(create_app(token, health, bot), PORT)` beside polling.
+- **Done, step 3 (the bot).**
+  - `handlers/stats_bot.py` (new): `/hub /table /live /fixtures /results /leaders /player /team /compare /media /tournaments /rules /help` and `/start` with a page in it. Every answer has a button to the same screen: a Mini App button in private, a `t.me` link in groups, where Telegram refuses Mini App buttons. `/start` and `/help` answer in groups only when addressed. The tournament picked with `/tournaments` is remembered per chat in memory only.
+  - `stats_bot.py` (new): settings, polling and the web server in one process. Refuses the main and auction bots' tokens. Doesn't call `init_db`. Copies uploaded artwork from the database to its own disk in the background (`media.warm`).
+  - `services/stats_hub/media.py`: cached pictures last 30 minutes, so a changed badge appears.
+  - `render.stats-bot.yaml`, `stats-bot.env.example`, `docs/stats-bot.md` (new); `.gitignore`, `BOT_COMMANDS.md` mention it.
+- **Checks, step 3.** New `tests/test_stats_hub.py` 17, `tests/test_stats_bot.py` 16 (world built by `tests/_stats_hub_world.py`). Also `test_live_records` 9, `test_cricket_portal_routes` 4, `test_cricket_portal_statistics` 17, `test_franchise_bot_runtime` 24, `test_franchise_bot_ui` 34, `test_match_guide` 9, `test_intelligence_lab` 6, `test_tournament_miniapp_ui` 2 pass. `test_webapp_tournament` and `test_bot_menu_commands` have the one failure each named above. The full suite was not run; nothing shared changed except `services/live_records.py`.
+  - `stats_bot.py` was run against a fake Telegram server: menu, menu button, answers, health and a clean stop all work. Not tried with a real token or PostgreSQL.
+- **Next step.** The owner creates the bot in BotFather and deploys `render.stats-bot.yaml` (see `docs/stats-bot.md`). Then check on a phone: the menu button, theme, Back button and a group link.
 
 ## 2026-12-23 — Classic Test: a five-day engine, `/sim Test 30|40|50|60`, then a playable match (COMPLETE on the branch, not on `main`)
 - Branch `claude/youthful-wright-ckemfj`. Not on `main`, no pull request.

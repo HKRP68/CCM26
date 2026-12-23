@@ -23,6 +23,13 @@ to leave yourself a message. The event also includes `/rewind top`,
 `/rewind legacy` and `/rewind midnight`.
 See [the ten matches, keepsakes and deadlines](docs/CMU_REWIND_2026.md).
 
+## Stats HQ (a separate bot)
+
+Tournament tables, scorecards, every kind of stat, records and media have their
+own bot with a Mini App: `/hub`, `/table`, `/live`, `/leaders`, `/player`,
+`/team`, `/compare`, `/media` and more. They are not part of this bot. See
+[setup and commands](docs/stats-bot.md).
+
 ## Contents
 
 | # | Section |

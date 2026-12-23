@@ -1,0 +1,573 @@
+"""Chat commands of Stats HQ, the separate tournament stats bot.
+
+Each answer is short, reads well in a group, and has a button to the same
+screen in the Mini App. Nothing here writes to the database. Run by
+``stats_bot.py``; the main bot does not register any of it.
+"""
+import asyncio
+from html import escape
+import logging
+import re
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from telegram.ext import CallbackQueryHandler, CommandHandler
+
+from services.rich_message import cell, footer, heading, paragraph, reply_rich, table
+
+logger = logging.getLogger(__name__)
+
+BOT_COMMANDS = [
+    ("hub", "Open Stats HQ"), ("table", "Points table"), ("live", "Matches being played now"),
+    ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
+    ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players side by side"),
+    ("media", "Scorecards, cards and news"), ("tournaments", "Every tournament"), ("rules", "How this tournament works"),
+    ("help", "What this bot can do")]
+SORRY = "The figures couldn't be loaded. Try again in a minute."
+NONE = "No tournament has started yet. Tables and stats appear here when one does."
+TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})")
+KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
+
+# What people type after /leaders, and the stat it means.
+STATS = {
+    "r": "runs run batting orange", "w": "wickets wicket wkts bowling purple", "mvp": "mvp impact", "s6": "sixes six 6s",
+    "s4": "fours four 4s", "f50": "fifties fifty 50s", "f100": "hundreds hundred centuries 100s", "hs": "highest high score hs",
+    "sr": "sr strike strikerate", "avg": "average avg", "econ": "economy econ eco", "bavg": "bowlingaverage",
+    "bf": "best figures bestfigures", "ct": "catches catch", "potm": "potm awards", "sr_pp": "powerplay", "sr_dth": "death finisher",
+    "ec_dth": "deathbowling", "wdp": "dots dotballs"}
+ALIASES = {word: key for key, words in STATS.items() for word in words.split()}
+
+
+class Card:
+    """One answer: a title, tables, a closing line, and where its button leads."""
+
+    def __init__(self, title, path, *, note=None, button="Open in Stats HQ"):
+        self.title, self.path, self.note, self.button = title, path, note, button
+        self.parts, self.extra = [], []
+
+    def text(self, value):
+        self.parts.append(("text", value))
+        return self
+
+    def table(self, heads, rows, title=None):
+        self.parts.append(("table", title, heads, [[str(v) for v in row] for row in rows]))
+        return self
+
+    def blocks(self):
+        out = [heading(self.title, 3)]
+        for part in self.parts:
+            if part[0] == "text":
+                out.append(paragraph(part[1]))
+                continue
+            _, title, heads, rows = part
+            if title:
+                out.append(heading(title, 4))
+            top = [[cell(h, header=True, align="left" if not i else "right") for i, h in enumerate(heads)]] if heads else []
+            out.append(table(top + [[cell(v, align="left" if not i else "right") for i, v in enumerate(row)] for row in rows], striped=True))
+        if self.note:
+            out.append(footer(self.note))
+        return out
+
+    def html(self):
+        out = [f"<b>{escape(self.title)}</b>"]
+        for part in self.parts:
+            if part[0] == "text":
+                out.append(escape(part[1]))
+                continue
+            _, title, heads, rows = part
+            lines = ([heads] if heads else []) + rows
+            wide = [min(22, max(len(line[i]) for line in lines)) for i in range(len(lines[0]))]
+            draw = lambda line: "  ".join(v[:22].ljust(w) if not i else v[:22].rjust(w) for i, (v, w) in enumerate(zip(line, wide))).rstrip()
+            out.append((f"<b>{escape(title)}</b>\n" if title else "") + "<pre>" + escape("\n".join(map(draw, lines))) + "</pre>")
+        if self.note:
+            out.append(f"<i>{escape(self.note)}</i>")
+        return "\n\n".join(out)
+
+
+# ── The answers ──────────────────────────────────────────────────────
+
+def _signed(value):
+    return f"{float(value or 0):+.2f}".replace("-", "−")
+
+
+def _show(player, key):
+    value = player.get(key)
+    if key == "hs":
+        return f"{value or 0}{'*' if player.get('hsn') else ''}"
+    if value is None:
+        return "–"
+    if isinstance(value, float):
+        return f"{value:.0f}" if key.startswith("mvp") else f"{value:.1f}" if key in ("bdp", "dtp", "wdp") else f"{value:.2f}"
+    return str(value)
+
+
+def _side(fixture, n):
+    side = fixture.get(f"team{n}")
+    return (side or {}).get("name") or fixture.get(f"slot{n}_label") or "To be decided"
+
+
+def table_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    data = views.overview(session, tour)
+    card = Card(f"{tour.name}: points table", f"/t/{tour.id}/table")
+    groups = data["group_tables"] or [dict(name=None, rows=data["table"])]
+    if not any(g["rows"] for g in groups):
+        return card.text("The table fills in as league matches are played.")
+    for group in groups:
+        card.table(["Team", "P", "W", "L", "NRR", "Pts"],
+                   [[f"{r['pos']}. {r['short'] if len(r['name']) > 18 else r['name']}", r["played"], r["won"], r["lost"], _signed(r["nrr"]),
+                     f"{r['points']}{'*' if r['points_adjust'] else ''}"] for r in group["rows"]], group["name"])
+    spots = data["tournament"]["qualify"]
+    card.note = " ".join(filter(None, [f"The top {spots} go through." if spots and not data["group_tables"] else None,
+                                       f"* {'; '.join(data['points_footnote'])}." if data["points_footnote"] else None])) or None
+    return card
+
+
+def fixtures_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    left = [f for f in views.overview(session, tour)["fixtures"] if f["status"] != "completed"]
+    card = Card(f"{tour.name}: still to play", f"/t/{tour.id}/matches/upcoming")
+    if not left:
+        return card.text("Every scheduled match has a result.")
+    for f in left[:8]:
+        where = ", ".join(filter(None, [f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch", f["day_night"]]))
+        name = f"Match {f['match_no']}" if f["stage"] == "league" else f["stage_label"]
+        card.text(f"{name}{' (live now)' if f['status'] == 'live' else ''}: {_side(f, 1)} v {_side(f, 2)}" + (f"\n{where}" if where else ""))
+    if len(left) > 8:
+        card.note = f"{len(left) - 8} more in the full list."
+    return card
+
+
+def results_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    done = [f for f in views.overview(session, tour)["fixtures"] if f["status"] == "completed"]
+    done.sort(key=lambda f: f["completed_at"] or "", reverse=True)
+    card = Card(f"{tour.name}: latest results", f"/t/{tour.id}/matches/results")
+    if not done:
+        return card.text("No match has finished yet.")
+    for f in done[:6]:
+        card.text(f"{_side(f, 1)} {f['score1'] or ''}\n{_side(f, 2)} {f['score2'] or ''}\n{f['result_text'] or 'Completed'}")
+    return card
+
+
+def live_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    playing = views.live(session)["matches"]
+    playing.sort(key=lambda m: m["tournament_id"] != tour.id)
+    if not playing:
+        return Card("No match is being played right now", f"/t/{tour.id}/matches").text("Live scores show here and in Stats HQ, ball by ball.")
+    first = playing[0]
+    card = Card("Live now", f"/t/{first['tournament_id']}/m/{first['fixture']}" if first["fixture"] else f"/t/{tour.id}", button="Follow the match")
+    for m in playing[:5]:
+        per = m["balls_per_over"] or 6
+        chase = (f"Need {max(0, m['target'] - m['runs'])} from {max(0, m['overs'] * per - m['balls'])} balls" if m["target"]
+                 else f"Run rate {m['run_rate']:.2f}" if m["run_rate"] is not None else "")
+        at = ", ".join(f"{b['name']} {b['runs']} ({b['balls']})" for b in m["batting"] if not b["out"])
+        card.text("\n".join(filter(None, [f"{m['batting_team']} {m['runs']}/{m['wickets']} ({m['balls'] // per}.{m['balls'] % per}) v {m['bowling_team']}", chase, at])))
+    return card
+
+
+def _ranked(book, key):
+    """The same players, limits and order as the Mini App's list."""
+    from services.stats_hub import book as B
+    metric = next(m for m in B.metric_list() if m["key"] == key)
+    need = metric["needs"]
+    limits = dict(bat=("b", book.min_bat), bowl=("bb", book.min_bowl), out=("out", 1), wkt=("w", 1))
+    field, floor = limits.get(need, (need, 12)) if need else (None, 0)
+    sort = "bfv" if key == "bf" else key
+    pool = [p for p in book.players.values() if p.get(sort) not in (None, "") and
+            ((p.get(field) or 0) >= floor if need else p[sort] != 0) and (key != "bf" or p["w"])]
+    second = {"r": lambda p: -p["s6"], "w": lambda p: p["rc"]}.get(key, lambda p: 0)
+    way = 1 if metric["better"] < 0 else -1
+    return metric, sorted(pool, key=lambda p: (way * p[sort], second(p), -p["mvp"]))
+
+
+def leaders_card(session, tour, arg=""):
+    from services.stats_hub import book as B
+    book = B.read(session, tour)
+    key = ALIASES.get(re.sub(r"[^a-z0-9]", "", arg.lower())) or next((ALIASES[w] for w in arg.lower().split() if w in ALIASES), None)
+    if key:
+        metric, rows = _ranked(book, key)
+        card = Card(f"{tour.name}: {metric['label'].lower()}", f"/t/{tour.id}/stats/board/{key}")
+        if not rows:
+            return card.text("Nobody qualifies for this list yet.")
+        least = {"bat": f"Minimum {book.min_bat} balls faced.", "bowl": f"Minimum {book.min_bowl} balls bowled."}.get(metric["needs"])
+        card.note = least
+        return card.table(["Player", metric["unit"] or "Best"], [[f"{i}. {p['name']}", _show(p, key)] for i, p in enumerate(rows[:10], 1)])
+    card = Card(f"{tour.name}: leaders", f"/t/{tour.id}/stats", note="For one list, add a stat: /leaders sixes, /leaders economy, /leaders average.")
+    for key in ("r", "w", "mvp", "s6"):
+        metric, rows = _ranked(book, key)
+        if rows:
+            card.table(None, [[f"{i}. {p['name']}", _show(p, key)] for i, p in enumerate(rows[:3], 1)], metric["label"])
+    return card if card.parts else card.text("Leaders appear after the first finished match.")
+
+
+def _figures(p):
+    rows = [["Matches", p["m"]]]
+    if p["bi"]:
+        rows += [["Runs", p["r"]], ["Highest score", _show(p, "hs")], ["Average", _show(p, "avg")], ["Strike rate", _show(p, "sr")],
+                 ["50s, 100s", f"{p['f50']}, {p['f100']}"], ["Fours, sixes", f"{p['s4']}, {p['s6']}"]]
+    if p["wi"]:
+        rows += [["Wickets", p["w"]], ["Best bowling", _show(p, "bf")], ["Economy", _show(p, "econ")], ["Bowling average", _show(p, "bavg")]]
+    return rows + [["MVP points", _show(p, "mvp")]]
+
+
+def player_card(session, tour, key):
+    from services.stats_hub import book as B
+    p = B.read(session, tour).players.get(key)
+    if p is None:
+        return None
+    return Card(p["name"], f"/t/{tour.id}/p/{key}", button="Full profile").text(", ".join(filter(None, [p["team"], tour.name]))).table(None, _figures(p))
+
+
+def find_player(session, tour, text):
+    """``(card, choices)``: the player asked for, or the names to pick from."""
+    from services.stats_hub import book as B, views
+    if not text.strip():
+        return Card("Which player?", f"/t/{tour.id}/stats/players", button="See every player").text("Add a name, like this: /player Kohli"), []
+    needle = B.norm(text)
+    here = [p for p in B.read(session, tour).players.values() if needle in B.norm(p["name"])]
+    here.sort(key=lambda p: (B.norm(p["name"]) != needle, not B.norm(p["name"]).startswith(needle), -p["mvp"]))
+    if here and (len(here) == 1 or B.norm(here[0]["name"]) == needle != B.norm(here[1]["name"])):
+        return player_card(session, tour, here[0]["key"]), []
+    found = [(tour.id, p["key"], f"{p['name']}, {p['team']}") for p in here] or [
+        (p["t"], p["key"], f"{p['name']}, {p['tournament']}") for p in views.search(session, text)["players"]]
+    if not found:
+        return Card("No player by that name", f"/t/{tour.id}/stats/players", button="See every player").text(f"Nobody called “{text[:40]}” has played in a tournament. Check the spelling or try part of the name."), []
+    if len(found) == 1 and not here:
+        from models import Tournament
+        return player_card(session, session.get(Tournament, found[0][0]), found[0][1]), []
+    return Card("Which one?", f"/t/{tour.id}/stats/players", button="See every player").text(f"{len(found)} players match “{text[:40]}”."), found[:8]
+
+
+def team_card(session, tour, text):
+    from services.stats_hub import book as B, views
+    data = views.overview(session, tour)
+    if str(text).isdigit():
+        team = next((t for t in data["teams"] if t["id"] == int(text)), None)
+    else:
+        needle = B.norm(text)
+        team = next((t for t in data["teams"] if needle and needle in (B.norm(t["name"]), B.norm(t["short"]))), None) or next(
+            (t for t in data["teams"] if needle and needle in B.norm(t["name"])), None)
+    if team is None:
+        card = Card("Which team?" if not text else "No team by that name", f"/t/{tour.id}/stats/teams", button="See every team")
+        return card.text("Add a team from this tournament, like /team " + (data["teams"][0]["name"] if data["teams"] else "Mumbai")).text(", ".join(t["name"] for t in data["teams"]))
+    one = views.team(session, tour, team["id"])
+    row = next((r for r in data["table"] if r["team_id"] == team["id"]), None)
+    rec, score = one["record"], one["scoring"]
+    rows = [["Place", row["pos"]], ["Points", row["points"]], ["Net run rate", _signed(row["nrr"])]] if row else []
+    rows += [["Won, lost", f"{rec['w']}, {rec['l']}"]]
+    if rec["m"]:
+        rows += [["Average score", _show(dict(a=score["avg"] and round(score["avg"])), "a")], ["Highest score", score["high"] if score["high"] is not None else "–"]]
+    card = Card(team["name"], f"/t/{tour.id}/team/{team['id']}", button="Team page").text(tour.name).table(None, rows)
+    best = [f"{label}: {pool[0]['name']}, {pool[0]['v']}" for label, pool in (("Most runs", one["batters"]), ("Most wickets", one["bowlers"])) if pool]
+    if best:
+        card.text("\n".join(best))
+    card.note = row["qual_note"] if row and tour.status != "completed" else None
+    return card
+
+
+def compare_card(session, tour, text):
+    from services.stats_hub import book as B
+    names = [n.strip() for n in re.split(r"\s+(?:v|vs|and)\.?\s+|\s*[,/|]\s*", text, maxsplit=1, flags=re.I) if n.strip()]
+    card = Card("Compare two players", f"/t/{tour.id}/stats/compare", button="Pick two players")
+    if len(names) < 2:
+        return card.text("Give two names, like this: /compare Kohli v Rohit")
+    people, picked = sorted(B.read(session, tour).players.values(), key=lambda p: -p["mvp"]), []
+    for name in names:
+        needle = B.norm(name)
+        hit = next((p for p in people if B.norm(p["name"]) == needle), None) or next((p for p in people if needle in B.norm(p["name"])), None)
+        if hit is None:
+            return card.text(f"Nobody called “{name[:40]}” has played in {tour.name}.")
+        picked.append(hit)
+    a, b = picked
+    if a is b:
+        return card.text(f"Both names match {a['name']}. Use fuller names.")
+    rows = [[label, _show(a, key), _show(b, key)] for label, key in (
+        ("Matches", "m"), ("Runs", "r"), ("Average", "avg"), ("Strike rate", "sr"), ("Highest", "hs"), ("Sixes", "s6"), ("Wickets", "w"),
+        ("Economy", "econ"), ("Best", "bf"), ("MVP points", "mvp")) if a.get(key) or b.get(key)]
+    return Card(f"{a['name']} v {b['name']}", f"/t/{tour.id}/stats/compare/{a['key']}/{b['key']}", button="Full comparison").text(tour.name).table(
+        ["", a["name"].split()[-1], b["name"].split()[-1]], rows)
+
+
+def match_card(session, tour, fixture_id):
+    from services.stats_hub import views
+    data = views.match(session, tour, int(fixture_id))
+    if data is None:
+        return None
+    head = data["head"]
+    card = Card(f"{head['t1']['name']} v {head['t2']['name']}", f"/t/{tour.id}/m/{fixture_id}", button="Full scorecard" if data["innings"] else "Match page")
+    if head["status"] == "completed":
+        card.text("\n".join(f"{side['name']} {score['r']}/{score['w']}" + (f" ({score['o']})" if score["o"] else "")
+                            for side, score in ((head["t1"], head["s1"]), (head["t2"], head["s2"])) if score) or tour.name)
+        card.text(head["result"] or "Completed")
+        if data["potm"]:
+            card.note = f"Player of the Match: {data['potm']['name']}"
+    else:
+        card.text("Being played now." if data["live"] else "Not played yet.")
+    return card
+
+
+def media_card(session, tour, _arg=""):
+    from services.stats_hub import media
+    data = media.gallery(session, tour)
+    card = Card(f"{tour.name}: media", f"/t/{tour.id}/media", button="Open the gallery")
+    counts = [(len(data["matches"]), "scorecard", "matches", "Scorecards"), (len(data["cards"]), "player card", "cards", "Player cards"),
+              (len(data["posts"]), "channel post", "posts", "Channel posts"), (len(data["news"]), "news story", "news", "News")]
+    card.extra = [(label, f"/t/{tour.id}/media/{path}") for n, _word, path, label in counts if n]
+    if not card.extra:
+        return card.text("Scorecards, player cards and news collect here once matches are played.")
+    card.text("\n".join(f"{n} {'news stories' if word == 'news story' and n != 1 else word + ('' if n == 1 else 's')}" for n, word, _path, _label in counts if n))
+    if data["news"]:
+        card.text("Latest: " + data["news"][0]["title"])
+    return card
+
+
+def rules_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    g = views.guide(session, tour)
+    card = Card(f"{tour.name}: how it works", f"/t/{tour.id}/guide", button="Full guide")
+    pts = g["points"]
+    card.text(" ".join(filter(None, [g["layout"], f"Matches are {g['overs']} overs a side."])))
+    card.text(f"Win {pts['win']}, tie {pts['tie']}, no result {pts['nr']}, loss {pts['loss']}." + (f" Order: {g['tiebreak']}." if g["tiebreak"] else ""))
+    for line in filter(None, [g["knockout"], *g["squad"]]):
+        card.text(line)
+    return card
+
+
+def tournaments_card(session, tour, _arg=""):
+    from services.stats_hub import views
+    rows = views.tournaments(session)
+    card = Card("Tournaments", f"/t/{tour.id}")
+    for label, pool in (("On now", [t for t in rows if t["status"] != "completed"]), ("Finished", [t for t in rows if t["status"] == "completed"])):
+        if pool:
+            card.text(label + "\n" + "\n".join(f"• {t['name']}" + (f", won by {t['champion']['name']}" if t["champion"] else f", {t['played']} of {t['total']} played" if t["total"] else "") for t in pool[:12]))
+    card.note = "Tap one to see its figures in this chat."
+    return card
+
+
+CARDS = dict(table=table_card, fixtures=fixtures_card, results=results_card, live=live_card, leaders=leaders_card, team=team_card,
+             compare=compare_card, media=media_card, rules=rules_card, tournaments=tournaments_card)
+
+
+# ── Choosing the tournament ──────────────────────────────────────────
+
+def choose(session, text, held=None):
+    """``(tournament, what is left of the text)``.
+
+    ``/table s5`` names a tournament at the end; otherwise it is the one this
+    chat picked last, or the one being played.
+    """
+    from services.stats_hub import book as B, views
+    rows = views.tournaments(session)
+    if not rows:
+        return None, text
+    words = text.split()
+    for size in range(len(words), 0, -1):
+        tail = B.norm(" ".join(words[-size:]))
+        # A bare number is never a tournament: names end in them.
+        if tail.isdigit() or len(tail) < 2:
+            continue
+        hit = next((t for t in rows if B.norm(t["name"]) == tail or (re.fullmatch(r"(?:s|season ?)\d+", tail) and
+                    re.search(rf"\b(?:s|season ){re.sub(r'[^0-9]', '', tail)}$", B.norm(t["name"])))), None)
+        if hit:
+            return B.visible(session, hit["id"]), " ".join(words[:-size])
+    pick = next((t for t in rows if t["id"] == held), rows[0])
+    return B.visible(session, pick["id"]), text
+
+
+def _read(view):
+    """Run ``view(session)`` in a worker thread; the session is never written."""
+    def run():
+        from database import get_session
+        session = get_session()
+        try:
+            return view(session)
+        finally:
+            session.rollback()
+            session.close()
+    return asyncio.to_thread(run)
+
+
+# ── Buttons ──────────────────────────────────────────────────────────
+
+def token_for(path):
+    """``/t/12/p/r55`` as a Telegram start parameter, ``t12-p-r55``."""
+    return re.sub(r"^/t/", "t", path).strip("/").replace("/", "-")
+
+
+def path_for(token):
+    """The reverse, or ``None`` for anything that isn't one of ours."""
+    found = TOKEN.fullmatch(token or "")
+    if not found:
+        return None
+    if found[3]:
+        return f"/news/{found[3]}"
+    return f"/t/{found[1]}" + (f"/{found[2].replace('-', '/')}" if found[2] else "")
+
+
+def link_button(context, chat, text, path):
+    """Telegram only allows Mini App buttons in private chats; elsewhere a link."""
+    from urllib.parse import quote
+    site = context.application.bot_data.get("stats_site")
+    if not site:
+        return None
+    if chat.type == "private":
+        return InlineKeyboardButton(text, web_app=WebAppInfo(f"{site}/?p={quote(path)}"))
+    way = "startapp" if context.application.bot_data.get("stats_main_app") else "start"
+    return InlineKeyboardButton(text, url=f"https://t.me/{context.bot.username}?{way}={token_for(path)}")
+
+
+def keyboard(context, chat, card, rows=()):
+    first = link_button(context, chat, card.button, card.path)
+    extra = [b for b in (link_button(context, chat, label, path) for label, path in card.extra) if b]
+    lines = [[first]] if first else []
+    lines += [extra[i:i + 2] for i in range(0, len(extra), 2)] + [list(r) for r in rows]
+    return InlineKeyboardMarkup(lines) if lines else None
+
+
+# ── Handlers ─────────────────────────────────────────────────────────
+
+def _meant_for_me(update, context):
+    """/start and /help are shared by every bot in a group; answer only our own."""
+    chat, text = update.effective_chat, (update.effective_message.text or "").split()
+    return chat.type == "private" or (text and text[0].lower().endswith(f"@{(context.bot.username or '').lower()}"))
+
+
+async def _send(update, context, card, rows=()):
+    await reply_rich(update.effective_message, card.blocks(), card.html(), reply_markup=keyboard(context, update.effective_chat, card, rows))
+
+
+async def _answer(update, context, build):
+    """Build a card off the event loop and send it, or say plainly what went wrong."""
+    try:
+        made = await _read(build)
+    except Exception:
+        logger.exception("stats answer failed")
+        await update.effective_message.reply_text(SORRY)
+        return
+    if made is None:
+        await update.effective_message.reply_text(NONE)
+        return
+    card, rows = made
+    if card is None:
+        await update.effective_message.reply_text("That page isn't available any more. Try /tournaments.")
+        return
+    await _send(update, context, card, rows)
+
+
+def _command(name):
+    async def handler(update, context):
+        if update.effective_message is None:
+            return
+        text, held = " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+
+        def build(session):
+            tour, rest = choose(session, text, held)
+            if tour is None:
+                return None
+            if name == "player":
+                card, found = find_player(session, tour, rest)
+                return card, [[InlineKeyboardButton(label[:60], callback_data=f"hq:p:{tid}:{key}")] for tid, key, label in found]
+            rows = []
+            if name == "tournaments":
+                from services.stats_hub import views
+                rows = [[InlineKeyboardButton(t["name"][:60], callback_data=f"hq:t:{t['id']}")] for t in views.tournaments(session)[:8]]
+            elif name == "leaders" and not rest:
+                rows = [[InlineKeyboardButton(label, callback_data=f"hq:l:{tour.id}:{key}") for label, key in line] for line in (
+                    (("Strike rate", "sr"), ("Average", "avg"), ("Economy", "econ")), (("Fifties", "f50"), ("Catches", "ct"), ("Awards", "potm")))]
+            return CARDS[name](session, tour, rest), rows
+        await _answer(update, context, build)
+    return handler
+
+
+async def pressed(update, context):
+    """The bot's own buttons: ``hq:t:12``, ``hq:p:12:r55``, ``hq:l:12:sr``."""
+    query = update.callback_query
+    await query.answer()
+    parts = (query.data or "").split(":")
+    if query.message is None or len(parts) < 3 or not parts[2].isdigit():
+        return
+    kind, tid, value = parts[1], int(parts[2]), parts[3] if len(parts) > 3 else ""
+
+    def build(session):
+        from services.stats_hub import book as B
+        tour = B.visible(session, tid)
+        if tour is None:
+            return None, ()
+        if kind == "p":
+            return (player_card(session, tour, value) if KEY.fullmatch(value) else None), ()
+        if kind == "l":
+            return (leaders_card(session, tour, next(iter(STATS[value].split()))) if value in STATS else None), ()
+        return table_card(session, tour), ()
+    if kind == "t":
+        context.chat_data["tournament"] = tid
+    await _answer(update, context, build)
+
+
+async def start(update, context):
+    if not _meant_for_me(update, context):
+        return
+    path = path_for((context.args or [""])[0])
+    if path:
+        await _answer(update, context, lambda session: (opened(session, path), ()))
+        return
+    if context.args:
+        await update.effective_message.reply_text("That link isn't one of ours. Try /hub or /help.")
+        return
+    card = Card("Stats HQ", "/", button="Open Stats HQ")
+    card.text("Points tables, scorecards, every kind of player and team stat, records and pictures from CricMaster Ultra tournaments.")
+    card.text("Tap the button for the full thing, or ask here: /table, /live, /leaders, /player, /team. /help lists the rest.")
+    await _send(update, context, card)
+
+
+def opened(session, path):
+    """The card behind a shared link, so the chat shows something at once."""
+    from services.stats_hub import book as B
+    parts = path.strip("/").split("/")
+    if parts[0] == "news":
+        from services.stats_hub import views
+        story = views.article(session, int(parts[1]))
+        return Card(story["title"], path, button="Read the story").text((story["body"] or "")[:280]) if story else None
+    tour = B.visible(session, int(parts[1]))
+    if tour is None:
+        return None
+    name, value = (parts + ["", ""])[2:4]
+    if name == "p" and KEY.fullmatch(value):
+        card = player_card(session, tour, value)
+    elif name in ("m", "team") and value.isdigit():
+        card = (match_card if name == "m" else team_card)(session, tour, value)
+    elif name == "table":
+        card = table_card(session, tour)
+    else:
+        card = Card(tour.name, path).text("Your page is ready.")
+    if card is not None:
+        card.path = path
+    return card
+
+
+async def hub(update, context):
+    held = context.chat_data.get("tournament")
+
+    def build(session):
+        tour, _rest = choose(session, "", held)
+        return tour and (Card("Stats HQ", f"/t/{tour.id}", button="Open Stats HQ").text(f"{tour.name}: table, matches, stats and media."), ())
+    await _answer(update, context, build)
+
+
+async def help_command(update, context):
+    if not _meant_for_me(update, context):
+        return
+    card = Card("What you can ask", "/", button="Open Stats HQ",
+                note="Add a season to look back, like /table S5. In a group, everyone sees the answer.")
+    card.text("\n".join(f"/{name}: {what}" for name, what in BOT_COMMANDS if name != "help"))
+    card.text("Examples\n/player Kohli\n/leaders sixes\n/team Mumbai\n/compare Kohli v Rohit")
+    await _send(update, context, card)
+
+
+def register(application):
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("hub", hub))
+    for name in (*CARDS, "player"):
+        application.add_handler(CommandHandler(name, _command(name)))
+    application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))

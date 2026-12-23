@@ -8,7 +8,9 @@ from collections import OrderedDict
 import io
 import json
 import logging
+from pathlib import Path
 import threading
+import time
 
 from services.stats_hub import book as B
 
@@ -18,6 +20,7 @@ _LOCK = threading.Lock()
 _CACHE = OrderedDict()
 _SLOTS = threading.BoundedSemaphore(2)
 MAX_BYTES = 48 * 1024 * 1024
+KEEP = 1800  # seconds: a new badge or photo shows within half an hour
 _held = 0
 
 
@@ -25,25 +28,30 @@ class Busy(Exception):
     """Both drawing slots are taken."""
 
 
+def _size(entry):
+    return len(entry[0][0]) if entry and entry[0] else 0
+
+
 def _keep(key, value):
     global _held
     size = len(value[0]) if value else 0
     with _LOCK:
         old = _CACHE.pop(key, None)
-        _held -= len(old[0]) if old else 0
-        _CACHE[key] = value
+        _held -= _size(old)
+        _CACHE[key] = (value, time.monotonic())
         _held += size
         while _CACHE and (_held > MAX_BYTES or len(_CACHE) > 1500):
             _, dropped = _CACHE.popitem(last=False)
-            _held -= len(dropped[0]) if dropped else 0
+            _held -= _size(dropped)
     return value
 
 
 def _cached(key, build):
     with _LOCK:
-        if key in _CACHE:
+        held = _CACHE.get(key)
+        if held and time.monotonic() - held[1] < KEEP:
             _CACHE.move_to_end(key)
-            return _CACHE[key]
+            return held[0]
     if not _SLOTS.acquire(timeout=6):
         raise Busy
     try:
@@ -64,6 +72,19 @@ def clear():
     with _LOCK:
         _CACHE.clear()
         _held = 0
+
+
+def warm():
+    """Copy uploaded artwork this container lacks from the database to its disk.
+
+    The main bot does the same when it starts. One file at a time, so a small
+    host never holds them all; news pictures are read from the database anyway.
+    """
+    from services import asset_store
+    from services.tg_storage_service import local_assets_only
+    with local_assets_only():
+        keys = [key for key in asset_store.list_keys() if not key.startswith("data/news")]
+        return sum(not Path(asset_store.absolute_path(key)).is_file() and asset_store.ensure(asset_store.absolute_path(key)) for key in keys)
 
 
 def _webp(image, size):
