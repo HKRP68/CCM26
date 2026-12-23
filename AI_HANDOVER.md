@@ -7259,5 +7259,35 @@ tournament, admin, bot), run on this change and on `77d8a83` in a worktree:
 **3723 passed / 27 failed here, 3712 passed / 27 failed before; the failure
 lists are identical**, and the 11 extra passes are the new tests.
 
-**Next step:** none pending. An admin adds the ISPL teams on the live panel,
-then plays one `/cispl` match on a Telegram test bot.
+*(This misread the request; the next entry corrects it.)*
+
+---
+
+## 2026-12-23 — `/cispl`: host picks the league, both pick teams from it
+
+**Completed.** The previous entry tied `/cispl` to the one league called ISPL.
+What the user wants: **the host picks a Challenge Data league, then a team; the
+guest then picks a team** (from the same league). ISPL is only the rules.
+
+- `challenge_league_handler` opens the `/cmulti` league picker for ISPL with
+  `host_picks_league=True`; `challenge_multi_league_callback` then sets the
+  host's league for both sides, and the guest has no league step.
+- `_street_leagues` offers every active league with players ("Include in Multi"
+  is not consulted).
+- The draft stays keyed `ispl`, which is what `is_street_draft` reads, with
+  `ball_format` locked to T20 and 10 overs, so a Hundred league works too.
+- `/ispltour` and `/ciplbot ispl` are unchanged: they play the ISPL league's own
+  teams, or the six built-in franchises.
+
+**Files:** `handlers/challenge.py`, `services/ispl_league.py` (docs only),
+`templates/admin_challenge_data.html` (note), guide (+ PDF), `BOT_COMMANDS.md`,
+`tests/test_ispl_challenge_data.py` (`CisplPickerTests`, 9: the typed command,
+every button, and the launched match).
+
+**Tests:** the same 180 related files, in four parallel groups: no failure that
+`77d8a83` / `54243c8` does not also have. One group shows 30 setup errors in
+`test_t20_championship.py`; the old code gives the identical list for that group
+(cross-suite pollution from the grouping), and the file on its own has only its
+4 known failures. `tests/test_ispl_challenge_data.py` → 19 passed.
+
+**Next step:** none pending. Play one `/cispl` match on a Telegram test bot.
