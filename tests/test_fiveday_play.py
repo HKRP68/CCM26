@@ -717,6 +717,8 @@ class Lobbies(shared.Launch):
         self.assertEqual(challenge._draft_length_label({"mtest": "day40", "overs": 20}),
                          "Classic Test · 5 days, 40 overs a day")
         self.assertEqual(challenge._draft_length_label({"overs": 20}), "20-over match")
+        ready = challenge._challenge_match_ready_text({"mtest": "day40", "overs": 20})
+        self.assertIn("Game Mode:</b> Classic Test · 5 days, 40 overs a day", ready)
 
     def test_the_league_lobby_reports_on_a_test_pitch(self):
         from handlers import challenge

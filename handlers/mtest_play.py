@@ -774,6 +774,7 @@ async def _retry_finish(context):
 
 
 async def _send_card(context, state, card):
+    card = dict(card, match_id=state["match_id"])       # so /lsc knows it arrived
     try:
         if not await scorecard_delivery.deliver_card(context.bot, state["chat_id"], card):
             await scorecard_delivery.send_text_fallback(context.bot, state["chat_id"], [card])

@@ -1710,6 +1710,13 @@ def _challenge_xi_ready(draft):
     )
 
 
+def _game_mode_label(draft):
+    """What the ready card says is about to be played: for a Test, its length."""
+    if draft.get("mtest"):
+        return _draft_length_label(draft)
+    return draft.get("game_mode") or "Classic Challenge"
+
+
 def _challenge_match_ready_text(draft):
     host = draft.get("host") or {}
     target = draft.get("target") or {}
@@ -1718,7 +1725,6 @@ def _challenge_match_ready_text(draft):
     target_team = draft.get("target_team") or "Guest XI"
     host_code = _team_short_code(host_team, _side_league_key(draft, "host")) or host_team
     target_code = _team_short_code(target_team, _side_league_key(draft, "target")) or target_team
-    game_mode = draft.get("game_mode") or "Classic Challenge"
     pitch_profile = draft.get("pitch_profile") or draft.get("pitch_type") or "Balanced Pitch"
     if pitch_profile and not str(pitch_profile).lower().endswith("pitch"):
         pitch_profile = f"{pitch_profile} Pitch"
@@ -1729,7 +1735,7 @@ def _challenge_match_ready_text(draft):
         f"👤 <b>Host:</b> {_mention(host.get('tg_id'), _esc(host.get('name') or 'Host'))}\n\n"
         f"{_team_emoji(target_team)} <b>Guest Team:</b> {_esc(target_team)}\n"
         f"👤 <b>Guest:</b> {_mention(target.get('tg_id'), _esc(target.get('name') or 'Guest'))}\n\n"
-        f"🎮 <b>Game Mode:</b> {_esc(game_mode)}\n"
+        f"🎮 <b>Game Mode:</b> {_esc(_game_mode_label(draft))}\n"
         f"🌱 <b>Pitch Profile:</b> {_esc(pitch_profile)}\n"
         + (f"{_toss_summary_html(draft)}\n" if _toss_summary_html(draft) else "")
         + "\n"
@@ -2142,7 +2148,7 @@ def _challenge_match_ready_blocks(draft):
                 [R.cell(R.bold("⚔️ Challenge Mode")),
                  R.cell(draft.get("league_name") or "IPL")],
                 [R.cell(R.bold("🎮 Game Mode")),
-                 R.cell(draft.get("game_mode") or "Classic Challenge")],
+                 R.cell(_game_mode_label(draft))],
                 [R.cell(R.bold("🌱 Pitch Profile")), R.cell(pitch_profile)],
             ], bordered=True, compact=True),
             R.pullquote(R.bold(f"🔥 {host_code} vs {target_code}"),

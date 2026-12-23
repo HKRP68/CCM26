@@ -229,7 +229,8 @@ class FullMatch(Base):
                 self.assertEqual(len(self.settled()), 1)
                 self.assertTrue(any("Result" in (m.text or "") for m in self.ctx.sent))
                 self.assertEqual(self.ctx.job_queue.jobs, [])
-                self.assertEqual(self.deliver_card.await_args.args[2]["card_type"], "summary")
+                poster = self.deliver_card.await_args.args[2]
+                self.assertEqual((poster["card_type"], poster["match_id"]), ("summary", self.mid))
 
     async def test_wins_pay_coins_and_points(self):
         from database import get_session
