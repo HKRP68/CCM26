@@ -39,13 +39,43 @@ _PITCHES = ("Hard", "Flat", "Green", "Dry", "Dusty", "Bouncy")
 _LENGTHS = (30, 50, 60)
 
 
+#: Runs the tenth, ninth and eighth wickets add, as shares of the average one, and
+#: what each of the others adds. The same at every day length, over 1,200 matches.
+_TAIL, _STAND = (0.33, 0.44, 0.68), 1.06
+
+
+def _log_odds(p, edge):
+    """Around -2 to 2, and never quite sure of anything."""
+    p = min(1 - edge, max(edge, p))
+    return math.log(p / (1 - p)) / 3
+
+
 def _holding_out(overs, wickets, pace):
     """Log odds that this many wickets last this many overs, if they fall as often
-    as they usually do. Around -2 to 2."""
+    as they usually do."""
     falls = overs * pace["rate"] / pace["par"]
-    p = sum(math.exp(-falls) * falls ** i / math.factorial(i) for i in range(wickets))
-    p = min(0.995, max(0.005, p))
-    return math.log(p / (1 - p)) / 3
+    return _log_odds(sum(math.exp(-falls) * falls ** i / math.factorial(i)
+                         for i in range(wickets)), 0.005)
+
+
+@functools.lru_cache(maxsize=None)
+def _chances(par):
+    """``chances[wickets][runs]``: that these wickets make these runs, given the time."""
+    chances = [[0.0] * (25 * par + 1)]
+    for left in range(1, 11):
+        stand = par * (_TAIL[left - 1] if left <= len(_TAIL) else _STAND)
+        run_first = stand / (1 + stand)            # the next run comes before a wicket
+        row = [1.0]
+        for runs in range(1, len(chances[0])):
+            row.append(run_first * row[-1] + (1 - run_first) * chances[-1][runs])
+        chances.append(row)
+    return chances
+
+
+def _getting_there(need, wickets, pace):
+    """Log odds of making the runs before the wickets go, however long it takes."""
+    row = _chances(pace["par"])[wickets]
+    return _log_odds(row[min(need, len(row) - 1)], 0.002)
 
 
 def _fiveday(state):
@@ -63,13 +93,15 @@ def _fiveday(state):
         need = max(0, M.target(state) - view["total_runs"])
         gap, rate = min(2.5, need / runs), min(4.0, need / max(1, left) / pace["rate"])
         hold = _holding_out(left, 10 - view["total_wickets"], pace)
+        make = _getting_there(need, 10 - view["total_wickets"], pace)
     else:
-        gap, rate, hold = max(-2.5, min(2.5, M.lead(state, idx) / runs)), 0.0, 0.0
+        gap = max(-2.5, min(2.5, M.lead(state, idx) / runs))
+        rate = hold = make = 0.0
     pair = [form.confidence(view, rid) for rid in T._pair_ids(view)]
     calm = (sum(pair) / len(pair) - 45) / 20
     wet = sum(sky["rain_chance"] for sky in state["sky"][state["clock"]["day"]:]) / 100
     x = [1.0, gap, hand, time, _edge(state, idx), gap * hand, gap * time, hand * time, gap * gap,
-         time * time, rate, rate * rate, rate * hand, hand * hand, hold, hold * rate, calm, wet,
+         time * time, rate, rate * rate, rate * hand, hand * hand, hold, hold * rate, make, calm, wet,
          *(float(state["pitch_type"] == p) for p in _PITCHES), *(float(a_day == d) for d in _LENGTHS)]
     return f"day/{n}", [round(v, 4) for v in x]
 

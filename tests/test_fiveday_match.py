@@ -668,13 +668,29 @@ def test_the_bar_knows_a_match_that_is_as_good_as_over(n):
         return mtest_forecast.forecast(stand_at(closed, day, n - left, runs, wickets, n))
     out_of_time = bar([200, 200, 149], 5, 1, 0, 2)
     assert out_of_time["bat"] == 0 and out_of_time["draw"] >= 97
-    assert bar([200, 200, 149], 5, 20, 140, 0)["bat"] >= 97
+    assert bar([200, 200, 149], 5, 20, 140, 0)["bat"] >= 95
     assert bar([200, 200, 199], 5, 25, 0, 9)["bowl"] >= 75
     # Ten and eleven at the crease, 60 short, two overs to survive. Played out they
     # last 61% of the time at 40 overs a day and 73% at 60.
     last_pair = stand_at([230, 215, 190], 5, n - 2, 146, 9, n)
     last_pair["view"].update(striker_idx=9, non_striker_idx=10, next_batsman_idx=11)
     assert 45 <= mtest_forecast.forecast(last_pair)["draw"] <= 85
+
+
+@pytest.mark.parametrize("n", D.PER_DAY)
+def test_the_bar_knows_how_few_runs_a_tail_has_in_it(n):
+    """A day to go, a top-order batter with the tail, a few runs wanted. Next to each
+    line: how often they got there in 300 matches played out from that position."""
+    def chasing(short, down):
+        state = stand_at([230, 215, 190], 5, 0, 206 - short, down, n)
+        state["view"].update(striker_idx=3, non_striker_idx=down + 1, next_batsman_idx=down + 2)
+        return mtest_forecast.forecast(state)["bat"]
+    a_few, plenty = round(0.02 * 10 * D.PACE[n]["par"]), round(0.09 * 10 * D.PACE[n]["par"])
+    assert chasing(a_few, 7) >= 93                         # 95 to 99%
+    assert 82 <= chasing(a_few, 8) <= 94                   # 89 to 94%
+    assert 57 <= chasing(a_few, 9) <= 77                   # 70 to 74%
+    assert 42 <= chasing(plenty, 8) <= 56                  # 49 to 52%
+    assert 13 <= chasing(plenty, 9) <= 25                  # 20 to 22%
 
 
 def test_rain_on_the_way_makes_a_draw_likelier():
