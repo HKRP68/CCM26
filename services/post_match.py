@@ -94,7 +94,7 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                        "innings_owner": _innings_owner(state, match),
                        "ranked": None, "rivalry": None}
 
-            from services.match_outcome import TYPE_THREETC
+            from services.match_outcome import TYPE_MTEST, TYPE_THREETC
             captains = (match.user1_id, match.user2_id)
             if match.match_type == TYPE_THREETC:
                 from services import ranked_service
@@ -104,6 +104,12 @@ def process_completed_match(session, match, *, count_result=True, state=None):
                 row.hof_done = True
                 if count_result:
                     summary["ranked"] = ranked_service.apply_threetc_result(session, match, state)
+            elif match.match_type == TYPE_MTEST:
+                # Four innings don't fit the two-innings record readers, and a
+                # Test rates on its own championship, not on /rank.
+                from services import mtc_service
+                row.hof_done = True
+                summary["mtest"] = mtc_service.settle(session, match, state)
             elif count_result and _humans(session, match):
                 from services import ranked_service, rivalry_service
                 from services.match_outcome import (

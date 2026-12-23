@@ -2205,7 +2205,8 @@ async def info_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 3TC stores all three captains on the outer state. A break has no live view.
     if not s:
         from handlers.threetc_play import live_info_for
-        info = await live_info_for(context, tg.id)
+        from handlers.mtest_play import live_info_for as test_info_for
+        info = await live_info_for(context, tg.id) or await test_info_for(context, tg.id)
         if info:
             await update.message.reply_text(info, parse_mode="HTML")
             return
@@ -2292,6 +2293,13 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if k.startswith("ms_") and isinstance(v, dict):
             if v.get("bat_user_tg") == tg.id or v.get("bowl_user_tg") == tg.id:
                 mid = int(k.replace("ms_", "")); break
+    if not mid:
+        # A Mini Test: conceding is a loss with no fine, so it asks first.
+        from handlers import mtest_play
+        test_mid = await mtest_play.match_for_user(tg.id)
+        if test_mid:
+            await mtest_play.end_handler(update, context, test_mid)
+            return
     if not mid:
         # Webapp matches (wpm/wpmbot) store state in DB only — fall back to a DB query.
         _session = get_session()
@@ -4514,6 +4522,9 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     from handlers import threetc_play
                     tc_mid = await threetc_play._match_in_chat(cid)
+                    if tc_mid is None:
+                        from handlers import mtest_play
+                        tc_mid = await mtest_play.match_in_chat(cid)
                 except Exception:
                     tc_mid = None
         if getattr(context, "args", None) or cipl_mid is not None or tc_mid is not None:
@@ -4540,7 +4551,7 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     found_mid = None
     for k, v in list(context.bot_data.items()):
         if (k.startswith("ms_") and isinstance(v, dict) and v.get("chat_id") == cid
-                and v.get("mode") not in ("cipl_approach", "threetc")):
+                and v.get("mode") not in ("cipl_approach", "threetc", "mtest")):
             try:
                 found_mid = int(k.split("_", 1)[1])
                 break

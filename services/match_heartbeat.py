@@ -132,6 +132,11 @@ async def _heartbeat_tick(context: ContextTypes.DEFAULT_TYPE):
             # owns recovery, including the break between three innings.
             if mem.get("mode") == "threetc":
                 continue
+            # A Test keeps a turn clock in its state; pick it up after a restart.
+            if mem.get("mode") == "mtest":
+                from handlers.mtest_play import heartbeat
+                await heartbeat(context, mid, mem)
+                continue
             if mem.get("mode") == "cipl_approach":
                 await _recover_cipl(context, mid)
                 continue

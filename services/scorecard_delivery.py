@@ -385,6 +385,9 @@ def render_card(card_type, payload, *, capture_broadcast=False):
         if payload.get("mode") == "threetc":
             from services.threetc_graphics import render
             return render(payload)
+        if payload.get("mode") == "mtest":
+            from services.mtest_scorecard import render_summary
+            return render_summary(payload)
         if card_type in (CARD_BATTING, CARD_BOWLING):
             from services.scorecard_card import (generate_batting_scorecard,
                                                  generate_bowling_scorecard)
@@ -496,7 +499,7 @@ def invalidate_challenge_broadcast_cache(session, league_id):
 
 def _restore_summary_season(session, match_id, payload):
     """Fill the season of an older or innings-derived summary from its match."""
-    if "season_number" in payload or payload.get("mode") == "threetc":
+    if "season_number" in payload or payload.get("mode") in ("threetc", "mtest"):
         return
     from models import Match, TournamentMatch
     match = session.get(Match, match_id)
@@ -901,10 +904,13 @@ def ensure_summary_card(match_id, cards, **result):
     is passed to :func:`derive_summary_payload`. Never raises: a summary that
     cannot be derived leaves the innings cards to go out on their own.
     """
+    from services.mtest_scorecard import is_test_card
     cards = list(cards or [])
     if (not cards or any(c.get("card_type") == CARD_SUMMARY for c in cards)
-            or (cards[0].get("payload") or {}).get("mode") == "threetc"):
-        # A partial three-team archive is still in play, never a two-team result.
+            or (cards[0].get("payload") or {}).get("mode") == "threetc"
+            or is_test_card(cards[0].get("payload"))):
+        # A partial three-team or four-innings archive is still in play, never a
+        # two-innings result.
         return cards
     try:
         payload = derive_summary_payload(cards, **result)
@@ -1203,6 +1209,10 @@ def text_scorecard(cards):
         if payload.get("mode") == "threetc":
             from services.threetc_scorecard import text_card
             blocks.append(text_card(payload))
+            continue
+        if payload.get("mode") == "mtest":
+            from services.mtest_scorecard import text_summary
+            blocks.append(text_summary(payload))
             continue
         if card_type == CARD_BATTING:
             team = payload.get("team_name", "Team")

@@ -1,9 +1,11 @@
 """Fit ``config/mtest_forecast.json`` from simulated Mini Tests, then check it.
 
-    python -m tools.fit_mtest_forecast --mini 1500 --classic 500 --grand 300
+    python -m tools.fit_mtest_forecast --mini 4000 --classic 2000 --grand 1400
 
-One small softmax model per format, innings and "draw called". A fifth of the
+One small softmax model per format, innings and "draw called". A third of the
 matches never see the fit; the calibration table printed at the end is theirs.
+Overs of one match share its result, so a band is judged by its matches.
+The balance report for the same matches is printed first.
 """
 
 import argparse
@@ -13,16 +15,16 @@ from collections import defaultdict
 import numpy as np
 
 from services import mtest_forecast as F
-from tools.calibrate_mtest import run
+from tools.calibrate_mtest import report, run
 
 
 def points(games):
-    """Every over of every match as ``key -> [(inputs, outcome)]``."""
+    """Every over of every match as ``key -> [(inputs, outcome, match)]``."""
     out = defaultdict(list)
-    for g in games:
+    for number, g in enumerate(games):
         for batting, (key, x) in g["points"]:
             result = 1 if g["winner"] is None else 0 if g["winner"] == batting else 2
-            out[key].append((x, result))
+            out[key].append((x, result, number))
     return out
 
 
@@ -52,38 +54,44 @@ def fit_one(rows, ridge=2.0, steps=60):
 
 def check(models, held):
     """Calibration of the held-out matches in five bands, worst gap first."""
-    bands = defaultdict(lambda: [0, 0.0, 0])
+    bands = defaultdict(lambda: [0, 0.0, 0, set()])
     for key, rows in held.items():
         if key not in models:
             continue
-        for x, result in rows:
+        for x, result, number in rows:
             for k, p in enumerate(F.softmax(models[key], x)):
                 if k == 0 and key.endswith("d"):
                     continue
                 b = bands[(key.split("/")[0], ("win", "draw", "loss")[k], min(4, int(p * 5)))]
-                b[0] += 1; b[1] += p; b[2] += result == k
+                b[0] += 1
+                b[1] += p
+                b[2] += result == k
+                b[3].add(number)
     worst = 0.0
-    for (fmt, what, band), (n, said, was) in sorted(bands.items()):
+    for (fmt, what, band), (n, said, was, seen) in sorted(bands.items()):
         gap = 100 * (said - was) / n
         flag = ""
-        if n >= 400:
-            worst = max(worst, abs(gap)); flag = "  <--" if abs(gap) > 7 else ""
-        print(f"  {fmt:8}{what:5}{band * 20:3}-{band * 20 + 20:<4} n={n:<6} "
+        if len(seen) >= 100:
+            worst = max(worst, abs(gap))
+            flag = "  <--" if abs(gap) > 7 else ""
+        print(f"  {fmt:8}{what:5}{band * 20:3}-{band * 20 + 20:<4} matches={len(seen):<5} "
               f"said {said / n:.0%} was {was / n:.0%}{flag}")
-    print(f"worst band with 400+ overs: {worst:.1f} points")
+    print(f"worst band with 100+ matches: {worst:.1f} points")
     return worst
 
 
 def main():
     ap = argparse.ArgumentParser()
-    for fmt, n in (("mini", 1500), ("classic", 500), ("grand", 300)):
+    for fmt, n in (("mini", 4000), ("classic", 2000), ("grand", 1400)):
         ap.add_argument(f"--{fmt}", type=int, default=n)
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     train, held = defaultdict(list), defaultdict(list)
     for fmt in ("mini", "classic", "grand"):
         games = run([(fmt, 50_000 + s, {"trace": True}) for s in range(getattr(a, fmt))], a.workers)
-        for side, part in ((train, games[len(games) // 5:]), (held, games[:len(games) // 5])):
+        report(fmt, games)
+        third = len(games) // 3
+        for side, part in ((train, games[third:]), (held, games[:third])):
             for key, rows in points(part).items():
                 side[key] += rows
     models = {key: fit_one(rows) for key, rows in sorted(train.items()) if len(rows) >= 40}

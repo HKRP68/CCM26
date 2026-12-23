@@ -26,12 +26,12 @@ botvsbot bvb botmatch spectate cmtours createtour cltour cltours cmulti
 auctionleague al rcpl rcplbid bid alplay simtolast alsim simset alresume skipplayer altrade
 unscramble u ju su lucky7 powerplay pp score21 s21 wordchase wc bluff mole
 cartel fantasy fl ipl160 16o iplsim 16-0ipl wsp wspbot wspb
-3tc threetc 3tcclassic
+3tc threetc 3tcclassic mtest cmtest
 """.split())
 CONTINUE_COMMANDS = frozenset("""
 rcl resumecl resume r continue unpause playapp appmode playchat chatmode
 impact ip concussion medicalsub change handover transfermatch
-3tcresume r3tc
+3tcresume r3tc declare
 """.split())
 TOURNAMENT_COMMANDS = frozenset(("lptour", "lptplay"))
 
@@ -58,6 +58,8 @@ GAME_CALLBACK_PREFIXES = (
     "ctm_", "cto_", "tac_", "clt_acc_", "cltset_",
     # 3-Team Cricket: the lobby (tc_) and the over loop (tcp_).
     "tc_", "tcp_",
+    # Mini Test.
+    "mtx_",
 )
 MATCH_ID_FIRST_PREFIXES = (
     "matchacc_", "oversset_", "overscustom_", "op1_", "op2_", "selbowl_",
@@ -359,15 +361,17 @@ def _continuation_action(session, update, context, command):
         here = [row for row in rows if row.chat_id == chat_id]
         selected = here if len(here) == 1 else rows if len(rows) == 1 else []
         return Action(match_id=selected[0].match_id if selected else None)
-    def threetc_action():
+    def threetc_action(kind="threetc"):
         row = (session.query(Match.id)
-               .filter(Match.chat_id == chat_id, Match.match_type == "threetc",
+               .filter(Match.chat_id == chat_id, Match.match_type == kind,
                        Match.status.in_(("active", "playing", "in_progress")))
                .order_by(Match.id.desc()).first())
         return Action(match_id=row[0]) if row else None
 
     if command in ("3tcresume", "r3tc"):
         return threetc_action() or Action()
+    if command == "declare":
+        return threetc_action("mtest") or Action()
 
     # Mirror the live-match router: its most recent cached CIPL state wins,
     # followed by persisted CIPL states. Never let an unrelated row exempt a
@@ -389,7 +393,7 @@ def _continuation_action(session, update, context, command):
         if state.get("mode") == "cipl_approach":
             return Action(record=state, match_id=match.id)
     if command in ("rcl", "resumecl", "resume", "r"):
-        action = threetc_action()
+        action = threetc_action() or threetc_action("mtest")
         if action:
             return action
     if command in ("resume", "r"):

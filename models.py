@@ -6703,3 +6703,130 @@ class IsplChampion(Base):
     __table_args__ = (
         UniqueConstraint("season_key", "user_id", name="uq_ispl_champion_season"),
     )
+
+
+# ── Mini Test Championship (services/mtc_service.py) ─────────────────────
+
+class MtcSeason(Base):
+    """One month of the Test Championship and the Grand Final that decides it.
+
+    ``status``: ``live`` while the month runs, ``final`` while the top two have
+    a final to play, ``done`` once there is a champion (or nobody qualified).
+    """
+    __tablename__ = "mtc_seasons"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_key = Column(String(7), nullable=False, unique=True)
+    status = Column(String(10), nullable=False, default="live", index=True)
+    leader_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    runner_up_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    leader_pct = Column(Float, nullable=True)
+    final_deadline = Column(DateTime, nullable=True)
+    final_match_id = Column(Integer, nullable=True)
+    champion_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    #: ``final`` won on the field, ``table`` kept by the table leader.
+    decided_by = Column(String(10), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class MtcLadder(Base):
+    """A captain's Test Elo. Soft-reset each month, like the other ladders."""
+    __tablename__ = "mtc_ladder"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, unique=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    rating = Column(Integer, nullable=False, default=1000)
+    peak_rating = Column(Integer, nullable=False, default=1000)
+    career_peak = Column(Integer, nullable=False, default=1000)
+    played = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MtcMatch(Base):
+    """One settled Test. The championship table is computed from these rows.
+
+    ``points`` is NULL for a side the match does not count for, which is not the
+    same as 0: a loss counts, and lowers that captain's percentage.
+    """
+    __tablename__ = "mtc_matches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"),
+                      nullable=False, unique=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    fmt = Column(String(10), nullable=False)
+    is_final = Column(Boolean, nullable=False, default=False)
+    rated = Column(Boolean, nullable=False, default=False)
+    user1_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    user2_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                      nullable=False, index=True)
+    winner_id = Column(Integer, nullable=True)
+    kind = Column(String(10), nullable=False)
+    points1 = Column(Integer, nullable=True)
+    points2 = Column(Integer, nullable=True)
+    completed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class MtcPlayerStat(Base):
+    """One cricketer's figures in one rated Test, both innings together.
+
+    Keyed by name rather than card, because league squads have no collection
+    card and one player's several cards are still one Test career.
+    """
+    __tablename__ = "mtc_player_stats"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"),
+                     nullable=False, index=True)
+    player_name = Column(String(150), nullable=False, index=True)
+    season_key = Column(String(7), nullable=False, index=True)
+    fmt = Column(String(10), nullable=False)
+    innings = Column(Integer, nullable=False, default=0)
+    not_outs = Column(Integer, nullable=False, default=0)
+    runs = Column(Integer, nullable=False, default=0)
+    balls = Column(Integer, nullable=False, default=0)
+    fifties = Column(Integer, nullable=False, default=0)
+    hundreds = Column(Integer, nullable=False, default=0)
+    high_score = Column(Integer, nullable=False, default=0)
+    high_not_out = Column(Boolean, nullable=False, default=False)
+    bowl_balls = Column(Integer, nullable=False, default=0)
+    conceded = Column(Integer, nullable=False, default=0)
+    wickets = Column(Integer, nullable=False, default=0)
+    five_fors = Column(Integer, nullable=False, default=0)
+    best_wickets = Column(Integer, nullable=False, default=0)
+    best_conceded = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "user_id", "player_name", name="uq_mtc_player_match"),
+    )
+
+
+class MtcHonour(Base):
+    """A name on a ground's Honours Board. Permanent: never reset or trimmed."""
+    __tablename__ = "mtc_honours"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="CASCADE"), nullable=False)
+    innings = Column(Integer, nullable=False)
+    kind = Column(String(4), nullable=False)          # "bat" | "bowl"
+    ground = Column(String(120), nullable=False, index=True)
+    fmt = Column(String(10), nullable=False)
+    player_name = Column(String(150), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    opponent = Column(String(100), nullable=True)
+    #: Runs or wickets, then balls faced or runs conceded.
+    figure = Column(Integer, nullable=False)
+    detail = Column(Integer, nullable=False, default=0)
+    not_out = Column(Boolean, nullable=False, default=False)
+    #: A true hundred or five-for, in any format.
+    gold = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "innings", "kind", "player_name",
+                         name="uq_mtc_honour"),
+    )

@@ -566,9 +566,12 @@ def is_street_draft(draft):
     single league to read: street rules apply when the draft as a whole is
     ISPL, or when every side that has picked has picked ISPL. A draft with one
     ISPL side and one of another league is not an ISPL match — there is no
-    single rulebook to play it under, so it plays as an ordinary one.
+    single rulebook to play it under, so it plays as an ordinary one. A /cmtest
+    is a Test whichever league it borrows its teams from.
     """
     draft = draft or {}
+    if draft.get("mtest"):
+        return False
     if ispl_league.is_ispl_league(draft.get("league_key")):
         return True
     sides = [v for k, v in draft.items() if k.endswith("_league_key") and v]
@@ -2254,8 +2257,12 @@ def _team_picker_prompt(draft, player_key):
     if _multi_side_needs_league(draft, player_key):
         fmt = ("The Hundred (100 balls)" if draft.get("ball_format") == "The100"
                else f"{draft.get('overs') or 20} overs")
-        lines.append(f"🎾 <i>ISPL street rules · {fmt}</i>" if is_street_draft(draft)
-                     else f"🔀 <i>Multi League · {fmt}</i>")
+        if draft.get("mtest"):
+            from handlers.letsplay import draft_format_label
+            lines.append(f"🏏 <i>{draft_format_label(draft)}</i>")
+        else:
+            lines.append(f"🎾 <i>ISPL street rules · {fmt}</i>" if is_street_draft(draft)
+                         else f"🔀 <i>Multi League · {fmt}</i>")
         lines.append(f"{mention}, please pick a league.")
     else:
         lines.append(f"{mention}, please select your "
@@ -2273,7 +2280,7 @@ def _local_static_path(image_url):
     return None
 
 
-async def _send_league_team_picker(update, context, *, challenger, target, league_key, league_name, league_record, teams, session=None, tournament_id=None, tournament_name=None, is_tournament=False, vs_bot=False, owner_locked=False, host_teams=None, guest_teams=None, overs=None, multi_leagues=None, ball_format=None, odi_settings=None, standalone_super_over=False, host_picks_league=False):
+async def _send_league_team_picker(update, context, *, challenger, target, league_key, league_name, league_record, teams, session=None, tournament_id=None, tournament_name=None, is_tournament=False, vs_bot=False, owner_locked=False, host_teams=None, guest_teams=None, overs=None, multi_leagues=None, ball_format=None, odi_settings=None, standalone_super_over=False, host_picks_league=False, mtest=None):
     # ``effective_message`` rather than ``update.message`` so this also works when
     # the picker is opened from a button (the /ciplbot Rematch), where
     # ``update.message`` is None.
@@ -2355,6 +2362,8 @@ async def _send_league_team_picker(update, context, *, challenger, target, leagu
         # /cispl: one league for the match. The host picks it, and the guest
         # goes straight to that league's teams.
         "host_picks_league": bool(host_picks_league),
+        # /cmtest: the Test format key, or None.
+        "mtest": mtest,
         "turn": "host",
         "host": {
             "user_id": challenger.id,

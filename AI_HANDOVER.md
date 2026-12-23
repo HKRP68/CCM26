@@ -7,10 +7,16 @@
   - `services/cipl_match.py`: branches gated on `mtest_rules.is_test(view)`: phase always "middle", own bowler quota, match-long wear, T20 props off (floor, no-collapse, chase model, last-over drama, finisher), new `_make_test_hook`.
   - `engine/ball_outcome.py`: the 12% wicket cap can be raised by `match_context["wicket_share_cap"]`; only Tests pass it.
   - `tests/test_mtest_match.py` (26 pass).
-- **Started, Phase 2 (balance).** `tools/calibrate_mtest.py` plays whole matches; `services/mtest_forecast.py` and `tools/fit_mtest_forecast.py` make the win/draw/loss bar.
-- **Checks.** Seeded T20, 5-over, ODI, Hundred, ISPL and 3TC matches on three pitches are byte-identical before and after the engine edits. `python -m pytest --asyncio-mode=auto -q tests/test_mtest_match.py`: 26 passed.
-- **Known bugs.** None in the new code. Baseline of every test file run alone on clean `main` is still being recorded.
-- **Next:** run `python -m tools.fit_mtest_forecast` to write `config/mtest_forecast.json`, then Phase 3: `handlers/mtest.py` and `handlers/mtest_play.py` (callbacks `mtx_*`), modelled on `handlers/threetc_play.py`.
+- **Mostly done, Phase 2 (balance).** `tools/calibrate_mtest.py` plays whole matches; `tools/fit_mtest_forecast.py` writes `config/mtest_forecast.json`, read by `services/mtest_forecast.py`. Mini (4000 matches) and Classic (2000) pass every balance target and every forecast band is within about 5 points. Grand's draw penalty was just eased (`draw_wicket` 1.0 to 0.85) because calling the draw saved only 32%; its data and fit must be redone.
+- **Done, Phases 3 to 6 (code), tests partly.**
+  - `handlers/mtest.py`: `/mtest`, `/cmtest`. `handlers/mtest_play.py`: over loop, `mtx_` buttons, turn clock (remind 3 min, forfeit 10), resume, concede, result.
+  - `handlers/letsplay.py` (`test=` option, `_launch_test`), `services/letsplay_rich.py`, `handlers/challenge.py` (`mtest=` on the team picker, `is_street_draft` false for Tests), `handlers/cipl_play.py` (`_begin_test`, `_delete_setup_messages`, `/rcl` routing, T20-only card lines hidden for Test views).
+  - `services/mtest_scorecard.py`: innings cards and poster; `services/test_summary_card.py` takes `header_left/header_right/tagline`; `services/scorecard_delivery.py` renders `mode: "mtest"` posters and never sums up two archived Test innings as a result.
+  - `models.py`: `MtcSeason, MtcLadder, MtcMatch, MtcPlayerStat, MtcHonour` (new tables only). `services/mtc_service.py` (settle, table, Elo, stats, Grand Final), `services/mtc_honours.py`, `handlers/mtc.py` (boards, hourly job). `services/post_match.py` settles Tests in the match-end transaction; `services/match_outcome.py` has `TYPE_MTEST`.
+  - Wiring: `bot.py`, `services/match_heartbeat.py`, `services/button_access.py`, `services/tournament_only_guard.py`, `handlers/match.py`, `services/command_catalog.py`, `handlers/matchhelp.py`.
+- **Checks.** `python -m pytest --asyncio-mode=auto -q tests/test_mtest_match.py tests/test_mtest_play.py`: all pass. Sample posters and innings cards were rendered and looked at.
+- **Known bugs.** None known in the new code. Baseline of every test file run alone on clean `main` is still being recorded; it already has pre-existing failures there.
+- **Next:** (1) refit Grand: `python -m tools.fit_mtest_forecast`; (2) `tests/test_mtc_service.py` (table order, qualification, pair limit, rollover, final won/drawn/expired, honours); (3) launch tests for `/mtest` and `/cmtest` through the real lobbies; (4) `BOT_COMMANDS.md`, `docs/Match-Types-Guide.md` and its PDF; (5) golden check and full regression against the baseline.
 
 ## 2026-12-23 — Every live game mode in /commands and the slash menu (complete)
 - Branch `claude/determined-thompson-guy09c`, from `main` at f2a2c37. No pull request yet.

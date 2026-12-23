@@ -28,7 +28,7 @@ FORMATS = {
         "label": "Mini Test", "overs": 5, "wickets": 5, "follow_on": 25,
         "quota": 2, "draw_from": 2, "wicket": 2.3, "wicket_cap": 0.30,
         "draw_wicket": 1.8, "bat_tired": 24, "bowl_tired": 12,
-        "honour_runs": 40, "honour_wickets": 3,
+        "honour_runs": 40, "honour_wickets": 4,
     },
     "classic": {
         "label": "Classic Test", "overs": 10, "wickets": 7, "follow_on": 50,
@@ -39,7 +39,7 @@ FORMATS = {
     "grand": {
         "label": "Grand Test", "overs": 20, "wickets": 10, "follow_on": 90,
         "quota": 5, "draw_from": 8, "wicket": 0.95, "wicket_cap": 0.22,
-        "draw_wicket": 1.0, "bat_tired": 80, "bowl_tired": 48,
+        "draw_wicket": 0.85, "bat_tired": 80, "bowl_tired": 48,
         "honour_runs": 100, "honour_wickets": 5,
     },
 }

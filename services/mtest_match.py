@@ -42,8 +42,9 @@ def seeded(state, label, *parts):
         yield
 
 
-def build_team(team_id, user_id, user_tg, name, xi, *, code="", emoji="🏏", captain=""):
-    return {"team_id": team_id, "user_id": user_id, "user_tg": user_tg, "name": name,
+def build_team(team_id, user_id, user_tg, name, xi, *, code="", emoji="🏏", captain="",
+               challenge_team_id=None):
+    return {"team_id": team_id, "challenge_team_id": challenge_team_id, "user_id": user_id, "user_tg": user_tg, "name": name,
             "code": code or name[:3].upper(), "emoji": emoji or "🏏",
             "captain": captain or name, "xi": list(xi)}
 

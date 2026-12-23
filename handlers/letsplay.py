@@ -43,7 +43,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from models import Match, User, UserRoster, Player, PlayerTrait, Trait
 from services.match_constants import PITCH_TYPES, MATCH_EXPIRE, random_match_settings
-from services.match_outcome import TYPE_LETSPLAY
+from services.match_outcome import TYPE_LETSPLAY, TYPE_MTEST
 from services.telegram_user_service import sync_telegram_user, resolve_command_target
 from services.match_state_store import cleanup_state, get_match_lock, A_PICK_CIPL_BOWLER
 from services import cipl_match
@@ -122,6 +122,10 @@ def is_ispl_draft(draft):
 
 
 def draft_format_label(draft):
+    if (draft or {}).get("mtest"):
+        from services import mtest_rules
+        f = mtest_rules.spec(draft["mtest"])
+        return f"{f['label']} · 2 × {f['overs']} overs, {f['wickets']} wickets"
     if is_ispl_draft(draft):
         return cipl_match.format_label({"ispl": True, "overs": draft_overs(draft)})
     return cipl_match.format_label({"ball_format": draft.get("ball_format"),
@@ -559,7 +563,7 @@ def _xi_preview(pairs):
 # ════════════════════════════════════════════════════════════════════
 
 async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
-                           tour_ctx=None, multi=False, street=False):
+                           tour_ctx=None, multi=False, street=False, test=None):
     """/letsplay — invite another player to a 20-over match with your own roster.
 
     ``tour_ctx`` is set only when /lptour re-enters here to play an official Lets
@@ -577,6 +581,10 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     and toss flow, played as ISPL street cricket — a fixed ten overs with the
     three special overs of the 2024 rulebook. The length is not negotiable, so
     no over count is parsed off the command.
+
+    ``test`` is set by /mtest (handlers/mtest.py): ``{"fmt": ...}``, plus
+    ``final`` and ``guest_user_id`` for the Grand Final. Same invitation, pitch,
+    toss and XIs; the match itself is played by ``handlers.mtest_play``.
     """
     msg = update.effective_message
     tg = update.effective_user
@@ -594,6 +602,9 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         from services.match_formats import FORMATS
         overs = int(FORMATS[ispl_rules.FORMAT_KEY]["overs"])
         ball_format = ispl_rules.FORMAT_KEY
+    elif test:
+        from services import mtest_rules
+        overs = 2 * mtest_rules.spec(test["fmt"])["overs"]      # a side, both innings
     elif not tour_ctx:
         from services.match_formats import (
             ball_format_for_overs, extract_approach_format, extract_overs_arg)
@@ -653,9 +664,15 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
                     "fixture can't be played. Ask an admin to update the "
                     "tournament with /lptremove.")
                 return
+        elif test and test.get("guest_user_id"):
+            guest_user = session.get(User, int(test["guest_user_id"]))
         else:
             guest_user, reason = resolve_command_target(
                 session, update, context, "letsplay")
+        if not guest_user and test:
+            from handlers.mtest import USAGE
+            await msg.reply_text(USAGE, parse_mode="HTML")
+            return
         if not guest_user and multi:
             from handlers.lpmulti import USAGE_HTML
             await msg.reply_text(USAGE_HTML, parse_mode="HTML")
@@ -777,6 +794,7 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         # XI bowling-capacity gate and the Match row all agree on it.
         **tour_format,
         **({"odi_settings": odi_settings} if odi_settings is not None else {}),
+        **({"mtest": test["fmt"], "mtc_final": test.get("final")} if test else {}),
         # /lpmulti: the guest picks a league team after accepting.
         "lpmulti": bool(multi) and not tour_ctx,
     }
@@ -786,7 +804,9 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
     lpm = draft["lpmulti"]
     heading = ("🏆 <b>LETS PLAY TOURNAMENT — Fixture Invitation</b>"
                if lpt else "🌐 <b>LETS PLAY MULTI — Match Invitation</b>"
-               if lpm else "🏏 <b>LETS PLAY — Match Invitation</b>")
+               if lpm else "👑 <b>TEST CHAMPIONSHIP — Grand Final</b>"
+               if draft.get("mtc_final") else "🏏 <b>MINI TEST — Match Invitation</b>"
+               if test else "🏏 <b>LETS PLAY — Match Invitation</b>")
     text = (
         f"{heading}\n"
         "━━━━━━━━━━━━━━━━━━━\n"
@@ -799,6 +819,7 @@ async def letsplay_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
         "━━━━━━━━━━━━━━━━━━━\n"
         + ("🎮 <b>Match type:</b> Tournament (official)\n" if lpt
            else "🎮 <b>Match type:</b> Lets Play Multi (unranked)\n" if lpm
+           else "🎮 <b>Match type:</b> CMU Test Championship\n" if test
            else "🎮 <b>Match type:</b> Lets Play\n")
         + f"⏱️ <b>Format:</b> {draft_format_label(draft)}\n"
         + ("📋 <b>Host:</b> Own Roster • <b>Guest:</b> a league team "
@@ -1425,7 +1446,7 @@ def _show_xi_text(draft, host_pairs, guest_pairs,
         "━━━━━━━━━━━━━━━━━━━",
         f"🌱 <b>Pitch:</b> {_PITCH_EMOJI.get(pitch, '🏏')} {pitch} • "
         + (draft_format_label(draft)
-           if draft.get("ball_format") in ("ODI", "ISPL")
+           if draft.get("ball_format") in ("ODI", "ISPL") or draft.get("mtest")
            else f"{draft_overs(draft)} overs"),
         (f"<b>{html.escape(toss_line)}</b>" if toss_line else ""),
         # Only when the captains actually answered the question — a match that
@@ -2067,7 +2088,7 @@ async def _start_toss(context, draft):
         InlineKeyboardButton("⬇️ Tails", callback_data=f"lp_coin_tails_{draft['invite_id']}"),
     ]])
     blocks = lpr.toss_call_blocks(caller, vs_bot=bool(draft.get("vs_bot")))
-    if draft.get("ball_format") in ("ODI", "ISPL"):
+    if draft.get("ball_format") in ("ODI", "ISPL") or draft.get("mtest"):
         label = draft_format_label(draft)
         text += "\n" + label
         if blocks:
@@ -2507,7 +2528,8 @@ async def _launch_match(context, draft, decision, winner_side):
         pitch_type = draft.get("pitch_type") or settings["pitch_type"]
         match = Match(
             user1_id=host.id, user2_id=guest.id, status="active",
-            match_type=TYPE_LETSPLAY, overs=draft_overs(draft),
+            match_type=TYPE_MTEST if draft.get("mtest") else TYPE_LETSPLAY,
+            overs=draft_overs(draft),
             **({"ball_format": "ODI"} if is_odi else {}),
             toss_winner_id=(host.id if winner_side == "host" else guest.id),
             toss_decision=decision,
@@ -2529,6 +2551,14 @@ async def _launch_match(context, draft, decision, winner_side):
             from services import league_schedule_service as _lss
             _lss.bind_fixture_match(
                 session, draft["lpt_reserved_fixture_id"], match.id)
+        if draft.get("mtc_final"):
+            from services import mtc_service
+            try:
+                mtc_service.bind_final(session, draft["mtc_final"], match)
+            except ValueError as exc:
+                session.rollback()
+                await _abandon_launch(context, draft, f"⚠️ {html.escape(str(exc))}")
+                return
         session.commit()
         match_id = match.id
         stadium = match.stadium
@@ -2553,6 +2583,11 @@ async def _launch_match(context, draft, decision, winner_side):
     except Exception:
         logger.exception("letsplay: could not generate match conditions")
         conditions = None
+    if draft.get("mtest"):
+        await _launch_test(context, draft, match_id, (bat_info, bat_xi, bat_team_name),
+                           (bowl_info, bowl_xi, bowl_team_name), pitch_type=pitch_type,
+                           stadium=stadium, conditions=conditions, traits_on=traits_on)
+        return
     state = cipl_match.build_cipl_state(
         match_id=match_id, overs=draft_overs(draft),
         bat_user_id=bat_info["user_id"], bowl_user_id=bowl_info["user_id"],
@@ -2686,6 +2721,29 @@ async def _launch_match(context, draft, decision, winner_side):
                   initial=True)
         await _announce(context, state, pitch_type)
         await _prompt_bowler(context, match_id, state, first=True)
+
+
+async def _launch_test(context, draft, match_id, *sides, pitch_type, stadium,
+                       conditions, traits_on):
+    """Hand a saved /mtest over to the Test play loop. ``sides``: bat, then bowl."""
+    from handlers import mtest_play
+    from services.mtest_match import build_team
+    from services.player_stats_service import is_stat_farming_mismatch
+    teams = [build_team(info["user_id"], info["user_id"], info["tg_id"], name, xi,
+                        code=_team_code(name)) for info, xi, name in sides]
+    if teams[0]["code"] == teams[1]["code"]:
+        teams[1]["code"] = teams[1]["code"][:3] + "2"
+    meta = {"mtc_final": draft.get("mtc_final")}
+    if not traits_on:
+        meta["traits_enabled"] = False
+    # The finalists earned their place, so their gap never unranks a final.
+    if not draft.get("mtc_final") and is_stat_farming_mismatch(sides[0][1], sides[1][1]):
+        meta.update(stats_disabled=True,
+                    unranked_reason="the two XIs are 10 or more rating points apart")
+    await mtest_play.begin(
+        context, match_id, draft["mtest"], teams, draft["chat_id"], pitch_type=pitch_type,
+        stadium=stadium, conditions=conditions, meta=meta,
+        user_names={str(info["tg_id"]): name for info, _, name in sides})
 
 
 def _team_code(name):
