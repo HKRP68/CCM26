@@ -30,7 +30,7 @@ FORMATS = {
     "mini": {
         "label": "Mini Test", "overs": 5, "wickets": 5, "follow_on": 25,
         "quota": 2, "draw_from": 2, "wicket": 2.4, "wicket_cap": 0.30,
-        "draw_wicket": 1.65, "bat_tired": 24,
+        "draw_wicket": 1.45, "bat_tired": 24,
         "honour_runs": 40, "honour_wickets": 4,
     },
     "classic": {
