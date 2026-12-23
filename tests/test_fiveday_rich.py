@@ -131,7 +131,7 @@ def test_ordinary_text_says_the_same_and_fits(played):
 
 
 def test_the_question_comes_last_and_the_board_first(played):
-    asks = {"field": "tick two bowlers, then tap a plan.", "tempo": "how will you bat?",
+    asks = {"field": "set your field.", "tempo": "how will you bat?",
             "innings": "start the innings.", "follow-on": "enforce it, or bat again?"}
     for kind, blocks in played:
         assert blocks[0]["type"] == "heading"

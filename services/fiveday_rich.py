@@ -258,7 +258,7 @@ def sessions(state):
                 f"{DRAW} shared {won.count(None)}")]
 
 
-def ask(icon, state, idx, before, question):
+def ask(icon, state, idx, question, before=", "):
     return B.paragraph([f"{icon} ", captain(state, idx), before, B.bold(question)])
 
 
@@ -275,8 +275,8 @@ def field_card(state, new_ball):
             guide(state, "Plan guide", D.PLANS,
                   "Close catchers trouble a nervy batter. A settled one enjoys the gaps."),
             numbers(state, who), B.divider(),
-            ask("🎳", state, M.bowling_idx(state), ", set your field: ",
-                "tick two bowlers, then tap a plan.")]
+            ask("🎳", state, M.bowling_idx(state), "set your field."),
+            B.footer("Tick two bowlers, then tap a plan.")]
 
 
 def tempo_card(state):
@@ -289,7 +289,7 @@ def tempo_card(state):
             guide(state, "Tempo guide", D.TEMPOS,
                   "Dig in while a batter is nervy, score when both are settled."),
             numbers(state, who), B.divider(),
-            ask("🏏", state, M.batting_idx(state), ", ", "how will you bat?"),
+            ask("🏏", state, M.batting_idx(state), "how will you bat?"),
             B.footer("🔒 Their plan is set. It comes out with the spell.")]
 
 
@@ -310,7 +310,7 @@ def innings_card(state):
             B.paragraph(f"Day {state['clock']['day']} · {T.session_name(state)} · "
                         f"{T.pitch_label(state)} pitch"),
             B.paragraph(story.sky_line(state["weather"])), B.divider(),
-            ask("🏏", state, idx, " to ", "start the innings.")]
+            ask("🏏", state, idx, "start the innings.", " to ")]
 
 
 def follow_on_card(state):
@@ -330,7 +330,7 @@ def follow_on_card(state):
                          "again now, and your bowlers go straight back out."]),
             B.paragraph(["🏏 ", B.bold("Bat again"), ": rest your bowlers and set a target. "
                          "It uses up time."]), B.divider(),
-            ask("🤔", state, leader, ", ", "enforce it, or bat again?")]
+            ask("🤔", state, leader, "enforce it, or bat again?")]
 
 
 # ════════════════════════════════════════════════════════════════════

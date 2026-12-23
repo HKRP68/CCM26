@@ -553,14 +553,14 @@ class RichCards(FiveDay):
         await self.captains()
         self.assertIsNone(self.state)
         cards = [json.dumps(p["rich_message"]["blocks"], ensure_ascii=False) for _, p in self.posts]
-        for words in ("tick two bowlers", "how will you bat?", "Plan guide", "Tempo guide",
+        for words in ("Tick two bowlers", "how will you bat?", "Plan guide", "Tempo guide",
                       "LUNCH · DAY 1", "TEA · DAY 1", "End of innings 1 of 4", "  v  "):
             self.assertTrue(any(words in card for card in cards), words)
         for text in self.html_sent():
             self.assertNotRegex(text, "set your field|how will you bat|LUNCH|TEA ·|End of innings")
             self.assertIsNone(self.SPELL.search(text))
         # One message is asked, answered and ends up as the spell.
-        prompt = next(i for i, card in enumerate(cards) if "tick two bowlers" in card)
+        prompt = next(i for i, card in enumerate(cards) if "Tick two bowlers" in card)
         ends = [(e, p.get("message_id")) for e, p in self.posts[prompt + 1:prompt + 3]]
         self.assertEqual([e for e, _ in ends], ["editMessageText"] * 2)
         self.assertEqual(len({m for _, m in ends}), 1)
