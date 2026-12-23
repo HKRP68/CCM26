@@ -560,3 +560,107 @@ def apply_street_ratings(xi) -> int:
             if moved:
                 changed += 1
     return changed
+
+
+# ── What the match-summary card shows ─────────────────────────────────────
+
+def _signed(value):
+    try:
+        value = int(value or 0)
+    except (TypeError, ValueError):
+        return "0"
+    return f"+{value}" if value > 0 else str(value)
+
+
+def _innings_pairs(state):
+    """``[(bat_stats, fifty50, tape_overs)]`` for the innings that were played.
+
+    The first innings is archived under ``inn1_*`` at the break (see
+    ``cipl_match.end_first_innings``); the second is the live state's own keys.
+    A match abandoned in innings 1 has only the live keys, so that is returned
+    on its own rather than nothing.
+    """
+    state = state or {}
+    out = []
+    if state.get("inn1_bat_stats") is not None:
+        out.append((state.get("inn1_bat_stats") or {},
+                    state.get("inn1_fifty50") or {},
+                    state.get("inn1_tape_overs") or []))
+    if state.get("innings", 1) >= 2 or not out:
+        out.append((state.get("bat_stats") or {},
+                    state.get("fifty50") or {},
+                    state.get("tape_overs") or []))
+    return out
+
+
+def street_chips(innings):
+    """``[(kind, label, value)]`` for the match-summary card's chip strip.
+
+    ``innings`` is ``[(batting_stats, fifty50, tape_overs), ...]`` in the order
+    the innings were played — the two engines keep their street figures in
+    different shapes, so each adapts to this rather than this to them.
+
+    The three things a street match produces that an ordinary scorecard has no
+    column for. A chip whose value is empty is dropped by the renderer, so a
+    match where nothing happened simply shows fewer chips — and one where
+    nothing at all happened shows no strip, exactly as a non-ISPL match does.
+    """
+    nines = 0
+    for stats, _f50, _tape in innings:
+        # dict of stats (the engines) or a plain iterable of them (callers who
+        # already have the batters in order).
+        values = stats.values() if isinstance(stats, dict) else (stats or ())
+        for stat in values:
+            try:
+                nines += int((stat or {}).get("nines") or 0)
+            except (TypeError, ValueError):
+                continue
+
+    swings = [_signed(f50.get("adjustment")) for _s, f50, _t in innings
+              if f50.get("resolved")]
+    # Per innings, separated by "/" like the swing: merging them into one list
+    # would read as a single innings bowling five tape overs, which is not legal
+    # (§59a allows two) and is not what happened.
+    tape = [", ".join(str(over) for over in overs)
+            for _s, _f, overs in innings if overs]
+
+    chips = []
+    if nines:
+        chips.append(("nine", "Street runs", f"{nines} × 9"))
+    if swings:
+        # Both innings' swings, in the order they were bowled, so the card
+        # shows what the challenges actually cost or earned.
+        chips.append(("fifty50", "50-50 swing", " / ".join(swings)))
+    if tape:
+        single = len(tape) == 1 and "," not in tape[0]
+        chips.append(("tape", "Tape over" if single else "Tape overs",
+                      " / ".join(tape)))
+    return chips
+
+
+def street_summary_chips(state):
+    """``street_chips`` for an interactive (``cipl_match``) match state.
+
+    Returns ``[]`` for anything that is not an ISPL match.
+    """
+    if not is_ispl(state):
+        return []
+    return street_chips(_innings_pairs(state))
+
+
+def sim_street_chips(*innings):
+    """``street_chips`` for ``/sim`` innings dicts.
+
+    A sim innings carries its special overs under ``street`` and is absent for
+    every other format, so a non-ISPL sim yields no chips without the caller
+    having to ask what format it was.
+    """
+    pairs = []
+    for inn in innings:
+        street = (inn or {}).get("street")
+        if not street:
+            continue
+        pairs.append(((inn.get("bat_stats") or {}),
+                      street.get("fifty50") or {},
+                      street.get("tape_overs") or []))
+    return street_chips(pairs)

@@ -938,6 +938,25 @@ def _draw_glyph(draw, kind, cx, cy, r=11, color=GOLD):
         draw.ellipse(sbox(cx - r, cy - r, cx + r, cy + r), fill=c)
         draw.ellipse(sbox(cx - r * 0.66, cy - r * 0.66, cx + r * 0.66, cy + r * 0.66),
                      outline=(*WHITE, 200), width=s(1.6))
+    elif kind == "nine":          # a ball clearing the fence (ISPL street runs)
+        # Deliberately only two shapes. At this size (r≈11px) anything more —
+        # a trail, fence posts — collapses into a smudge; the ball sitting
+        # above a rail reads as "over it" and nothing else does.
+        draw.ellipse(sbox(cx - r * 0.5, cy - r, cx + r * 0.5, cy), fill=c)
+        draw.line([(s(cx - r), s(cy + r * 0.62)), (s(cx + r), s(cy + r * 0.62))],
+                  fill=c, width=s(2.6))
+    elif kind == "tape":          # a tape ball: a ball with tape round the middle
+        draw.ellipse(sbox(cx - r, cy - r, cx + r, cy + r), fill=c)
+        draw.rectangle(sbox(cx - r * 0.95, cy - r * 0.26, cx + r * 0.95, cy + r * 0.26),
+                       fill=(*GOLD_PALE, 255))
+        draw.line([(s(cx - r * 0.95), s(cy)), (s(cx + r * 0.95), s(cy))],
+                  fill=(*INK, 200), width=s(1.4))
+    elif kind == "fifty50":       # a circle split in two: the 50-50 call
+        draw.pieslice(sbox(cx - r, cy - r, cx + r, cy + r), start=90, end=270, fill=c)
+        draw.pieslice(sbox(cx - r, cy - r, cx + r, cy + r), start=-90, end=90,
+                      fill=(*WHITE, 235))
+        draw.line([(s(cx), s(cy - r)), (s(cx), s(cy + r))], fill=(*INK, 200),
+                  width=s(1.4))
     else:                         # a plain gold dot
         draw.ellipse(sbox(cx - r * 0.5, cy - r * 0.5, cx + r * 0.5, cy + r * 0.5), fill=c)
 

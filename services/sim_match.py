@@ -1489,6 +1489,10 @@ def render_match_summary_image(match, *, text_settings=None, stadium=None,
         match_date=datetime.utcnow(),
         match_no=match_no,
         text_settings=text_settings,
+        # ISPL only: the nines, the 50-50 swing and the tape-ball overs, in the
+        # card's chip strip. Empty for every other format, which keeps the
+        # strip — and the extra card height it brings — off those cards.
+        conditions=ispl_rules.sim_street_chips(i1, i2),
     )
 
 

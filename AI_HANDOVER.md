@@ -6964,3 +6964,145 @@ carried the tape ball. All three are already on the finished state
 and `met`, and `inn1_tape_overs` / `tape_overs`), so this is a rendering job
 rather than a data one. Start by reading how the renderer receives an innings
 and whether it is given the raw state or a prepared summary dict.
+
+---
+
+## 2026-12-23 — ISPL Phase 6: the street match card (final phase)
+
+### Completed
+
+**Phase 6 is done, and with it every phase of the approved ISPL plan.**
+
+Street cricket produces three figures the scorecard has no column for — the
+nines, the 50-50 swing and which overs carried the tape ball. The card's
+**chip strip** turned out to be exactly the seam for them: `generate_match_summary`
+already takes `conditions=[(kind, label, value), ...]` and grows by the strip's
+height, and **no CIPL card was passing any**, so the strip was free real estate
+that costs every other format nothing.
+
+| Chip | Example |
+|---|---|
+| Street runs | `4 × 9` |
+| 50-50 swing | `+13 / -8` |
+| Tape overs | `3, 7 / 4` |
+
+Two deliberate decisions in how the values read:
+
+- **Tape overs are separated per innings with `/`, never merged.** Merged,
+  `3, 7, 4` reads as one innings bowling three tape overs — which §59a does not
+  allow and which is not what happened.
+- **An unresolved 50-50 is not a swing.** In the seed-11 sim the chase won in
+  5.5 overs with a challenge standing for over 6; it was never bowled, so the
+  card shows the first innings' swing alone rather than inventing a second.
+
+A chip whose value is empty is dropped by the renderer, so a street match where
+nothing happened shows **no strip at all** — identical to a non-ISPL card.
+
+### Both engines, one builder
+
+The two engines keep their street figures in different shapes, so each adapts
+to the builder rather than the other way round:
+
+- `ispl_rules.street_chips(innings)` — the shared builder, taking
+  `[(batting_stats, fifty50, tape_overs), ...]` in bowling order.
+- `street_summary_chips(state)` — the interactive state, reading `inn1_*` for
+  the first innings (archived at the break) and the live keys for the second.
+  Returns `[]` for anything that is not ISPL.
+- `sim_street_chips(*innings)` — `/sim` innings dicts, which carry their
+  figures under a `street` key that **only exists for ISPL**, so a non-ISPL sim
+  yields no chips without the caller having to ask what format it was.
+
+### Three new glyphs
+
+The bundled faces carry no emoji (a tennis ball renders as tofu), so chip icons
+are drawn from primitives the way the trophy is. `nine` is a ball above a
+fence rail, `tape` a ball with a band round its middle, `fifty50` a circle split
+down the centre. The first draft of `nine` had a trail and fence posts: at
+r≈11px it rendered as an unreadable smudge, **confirmed by rendering the card
+and looking at it**, and was cut to two shapes.
+
+### Modified files
+
+| File | What changed |
+|---|---|
+| `services/ispl_rules.py` | **New** `street_chips`, `street_summary_chips`, `sim_street_chips`, `_innings_pairs`, `_signed`. |
+| `services/match_summary_card.py` | Three new `_draw_glyph` kinds: `nine`, `tape`, `fifty50`. Nothing else; the existing five are untouched. |
+| `handlers/cipl_play.py` | `cipl_summary_payload` sets `conditions` for a street match only. |
+| `services/sim_match.py` | `render_match_summary_image` passes `conditions=ispl_rules.sim_street_chips(i1, i2)`. |
+| `tests/test_ispl_graphics.py` | **New**, 29 tests. |
+| `docs/Match-Types-Guide.md` (+ rebuilt PDF) | "The match card" section. |
+
+### Deliberately NOT changed
+
+**The POTM performance showcase still shows FOURS / SIXES / S/R, with no
+nines.** Adding a NINES column would mean threading `potm_nines` through a
+payload that **does not currently carry `potm_runs`, `potm_fours` or
+`potm_sixes` for CIPL at all** — `_potm_metrics` parses them back out of the
+`potm_stats` display string, which is why those columns already render as
+dashes on every CIPL card. Fixing that is a real improvement but it is a
+*scorecard* change affecting every CIPL format, not an ISPL one, so it is left
+for whoever takes it on deliberately.
+
+Likewise the innings tables: their columns are BATTERS / RUNS / BALLS, with no
+fours or sixes to sit a nines column beside. The strip was the only surface
+that could carry these three figures without changing the card for everyone.
+
+### Test results
+
+```
+pytest tests/test_ispl_graphics.py --asyncio-mode=auto   → 29 passed
+pytest tests/test_match_guide.py --asyncio-mode=auto     → 9 passed
+pytest tests/test_ispl_*.py tests/test_scorecard*.py \
+       tests/test_match_summary*.py tests/test_fast_summary_assets.py \
+       tests/test_cmus6_scorecard_regression.py tests/test_sim_match.py \
+       tests/test_sim_long.py tests/test_cipl_approach.py \
+       tests/test_bot_match_flow.py tests/test_match_guide.py
+                                     → 4 failed, 750 passed
+```
+
+Also verified by **rendering real cards and looking at them**: a handcrafted
+street card, and a genuine seeded `/sim ISPL` match end to end
+(`render_match_summary_image`), which produced `3 × 9`, a `-2` swing and tape
+overs `1, 2 / 1, 2` — a legal two-per-innings allocation.
+
+### Known bugs (pre-existing, NOT this session's)
+
+The seven from Phase 3 and the thirteen `test_tour*.py` from Phase 5, plus
+**4 in `tests/test_match_summary_delivery.py`** (all in
+`EndOfMatchDeliveryTests`, about the analysis file sent after the image).
+
+**Verified pre-existing**: `git stash -u` → the same 4 failed, 19 passed →
+`git stash pop`. They are about delivery ordering, which no ISPL work touches.
+
+### Where ISPL now stands
+
+All six phases of the approved plan are complete and pushed:
+
+| Phase | What |
+|---|---|
+| 1 | Playable core — `/ispl`, `/isplbot`, `/sim ISPL`, the three special overs |
+| 2 | Franchise squads `/cispl` + the tennis-ball rating layer |
+| 3 | The street ladder `/isplrank` |
+| 4 | The street boards `/isplstats` |
+| 5 | Tournaments `/ispltour` + the Monthly Street Cricket Championship |
+| 6 | The street match card |
+
+### The exact next implementation step
+
+**There is no next step in the ISPL plan — it is finished.** Anyone picking
+this up has three optional threads, none of them required:
+
+1. **The slash-menu ceiling.** Reported at Phase 1 and still open: the private
+   DM menu was **already at 101** entries before any ISPL work, over Telegram's
+   100 ceiling, so `bot._clamped` silently drops the tail. `/ispl` and
+   `/isplbot` were published (taking it to 103); `/cispl`, `/isplrank`,
+   `/isplstats` and `/ispltour` deliberately were **not**, so they are typed
+   rather than picked from the menu. Deciding what the menu should hold is a
+   product call, not a code one.
+2. **The POTM showcase**, as described above.
+3. **The franchise names.** The 2024 rulebook names no franchises and no
+   authoritative list of all six inaugural names could be confirmed, so the six
+   are CMU-original nicknames on the confirmed cities (Mumbai, Chennai,
+   Bengaluru, Kolkata, Hyderabad, Srinagar), in `ispl_league.TEAM_NAMES` +
+   `TEAM_META`. Swapping them is **one edit in one file** if real names are
+   ever wanted. Note the league has since grown past six teams.

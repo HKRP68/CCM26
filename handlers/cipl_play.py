@@ -8029,6 +8029,13 @@ def cipl_summary_payload(state, result):
         "inn1_logo_url": crests.get(inn1_team),
         "inn2_logo_url": crests.get(inn2_team),
     }
+    # ISPL: the three things a street match produces that the innings tables
+    # have no column for — the nines, the 50-50 swing and the tape-ball overs —
+    # go in the card's chip strip. Empty for every other format, so no other
+    # card grows a strip it did not have.
+    street_chips = ispl_rules.street_summary_chips(state)
+    if street_chips:
+        payload["conditions"] = street_chips
     payload.update(state.get("broadcast_event") or {})
     if payload["tournament_id"] or payload.get("broadcast_tournament_id"):
         payload.update(state.get("broadcast_captains") or {})

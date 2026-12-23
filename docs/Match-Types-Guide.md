@@ -1030,6 +1030,22 @@ The 50-50 board ranks on **how many** overs a bowler defended, not on a
 percentage: defending your only one proves nothing. The tape board shows runs
 per tape-ball over beside the wickets.
 
+### The match card
+
+Street cricket produces three things the scorecard's columns cannot hold, so
+the match-summary graphic carries them in a strip of chips under the header:
+
+| | |
+|---|---|
+| **Street runs** | how many balls went into the crowd — `4 × 9` |
+| **50-50 swing** | what each innings' challenge cost or earned — `+13 / -8` |
+| **Tape overs** | which overs were bowled with the tape ball, per innings — `3, 7 / 4` |
+
+A chip appears only when there is something to say. A match with no nines
+simply has no nines chip, and a 50-50 the chase finished before reaching is not
+a swing, so it is not shown. Every other format's card is unchanged — without
+chips there is no strip, and the card is the one it has always been.
+
 ### Tournaments and the monthly championship
 
 **`/ispltour`** is the official ISPL competition. It is the bot's ordinary
