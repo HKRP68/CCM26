@@ -92,7 +92,7 @@ DEAD_STATUSES = ("abandoned", "expired", "cancelled")
 # "cancelled" (a no-progress Mini App cancel) is deliberately NOT here. It is a
 # margin that means *nothing happened*, not a result reached without a named
 # winner, and listing it would report those rows as Completed.
-RESULTLESS_MARGINS = ("tie", "tied", "super over", "super_over",
+RESULTLESS_MARGINS = ("tie", "tied", "drawn", "super over", "super_over",
                       "bowl-out", "forfeit")
 
 
@@ -108,6 +108,7 @@ TYPE_LETSPLAY = "letsplay"
 TYPE_SUPER_OVER = 'super_over_practice'
 TYPE_CIPL = "cipl"
 TYPE_THREETC = "threetc"
+TYPE_MTEST = "mtest"
 TYPE_VSBOT = "vsbot"
 TYPE_WSPBOT = "wspbot"
 TYPE_WPMBOT = "wpmbot"
@@ -123,6 +124,7 @@ MATCH_TYPE_LABELS = {
     TYPE_SUPER_OVER: 'Super Over (Unranked)',
     TYPE_CIPL: "CIPL",
     TYPE_THREETC: "3-Team Cricket",
+    TYPE_MTEST: "Mini Test",
     TYPE_VSBOT: "vs AI",
     TYPE_WSPBOT: "WSP vs AI",
     TYPE_WPMBOT: "Mini App vs AI",
@@ -141,6 +143,7 @@ MATCH_TYPE_FAMILY = {
     TYPE_SUPER_OVER: 'pvp',
     TYPE_CIPL: "pvp",
     TYPE_THREETC: "pvp",
+    TYPE_MTEST: "pvp",
     TYPE_VSBOT: "ai",
     TYPE_WSPBOT: "ai",
     TYPE_WPMBOT: "ai",
@@ -217,6 +220,16 @@ def match_type_label(match, opponent_is_bot=False, both_bots=False):
     if opponent_is_bot:
         return "vs AI", True
     return "PvP", True
+
+
+def margin_phrase(match):
+    """``by 12 runs`` for a row with a margin, worded for a Test's own results."""
+    kind, value = match.margin_type, match.margin_value
+    if kind == "drawn":
+        return "Drawn"
+    if kind == "innings":
+        return f"by an innings and {value} run{'' if value == 1 else 's'}"
+    return f"by {value} {kind}"
 
 
 def match_type_family(match, opponent_is_bot=False, both_bots=False):

@@ -33,6 +33,14 @@ PITCH_EMOJI = {
 }
 
 
+def _format_text(draft):
+    """The Format row: a Test names its two innings, anything else its overs."""
+    if draft.get("mtest"):
+        from handlers.letsplay import draft_format_label
+        return draft_format_label(draft)
+    return f"{draft.get('overs') or 20} Overs"
+
+
 def _guarded(what):
     """Wrap a builder so a renderer bug costs the rendering, not the card."""
     def decorate(build):
@@ -83,6 +91,8 @@ def invite_blocks(draft, host_preview=None):
     lpm = draft.get("lpmulti")
     heading = ("🏆 Lets Play Tournament — Fixture Invitation" if lpt
                else "🌐 Lets Play Multi — Match Invitation" if lpm
+               else "👑 Test Championship — Grand Final" if draft.get("mtc_final")
+               else "🏏 Mini Test — Match Invitation" if draft.get("mtest")
                else "🏏 Lets Play — Match Invitation")
     blocks = [R.heading(heading, size=2)]
 
@@ -103,8 +113,9 @@ def invite_blocks(draft, host_preview=None):
     facts = [
         [R.cell(R.bold("🎮 Match type")),
          R.cell("Tournament (official)" if lpt
-                else "Lets Play Multi (unranked)" if lpm else "Lets Play")],
-        [R.cell(R.bold("⏱️ Format")), R.cell(f"{draft.get('overs') or 20} Overs")],
+                else "Lets Play Multi (unranked)" if lpm
+                else "CMU Test Championship" if draft.get("mtest") else "Lets Play")],
+        [R.cell(R.bold("⏱️ Format")), R.cell(_format_text(draft))],
         [R.cell(R.bold("📋 Roster")),
          R.cell("Host: Own Roster · Guest: a league team (League → Team)"
                 if lpm else "Own Roster")],

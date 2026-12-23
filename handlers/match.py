@@ -18,6 +18,7 @@ from services.match_engine import (
 )
 from services.flags import get_flag
 from services.match_outcome import (
+    margin_phrase,
     mark_end, TYPE_CRIC, TYPE_PLAYMATCH,
     END_AUTO, END_COMPLETED, END_ENDED_BY_USER, END_CLEARED_BY_USER,
 )
@@ -1665,7 +1666,7 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
             opp_id = m.user2_id if m.user1_id == u.id else m.user1_id
             opp = _label(opp_id)
             won = (m.winner_id == u.id)
-            tied = (m.margin_type == "tie")
+            tied = m.margin_type in ("tie", "drawn")
             icon = "🏆" if won else ("🤝" if tied else "❌")
             margin = ""
             if m.margin_type == "tie":
@@ -1675,7 +1676,7 @@ async def recentmatches_handler(update: Update, context: ContextTypes.DEFAULT_TY
             elif m.margin_type == "super_over":
                 margin = "Super Over"
             elif m.margin_type and m.margin_value is not None:
-                margin = f"by {m.margin_value} {m.margin_type}"
+                margin = margin_phrase(m)
             score = ""
             if m.inn1_runs is not None and m.inn2_runs is not None:
                 score = f" · {m.inn1_runs}/{m.inn1_wickets or 0} vs {m.inn2_runs}/{m.inn2_wickets or 0}"
@@ -1759,7 +1760,7 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif m.margin_type == "super_over":
             margin = "in the Super Over"
         elif m.margin_type and m.margin_value is not None:
-            margin = f"by {m.margin_value} {m.margin_type}"
+            margin = margin_phrase(m)
 
         when = m.completed_at.strftime("%d %b, %H:%M UTC") if m.completed_at else "?"
 
@@ -1779,7 +1780,8 @@ async def lastmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if winner:
             lines.append(f"🏆 <b>{winner_label}</b> won {margin}".strip())
         else:
-            lines.append("🤝 No winner recorded")
+            lines.append("🤝 Match drawn" if m.margin_type == "drawn"
+                         else "🤝 No winner recorded")
 
         # POTM
         if m.potm_player_id:
@@ -1881,7 +1883,7 @@ def _describe_scorecard_match(session, match_id):
         elif m.margin_type == "super_over":
             margin = "won in the Super Over"
         elif m.margin_type and m.margin_value is not None:
-            margin = f"won by {m.margin_value} {m.margin_type}"
+            margin = f"won {margin_phrase(m)}"
         parts.append(f"{_label(m.winner_id)} {margin}".strip())
     return " · ".join(html.escape(p) for p in parts)
 
@@ -2205,7 +2207,8 @@ async def info_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 3TC stores all three captains on the outer state. A break has no live view.
     if not s:
         from handlers.threetc_play import live_info_for
-        info = await live_info_for(context, tg.id)
+        from handlers.mtest_play import live_info_for as test_info_for
+        info = await live_info_for(context, tg.id) or await test_info_for(context, tg.id)
         if info:
             await update.message.reply_text(info, parse_mode="HTML")
             return
@@ -2292,6 +2295,13 @@ async def endmatch_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if k.startswith("ms_") and isinstance(v, dict):
             if v.get("bat_user_tg") == tg.id or v.get("bowl_user_tg") == tg.id:
                 mid = int(k.replace("ms_", "")); break
+    if not mid:
+        # A Mini Test: conceding is a loss with no fine, so it asks first.
+        from handlers import mtest_play
+        test_mid = await mtest_play.match_for_user(tg.id)
+        if test_mid:
+            await mtest_play.end_handler(update, context, test_mid)
+            return
     if not mid:
         # Webapp matches (wpm/wpmbot) store state in DB only — fall back to a DB query.
         _session = get_session()
@@ -4514,6 +4524,9 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     from handlers import threetc_play
                     tc_mid = await threetc_play._match_in_chat(cid)
+                    if tc_mid is None:
+                        from handlers import mtest_play
+                        tc_mid = await mtest_play.match_in_chat(cid)
                 except Exception:
                     tc_mid = None
         if getattr(context, "args", None) or cipl_mid is not None or tc_mid is not None:
@@ -4540,7 +4553,7 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     found_mid = None
     for k, v in list(context.bot_data.items()):
         if (k.startswith("ms_") and isinstance(v, dict) and v.get("chat_id") == cid
-                and v.get("mode") not in ("cipl_approach", "threetc")):
+                and v.get("mode") not in ("cipl_approach", "threetc", "mtest")):
             try:
                 found_mid = int(k.split("_", 1)[1])
                 break
