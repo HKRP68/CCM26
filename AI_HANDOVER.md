@@ -4,7 +4,7 @@
 - **Bug 2.** `handlers/cipl_play.py` `_resume_locked` did not know the four ISPL turns and fell through to the bowler pick. New `_ispl_resume_prompt` re-asks the right question as a new card (`fresh=True`), keeps the bowler, plan and 50-50 over, and skips a question already answered.
 - **Same cause, also fixed.** An ISPL match in Mini App mode refused the chat answers although these turns are only asked in chat. Impact Player and `/managebatting` were refused during these turns (`services/impact_player.py`, `services/live_batting.py`). `services/blackbox_restore.py` refused a match stopped on one.
 - Tests: `tests/test_ispl_flow.py` (resume at each turn), `tests/test_button_access.py` (every `cipl_*` button in `bot.py` must be shared or owner-tagged), `tests/test_blackbox_restore.py`. The flow and button tests fail on the old code.
-- `python -m pytest --asyncio-mode=auto -q` on 225 related files in 4 groups. Each of the 33 files with a failure was then run alone on `main` and on this branch: the same 44 tests fail on both, so they are pre-existing. No new failures.
+- `python -m pytest --asyncio-mode=auto -q` on 225 related files in 4 groups. Each of the 33 files with a failure was then run alone on `main` and on this branch: the same 43 tests fail on both, so they are pre-existing. No new failures.
 - Not checked in a live Telegram chat. The Mini App still has no screen for the ISPL turns.
 - **Next:** open a pull request when asked, deploy, then in a real group have both captains press the tape-ball, 50-50 and powerplay buttons and try /rcl on each.
 
