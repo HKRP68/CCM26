@@ -218,6 +218,25 @@ def test_every_board_of_a_match_survives_its_link_and_draws(on):
             cm.end_first_innings(state)
 
 
+@pytest.mark.parametrize("overs", [1, 2, 5, 10, 20])
+def test_the_seven_has_one_piece_for_each_over(overs):
+    made = board.pieces(overs)
+    assert len(made) == overs
+    assert all(0 <= x <= board.W and 0 <= y < board.TALL - board.FOOT for piece in made for x, y in piece)
+
+
+def test_a_bowled_over_lights_its_piece_and_a_wicket_turns_it_pink():
+    view = {**preview.board_view(), "or": [15, 0, 15], "ow": [0, 0, 1]}
+    a, b = brand.franchise(AKT), brand.franchise(KTK)
+    image = board.draw_live(view, a, b)
+    seen = []
+    for piece in board.pieces(20)[:4]:
+        middle = [sum(p[i] for p in piece) / 4 for i in (0, 1)]
+        seen.append({image.getpixel(tuple(round(m + (c - m) * .7) for m, c in zip(middle, corner))) for corner in piece})
+    assert brand.WHITE in seen[0] and board.RUNS[0] in seen[1] and brand.PINK in seen[2]
+    assert brand.PINK not in seen[0] and board.QUIET in seen[3]
+
+
 def test_an_old_drawing_is_refused_so_the_text_card_is_used(on):
     view = decoded(board.picture_url(match()))
     assert board.jpeg({**view, "v": board.VERSION + 1}) is None

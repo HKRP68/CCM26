@@ -32,7 +32,8 @@ def boards(seed=6, first="Kochi Tuskers Kerala", second="Atlético Kolkata Thund
     played.play(state, 5)
     yield "4-approach-first-innings", live(state, league.BOWLER)
     played.play(state)
-    yield "4-approach-innings-break", dressed(league.innings_view(state, colours=("#000000",) * 2, title="1st innings"), board.draw_innings)
+    yield "4-approach-innings-break", dressed(
+        {**league.innings_view(state, colours=("#000000",) * 2, title="End of the 1st innings"), "or": state["over_runs"], "ow": state["over_wkts"]}, board.draw_innings)
     cm.end_first_innings(state)
     played.play(state, 14)
     if not cm.is_innings_over(state):
