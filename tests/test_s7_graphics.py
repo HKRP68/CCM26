@@ -1,0 +1,343 @@
+"""CMU Season 7: which tournaments wear the design, what each card says, and
+that a card that can't be drawn leaves the usual message in its place."""
+
+import asyncio
+import io
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+from telegram.error import TimedOut
+
+from services import event_media_service as ems, ispl_card_image, match_summary_card
+from services.s7 import board, brand, link, milestone, moments, preview, season, summary, table
+from services.stats_hub import boards, graphics
+from tests._stats_hub_world import make_session, seed
+from tests.test_cipl_card_image import bowl, build, decoded
+from tests.test_event_media_caption import _Ctx, _row
+
+KTK, AKT = "Kochi Tuskers Kerala", "Atlético Kolkata Thunderbolts"
+
+
+def size(data, kind="JPEG"):
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        assert image.format == kind
+        return image.size
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    monkeypatch.setattr(ispl_card_image, "_refused", {})
+    monkeypatch.setattr(board, "_sides", {})
+    monkeypatch.setattr(board, "_logos", {})
+    link.forget()
+    yield
+    link.forget()
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    """The seeded league, wearing the Season 7 design."""
+    import database
+    from models import Tournament
+    factory = make_session()
+    monkeypatch.setattr(database, "get_session", factory)
+    db = factory()
+    tour = db.get(Tournament, seed(db)[0])
+    tour.special_graphics_enabled, tour.special_graphics_type = True, link.VARIANT
+    db.commit()
+    yield SimpleNamespace(db=db, tour=tour, factory=factory)
+    db.close()
+
+
+# ── The 15 franchises ────────────────────────────────────────────────────
+
+def test_all_fifteen_franchises_have_a_logo_and_two_colours():
+    sides = [brand.franchise(entry["name"]) for entry in brand.franchises().values()]
+    assert len(sides) == 15 and len({s.name for s in sides}) == 15
+    for who in sides:
+        assert who.logo.mode == "RGBA" and who.logo.getchannel("A").getextrema() == (0, 255), who.name
+
+
+@pytest.mark.parametrize("name", ["Atletico Kolkata Thunderbolts", "ATLÉTICO KOLKATA THUNDERBOLTS ", AKT])
+def test_a_franchise_is_known_however_its_name_is_typed(name):
+    assert brand.franchise(name).code == "AKT"
+
+
+def test_other_teams_are_not_taken_for_a_franchise():
+    assert not any(map(brand.franchise, ("Kolkata", "Titans", "Lions", "", None)))
+    assert brand.side("Some Other XI", code="SOX").code == "SOX"
+
+
+# ── Who wears it ─────────────────────────────────────────────────────────
+
+def test_only_a_challenge_league_tournament_with_the_choice_saved(world):
+    assert link.enabled(world.tour) and not link.enabled(None)
+    assert not link.uses(world.tour.id)             # never asks the database on the event loop
+    assert link.uses(world.tour.id, read=True) and link.uses(world.tour.id)
+    for field, value in (("special_graphics_enabled", False), ("special_graphics_type", 3), ("kind", "letsplay")):
+        held = getattr(world.tour, field)
+        setattr(world.tour, field, value)
+        assert not link.enabled(world.tour), field
+        setattr(world.tour, field, held)
+
+
+# ── Match summary ────────────────────────────────────────────────────────
+
+def summary_png():
+    from tests.test_match_summary_card_light import _payload
+    return match_summary_card.generate_match_summary(**_payload(
+        inn1_team=KTK, special_graphics=True, special_graphics_type=link.VARIANT, tournament_name="CMU Season 7"))
+
+
+def test_the_tournament_summary_is_the_season_seven_card(monkeypatch):
+    seen = []
+    real = summary.generate
+    monkeypatch.setattr(summary, "generate", lambda data: seen.append(data) or real(data))
+    assert size(summary_png(), "PNG")[0] == 1600 and len(seen) == 1
+    view = summary.from_payload(None, seen[0])
+    assert [side["who"].name for side in view["innings"]] == [KTK, "Mumbai Marathas"]
+    assert view["innings"][0]["batters"][0]["name"] == "Shimron Hetmyer"
+    assert view["result"] == "MUMBAI MARATHAS WON BY 6 WICKETS" and view["star"]["name"] == "Ben Stokes"
+
+
+def test_a_summary_that_fails_becomes_the_broadcast_card(monkeypatch):
+    def broken(data):
+        raise RuntimeError("no art")
+    monkeypatch.setattr(summary, "generate", broken)
+    assert size(summary_png(), "PNG")[0] > 0
+
+
+# ── Milestones in a match ────────────────────────────────────────────────
+
+FIELDS = {
+    "fifty": dict(player="Sanju Samson", runs=52, balls=29, fours=5, sixes=3),
+    "century": dict(player="Sanju Samson", runs=101, balls=48, fours=9, sixes=7),
+    "three_fer": dict(player="Trent Boult", wickets=3, runs_conceded=19, bowling_overs="4.0", economy="4.75"),
+    "five_fer": dict(player="Trent Boult", wickets=5, runs_conceded=19, bowling_overs="4.0", economy="4.75"),
+    "hattrick": dict(player="Trent Boult", wickets=3, runs_conceded=19, bowling_overs="4.0", economy="4.75"),
+    "partnership_50": dict(partnership=54, batter1="A One", batter1_runs=31, batter1_balls=18, batter2="B Two", batter2_runs=20, batter2_balls=12),
+}
+FIELDS["partnership_100"] = FIELDS["partnership_50"]
+
+
+@pytest.mark.parametrize("event", list(milestone.MOMENTS))
+def test_every_milestone_draws_with_and_without_details(event):
+    fields = dict(FIELDS.get(event, {}), team=KTK, opponent=AKT, score="142/3", overs="15.2", run_rate="9.26", venue="Eden Gardens")
+    for given in (fields, dict(team="Some Other XI", player="प्लेयर")):
+        view = milestone.moment(event, given, link.side(None, given["team"]), None)
+        assert milestone.draw(view).size == (1280, 720)
+
+
+def fire(monkeypatch, ctx, picture, rows=(), **kw):
+    import database
+    query = SimpleNamespace(filter=lambda *a: query, all=lambda: list(rows))
+    monkeypatch.setattr(database, "get_session", lambda: SimpleNamespace(query=lambda *a: query, close=lambda: None))
+    return asyncio.run(ems.fire_event_media(ctx, 42, "fifty", fields=dict(FIELDS["fifty"], team=KTK), cooldown=False, picture=picture, **kw))
+
+
+def test_the_card_goes_out_once_instead_of_the_clip(monkeypatch):
+    ctx = _Ctx()
+    assert fire(monkeypatch, ctx, lambda: b"card", [_row(caption="Well played {player}")])
+    assert [name for name, _ in ctx.bot.calls] == ["send_photo"]
+    sent = ctx.bot.calls[0][1]
+    assert sent["photo"].getvalue() == b"card" and "Sanju Samson" in sent["caption"]
+
+
+@pytest.mark.parametrize("picture", [None, lambda: None, lambda: 1 / 0])
+def test_without_a_card_the_clip_goes_out_as_before(monkeypatch, picture):
+    ctx = _Ctx()
+    fire(monkeypatch, ctx, picture, [_row(caption="Fifty")])
+    assert [name for name, _ in ctx.bot.calls] == ["send_animation"]
+
+
+def test_a_timed_out_card_is_not_followed_by_a_second_message(monkeypatch):
+    ctx = _Ctx()
+
+    async def slow(**kwargs):
+        ctx.bot.calls.append(("send_photo", kwargs))
+        raise TimedOut()
+    ctx.bot.send_photo = slow
+    assert fire(monkeypatch, ctx, lambda: b"card", [_row(caption="Fifty")])
+    assert len(ctx.bot.calls) == 1
+
+
+def test_a_card_is_drawn_only_for_a_season_seven_tournament(world):
+    fields = dict(FIELDS["fifty"], team="Mumbai Masters")
+    assert moments.drawer(None, "fifty", fields) is None
+    assert moments.drawer(world.tour.id, "match_won", fields) is None
+    assert size(moments.drawer(world.tour.id, "fifty", fields)()) == (1280, 720)
+    world.tour.special_graphics_type = 2
+    world.db.commit()
+    link.forget(world.tour.id)
+    assert moments.drawer(world.tour.id, "fifty", fields)() is None
+
+
+# ── The Match Approach board ─────────────────────────────────────────────
+
+def match(**over):
+    return build(**{**dict(tournament_id=9, bat_team_name=KTK, bowl_team_name=AKT, bat_team_code="KTK", bowl_team_code="AKT"), **over})
+
+
+@pytest.fixture()
+def on(monkeypatch):
+    monkeypatch.setitem(link._known, 9, (float("inf"), True))
+
+
+def test_the_board_is_for_twenty_over_tournament_matches_in_the_chat():
+    assert board.applies(match()) and board.applies(match(overs=6))
+    for other in (dict(tournament_id=None), dict(is_letsplay=True), dict(official_event=True), dict(mtest={"day": 1}),
+                  dict(mode_name="Challenge Draft"), dict(threetc=True), dict(overs=30), dict(ball_format="The100"),
+                  dict(ispl=True, overs=10), dict(standalone_super_over=True), dict(play_mode="app")):
+        assert not board.applies(match(**other)), other
+
+
+def test_no_board_until_the_tournament_is_known_to_wear_the_design():
+    assert board.picture_url(match()) is None and board.break_url(match()) is None
+
+
+def test_every_board_of_a_match_survives_its_link_and_draws(on):
+    from services import cipl_match as cm
+    state = match(bat_team_name="A" * 60, bowl_team_name="Ž" * 60)
+    for innings in (1, 2):
+        for over in range(20):
+            url = board.picture_url(state, board.BOWLER)
+            view = decoded(url)
+            assert view and view["m"] == "s7" and view["s"] == [state["total_runs"], state["total_wickets"]]
+            if over in (0, 6, 19):
+                assert size(ispl_card_image.jpeg_for(url.rsplit("/", 1)[1][:-4]))[0] == 1280
+            bowl(state)
+            if cm.is_innings_over(state):
+                break
+        if innings == 1:
+            token = board.break_url(state).rsplit("/", 1)[1][:-4]
+            assert sum(r["r"] for r in ispl_card_image.decode(token)["rows"]) <= state["total_runs"]
+            assert size(ispl_card_image.jpeg_for(token))[0] == 1280
+            cm.end_first_innings(state)
+
+
+def test_an_old_drawing_is_refused_so_the_text_card_is_used(on):
+    view = decoded(board.picture_url(match()))
+    assert board.jpeg({**view, "v": board.VERSION + 1}) is None
+
+
+def test_the_chat_match_asks_for_this_board(on):
+    import handlers.cipl_play as cp
+    assert decoded(cp._cipl_picture_url(match(), board.BAT))["m"] == "s7"
+    assert cp._cipl_board(build()).__name__ == "services.cipl_card_image"
+
+
+# ── Tournament milestones ────────────────────────────────────────────────
+
+def test_a_mark_counts_once_when_it_is_passed():
+    assert season.crossed(249, 250, (250, 500)) == 250 and season.crossed(250, 260, (250, 500)) is None
+    assert season.crossed(240, 510, (250, 500)) == 500
+    assert [season.ordinal(n) for n in (1, 2, 3, 4, 11, 12, 21, 112)] == ["1ST", "2ND", "3RD", "4TH", "11TH", "12TH", "21ST", "112TH"]
+
+
+def history(world):
+    from models import TournamentMatch, TournamentPlayerStats
+    matches = [m.match_id for m in world.db.query(TournamentMatch).filter_by(tournament_id=world.tour.id, status="completed").order_by(TournamentMatch.completed_at)]
+    totals = {p.player_name if hasattr(p, "player_name") else p.name: p for p in world.db.query(TournamentPlayerStats).filter_by(tournament_id=world.tour.id)}
+    return matches, totals
+
+
+def test_season_marks_agree_with_the_leaderboard(world, monkeypatch):
+    monkeypatch.setitem(season.FIGURES, "bat_runs", ("RUNS", (50, 100, 150, 200), "MOST RUNS"))
+    monkeypatch.setattr(season, "MOST", 99)
+    matches, totals = history(world)
+    passed = {}
+    for number in matches:
+        for item in season.reached(world.db, number)[1]:
+            if item.unit == "RUNS" and item.player_id:
+                passed.setdefault(item.name, []).append(item.number)
+    assert passed
+    for name, player in totals.items():
+        most = max((m for m in (50, 100, 150, 200) if m <= player.bat_runs), default=None)
+        assert max(passed.get(name, []), default=None) == most, name
+        assert len(set(passed.get(name, []))) == len(passed.get(name, []))
+
+
+def test_nothing_is_announced_for_another_design_or_an_unknown_match(world):
+    matches, _ = history(world)
+    assert season.reached(world.db, 987654)[1] == []
+    world.tour.special_graphics_type = 3
+    world.db.commit()
+    assert season.reached(world.db, matches[-1])[1] == []
+
+
+def test_season_cards_reach_the_chat(world, monkeypatch):
+    monkeypatch.setitem(season.FIGURES, "bat_runs", ("RUNS", (50, 100), "MOST RUNS"))
+    monkeypatch.setattr(season, "SEASON_SIXES", 5)
+    from services import scorecard_delivery
+    sent = []
+
+    async def send(bot, chat_id, build_photo, caption=None, **kw):
+        sent.append((chat_id, size(build_photo().getvalue()), caption))
+    monkeypatch.setattr(scorecard_delivery, "send_photo_with_retry", send)
+    asyncio.run(season.announce(None, -5, history(world)[0][-1]))
+    assert 1 <= len(sent) <= season.MOST
+    assert all(chat == -5 and dims == (1280, 720) and world.tour.name in words for chat, dims, words in sent)
+
+
+# ── Stats HQ ─────────────────────────────────────────────────────────────
+
+def test_the_stats_bot_paints_this_tournament_in_the_design(world):
+    assert graphics._look_for(world.db, world.tour) == ("s7", None)
+    world.tour.special_graphics_type = 3
+    assert graphics._look_for(world.db, world.tour)[0] == "captain"
+
+
+def standings(count):
+    head = ["#", "Team", "P", "W", "L", "PTS", "NRR"]
+    names = [e["name"] for e in brand.franchises().values()] + ["Sixteenth XI", "Seventeenth XI"]
+    rows = [[str(n + 1), names[n], "14", "7", "7", "14", "+0.100"] for n in range(count)]
+    cell = lambda text, header=False: {"text": text, "is_header": header}
+    return [{"type": "heading", "text": "🏆 CMU Season 7", "size": 2}, {"type": "paragraph", "text": "Points table"},
+            {"type": "table", "cells": [[cell(c, True) for c in head], *[[cell(c) for c in row] for row in rows]]}]
+
+
+def test_all_fifteen_teams_are_in_the_points_table():
+    short, whole = boards.read(standings(15)), boards.read(standings(15), table_rows=16)
+    assert len(short.sections[0].rows) == boards.MAX_ROWS < 15
+    assert len(whole.sections[0].rows) == 15 and not whole.sections[0].more
+    entries = {boards.clean(e["name"]): (n, e["name"], k, "#ffffff") for n, (k, e) in enumerate(brand.franchises().items())}
+    cast = SimpleNamespace(key="s7", tour="CMU Season 7", faces={}, logos={}, team=lambda *t: next((entries[x] for x in t if x in entries), None))
+    assert size(table.paint(None, whole, cast))[0] == 1280
+
+
+def test_a_tournament_board_is_headed_by_what_it_shows():
+    cast = SimpleNamespace(tour="CMU Season 7")
+    of = lambda title, sub: table._titles(SimpleNamespace(title=title, subtitle=sub), cast)
+    assert of("CMU Season 7", "Most runs · Top 10") == ("Most runs", ["CMU Season 7", "Top 10"])
+    assert of("Virat Kohli", "CMU Season 7") == ("Virat Kohli", ["CMU Season 7"])
+    assert of("CMU Season 7", "") == ("CMU Season 7", [])
+
+
+# ── The admin page ───────────────────────────────────────────────────────
+
+def test_the_admin_can_choose_and_preview_it(world, monkeypatch):
+    import admin
+    monkeypatch.setattr(admin, "get_session", world.factory)
+    monkeypatch.setitem(admin.app.config, "TESTING", True)
+    monkeypatch.setitem(admin.app.config, "WTF_CSRF_ENABLED", False)
+    client = admin.app.test_client()
+    with client.session_transaction() as held:
+        held["admin"] = True
+    tour_id = world.tour.id
+    world.tour.special_graphics_enabled = False
+    world.db.commit()
+    where = f"/tournaments/{tour_id}"
+    assert "The New Era" in client.get(where).get_data(as_text=True)
+    assert client.post(where, data=dict(action="save_graphics", special_graphics_enabled="4")).status_code == 302
+    world.db.expire_all()
+    assert link.enabled(world.tour)
+    picture = client.get(f"{where}/summary-preview.png?variant=4")
+    assert picture.status_code == 200 and size(picture.data, "PNG")[0] == 1600
+    page = client.get(f"{where}/summary-preview.html?variant=4")
+    assert page.status_code == 200 and page.data.count(b"data:image/") == 4
+    world.tour.kind = "letsplay"
+    world.db.commit()
+    assert client.get(f"{where}/summary-preview.png?variant=4").status_code == 404

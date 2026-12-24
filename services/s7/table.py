@@ -148,7 +148,7 @@ def _rows(session, image, cast, section, y):
         under = graphics._two_lines(row.sub, "body", 25, room) if row.sub and tall > 86 else [row.sub] if row.sub else []
         big = 44 if tall > 66 else 38
         if under:
-            base = middle + (4 if tall > 76 else 0 if tall > 66 else -2) - 19 * (len(under) - 1)
+            base = middle + (4 if tall > 76 else 0 if tall > 66 else -2) - 17 * (len(under) - 1)
             B.write(image, x, base, name, "name", big, B.NAVY, width=room)
             for m, line in enumerate(under):
                 B.write(image, x, base + (28 if tall > 76 else 26 if tall > 66 else 25) + 28 * m, line, "text", 25, (66, 92, 138), width=room, floor=.84)

@@ -79,7 +79,7 @@ Commands that play a match, run a draft or change a tournament stay in the main 
 
 ### Pictures
 
-Answers with figures come with a picture. It uses the tournament's own special graphics if it has them, and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
+Answers with figures come with a picture. It uses the tournament's own special graphics if it has them (Spacial, Type 2, Captain Broadcast or CMU Season 7), and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
 
 ## The Mini App
 
