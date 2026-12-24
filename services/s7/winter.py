@@ -186,3 +186,40 @@ def block(image, x0, y0, x1, y1, stops=((226, 246, 255), (92, 204, 255), (18, 10
     d.rectangle((0, 0, w, min(h, px(4))), fill=235)
     ice.paste((255, 255, 255), (0, 0), light)
     image.paste(ice, (x0, y0), None if alpha == 255 else Image.new("L", (w, h), alpha))
+
+
+def stage(image, box, who, face=None):
+    """A large pane in a side's ice: a player's photo rising from it, or the logo."""
+    from PIL import ImageFilter
+    x0, y0, x1, y1 = box
+    corners = [(x0 + 40, y0), (x1 - 40, y0), (x1, y0 + 40), (x1, y1 - 40), (x1 - 40, y1), (x0 + 40, y1), (x0, y1 - 40), (x0, y0 + 40)]
+    left, top, w, h, room = px(x0), px(y0), px(x1 - x0), px(y1 - y0), 60
+    cover = Image.new("L", (w * 2, h * 2), 0)
+    ImageDraw.Draw(cover).polygon([((px(x) - left) * 2, (px(y) - top) * 2) for x, y in corners], fill=255)
+    cover = cover.resize((w, h), Image.Resampling.BOX)
+    halo = Image.new("L", (w + 2 * room, h + 2 * room), 0)
+    halo.paste(cover, (room, room))
+    halo = halo.resize((halo.width // 4, halo.height // 4)).filter(ImageFilter.GaussianBlur(9)).resize(halo.size, Image.Resampling.BICUBIC)
+    image.paste((90, 200, 255), (left - room, top - room), halo.point(lambda v: v * 150 // 255))
+    pane = Image.blend(B.coat(who, w, h, 19), Image.new("RGB", (w, h), B.DEEP), .42)
+    pane.paste((205, 235, 255), (0, 0), Image.radial_gradient("L").resize((w, h)).point(lambda v: max(0, 120 - v)))
+    if face is not None:
+        B.place(pane, face, (px(18), px(12), w - px(18), h), foot=True)
+    else:
+        inset = px(min(x1 - x0, y1 - y0) * .1)
+        B.crest(pane, who, (inset, inset, w - inset, h - inset))
+    image.paste(pane, (left, top), cover)
+    d, r = ImageDraw.Draw(image), px(3.5)
+    d.line([(px(x), px(y)) for x, y in corners + corners[:1]], fill=(226, 246, 255), width=2 * r)
+    for x, y in corners:
+        d.ellipse((px(x) - r, px(y) - r, px(x) + r, px(y) + r), fill=(226, 246, 255))
+
+
+def thing(image, name, x, y, high):
+    """One of the big frozen pieces (trophy, FINAL, CHAMPIONS, V), centred on ``x``, its top on ``y``."""
+    art = _art(name)
+    k = px(high) / art.height
+    if abs(k - 1) > .01:
+        art = art.resize((round(art.width * k), px(high)), Image.Resampling.LANCZOS)
+    image.paste(art, (px(x) - art.width // 2, px(y)), art)
+    return art.width / S

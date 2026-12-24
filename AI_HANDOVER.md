@@ -6,12 +6,14 @@
 1. Player of the Match: `services/s7/award.py`. In a Season 7 match it replaces the player's collectible card, also when "inline" is on in the settings; the "POTM card" switch still turns it off. If it fails, the old card is used as before.
 2. Batting and bowling scorecards: `services/s7/scorecard.py`. `scorecard_delivery.render_card` asks it first, so /lastscorecard and simulated matches use it too. Matches played with approaches never had these pictures: all four are now posted as one album after the match, and kept for /lastscorecard.
 - Both go out from `award.after_match`, called by `tournament_match_delivery.py` ("extras"), `handlers/cipl_play.py` and `handlers/super_over.py`.
+3. Match-day card: `services/s7/matchday.py`, posted by `handlers/challenge.py` (`_after_pitch_selected`) above the toss. The toss waits at most 4 seconds for it. It is removed again if the match is called off (`draft["matchday_msg_id"]`). The final has its own drawing with a frozen cup.
+- New ice pieces from `tools/s7_winter_art.py` (`words`, `trophy`): `final`, `champions`, `versus`, `trophy.webp`. The existing pieces came out byte for byte the same.
 
-**Pending:** 3 match-day card, 4 bracket, final and champions, 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
+**Pending:** 4 bracket, final and champions, 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
 
-**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py tests/test_tournament_match_delivery.py`: 50 passed.
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py tests/test_tournament_match_delivery.py`: all pass. `test_challenge_league_commands.py`: one failure (`test_picker_blocks_tick_the_rules_the_text_ticks`), also on the code before this work, checked in a `git worktree` of 490a612.
 
-**Exact next step:** item 3. Draw it in a new `services/s7/matchday.py`; post it from `handlers/challenge.py` where both teams are known (`_resolve_fixture_venue(draft)` call), in the background so the toss never waits.
+**Exact next step:** item 4. `services/bracket_image.render(session, tour)` is the one place that draws the bracket (used by `tournament_watch._bracket_posts`, `/tbracket`, `tournament_studio`); hand Season 7 tournaments to a new `services/s7/playoffs.py` there, and post a champions card after the final.
 
 ## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
 

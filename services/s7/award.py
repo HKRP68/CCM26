@@ -23,34 +23,6 @@ def _facts(image, y, title, cells):
         I.write(image, x, y + 112, word, "text", 31, K.SHARP, anchor="ms", width=step - 6)
 
 
-def _stage(image, who, face):
-    """Who it is about: their photo rising from the ice, or the side's logo in it."""
-    corners = [(70, 190), (560, 190), (600, 230), (600, 700), (560, 740), (70, 740), (30, 700), (30, 230)]
-    box = tuple(I.px(v) for v in (20, 180, 610, 750))
-    from PIL import Image, ImageDraw, ImageFilter
-    w, h = box[2] - box[0], box[3] - box[1]
-    cover = Image.new("L", (w * 2, h * 2), 0)
-    ImageDraw.Draw(cover).polygon([((I.px(x) - box[0]) * 2, (I.px(y) - box[1]) * 2) for x, y in corners], fill=255)
-    cover = cover.resize((w, h), Image.Resampling.BOX)
-    halo = Image.new("L", (w + 120, h + 120), 0)
-    halo.paste(cover, (60, 60))
-    halo = halo.resize((halo.width // 4, halo.height // 4)).filter(ImageFilter.GaussianBlur(9)).resize(halo.size, Image.Resampling.BICUBIC)
-    image.paste((90, 200, 255), (box[0] - 60, box[1] - 60), halo.point(lambda v: v * 150 // 255))
-    pane = Image.blend(B.coat(who, w, h, 19), Image.new("RGB", (w, h), B.DEEP), .42)
-    light = Image.radial_gradient("L").resize((w, h)).point(lambda v: max(0, 120 - v))
-    pane.paste((205, 235, 255), (0, 0), light)
-    if face is not None:
-        B.place(pane, face, (30, 20, w - 30, h), foot=True)
-    else:
-        B.crest(pane, who, (60, 60, w - 60, h - 60))
-    image.paste(pane, box[:2], cover)
-    for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
-        ImageDraw.Draw(image).line([I.px(v) for v in (x0, y0, x1, y1)], fill=(226, 246, 255), width=I.px(7))
-    for x, y in corners:
-        r = I.px(3.5)
-        ImageDraw.Draw(image).ellipse((I.px(x) - r, I.px(y) - r, I.px(x) + r, I.px(y) + r), fill=(226, 246, 255))
-
-
 def draw(view):
     who, bat, bowl = view["who"], view["bat"], view["bowl"]
     rows = [r for r in (bat, bowl) if r]
@@ -59,7 +31,7 @@ def draw(view):
     B.mark(image, I.px(I.W - 40), I.px(30), I.px(118), anchor="r")
     I.lean(image, 42, 92, "PLAYER OF", "figure", 72, B.WHITE)
     I.lean(image, 28, 154, "THE MATCH", "figure", 72, K.AQUA)
-    _stage(image, who, view.get("face"))
+    I.stage(image, (30, 190, 600, 740), who, view.get("face"))
     # Beside it: the name, then what they are remembered for in frozen figures.
     middle, room = 930, 600
     first, _, last = view["name"].upper().rpartition(" ")

@@ -129,13 +129,71 @@ def ground():
     glass.resize((w // 8, h // 8), Image.Resampling.BOX).save(ART / "glass.webp", quality=95, method=6)
 
 
+def frozen(m, pad, seed):
+    """``m`` (0..1) as a thing cut out of ice, with snow on top and icicles below."""
+    tall, w = m.shape
+    dice = np.random.default_rng(40 + seed)
+    y, x = np.mgrid[0:tall, 0:w].astype(float)
+    # Rounded edges, lit from the upper left.
+    high = (blur(m, 3 * S) * .35 + blur(m, 7 * S) * .65) * m
+    gy, gx = np.gradient(high)
+    k = 17 * S
+    nz = 1 / np.sqrt(1 + (gx * k) ** 2 + (gy * k) ** 2)
+    lit = (-gx * k * -.45 + gy * k * .75) * nz                      # above 0 faces the light
+    shade, crack = cells(w, tall, int(44 * S), 70 + seed)
+    down = np.clip((y - pad) / (tall - 2 * pad), 0, 1)
+    ink = np.array((255, 255, 255)) * (1 - down[..., None]) + np.array((203, 232, 255)) * down[..., None]
+    ink = ink * (1 - .13 * (1 - shade[..., None]) * (.35 + .65 * down[..., None]))
+    ink += np.exp(-crack / (1.1 * S))[..., None] * np.array((-74, -42, -14)) * (.25 + .75 * down[..., None])
+    ink += np.clip(lit, 0, 1)[..., None] * 90
+    ink += np.clip(-lit, 0, 1)[..., None] * np.array((-196, -128, -52))
+    ink += np.array((-60, -26, 0)) * (np.clip(down - .62, 0, 1) ** 1.3)[..., None] * 1.5
+    # Snow lying on whatever faces up.
+    wave = blur(dice.uniform(0, 1, (tall, w)), 7 * S)
+    wave = (wave - wave.min()) / (np.ptp(wave) + 1e-9)
+    deep = (4 + 13 * wave) * S
+    above = np.zeros_like(m)
+    for step in range(1, int(18 * S)):
+        shifted = np.zeros_like(m)
+        shifted[step:] = m[:-step]
+        above = np.where((step < deep), np.maximum(above, 1 - shifted), above)
+    lifted = np.zeros_like(m)
+    up = int(5 * S)
+    lifted[:-up] = m[up:]
+    snow = blur(np.clip(np.maximum(m * above, lifted * (1 - m) * (wave > .25)), 0, 1) * (blur(np.abs(gx), 2) < blur(np.abs(gy), 2) * 1.5 + .002), 1.2 * S)
+    snow = np.clip(snow * 1.5, 0, 1)
+    # Icicles from what hangs free, longest first.
+    ice = Image.new("L", (w * 2, tall * 2), 0)
+    d, roll = ImageDraw.Draw(ice), random.Random(90 + seed)
+    solid = m > .5
+    px = pad
+    while px < w - pad:
+        ends = [r for r in range(pad, tall - 2) if solid[r, int(px)] and not solid[r + 1, int(px)]]
+        if ends and roll.random() < .75:
+            r, wide, drop = roll.choice(ends), roll.uniform(3, 6.5) * S, roll.uniform(9, 34) * S
+            r -= 4 * S
+            d.polygon([((px - wide) * 2, r * 2), ((px + wide) * 2, r * 2), ((px - drop * .06) * 2, (r + drop + 4 * S) * 2)], fill=255)
+        px += roll.uniform(8, 19) * S
+    hang = np.asarray(ice.resize((w, tall), Image.Resampling.BOX), float) / 255 * (1 - m)
+    body = np.clip(m + hang, 0, 1)
+    ink = np.where((hang > .02)[..., None], np.array((176, 222, 255)) + np.clip(blur(hang, 2 * S) * 90 - 20, 0, 60)[..., None], ink)
+    ink = ink * (1 - snow[..., None]) + np.array((255, 255, 255)) * snow[..., None]
+    body = np.maximum(body, snow)
+    # A dark rim keeps it off the background; a cold glow goes round that.
+    rim = np.clip(blur(body, 4 * S) * 3.2, 0, 1)
+    glow = np.clip(blur(body, 13 * S) * .85, 0, .8)
+    alpha = np.maximum(np.maximum(body, rim * .92), glow)
+    dark = np.array((2, 22, 78)) * rim[..., None] + np.array((60, 176, 255)) * (1 - rim[..., None])
+    out = np.dstack([np.clip(ink, 0, 255) * body[..., None] + dark * (1 - body[..., None]), alpha * 255])
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
+
+
 def figures():
     """0-9 and the stroke, cut out of ice with snow on top."""
     size, pad, lean = int(318 * S), int(46 * S), .15
     face, sheet, at, x0 = B.font("figure", size), [], {}, 0
     tall = int(size * .74) + 2 * pad
     for n, char in enumerate("0123456789/"):
-        dice = np.random.default_rng(40 + n)
         long = face.getlength(char)
         slip = int(tall * lean)
         w = int(long) + 2 * pad + slip
@@ -145,59 +203,7 @@ def figures():
         ImageDraw.Draw(mask).text((pad * 2, base * 2), char, font=big, fill=255, anchor="ls")
         mask = mask.transform(mask.size, Image.Transform.AFFINE, (1, lean, -lean * base * 2, 0, 1, 0), Image.Resampling.BICUBIC)
         m = np.asarray(mask.resize((w, tall), Image.Resampling.BOX), float) / 255
-        y, x = np.mgrid[0:tall, 0:w].astype(float)
-        # Rounded edges, lit from the upper left.
-        high = (blur(m, 3 * S) * .35 + blur(m, 7 * S) * .65) * m
-        gy, gx = np.gradient(high)
-        k = 17 * S
-        nz = 1 / np.sqrt(1 + (gx * k) ** 2 + (gy * k) ** 2)
-        lit = (-gx * k * -.45 + gy * k * .75) * nz                      # above 0 faces the light
-        shade, crack = cells(w, tall, int(44 * S), 70 + n)
-        down = np.clip((y - pad) / (tall - 2 * pad), 0, 1)
-        ink = np.array((255, 255, 255)) * (1 - down[..., None]) + np.array((203, 232, 255)) * down[..., None]
-        ink = ink * (1 - .13 * (1 - shade[..., None]) * (.35 + .65 * down[..., None]))
-        ink += np.exp(-crack / (1.1 * S))[..., None] * np.array((-74, -42, -14)) * (.25 + .75 * down[..., None])
-        ink += np.clip(lit, 0, 1)[..., None] * 90
-        ink += np.clip(-lit, 0, 1)[..., None] * np.array((-196, -128, -52))
-        ink += np.array((-60, -26, 0)) * (np.clip(down - .62, 0, 1) ** 1.3)[..., None] * 1.5
-        # Snow lying on whatever faces up.
-        wave = blur(dice.uniform(0, 1, (tall, w)), 7 * S)
-        wave = (wave - wave.min()) / (np.ptp(wave) + 1e-9)
-        deep = (4 + 13 * wave) * S
-        above = np.zeros_like(m)
-        for step in range(1, int(18 * S)):
-            shifted = np.zeros_like(m)
-            shifted[step:] = m[:-step]
-            above = np.where((step < deep), np.maximum(above, 1 - shifted), above)
-        lifted = np.zeros_like(m)
-        up = int(5 * S)
-        lifted[:-up] = m[up:]
-        snow = blur(np.clip(np.maximum(m * above, lifted * (1 - m) * (wave > .25)), 0, 1) * (blur(np.abs(gx), 2) < blur(np.abs(gy), 2) * 1.5 + .002), 1.2 * S)
-        snow = np.clip(snow * 1.5, 0, 1)
-        # Icicles from what hangs free, longest first.
-        ice = Image.new("L", (w * 2, tall * 2), 0)
-        d, roll = ImageDraw.Draw(ice), random.Random(90 + n)
-        solid = m > .5
-        px = pad
-        while px < w - pad:
-            ends = [r for r in range(pad, tall - 2) if solid[r, int(px)] and not solid[r + 1, int(px)]]
-            if ends and roll.random() < .75:
-                r, wide, drop = roll.choice(ends), roll.uniform(3, 6.5) * S, roll.uniform(9, 34) * S
-                r -= 4 * S
-                d.polygon([((px - wide) * 2, r * 2), ((px + wide) * 2, r * 2), ((px - drop * .06) * 2, (r + drop + 4 * S) * 2)], fill=255)
-            px += roll.uniform(8, 19) * S
-        hang = np.asarray(ice.resize((w, tall), Image.Resampling.BOX), float) / 255 * (1 - m)
-        body = np.clip(m + hang, 0, 1)
-        ink = np.where((hang > .02)[..., None], np.array((176, 222, 255)) + np.clip(blur(hang, 2 * S) * 90 - 20, 0, 60)[..., None], ink)
-        ink = ink * (1 - snow[..., None]) + np.array((255, 255, 255)) * snow[..., None]
-        body = np.maximum(body, snow)
-        # A dark rim keeps it off the background; a cold glow goes round that.
-        rim = np.clip(blur(body, 4 * S) * 3.2, 0, 1)
-        glow = np.clip(blur(body, 13 * S) * .85, 0, .8)
-        alpha = np.maximum(np.maximum(body, rim * .92), glow)
-        dark = np.array((2, 22, 78)) * rim[..., None] + np.array((60, 176, 255)) * (1 - rim[..., None])
-        out = np.dstack([np.clip(ink, 0, 255) * body[..., None] + dark * (1 - body[..., None]), alpha * 255])
-        sheet.append(Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA"))
+        sheet.append(frozen(m, pad, n))
         at[char] = [x0, w, round(long, 1)]
         x0 += w
     strip = Image.new("RGBA", (x0, tall))
@@ -250,8 +256,51 @@ def rime():
     Image.fromarray(np.dstack([np.full((h, w, 3), (222, 243, 255)), a * 190]).astype(np.uint8), "RGBA").save(ART / "rime.webp", quality=90, method=6)
 
 
+def words():
+    """The big words of the playoffs, in the same ice as the score."""
+    for n, (name, text, high) in enumerate((("final", "FINAL", 230), ("champions", "CHAMPIONS", 224), ("versus", "V", 150))):
+        size, pad, lean = int(high * S), int(40 * S), .15
+        big, tall = B.font("figure", size * 2), int(size * .74) + 2 * pad
+        w, base = int(big.getlength(text) / 2) + 2 * pad + int(tall * lean), tall - pad
+        mask = Image.new("L", (w * 2, tall * 2), 0)
+        ImageDraw.Draw(mask).text((pad * 2, base * 2), text, font=big, fill=255, anchor="ls")
+        mask = mask.transform(mask.size, Image.Transform.AFFINE, (1, lean, -lean * base * 2, 0, 1, 0), Image.Resampling.BICUBIC)
+        frozen(np.asarray(mask.resize((w, tall), Image.Resampling.BOX), float) / 255, pad, 20 + n).save(ART / f"{name}.webp", quality=90, method=6)
+
+
+def trophy():
+    """The cup the season is played for, carved out of ice."""
+    w, tall, pad, k = int(470 * S), int(560 * S), int(44 * S), 3
+    mask = Image.new("L", (w * k, tall * k), 0)
+    d, cx = ImageDraw.Draw(mask), w / 2
+    at = lambda x, y: ((cx + x * S) * k, (pad + y * S) * k)
+    def sides(points):
+        d.polygon([at(x, y) for x, y in points] + [at(-x, y) for x, y in reversed(points)], fill=255)
+    for turn in (-1, 1):            # the handles
+        for r, fill in ((92, 255), (62, 0)):
+            x0, y0 = at(turn * 118 - r * .92, 96 - r)
+            x1, y1 = at(turn * 118 + r * .92, 96 + r)
+            d.ellipse((x0, y0, x1, y1), fill=fill)
+    curve = [(136 - 8 * t - 104 * t ** 3.2, 26 + 236 * t) for t in (i / 30 for i in range(31))]
+    sides(curve)
+    sides([(150, 0), (150, 24), (138, 32)])
+    sides([(24, 250), (17, 300), (24, 344)])
+    sides([(40, 286), (46, 299), (40, 312)])
+    sides([(64, 340), (84, 372)])
+    sides([(104, 384), (122, 462)])
+    sides([(140, 462), (140, 486)])
+    m = np.asarray(mask.resize((w, tall), Image.Resampling.BOX), float) / 255
+    cup = frozen(m, pad, 33)
+    glow = Image.new("RGB", cup.size, 0)
+    B.snowflake(glow, w // 2, int(pad + 132 * S), int(66 * S), (255, 255, 255))
+    flake = glow.convert("L")
+    cup.paste((14, 92, 214), (0, 0), flake.filter(ImageFilter.GaussianBlur(5 * S)).point(lambda v: v * 3 // 4))
+    cup.paste((255, 255, 255), (0, 0), flake)
+    cup.save(ART / "trophy.webp", quality=90, method=6)
+
+
 if __name__ == "__main__":
     ART.mkdir(parents=True, exist_ok=True)
-    for make in (ground, figures, frames, rime):
+    for make in (ground, figures, frames, rime, words, trophy):
         make()
     print({p.name: f"{p.stat().st_size // 1024} KB" for p in sorted(ART.iterdir())})

@@ -1187,6 +1187,8 @@ async def _after_pitch_selected(context, draft, draft_id, message_obj):
                 logger.exception("ciplbot: failed to report a missing bot squad")
         return
 
+    from services.s7 import matchday
+    await matchday.before_toss(context, draft)
     await _send_toss_prompt(context, draft, message_obj)
 
 
@@ -1286,6 +1288,11 @@ async def challenge_deny_match_callback(update: Update, context: ContextTypes.DE
             await query.edit_message_caption(caption=message, parse_mode="HTML")
         except Exception:
             logger.exception("Failed to update denied pitch selection message")
+    if draft.get("matchday_msg_id") and draft.get("chat_id") is not None:
+        try:
+            await context.bot.delete_message(draft["chat_id"], draft["matchday_msg_id"])
+        except Exception:
+            logger.debug("match-day card could not be removed", exc_info=True)
 
 
 def _challenge_xi_keyboard(draft_id, draft):
@@ -3845,7 +3852,9 @@ async def _delete_setup_messages(context, draft):
     chat_id = draft.get("chat_id")
     if chat_id is None:
         return
-    for mid in list(draft.get("setup_msg_ids") or []):
+    for mid in [*(draft.get("setup_msg_ids") or []), draft.get("matchday_msg_id")]:
+        if mid is None:
+            continue
         try:
             await context.bot.delete_message(chat_id, mid)
         except Exception:

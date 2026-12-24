@@ -490,3 +490,70 @@ def test_after_a_match_the_award_and_an_album_reach_the_chat(world, monkeypatch)
     world.db.commit()
     link.forget()
     assert not run() and len(said) == len(albums) == 1
+
+
+# ── Match day ────────────────────────────────────────────────────────────
+
+def pair(world, first=0, second=1):
+    from models import TournamentTeam
+    teams = world.db.query(TournamentTeam).filter_by(tournament_id=world.tour.id).order_by(TournamentTeam.sort_order).all()
+    return teams[first], teams[second]
+
+
+def test_the_match_day_card_agrees_with_the_table_and_the_results(world):
+    from models import TournamentMatch
+    from services import tournament_service
+    from services.cl_tournament_view import team_form
+    from services.s7 import matchday
+    a, b = pair(world)
+    view = matchday.view_of(world.db, world.tour, a.name.upper(), b.name, pitch="Flat", stadium="Eden Gardens")
+    order = [t.id for t in tournament_service.points_table(world.db, world.tour.id)]
+    for team, row, form in zip((a, b), view["rows"], view["form"]):
+        assert row["place"] == season.ordinal(order.index(team.id) + 1) and f"{team.points} points" in row["line"]
+        assert form == team_form(world.db, world.tour.id, team.id)[::-1]
+    met = world.db.query(TournamentMatch).filter_by(tournament_id=world.tour.id, team1_id=a.id, team2_id=b.id, status="completed").all()
+    assert sum(view["met"]) == len(met) == 1 and view["met"][0] == sum(m.winner_team_id == a.id for m in met)
+    assert view["title"] == ("MATCH DAY", "ROUND 4") and not view["final"] and view["right"][0] == "MATCH 7"
+    assert "Flat pitch" in view["foot"] and matchday.draw(view).width == 2048
+    assert matchday.view_of(world.db, world.tour, a.name, "Nobody") is None
+
+
+def test_the_final_has_its_own_card(world):
+    from models import TournamentMatch
+    from services.s7 import matchday
+    a, b = pair(world, 2, 3)
+    world.db.add(TournamentMatch(tournament_id=world.tour.id, team1_id=a.id, team2_id=b.id, status="scheduled", stage="final", round_no=2, match_no=10))
+    world.db.commit()
+    view = matchday.view_of(world.db, world.tour, a.name, b.name)
+    assert view["final"] and "FINAL" in matchday.caption(view) and matchday.draw(view).width == 2048
+
+
+def test_the_match_day_card_never_holds_up_the_toss(world, monkeypatch):
+    from services import scorecard_delivery as sd
+    from services.s7 import matchday
+    a, b = pair(world)
+    draft = dict(is_tournament=True, tournament_id=world.tour.id, host_team=a.name, target_team=b.name, chat_id=-5, pitch_type="Flat")
+    sent = []
+
+    async def send(bot, chat_id, photo, caption=None, **kw):
+        await asyncio.sleep(slow)
+        sent.append(size(photo().getvalue()))
+        return SimpleNamespace(message_id=77)
+    monkeypatch.setattr(sd, "send_photo_with_retry", send)
+    slow = 0
+    asyncio.run(matchday.before_toss(SimpleNamespace(bot=None), draft))
+    assert len(sent) == 1 and draft["matchday_msg_id"] == 77
+    monkeypatch.setattr(matchday, "PATIENCE", .05)
+    slow = .3
+
+    async def late():
+        await matchday.before_toss(SimpleNamespace(bot=None), draft)
+        assert len(sent) == 1               # the toss goes on
+        await asyncio.gather(*matchday._running)
+    asyncio.run(late())
+    assert len(sent) == 2
+    world.tour.special_graphics_type = 3
+    world.db.commit()
+    link.forget()
+    asyncio.run(matchday.before_toss(SimpleNamespace(bot=None), draft))
+    assert len(sent) == 2
