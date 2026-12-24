@@ -1154,6 +1154,25 @@ def _approach_last_over(state, my_role=None):
     }
 
 
+def _field_payload(state):
+    """The field that is set and this phase's others, for the Arena to draw."""
+    from engine import field_settings as F
+    from services import cipl_match as cm
+    if not F.active(state):
+        return None
+    phase = cm.approach_phase(state)
+    return {
+        "current": F.current_key(state, phase), "phase": phase,
+        "phaseLabel": " ".join(F.PHASE_LABELS[phase]), "ring": F.RING,
+        "keeper": F.KEEPER, "bowler": F.BOWLER,
+        "options": [{"key": key, "emoji": F.FIELDS[key]["emoji"], "label": F.FIELDS[key]["label"],
+                     "hint": F.FIELDS[key]["hint"],
+                     "best": F.FIELDS[key]["best"], "weak": F.FIELDS[key]["weak"],
+                     "spots": [[x, y] for _name, x, y in F.positions(key, phase)]}
+                    for key in F.PHASE_FIELDS[phase]],
+    }
+
+
 def _approach_payload(state, next_action, my_role, *, completed=False):
     """Everything the Arena needs to play an over-by-over match.
 
@@ -1234,6 +1253,7 @@ def _approach_payload(state, next_action, my_role, *, completed=False):
                 "incomingOptions": [_p(p) for p in opts.get("incoming_options") or []],
             }
         payload["lastOver"] = _approach_last_over(state, my_role)
+        payload["field"] = _field_payload(state)
 
         hints = {"phase": cm.approach_phase(state),
                  "repeatFrom": (cm.odi.settings(state)["repeat_grace"] + 1

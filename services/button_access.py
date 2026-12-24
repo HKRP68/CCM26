@@ -155,6 +155,7 @@ SHARED_CALLBACK_PREFIXES: tuple[str, ...] = (
     "cipl_toss_",
     "cipl_bowler_",
     "cipl_bowlapp_",
+    "cipl_field_",
     "cipl_batapp_",
     "cipl_newbat_",
     # ISPL's extra turns alternate between the captains inside one over, on the

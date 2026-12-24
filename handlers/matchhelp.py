@@ -65,6 +65,22 @@ def _bowling_block():
     })
 
 
+def _field_block():
+    """Each phase's fields, read from the engine."""
+    from engine.field_settings import FIELDS, PHASE_FIELDS, PHASE_LABELS, STANDARD, matchups
+    parts = ["Before the bowling plan, tap a field on the same card. The ground "
+             "picture shows where everyone stands. <b>The batting captain sees the "
+             "field</b>, but never the plan.\n\n"
+             "It stays until you change it or the phase ends, then goes back to "
+             "⚖️ Standard. Played in T20 and The Hundred."]
+    for phase, keys in PHASE_FIELDS.items():
+        emoji, name = PHASE_LABELS[phase]
+        parts.append(f"{emoji} <b>{name}</b>\n" + "\n".join(
+            f"{FIELDS[k]['emoji']} <b>{FIELDS[k]['label']}</b> — {matchups(k)}"
+            for k in keys if k != STANDARD))
+    return "\n\n".join(parts)
+
+
 def _phase_block():
     """Phase windows, read from the engine's own definition."""
     from services.cipl_match import DEATH_UNITS, FORMAT_SPECS
@@ -169,7 +185,7 @@ PAGES = [
     )),
     ("over", "🔁", "How an over works", lambda: (
         "1. Bowling captain selects a <b>bowler</b>.\n"
-        "2. Bowling captain chooses a <b>bowling plan</b>.\n"
+        "2. Bowling captain sets a <b>field</b> if they want to, then a <b>bowling plan</b>.\n"
         "3. Batting captain chooses a <b>batting intent</b>.\n"
         "4. The engine resolves the over from both picks.\n\n"
         "Plans stay hidden while captains choose. Mini App plans and the AI's picks remain private.\n\n"
@@ -184,6 +200,7 @@ PAGES = [
         _bowling_block() + "\n\n"
         "Choose a plan for the intent you expect. Change it before repeated picks become predictable."
     )),
+    ("fields", "🧤", "Field settings", _field_block),
     ("duel", "⚔️", "Approach vs approach", lambda: (
         "<b>Read the game.</b> Each intent is built to beat particular plans. "
         "Guess right — blind — and you get +8% runs for the over. Walk into a "
@@ -271,12 +288,12 @@ PAGES = [
 
 PAGE_INDEX = {key: i for i, (key, _, _, _) in enumerate(PAGES)}
 ALIASES = {"approach": "duel", "approaches": "duel", "pitch": "pitches",
-           "phase": "phases", "bat": "batting", "bowl": "bowling",
+           "phase": "phases", "field": "fields", "fielding": "fields", "bat": "batting", "bowl": "bowling",
            "help": "start", "tip": "tips", "trait": "squad"}
 
 HEADER = "🏏 <b>MATCH GUIDE</b> — /letsplay &amp; /cipl"
 TOPIC_LABELS = {
-    "start": "Start here", "over": "Over flow", "batting": "Batting", "bowling": "Bowling",
+    "start": "Start here", "over": "Over flow", "batting": "Batting", "bowling": "Bowling", "fields": "Fields",
     "duel": "Match-ups", "repeat": "Repetition", "phases": "Phases", "pitches": "Pitches",
     "momentum": "Momentum", "squad": "Squad & traits", "after": "After match", "tips": "Quick tips",
 }

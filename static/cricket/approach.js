@@ -105,6 +105,78 @@ function overStripHtml(timeline, revealed) {
   return `<div class="ov-strip">${chips.join('')}</div>`;
 }
 
+// ==FIELD_VIEW_START==
+// The field from behind the bowler: `spots` are the nine fielders, on a ground
+// whose boundary is a circle of radius 1 (engine/field_settings.py).
+function fieldSvg(field, option) {
+  const at = ([x, y]) => [100 + x * 92, 84 + y * 76];
+  const dot = (spot, cls, r) => {
+    const [x, y] = at(spot);
+    return `<circle class="${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}"></circle>`;
+  };
+  const oval = (cls, r) => `<ellipse class="${cls}" cx="100" cy="84" rx="${(92 * r).toFixed(1)}" ry="${(76 * r).toFixed(1)}"></ellipse>`;
+  return `<svg class="fs-svg" viewBox="0 0 200 168" role="img" aria-label="${escHtml(option.label)} field">
+    ${oval('fs-grass', 1)}${oval('fs-ring', field.ring)}
+    <rect class="fs-pitch" x="95.5" y="69" width="9" height="30"></rect>
+    ${dot(field.keeper, 'fs-keeper', 3.4)}${dot(field.bowler, 'fs-keeper', 3.4)}
+    ${option.spots.map(s => dot(s, 'fs-man', 4.6)).join('')}</svg>`;
+}
+
+function fieldViewHtml(field, key) {
+  const o = field.options.find(x => x.key === key) || field.options[0];
+  return `<div class="fs-view">${fieldSvg(field, o)}
+    <div class="fs-text">
+      <span class="fs-phase">${escHtml(field.phaseLabel)}</span>
+      <b>${escHtml(o.emoji)} ${escHtml(o.label)}</b>
+      <span>${escHtml(o.hint)}</span>
+      ${o.best ? `<span><i class="fs-good">Good against</i> ${escHtml(o.best)}</span>` : ''}
+      ${o.weak ? `<span><i class="fs-bad">Weak against</i> ${escHtml(o.weak)}</span>` : ''}
+    </div></div>`;
+}
+// ==FIELD_VIEW_END==
+
+// Shown on both plan sheets. Only the bowling captain gets the buttons; a tap
+// saves the field and leaves the plan still to be picked.
+let fieldSaving = false;
+function mountField(section, a, side) {
+  const box = section.querySelector('.fs-box');
+  if (!box) return;
+  const field = a.field;
+  if (!field) { box.remove(); return; }
+  const paint = key => {
+    box.innerHTML = `<p class="fs-title">${side === 'bowling' ? '🧤 Your field — the batter can see it' : '🧤 The field they have set'}</p>
+      ${fieldViewHtml(field, key)}
+      ${side === 'bowling' ? `<div class="fs-options">${field.options.map(o =>
+        `<button type="button" class="fs-option${o.key === key ? ' selected' : ''}" data-key="${escHtml(o.key)}"
+          aria-pressed="${o.key === key}">${escHtml(o.emoji)} ${escHtml(o.label)}</button>`).join('')}</div>` : ''}`;
+    box.querySelectorAll('.fs-option').forEach(b => {
+      b.onclick = () => { if (b.dataset.key !== key) save(b.dataset.key, key); };
+    });
+  };
+  const save = async (key, before) => {
+    if (fieldSaving || approachSubmitInFlight) return;
+    fieldSaving = true;
+    haptic('select');
+    paint(key);
+    try {
+      const res = await fetch('/api/match/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, matchId, type: 'cipl_field', action: { key } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) throw new Error(data.message || 'The field was not changed.');
+      field.current = key;
+    } catch (err) {
+      paint(before);
+      alert(err.message);
+    } finally {
+      fieldSaving = false;
+    }
+  };
+  paint(field.current);
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // Controls (bottom sheet)
 // ══════════════════════════════════════════════════════════════════════
@@ -313,10 +385,12 @@ function renderApproachCards(section, a, side) {
     ${a.odiAdvice ? `<p class="ap-odi-context">${escHtml(a.odiAdvice.pitch)} ·
       ${escHtml(a.odiAdvice.weather)} · BAT ${a.odiAdvice.ratings[0]} /
       BOWL ${a.odiAdvice.ratings[1]} · ${a.odiAdvice.oversLeft} overs left</p>` : ''}
+    <div class="fs-box"></div>
     <div class="ap-grid"></div>
     <button class="btn btn-primary btn-block btn-green mt-3 ap-confirm" disabled>
       ${side === 'batting' ? '🏏 Face the ' + unitWord() : '🎳 Bowl the ' + unitWord()}
     </button>`;
+  mountField(section, a, side);
   const grid = section.querySelector('.ap-grid');
   const confirm = section.querySelector('.ap-confirm');
   const paint = () => {
@@ -354,7 +428,7 @@ function renderApproachCards(section, a, side) {
   });
   confirm.onclick = () => {
     const o = opts.find(x => x.key === approachChoice.key);
-    if (!o || approachSubmitInFlight) return;
+    if (!o || approachSubmitInFlight || fieldSaving) return;
     haptic('medium');
     if (side === 'batting') {
       submitApproach('cipl_bat_approach', { key: o.key },

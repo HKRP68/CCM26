@@ -43,6 +43,7 @@ import logging
 import math
 from engine import match_random as random
 
+from engine import field_settings
 from engine.approach_modifiers import (
     BATTING_APPROACHES, BATTING_KEYS, BOWLING_APPROACHES, BOWLING_KEYS,
     DEFAULT_BATTING, DEFAULT_BOWLING, normalize_batting, normalize_bowling,
@@ -810,6 +811,36 @@ def pick_bowler(state):
                for _player, score in scored]
     chosen = random.choices(keys, weights=weights, k=1)[0]
     return scored[chosen][0]
+
+
+# ════════════════════════════════════════════════════════════════════
+# The field
+# ════════════════════════════════════════════════════════════════════
+
+#: How sure the bot is of its best field: weight falls by e over this share of
+#: the gap between the best and worst one. Harder bots pick it more often.
+FIELD_NERVE = 0.45
+
+
+def pick_field(state):
+    """The bot's field for the over, or None in a match without fields.
+
+    The batter sees the field, so each one is scored as the over it leads to
+    once both captains answer it well. A bot with nothing between them keeps
+    the field it has.
+    """
+    if not field_settings.active(state):
+        return None
+    now = field_settings.current_key(state, phase(state))
+    difficulty = _difficulty(state)
+    if random.random() < difficulty["blunder"]:
+        return random.choice(field_settings.PHASE_FIELDS[phase(state)])
+    values = bot_tactics.field_values(state)
+    low, span = min(values.values()), max(values.values()) - min(values.values())
+    if span < 1e-3:
+        return now
+    nerve = FIELD_NERVE * float(difficulty["temperature"])
+    return _sample({key: math.exp(-(value - low) / span / nerve) for key, value in values.items()}) or now
 
 
 # ════════════════════════════════════════════════════════════════════

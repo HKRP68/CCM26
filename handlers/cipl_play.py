@@ -82,6 +82,7 @@ from services.cipl_picks import (
 from services import rich_message as R
 from services.player_name_display import compact_match_player_names
 from services.rich_message_html import inline as rich_inline_html
+from engine import field_settings
 from engine.approach_modifiers import (
     BATTING_APPROACHES, BOWLING_APPROACHES, partnership_scoring_factor,
 )
@@ -2609,6 +2610,7 @@ async def begin_cipl_match(context, chat_id, match, bat_user, bowl_user,
         # The ISPL franchise league plays street cricket. Read from the draft
         # here because the state is built before league_key is copied onto it.
         ispl=_street_match(draft))
+    field_settings.enable(state)
     state["user_names"] = {
         str(bat_user.telegram_id): bat_user.username or bat_user.first_name or "Player",
         str(bowl_user.telegram_id): bowl_user.username or bowl_user.first_name or "Player",
@@ -3213,11 +3215,62 @@ def bot_bowler_card(state, *, emoji_registry=None):
         ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
 
 
+def _field_lines(state, batting):
+    """The field that is set, in words. Shown to both captains."""
+    if not field_settings.active(state):
+        return []
+    phase = cipl_match.approach_phase(state)
+    key = field_settings.current_key(state, phase)
+    field, (emoji, name) = field_settings.FIELDS[key], field_settings.PHASE_LABELS[phase]
+    line = ["🧤 Field: ", R.bold(f"{field['emoji']} {field['label']}"), f" · {emoji} {name}"]
+    about = f"{field['hint']} {field_settings.matchups(key)}".strip()
+    lines = [line, [R.italic(about)]]
+    if not batting:
+        lines.append(["Tap a field to change it. It stays until you change it or the phase ends."])
+    return lines
+
+
+def field_rows(state, button):
+    """This phase's fields, two to a row, with the one that is set ticked."""
+    if not field_settings.active(state):
+        return []
+    phase = cipl_match.approach_phase(state)
+    now = field_settings.current_key(state, phase)
+    keys = [button(f"{'✅' if key == now else field_settings.FIELDS[key]['emoji']} "
+                   f"{field_settings.FIELDS[key]['label']}", field_settings.ORDER.index(key))
+            for key in field_settings.PHASE_FIELDS[phase]]
+    return [keys[i:i + 2] for i in range(0, len(keys), 2)]
+
+
+def _with_field_picture(state, blocks):
+    """Put the picture of the field just above the question."""
+    if not blocks:
+        return blocks
+    from services import field_card_image
+    url = field_card_image.picture_url(state)
+    if not url:
+        return blocks
+    from services.event_rich import photo
+    at = max((i for i, b in enumerate(blocks) if b.get("type") == "divider"), default=len(blocks))
+    return [*blocks[:at], photo(url), *blocks[at + 1:]]
+
+
+def _bowl_approach_card(mid, state, *, auto=False, emoji_registry=None):
+    """``(text, rows, blocks)`` of the bowling-plan card, fields included."""
+    text, rows, blocks = approach_prompt(
+        state, False, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowlapp_{mid}_{value}"),
+        auto=auto, emoji_registry=emoji_registry,
+        field_button=lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_field_{mid}_{value}"))
+    return text, rows, _with_field_picture(state, blocks)
+
+
 def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
-                    extra_prompt=None):
+                    extra_prompt=None, field_button=None):
+    """The plan picker. ``field_button`` adds the fields above the bowling plans."""
     options = BATTING_APPROACHES if batting else BOWLING_APPROACHES
     from services.cmu_emoji_studio import approach_button
-    rows = [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
+    rows = field_rows(state, field_button) if field_button and not batting else []
+    rows += [[approach_button(button(f"{emoji} {label}", idx), key, label, emoji_registry)]
             for idx, (key, emoji, label) in enumerate(options)]
     bowler = str(state["current_bowler"]["name"])
     note = R.italic(" (auto-picked bowler)") if auto and not batting else ""
@@ -3226,6 +3279,7 @@ def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
     icon = "🏏 " if batting else ""
     prompt = [
         ["🎳 Bowler: ", R.bold(bowler), note],
+        *_field_lines(state, batting),
         [icon, _rich_mention(state, actor), ", choose your ", R.bold(role), ":"],
     ]
     info = cipl_match.odi_approach.advice(state, batting)
@@ -3250,6 +3304,9 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         # The bot's plan is hidden from the batting captain, exactly as a human
         # opponent's would be — it is revealed only once the over is bowled.
         from services import bot_captain
+        field = await asyncio.to_thread(bot_captain.pick_field, state)
+        if field:
+            state["field_setting"] = field
         state["bowling_approach"] = await asyncio.to_thread(
             bot_captain.pick_bowling_approach, state)
         await _ss(context, mid, state)
@@ -3263,9 +3320,8 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         await _prompt_in_app(context, mid, state, A_PICK_BOWL_APPROACH,
                              state["bowl_user_tg"])
         return
-    text, rows, blocks = approach_prompt(
-        state, False, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowlapp_{mid}_{value}"),
-        auto=auto, emoji_registry=await _live_emoji_registry(context.bot, state))
+    text, rows, blocks = _bowl_approach_card(
+        mid, state, auto=auto, emoji_registry=await _live_emoji_registry(context.bot, state))
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -3296,6 +3352,7 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
     text, rows, blocks = approach_prompt(
         state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"),
         emoji_registry=await _live_emoji_registry(context.bot, state))
+    blocks = _with_field_picture(state, blocks)
     try:
         await _edit_action_message(context, state, text, rows, blocks=blocks)
         delivered = True
@@ -4547,6 +4604,58 @@ async def submit_pick(context, mid, actor_tg, kind, value, on_accept=None,
     return True, None
 
 
+async def submit_field(context, mid, actor_tg, value, on_accept=None, source="chat", prompt=None):
+    """Change the field while the bowling plan is being chosen.
+
+    ``value`` is an index into ``field_settings.ORDER``. This is not a turn: the
+    plan is still to be picked, the clock keeps running, and the captain may
+    change their mind as often as they like until they pick it.
+    """
+    async with get_match_lock(mid):
+        state = await _gs(context, mid)
+        if not state:
+            return False, "Match not found."
+        if not field_settings.active(state):
+            return False, "This match is played without field settings."
+        if actor_tg != state.get("bowl_user_tg"):
+            return False, "Only the bowling captain sets the field."
+        err = _pick_surface_error(state, source)
+        if err:
+            return False, err
+        if (_super_over_active(context, mid) or medical.pending(state)
+                or await _get_next_action(context, mid) != A_PICK_BOWL_APPROACH):
+            return False, "The field is set when you choose the bowling plan."
+        if prompt is not None and prompt != (state["chat_id"], state.get("action_msg_id")):
+            return False, "This card was replaced. Use the latest match card."
+        phase = cipl_match.approach_phase(state)
+        key = field_settings.ORDER[value] if 0 <= value < len(field_settings.ORDER) else None
+        if key not in field_settings.PHASE_FIELDS[phase]:
+            return False, "That field is not available in this phase."
+        changed = key != field_settings.current_key(state, phase)
+        if changed:
+            state["field_setting"] = key
+            try:
+                await _ss(context, mid, state)
+            except StaleMatchState:
+                return False, "This turn changed. Open the latest match controls."
+        if on_accept is not None:
+            try:
+                await on_accept()
+            except Exception:
+                logger.debug("field change acknowledgement failed", exc_info=True)
+        if changed and source == "chat":
+            try:
+                text, rows, blocks = _bowl_approach_card(
+                    mid, state, emoji_registry=await _live_emoji_registry(context.bot, state))
+                shown = state.get("action_msg_id")
+                await _edit_action_message(context, state, text, rows, blocks=blocks)
+                if state.get("action_msg_id") != shown:
+                    await _ss(context, mid, state)      # the card had to be sent again
+            except Exception:
+                await _recover_from_error(context, mid, "field change")
+    return True, None
+
+
 async def _pick_from_callback(update):
     """Parse ``cipl_<x>_<mid>_<value>`` and hand it to submit_pick."""
     q = update.callback_query
@@ -4578,6 +4687,20 @@ async def cipl_bowler_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def cipl_bowlapp_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _run_pick_callback(update, context, PICK_BOWL_APPROACH)
+
+
+async def cipl_field_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """``cipl_field_<mid>_<index>``: the bowling captain changes the field."""
+    parsed = await _pick_from_callback(update)
+    if parsed is None:
+        return
+    q, mid, value = parsed
+    message = q.message
+    prompt = (message.chat_id, message.message_id) if message is not None else None
+    ok, reason = await submit_field(context, mid, q.from_user.id, value,
+                                    on_accept=q.answer, prompt=prompt)
+    if not ok:
+        await q.answer(reason, show_alert=True)
 
 
 async def cipl_batapp_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5777,6 +5900,15 @@ def _ispl_over_lines(state, summary):
     return out
 
 
+def _field_over_line(summary):
+    """How the field did. It was on show all over, so naming it hides nothing."""
+    field = field_settings.FIELDS.get(summary.get("field"))
+    if not field or summary["field"] == field_settings.STANDARD:
+        return []
+    verdict = summary.get("field_verdict")
+    return [f"🧤 Field: <b>{field['emoji']} {field['label']}</b>" + (f" — <i>{verdict}</i>" if verdict else "")]
+
+
 def _render_over_summary(state, summary):
     timeline = " ".join(cipl_match._SYM.get(_sym_key(s), s)
                         for s in summary["over_timeline"]) or "—"
@@ -5801,6 +5933,7 @@ def _render_over_summary(state, summary):
         f"This {_unit_word(state)}: <b>{summary['over_runs']}</b> run(s), "
         f"{summary['over_wickets']} wkt(s)",
         *_ispl_over_lines(state, summary),
+        *_field_over_line(summary),
         "",
         f"🏏 <b>{batting_team}</b> {cipl_match.format_score(state)} "
         f"({_progress(state)})",

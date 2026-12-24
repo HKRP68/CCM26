@@ -2160,6 +2160,7 @@ def main():
         from handlers.cipl_play import (
             cipl_coin_callback, cipl_toss_callback, cipl_bowler_callback,
             cipl_bowlapp_callback, cipl_batapp_callback, cipl_newbat_callback,
+            cipl_field_callback,
             cipl_f50over_callback, cipl_f50bowler_callback,
             cipl_tape_callback, cipl_battingpp_callback,
             rcl_handler,
@@ -2172,6 +2173,7 @@ def main():
         app.add_handler(CallbackQueryHandler(cipl_toss_callback, pattern=r"^cipl_toss_"))
         app.add_handler(CallbackQueryHandler(cipl_bowler_callback, pattern=r"^cipl_bowler_"))
         app.add_handler(CallbackQueryHandler(cipl_bowlapp_callback, pattern=r"^cipl_bowlapp_"))
+        app.add_handler(CallbackQueryHandler(cipl_field_callback, pattern=r"^cipl_field_"))
         app.add_handler(CallbackQueryHandler(cipl_batapp_callback, pattern=r"^cipl_batapp_"))
         app.add_handler(CallbackQueryHandler(cipl_newbat_callback, pattern=r"^cipl_newbat_"))
         # ISPL special overs — the 50-50 challenge, the tape-ball over and the

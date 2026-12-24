@@ -9424,18 +9424,25 @@ def _match_rest_approach_action(db, match, user, state, data):
                 "message": "This match isn't played over by over."}, 400
     if is_view_only_match(state):
         return {"ok": False, "error": "view_only", "message": VIEW_ONLY_MESSAGE}, 400
-    kind = _APPROACH_ACTION_TYPES[data.get("type")]
     act = data.get("action") if isinstance(data.get("action"), dict) else {}
-    value = approach_pick_value(kind, act)
+    is_field = data.get("type") == "cipl_field"
+    if is_field:
+        from engine.field_settings import ORDER
+        kind, value = None, (ORDER.index(act.get("key")) if act.get("key") in ORDER else None)
+    else:
+        kind = _APPROACH_ACTION_TYPES[data.get("type")]
+        value = approach_pick_value(kind, act)
     if value is None:
         return {"ok": False, "error": "Invalid selection.",
                 "message": "Invalid selection."}, 400
 
     from services import bot_bridge
-    from handlers.cipl_play import submit_pick
+    from handlers.cipl_play import submit_field, submit_pick
     mid, actor_tg = match.id, user.telegram_id
 
     async def _go(ctx, accept):
+        if is_field:
+            return await submit_field(ctx, mid, actor_tg, value, on_accept=accept, source="app")
         return await submit_pick(ctx, mid, actor_tg, kind, value,
                                  on_accept=accept, source="app")
 
@@ -9759,7 +9766,7 @@ def match_rest_action():
                     "message": "This match is auto-simulated — no manual actions allowed."}, 400
         if data.get("type") in ("retire_batsman", "live_batting_order"):
             return _match_rest_batting_action(db, match, user, data)
-        if data.get("type") in _APPROACH_ACTION_TYPES:
+        if data.get("type") in _APPROACH_ACTION_TYPES or data.get("type") == "cipl_field":
             return _match_rest_approach_action(db, match, user, state, data)
         vo = _match_rest_view_only_block(match.id)
         if vo:

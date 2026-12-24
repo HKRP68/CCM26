@@ -53,6 +53,7 @@ from engine.ball_outcome import (DEFAULT_SCORING_MATRIX, PITCH_SCORING_MATRIX,
                                  get_pitch_wicket_multiplier)
 from engine import ground_config, pitch_registry
 from engine import batter_confidence
+from engine import field_settings
 from engine.realism import win_probability
 from engine.realism import odi, odi_v2
 from services import odi_approach
@@ -718,6 +719,8 @@ def _fingerprint(state, bowler):
         (tuple((state or {}).get("tape_overs") or ()), (state or {}).get("batting_pp"),
          tuple(sorted((str(k), str(v)) for k, v in ((state or {}).get("fifty50") or {}).items())))
         if ispl_engine.is_live(state) else None,
+        # So does the field, which both captains can see.
+        field_settings.current_key(state, phase(state)) if field_settings.active(state) else None,
     )
 
 
@@ -803,13 +806,26 @@ def payoff_matrix(state, bowler=None):
     matrix = []
     for bat_key in BAT_KEYS:
         row = []
+        field = field_settings.make_hook(state, phase(state), bat_key)
         for bowl_key in BOWL_KEYS:
             probs = approach_probabilities(base, bat_key, bowl_key, bowl_rating,
                                            context=ctx, realism_baseline=_rbase, realism_tuning=realism_tuning)
+            if field:
+                probs = _normalized(field(probs))
             dist = over_distribution(probs, balls, hand)
             row.append(over_value(state, dist, chase=ch, edge=edge))
         matrix.append(row)
     return matrix
+
+
+def field_values(state, bowler=None):
+    """``{field: over value}`` for this phase, batting side's view: low is good.
+
+    The batting captain sees the field before choosing, so each one is worth
+    what the over is worth once both sides play it well.
+    """
+    return {key: solved_over({**state, "field_setting": key}, bowler)[3]
+            for key in field_settings.PHASE_FIELDS[phase(state)]}
 
 
 def solved_over(state, bowler=None, iters=RM_ITERS):

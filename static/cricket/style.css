@@ -2999,6 +2999,85 @@ table.so-card-table th { color: #ff8a8a; font-weight: 600; opacity: 0.85; }
   grid-column: 1 / -1;
 }
 
+/* Field settings, on both plan sheets (approach.js mountField). */
+.fs-box {
+  margin-bottom: 12px;
+}
+
+.fs-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.fs-view {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fs-svg {
+  flex: 0 0 46%;
+  max-width: 210px;
+  height: auto;
+}
+
+.fs-grass { fill: #2f7d42; stroke: #faf6e8; stroke-width: 1.4; }
+.fs-ring { fill: none; stroke: #d6ecd6; stroke-width: 1; stroke-dasharray: 4 3; }
+.fs-pitch { fill: #d6be8e; }
+.fs-man { fill: #ffc928; stroke: #14323c; stroke-width: 1.2; }
+.fs-keeper { fill: #faf6e8; stroke: #14323c; stroke-width: 1; }
+
+.fs-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.fs-text b {
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.fs-text i {
+  font-style: normal;
+  font-weight: 700;
+}
+
+.fs-phase { font-size: 11px; font-weight: 700; }
+.fs-good { color: var(--success-accent, #4fc36b); }
+.fs-bad { color: var(--danger-accent); }
+
+.fs-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fs-option {
+  min-height: 44px;
+  padding: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: rgba(var(--contrast-rgb), 0.05);
+  border: 1px solid var(--card-border-bright);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.fs-option.selected {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: var(--primary-accent);
+}
+
 .ap-card {
   display: flex;
   flex-direction: column;

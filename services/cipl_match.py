@@ -50,6 +50,7 @@ from engine import approach_modifiers
 from engine import momentum as momentum_engine
 from engine import pitch_state
 from engine import batter_confidence
+from engine import field_settings
 from services import impact_player
 from services import match_drama
 from services import odi_approach
@@ -2285,6 +2286,12 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             raise odi.ODIUnavailable("Choose a legal ODI bowler before continuing.")
     bat_app = state.get("batting_approach")
     bowl_app = state.get("bowling_approach")
+    # The field the bowling captain set. Neutral unless the match plays with
+    # fields (/cipl and /letsplay limited overs).
+    fields_on = field_settings.active(state)
+    over_phase = approach_phase(state) if fields_on else None
+    field_hook = field_settings.make_hook(
+        state, over_phase, approach_modifiers.normalize_batting(bat_app)) if fields_on else None
     bowler = state["current_bowler"]
     bowler_rid = str(bowler["roster_id"])
     pitch = state.get("pitch_type", "Hard")
@@ -2804,7 +2811,8 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
                                          clutch_hook, chase_hook, finisher_hook,
                                          dynamics_hook, tape_hook,
                                          _make_test_hook(state, striker, bowler,
-                                                         bowl_adapted.get("bowling_type")))
+                                                         bowl_adapted.get("bowling_type")),
+                                         field_hook)
             # Over-to-over variation: shape every ball of this over to its drawn
             # tendency, applied last (a realism-layer shape over the composed
             # hooks). Zero-mean, so the innings level is untouched.
@@ -3434,6 +3442,7 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
             # pitch_stats rates every approach per six balls — so it needs the
             # denominator rather than assuming one.
             "balls": balls_this_over,
+            **({"field": field_settings.current_key(state, over_phase)} if fields_on else {}),
             **({"target": state.get("target"), "overs_limit": state["overs"]}
                if is_odi_v2 else {}),
             "combo": combo_name,
@@ -3502,6 +3511,9 @@ def simulate_over(state, pause_on_wicket=False, pause_after_delivery=False):
         "sledges": list(drama.get("sledges") or []),
         "pressure_moments": dict(drama.get("pressure") or {}),
     }
+    if fields_on:
+        summary["field"] = field_settings.current_key(state, over_phase)
+        summary["field_verdict"] = field_settings.verdict(over_runs, over_wkts, balls_this_over)
     # ISPL special-over results for the over card (§59).
     if _ispl:
         _f50 = state.get("fifty50") or {}
@@ -3999,6 +4011,7 @@ def end_first_innings(state):
     state["spell_units"] = 0
     state["batting_approach"] = None
     state["bowling_approach"] = None
+    state.pop("field_setting", None)      # the other side sets its own field
     # Nothing an innings-1 over set up survives the interval.
     state["approach_carry"] = None
     state["timeline"] = []

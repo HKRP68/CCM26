@@ -46,6 +46,7 @@ from services.match_constants import PITCH_TYPES, MATCH_EXPIRE, random_match_set
 from services.match_outcome import TYPE_LETSPLAY, TYPE_MTEST
 from services.telegram_user_service import sync_telegram_user, resolve_command_target
 from services.match_state_store import cleanup_state, get_match_lock, A_PICK_CIPL_BOWLER
+from engine import field_settings
 from services import cipl_match
 from services import batting_order_service as _bos
 from services import letsplay_rich as lpr
@@ -2610,6 +2611,7 @@ async def _launch_match(context, draft, decision, winner_side):
         str(bowl_info["tg_id"]): bowl_team_name,
     }
     state["is_letsplay"] = True
+    field_settings.enable(state)
     # Both captains agreed to play this one without traits. The XIs above
     # already carry none, so this flag is the record of *why* — read by the
     # match cards, and by anything that later asks whether a trait should have
