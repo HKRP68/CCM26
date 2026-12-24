@@ -1,4 +1,4 @@
-## 2026-12-24 — CMU Season 7 graphics, part 2: award, scorecards, match day, playoffs, two 7s, portraits (IN PROGRESS on the branch, not on `main`)
+## 2026-12-24 — CMU Season 7 graphics, part 2: award, scorecards, match day, playoffs, two 7s, portraits (COMPLETE on the branch, not on `main`)
 
 **Asked for:** all six suggestions: Player of the Match card, batting and bowling scorecards, a match-day card before the toss (logos, positions, last five, head-to-head), playoff bracket and champions cards with a special card for the final, two 7s on the match summary, and player portraits. All in the frozen look of the board (section below), only for tournaments with the Season 7 design (`services/s7/link.py`).
 
@@ -16,7 +16,7 @@ Also: the admin preview page shows nine cards at half size, and `python3 -m tool
 
 **Pending:** nothing asked for. Not tried in real Telegram, on Render or on the live database. The milestone cards and the Stats HQ boards still wear the first, flatter ice look.
 
-**Tests:** see the wide run below. `test_challenge_league_commands.py`: one failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) and `test_t20_championship.py`: four, all also on the code before this work, checked in a `git worktree` of 490a612.
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 57 passed. Wide run, 172 files, each alone with its own sqlite database: 155 pass. The other 17 have failures that are the same tests on `main` (b357905) and on 490a612, checked in a `git worktree`: `test_admin_fixture_delete_and_reset`, `test_card_identity`, `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_concussion_substitute`, `test_event_studio`, `test_league_seasons`, `test_league_seasons_command`, `test_live_event_gameplay_registration`, `test_match_summary_delivery`, `test_super_over`, `test_super_over_latency`, `test_t20_championship`, `test_tournament_injuries`, `test_tournament_studio`, `test_tournament_summary_card`, `test_webapp_tournament`.
 
 **Exact next step:** the owner looks at the samples; then, if wanted, redraw `services/s7/milestone.py` and `services/s7/table.py` on `services/s7/winter.py`.
 
