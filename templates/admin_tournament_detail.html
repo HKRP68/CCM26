@@ -133,7 +133,16 @@
       </div>
       <div style="align-self:end;"><button class="btn btn-primary" type="submit">Save graphics</button></div>
     </form>
-    <p style="color:var(--muted);font-size:.82rem;">CMU Season 7 changes every picture in this tournament: match summary, milestones, tournament milestones, the Match Approach board and Stats HQ. The 15 season franchises get their Season 7 logos by team name; other teams keep the logo and colour set for them.</p>
+    {% if s7_no_photo %}
+    <details id="s7-photos">
+      <summary style="cursor:pointer;">Star players without a photo ({{ s7_no_photo|length }})</summary>
+      <p style="color:var(--muted);font-size:.82rem;">Their milestone and Player of the Match cards show the team logo. Open a player and use “Upload Player Image”. A cut-out PNG or WebP with a transparent background looks best.</p>
+      <ul style="margin:0;padding-left:1.1rem;font-size:.88rem;line-height:1.8;">
+        {% for star in s7_no_photo %}<li><a href="{{ url_for('player_edit', player_id=star.id) }}" target="_blank" rel="noopener">{{ star.name }}</a> <span style="color:var(--muted);">{{ star.team }} · {{ star.why }}</span></li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    <p style="color:var(--muted);font-size:.82rem;">CMU Season 7 changes every picture in this tournament: the match-day card, the Match Approach board, milestones, the match summary, Player of the Match, scorecards, the playoff bracket, the champions card and Stats HQ. The 15 season franchises get their Season 7 logos by team name; other teams keep the logo and colour set for them.</p>
     <p style="color:var(--muted);font-size:.82rem;">The season number applies to new matches. Replayed summaries use the match's original season number and the selected design. Team colours and crests come from the participating teams.</p>
     <details>
       <summary style="cursor:pointer;">Preview special graphics with your teams</summary>

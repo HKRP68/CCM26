@@ -1,92 +1,162 @@
-"""The Season 7 match summary: both innings, the result and the star player."""
+"""The Season 7 match summary: both innings as the season's 7, side by side.
 
-from services.s7 import brand as B
+Each 7 is cut into the overs of the innings, from the start of its bar to its
+foot. A brighter piece is a bigger over; a snowflake marks an over with a wicket.
+"""
 
-W, TOP, PANEL, GAP, RESULT, STAR = 1600, 150, 322, 16, 92, 150
-HEIGHT = TOP + 2 * PANEL + GAP + 20 + RESULT + 18 + STAR
-LEFT = 520
+from services.s7 import board as K, brand as B, winter as I
+
+HALF = I.W / 2
+SEVEN, TOP = 1.06, 172                  # its scale and where it starts
+BAR = ((95, 0), (470, 0)), ((38, 108), (255, 108))          # top edge, bottom edge
+LEG = ((470, 0), (235, 435)), ((255, 108), (80, 435))       # outer edge, inner edge
+BIG_OVER = 16                           # runs that make a piece fully bright
+SHOWN = 3                               # batters and bowlers of each side
 
 
 def _overs(value, hundred):
+    value = str(value).removesuffix(".0")
     return f"{value} BALLS" if hundred else f"{value} OVERS"
 
 
-def _innings(image, y, who, inn, seed):
-    """One innings: the side in its own ice, then batting and bowling."""
-    x0, x1, end = 24, W - 24, y + PANEL
-    slip = 74
-    B.shape(image, [(x0 + LEFT + slip - 6, y), (x1, y), (x1, end - 30), (x1 - 30, end), (x0 + LEFT - 6, end)], B.FROST)
-    B.shape(image, [(x0, y), (x0 + LEFT + slip, y), (x0 + LEFT, end), (x0, end)], B.coat(who, LEFT + slip, PANEL, seed))
-    B.bar(image, x0 + LEFT + 8, y, x0 + LEFT + 17, end, B.WHITE, slip=slip)
-    B.bar(image, x0 + LEFT + 22, y, x0 + LEFT + 26, end, B.PINK, slip=slip)
-    # Dark under the lettering, so any team colour stays readable.
-    B.shape(image, [(x0, end - 132), (x0 + LEFT + slip * 132 / PANEL, end - 132), (x0 + LEFT, end), (x0, end)], B.NAVY, 214)
-    B.crest(image, who, (x0 + 14, y + 10, x0 + 252, y + 186))
-    score = f"{inn['runs']}" if inn["wickets"] >= 10 else f"{inn['runs']}/{inn['wickets']}"
-    B.lean(image, x0 + LEFT + 14, y + 124, score, "figure", 132, B.on(who.colour), anchor="r", width=290)
-    B.lean(image, x0 + LEFT - 4, y + 172, inn["overs"], "name", 38, B.on(who.colour), anchor="r", width=270)
-    B.named(image, who, x0 + 26, end - 24, LEFT - 56, B.WHITE)
-    # The two tables.
-    left, middle, right = x0 + LEFT + 122, x0 + LEFT + 592, x1 - 24
-    for at, stop, label, heads in ((left, middle - 30, "BATTING", ("R", "B")), (middle + 14, right, "BOWLING", ("W/R", "O"))):
-        B.lean(image, at + 26, y + 44, label, "name", 32, B.BLUE)
-        B.write(image, stop - 74, y + 44, heads[0], "text", 27, B.DIM, anchor="rs")
-        B.write(image, stop, y + 44, heads[1], "text", 27, B.DIM, anchor="rs")
-    for i, p in enumerate(inn["batters"][:4]):
-        _line(image, left, middle - 30, y + 54 + i * 64, i, p["name"], str(p["runs"]) + ("" if p.get("out", True) else "*"),
-              str(p["balls"]), p.get("impact"), p["star"], who)
-    for i, p in enumerate(inn["bowlers"][:4]):
-        _line(image, middle + 14, right, y + 54 + i * 64, i, p["name"], f"{p['wickets']}/{p['runs']}",
-              str(p["overs"]).removesuffix(".0"), p.get("impact"), p["star"], inn["other"])
+# ── The 7 ────────────────────────────────────────────────────────────
+
+def _point(edge, t, left):
+    (x0, y0), (x1, y1) = edge
+    return left + (x0 + (x1 - x0) * t - 38) * SEVEN, TOP + (y0 + (y1 - y0) * t) * SEVEN
 
 
-def _line(image, x0, x1, y, place, name, figure, small, impact, star, who):
-    if star:
-        B.bar(image, x0 - 14, y + 4, x1 + 6, y + 60, B.STRIP, slip=10)
-    elif place % 2 == 0:
-        B.bar(image, x0 - 14, y + 4, x1 + 6, y + 60, (216, 233, 250), slip=10)
-    lead = place == 0
-    B.bar(image, x0 - 14, y + 4, x0 - 6, y + 60, who.colour, slip=10)
-    room = x1 - 74 - B.font("figure", 46).getlength(figure) - x0 - 22 - (34 if impact else 0)
-    used = B.write(image, x0 + 8, y + 47, B.latin(name, "Player").upper(), "name", 42, B.NAVY, width=room)
-    if impact:
-        B.shape(image, [(x0 + used + 18, y + 24), (x0 + used + 36, y + 24), (x0 + used + 27, y + 42)], B.BLUE)
-    B.write(image, x1 - 74, y + 49, figure, "figure", 46, B.NAVY if lead or star else (20, 44, 92), anchor="rs")
-    B.write(image, x1, y + 47, small, "text", 34, (72, 98, 140), anchor="rs")
+def pieces(overs, left=0):
+    """The 7 as ``overs`` four-cornered pieces."""
+    across = max(1, round(overs * .4)) if overs > 1 else 0
+    out = []
+    for (one, two), count in ((BAR, across), (LEG, overs - across)):
+        gap = min(.008 if (one, two) == BAR else .005, .12 / max(1, count))
+        for i in range(count):
+            t0 = i / count + (gap if i or ((one, two) == LEG and across) else 0)
+            t1 = (i + 1) / count - (gap if i < count - 1 or (one, two) == BAR else 0)
+            out.append((_point(one, t0, left), _point(one, t1, left), _point(two, t1, left), _point(two, t0, left)))
+    return out
+
+
+def _outline(left):
+    return [_point(BAR[0], 0, left), _point(BAR[0], 1, left), _point(LEG[0], 1, left), _point(LEG[1], 1, left), _point(LEG[1], 0, left), _point(BAR[1], 0, left)]
+
+
+def _seven(image, left, inn, overs):
+    """One innings. Without its overs the 7 is whole."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    outline = _outline(left)
+    xs, ys, room = [I.px(x) for x, _ in outline], [I.px(y) for _, y in outline], I.px(40)
+    box = min(xs) - room, min(ys) - room, max(xs) + room, max(ys) + room
+    halo = Image.new("L", ((box[2] - box[0]) // 4, (box[3] - box[1]) // 4), 0)
+    ImageDraw.Draw(halo).polygon([((x - box[0]) / 4, (y - box[1]) / 4) for x, y in zip(xs, ys)], fill=190)
+    halo = halo.filter(ImageFilter.GaussianBlur(10)).resize((box[2] - box[0], box[3] - box[1]), Image.Resampling.BICUBIC)
+    image.paste((40, 150, 255), box[:2], halo)
+    colour = B.bright(inn["who"].colour, 74)
+    ramp = (B.mix(colour, B.NAVY, .62), B.mix(colour, B.NAVY, .18), B.mix(colour, B.WHITE, .32), (244, 252, 255))
+    runs, wickets = inn["or"], inn["ow"]
+    if not runs:
+        I.shape(image, outline, B.ice(I.px(460), I.px(462), (B.WHITE, B.mix(colour, B.WHITE, .5), colour, B.mix(colour, B.NAVY, .3)), cell=130, seed=9))
+        return
+    # A dark bed, so the cuts between the overs read as cracks.
+    middle = sum(x for x, _ in outline) / 6, sum(y for _, y in outline) / 6
+    I.shape(image, [(x + (x > middle[0]) * 6 - 3, y + (y > middle[1]) * 6 - 3) for x, y in outline], (3, 14, 62), 215)
+    # The same broken ice runs through all the pieces, so they are one 7.
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    facets = B.ice(x1 - x0, y1 - y0, ((255,) * 3, (234,) * 3, (212,) * 3, (190,) * 3), cell=120, seed=9, rough=.5)
+    before = image.crop((x0, y0, x1, y1))
+    flakes = []
+    for i, (p, q, r, s) in enumerate(pieces(max(overs, len(runs)), left)):
+        if i >= len(runs):
+            I.shape(image, [p, q, r, s], (24, 52, 118), 170)
+            continue
+        lit = B._ramp(ramp, runs[i] / BIG_OVER)
+        I.shape(image, [p, q, r, s], lit)
+        if i < len(wickets) and wickets[i]:
+            x, y = sum(c[0] for c in (p, q, r, s)) / 4, sum(c[1] for c in (p, q, r, s)) / 4
+            dark = B.light(lit) > 150
+            flakes.append((x, y, 13, B.NAVY if dark else B.WHITE, B.WHITE if dark else (20, 70, 190)))
+    inside = Image.new("L", (x1 - x0, y1 - y0), 0)
+    ImageDraw.Draw(inside).polygon([(x - x0, y - y0) for x, y in zip(xs, ys)], fill=255)
+    lit = ImageChops.multiply(image.crop((x0, y0, x1, y1)), facets)
+    lit = ImageChops.screen(lit, facets.point(lambda v: max(0, v - 222)))
+    before.paste(lit, (0, 0), inside)
+    image.paste(before, (x0, y0))
+    for each in flakes:
+        I.flake(image, *each)
+
+
+# ── The rest of a half ───────────────────────────────────────────────
+
+def _people(image, x0, x1, y, title, rows, who):
+    I.glass(image, (x0, y, x1, y + 58 + 58 * SHOWN))
+    I.lean(image, x0 + 24, y + 44, title, "figure", 34, K.AQUA)
+    for i, (name, figure, small, impact, star) in enumerate(rows[:SHOWN]):
+        base = y + 98 + 58 * i
+        I.shape(image, [(x0 + 18, base - 44), (x1 - 18, base - 44), (x1 - 18, base - 42.4), (x0 + 18, base - 42.4)], (150, 205, 250), 90)
+        if star:
+            I.flake(image, x0 + 34, base - 15, 14)
+        used = I.write(image, x1 - 24, base, small, "text", 32, K.SHARP, anchor="rs")
+        used = max(used, 52) + 14
+        used += I.write(image, x1 - 24 - used, base + 2, figure, "figure", 50, B.WHITE, anchor="rs")
+        left = x0 + (58 if star else 24)
+        room = x1 - 24 - used - left - (44 if impact else 20)
+        long = I.write(image, left, base, B.latin(name, "Player").upper(), "name", 45, B.WHITE if not i or star else K.SHARP, width=room)
+        if impact:
+            x = left + long + 12
+            I.shape(image, [(x, base - 24), (x + 20, base - 24), (x + 10, base - 6)], K.AQUA)
+
+
+def _half(image, x0, x1, inn, their, overs):
+    who, middle = inn["who"], (x0 + x1) / 2
+    left = x0 + 22
+    _seven(image, left, inn, overs)
+    # The logo stands in the space beside the leg; the score lies across the foot.
+    B.crest(image, who, tuple(I.px(v) for v in (left + 314, TOP + 170, x1 - 8, TOP + 384)))
+    score = f"{inn['runs']}/{inn['wickets']}"
+    I.figures(image, middle, 788, score, .66, room=x1 - x0 - 20)
+    I.row(image, middle, 848, [(who.code, "figure", 54, B.WHITE), (inn["overs"], "name", 44, K.AQUA)] + ([("ALL OUT", "name", 44, K.WARM)] if inn["wickets"] >= 10 else []), anchor="m")
+    y = 990
+    if inn["batters"]:
+        _people(image, x0, x1, y, "BATTING", [(p["name"], f"{p['runs']}{'' if p.get('out', True) else '*'}", str(p["balls"]), p.get("impact"), p["star"]) for p in inn["batters"]], who)
+    y += 58 + 58 * SHOWN + K.GAP
+    if their["bowlers"]:            # this side bowled in the other innings
+        _people(image, x0, x1, y, "BOWLING", [(p["name"], f"{p['wickets']}/{p['runs']}", str(p["overs"]).removesuffix(".0"), p.get("impact"), p["star"]) for p in their["bowlers"]], who)
+
+
+def _star(image, y, star):
+    who = star["who"]
+    I.glass(image, (K.SIDE, y, K.RIGHT, y + 146))
+    if star["face"] is not None:
+        B.place(image, star["face"], tuple(I.px(v) for v in (K.SIDE + 14, y - 34, K.SIDE + 214, y + 146)), foot=True)
+    else:
+        B.crest(image, who, tuple(I.px(v) for v in (K.SIDE + 20, y + 12, K.SIDE + 208, y + 134)))
+    I.lean(image, 262, y + 50, "PLAYER OF THE MATCH", "figure", 36, K.AQUA)
+    used = I.lean(image, K.RIGHT - 34, y + 96, star["stats"], "figure", 62, B.WHITE, anchor="r", width=430) if star["stats"] else 0
+    I.lean(image, 250, y + 116, B.latin(star["name"], "Player").upper(), "figure", 70, B.WHITE, width=K.RIGHT - 34 - used - 290)
 
 
 def draw(view):
-    """``view`` holds two sides and plain values; see ``from_payload``."""
-    image = B.night(W, HEIGHT).copy()
-    B.shape(image, [(W - 520, 0), (W, 0), (W, 128), (W - 600, 128)], B.ice(600, 128, (B.SKY, B.BLUE, (0, 66, 170), (4, 30, 110)), cell=110, seed=11, turn=-1))
-    B.bar(image, W - 612, 0, W - 604, 128, B.PINK, slip=80)
-    B.mark(image, 24, 10, 130)
-    B.lean(image, 366, 74, view["title"], "figure", 66, B.WHITE, width=600)
-    B.lean(image, 354, 122, view["where"], "name", 36, B.STRIP, width=640)
-    if view["number"]:
-        B.lean(image, W - 40, 60, "MATCH", "name", 36, B.WHITE, anchor="r")
-        B.lean(image, W - 48, 118, view["number"], "figure", 64, B.WHITE, anchor="r", width=420)
-    y = TOP
-    for i, inn in enumerate(view["innings"]):
-        _innings(image, y, inn["who"], inn, 5 + 8 * i)
-        y += PANEL + GAP
-    y += 4
-    B.strip(image, 24, y, W - 54, y + RESULT, view["result"], size=66)
-    y += RESULT + 18
+    """``view`` holds two innings and plain values; see ``from_payload``."""
+    a, b = view["innings"]
     star = view["star"]
+    height = 990 + 2 * (58 + 58 * SHOWN) + K.GAP + (K.GAP + 146 if star["name"] else 0) + 62
+    image = I.ground(height)
+    B.mark(image, I.px(HALF), I.px(24), I.px(118), anchor="m")
+    I.lean(image, 44, 76, view["title"], "figure", 58, B.WHITE, width=410)
+    if view["note"]:
+        used = I.write(image, 36, 118, view["note"], "text", 30, K.SHARP, width=300)
+        I.flake(image, 36 + used + 28, 108, 11)
+        I.write(image, 36 + used + 46, 118, "wicket", "text", 30, K.SHARP)
+    if view["number"]:
+        I.lean(image, I.W - 34, 76, f"MATCH {view['number']}", "figure", 58, B.WHITE, anchor="r", width=400)
+    _half(image, K.SIDE, HALF - 9, a, b, view["length"])
+    _half(image, HALF + 9, K.RIGHT, b, a, view["length"])
+    K._foot(image, 872, view["result"], view["won"])
     if star["name"]:
-        who = star["who"]
-        B.shape(image, [(24, y), (W - 24, y), (W - 24, y + STAR - 44), (W - 54, y + STAR - 16), (24, y + STAR - 16)], B.DEEP)
-        B.shape(image, [(24, y), (300, y), (262, y + STAR - 16), (24, y + STAR - 16)], B.coat(who, 276, STAR - 16, 21))
-        B.bar(image, 268, y, 276, y + STAR - 16, B.PINK, slip=38)
-        art, foot = (star["face"], True) if star["face"] is not None else (None, False)
-        if art is not None:
-            B.place(image, art, (40, y - 26, 256, y + STAR - 16), foot=foot)
-        else:
-            B.crest(image, who, (40, y + 6, 254, y + STAR - 24))
-        B.lean(image, 330, y + 44, "PLAYER OF THE MATCH", "name", 34, B.STRIP)
-        B.lean(image, 316, y + 112, B.latin(star["name"], "Player").upper(), "figure", 68, B.WHITE, width=660)
-        B.lean(image, W - 66, y + 92, star["stats"], "figure", 62, B.PINK, anchor="r", width=520)
+        _star(image, height - 62 - 146, star)
+    I.write(image, HALF, height - 22, view["where"], "text", 34, K.SHARP, anchor="ms", width=I.W - 90)
     return image
 
 
@@ -101,12 +171,13 @@ def from_payload(session, data):
         who = link.side(session, name, colour=data.get(f"inn{i}_color"), logo=data.get(f"inn{i}_logo_png"))
         sides.append(who)
     sides = B.apart(*sides)
-    innings = []
+    innings, cut = [], data.get("over_by_over") or {}
     for i, who in enumerate(sides, 1):
         rows = tops.get(f"inn{i}") or {}
         mark = lambda people: [{**p, "star": bool(star) and str(p.get("name", "")).strip() == star} for p in people or []]
         innings.append({"who": who, "other": sides[2 - i], "runs": int(data.get(f"inn{i}_runs") or 0),
                         "wickets": int(data.get(f"inn{i}_wickets") or 0),
+                        "or": [int(v or 0) for v in (cut.get(f"inn{i}") or [[]])[0]], "ow": [int(v or 0) for v in (cut.get(f"inn{i}") or [[], []])[1]],
                         "overs": _overs(data.get(f"inn{i}_overs") or 0, hundred),
                         "batters": mark(rows.get("batters")), "bowlers": mark(rows.get("bowlers"))})
     winner, margin = B.latin(data.get("winner_name")), B.latin(data.get("win_margin_text"))
@@ -120,12 +191,16 @@ def from_payload(session, data):
     if data.get("pitch_type"):
         where.append(f"{B.latin(data['pitch_type'])} pitch")
     title = " ".join(filter(None, (B.latin(data.get("header_left")), B.latin(data.get("header_right"))))) or "Match summary"
-    return {"title": title.upper(), "innings": innings, "result": (result or "Match complete").upper(),
+    won = next((s for s, i in zip(sides, (1, 2)) if B._plain(winner) and B._plain(winner) in {
+        B._plain(s.name), B._plain(data.get(f"inn{i}_team")), B._plain(data.get(f"inn{i}_brand_team"))}), None)
+    cuts = any(inn["or"] for inn in innings)
+    return {"won": won, "length": int(data.get("overs_total") or 20) if not hundred else 20, "note": "Brighter over = more runs" if cuts else "",
+            "title": title.upper(), "innings": innings, "result": (result or "Match complete").upper(),
             "number": B.latin(data.get("match_no")), "where": "  ·  ".join(filter(None, where)).upper(),
             "star": {"name": star, "who": owner, "stats": B.latin(data.get("potm_stats")).replace(" · ", "  ·  "),
                      "face": link.picture(data.get("potm_photo_png"), 900)}}
 
 
 def generate(data):
-    """PNG bytes for ``match_summary_card.generate_match_summary``."""
-    return B.png(draw(from_payload(None, data)))
+    """JPEG bytes for ``match_summary_card.generate_match_summary``."""
+    return B.jpeg(draw(from_payload(None, data)))

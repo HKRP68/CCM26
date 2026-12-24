@@ -19457,7 +19457,9 @@ def admin_tournament_detail(tournament_id):
             strict_panel = strict_ui.panel_data(db, t, strict_view, request.args.get("strict_page", 0, type=int))
             strict_cases = [strict_ui.case_data(db, t, entry["day"], entry["team_id"])
                             for entry in strict_panel["entries"]]
+        from services.s7.link import stars_without_photo
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               s7_no_photo=stars_without_photo(db, t),
                                strict_panel=strict_panel, strict_cases=strict_cases,
                                dynamics_master=dynamics_master,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
@@ -19697,7 +19699,7 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
                      for team in teams]
             if as_html:
                 return Response(preview.page(sides, tour.name), mimetype="text/html", headers={"Cache-Control": "no-store"})
-            return Response(preview.summary_png(sides, tour.name), mimetype="image/png", headers={"Cache-Control": "no-store"})
+            return Response(preview.summary_picture(sides, tour.name), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
         variant = 2 if variant == 2 else 1
         payload = preview_payload(teams, tournament_name=tour.name,
                                   season_number=tour.season_number, variant=variant)

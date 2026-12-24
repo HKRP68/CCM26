@@ -110,3 +110,32 @@ def portrait(session, *, name=None, player_id=None):
     except Exception:
         logger.warning("no S7 portrait for %s", name or player_id, exc_info=True)
         return None
+
+
+def stars_without_photo(session, tour, each=12):
+    """The leading batters and bowlers whose cards show the team's logo for want of a photo."""
+    if not enabled(tour):
+        return []
+    try:
+        import os
+        from models import Player, TournamentPlayerStats as P
+        from services.player_portrait_service import has_player_portrait
+        found = {}
+        for figure, unit in ((P.bat_runs, "runs"), (P.bowl_wickets, "wickets")):
+            rows = (session.query(P, Player).join(Player, Player.id == P.player_id)
+                    .filter(P.tournament_id == tour.id, figure > 0).order_by(figure.desc(), P.name).limit(each))
+            for row, player in rows:
+                star = found.setdefault(player.id, dict(id=player.id, name=row.name or player.name, team=row.team_name or "", player=player, why=[]))
+                star["why"].append(f"{getattr(row, figure.key)} {unit}")
+        out = []
+        for star in found.values():
+            player = star.pop("player")
+            path = (player.image_url or "").strip()
+            # A file on disk settles it; only a missing one is looked up properly.
+            if path and (os.path.isfile(path) or has_player_portrait(player)):
+                continue
+            out.append({**star, "why": ", ".join(star["why"])})
+        return out
+    except Exception:
+        logger.warning("could not list the S7 stars without a photo", exc_info=True)
+        return []

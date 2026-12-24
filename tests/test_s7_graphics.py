@@ -96,11 +96,29 @@ def test_the_tournament_summary_is_the_season_seven_card(monkeypatch):
     seen = []
     real = summary.generate
     monkeypatch.setattr(summary, "generate", lambda data: seen.append(data) or real(data))
-    assert size(summary_png(), "PNG")[0] == 1600 and len(seen) == 1
+    assert size(summary_png())[0] == 2048 and len(seen) == 1
     view = summary.from_payload(None, seen[0])
     assert [side["who"].name for side in view["innings"]] == [KTK, "Mumbai Marathas"]
     assert view["innings"][0]["batters"][0]["name"] == "Shimron Hetmyer"
     assert view["result"] == "MUMBAI MARATHAS WON BY 6 WICKETS" and view["star"]["name"] == "Ben Stokes"
+
+
+def test_each_seven_is_cut_into_the_overs_of_its_innings(on):
+    from handlers.cipl_play import cipl_summary_payload
+    state, result = finished()
+    data = cipl_summary_payload(state, result)
+    view = summary.from_payload(None, data)
+    for inn in view["innings"]:
+        assert sum(inn["or"]) == inn["runs"] and sum(inn["ow"]) == inn["wickets"] and len(inn["or"]) <= view["length"] == 20
+    assert view["won"].name == result["winner"]
+    for overs in (1, 2, 5, 20, 50):
+        cut = summary.pieces(overs)
+        assert len(cut) == overs
+        middles = [sum(y for _, y in piece) / 4 for piece in cut]
+        assert max(middles) == middles[-1]                     # it ends at the foot
+    # Older matches, The Hundred and Super Overs have no overs kept.
+    for extra in (dict(over_by_over=None), dict(over_by_over=None, is_hundred=True, overs_total=100), dict(overs_total=1, over_by_over={"inn1": [[14], [1]], "inn2": [[], []]})):
+        assert summary.draw(summary.from_payload(None, {**data, **extra})).width == 2048
 
 
 def test_a_summary_that_fails_becomes_the_broadcast_card(monkeypatch):
@@ -379,9 +397,12 @@ def test_the_admin_can_choose_and_preview_it(world, monkeypatch):
     world.db.expire_all()
     assert link.enabled(world.tour)
     picture = client.get(f"{where}/summary-preview.png?variant=4")
-    assert picture.status_code == 200 and size(picture.data, "PNG")[0] == 1600
+    assert picture.status_code == 200 and size(picture.data)[0] == 2048
+    monkeypatch.setattr(link, "stars_without_photo", lambda *a, **k: [dict(id=41, name="Star Batter", team=KTK, why="612 runs")])
+    page = client.get(where).get_data(as_text=True)
+    assert "/players/41/edit" in page and "Star Batter" in page
     page = client.get(f"{where}/summary-preview.html?variant=4")
-    assert page.status_code == 200 and page.data.count(b"data:image/") == 4
+    assert page.status_code == 200 and page.data.count(b"data:image/") == 9
     world.tour.kind = "letsplay"
     world.db.commit()
     assert client.get(f"{where}/summary-preview.png?variant=4").status_code == 404
@@ -594,6 +615,22 @@ def test_the_bracket_fills_in(knockout):
     assert view["champion"].name in winners and size(bracket_image.render(knockout.db, knockout.tour))[0] == 2048
 
 
+def test_a_simulated_match_keeps_its_overs():
+    import json
+    from types import SimpleNamespace as N
+    from services import tournament_simulation_cards as sims
+    ball = lambda innings, runs, wicket=False, legal=True: dict(innings=innings, team_runs=runs, wicket=wicket, legal=legal, rid=1, batter="A", bowler="B")
+    deliveries = [ball(1, 1)] * 5 + [ball(1, 1, legal=False), ball(1, 4)] + [ball(1, 1, legal=False), ball(1, 0, True)] + [ball(2, 6)] * 2
+    lines = [dict(name=f"{side}{i}", roster_id=i, batting_first=side == "A", record_detail=dict(simulated=True, deliveries=deliveries)) for side in "AB" for i in range(11)]
+    lines[0].update(bat_runs=11, bat_balls=7, bat_out=True, bowl_runs=12, bowl_balls=2)
+    lines[11].update(bat_runs=12, bat_balls=2, bowl_runs=11, bowl_balls=7, bowl_wickets=1)
+    fixture = N(id=1, match_no=1, scorecard_json=json.dumps(lines), result_text="", pitch_type=None, venue=None, season_number=7,
+                inn1_runs=11, inn1_wickets=1, inn1_balls=7, inn2_runs=12, inn2_wickets=0, inn2_balls=2)
+    first, second = (N(id=i, name=name, challenge_team_id=None) for i, name in ((1, KTK), (2, "Bihar Babuaans")))
+    made = sims.build(N(id=1, name="CMU Season 7", overs=2), fixture, first, second)
+    assert made["summary"]["over_by_over"] == {"inn1": [[10, 1], [0, 1]], "inn2": [[12], [0]]}
+
+
 def test_other_brackets_keep_the_plain_picture(knockout, monkeypatch):
     from services import bracket_image
     from services.s7 import playoffs
@@ -632,3 +669,35 @@ def test_the_champions_card_tells_their_season(knockout, monkeypatch):
     monkeypatch.setattr(sd, "send_photo_with_retry", send)
     asyncio.run(playoffs.announce(None, -5, final.match_id))
     assert sent and sent[0][0] == -5 and team.name in sent[0][1]
+
+
+# ── Portraits still to upload ────────────────────────────────────────────
+
+def test_the_admin_sees_which_stars_have_no_photo(world, on_disk_portrait):
+    from models import Player, TournamentPlayerStats
+    rows = world.db.query(TournamentPlayerStats).filter_by(tournament_id=world.tour.id).order_by(TournamentPlayerStats.bat_runs.desc()).limit(2).all()
+    for row in rows:
+        player = world.db.get(Player, row.player_id) if row.player_id else None
+        if player is None:
+            player = Player(name=row.name, rating=80, category="Batsman", country="India", bat_hand="Right", bowl_hand="Right", bowl_style="Medium Pacer", bat_rating=80, bowl_rating=20)
+            world.db.add(player)
+            world.db.flush()
+            row.player_id = player.id
+        player.image_url = None
+    world.db.commit()
+    names = [star["name"] for star in link.stars_without_photo(world.db, world.tour)]
+    assert {row.name for row in rows} <= set(names)
+    world.db.get(Player, rows[0].player_id).image_url = on_disk_portrait
+    world.db.commit()
+    left = link.stars_without_photo(world.db, world.tour)
+    assert rows[0].name not in [star["name"] for star in left] and rows[1].player_id in [star["id"] for star in left]
+    assert next(star for star in left if star["id"] == rows[1].player_id)["why"].startswith(f"{rows[1].bat_runs} runs")
+    world.tour.special_graphics_type = 3
+    assert link.stars_without_photo(world.db, world.tour) == []
+
+
+@pytest.fixture()
+def on_disk_portrait(tmp_path):
+    path = tmp_path / "star.png"
+    Image.new("RGBA", (40, 60), (200, 30, 30, 255)).save(path)
+    return str(path)

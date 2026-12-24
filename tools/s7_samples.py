@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from services import cipl_card_image as league, cipl_match as cm, score_projection
-from services.s7 import board, brand, milestone, preview, summary
+from services.s7 import award, board, brand, matchday, milestone, playoffs, preview, scorecard, summary
 from tools import cipl_card_samples as played
 
 
@@ -70,6 +70,26 @@ def samples():
         who=None, number="1,000", unit="SIXES", name="CMU SEASON 7", tag="", tiles=[("MATCHES", 71), ("RUNS", "24,812"), ("WICKETS", 903), ("SIXES A MATCH", "14.1")],
         foot="HIT BY LIAM LIVINGSTONE  ·  LOS REYES JAIPUR"))
     yield from boards()
+    yield "5-player-of-the-match", award.draw(preview.award_view())
+    yield "6-match-day", matchday.draw(preview.matchday_view())
+    yield "6-the-final", matchday.draw(preview.matchday_view(final=True))
+    yield "7-playoffs", playoffs.draw(preview.bracket_view())
+    yield "7-champions", playoffs.draw_champions(preview.champions_view())
+    yield from scorecards()
+
+
+def scorecards(seed=6, first="Kochi Tuskers Kerala", second="Atlético Kolkata Thunderbolts"):
+    """The four scorecards of one match."""
+    state = played.new_match(seed, "CSK", "RR", "Dusty")
+    played.play(state)
+    cm.end_first_innings(state)
+    played.play(state)
+    state.update(tournament_id=1, match_id=1)
+    for key in ("bat_team_name", "bowl_team_name", "inn1_bat_team", "inn1_bowl_team"):
+        state[key] = first if state[key].startswith("C") else second
+    for card in scorecard.cards(state):
+        draw = scorecard.draw_batting if card["card_type"] == "batting" else scorecard.draw_bowling
+        yield f"8-{card['card_type']}-{card['innings']}", draw(scorecard.view_of(None, card["card_type"], card["payload"]))
 
 
 def main(out):

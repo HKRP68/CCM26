@@ -1386,6 +1386,9 @@ def generate_match_summary(*,
     tagline=None,
     dynamic_flourish=False,
     conditions=None,
+    # {"inn1": [runs of each over, wickets of each over], "inn2": ...}; only
+    # the Season 7 card draws it.
+    over_by_over=None,
     pitch_type=None,
     inn1_score_text=None,
     inn2_score_text=None,

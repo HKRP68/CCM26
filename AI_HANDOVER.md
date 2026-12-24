@@ -10,11 +10,15 @@
 - New ice pieces from `tools/s7_winter_art.py` (`words`, `trophy`): `final`, `champions`, `versus`, `trophy.webp`. The existing pieces came out byte for byte the same.
 4. Bracket and champions: `services/s7/playoffs.py`. `bracket_image.render` asks it first (the group post after each result, `/tbracket`, stage posts); more than 4 rounds or 8 matches in a round keeps the plain picture. The champions card goes out in the chat where the final was played (`award.after_match`), or in the announcement group when the final was simulated or entered by hand (`tournament_watch._champions_post`). The award ceremony's own photos are unchanged.
 
-**Pending:** 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
+5. Match summary: `services/s7/summary.py` redrawn in the winter look with both innings as a 7 cut into their overs (brighter = more runs, snowflake = wicket). The overs travel in the summary payload as `over_by_over` (`cipl_summary_payload`, `tournament_simulation_cards.build`, an accepted keyword of `generate_match_summary`). Older matches, The Hundred and Super Overs have none and get a whole 7. It is now a JPEG, 2048 px wide.
+6. Portraits: the tournament page > Graphics lists the leading batters and bowlers without a photo, each linked to Players > Edit (`link.stars_without_photo`). The photos themselves are the owner's to upload.
+Also: the admin preview page shows nine cards at half size, and `python3 -m tools.s7_samples OUT` draws all of them.
 
-**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py tests/test_tournament_match_delivery.py`: all pass. `test_challenge_league_commands.py`: one failure (`test_picker_blocks_tick_the_rules_the_text_ticks`), also on the code before this work, checked in a `git worktree` of 490a612.
+**Pending:** nothing asked for. Not tried in real Telegram, on Render or on the live database. The milestone cards and the Stats HQ boards still wear the first, flatter ice look.
 
-**Exact next step:** item 5: redraw `services/s7/summary.py` on `services/s7/winter.py` with the two innings as two 7s side by side.
+**Tests:** see the wide run below. `test_challenge_league_commands.py`: one failure (`test_picker_blocks_tick_the_rules_the_text_ticks`) and `test_t20_championship.py`: four, all also on the code before this work, checked in a `git worktree` of 490a612.
+
+**Exact next step:** the owner looks at the samples; then, if wanted, redraw `services/s7/milestone.py` and `services/s7/table.py` on `services/s7/winter.py`.
 
 ## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
 

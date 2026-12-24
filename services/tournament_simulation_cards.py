@@ -35,7 +35,7 @@ def build(tour, fixture, first, second):
     if not isinstance(detail, dict) or not detail.get("simulated"):
         return None
     deliveries = detail.get("deliveries") or []
-    cards = []
+    cards, cut = [], {}
     report = [f"{tour.name} | Match {fixture.match_no or fixture.id}",
               "SIMULATED MATCH — conditional result, not a human-played match",
               f"{first.name} vs {second.name}", fixture.result_text or ""]
@@ -73,7 +73,12 @@ def build(tour, fixture, first, second):
             return None
         dismissals, fow, feed = {}, [], []
         running = legal = lost = 0
+        by_over = [[], []]
         for e in events:
+            if len(by_over[0]) <= legal // 6 and (legal < balls or not by_over[0]):
+                by_over[0].append(0); by_over[1].append(0)
+            by_over[0][-1] += int(e.get("team_runs") or 0)
+            by_over[1][-1] += int(bool(e.get("wicket")))
             label = f"{legal // 6}.{legal % 6 + 1}"
             running += int(e.get("team_runs") or 0)
             legal += int(bool(e.get("legal")))
@@ -112,6 +117,8 @@ def build(tour, fixture, first, second):
         bowling_payload = dict(common, **team_fields(bowl, bowls), opponent_name=bat.name,
             opp_score=runs, opp_wickets=wickets, opp_overs=overs(balls),
             bowlers_rows=bowling, fall_of_wickets=fow, is_first_innings=n == 1)
+        cut[f"inn{n}"] = by_over
+        bowling_payload.update(over_runs=by_over[0], over_wickets=by_over[1], overs_total=tour.overs)
         cards.extend([dict(card_type=sd.CARD_BATTING, innings=n, payload=batting_payload),
                       dict(card_type=sd.CARD_BOWLING, innings=n, payload=bowling_payload)])
         report.extend(["", f"INNINGS {n} | {bat.name} {runs}/{wickets} ({overs(balls)})",
@@ -134,7 +141,7 @@ def build(tour, fixture, first, second):
                 potm_player_id=player.get("player_id") if player else None)
     summary.update(common, pitch_type=pitch, conditions=chips,
                    potm_team=player.get("team_name") if player else None,
-                   tagline="SIMULATED MATCH")
+                   over_by_over=cut, tagline="SIMULATED MATCH")
     if player:
         parts = []
         if player["bat_balls"]:

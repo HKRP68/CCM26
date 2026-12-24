@@ -8254,6 +8254,9 @@ def cipl_summary_payload(state, result):
         "stadium": state.get("stadium"),
         "potm_name": potm_name,
         "pitch_type": state.get("pitch_type"),
+        "over_by_over": None if is_hundred else {
+            "inn1": [list(state.get("inn1_over_runs") or []), list(state.get("inn1_over_wkts") or [])],
+            "inn2": [list(state.get("over_runs") or []), list(state.get("over_wkts") or [])]},
         "potm_stats": potm_stats,
         "potm_team": with_bot_tag(state, potm_team),
         "top_per_team": {
