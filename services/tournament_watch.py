@@ -408,7 +408,24 @@ def _bracket_posts(session, tour, now, first_look):
         return []
     return [Post(chat_id=tour.announce_chat_id, kind="bracket", photo=png,
                  text=f"🏆 <b>{escape(tour.name or 'Tournament')}</b> — the playoff "
-                      f"bracket. Fixtures: {_fixtures_cmd(tour)}")]
+                      f"bracket. Fixtures: {_fixtures_cmd(tour)}")] + _champions_post(session, tour)
+
+
+def _champions_post(session, tour):
+    """A Season 7 title won without a match in the chat (simulated, entered by hand).
+
+    A played final posts its own card in the chat it was played in.
+    """
+    from services.s7 import playoffs
+    try:
+        final = next((fx for fx in reversed(playoffs.finals(session, tour.id))), None)
+        if final is None or (final.match_id and not final.is_simulated):
+            return []
+        made = playoffs.champions(session, tour)
+    except Exception:
+        logger.exception("champions card failed for tournament %s", tour.id)
+        return []
+    return [Post(chat_id=tour.announce_chat_id, kind="champions", photo=made[0], text=made[1])] if made else []
 
 
 def _ceremony_posts(session, tour, now, first_look):

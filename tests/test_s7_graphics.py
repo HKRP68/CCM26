@@ -557,3 +557,78 @@ def test_the_match_day_card_never_holds_up_the_toss(world, monkeypatch):
     link.forget()
     asyncio.run(matchday.before_toss(SimpleNamespace(bot=None), draft))
     assert len(sent) == 2
+
+
+# ── Playoffs ─────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def knockout(world):
+    """The seeded league with its last match simulated and the semi-finals drawn."""
+    from models import TournamentMatch
+    from services import knockout_service, tournament_service as TS
+    play = lambda stage: [TS.simulate_fixture(world.db, fx.id, "1") for fx in world.db.query(TournamentMatch).filter_by(
+        tournament_id=world.tour.id, stage=stage, status="scheduled").order_by(TournamentMatch.id).all()]
+    play("league")
+    if not world.tour.knockout_generated:
+        knockout_service.generate_knockout(world.db, world.tour.id)
+    world.db.commit()
+    world.play = play
+    return world
+
+
+def test_the_bracket_fills_in(knockout):
+    from services import bracket_image
+    from services.s7 import playoffs
+    view = playoffs.view_of(knockout.db, knockout.tour)
+    assert [len(column) for column in view["rounds"]] == [2, 1] and view["champion"] is None
+    assert all(who is None for who, *_ in view["rounds"][1][0]["sides"]) and not any(lit for *_, lit, _ in view["lines"])
+    assert sorted(slot for _, _, slot, _, _ in view["lines"]) == [0, 1]
+    assert size(bracket_image.render(knockout.db, knockout.tour))[0] == 2048
+    knockout.play("semifinal")
+    view = playoffs.view_of(knockout.db, knockout.tour)
+    winners = [who.name for match in view["rounds"][0] for who, _, _, won in match["sides"] if won]
+    assert sorted(winners) == sorted(who.name for who, *_ in view["rounds"][1][0]["sides"]) and all(lit for *_, lit, _ in view["lines"])
+    assert playoffs.champions(knockout.db, knockout.tour) is None
+    knockout.play("final")
+    view = playoffs.view_of(knockout.db, knockout.tour)
+    assert view["champion"].name in winners and size(bracket_image.render(knockout.db, knockout.tour))[0] == 2048
+
+
+def test_other_brackets_keep_the_plain_picture(knockout, monkeypatch):
+    from services import bracket_image
+    from services.s7 import playoffs
+    monkeypatch.setattr(playoffs, "MOST_IN_ROUND", 1)
+    size(bracket_image.render(knockout.db, knockout.tour), "PNG")
+    monkeypatch.undo()
+    knockout.tour.special_graphics_type = 3
+    size(bracket_image.render(knockout.db, knockout.tour), "PNG")
+
+
+def test_the_champions_card_tells_their_season(knockout, monkeypatch):
+    from models import TournamentMatch, TournamentPlayerStats
+    from services import scorecard_delivery as sd, tournament_service, tournament_watch as watch
+    from services.s7 import playoffs
+    knockout.play("semifinal")
+    knockout.tour.announce_chat_id = -77
+    watch.tick(knockout.db, knockout.tour)              # the first look is silent
+    knockout.play("final")
+    team = tournament_service.tournament_champion(knockout.db, knockout.tour.id)
+    view = playoffs.champions_view(knockout.db, knockout.tour)
+    assert view["who"].name == team.name and view["tiles"][0][1].endswith("played")
+    most = max(p.bat_runs for p in knockout.db.query(TournamentPlayerStats).filter_by(tournament_id=knockout.tour.id, team_name=team.name))
+    assert ("MOST RUNS", f"{most} RUNS") in [(title, value) for title, _, value in view["tiles"]]
+    posts = {p.kind: p for p in watch.tick(knockout.db, knockout.tour)}
+    assert team.name in posts["champions"].text and size(posts["champions"].photo)[0] == 2048 and posts["bracket"].photo
+    # A final played in the chat posts its card there instead.
+    final = knockout.db.query(TournamentMatch).filter_by(tournament_id=knockout.tour.id, stage="final").one()
+    final.match_id, final.is_simulated = knockout.db.query(TournamentMatch).filter(TournamentMatch.match_id.isnot(None)).first().match_id, False
+    knockout.db.query(TournamentMatch).filter(TournamentMatch.id != final.id, TournamentMatch.match_id == final.match_id).update({"match_id": None})
+    knockout.db.commit()
+    assert watch._champions_post(knockout.db, knockout.tour) == []
+    sent = []
+
+    async def send(bot, chat_id, photo, caption=None, **kw):
+        sent.append((chat_id, caption))
+    monkeypatch.setattr(sd, "send_photo_with_retry", send)
+    asyncio.run(playoffs.announce(None, -5, final.match_id))
+    assert sent and sent[0][0] == -5 and team.name in sent[0][1]

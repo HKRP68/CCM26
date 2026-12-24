@@ -116,11 +116,16 @@ async def announce(bot, chat_id, state, result, best):
 
 
 async def after_match(bot, chat_id, state, result, best):
-    """The award, then both innings' scorecards. False when no S7 award went out."""
-    from services.s7 import scorecard
+    """The award, both innings' scorecards and, after the final, the champions. False when no S7 award went out."""
+    from services.s7 import playoffs, scorecard
     awarded = await announce(bot, chat_id, state, result, best)
     try:
         await scorecard.announce(bot, chat_id, state)
     except Exception:
         logger.exception("S7 scorecards failed for match %s", state.get("match_id"))
+    if state.get("tournament_id"):
+        try:
+            await playoffs.announce(bot, chat_id, state["match_id"])
+        except Exception:
+            logger.exception("S7 champions card failed for match %s", state.get("match_id"))
     return awarded

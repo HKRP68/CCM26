@@ -8,12 +8,13 @@
 - Both go out from `award.after_match`, called by `tournament_match_delivery.py` ("extras"), `handlers/cipl_play.py` and `handlers/super_over.py`.
 3. Match-day card: `services/s7/matchday.py`, posted by `handlers/challenge.py` (`_after_pitch_selected`) above the toss. The toss waits at most 4 seconds for it. It is removed again if the match is called off (`draft["matchday_msg_id"]`). The final has its own drawing with a frozen cup.
 - New ice pieces from `tools/s7_winter_art.py` (`words`, `trophy`): `final`, `champions`, `versus`, `trophy.webp`. The existing pieces came out byte for byte the same.
+4. Bracket and champions: `services/s7/playoffs.py`. `bracket_image.render` asks it first (the group post after each result, `/tbracket`, stage posts); more than 4 rounds or 8 matches in a round keeps the plain picture. The champions card goes out in the chat where the final was played (`award.after_match`), or in the announcement group when the final was simulated or entered by hand (`tournament_watch._champions_post`). The award ceremony's own photos are unchanged.
 
-**Pending:** 4 bracket, final and champions, 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
+**Pending:** 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
 
 **Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py tests/test_tournament_match_delivery.py`: all pass. `test_challenge_league_commands.py`: one failure (`test_picker_blocks_tick_the_rules_the_text_ticks`), also on the code before this work, checked in a `git worktree` of 490a612.
 
-**Exact next step:** item 4. `services/bracket_image.render(session, tour)` is the one place that draws the bracket (used by `tournament_watch._bracket_posts`, `/tbracket`, `tournament_studio`); hand Season 7 tournaments to a new `services/s7/playoffs.py` there, and post a champions card after the final.
+**Exact next step:** item 5: redraw `services/s7/summary.py` on `services/s7/winter.py` with the two innings as two 7s side by side.
 
 ## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
 
