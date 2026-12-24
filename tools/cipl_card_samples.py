@@ -90,6 +90,9 @@ def samples(seed):
 def main(out, seed=6):
     folder = Path(out)
     folder.mkdir(parents=True, exist_ok=True)
+    # A run can skip a picture; do not leave another match's in its place.
+    for name in ("1-first-ball", "2-first-innings", "3-innings-card", "4-chase", "5-last-over"):
+        (folder / f"{name}.png").unlink(missing_ok=True)
     for name, image in samples(int(seed)):
         image.save(folder / f"{name}.png")
 

@@ -263,11 +263,16 @@ def get_threetc_graphic_card():
     return _picture_switch(_THREETC_CARD_CACHE, "threetc_graphic_card")
 
 
-def get_cipl_graphic_card(chat_id):
-    """Whether league match cards in this chat carry the picture."""
-    on = _picture_switch(_CIPL_CARD_CACHE, "cipl_graphic_card", chats="cipl_graphic_chats")
+def get_cipl_graphic_card(chat_id, *, read=True):
+    """Whether league match cards in this chat carry the picture.
+
+    ``read=False`` answers from the last reading and never touches the
+    database, so it is safe on the event loop. Never read yet means no.
+    """
+    if read:
+        _picture_switch(_CIPL_CARD_CACHE, "cipl_graphic_card", chats="cipl_graphic_chats")
     chats = _CIPL_CARD_CACHE["chats"]
-    return on and (not chats or str(chat_id) in chats)
+    return bool(_CIPL_CARD_CACHE["on"]) and (not chats or str(chat_id) in chats)
 
 
 def _picture_switch(cache, key, chats=None):

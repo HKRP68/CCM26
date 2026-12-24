@@ -50,7 +50,7 @@ def decoded(url):
 @pytest.fixture(autouse=True)
 def on(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "1:test")
-    monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id: True)
+    monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id, read=True: True)
     monkeypatch.setattr(card, "prepare", lambda state: None)
     monkeypatch.setattr(ispl_card_image, "_refused", {})
     monkeypatch.setattr(card, "_sides", {})
@@ -209,7 +209,7 @@ def test_a_teams_own_colour_and_logo_are_used(monkeypatch):
     from services import card_identity
     monkeypatch.undo()
     monkeypatch.setenv("BOT_TOKEN", "1:test")
-    monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id: True)
+    monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id, read=True: True)
     monkeypatch.setattr(card, "_sides", {})
     monkeypatch.setattr(card, "_logos", {})
     reads, closed = [], []
@@ -275,7 +275,7 @@ def test_the_text_card_when_there_is_no_picture(live, monkeypatch, why):
     state = build(is_letsplay=why == "mode")
     bowl(state, 1)
     if why == "off":
-        monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id: False)
+        monkeypatch.setattr(config_service, "get_cipl_graphic_card", lambda chat_id, read=True: False)
     if why == "broken":
         monkeypatch.setattr(card, "live_view", lambda *a, **k: 1 / 0)
     blocks = cp._approach_card_blocks(state, turn="bowler")
@@ -289,6 +289,38 @@ def test_slow_team_colours_do_not_hold_up_the_match(live, monkeypatch):
     state = build()
     asyncio.run(cp._prompt_bowler(live.ctx, MID, state, first=False))
     assert len(live.bot.uploads) == 1
+
+
+@pytest.mark.parametrize("known, pictures", [(None, 0), (True, 1)])
+def test_a_stuck_database_never_holds_the_event_loop(live, monkeypatch, known, pictures):
+    """The settings read hangs: it is waited for off the loop, once, then the
+    switch stays as it was last known."""
+    import threading
+    monkeypatch.undo()
+    monkeypatch.setenv("BOT_TOKEN", "1:test")
+    for name in ("_arm_timer", "_cancel_timer", "_miniapp_row"):
+        monkeypatch.setattr(cp, name, lambda *a, **k: None)
+    monkeypatch.setattr(cp, "_ss", lambda *a, **k: asyncio.sleep(0))
+    monkeypatch.setattr(config_service, "_CIPL_CARD_CACHE",
+                        {"on": known, "chats": frozenset(), "loaded_at": float("-inf")})
+    release, readers = threading.Event(), []
+
+    def stuck(**kw):
+        readers.append(threading.current_thread())
+        release.wait(20)
+        raise RuntimeError("database away")
+    monkeypatch.setattr(config_service, "_refresh", stuck)
+    wait_for = asyncio.wait_for
+    monkeypatch.setattr(cp.asyncio, "wait_for", lambda job, timeout: wait_for(job, min(timeout, 0.2)))
+
+    async def play():
+        try:
+            await cp._prompt_bowler(live.ctx, MID, build(), first=False)
+        finally:
+            release.set()
+    asyncio.run(play())
+    assert readers and threading.main_thread() not in readers
+    assert len(live.bot.uploads) == pictures and live.bot.calls
 
 
 def test_the_bot_captains_card_and_the_batting_pick_share_a_picture(live, monkeypatch):
