@@ -16,13 +16,13 @@
 - `tests/test_cipl_card_image.py` (new).
 
 **Tests**
-- `DATABASE_URL=sqlite:////tmp/x.db python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_card_image.py`: 37 passed; `test_ispl_card_image.py` 28 and `test_threetc_card_image.py` 22 passed after the review fixes.
+- `DATABASE_URL=sqlite:////tmp/x.db python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_card_image.py`: 39 passed; `test_ispl_card_image.py`, `test_threetc_card_image.py`, `test_scorecard_themes.py` and `test_match_stall_recovery.py` also pass after the review fixes.
 - 164 related test files, each run alone, on untouched code and on this change (4713 passed on this change). No new failures: 16 files fail both times for older reasons (among them `test_innings_break_messages.py`, whose fake context has no `bot_data`; the new tests cover the break).
 - Three tests depend on chance and differed between the runs: `test_ispl_street_engine.py::...test_ai_captain_weighs_the_street_engine` (repeated alone: failed 1 of 12 on untouched code, 3 of 12 here; nothing it uses was changed), `test_cdraft.py::...test_the_backstop_still_frees_an_abandoned_lobby` and `test_match_streak_stats.py::test_second_match_same_day_does_not_double_count` (failed only on the untouched code).
 - A whole 20-over match through the real prompts with a stand-in Telegram: 120 cards, 120 pictures of about 246 KB, 0.14 s each.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker` and `pip install "pytest-asyncio<1"`.
 
-**After review (PR #685, CodeRabbit):** a chase that outlasts an all-out first innings is compared with that innings' total, not its last full over; a batter never needed after a last-ball wicket is under "did not bat"; the sample tool skips the chase picture once the chase is over. Its fourth comment (batting order after the break) was about code already removed.
+**After review (PR #685, CodeRabbit):** a chase that outlasts an all-out first innings is compared with that innings' total, not its last full over; a batter never needed after a last-ball wicket is under "did not bat"; the sample tool skips the chase picture once the chase is over. Its fourth comment (batting order after the break) was about code already removed. Second pass: only `prepare`, in a worker thread, reads the switch (`get_cipl_graphic_card(chat, read=True)`); building a card uses the last reading, so a slow database cannot hold up the bot.
 
 **Known limits:** not tried in a real Telegram chat or against the live database; real team logos have not been seen on the board. The bar changes with each pick, so a match uploads about three pictures an over (ISPL and 3TC: one). A bot match's bot-bowler card and the batting pick share one. If that is slow, pass `turn=None` and rely on the text mention. The end-of-match scorecards are unchanged. Names in scripts the fonts lack show as "Batter" / "Bowler".
 

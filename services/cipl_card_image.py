@@ -69,12 +69,16 @@ def applies(state):
                 "official_event", "t20_championship", "standalone_super_over")))
 
 
-def wanted(state):
-    """Whether this match's cards lead with a picture right now."""
+def wanted(state, *, read=False):
+    """Whether this match's cards lead with a picture right now.
+
+    Only ``prepare`` reads the switch: a card is built on the event loop, where
+    a slow database would hold up every other match.
+    """
     if not applies(state):
         return False
     from services.config_service import get_cipl_graphic_card
-    return get_cipl_graphic_card(state.get("chat_id"))
+    return get_cipl_graphic_card(state.get("chat_id"), read=read)
 
 
 _sides = {}         # side -> (when to read it again, colour, team id of its logo)
@@ -88,8 +92,9 @@ def _side(state, which):
 
 
 def prepare(state):
-    """Read both sides' colours and logos. Blocking, so call it in a thread."""
-    if not wanted(state):
+    """Read the switch and both sides' colours and logos. Blocking, so call it
+    in a thread."""
+    if not wanted(state, read=True):
         return
     from database import get_session
     from services.card_identity import _challenge_team, normalise_hex

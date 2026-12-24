@@ -6686,14 +6686,14 @@ def _cipl_picture_url(state, turn=None):
 
 
 async def _ready_cipl_picture(state):
-    """Read the sides' colours and logos before their scoreboard is built."""
+    """Read the switch and the sides' colours before their scoreboard is built."""
     from services import cipl_card_image
     if not cipl_card_image.applies(state):
         return
     try:
         await asyncio.wait_for(asyncio.to_thread(cipl_card_image.prepare, state), timeout=3)
     except Exception:
-        # The picture is still drawn, in the default colours.
+        # The switch stays as last read, and the colours too.
         logger.warning("cipl: team colours not read for match %s", state.get("match_id"), exc_info=True)
 
 
