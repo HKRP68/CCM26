@@ -3945,6 +3945,10 @@ async def _resume_locked(context, mid, only_if_stalled=False, allow_quarantined=
             status = await asyncio.to_thread(_match_row_status, mid)
             if status != "completed" or not await asyncio.to_thread(has_final_card, mid):
                 return False  # preserve evidence for admin recovery
+        elif status == "completed":
+            from services.match_webapp_service import recover_casual_final_scorecard
+            if not await asyncio.to_thread(recover_casual_final_scorecard, mid, state):
+                return False  # keep the checkpoint for a later retry
         # Finished match whose cleanup didn't land — clear it so /rcl stops
         # finding the corpse (and can never re-prompt an over on it).
         cleanup_state(context, mid)
@@ -4041,6 +4045,10 @@ async def _resume_finished_innings(context, mid, state, *, settled_status=None):
                     f"Final innings saved, but official result is not verified. "
                     f"Ask a bot admin to use /recovermatch {mid}.")
                 return True  # preserve the only surviving final innings
+        elif status == "completed":
+            from services.match_webapp_service import recover_casual_final_scorecard
+            if not await asyncio.to_thread(recover_casual_final_scorecard, mid, state):
+                return False  # never discard the only copy of the played innings
         logger.info("cipl resume: match %s already %s — clearing stale state",
                     mid, status)
         try:
@@ -7241,12 +7249,15 @@ async def _complete_match(context, mid, state, *, recovery=False):
         except Exception:
             logger.exception("cipl early result message failed for match %s", mid)
 
+    casual_card_committed = False
+
     # Persist career stats + finalize the Match row. This is a batch of blocking
     # DB work (stat persistence, Match update, reward payout, scorecard snapshot,
     # tournament recording) — run it all in a worker thread so completing one
     # Challenge League match doesn't freeze the event loop (and every other
     # user's command/button) for the duration of the commit.
     def _finalize_match_db():
+        nonlocal casual_card_committed
         # Per-over Win/Loss prize handed out below (None on a tie / award failure).
         prize = None
         # Injury news for the chat card, rendered while the session is open.
@@ -7479,7 +7490,31 @@ async def _complete_match(context, mid, state, *, recovery=False):
                 if live_row:
                     live_row.next_action = A_COMPLETED
                     live_row.version = (live_row.version or 0) + 1
+            save_casual_card = bool(
+                match and state.get("mode") == "cipl_approach"
+                and not state.get("tournament_id")
+            )
+            if save_casual_card:
+                # The Mini App card is durable result data, not a Telegram
+                # artifact. Save it before settling or dropping the terminal
+                # state so a failed snapshot can retry the same transaction.
+                from services.match_webapp_service import save_final_scorecard
+                final_state = copy.deepcopy(state)
+                try:
+                    final_potm = _cipl_calc_potm(
+                        final_state, None if result["tie"] else result.get("winner"))
+                except Exception:
+                    logger.exception("cipl archive POTM failed for match %s", mid)
+                    final_potm = None
+                final_text = ("Match Tied" if result["tie"] else
+                              f"{result['winner']} beat {result['loser']} by "
+                              f"{result['margin']} {result['margin_type']}")
+                if not save_final_scorecard(session, mid, result_text=final_text,
+                                            potm=final_potm, arena_state=final_state,
+                                            archive=False):
+                    raise RuntimeError(f"Final scorecard missing for match {mid}")
             session.commit()
+            casual_card_committed = save_casual_card
             if reset_attempt:
                 # The original game is now casual; never send it through the
                 # fixture-only delivery worker or attempt tournament recovery.
@@ -7607,8 +7642,8 @@ async def _complete_match(context, mid, state, *, recovery=False):
             except Exception:
                 logger.exception("cipl result message failed for match %s", mid)
 
-    # Save the durable final scorecard off-loop, retaining the main loop for
-    # its best-effort text archive upload.
+    # Archive the committed scorecard, retaining the main loop for Telegram.
+    # Older completion paths may still require the legacy late snapshot.
     archive_loop = asyncio.get_running_loop()
     try:
         if result["tie"]:
@@ -7629,12 +7664,12 @@ async def _complete_match(context, mid, state, *, recovery=False):
         def snapshot():
             sc_session = get_session()
             try:
-                if state.get("tournament_id"):
+                if state.get("tournament_id") or casual_card_committed:
                     from services.match_webapp_service import load_final_scorecard, _archive_text_scorecard
                     card = load_final_scorecard(sc_session, mid)
                     if not card:
                         raise RuntimeError(f"No committed scorecard for match {mid}")
-                    if not recovery:
+                    if not recovery or casual_card_committed:
                         _archive_text_scorecard(mid, card["innings"], result_text,
                                                 potm=archive_potm, archive_loop=archive_loop,
                                                 state=state)

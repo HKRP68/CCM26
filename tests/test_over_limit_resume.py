@@ -164,6 +164,7 @@ class ResumeGuardTests(unittest.TestCase):
                 mock.patch.object(cp, "_prompt_bat_approach", _prompt_bat_app), \
                 mock.patch.object(cp, "_innings_break", _brk), \
                 mock.patch.object(cp, "_complete_match", _cmp), \
+                mock.patch("services.match_webapp_service.recover_casual_final_scorecard", return_value=True), \
                 mock.patch.object(cp, "_match_row_status", lambda mid: match_status), \
                 mock.patch.object(cp, "cleanup_state",
                                   lambda *a, **k: calls.__setitem__(
