@@ -520,6 +520,9 @@ def jpeg_for(token):
     if view.get("m") == "threetc":      # 3TC shares the link, not the drawing
         from services import threetc_card_image
         return threetc_card_image.jpeg(view)
+    if view.get("m") == "cipl":         # nor do the league matches
+        from services import cipl_card_image
+        return cipl_card_image.jpeg(view)
     return jpeg(view) if view.get("v") == VERSION else None
 
 

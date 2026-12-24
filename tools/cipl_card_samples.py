@@ -66,10 +66,9 @@ def live(state, turn):
         pick_bowler(state)
     ahead = score_projection.project_first_innings(state) or {}
     random.setstate(held)
-    par, _ = score_projection._calibrated_par_total(state)
     return card.render_live(card.live_view(
         state, turn, colours=colours(state), win=score_projection.chase_win_chance(state),
-        projected=ahead.get("expected"), par=round(par) if par and state["innings"] == 1 else None))
+        projected=ahead.get("expected"), par=score_projection.pitch_par(state)))
 
 
 def samples(seed):

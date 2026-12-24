@@ -1122,6 +1122,8 @@ def _migrate_add_columns():
         "wpm_result_cards": "VARCHAR(120) DEFAULT 'summary'",
         "ispl_graphic_card": "BOOLEAN DEFAULT FALSE",
         "threetc_graphic_card": "BOOLEAN DEFAULT TRUE",
+        "cipl_graphic_card": "BOOLEAN DEFAULT FALSE",
+        "cipl_graphic_chats": "TEXT",
         # Maintenance mode
         "is_maintenance": "BOOLEAN DEFAULT FALSE",
         "maintenance_message": "TEXT",

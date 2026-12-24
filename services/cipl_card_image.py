@@ -1,23 +1,32 @@
 """The CIPL scoreboards: the match laid out on its own cricket ground.
 
-DESIGN SAMPLE: nothing in the bot uses this yet. ``tools/cipl_card_samples.py``
-plays matches through the real engine and draws them.
+Two pictures: the board that leads the over-by-over card of a league match, and
+the card for a finished innings at the break. ``applies`` says which matches get
+them. ``tools/cipl_card_samples.py`` plays a match and draws them.
 
 The live board is a ground seen from above. The match's own pitch runs down the
 middle, looking like the surface it is, with the last over's balls lying on it.
-Batters stand on one side and bowlers on the other. ``render_innings`` is the
-card for a finished innings, with each batter's stay drawn against the overs.
+Batters stand on one side and bowlers on the other. The innings card draws each
+batter's stay against the overs.
 
 ``live_view`` and ``innings_view`` reduce a match state to plain values;
-``render_live`` and ``render_innings`` draw them.
+``render_live`` and ``render_innings`` draw them. Signing, upload and the link
+are ``services/ispl_card_image.py``'s; it hands a view marked ``"m": "cipl"``
+back here to be drawn. A side's colour and logo come from the database, so
+``prepare`` looks them up off the event loop before a card is built.
 """
 
+import io
+import logging
 import random
+import time
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+logger = logging.getLogger(__name__)
 
 FONTS = Path(__file__).resolve().parents[1] / "assets" / "fonts"
 WIDTH = 1280
@@ -33,6 +42,151 @@ SURFACES = {"Dusty": ((184, 142, 96), 17, 16, 0), "Green": ((150, 160, 98), 11, 
             "Even": ((192, 168, 122), 8, 4, .1), "Hard": ((206, 182, 136), 6, 2, 0),
             "Flat": ((214, 192, 148), 4, 0, 0), "Dead": ((206, 194, 166), 4, 0, 0)}
 BOWLER, PLAN, BAT = "bowler", "plan", "bat"
+MODE, LIVE, INNINGS = "cipl", "live", "innings"
+#: Bumped when the drawing changes, so Telegram does not reuse an old picture.
+VERSION = 1
+#: Matches longer than this keep the text card for now.
+MOST_OVERS = 20
+#: How long a side's colour and logo are kept before they are read again.
+KEEP_SECONDS = 600
+
+
+# ── Which matches, and whose colours ─────────────────────────────────────
+
+def applies(state):
+    """Whether this is a league match the board is made for.
+
+    Friendly league matches of up to 20 overs, against a player or the bot.
+    ISPL, 3TC and Tests have looks of their own. Tournaments, ODIs, The Hundred,
+    Lets Play, drafted squads and matches played in the Mini App still use the
+    text card.
+    """
+    return (bool(state) and state.get("mode") == "cipl_approach" and bool(state.get("league_key"))
+            and state.get("play_mode") != "app" and state.get("ball_format", "T20") == "T20"
+            and int(state.get("overs") or 20) <= MOST_OVERS
+            and not any(state.get(key) for key in (
+                "ispl", "threetc", "threetc_board", "mtest", "is_letsplay", "mode_name", "tournament_id",
+                "official_event", "t20_championship", "standalone_super_over")))
+
+
+def wanted(state):
+    """Whether this match's cards lead with a picture right now."""
+    if not applies(state):
+        return False
+    from services.config_service import get_cipl_graphic_card
+    return get_cipl_graphic_card(state.get("chat_id"))
+
+
+_sides = {}         # side -> (when to read it again, colour, team id of its logo)
+
+
+def _side(state, which):
+    user = state.get(f"{which}_team_id")
+    pinned = state.get("challenge_team_by_user") or {}
+    return (int(pinned.get(str(user)) or pinned.get(user) or 0), str(state.get("league_key") or ""),
+            str(state.get(f"{which}_team_name") or ""))
+
+
+def prepare(state):
+    """Read both sides' colours and logos. Blocking, so call it in a thread."""
+    if not wanted(state):
+        return
+    from database import get_session
+    from services.card_identity import _challenge_team, normalise_hex
+    now = time.monotonic()
+    stale = [side for side in {_side(state, "bat"), _side(state, "bowl")}
+             if _sides.get(side, (0,))[0] <= now]
+    if not stale:
+        return
+    session = get_session()
+    try:
+        for side in stale:
+            team, league, name = side
+            row = _challenge_team(session, name, league, challenge_team_id=team or None)
+            _sides[side] = (now + KEEP_SECONDS, normalise_hex(getattr(row, "primary_color", None)),
+                            row.id if row is not None and row.logo_url else 0)
+    finally:
+        session.close()
+    if len(_sides) > 500:
+        for side in [key for key, held in _sides.items() if held[0] <= now]:
+            del _sides[side]
+
+
+def _identity(state):
+    """``(colours, logo ids)``, batting side first, from what ``prepare`` read."""
+    from services.ispl_card_image import DEFAULT_COLOURS, TEAM_COLOURS
+    held = [_sides.get(_side(state, which), (0, None, 0)) for which in ("bat", "bowl")]
+    # A side with no colour keeps the same one when the teams change over.
+    first = 0 if int(state.get("innings") or 1) == 1 else 1
+    colours = [own or TEAM_COLOURS.get(state.get(f"{which}_team_emoji")) or DEFAULT_COLOURS[(first + i) % 2]
+               for i, (which, (_, own, _)) in enumerate(zip(("bat", "bowl"), held))]
+    return colours, [logo for _, _, logo in held]
+
+
+_logos = {}         # team id -> (when to read it again, image or None)
+
+
+def _logo(team_id):
+    """A league team's logo, or None. Blocking."""
+    now = time.monotonic()
+    if not team_id:
+        return None
+    if _logos.get(team_id, (0,))[0] <= now:
+        image = None
+        try:
+            from database import get_session
+            from services.card_identity import event_logo_png
+            session = get_session()
+            try:
+                data = event_logo_png(session, challenge_team_id=team_id)
+            finally:
+                session.close()
+            if data:
+                image = Image.open(io.BytesIO(data)).convert("RGBA")
+                image.thumbnail((256, 256), Image.LANCZOS)
+        except Exception:
+            logger.warning("logo of team %s could not be drawn", team_id, exc_info=True)
+        if len(_logos) > 200:
+            _logos.clear()
+        _logos[team_id] = (now + KEEP_SECONDS, image)
+    return _logos[team_id][1]
+
+
+def _picture(state, build):
+    from services.ispl_card_image import link
+    try:
+        if not wanted(state):
+            return None
+        colours, logos = _identity(state)
+        return link({**build(colours), "m": MODE, "v": VERSION, "lg": logos})
+    except Exception:
+        logger.exception("CIPL card picture skipped")
+        return None
+
+
+def picture_url(state, turn=None):
+    """The link naming this over's board, or None to use the plain card."""
+    def build(colours):
+        from services import score_projection
+        ahead = score_projection.project_first_innings(state) or {}
+        return {**live_view(state, turn, colours=colours, win=score_projection.chase_win_chance(state),
+                            projected=ahead.get("expected"), par=score_projection.pitch_par(state)), "is": LIVE}
+    return _picture(state, build)
+
+
+def break_url(state):
+    """The link naming the innings that just ended. ``state`` is still in it."""
+    return _picture(state, lambda colours: {**innings_view(state, colours=colours, title="1st innings"),
+                                            "is": INNINGS})
+
+
+def jpeg(view):
+    if view.get("v") != VERSION:
+        return None
+    logos = [_logo(team) for team in view.get("lg") or (0, 0)]
+    out = io.BytesIO()
+    (render_innings if view.get("is") == INNINGS else render_live)(view, logos).save(out, "JPEG", quality=84)
+    return out.getvalue()
 
 
 # ── What the pictures show ───────────────────────────────────────────────
@@ -46,29 +200,43 @@ def _overs(balls):
     return f"{balls // 6}.{balls % 6}" if balls % 6 else str(balls // 6)
 
 
+def _mark(mark):
+    """A ball as the board writes it: extras without their emoji."""
+    from engine.delivery_extras import extra_kind
+    mark, kind = str(mark), extra_kind(mark)
+    if not kind:
+        return mark
+    runs = "".join(ch for ch in mark if ch.isdigit())
+    return ("" if runs in ("", "1") else runs) + kind + ("+W" if mark.endswith("+W") else "")
+
+
 def _batter(state, player):
-    from services import cipl_match as cm
+    from services import cipl_match as cm, impact_player
     row = (state.get("bat_stats") or {}).get(str(player["roster_id"])) or {}
-    return {"n": _latin(player.get("name"), "Batter"), "r": int(row.get("runs") or 0),
+    return {"n": _latin(impact_player.display_name(player), "Batter"), "r": int(row.get("runs") or 0),
             "b": int(row.get("balls") or 0), "4": int(row.get("fours") or 0), "6": int(row.get("sixes") or 0),
             "rt": int(cm.display_rating(player, "bat_rating") or 0)}
 
 
 def _bowler(state, player):
-    from services import cipl_match as cm
+    from services import cipl_match as cm, impact_player
     row = (state.get("bowl_stats") or {}).get(str(player["roster_id"])) or {}
-    return {"n": _latin(player.get("name"), "Bowler"), "w": int(row.get("wickets") or 0),
+    return {"n": _latin(impact_player.display_name(player), "Bowler"), "w": int(row.get("wickets") or 0),
             "r": int(row.get("runs") or 0), "b": int(row.get("balls") or 0), "d": int(row.get("dots") or 0),
             "rt": int(cm.display_rating(player, "bowl_rating") or 0)}
 
 
 def live_view(state, turn, *, colours, title="", win=None, projected=None, par=None):
-    """The drawn values before an over. ``turn`` is whose pick is being asked."""
+    """The drawn values before an over. ``turn`` is the pick being asked, if any."""
     from services import cipl_match as cm, score_projection
     order, over, overs = state["batting_order"], int(state["current_over"]), int(state["overs"])
     attack = {str(p["roster_id"]): p for p in state["bowl_xi"]}
-    current, last = state.get("current_bowler"), state.get("prev_bowler_rid")
-    used = [str(e["roster_id"]) for e in ([current] if current and turn != BOWLER else [])]
+    # Until this over's bowler is picked, the last one to bowl is still in state.
+    current = state.get("current_bowler") if turn in (PLAN, BAT) else None
+    last, used = state.get("prev_bowler_rid"), []
+    if current:
+        attack[str(current["roster_id"])] = current
+        used.append(str(current["roster_id"]))
     if last is not None and str(last) not in used:
         used.append(str(last))
     rest = sorted((r for r, s in state["bowl_stats"].items() if s.get("balls") and r not in used),
@@ -82,11 +250,12 @@ def live_view(state, turn, *, colours, title="", win=None, projected=None, par=N
         "s": [int(state["total_runs"]), int(state["total_wickets"])],
         "tag": "Last over" if over == overs else "Powerplay" if phase == "powerplay" else "Death overs"
                if phase == "death" else "",
-        "bat": [_batter(state, order[state["striker_idx"]]), _batter(state, order[state["non_striker_idx"]])],
+        "bat": [_batter(state, order[state[end]]) for end in
+                (("striker_idx",) if state.get("last_man") else ("striker_idx", "non_striker_idx"))],
         "ps": [int(state.get("partnership_runs") or 0), int(state.get("partnership_balls") or 0)],
-        "bowl": [_bowler(state, attack[r]) for r in used], "now": bool(current) and turn != BOWLER,
+        "bowl": [_bowler(state, attack[r]) for r in used], "now": bool(current),
         "pitch": state.get("pitch_type") or "Even", "x": int(state.get("extras_total") or 0),
-        "l": [str(x) for x in state.get("last_over_timeline") or []][:12] if state["over_runs"] else [],
+        "l": [_mark(x) for x in state.get("last_over_timeline") or []][:12] if state["over_runs"] else [],
         "or": [int(x) for x in state["over_runs"]], "ow": [int(x) for x in state["over_wkts"]],
         "crr": f"{cm.current_run_rate(state):.2f}", "w": win, "p": projected, "par": par,
         "out": None, "c": None, "gor": None,
@@ -105,24 +274,20 @@ def live_view(state, turn, *, colours, title="", win=None, projected=None, par=N
     return view
 
 
-def innings_view(state, *, colours, title="", first=False):
-    """The finished innings: every batter's stay, and the bowling."""
+def innings_view(state, *, colours, title=""):
+    """An innings just finished: every batter's stay, and the bowling."""
     from services import cipl_match as cm
-    key = "inn1_" if first else ""
-    order = state[f"{key}bat_xi"] if first else state["batting_order"]
-    bats, bowls = state[f"{key}bat_stats"], state[f"{key}bowl_stats"]
-    fow = {name: str(when) for _, _, name, when in state[f"{key}fow"]}
-    total = int(state["inn1_runs"] if first else state["total_runs"])
-    wickets = int(state["inn1_wickets"] if first else state["total_wickets"])
-    overs = str(state["inn1_overs"] if first else cm.format_overs(state)).split("/")[0]
-    side, other = (("inn1_bat_team", "inn1_bowl_team") if first else ("bat_team_name", "bowl_team_name"))
+    order, bats, bowls = state["batting_order"], state["bat_stats"], state["bowl_stats"]
+    fow = {name: str(when) for _, _, name, when in state["fow"]}
+    total, wickets = int(state["total_runs"]), int(state["total_wickets"])
+    overs = str(cm.format_overs(state))
 
     def ball(when):
         whole, _, part = when.partition(".")
         return int(whole) * 6 + int(part or 0)
     end, ins, rows, waiting = ball(overs), [0, 0], [], []
     for player in order:
-        row = bats[str(player["roster_id"])]
+        row = bats.get(str(player["roster_id"])) or {}
         if not (row.get("balls") or row.get("out") or len(rows) < min(len(order), wickets + 2)):
             waiting.append(_latin(player["name"]))
             continue
@@ -130,17 +295,18 @@ def innings_view(state, *, colours, title="", first=False):
         came = ins.pop(0) if ins else end
         left = ball(fow[player["name"]]) if player["name"] in fow else end
         ins = sorted(ins + [left])
-        rows.append({**_batter({"bat_stats": bats}, player), "in": came, "to": left,
+        rows.append({**_batter(state, player), "in": came, "to": left,
                      "how": _latin(row.get("dismissal") or row.get("how_out"), "out") if row.get("out") else None})
-    attack = [_bowler({"bowl_stats": bowls}, p) for p in state[f"{key}bowl_xi"]
-              if bowls[str(p["roster_id"])].get("balls")]
+    attack = [_bowler(state, p) for p in state["bowl_xi"]
+              if (bowls.get(str(p["roster_id"])) or {}).get("balls")]
     attack.sort(key=lambda b: (-b["w"], b["r"] / b["b"]))
     extras = total - sum(r["r"] for r in rows)
-    codes = (state["bowl_team_code"], state["bat_team_code"]) if first and state["innings"] == 2 else (
-        state["bat_team_code"], state["bowl_team_code"])
-    return {"t": title, "colours": colours, "a": [codes[0], _latin(state[side])], "b": [codes[1], _latin(state[other])],
+    return {"t": title, "colours": colours,
+            "a": [_latin(state["bat_team_code"], "BAT"), _latin(state["bat_team_name"], "Batting side")],
+            "b": [_latin(state["bowl_team_code"], "BOWL"), _latin(state["bowl_team_name"], "Bowling side")],
+            "all": wickets >= int(state.get("wicket_limit") or 10),
             "s": [total, wickets], "ov": overs, "n": int(state["overs"]), "rows": rows, "dnb": waiting,
-            "bowl": attack[:6], "x": extras, "rr": f"{total / end * 6:.2f}" if end else "0.00"}
+            "bowl": attack[:8], "x": extras, "rr": f"{total / end * 6:.2f}" if end else "0.00"}
 
 
 # ── Pieces ───────────────────────────────────────────────────────────────
@@ -309,15 +475,14 @@ def _balls(image, balls, x, top, bottom):
     size, sway = (76, 50) if rows <= 6 else (max(48, 76 - (rows - 6) * 5), 54)
     spots = [(x + (-sway if i % 2 == 0 else sway), top + step * (i + .5)) for i in range(n)]
     for (cx, cy), ball in zip(spots, balls):
-        low = ball.lower()
-        out = "w" in low and not low.startswith("wd") or low.endswith("+w")
+        out = ball == "W" or ball.endswith("+W")
         colour = (RED if out else BLUE if ball == "4" else PURPLE if ball == "6" else
                   (72, 80, 84) if ball == "0" else (242, 240, 232))
         shadow = Image.new("L", (size + 40, size + 40), 0)
         ImageDraw.Draw(shadow).ellipse((26, 32, size + 24, size + 28), fill=130)
         image.paste((50, 32, 16), (int(cx - size / 2 - 14), int(cy - size / 2 - 14)),
                     shadow.filter(ImageFilter.GaussianBlur(6)))
-        text = "•" if ball == "0" else "W" if out and len(ball) < 3 else ball.upper()
+        text = "•" if ball == "0" else "W" if out else ball.upper()
         art = _ball(size, colour, text)
         image.paste(art, (int(cx - size / 2), int(cy - size / 2)), art)
 
@@ -470,7 +635,8 @@ def _person(image, box, who, figure, facts, colour, *, main, chip, tag=None):
                    INK if main else WHITE, size=32) + 14
     _write(ImageDraw.Draw(image), x, below, facts, "text", 34, faint, width=left + 20 + room - x)
     if tag:
-        _chip(image, left + 20, top + 122, tag, GOLD, INK, size=36)
+        blends = sum(abs(x - y) for x, y in zip(colour, GOLD)) < 160
+        _chip(image, left + 20, top + 122, tag, INK if blends else GOLD, GOLD if blends else INK, size=36)
 
 
 def _striker_facts(p):
@@ -501,10 +667,14 @@ def _field(image, view, a, b, top):
     _write(draw, 640, top + FIELD - 15, f"{view['pitch'].upper()} PITCH", "figure", 34, INK, anchor="ms", width=214)
 
     y, left, right = top + 14, (24, 500), (780, 1256)
-    one, two = view["bat"]
+    one, two = [*view["bat"], None][:2]
     tag = "HUNDRED" if one["r"] >= 100 else "FIFTY" if one["r"] >= 50 else None
     _person(image, (left[0], y, left[1], y + 190), one, one["r"], _striker_facts(one), a, main=True, chip="BAT", tag=tag)
-    _person(image, (left[0], y + 202, left[1], y + 338), two, two["r"], _striker_facts(two), a, main=False, chip="BAT")
+    if two:
+        _person(image, (left[0], y + 202, left[1], y + 338), two, two["r"], _striker_facts(two), a, main=False, chip="BAT")
+    else:
+        _plate(image, (left[0], y + 202, left[1], y + 338), PLATE, 214)
+        _write(ImageDraw.Draw(image), left[0] + 20, y + 284, "Last batter, on their own", "text", 40, SOFT)
     runs, balls = view["ps"]
     boundaries = sum(p["4"] for p in view["bat"]), sum(p["6"] for p in view["bat"])
     _plate(image, (left[0], y + 350, left[1], y + 448), PLATE, 214)
@@ -519,7 +689,7 @@ def _field(image, view, a, b, top):
             _write(ImageDraw.Draw(image), box[0] + 20, (box[1] + box[3]) / 2 + 14, words, "text", 40, SOFT)
             continue
         p = view["bowl"][i]
-        econ = f"ECON {p['r'] / p['b'] * 6:.1f}" if p["b"] else "FIRST OVER"
+        econ = f"ECON {p['r'] / p['b'] * 6:.1f}" if p["b"] else "YET TO BOWL"
         facts = f"{_overs(p['b'])} OV   {econ}" if p["b"] else econ
         _person(image, box, p, f"{p['w']}/{p['r']}", facts, b, main=i == 0 and view["now"], chip="BOWL")
         if i == 0 and p["b"]:
@@ -597,7 +767,8 @@ def _turn(image, view, a, b, top):
 
 def render_live(view, logos=(None, None)):
     a, b = paints(view["colours"])
-    image = Image.new("RGB", (WIDTH, HEAD + CHASE + FIELD + OVERS + TURN), NIGHT)
+    turn = TURN if view["turn"] else 0
+    image = Image.new("RGB", (WIDTH, HEAD + CHASE + FIELD + OVERS + turn), NIGHT)
     middle = [("OVER", "text", 36, SOFT), (f"{view['o']}/{view['n']}", "figure", 44, WHITE)]
     if view["tag"]:
         middle.append((view["tag"].upper(), "figure", 40, (255, 108, 98) if view["tag"] == "Last over" else GOLD))
@@ -612,7 +783,8 @@ def render_live(view, logos=(None, None)):
     _chase_strip(image, view, a, b, HEAD)
     _field(image, view, a, b, HEAD + CHASE)
     _over_bars(image, view, a, b, HEAD + CHASE + FIELD)
-    _turn(image, view, a, b, image.height - TURN)
+    if turn:
+        _turn(image, view, a, b, image.height - TURN)
     return image
 
 
@@ -627,7 +799,7 @@ def render_innings(view, logos=(None, None)):
     lines = (len(bowl) + 1) // 2
     body = 58 + ROW * len(rows) + (46 if view["dnb"] else 0) + 44
     image = Image.new("RGB", (WIDTH, HEAD + body + 64 + lines * 72 + 20 + 92), NIGHT)
-    all_out = view["s"][1] >= 10
+    all_out = view["all"]
     _header(image, view, a, b, logos,
             [("OVERS", "text", 36, SOFT), (view["ov"], "figure", 44, WHITE)]
             + ([("ALL OUT", "figure", 40, (255, 108, 98))] if all_out else []),

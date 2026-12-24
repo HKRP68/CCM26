@@ -152,6 +152,14 @@ def _resource_ratio(rem_overs, wkts, exp_wkts, total_overs):
 
 # ── first-innings projection ─────────────────────────────────────────────────
 
+def pitch_par(state):
+    """The calibrated par total for a live first innings, or ``None``."""
+    if not state or int(state.get("innings", 0) or 0) != 1:
+        return None
+    par, approximate = _calibrated_par_total(state)
+    return round(par) if par and not approximate else None
+
+
 def project_first_innings(state):
     """Project where a live first innings is heading.
 

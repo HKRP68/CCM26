@@ -3048,7 +3048,7 @@ def bowler_prompt(state, button, *, emoji_registry=None, extra_prompt=None, tag_
     # cannot show. They flow into both the HTML text and the native blocks.
     if extra_prompt:
         prompt = list(extra_prompt) + prompt
-    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry, turn="bowler")
     return text, rows, blocks
 
 
@@ -3099,6 +3099,7 @@ async def _prompt_bowler(context, mid, state=None, first=False):
         await _prompt_in_app(context, mid, state, A_PICK_CIPL_BOWLER,
                              state["bowl_user_tg"], fresh=True)
         return
+    await _ready_cipl_picture(state)
     text, rows, blocks = bowler_prompt(
         state, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowler_{mid}_{value}"),
         emoji_registry=await _live_emoji_registry(context.bot, state))
@@ -3188,6 +3189,7 @@ async def _bot_take_the_ball(context, mid, state):
             return
         await _prompt_bowl_approach(context, mid, state)
         return
+    await _ready_cipl_picture(state)
     text, blocks = bot_bowler_card(state, emoji_registry=await _live_emoji_registry(context.bot, state))
     await _new_action_message(context, state, text, None, extras=False, blocks=blocks)
     await asyncio.sleep(BOT_THINK_DELAY)
@@ -3210,7 +3212,9 @@ def bot_bowler_card(state, *, emoji_registry=None):
         " hands the ball to ", R.bold(str(bowler['name'])),
         f" ({cipl_match.display_rating(bowler, 'bowl_rating')}) for "
         f"{_unit_word(state)} {state['current_over']}…"]
-        ] + ([[advice]] if advice else []), emoji_registry=emoji_registry)
+        # The batting pick follows in a second, so the picture already asks for
+        # it: the same picture serves both cards.
+        ] + ([[advice]] if advice else []), emoji_registry=emoji_registry, turn="bat")
 
 
 def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
@@ -3241,7 +3245,8 @@ def approach_prompt(state, batting, button, *, auto=False, emoji_registry=None,
     # See bowler_prompt: a 3TC caller leads with its standings/goal lines.
     if extra_prompt:
         prompt = list(extra_prompt) + prompt
-    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry)
+    text, blocks = _approach_card_renderings(state, prompt, emoji_registry=emoji_registry,
+                                             turn="bat" if batting else "plan")
     return text, rows, blocks
 
 
@@ -3263,6 +3268,7 @@ async def _prompt_bowl_approach(context, mid, state, auto=False):
         await _prompt_in_app(context, mid, state, A_PICK_BOWL_APPROACH,
                              state["bowl_user_tg"])
         return
+    await _ready_cipl_picture(state)
     text, rows, blocks = approach_prompt(
         state, False, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_bowlapp_{mid}_{value}"),
         auto=auto, emoji_registry=await _live_emoji_registry(context.bot, state))
@@ -3293,6 +3299,7 @@ async def _prompt_bat_approach(context, mid, state, auto=False):
             context, mid, state, A_PICK_BAT_APPROACH, state["bat_user_tg"],
             lead=(f"🎳 {html.escape(str(state['current_bowler']['name']))} to bowl.\n"))
         return
+    await _ready_cipl_picture(state)
     text, rows, blocks = approach_prompt(
         state, True, lambda label, value: InlineKeyboardButton(label, callback_data=f"cipl_batapp_{mid}_{value}"),
         emoji_registry=await _live_emoji_registry(context.bot, state))
@@ -6671,6 +6678,25 @@ def _threetc_picture_url(state):
         return None
 
 
+def _cipl_picture_url(state, turn=None):
+    """This over's league scoreboard, or None. ``turn`` is the pick being asked
+    (see services/cipl_card_image)."""
+    from services import cipl_card_image
+    return cipl_card_image.picture_url(state, turn)
+
+
+async def _ready_cipl_picture(state):
+    """Read the sides' colours and logos before their scoreboard is built."""
+    from services import cipl_card_image
+    if not cipl_card_image.applies(state):
+        return
+    try:
+        await asyncio.wait_for(asyncio.to_thread(cipl_card_image.prepare, state), timeout=3)
+    except Exception:
+        # The picture is still drawn, in the default colours.
+        logger.warning("cipl: team colours not read for match %s", state.get("match_id"), exc_info=True)
+
+
 def _picture_card_blocks(url, blocks):
     """Lead with the picture and fold the tables it replaces behind a tap."""
     folds = [b for b in blocks if b.get("type") == "details"]
@@ -6679,7 +6705,7 @@ def _picture_card_blocks(url, blocks):
     return [photo(url), R.details(R.bold("📋 Full scoreboard — tap to expand"), text), *folds]
 
 
-def _approach_card_renderings(state, prompt, *, emoji_registry=None):
+def _approach_card_renderings(state, prompt, *, emoji_registry=None, turn=None):
     """Build both send paths from one live probability snapshot."""
     win_probability = _approach_win_probability(state)
     commentary_rows = _commentary_rows(state)
@@ -6687,14 +6713,15 @@ def _approach_card_renderings(state, prompt, *, emoji_registry=None):
     if prompt:
         text += "\n\n" + "\n".join(rich_inline_html(line) for line in prompt if line)
     return text, _approach_card_blocks(state, prompt, win_probability=win_probability,
-                                       commentary_rows=commentary_rows, emoji_registry=emoji_registry)
+                                       commentary_rows=commentary_rows, emoji_registry=emoji_registry, turn=turn)
 
 
-def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None, emoji_registry=None):
+def _approach_card_blocks(state, prompt=(), *, win_probability=None, commentary_rows=None, emoji_registry=None,
+                          turn=None):
     """Return native Approach blocks, or None so the sender can use HTML."""
     try:
         return _build_approach_card_blocks(state, prompt, win_probability=win_probability,
-                                           commentary_rows=commentary_rows, emoji_registry=emoji_registry)
+                                           commentary_rows=commentary_rows, emoji_registry=emoji_registry, turn=turn)
     except Exception:
         logger.exception("cipl approach card blocks failed to build")
         return None
@@ -6715,7 +6742,8 @@ def _approach_table_player_names(state):
             for (key, player), label in zip(players.items(), labels)}
 
 
-def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None, emoji_registry=None):
+def _build_approach_card_blocks(state, prompt, *, win_probability=None, commentary_rows=None, emoji_registry=None,
+                                turn=None):
     from services.cmu_emoji_studio import node as studio_node
     inn = state.get("innings", 1)
     bat_name = str(state["bat_team_name"])
@@ -6834,7 +6862,7 @@ def _build_approach_card_blocks(state, prompt, *, win_probability=None, commenta
     else:
         blocks.append(R.paragraph(bowl_caption))
 
-    picture = _ispl_picture_url(state) or _threetc_picture_url(state)
+    picture = _ispl_picture_url(state) or _threetc_picture_url(state) or _cipl_picture_url(state, turn)
     if picture:
         blocks = _picture_card_blocks(picture, blocks)
 
@@ -7001,6 +7029,17 @@ def innings_break_card(state, scorecard=None):
         scorecard=scorecard)
 
 
+async def _cipl_break_picture(state):
+    """The innings that just ended as a picture block, or None."""
+    from services import cipl_card_image
+    await _ready_cipl_picture(state)
+    url = cipl_card_image.break_url(state)
+    if not url:
+        return None
+    from services.event_rich import photo
+    return photo(url)
+
+
 async def _innings_break(context, mid, state):
     # Advance a finished innings only once, on a private copy. If the
     # engine or rain calculation raises, the original committed score is
@@ -7042,6 +7081,10 @@ async def _innings_break(context, mid, state):
             summary_text=(f"{html.escape(str(first.get('bat_team_name','Batting side')))}: "
                           f"{first.get('total_runs','?')}/{first.get('total_wickets','?')}")
         blocks,text=innings_break_card(state,summary_text)
+        picture=await _cipl_break_picture(first)
+        if picture:
+            # It shows the score, so the lines that said it can go.
+            blocks=[picture,blocks[0],*blocks[3:]]
         if revised is not None:
             dls_lines=rain.break_lines(state,revised)
             text=f"{text}\n\n"+"\n".join(dls_lines)
@@ -7050,7 +7093,8 @@ async def _innings_break(context, mid, state):
                     blocks.append(R.paragraph(line))
         kb=_between_overs_row(state,mid)
         blocks,text=_with_match_controls(state,text,blocks,rows=kb or [])
-        sent=await asyncio.wait_for(R.send_rich_message(context.bot,state["chat_id"],blocks,text),timeout=8)
+        sent=await asyncio.wait_for(R.send_rich_message(context.bot,state["chat_id"],blocks,text),
+                                    timeout=20 if picture else 8)
     except Exception:
         logger.exception("Optional innings-break presentation failed for match %s",mid)
     if sent and getattr(sent,"message_id",None):

@@ -15127,6 +15127,43 @@ def admin_match_settings():
         db.close()
 
 
+def _picture_chat_ids(db, text):
+    """Chat ids for groups typed as ids, @usernames or exact titles.
+
+    One group a line. An entry that names no group, or more than one, is an
+    error: a test meant for one group must not reach another, or every group.
+    """
+    from sqlalchemy import func
+    from models import BotChat
+    found = []
+    for entry in (line.strip(" ,") for line in str(text or "").splitlines()):
+        if not entry:
+            continue
+        if re.fullmatch(r"-?\d+", entry):
+            chat_id = int(entry)
+        else:
+            name = entry.lower()
+            column = BotChat.username if name.startswith("@") else BotChat.title
+            rows = (db.query(BotChat).filter(func.lower(column).in_([name, name.lstrip("@")]),
+                                             BotChat.is_active == True).limit(2).all())  # noqa: E712
+            if len(rows) != 1:
+                raise ValueError(f"{'More than one group is' if rows else 'The bot knows no group'} "
+                                 f"called “{entry}”. Use its chat ID instead.")
+            chat_id = rows[0].chat_id
+        if chat_id not in found:
+            found.append(chat_id)
+    return ",".join(map(str, found))
+
+
+def _picture_chat_names(db, chat_ids):
+    """``[(chat id, title)]`` for the saved groups."""
+    from models import BotChat
+    ids = [int(part) for part in str(chat_ids or "").split(",") if part.strip()]
+    titles = {row.chat_id: row.title or row.username for row in
+              db.query(BotChat).filter(BotChat.chat_id.in_(ids))} if ids else {}
+    return [(chat_id, titles.get(chat_id) or "") for chat_id in ids]
+
+
 @app.route("/settings/scorecard", methods=["GET", "POST"])
 @login_required
 def admin_scorecard_settings():
@@ -15176,6 +15213,7 @@ def admin_scorecard_settings():
                 chosen_cards = [t for t in request.form.getlist("wpm_result_cards")
                                 if t in WPM_RESULT_CARD_TOKENS]
                 wpm_result_cards = ",".join(chosen_cards) if chosen_cards else "summary"
+                cipl_chats = _picture_chat_ids(db, request.form.get("cipl_graphic_chats"))
                 save_config(db, {
                     "scorecard_color_inn1": c1,
                     "scorecard_color_inn2": c2,
@@ -15190,6 +15228,8 @@ def admin_scorecard_settings():
                     "scorecard_potm_card": _checked("scorecard_potm_card"),
                     "ispl_graphic_card": _checked("ispl_graphic_card"),
                     "threetc_graphic_card": _checked("threetc_graphic_card"),
+                    "cipl_graphic_card": _checked("cipl_graphic_card"),
+                    "cipl_graphic_chats": cipl_chats,
                 }, updated_by=session.get("admin_user", "admin"))
                 db.commit()
                 log_admin(db, "scorecard_settings_save", "config", 0,
@@ -15218,6 +15258,7 @@ def admin_scorecard_settings():
                                potm_card_inline=_on("scorecard_potm_card_inline"),
                                potm_card_photo=_on("scorecard_potm_card"),
                                threetc_graphic_card=_on("threetc_graphic_card"),
+                               cipl_chats=_picture_chat_names(db, cfg.get("cipl_graphic_chats")),
                                wpm_result_cards=get_wpm_result_cards(db))
     finally:
         db.close()
