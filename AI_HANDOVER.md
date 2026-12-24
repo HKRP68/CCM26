@@ -57,7 +57,7 @@
 
 **Exact next step:** done, see the section above.
 
-## 2026-12-24 — CIPL picture scoreboard connected to league matches (COMPLETE on the branch, not on `main`; switch is OFF)
+## 2026-12-24 — CIPL picture scoreboard connected to every /c[league] command (on `main` through PR #685 and #687; switch is OFF until ticked)
 
 **Asked for:** a picture scoreboard on CIPL's over-by-over card, as ISPL and 3TC have, but dark, without commentary, and unique. The owner saw the "ground" samples and said "yes, connect it to cipl": league matches up to 20 overs first, tried in one test group.
 
@@ -75,7 +75,7 @@
 - `tests/test_cipl_card_image.py` (new).
 
 **Tests**
-- `DATABASE_URL=sqlite:////tmp/x.db python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_card_image.py`: 39 passed; `test_ispl_card_image.py`, `test_threetc_card_image.py`, `test_scorecard_themes.py` and `test_match_stall_recovery.py` also pass after the review fixes.
+- `DATABASE_URL=sqlite:////tmp/x.db python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_card_image.py`: 47 passed, eight of them from a typed `/cipl`, `/cpsl`, `/cbbl` or admin-made league command to its opening card; `test_ispl_card_image.py`, `test_threetc_card_image.py`, `test_scorecard_themes.py` and `test_match_stall_recovery.py` also pass after the review fixes.
 - 164 related test files, each run alone, on untouched code and on this change (4713 passed on this change). No new failures: 16 files fail both times for older reasons (among them `test_innings_break_messages.py`, whose fake context has no `bot_data`; the new tests cover the break).
 - Three tests depend on chance and differed between the runs: `test_ispl_street_engine.py::...test_ai_captain_weighs_the_street_engine` (repeated alone: failed 1 of 12 on untouched code, 3 of 12 here; nothing it uses was changed), `test_cdraft.py::...test_the_backstop_still_frees_an_abandoned_lobby` and `test_match_streak_stats.py::test_second_match_same_day_does_not_double_count` (failed only on the untouched code).
 - A whole 20-over match through the real prompts with a stand-in Telegram: 120 cards, 120 pictures of about 246 KB, 0.14 s each.
@@ -87,7 +87,7 @@
 
 **Pending (only if the owner asks):** tournaments, then ODI, The Hundred and Lets Play. `_overs`, `innings_view` and the economy count six balls an over, so The Hundred needs work first.
 
-**Exact next step:** the owner merges and deploys, ticks the box with only the test group entered, and plays one `/ciplbot` match. Check speed between picks and the logos.
+**Exact next step:** the owner deploys `main`, ticks the box with only the test group entered, and plays a `/c[league]` match there. Check speed between picks and the logos.
 
 ## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
 

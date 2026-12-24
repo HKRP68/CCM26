@@ -240,7 +240,7 @@ def live(monkeypatch):
     monkeypatch.setattr(cp, "_miniapp_row", lambda s: None)
     monkeypatch.setattr(cp, "BOT_THINK_DELAY", 0)
 
-    async def saved(ctx, mid, state, next_action=None, last_prompt_msg_id=None):
+    async def saved(*a, **k):
         return None
     monkeypatch.setattr(cp, "_ss", saved)
     bot = Bot()
@@ -402,3 +402,41 @@ def test_an_unclear_group_is_refused_rather_than_reaching_everyone(site, typed):
     site.post(cipl_graphic_card="on", cipl_graphic_chats="-1001")
     answer = site.post(cipl_graphic_card="on", cipl_graphic_chats=typed)
     assert site.saved() == (True, "-1001") and "chat ID" in answer.get_data(as_text=True)
+
+
+# ── Every /c[league] command ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("command, code, name", [
+    ("cipl", "IPL", "Indian Premier League"), ("cpsl", "PSL", "Pakistan Super League"),
+    ("cbbl", "BBL", "Big Bash League"), ("cxyz", "XYZ", "An admin's own league")])
+@pytest.mark.parametrize("overs", [20, 5])
+def test_every_league_command_gets_the_picture(live, monkeypatch, command, code, name, overs):
+    """From the typed command to the opening card, through the real match start."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+    from handlers import challenge
+    from models import ChallengeLeague
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as session:
+        session.add(ChallengeLeague(mode_id=1, name=name, short_code=code, command=f"/{command}", is_active=True))
+        session.commit()
+        key, shown = challenge.is_challenge_league_command(command, session)
+    engine.dispose()
+    assert key == code.lower()
+
+    async def nothing(*a, **k):
+        return None
+    monkeypatch.setattr(cp, "_cleanup_setup_and_announce", nothing)
+    from services import tournament_director_delivery
+    monkeypatch.setattr(tournament_director_delivery, "schedule_preview", lambda *a: None)
+    user = lambda n, tg: SimpleNamespace(id=n, telegram_id=tg, username=None, first_name=f"P{n}", team_name=None)
+    asyncio.run(cp.begin_cipl_match(
+        live.ctx, -100, SimpleNamespace(id=MID, overs=overs, stadium="Ground"), user(1, HOST), user(2, GUEST),
+        eleven("CSK", 100), eleven("RR", 200), "Side A", "Side B", "Dusty", bat_team_code="AAA",
+        bowl_team_code="BBB", draft={"league_key": key, "league_name": shown, "conditions": {"day_night": "Night"},
+                                     "host": {"tg_id": HOST}, "target": {"tg_id": GUEST},
+                                     "host_user_id": 1, "target_user_id": 2}))
+    _, blocks, payload = live.bot.calls[-1]
+    assert blocks[0]["type"] == "photo" and "cipl_bowler_" in str(payload["reply_markup"])
