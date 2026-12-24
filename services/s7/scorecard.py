@@ -10,7 +10,7 @@ import io
 import logging
 
 from services.cipl_card_image import _overs as overs_of
-from services.s7 import board as K, brand as B, link, winter as I
+from services.s7 import board, brand as B, frozen as K, link, winter as I
 
 logger = logging.getLogger(__name__)
 START, FOOT = 506, 40
@@ -211,7 +211,7 @@ def cards(state):
     for number in (1, 2):
         inn = _innings(state, number == 1)
         overs = str(state.get("inn1_overs") if number == 1 else cm.format_overs(state))
-        rows, styles, attack = inn.get("bat_stats") or {}, K._styles(inn), []
+        rows, styles, attack = inn.get("bat_stats") or {}, board._styles(inn), []
         order = list(inn.get("batting_order") or [])
         order += [p for p in inn["bat_xi"] if p["roster_id"] not in {q["roster_id"] for q in order}
                   and (rows.get(str(p["roster_id"])) or {}).get("balls")]
@@ -244,7 +244,7 @@ def cards(state):
 
 def _made(state):
     """``(cards, pictures)`` for a finished match, or None when it isn't a Season 7 one."""
-    if not K.applies(state) or not link.uses(state["tournament_id"], read=True):
+    if not board.applies(state) or not link.uses(state["tournament_id"], read=True):
         return None
     from services import scorecard_delivery as sd
     from services.tg_storage_service import local_assets_only

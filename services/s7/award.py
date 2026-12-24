@@ -5,7 +5,8 @@ import html
 import io
 import logging
 
-from services.s7 import board as K, brand as B, link, winter as I
+from services import cipl_card_image as league
+from services.s7 import board, brand as B, frozen as K, link, winter as I
 
 logger = logging.getLogger(__name__)
 TALL = 1240
@@ -49,7 +50,7 @@ def draw(view):
         y += 134 + K.GAP
     if bowl:
         rate = f"{bowl['r'] * 6 / bowl['b']:.1f}" if bowl["b"] else "–"
-        _facts(image, y, "BOWLING", [("WICKETS", bowl["w"]), ("RUNS", bowl["r"]), ("OVERS", K.league._overs(bowl["b"])), ("DOTS", bowl["d"]), ("ECONOMY", rate)])
+        _facts(image, y, "BOWLING", [("WICKETS", bowl["w"]), ("RUNS", bowl["r"]), ("OVERS", league._overs(bowl["b"])), ("DOTS", bowl["d"]), ("ECONOMY", rate)])
         y += 134 + K.GAP
     K._foot(image, y, view["result"], view["won"])
     I.write(image, K.MIDDLE, y + 134, view["where"], "text", 32, K.SHARP, anchor="ms", width=I.W - 90)
@@ -60,7 +61,6 @@ def draw(view):
 
 def view_of(session, state, result, best):
     """The drawn values, from the pick the bot already made (``_cipl_potm_select``)."""
-    from services import cipl_card_image as league
     raw_bat, raw_bowl = best.get("bat") or {}, best.get("bowl") or {}
     get = lambda row, key: int(row.get(key) or 0)
     bat = {"r": get(raw_bat, "runs"), "b": get(raw_bat, "balls"), "4": get(raw_bat, "fours"), "6": get(raw_bat, "sixes"), "no": not raw_bat.get("out")} if get(raw_bat, "balls") else None
@@ -85,7 +85,7 @@ def view_of(session, state, result, best):
 def _picture(state, result, best):
     """JPEG bytes, or None when this match keeps the player's usual card."""
     from services.scorecard_delivery import _potm_card_enabled
-    if not best or not K.applies(state) or not link.uses(state["tournament_id"], read=True) or not _potm_card_enabled():
+    if not best or not board.applies(state) or not link.uses(state["tournament_id"], read=True) or not _potm_card_enabled():
         return None
     from models import Tournament
     from services import card_identity

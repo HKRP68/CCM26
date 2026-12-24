@@ -10,7 +10,7 @@ from PIL import Image
 from telegram.error import TimedOut
 
 from services import event_media_service as ems, ispl_card_image, match_summary_card
-from services.s7 import board, brand, link, milestone, moments, preview, season, summary, table
+from services.s7 import board, brand, link, milestone, moments, preview, season, summary, table, winter
 from services.stats_hub import boards, graphics
 from tests._stats_hub_world import make_session, seed
 from tests.test_cipl_card_image import bowl, build, decoded
@@ -225,14 +225,14 @@ def test_every_board_of_a_match_survives_its_link_and_draws(on):
             view = decoded(url)
             assert view and view["m"] == "s7" and view["s"] == [state["total_runs"], state["total_wickets"]]
             if over in (0, 6, 19):
-                assert size(ispl_card_image.jpeg_for(url.rsplit("/", 1)[1][:-4]))[0] == 2048
+                assert size(ispl_card_image.jpeg_for(url.rsplit("/", 1)[1][:-4]))[0] == board.W
             bowl(state)
             if cm.is_innings_over(state):
                 break
         if innings == 1:
             token = board.break_url(state).rsplit("/", 1)[1][:-4]
             assert sum(r["r"] for r in ispl_card_image.decode(token)["rows"]) <= state["total_runs"]
-            assert size(ispl_card_image.jpeg_for(token))[0] == 2048
+            assert size(ispl_card_image.jpeg_for(token))[0] == board.W
             cm.end_first_innings(state)
 
 
@@ -272,11 +272,10 @@ def test_bowling_attributes_come_from_the_player(on):
     {"l": ["1", "WD", "4", "NB", "6", "2WD", "1", "W", "0", "NB+W", "LB", "6"], "pitch": "A pitch nobody has heard of"},
 ])
 def test_unusual_matches_fit_on_the_card(changed):
-    from services.s7 import winter
     view = {**preview.board_view(), **changed}
     for people in (view["bat"], view["bat"][:1]):
         image = board.draw_live({**view, "bat": people}, brand.side("Some Other XI", code="SOX"), brand.franchise(KTK))
-        assert image.width == winter.px(winter.W) and image.height <= winter.px(winter.H)
+        assert image.width == board.W and image.height < 1400
         assert image.getpixel((image.width // 2, image.height - 3)) != (0, 0, 0)      # the ground reaches the foot
 
 
@@ -443,7 +442,7 @@ def test_the_scorecards_carry_the_whole_innings(on):
             assert (data["opp_score"], data["opp_wickets"]) == (runs, wickets) and sum(data["over_runs"]) == runs
         view = scorecard.view_of(None, card["card_type"], data)
         image = (scorecard.draw_batting if card["card_type"] == "batting" else scorecard.draw_bowling)(view)
-        assert image.width == 2048 and image.height <= board.I.px(board.I.H)
+        assert image.width == 2048 and image.height <= winter.px(winter.H)
 
 
 @pytest.mark.parametrize("card_type", ["batting", "bowling"])

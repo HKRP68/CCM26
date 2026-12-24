@@ -10,13 +10,15 @@ import time
 
 from services import cipl_card_image as league
 from services.cipl_card_image import BAT, BOWLER, INNINGS, LIVE, PLAN
-from services.s7 import brand as B, link, winter as I
+from services.s7 import brand as B, link
 
 logger = logging.getLogger(__name__)
 MODE = "s7"
 #: Bumped when the drawing changes, so Telegram does not reuse an old picture.
-VERSION = 3
-W = 1280
+VERSION = 4
+W, EDGE = 1280, 24
+HEAD, RACE, BALLS, OVERS, TURN = 262, 150, 122, 188, 92
+THEIRS = (72, 96, 156)      # the other innings, standing behind this one
 PICKS = {BOWLER: "PICK A BOWLER FOR OVER {}", PLAN: "PICK YOUR BOWLING PLAN", BAT: "PICK YOUR BATTING APPROACH"}
 
 
@@ -153,260 +155,273 @@ def jpeg(view):
     return B.jpeg((draw_innings if view.get("is") == INNINGS else draw_live)(view, *sides), 86)
 
 
-# ── The winter board ─────────────────────────────────────────────────
+# ── Pieces ───────────────────────────────────────────────────────────
 
-LOW, SHARP = I.HUSH, I.SILVER
-AQUA, WARM = (126, 236, 255), (255, 150, 190)
-SIDE, RIGHT = 36, W - 36
-MIDDLE = W / 2
-
-
-def _head(image, view, a, b, middle, left, right, line):
-    """Logos in the corners, the frozen score between them, one line under it."""
-    I.frame(image, 34, 34, a)
-    I.frame(image, W - 334, 34, b, mirror=True)
-    B.mark(image, I.px(MIDDLE), I.px(28), I.px(118), anchor="m")
-    I.row(image, MIDDLE, 202, middle, anchor="m")
-    I.figures(image, MIDDLE, 482, f"{view['s'][0]}/{view['s'][1]}", room=720)
-    for x, anchor, (figure, words) in ((184, "m", left), (W - 184, "m", right)):
-        if figure:
-            I.lean(image, x, 392, figure, "figure", 74, B.WHITE, anchor=anchor, width=250)
-        I.lean(image, x, 436 if figure else 346, words, "name", 38, AQUA, anchor=anchor, width=250)
-    total = sum(I.wide(t, k, z) for t, k, z, _ in line) + 14 * (len(line) - 1)
-    I.glass(image, (MIDDLE - total / 2 - 46, 530, MIDDLE + total / 2 + 46, 612), rime=False, corner=41)
-    I.row(image, MIDDLE, 593, line, gap=14, anchor="m")
+def _header(image, view, a, b, middle, under, facing=None):
+    """Two sides in their own ice, the score on the night between them."""
+    B.shape(image, [(0, 0), (470, 0), (394, HEAD), (0, HEAD)], B.coat(a, 470, HEAD, 51))
+    B.shape(image, [(886, 0), (W, 0), (W, HEAD), (810, HEAD)], B.coat(b, 470, HEAD, 53, turn=-1))
+    B.bar(image, 398, 0, 407, HEAD, B.WHITE, slip=76)
+    B.bar(image, 798, 0, 807, HEAD, B.WHITE, slip=76)
+    B.crest(image, a, (16, 10, 392, HEAD - 62))
+    B.crest(image, b, (900, 10, W - 14, HEAD - 62))
+    B.shape(image, [(0, HEAD - 54), (410, HEAD - 54), (394, HEAD), (0, HEAD)], B.NAVY, 226)
+    B.shape(image, [(826, HEAD - 54), (W, HEAD - 54), (W, HEAD), (810, HEAD)], B.NAVY, 226)
+    B.mark(image, 642, 8, 66, anchor="m")
+    B.lean(image, 640, 196, f"{view['s'][0]}/{view['s'][1]}", "figure", 142, B.WHITE, anchor="m", width=318)
+    B.row(image, 604, 244, middle, anchor="m", slant=True)
+    B.row(image, 22, HEAD - 14, under[0], slant=True)
+    B.row(image, W - 22, HEAD - 14, under[1], anchor="r", slant=True)
 
 
-def _columns(image, y, title, heads):
-    """A glass table's title and headings. ``heads``: ``(right edge, word)``."""
-    I.lean(image, SIDE + 30, y, title, "figure", 38, AQUA)
-    for x, word in heads:
-        I.lean(image, x, y, word, "name", 34, LOW, anchor="r")
+def _race(image, view, a, b, top):
+    """Where the innings is heading: one track, with par or the other side on it."""
+    B.shape(image, [(0, top), (W, top), (W, top + RACE), (0, top + RACE)], B.DEEP)
+    chase, runs = view["c"], view["s"][0]
+    small, big = ("name", 44), ("figure", 66)
+    x0, x1, y = EDGE + 10, W - EDGE - 10, top + 92
+    marks, tail = [], ""
+    rates = [("RUN RATE", "name", 34, B.SOFT), (view["crr"], "figure", 48, B.WHITE)]
+    if chase:
+        end, tail = chase["target"], f"TARGET {chase['target']}"
+        said = [("NEED", *small, B.STRIP), (chase["need"], *big, B.WHITE), ("FROM", *small, B.STRIP), (chase["balls"], *big, B.WHITE),
+                ("BALL" if chase["balls"] == 1 else "BALLS", *small, B.STRIP)]
+        rates = [("NEEDED", "name", 34, B.SOFT), (chase["rrr"], "figure", 48, B.PINK)] + rates
+        if chase["then"]:
+            then, down = chase["then"]
+            marks.append((then, f"{view['b'][0]} WERE {then}{'' if down is None else f'/{down}'} HERE", B.PINK))
+    elif view["p"]:
+        end = int(max(view["p"], view["par"] or 0) * 1.08)
+        said = [("HEADING FOR", *small, B.STRIP), (view["p"], *big, B.WHITE)]
+        if view["par"]:
+            marks.append((view["par"], f"PAR ON THIS PITCH {view['par']}", B.PINK))
+    else:
+        end, rates = 1, [("FIRST BALL COMING UP", "name", 40, B.WHITE)]
+        said = [("PAR ON THIS PITCH", *small, B.STRIP), (view["par"], *big, B.WHITE)] if view["par"] else [("OVER 1", *big, B.WHITE)]
+    B.row(image, x0 + 8, top + 62, said, slant=True)
+    B.row(image, x1, top + 58, rates, anchor="r", slant=True)
+    at = lambda value: x0 + (x1 - x0) * min(1, value / max(end, 1))
+    B.bar(image, x0, y - 9, x1, y + 9, B.mix(B.DEEP, B.BLUE, .4), slip=8)
+    if not chase and view["p"]:
+        for x in range(int(at(runs)) + 8, int(at(view["p"])) - 8, 26):   # still to come
+            B.bar(image, x, y - 5, x + 13, y + 5, B.BLUE, slip=5)
+    if runs:
+        B.bar(image, x0, y - 9, max(at(runs), x0 + 12), y + 9, B.ice(900, 30, (B.WHITE, B.PALE, B.CYAN, B.SKY), cell=60, seed=2), slip=8)
+        B.bar(image, at(runs) - 5, y - 17, at(runs) + 5, y + 17, B.WHITE, slip=12)
+    room = x1 - (B.write(image, x1, top + 140, tail, "text", 30, B.SOFT, anchor="rs") + 26 if tail else 0)
+    lead = x0
+    if chase and chase["then"]:
+        gap = runs - chase["then"][0]
+        words = f"{gap} AHEAD" if gap > 0 else f"{-gap} BEHIND" if gap else "LEVEL"
+        lead += B.write(image, x0, top + 140, words, "figure", 34, B.GREEN if gap >= 0 else B.RED) + 24
+    for value, words, colour in marks:
+        x = at(value)
+        B.bar(image, x - 4, y - 15, x + 4, y + 15, colour, slip=10)
+        wide = B.font("text", 30).getlength(words)
+        B.write(image, max(lead, min(x - wide / 2, room - wide)), top + 140, words, "text", 30, colour)
 
 
-def _rating(image, x, y, rating):
-    """The overall rating, in a chip of ice."""
-    if rating:
-        I.shape(image, [(x - 26, y - 38), (x + 40, y - 38), (x + 28, y + 9), (x - 38, y + 9)], (208, 238, 255))
-        I.lean(image, x + 1, y, str(rating), "figure", 42, B.NAVY, anchor="m")
+# ── A player's line ──────────────────────────────────────────────────
+
+TITLE, LINE, NOTE, NAME, CHIP = 50, 82, 58, 60, 590
+BAT_AT = ((746, "R"), (858, "B"), (960, "6s"), (1062, "4s"), (1216, "SR"))
+BOWL_AT = ((716, "O"), (802, "M"), (902, "R"), (990, "W"), (1100, "DOTS"), (1216, "ECON"))
 
 
-BAT_AT = ((700, "R"), (806, "B"), (904, "6s"), (1000, "4s"), (RIGHT - 28, "SR"))
-BOWL_AT = ((690, "O"), (780, "M"), (880, "R"), (972, "W"), (1086, "DOTS"), (RIGHT - 28, "ECON"))
-NAME, CHIP, ROOM = SIDE + 56, 566, 420
+def _titles(image, y, title, columns):
+    B.lean(image, EDGE + 10, y + 40, title, "name", 36, B.STRIP)
+    for x, words in ((CHIP + 27, "OVR"), *columns):
+        B.lean(image, x, y + 40, words, "name", 32, B.SOFT, anchor="r")
+    return y + TITLE
 
 
-def _batting(image, y, people, *, title="BATTING", on=0):
+def _line(image, y, p, side, columns, values, *, lit, big, tag=None):
+    """Name, overall, then a figure in each column. ``lit``: the one in the middle now, on ice."""
+    slip, x1 = 18, W - 24
+    B.bar(image, EDGE - 4, y, x1, y + LINE - 8, B.FROST if lit else B.mix(B.DEEP, B.BLUE, .16), slip=slip)
+    B.bar(image, EDGE - 4, y, EDGE + 10, y + LINE - 8, B.bright(side.colour, 90), slip=slip)
+    ink, faint = (B.NAVY, (44, 70, 118)) if lit else (B.WHITE, (204, 220, 246))
+    how = p.get("st")
+    room = CHIP - 62 - NAME
+    if how is None:
+        used = B.write(image, NAME, y + 55, p["n"].upper(), "name", 52, ink, width=room)
+        if tag and used + 140 < room:
+            B.strip(image, NAME + used + 18, y + 20, NAME + used + 136, y + 54, tag, fill=B.PINK, size=28, pad=8)
+    else:
+        B.write(image, NAME, y + 41, p["n"].upper(), "name", 44, ink, width=room)
+        B.write(image, NAME, y + 67, how or "Bowler", "text", 27, B.BLUE if lit else B.STRIP, width=room)
+    if p["rt"]:
+        B.bar(image, CHIP - 32, y + 18, CHIP + 26, y + 57, side.colour, slip=8)
+        B.lean(image, CHIP + 1, y + 50, p["rt"], "figure", 36, B.on(side.colour), anchor="m", width=48)
+    for n, ((x, _), value) in enumerate(zip(columns, values)):
+        if n == big:
+            B.lean(image, x, y + 60, value, "figure", 64, ink, anchor="r", width=128)
+        else:
+            B.lean(image, x, y + 54, value, "figure", 44, faint, anchor="r", width=100)
+    return y + LINE
+
+
+def _batter(image, y, p, side, *, lit, note=False):
     """Name, overall, runs, balls, sixes, fours, strike rate."""
-    tall = 66 + 74 * len(people) + 10
-    I.glass(image, (SIDE, y, RIGHT, y + tall))
-    _columns(image, y + 46, title, ((CHIP + 28, "OVR"), *BAT_AT))
-    for i, p in enumerate(people):
-        base = y + 66 + 74 * i + 52
-        _divide(image, base - 54)
-        lit = i == on
-        if lit:
-            I.shape(image, [(SIDE + 24, base - 36), (SIDE + 34, base - 36), (SIDE + 28, base + 3), (SIDE + 18, base + 3)], AQUA)
-        I.write(image, NAME, base, p["n"].upper(), "name", 52, B.WHITE if lit or on is None else SHARP, width=ROOM)
-        _rating(image, CHIP, base, p["rt"])
-        rate = f"{p['r'] * 100 / p['b']:.1f}" if p["b"] else "–"
-        for n, ((x, _), value) in enumerate(zip(BAT_AT, (f"{p['r']}{'*' if p.get('no') else ''}", p["b"], p["6"], p["4"], rate))):
-            I.write(image, x, base + (3 if n == 0 else 0), value, "figure", 60 if n == 0 else 46, B.WHITE if n == 0 else SHARP, anchor="rs")
-    return y + tall
+    rate = f"{p['r'] * 100 / p['b']:.1f}" if p["b"] else "–"
+    tag = None if note else "HUNDRED" if p["r"] >= 100 else "FIFTY" if p["r"] >= 50 else None
+    return _line(image, y, {**p, "st": p["how"] or "not out"} if note else p, side, BAT_AT, (p["r"], p["b"], p["6"], p["4"], rate), lit=lit, big=0, tag=tag)
 
 
-def _bowling(image, y, people, *, title="BOWLING", on=0):
+def _bowler(image, y, p, side, *, lit):
     """Name, how they bowl, overall; then overs, maidens, runs, wickets, dots, economy."""
-    tall = 66 + 100 * len(people) + 6
-    I.glass(image, (SIDE, y, RIGHT, y + tall))
-    _columns(image, y + 46, title, ((CHIP + 28, "OVR"), *BOWL_AT))
-    for i, p in enumerate(people):
-        base = y + 66 + 100 * i + 46
-        _divide(image, base - 48)
-        lit = i == on
-        if lit:
-            I.shape(image, [(SIDE + 26, base - 36), (SIDE + 36, base - 36), (SIDE + 24, base + 38), (SIDE + 14, base + 38)], AQUA)
-        I.write(image, NAME, base, p["n"].upper(), "name", 52, B.WHITE if lit or on is None else SHARP, width=ROOM)
-        I.write(image, NAME, base + 36, p.get("st") or "Bowler", "text", 31, AQUA, width=ROOM)
-        base += 16
-        _rating(image, CHIP, base, p["rt"])
-        rate = f"{p['r'] * 6 / p['b']:.1f}" if p["b"] else "–"
-        for n, ((x, _), value) in enumerate(zip(BOWL_AT, (league._overs(p["b"]), p.get("m", 0), p["r"], p["w"], p["d"], rate))):
-            I.write(image, x, base + (3 if n == 3 else 0), value, "figure", 60 if n == 3 else 46, B.WHITE if n == 3 else SHARP, anchor="rs")
-    return y + tall
+    rate = f"{p['r'] * 6 / p['b']:.1f}" if p["b"] else "–"
+    return _line(image, y, {**p, "st": p.get("st") or ""}, side, BOWL_AT, (league._overs(p["b"]), p.get("m", 0), p["r"], p["w"], p["d"], rate), lit=lit, big=3)
 
 
-def _divide(image, y):
-    I.shape(image, [(SIDE + 22, y), (RIGHT - 22, y), (RIGHT - 22, y + 1.6), (SIDE + 22, y + 1.6)], (150, 205, 250), 90)
+def _field(image, view, a, b, y):
+    y = _titles(image, y, "BATTING", BAT_AT)
+    for i, p in enumerate(view["bat"][:2]):
+        y = _batter(image, y, p, a, lit=i == 0)
+    if view["bowl"]:
+        y = _titles(image, y, "BOWLING", BOWL_AT)
+        for i, p in enumerate(view["bowl"][:2]):
+            y = _bowler(image, y, p, b, lit=i == 0 and view["now"])
+    y += NOTE - 18
+    stand, balls = view["ps"]
+    out = view["out"]
+    B.row(image, EDGE + 10, y, [("STAND", "name", 32, B.STRIP), (f"{stand} ({balls})", "figure", 38, B.WHITE)], slant=True)
+    if out:
+        words = f"{out[0].upper()}, {out[1]} ({out[2]})"
+        wide = B.write(image, W - EDGE, y, words, "text", 34, B.WHITE, anchor="rs", width=520)
+        B.lean(image, W - EDGE - wide - 14, y, "LAST OUT", "name", 32, B.STRIP, anchor="r")
+    else:
+        B.row(image, W - EDGE, y, [("EXTRAS", "name", 32, B.STRIP), (view["x"], "figure", 38, B.WHITE)], anchor="r", slant=True)
 
 
-def _last_over(image, view, y):
-    """The last over as ice cubes."""
-    edge = 838
-    I.glass(image, (SIDE, y, edge, y + 132))
+def _last_over(image, view, top):
+    """The last over as chips of ice, in the order they were bowled."""
+    B.shape(image, [(0, top), (W, top), (W, top + BALLS), (0, top + BALLS)], B.ice(W, BALLS, (B.PALE, B.WHITE, B.FROST, B.PALE), cell=130, seed=12))
     balls = view["l"]
-    I.lean(image, SIDE + 32, y + 56, "LAST OVER" if balls else f"OVER {view['o']}", "figure", 38, AQUA)
-    said = f"{view['or'][-1]} RUN{'' if view['or'][-1] == 1 else 'S'}" if balls and view["or"] else "FIRST BALL COMING UP"
-    I.lean(image, SIDE + 24, y + 102, said, "name", 38, SHARP)
+    label = "LAST OVER" if balls else "OVER 1"
+    B.lean(image, 44, top + 56, label, "figure", 44, B.NAVY)
+    B.lean(image, 34, top + 98, f"{view['or'][-1]} RUN{'' if view['or'][-1] == 1 else 'S'}" if balls and view["or"] else "ABOUT TO START", "name", 36, B.BLUE)
+    pitch = B.lean(image, W - 40, top + 56, f"{view['pitch'].upper()}", "figure", 44, B.NAVY, anchor="r", width=210)
+    B.lean(image, W - 50, top + 98, "PITCH", "name", 36, B.BLUE, anchor="r")
     if not balls:
         return
-    x0, x1 = SIDE + 226, edge - 24
-    step = min(92, (x1 - x0) / len(balls))
-    x = x1 - step * len(balls)
+    x0, x1 = 270, W - 90 - max(pitch, 110)
+    step = min(112, (x1 - x0) / len(balls))
+    x = x0 + ((x1 - x0) - step * len(balls)) / 2
     for ball in balls:
         out = ball == "W" or ball.endswith("+W")
-        fill, ink = ((WARM, B.NAVY) if out else ((236, 248, 255), B.NAVY) if ball == "6" else (AQUA, B.NAVY) if ball == "4"
-                     else ((20, 52, 118), LOW) if ball == "0" else ((36, 88, 178), B.WHITE))
-        cube = [(x + 14, y + 28), (x + step - 2, y + 28), (x + step - 14, y + 104), (x + 2, y + 104)]
-        I.shape(image, cube, B.mix(fill, B.WHITE, .4))
-        I.shape(image, [(cx + dx, cy + dy) for (cx, cy), (dx, dy) in zip(cube, ((2, 3), (-3, 3), (-3, -3), (3, -3)))], fill)
-        I.shape(image, [(x + 16, y + 31), (x + step * .55, y + 31), (x + step * .36, y + 62), (x + 11, y + 62)], B.WHITE, 46)
+        fill = (B.RED if out else B.PINK if ball == "6" else B.STRIP if ball == "4" else (150, 176, 214) if ball == "0" else B.NAVY)
+        B.bar(image, x, top + 20, x + step - 12, top + BALLS - 20, B.NAVY, slip=18)
+        B.bar(image, x + 4, top + 24, x + step - 16, top + BALLS - 24, fill if fill != B.NAVY else B.DEEP, slip=16)
         text = "•" if ball == "0" else "W" if out else ball.upper()
-        I.lean(image, x + step / 2, y + (86 if len(text) == 1 else 80), text, "figure", 56 if len(text) == 1 else 36, ink, anchor="m", width=step - 20)
+        size = 62 if len(text) == 1 else 44 if len(text) == 2 else 32
+        B.lean(image, x + (step - 12) / 2 + 9, top + BALLS / 2 + size * .35, text, "figure", size, B.NAVY if fill != B.NAVY else B.WHITE,
+               anchor="m", width=step - 24)
         x += step
 
 
-SOIL = {"green": (70, 150, 104), "dusty": (196, 158, 112), "dry": (196, 158, 112), "flat": (178, 176, 150), "hard": (176, 168, 158),
-        "bouncy": (150, 160, 150), "damp": (92, 128, 120), "wet": (78, 116, 130), "cracked": (186, 146, 108), "slow": (150, 142, 116)}
-
-
-def _pitch(image, view, y):
-    """The strip itself seen under frost, and its name."""
-    x0 = 858
-    I.glass(image, (x0, y, RIGHT, y + 132))
-    name = str(view["pitch"])
-    soil = next((c for word, c in SOIL.items() if word in name.lower()), (164, 172, 160))
-    near, far = (x0 + 24, x0 + 158), (x0 + 58, x0 + 124)
-    strip = [(far[0], y + 20), (far[1], y + 20), (near[1], y + 112), (near[0], y + 112)]
-    I.shape(image, strip, B.mix(soil, (176, 212, 246), .42))
-    I.frosted(image, strip)
-    I.shape(image, [(far[0] + 2, y + 20), (far[0] + 30, y + 20), (near[0] + 52, y + 112), (near[0] + 3, y + 112)], B.WHITE, 34)
-    for t, tall in ((.12, 13), (.80, 26)):
-        at = y + 20 + 92 * t
-        half = 26 + 38 * t
-        I.shape(image, [(x0 + 91 - half, at), (x0 + 91 + half, at), (x0 + 91 + half, at + 2.5), (x0 + 91 - half, at + 2.5)], B.WHITE)
-        for k in (-1, 0, 1):
-            gap = 3 + 5 * t
-            I.shape(image, [(x0 + 90 + k * gap, at - tall), (x0 + 92 + k * gap, at - tall), (x0 + 92 + k * gap, at), (x0 + 90 + k * gap, at)], B.WHITE)
-    I.flake(image, x0 + 150, y + 30, 15)
-    I.lean(image, x0 + 190, y + 56, "PITCH", "figure", 38, AQUA)
-    I.lean(image, x0 + 182, y + 104, name.upper(), "figure", 48, B.WHITE, width=RIGHT - x0 - 206)
-
-
-def _overs(image, view, a, b, y, tall=252):
-    """Runs each over as blocks of ice. A snowflake sits where a wicket fell."""
-    I.glass(image, (SIDE, y, RIGHT, y + tall))
-    I.lean(image, SIDE + 32, y + 50, "RUNS EACH OVER", "figure", 38, AQUA)
-    x = RIGHT - 30
-    x -= I.write(image, x, y + 49, "WICKET", "text", 31, SHARP, anchor="rs") + 24
-    I.flake(image, x, y + 38, 13)
-    x -= 34
-    theirs = view.get("gor") or []
-    if theirs:
-        for code, ice in ((view["b"][0], THEIRS), (view["a"][0], None)):
-            x -= I.write(image, x, y + 49, code, "text", 31, SHARP, anchor="rs") + 34
-            I.block(image, x, y + 26, x + 24, y + 50, *([ice] if ice else []))
-            x -= 26
-    n, base = view["n"], y + tall - 44
-    step = (RIGHT - SIDE - 60) / n
-    bar = min(step * .74, 90)
-    peak = max([12, *view["or"], *theirs])
-    high = lambda runs: max(5, (tall - 146) * runs / peak)
+def _over_bars(image, view, a, b, top):
+    B.shape(image, [(0, top), (W, top), (W, top + OVERS), (0, top + OVERS)], B.NAVY)
+    mine = B.bright(a.colour)
+    x = EDGE + 12 + B.lean(image, EDGE + 12, top + 38, "RUNS EACH OVER", "name", 34, B.STRIP) + 34
+    if view["gor"]:
+        for code, colour in ((view["a"][0], mine), (view["b"][0], THEIRS)):
+            B.bar(image, x, top + 15, x + 22, top + 37, colour, slip=5)
+            x += 36
+            x += B.write(image, x, top + 38, code, "text", 32, B.SOFT) + 26
+    if view["or"]:
+        B.row(image, W - EDGE - 10, top + 38, [("BEST", "name", 34, B.STRIP), (max(view["or"]), "figure", 40, B.WHITE)], anchor="r", slant=True)
+    n, base, tall = view["n"], top + 152, 80
+    peak = max([14, *view["or"], *(view["gor"] or [])])
+    step = (W - 2 * EDGE - 24) / n
+    wide = step * .72
     for i in range(n):
-        x = SIDE + 30 + i * step + (step - bar) / 2
-        I.shape(image, [(x, base + 1), (x + bar, base + 1), (x + bar, base + 4), (x, base + 4)], (150, 205, 250), 90)
-        top = base
-        if i < len(theirs):
-            top = base - high(theirs[i])
-            I.block(image, x, top, x + bar, base, THEIRS, 150)
+        x = EDGE + 8 + i * step
+        high = lambda runs: base - max(5, tall * runs / peak)
+        B.bar(image, x, base - 3, x + wide, base, (30, 48, 104), slip=1)
+        if view["gor"] and i < len(view["gor"]):
+            y = high(view["gor"][i])
+            B.bar(image, x, y, x + wide, base, THEIRS, slip=(base - y) * .18)
         if i < len(view["or"]):
-            inset = bar * .2 if theirs else 0
-            mine = base - high(view["or"][i])
-            I.block(image, x + inset, mine, x + bar - inset, base)
-            if view["ow"][i]:
-                I.flake(image, x + bar / 2, min(top, mine) - 19, 14)
-                if view["ow"][i] > 1:
-                    I.write(image, x + bar / 2 + 17, min(top, mine) - 10, view["ow"][i], "figure", 27, B.WHITE)
-        now = view.get("turn") and i == view.get("o", 0) - 1
-        if now or n <= 10 or (i + 1) % 5 == 0 or i == 0:
-            I.write(image, x + bar / 2, base + 33, i + 1, "figure" if now else "text", 31, AQUA if now else LOW, anchor="ms")
+            y, inset = high(view["or"][i]), wide * .2 if view["gor"] else 0
+            B.bar(image, x + inset, y, x + wide - inset, base, mine, slip=(base - y) * .18)
+            for w in range(min(3, view["ow"][i])):
+                cx, cy = x + wide / 2 + (base - y) * .18, y - 10 - w * 16
+                B.shape(image, [(cx, cy - 8), (cx + 8, cy), (cx, cy + 8), (cx - 8, cy)], B.RED)
+        if i == view["o"] - 1:           # the over about to be bowled
+            B.shape(image, [(x + wide / 2 - 11, base + 24), (x + wide / 2 + 11, base + 24), (x + wide / 2, base + 7)], B.PINK)
+        elif (i + 1) % 5 == 0:
+            B.write(image, x + wide / 2, base + 29, i + 1, "text", 27, B.SOFT, anchor="ms")
 
 
-THEIRS = ((214, 224, 238), (132, 152, 186), (70, 92, 140))
-
-
-def _foot(image, y, words, who=None):
-    """The strip that says whose turn it is, in that side's colour."""
-    fill = B.mix(who.colour, B.WHITE, .06) if who else (188, 230, 255)
-    I.glass(image, (SIDE, y, RIGHT, y + 100), tint=fill, strength=.86)
-    I.lean(image, MIDDLE, y + 71, words, "figure", 60, B.on(fill), anchor="m", width=RIGHT - SIDE - 150)
-    for x in (SIDE + 48, RIGHT - 48):
-        I.flake(image, x, y + 50, 21, glow=B.mix(fill, B.WHITE, .35))
-
-
-GAP = 18
+def _tall(view):
+    """How much room the players' lines take."""
+    return TITLE + LINE * len(view["bat"][:2]) + (TITLE + LINE * len(view["bowl"][:2]) if view["bowl"] else 0) + NOTE
 
 
 def draw_live(view, a, b):
     a, b = B.apart(a, b)
-    people, bowlers = view["bat"][:2], view["bowl"][:2]
-    start = 636
-    height = start + (76 + 74 * len(people)) + GAP + (72 + 100 * len(bowlers) + GAP if bowlers else 0) + 132 + GAP + 252 + (GAP + 100 if view["turn"] else 0) + 40
-    image = I.ground(height)
-    small, big = ("name", 44, AQUA), ("figure", 66, B.WHITE)
-    chase = view["c"]
-    middle = [("OVER", "name", 40, AQUA), (f"{view['o']}/{view['n']}", "figure", 48, B.WHITE)]
+    turn = TURN if view["turn"] else 0
+    field = _tall(view)
+    height = HEAD + RACE + field + BALLS + OVERS + turn
+    image = B.night(W, height, 13).copy()
+    middle = [("OVER", "name", 36, B.STRIP), (f"{view['o']}/{view['n']}", "figure", 42, B.WHITE)]
     if view["tag"]:
-        middle.append((view["tag"].upper(), "name", 40, WARM))
-    left = (f"{view['w']}%", "TO WIN") if view["w"] is not None else ("", "BATTING")
-    if chase:
+        middle.append((view["tag"].upper(), "figure", 36, B.PINK))
+    small, big = ("name", 38), ("figure", 46)
+    if view["c"]:
+        mine = [("CHASING", *small, B.WHITE)] if view["w"] is None else [(f"{view['w']}%", *big, B.WHITE), ("TO WIN", *small, B.STRIP)]
         inn = view["inn1"]
-        right = (f"{inn[0]}/{inn[1]}", f"IN {inn[2]} OVERS")
-        line = [("NEED", *small), (chase["need"], *big), ("FROM", *small), (chase["balls"], *big), ("·", *small), ("RRR", *small), (chase["rrr"], *big),
-                ("CRR", *small), (view["crr"], *big)]
+        theirs = [("MADE", *small, B.STRIP), (f"{inn[0]}/{inn[1]}", *big, B.WHITE), (f"({inn[2]})", *small, B.SOFT)]
     else:
-        right = ("", "YET TO BAT")
-        line = [("HEADING FOR", *small), (view["p"], *big)] if view["p"] else []
-        if view["par"]:
-            line += [("PAR" if line else "PAR ON THIS PITCH", *small), (view["par"], *big)]
-        if view["or"]:
-            line += [("CRR", *small), (view["crr"], *big)]
-        line = line or [("FIRST BALL COMING UP", *small)]
-    _head(image, view, a, b, middle, left, right, line)
-    y = _batting(image, start, people) + GAP
-    if bowlers:
-        y = _bowling(image, y, bowlers, on=0 if view["now"] else None) + GAP
-    _last_over(image, view, y)
-    _pitch(image, view, y)
-    _overs(image, view, a, b, y + 132 + GAP)
-    if view["turn"]:
-        who, code = (a, view["a"][0]) if view["turn"] == BAT else (b, view["b"][0])
-        _foot(image, height - 140, f"{code}, {PICKS[view['turn']].format(view['o'])}", who)
+        mine, theirs = [("BATTING FIRST", *small, B.WHITE)], [("YET TO BAT", *small, B.WHITE)]
+    _header(image, view, a, b, middle, (mine, theirs))
+    top = HEAD
+    _race(image, view, a, b, top)
+    _field(image, view, a, b, top + RACE)
+    _last_over(image, view, top + RACE + field)
+    _over_bars(image, view, a, b, top + RACE + field + BALLS)
+    if turn:
+        who = a if view["turn"] == BAT else b
+        y = height - TURN
+        B.shape(image, [(0, y), (W, y), (W, height), (0, height)], B.coat(who, W, TURN, 61))
+        ink = B.on(who.colour)
+        words = f"{view['a' if who is a else 'b'][0]}, {PICKS[view['turn']].format(view['o'])}"
+        used = min(1010, B.font("figure", 56).getlength(words))
+        B.lean(image, W / 2, y + 66, words, "figure", 56, ink, anchor="m", width=1010)
+        for x in (W / 2 - used / 2 - 66, W / 2 + used / 2 + 66):
+            for drop in (0, 22):
+                B.shape(image, [(x - 24, y + 24 + drop), (x, y + 40 + drop), (x + 24, y + 24 + drop), (x + 24, y + 35 + drop),
+                                (x, y + 51 + drop), (x - 24, y + 35 + drop)], ink)
     return image
 
 
 # ── The finished innings ─────────────────────────────────────────────
 
-BEST = 4        # batters and bowlers named; the full card is in the text
-
-
 def draw_innings(view, a, b):
     a, b = B.apart(a, b)
-    bats = sorted((r for r in view["rows"] if r["b"]), key=lambda r: (-r["r"], r["b"]))[:BEST - 1]
-    bats = [{**r, "no": not r["how"]} for r in bats]
-    bowlers = view["bowl"][:BEST - 1]
-    start = 636
-    height = start + (76 + 74 * len(bats) + GAP if bats else 0) + (72 + 100 * len(bowlers) + GAP if bowlers else 0) + 252 + GAP + 100 + 40
-    image = I.ground(height)
-    small, big = ("name", 44, AQUA), ("figure", 66, B.WHITE)
-    line = [("RUN RATE", *small), (view["rr"], *big), ("EXTRAS", *small), (view["x"], *big)]
-    middle = [("OVERS", "name", 40, AQUA), (view["ov"], "figure", 48, B.WHITE)] + ([("ALL OUT", "name", 40, WARM)] if view["all"] else [])
-    _head(image, view, a, b, middle, ("", "BATTING"), ("", "BOWLING"), line)
-    y = start
-    if bats:
-        y = _batting(image, y, bats, title="TOP BATTERS", on=None) + GAP
-    if bowlers:
-        y = _bowling(image, y, bowlers, title="TOP BOWLERS", on=None) + GAP
-    _overs(image, view, a, b, y)
-    _foot(image, height - 140, view["t"].upper() or "END OF THE INNINGS")
+    rows, bowl = view["rows"], view["bowl"]
+    height = HEAD + TITLE + LINE * len(rows) + (46 if view["dnb"] else 0) + (TITLE + LINE * len(bowl) if bowl else 0) + 10 + OVERS + TURN
+    image = B.night(W, height, 13).copy()
+    middle = [("OVERS", "name", 36, B.STRIP), (view["ov"], "figure", 42, B.WHITE)]
+    if view["all"]:
+        middle.append(("ALL OUT", "figure", 36, B.PINK))
+    _header(image, view, a, b, middle, ([(view["t"].upper() or "INNINGS", "name", 38, B.WHITE)], [("BOWLING", "name", 38, B.WHITE)]))
+    best = max(rows, key=lambda r: (r["r"], -r["b"])) if rows else None
+    y = _titles(image, HEAD, "BATTING", BAT_AT)
+    for r in rows:
+        y = _batter(image, y, r, a, lit=r is best and r["r"] > 0, note=True)
+    if view["dnb"]:
+        B.write(image, EDGE + 10, y + 30, "Did not bat: " + ", ".join(view["dnb"]), "text", 29, B.SOFT, width=W - 80)
+        y += 46
+    if bowl:
+        y = _titles(image, y, "BOWLING", BOWL_AT)
+        for i, p in enumerate(bowl):
+            y = _bowler(image, y, p, b, lit=i == 0 and p["w"] > 0)
+    _over_bars(image, {**view, "gor": None, "o": 0}, a, b, y + 10)
+    y = height - TURN
+    B.shape(image, [(0, y), (W, y), (W, height), (0, height)], B.STRIP)
+    B.row(image, 40, y + 63, [("EXTRAS", "name", 38, B.NAVY), (view["x"], "figure", 48, B.NAVY), ("  RUN RATE", "name", 38, B.NAVY),
+                              (view["rr"], "figure", 48, B.NAVY)], slant=True)
+    B.row(image, W - 40, y + 66, [("TOTAL", "name", 40, B.NAVY), (f"{view['s'][0]}/{view['s'][1]}", "figure", 66, B.NAVY)], anchor="r", slant=True)
     return image

@@ -9,7 +9,7 @@ import html
 import io
 import logging
 
-from services.s7 import board as K, brand as B, link, winter as I
+from services.s7 import brand as B, frozen as K, link, winter as I
 from services.s7.season import ordinal
 
 logger = logging.getLogger(__name__)

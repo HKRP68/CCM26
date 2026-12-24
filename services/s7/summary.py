@@ -4,7 +4,7 @@ Each 7 is cut into the overs of the innings, from the start of its bar to its
 foot. A brighter piece is a bigger over; a snowflake marks an over with a wicket.
 """
 
-from services.s7 import board as K, brand as B, winter as I
+from services.s7 import brand as B, frozen as K, winter as I
 
 HALF = I.W / 2
 SEVEN, TOP = 1.06, 172                  # its scale and where it starts

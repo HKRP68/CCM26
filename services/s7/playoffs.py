@@ -7,7 +7,7 @@ import logging
 
 from PIL import ImageDraw
 
-from services.s7 import board as K, brand as B, link, winter as I
+from services.s7 import brand as B, frozen as K, link, winter as I
 
 logger = logging.getLogger(__name__)
 MOST_ROUNDS, MOST_IN_ROUND = 4, 8       # a larger bracket keeps the plain picture
