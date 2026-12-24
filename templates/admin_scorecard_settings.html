@@ -216,6 +216,31 @@
 
   <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
     <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
+      🏏 League Match Scoreboard
+    </h2>
+    <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">
+      Shows league matches of up to 20 overs (/cipl, /ciplbot, /cmulti and the other
+      league commands) as a cricket ground picture on every over-by-over card and at
+      the innings break. Buttons stay the same. If Telegram cannot load a picture, the
+      text card is sent. Tournaments, ODIs, The Hundred, Lets Play
+      and matches played in the Mini App keep the text card.
+    </p>
+    <label style="display:inline-flex; align-items:center; gap:.45rem; padding:.5rem .8rem; border:1px solid var(--border); border-radius:8px; cursor:pointer; background:var(--card);">
+      <input type="checkbox" name="cipl_graphic_card" {% if cfg.get('cipl_graphic_card') %}checked{% endif %}>
+      Use the picture scoreboard in league matches
+    </label>
+    <label for="cipl_graphic_chats" style="display:block; margin-top:1rem;">Only in these groups</label>
+    <textarea id="cipl_graphic_chats" name="cipl_graphic_chats" rows="3" style="width:100%; max-width:32rem;"
+              placeholder="One a line: group name, @username or chat ID">{% for chat_id, title in cipl_chats %}{{ chat_id }}
+{% endfor %}</textarea>
+    <p style="color:var(--muted); font-size:.85rem;">
+      Leave this empty to use it in every group. For a test, enter your test group.
+      {% if cipl_chats %}Now set to: {% for chat_id, title in cipl_chats %}<strong>{{ title or chat_id }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}
+    </p>
+  </div>
+
+  <div class="form-card" style="max-width:100%; margin-top:1.5rem;">
+    <h2 style="margin-top:0; color:var(--accent); font-family:'Bebas Neue', sans-serif; letter-spacing:.04em;">
       🏅 Player of the Match Card
     </h2>
     <p style="color:var(--muted); font-size:.85rem; margin-top:-.4rem;">

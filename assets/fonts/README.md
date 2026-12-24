@@ -16,6 +16,7 @@ tuples turns the font off rather than raising.
 | `BricolageGrotesque-Regular.ttf` | body: player names, table text | SIL OFL 1.1 |
 | `Caveat-Bold.ttf` | the `Game Changer!` script flourish on the POTM strip | SIL OFL 1.1 |
 | `Lato-Italic.ttf` | italic body | SIL OFL 1.1 |
+| `SairaCondensed-Black.ttf`, `SairaCondensed-SemiBold.ttf`, `SairaExtraCondensed-ExtraBold.ttf` | the CIPL ground scoreboard (`services/cipl_card_image.py`) | SIL OFL 1.1 |
 | `Geometos.ttf`, `KeepCalm-Medium.ttf`, `RussoOne-Regular.ttf` | older batting/bowling card faces | see each foundry |
 | `PRIMETIME ¸ PERSONAL USE ONLY.ttf` | legacy; personal-use licence, so keep it off anything published | personal use only |
 

@@ -1,3 +1,35 @@
+## 2026-12-24 — CIPL picture scoreboard connected to league matches (COMPLETE on the branch, not on `main`; switch is OFF)
+
+**Asked for:** a picture scoreboard on CIPL's over-by-over card, as ISPL and 3TC have, but dark, without commentary, and unique. The owner saw the "ground" samples and said "yes, connect it to cipl": league matches up to 20 overs first, tried in one test group.
+
+**Completed**
+- The bowler, bowling plan and batting approach cards of a league match lead with the live board; the bar at its foot asks the side whose pick it is. The text figures fold under it; buttons and captain mentions are unchanged. The innings break leads with the finished innings' card.
+- `cipl_card_image.applies` decides which matches: `/cipl`, `/ciplbot`, `/cmulti` and other league commands, six-ball T20, up to 20 overs, played in the chat. Not: tournaments, official events, ISPL, 3TC, Tests, ODI, The Hundred, Lets Play, drafted squads, super-over-only matches, Mini App matches.
+- Website, Settings > Scorecard > "League Match Scoreboard": a tick box (off by default) and "Only in these groups" (group name, @username or chat ID, one a line; empty means every group). A name that matches no group or several is refused, so a test cannot reach everyone by a typing mistake.
+
+**Files**
+- `services/cipl_card_image.py`: `applies`, `wanted`, `prepare` (reads team colours and logos off the event loop, kept 10 minutes), `picture_url`, `break_url`, `jpeg`; extras drawn without emoji, a last batter alone, Impact Player names.
+- `services/ispl_card_image.py`: `jpeg_for` hands `"m": "cipl"` views over. Bump `cipl_card_image.VERSION` when the drawing changes.
+- `handlers/cipl_play.py`: `_cipl_picture_url`, `_ready_cipl_picture`, `_cipl_break_picture`; `turn` passed from the prompt builders to `_build_approach_card_blocks`.
+- `models.py`, `database.py`, `services/config_service.py`, `admin.py`, `templates/admin_scorecard_settings.html`: `cipl_graphic_card`, `cipl_graphic_chats`.
+- `services/score_projection.py`: `pitch_par`. `tools/cipl_card_samples.py`: draws samples. `assets/fonts/Saira*.ttf`.
+- `tests/test_cipl_card_image.py` (new).
+
+**Tests**
+- `DATABASE_URL=sqlite:////tmp/x.db python3 -m pytest --asyncio-mode=auto -q tests/test_cipl_card_image.py`: 37 passed; `test_ispl_card_image.py` 28 and `test_threetc_card_image.py` 22 passed after the review fixes.
+- 164 related test files, each run alone, on untouched code and on this change (4713 passed on this change). No new failures: 16 files fail both times for older reasons (among them `test_innings_break_messages.py`, whose fake context has no `bot_data`; the new tests cover the break).
+- Three tests depend on chance and differed between the runs: `test_ispl_street_engine.py::...test_ai_captain_weighs_the_street_engine` (repeated alone: failed 1 of 12 on untouched code, 3 of 12 here; nothing it uses was changed), `test_cdraft.py::...test_the_backstop_still_frees_an_abandoned_lobby` and `test_match_streak_stats.py::test_second_match_same_day_does_not_double_count` (failed only on the untouched code).
+- A whole 20-over match through the real prompts with a stand-in Telegram: 120 cards, 120 pictures of about 246 KB, 0.14 s each.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker` and `pip install "pytest-asyncio<1"`.
+
+**After review (PR #685, CodeRabbit):** a chase that outlasts an all-out first innings is compared with that innings' total, not its last full over; a batter never needed after a last-ball wicket is under "did not bat"; the sample tool skips the chase picture once the chase is over. Its fourth comment (batting order after the break) was about code already removed.
+
+**Known limits:** not tried in a real Telegram chat or against the live database; real team logos have not been seen on the board. The bar changes with each pick, so a match uploads about three pictures an over (ISPL and 3TC: one). A bot match's bot-bowler card and the batting pick share one. If that is slow, pass `turn=None` and rely on the text mention. The end-of-match scorecards are unchanged. Names in scripts the fonts lack show as "Batter" / "Bowler".
+
+**Pending (only if the owner asks):** tournaments, then ODI, The Hundred and Lets Play. `_overs`, `innings_view` and the economy count six balls an over, so The Hundred needs work first.
+
+**Exact next step:** the owner merges and deploys, ticks the box with only the test group entered, and plays one `/ciplbot` match. Check speed between picks and the logos.
+
 ## 2026-12-23 — Stats HQ: open a league, see all its stats, then pick a season (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "when we open IPL it show all stats, then we go specific season". This replaces the League Seasons tab described in the next section.

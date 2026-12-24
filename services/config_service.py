@@ -81,6 +81,9 @@ DEFAULTS = {
     # The ISPL over-by-over scoreboard as a picture (services/ispl_card_image.py).
     "ispl_graphic_card": False,
     "threetc_graphic_card": True,
+    "cipl_graphic_card": False,
+    # Comma-separated chat ids; empty means every chat.
+    "cipl_graphic_chats": None,
     # Maintenance mode
     "is_maintenance": False,
     "maintenance_message": None,
@@ -230,6 +233,7 @@ _CACHE = {"data": None, "loaded_at": None}
 _CHEMISTRY_CACHE = {"data": None, "loaded_at": 0.0}
 _ISPL_CARD_CACHE = {"on": None, "loaded_at": float("-inf")}
 _THREETC_CARD_CACHE = {"on": None, "loaded_at": float("-inf")}
+_CIPL_CARD_CACHE = {"on": None, "chats": frozenset(), "loaded_at": float("-inf")}
 
 
 def get_chemistry_config():
@@ -259,12 +263,22 @@ def get_threetc_graphic_card():
     return _picture_switch(_THREETC_CARD_CACHE, "threetc_graphic_card")
 
 
-def _picture_switch(cache, key):
+def get_cipl_graphic_card(chat_id):
+    """Whether league match cards in this chat carry the picture."""
+    on = _picture_switch(_CIPL_CARD_CACHE, "cipl_graphic_card", chats="cipl_graphic_chats")
+    chats = _CIPL_CARD_CACHE["chats"]
+    return on and (not chats or str(chat_id) in chats)
+
+
+def _picture_switch(cache, key, chats=None):
     now = monotonic()
     if now - cache["loaded_at"] >= 15:
         try:
-            value = _refresh(strict=True).get(key)
+            data = _refresh(strict=True)
+            value = data.get(key)
             on = DEFAULTS[key] if value is None else bool(value)
+            if chats:
+                cache["chats"] = frozenset(str(data.get(chats) or "").replace(",", " ").split())
         except Exception:
             # A failed read is not "off": keep the pictures as they were.
             logger.warning("%s could not be read; keeping it as it was", key, exc_info=True)

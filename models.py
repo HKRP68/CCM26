@@ -1409,6 +1409,10 @@ class GameConfig(Base):
     ispl_graphic_card = Column(Boolean, default=False)
     # The same for 3-Team Cricket. On unless an admin unticks it.
     threetc_graphic_card = Column(Boolean, default=True)
+    # The same for league matches (/cipl and the rest). Off until an admin ticks
+    # it. With chat ids listed (comma separated), only those chats get it.
+    cipl_graphic_card = Column(Boolean, default=False)
+    cipl_graphic_chats = Column(Text, nullable=True)
     # ── Maintenance mode ──
     # When is_maintenance is True, all bot commands except those from a
     # bypass user return maintenance_message instead of running. Matches
