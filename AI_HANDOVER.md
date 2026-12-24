@@ -1,3 +1,40 @@
+## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
+
+**Asked for:** a CMU S7 graphics package: match summary, milestone, tournament milestone, Match Approach card (like ISPL and CIPL), points table and the rest of the tournament stats bot. The owner sent the season logo and a PDF with 15 team logos.
+
+**Switch:** tournament page on the website > Graphics > "CMU Season 7 — The New Era (all graphics)". It is `Tournament.special_graphics_type = 4`, for Challenge League tournaments only. Off everywhere until chosen. No database change.
+
+**Completed**
+- Match summary, Super Over summary, and the previews on the tournament page.
+- Milestones in a match: 50, 100, 3 and 5 wickets, hat-trick, stands of 50 and 100, team 100, 150 and 200. The card replaces the configured GIF in these tournaments only. If it can't be drawn, the GIF goes out as before.
+- Tournament milestones after a match: 250 to 1,500 runs, 10 to 50 wickets, 25 to 100 sixes by a player; every 100 sixes and 5,000 runs by the whole tournament. At most 4 cards a match. Worked out from the stored match figures, so nothing new is saved.
+- The Match Approach board and the innings-break card.
+- Every Stats HQ picture, with all 15 teams in the points table.
+- The 15 franchises are recognised by full name and always wear the season's logos. Other teams keep the logo and colour set on the website.
+
+**Files**
+- `services/s7/` (new): `brand` (colours, lettering, logos), `link` (which tournaments, sides, portraits), `summary`, `milestone`, `moments`, `season`, `board`, `table`, `preview`. `assets/cmu_s7/` (new). Bump `board.VERSION` when the board's drawing changes.
+- `tools/s7_samples.py` (new): `python3 -m tools.s7_samples OUT` draws samples.
+- `services/match_summary_card.py`, `card_identity.py` (`summary_visuals`), `ispl_card_image.py` (`jpeg_for`), `event_media_service.py` (`fire_event_media(picture=)`, `_send_drawn`), `tournament_match_delivery.py` ("extras" posts the tournament milestones).
+- `services/stats_hub/graphics.py` (look "s7", `Cast.tour`), `boards.py` (`read(table_rows=)`).
+- `handlers/cipl_play.py` (`_cipl_board`, `_fire_milestones_async(tournament_id=)`), `handlers/super_over.py`.
+- `admin.py`, `templates/admin_tournament_detail.html`, `static/js/admin-captain-broadcast.js`: the choice and its preview.
+- `tests/test_s7_graphics.py` (new), `docs/stats-bot.md`.
+
+**Tests**
+- `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 37 passed.
+- 167 related test files, each run by itself with its own SQLite file: the same failures as on the untouched code (checked in a `git worktree` of the commit before this work), nothing new. Already failing there: one test each in `test_card_identity`, `test_event_studio`, `test_live_event_gameplay_registration`, `test_admin_fixture_delete_and_reset`, `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_league_seasons`, `test_super_over_latency`, `test_tournament_injuries`, `test_webapp_tournament`; two in `test_tournament_studio`; four each in `test_league_seasons_command` and `test_super_over`.
+- Real stats bot commands (`/cttable`, `/leaders runs`, `/mvp`, `/form`, `/results`, `/ctfixtures` and others) through the test harness of `test_stats_commands.py`; the pictures were looked at, and so were all samples and the preview page.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known limits**
+- Not tried in real Telegram, on Render or against the live database.
+- The board is for tournament matches played in the chat, six-ball overs, up to 20 overs. ODI, The Hundred, Lets Play and Mini App matches keep their cards.
+- Batting and bowling innings scorecards and the Player of the Match artwork are unchanged.
+- A player shows on a card only with a portrait of their own; otherwise the team's logo is there.
+
+**Exact next step:** the owner merges and Render redeploys. Then choose the design on the Season 7 tournament's page, check the 15 team names match, and play one match in a test group.
+
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".
