@@ -1,3 +1,62 @@
+## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".
+
+**Completed**
+- League pages (`/l/<scope>/<ref>/...`): `matches`, `explore`, `records`, `versus`, `grounds`, `ground/<name>`, `trades`, `download`. A league player's page has last matches, form, splits and phases. Choices are in the address as `name.value`.
+- Excel and CSV: `/download/<scope>/<ref>.<xlsx|csv>`; `/download/t/<tournament id>.xlsx` for a tournament outside a league. In Telegram the file goes through `WebApp.downloadFile` (8.0 or newer), else the browser.
+- Chat commands `/grounds`, `/trades`, `/download`. The slash menu now has 98 of Telegram's 100 commands.
+- Already there before: live scores, news, tables, playoffs, squads, captains, season comparison.
+
+**Files**
+- `services/stats_hub/archive.py` (new): reads through the website's own `cricket_portal_*` and `league_records`, with `Shown` as the competition. It lists only public seasons and keeps parsed scorecards without their ball-by-ball rows.
+- Hooks for it in shared code, no change for other callers: `league_season_service.seasons` (`shown_seasons`), `cricket_portal_statistics._games` (`held_games`), `league_records.boards(source=)`, `cricket_portal_export._prepare_games` (skips prepared games).
+- `services/stats_hub/web.py`: `/api/seasons/<scope>/<ref>/<kind>`, `/download/...`.
+- `static/statshub/archive.js` (new), `league.js`, `app.js`, `stats.js`, `style.css`; `handlers/stats_bot.py`; `docs/stats-bot.md`.
+
+**Tests**
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_archive.py tests/test_stats_bot.py tests/test_stats_hub.py`: 46 passed. `test_stats_archive.py` checks that a draft season leaks nothing and that figures equal the website's.
+- `tests/test_cricket_portal_*.py`, `test_league_records.py`, `test_league_schedule.py`, `test_live_records.py`, `test_record_telemetry.py`, `test_league_history.py`: 139 passed, the same on `15ce2390`.
+- The wide run from the section below: the same 30 failures and 30 errors as the baseline, nothing new.
+- Browser: 23 new screens at 320 and 390 px, none broken or too wide.
+
+**Known limits:** saving a file inside Telegram was not tried on a real phone. A season kept only as totals has no matches, grounds or splits. Not tried against the live database.
+
+**Exact next step:** the owner merges and Render redeploys. Then check `/download` in Telegram and the Download page inside the Mini App. Offer once to finish the stopped work (section below).
+
+## 2026-12-24 — Stats HQ: speed (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "New stats bot is too slow (both Mini App and command mode)", and "take features from current /cricinfo (main bot) into the new stats bot". Speed is done; the `/cricinfo` features are next.
+
+**Cause:** the database is about 100 ms away and each screen asked it 20 to 125 questions, every time.
+
+**Completed**
+- `services/stats_hub/dbcache.py` (new): answers to plain SELECTs are kept in memory until the write counts (`pg_stat_user_tables`) of their tables change. One look-up every 4 s while in use, none after 90 s without a reader. Changed answers are read again in the background. Anything else than a SELECT gets a real transaction, and that session then reads from it. `Kept` does the same for worked-out results. PostgreSQL only.
+- Ready-to-send API answers are kept too, the main pages are prepared at the start, and the scripts go out as one compressed file (`/assets/all.js`).
+- The Mini App shows what it has at once (also from the last visit, in `localStorage`) and redraws quietly if newer figures arrive, never over a filter in use.
+- The bot sends the text first when a picture takes over 0.6 s, then edits the picture in, unless the message changed meanwhile.
+- Fewer repeated look-ups in the shared helpers.
+
+**Measured** with 100 ms added to every database trip (not on Render): home 4.4 s, then 2.1 s every time -> 4.2 s once, then 1 ms. Tournament page 5.4/2.7 s -> 2.7 s/1 ms. `/table` 10.7/3.5 s -> 3.3 s/18 ms. `/tteam` 14.3/12.4 s -> 2.0/0.35 s.
+
+**Files**
+- `services/stats_hub/dbcache.py`, `tests/test_stats_speed.py` (new). `stats_bot.py`: `remember_reads`, `_get_ready`.
+- `services/stats_hub/web.py` (kept answers, `app.warm`, `all.js`), `delivery.py` (`PATIENCE`, late pictures), `records.py`, `book.py`, `graphics.py`, `media.py`, `views.py`.
+- `services/cl_tournament_view.py` (`team_forms`), `services/tournament_webapp.py`, `services/team_of_tournament.py`: one query instead of one per team or player. The main bot uses these too; results are the same.
+- `static/statshub/core.js`, `app.js`, `index.html`. A new script must be added to `web.SCRIPTS`.
+
+**Tests**
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_speed.py tests/test_stats_hub.py tests/test_stats_commands.py tests/test_stats_bot.py`: all pass.
+- About 1,800 related tests against a baseline taken on `15ce2390`: the same 30 failures before and after (among them `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_webapp_tournament::test_live_payload_renders_in_miniapp`), and the same 30 errors, all `test_t20_championship.py` in a combined run.
+- Browser: 67 pages at 320 px, the click-through, a changed name and a hidden tournament, against a local PostgreSQL 16.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known limits:** not tried against the live database, real Telegram or on Render. The first visit after a sleep is still slow on the free plan.
+
+**Stopped by the owner:** moving the tournament commands off the main bot. Unfinished, only in a local git stash. Ask before continuing.
+
+**Exact next step:** done, see the section above.
+
 ## 2026-12-24 — CIPL picture scoreboard connected to league matches (COMPLETE on the branch, not on `main`; switch is OFF)
 
 **Asked for:** a picture scoreboard on CIPL's over-by-over card, as ISPL and 3TC have, but dark, without commentary, and unique. The owner saw the "ground" samples and said "yes, connect it to cipl": league matches up to 20 overs first, tried in one test group.

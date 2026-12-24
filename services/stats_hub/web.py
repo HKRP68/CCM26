@@ -4,11 +4,15 @@ Every address is GET. The figures are public, like ``/stats`` on the main
 website, so a shared link opens in any browser. Telegram's signed ``initData``
 is only used to say which teams are yours.
 """
+from collections import OrderedDict
+from functools import lru_cache
 import gzip
 import hashlib
 import json
 import logging
+import mimetypes
 import re
+import time
 from pathlib import Path
 
 from flask import Flask, Response, abort, request, send_from_directory
@@ -16,6 +20,8 @@ from flask import Flask, Response, abort, request, send_from_directory
 logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
+#: The app's scripts, sent as one file in this order.
+SCRIPTS = ("core", "charts", "pages", "stats", "archive", "league", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -40,18 +46,36 @@ def create_app(token=None, health=None, bot=None):
     app.json.sort_keys = False
     version = _version()
     page = (ASSETS / "index.html").read_text(encoding="utf-8").replace("{{v}}", version)
+    from services.stats_hub import dbcache
+    kept = dbcache.Kept(160, seconds=240)  # answers ready to send; see dbcache
+    wanted = OrderedDict()  # what people opened lately, so it can be made ready again
+
+    @lru_cache(maxsize=32)
+    def file(name):
+        """One of the page's own files, and the same compressed."""
+        if name == "all.js":
+            body = b"\n".join((ASSETS / f"{part}.js").read_bytes() for part in SCRIPTS)
+        else:
+            body = (ASSETS / name).read_bytes()
+        return body, gzip.compress(body, 9), mimetypes.guess_type(name)[0] or "application/octet-stream"
 
     # ── Plumbing ─────────────────────────────────────────────────────
-    def reply(data, status=200, seconds=0):
+    def packed(data):
         body = json.dumps(data, separators=(",", ":"), ensure_ascii=False, default=str).encode()
-        tag = hashlib.sha1(body).hexdigest()[:20]
+        return body, hashlib.sha1(body).hexdigest()[:20], gzip.compress(body, 5) if len(body) > 1400 else None
+
+    def reply(data, status=200, seconds=0):
+        return sent(packed(data), status, seconds)
+
+    def sent(pack, status=200, seconds=0):
+        body, tag, small = pack
         response = Response(body, status=status, mimetype="application/json")
         response.headers["Cache-Control"] = f"public, max-age={seconds}" if seconds else "no-cache"
         response.set_etag(tag)
         if status == 200 and request.if_none_match.contains_weak(tag):
             return response.make_conditional(request)
-        if len(body) > 1400 and "gzip" in request.headers.get("Accept-Encoding", ""):
-            response.set_data(gzip.compress(body, 5))
+        if small and "gzip" in request.headers.get("Accept-Encoding", ""):
+            response.set_data(small)
             response.headers["Content-Encoding"] = "gzip"
             # The same figures in another encoding: a weak tag says so.
             response.set_etag(tag, weak=True)
@@ -68,11 +92,42 @@ def create_app(token=None, health=None, bot=None):
             session.rollback()
             session.close()
 
-    def answer(view, seconds=0):
-        data = database(view)
-        if data is None:
+    def answer(view, seconds=0, personal=False):
+        def build():
+            data = database(view)
+            return None if data is None else packed(data)
+        if personal:
+            pack = build()
+        else:
+            path = request.full_path
+            pack = kept.get((path, repr(bot() if bot else None)), build)
+            if pack is not None:
+                wanted[path] = time.monotonic()
+                wanted.move_to_end(path)
+                while len(wanted) > 24:
+                    wanted.popitem(last=False)
+        if pack is None:
             return reply(dict(error="not_found", message="That page isn't available."), 404)
-        return reply(data, seconds=seconds)
+        return sent(pack, seconds=seconds)
+
+    def warm(changed=None):
+        """Make the main pages ready before anyone asks: at the start, and again
+        after ``changed`` tables, for what was opened in the last ten minutes."""
+        client = app.test_client()
+        if changed is None:
+            ready = client.get("/api/home").get_json() or {}
+            paths = ["/api/seasons?scope=" + league["key"] for league in ready.get("leagues", ())[:1]]
+            for tour in ready.get("tournaments", ())[:2]:
+                paths += [f"/api/t/{tour['id']}", f"/api/t/{tour['id']}/players", f"/api/t/{tour['id']}/media"]
+        else:
+            now = time.monotonic()
+            paths = [path for path, at in reversed(list(wanted.items())) if now - at < 600][:8]
+        held = dict(wanted)
+        for path in paths:
+            client.get(path)
+        wanted.clear()  # being made ready doesn't count as being opened
+        wanted.update(held)
+    app.warm = warm
 
     def scoped(tournament_id, view, seconds=0):
         """The same, for one tournament that may be shown."""
@@ -120,8 +175,15 @@ def create_app(token=None, health=None, bot=None):
 
     @app.get("/assets/<path:name>")
     def asset(name):
-        folder = ROOT / "static" / "fonts" if name.endswith(".woff2") and not (ASSETS / name).is_file() else ASSETS
-        response = send_from_directory(folder, name)
+        if name == "all.js" or name.endswith((".js", ".css", ".svg")) and "/" not in name and (ASSETS / name).is_file():
+            body, small, kind = file(name)
+            short = "gzip" in request.headers.get("Accept-Encoding", "")
+            response = Response(small if short else body, mimetype=kind, headers={"Vary": "Accept-Encoding"})
+            if short:
+                response.headers["Content-Encoding"] = "gzip"
+        else:
+            folder = ROOT / "static" / "fonts" if name.endswith(".woff2") and not (ASSETS / name).is_file() else ASSETS
+            response = send_from_directory(folder, name)
         response.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
                                              if request.args.get("v") == version or name.endswith(".woff2") else "no-cache")
         return response
@@ -136,7 +198,7 @@ def create_app(token=None, health=None, bot=None):
         return dict(service="stats-hq", **state), 200 if state["ready"] else 503
 
     # ── Figures ──────────────────────────────────────────────────────
-    from services.stats_hub import media, records, seasons, views
+    from services.stats_hub import archive, media, records, seasons, views
 
     @app.get("/api/home")
     def home():
@@ -170,6 +232,24 @@ def create_app(token=None, health=None, bot=None):
     def season_history(scope):
         return answer(lambda s: seasons.history(s, scope[:20]))
 
+    @app.get("/api/seasons/<scope>/<ref>/<kind>")
+    def league(scope, ref, kind):
+        given, where = request.args, (scope[:20], ref[:20])
+        views_of = dict(
+            matches=lambda s: archive.matches(s, *where), explore=lambda s: archive.explore(s, *where, given), records=lambda s: archive.record_book(s, *where, given),
+            grounds=lambda s: archive.ground(s, *where, given["name"]) if given.get("name") else archive.grounds(s, *where),
+            person=lambda s: archive.person(s, *where, given.get("name", "")), versus=lambda s: archive.versus(s, *where, given), trades=lambda s: archive.trades(s, *where))
+        return answer(views_of.get(kind, lambda _s: None))
+
+    @app.get("/download/<scope>/<ref>.<kind>")
+    def download(scope, ref, kind):
+        found = database(lambda s: archive.download(s, scope[:20], ref[:20], kind, request.args.get("layout", "totals")))
+        if found is None:
+            return reply(dict(error="not_found", message="That file isn't available."), 404)
+        # Telegram saves a file only if its own web page may read it too.
+        return Response(found[0], mimetype=archive.KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{found[1]}"', "Access-Control-Allow-Origin": "https://web.telegram.org",
+                                                                          "Cache-Control": "private, max-age=60"})
+
     @app.get("/api/me")
     def me():
         from services.webapp_auth import get_user_id, verify_init_data
@@ -177,7 +257,7 @@ def create_app(token=None, health=None, bot=None):
         user = get_user_id(verify_init_data(raw, token)) if raw and token else None
         if user is None:
             return reply(dict(teams=[]))
-        response = answer(lambda s: dict(teams=views.my_teams(s, user)))
+        response = answer(lambda s: dict(teams=views.my_teams(s, user)), personal=True)
         response.headers["Cache-Control"] = "private, no-store"
         return response
 

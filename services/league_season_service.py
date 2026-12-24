@@ -167,7 +167,13 @@ def update_series(session, series, *, name=None, short_name=None,
 
 
 def seasons(session, series):
-    """Every season of a competition, Season 1 first."""
+    """Every season of a competition, Season 1 first.
+
+    Stats HQ passes a competition that lists its public seasons itself.
+    """
+    shown = getattr(series, "shown_seasons", None)
+    if shown is not None:
+        return list(shown)
     return (session.query(LeagueSeason)
             .filter(LeagueSeason.series_id == series.id)
             .order_by(LeagueSeason.season_no.asc()).all())

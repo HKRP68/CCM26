@@ -231,12 +231,16 @@ def base_figures(row):
 # ── Building ─────────────────────────────────────────────────────────
 
 def _teams(session, tour):
-    from models import TournamentTeam
+    from models import ChallengeTeam, TournamentTeam
     from services.card_identity import team_colour
+    from services.stats_hub import dbcache
     out = OrderedDict()
+    rows = session.query(TournamentTeam).filter_by(tournament_id=tour.id).order_by(TournamentTeam.sort_order, TournamentTeam.id).all()
+    linked = [row.challenge_team_id for row in rows if row.challenge_team_id]
+    # Colours and results look these up one by one; now they are already here.
+    dbcache.keep(session, *rows, *(session.query(ChallengeTeam).filter(ChallengeTeam.id.in_(linked)) if linked else ()))
     letsplay = (tour.kind or "") == "letsplay"
-    for row in (session.query(TournamentTeam).filter_by(tournament_id=tour.id)
-                .order_by(TournamentTeam.sort_order, TournamentTeam.id)):
+    for row in rows:
         out[row.id] = dict(
             id=row.id, name=row.name, short=row.short_name or short_name(row.name),
             colour=team_colour(session, tournament_team_id=row.id, tournament_id=tour.id,

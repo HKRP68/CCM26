@@ -61,11 +61,28 @@
   const best = (p, key) => key === "hs" ? (p.hs == null ? DASH : p.hs + (p.hsn ? "*" : "")) : show(p[key], key);
 
   /* ── Data ──────────────────────────────────────────────────────── */
-  const held = new Map();
-  const FRESH = 20000;
-  async function get(path, force) {
+  const held = new Map(), asking = new Map();
+  const FRESH = 20000, USABLE = 6e5, SAVED = /^\/api\/(home|t\/\d+)$/;
+  /* What is held is shown at once. If it is more than a moment old it is asked
+     for again behind the scenes, and the screen redrawn only if it changed. */
+  HQ.used = new Set();
+  function get(path, force) {
+    HQ.used.add(path);
+    const old = held.get(path), age = old ? Date.now() - old.at : Infinity;
+    if (old && !force && !old.saved && age < FRESH) return Promise.resolve(old.data);
+    if (old && !force && !HQ.refresh && (old.saved || age < USABLE)) {
+      old.saved = false;
+      ask(path).then((data) => { const now = held.get(path); if ((!now || !now.tag || now.tag !== old.tag) && HQ.changed) HQ.changed(path, data); }, (e) => { if (e.status === 404 && HQ.changed) HQ.changed(path); });
+      return Promise.resolve(old.data);
+    }
+    return ask(path);
+  }
+  function ask(path) {
+    if (!asking.has(path)) asking.set(path, request(path).finally(() => asking.delete(path)));
+    return asking.get(path);
+  }
+  async function request(path) {
     const old = held.get(path);
-    if (old && !force && Date.now() - old.at < FRESH) return old.data;
     const headers = HQ.initData ? { Authorization: "tma " + HQ.initData } : {};
     let response;
     try { response = await fetch(path, { headers: path === "/api/me" ? headers : {} }); }
@@ -74,12 +91,49 @@
     if (!response.ok || !data) {
       const error = new Error((data && data.message) || "The figures couldn't be loaded. Try again shortly.");
       error.status = response.status;
+      if (error.status === 404) forget(path);
       throw error;
     }
-    held.set(path, { at: Date.now(), data });
+    const tag = (response.headers.get("ETag") || "").replace(/^W\//, "");
+    held.delete(path);
+    held.set(path, { at: Date.now(), data, tag });
     if (held.size > 60) held.delete(held.keys().next().value);
+    if (SAVED.test(path) && !(old && old.tag === tag)) save(path, data, tag);
     return data;
   }
+  /* The first screen is kept on the phone, so the app opens with it already there. */
+  function save(path, data, tag) {
+    try {
+      const key = path === "/api/home" ? "hq.home" : "hq.tour";
+      localStorage.setItem(key, JSON.stringify({ v: HQ.version, path, tag, at: Date.now(), data }));
+    } catch (e) { /* no room, or a private window */ }
+  }
+  function forget(path) {
+    held.delete(path);
+    try { if ((JSON.parse(localStorage.getItem("hq.tour") || "null") || {}).path === path) localStorage.removeItem("hq.tour"); } catch (e) { /* a private window */ }
+  }
+  HQ.version = ((document.currentScript || {}).src || "").split("v=")[1] || "";
+  for (const key of ["hq.home", "hq.tour"]) {
+    try {
+      const was = JSON.parse(localStorage.getItem(key) || "null");
+      if (!was || was.v !== HQ.version || Date.now() - was.at > 6048e5) continue;
+      /* A saved live score isn't one. Without its tag, today's answer is always drawn. */
+      if (was.data.live && was.data.live.matches.length) { was.data.live = { matches: [] }; was.tag = ""; }
+      held.set(was.path, { at: was.at, data: was.data, tag: was.tag, saved: true });
+    } catch (e) { /* not ours, or cut short */ }
+  }
+  /* Ask for a screen's figures as the finger goes down, before it lifts. */
+  const AHEAD = { p: "player", m: "match", team: "team" };
+  function ahead(path) {
+    const m = /^\/t\/(\d+)(?:\/(\w+)(?:\/(\w+))?)?/.exec(path || "");
+    if (!m) return;
+    const quiet = (url) => { if (!held.has(url)) ask(url).catch(() => {}); };
+    quiet("/api/t/" + m[1]);
+    if (AHEAD[m[2]] && m[3]) quiet(`/api/t/${m[1]}/${AHEAD[m[2]]}/${m[3]}`);
+    if (m[2] === "p" || m[2] === "stats") quiet(`/api/t/${m[1]}/players`);
+    if (m[2] === "media") quiet(`/api/t/${m[1]}/media`);
+  }
+  document.addEventListener("pointerdown", (e) => { const a = e.target.closest && e.target.closest("a[data-go]"); if (a) ahead(a.dataset.go); }, { passive: true });
   const cached = (path) => (held.get(path) || {}).data;
 
   const store = {
@@ -223,6 +277,6 @@
   /* Every chart carries its numbers as a table too. */
   const asTable = (columns, rows) => h("details", { class: "as-table" }, h("summary", null, "Show as a table"), grid(columns, rows));
 
-  Object.assign(HQ, { h, s, icon, DASH, show, signed, plural, when, ordinal, best, get, cached, store, link, T, crest, avatar, picture, inkOn, plates, boardRow, boardHead,
+  Object.assign(HQ, { h, s, icon, DASH, show, signed, plural, when, ordinal, best, get, ahead, cached, store, link, T, crest, avatar, picture, inkOn, plates, boardRow, boardHead,
     section, more, empty, note, segments, choice, select, person, personLine, form, short, parse, fixture, matchRow, overs, chase, liveBoard, grid, asTable, initials, teams: {}, route: {} });
 })();

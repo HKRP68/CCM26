@@ -23,6 +23,7 @@ BOT_COMMANDS = [
     ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
     ("phases", "Best in the powerplay, middle and death"), ("scout", "Best players under a rating"),
+    ("grounds", "Scoring at each ground, or one ground"), ("trades", "Trades between teams"), ("download", "Every player's figures in Excel or CSV"),
     ("media", "Scorecards, cards and news"), ("tournaments", "Every tournament"), ("rules", "How this tournament works"),
     ("help", "What this bot can do")]
 SORRY = "The figures couldn't be loaded. Try again in a minute."
@@ -459,7 +460,72 @@ def tournaments_card(session, tour, _arg=""):
     return card
 
 
-CARDS = dict(table=table_card, fixtures=fixtures_card, results=results_card, live=live_card, leaders=leaders_card, team=team_card,
+def _league(session, tour, whole=True):
+    """Where a tournament's archive is: its league, all of it or that season, or itself."""
+    from services.stats_hub import records
+    scope = records.series_for(session, tour.id)
+    if not scope:
+        return "t", str(tour.id), f"/t/{tour.id}/stats/grounds"
+    ref = "all" if whole else next((str(m["no"]) for m in records.members(session, int(scope[1:])) if m["tour"] is not None and m["tour"].id == tour.id), "all")
+    return scope, ref, f"/l/{scope}/{ref}/"
+
+
+def grounds_card(session, tour, arg="", whole=True):
+    """What teams score at each ground, or who does well at one of them."""
+    from services.stats_hub import archive, book as B
+    scope, ref, path = _league(session, tour, whole)
+    league = scope != "t"
+    label = tour.name if not league or ref != "all" else archive._open(session, scope)[0].name
+    card = Card(f"{label}: grounds", path + "grounds" if league else path)
+    found = (archive.grounds(session, scope, ref) or {}).get("venues") or []
+    if not found:
+        return card.text("Grounds show here after the first finished match.")
+    needle = B.norm(arg)
+    one = next((g for g in found if B.norm(g["name"]) == needle), None) or next((g for g in found if needle and needle in B.norm(g["name"])), None)
+    show = lambda v: "–" if v is None else str(round(v))
+    if needle and one is None:
+        return card.text(f"No match on record at “{arg[:40]}”. Grounds: " + ", ".join(g["name"] for g in found[:15]))
+    if one is None:
+        card.note = "First and second are average innings. For one ground, add its name: /grounds " + found[0]["name"].split()[0]
+        card.draw(["GROUND", "MATCHES", "1ST INNS", "2ND INNS", "CHASES WON"], [[g["name"], g["m"], show(g["first"]), show(g["second"]), f"{g['chased']} of {g['decided']}"] for g in found[:12]])
+        return card.table(["Ground", "M", "1st", "2nd"], [[g["name"], g["m"], show(g["first"]), show(g["second"])] for g in found[:12]])
+    data = archive.ground(session, scope, ref, one["name"])
+    if league:
+        from urllib.parse import quote
+        card.path = f"{path}ground/{quote(one['name'])}"
+    card.title = f"{one['name']}: {label}"
+    card.table(None, [["Matches", data["m"]], ["Average first innings", show(data["first"])], ["Average second innings", show(data["second"])], ["Highest total", show(data["high"])], ["Won by chasing", f"{one['chased']} of {one['decided']}"]])
+    for title, rows, key, unit in (("Most runs here", data["bat"], "r", "Runs"), ("Most wickets here", data["bowl"], "w", "Wkts")):
+        if rows:
+            card.table(["Player", unit], [[f"{i}. {p['name']}", p[key]] for i, p in enumerate(rows, 1)], title)
+    return card
+
+
+def trades_card(session, tour, _arg="", whole=True):
+    from services.stats_hub import archive
+    scope, ref, path = _league(session, tour, whole)
+    card = Card("Trades", path + "trades" if scope != "t" else f"/t/{tour.id}")
+    rows = (archive.trades(session, scope, ref) or {}).get("trades") or []
+    for row in rows[:6]:
+        card.text(f"{row['title']}\n{row['body']}")
+    if len(rows) > 6:
+        card.note = f"{len(rows) - 6} more in the full list."
+    return card if rows else card.text("No trade between teams is on record yet.")
+
+
+def player_file(session, tour, text, whole):
+    """``(bytes, file name, caption)`` of the download the website has too."""
+    from services.stats_hub import archive
+    scope, ref, _path = _league(session, tour, whole)
+    kind = "csv" if "csv" in text.lower().split() else "xlsx"
+    found = archive.download(session, scope, ref, kind)
+    if found is None:
+        return None
+    what = tour.name if scope == "t" or ref != "all" else f"{archive._open(session, scope)[0].name}, all seasons"
+    return *found, f"{what}: every player's batting, bowling, fielding and awards. A blank means it isn't known." + (" For one season add it, like /download S5." if ref == "all" else "")
+
+
+CARDS = dict(grounds=grounds_card, trades=trades_card, table=table_card, fixtures=fixtures_card, results=results_card, live=live_card, leaders=leaders_card, team=team_card,
              compare=compare_card, media=media_card, rules=rules_card, tournaments=tournaments_card,
              phases=phases_card, scout=scout_card, form=form_card, poster=poster_card, alltime=alltime_card)
 
@@ -533,6 +599,8 @@ def link_button(context, chat, text, path):
         return None
     if chat.type == "private":
         return InlineKeyboardButton(text, web_app=WebAppInfo(f"{site}/?p={quote(path)}"))
+    if not TOKEN.fullmatch(token_for(path)):  # a ground's name can't be part of a Telegram link
+        path = re.sub(r"/ground/.*$", "/grounds", path)
     way = "startapp" if context.application.bot_data.get("stats_main_app") else "start"
     return InlineKeyboardButton(text, url=f"https://t.me/{context.bot.username}?{way}={token_for(path)}")
 
@@ -598,9 +666,38 @@ def _command(name):
             elif name == "leaders" and not rest:
                 rows = [[InlineKeyboardButton(label, callback_data=f"hq:l:{tour.id}:{key}") for label, key in line] for line in (
                     (("Strike rate", "sr"), ("Average", "avg"), ("Economy", "econ")), (("Fifties", "f50"), ("Catches", "ct"), ("Awards", "potm")))]
+            if name in ("grounds", "trades"):  # about the whole league, unless a season is named
+                return CARDS[name](session, tour, rest, rest == text), rows
             return CARDS[name](session, tour, rest), rows
         await _answer(update, context, build)
     return handler
+
+
+async def download(update, context):
+    """/download, /download S5, /download csv S5: the file itself, in the chat."""
+    if update.effective_message is None:
+        return
+    text, held = " ".join(context.args or [])[:100], context.chat_data.get("tournament")
+    asked = " ".join(w for w in text.split() if w.lower() not in ("csv", "excel", "xlsx", "all", "seasons"))
+
+    def build(session):
+        tour, rest = choose(session, asked, held)
+        if tour is None:
+            return NONE
+        if rest:
+            return f"No season called “{rest[:40]}”. Try /download for every season, or /download S5."
+        return player_file(session, tour, text, not asked) or "Downloads are for league tournaments, and this isn't one."
+    try:
+        await update.effective_message.reply_chat_action("upload_document")
+        made = await _read(build)
+    except Exception:
+        logger.exception("stats download failed")
+        made = SORRY
+    if isinstance(made, str):
+        await update.effective_message.reply_text(made)
+        return
+    body, name, caption = made
+    await update.effective_message.reply_document(document=body, filename=name, caption=caption)
 
 
 async def pressed(update, context):
@@ -716,6 +813,7 @@ def register(application):
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("hub", hub))
+    application.add_handler(CommandHandler("download", download))
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))

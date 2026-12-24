@@ -99,7 +99,7 @@
     draw();
     return [h("div", { class: "filters" }, h("label", { class: "field" }, h("span", null, "Name"), h("input", { type: "search", value: look.text, placeholder: "Find a player", oninput: (e) => { look.text = e.target.value; draw(); } })),
       select("Team", [["", "All teams"], ...ov.teams.map((t) => [t.id, t.name])], look.team, (v) => { look.team = v; draw(); }), roles.length > 1 && select("Role", [["", "All roles"], ...roles.map((r) => [r, r])], look.role, (v) => { look.role = v; draw(); })),
-      h("div", { style: { "margin-bottom": "12px" } }, choice(Object.keys(SETS).map((k) => [k, k]), look.set, (k) => { look.set = k; look.key = { Batting: "r", Bowling: "w", Impact: "mvp", Phases: "sr_pp" }[k]; look.up = false; draw(); }, "Columns")), out, note("Tap a column to sort by it. This list has no minimums, so short samples can top a rate.")];
+      h("div", { style: { "margin-bottom": "12px" } }, choice(Object.keys(SETS).map((k) => [k, k]), look.set, (k) => { look.set = k; look.key = { Batting: "r", Bowling: "w", Impact: "mvp", Phases: "sr_pp" }[k]; look.up = false; draw(); }, "Columns")), out, ov.tournament.kind === "challenge" && h("div", { class: "actions" }, h("button", { type: "button", class: "btn soft", onclick: () => HQ.save(`/download/t/${ov.tournament.id}.xlsx`) }, "Download all of it in Excel")), note("Tap a column to sort by it. This list has no minimums, so short samples can top a rate.")];
   }
 
   /* ── Teams side by side ────────────────────────────────────────── */

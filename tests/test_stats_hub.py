@@ -1,4 +1,5 @@
 """Stats HQ's figures, web addresses and what must never leave the database."""
+import gzip
 import hashlib
 import hmac
 import json
@@ -157,7 +158,12 @@ class WebTests(HubCase):
         self.assertNotIn("X-Frame-Options", page.headers)
         self.assertNotIn("{{", page.text)
         files = re.findall(r'(?:src|href)="(/assets/[^"]+)"', page.text)
-        self.assertGreater(len(files), 7)
+        self.assertIn("all.js", " ".join(files))
+        together = self.client.get("/assets/all.js", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual("gzip", together.headers["Content-Encoding"])
+        script = gzip.decompress(together.data).decode()
+        for path in FrontEndTests.ROOT.glob("*.js"):
+            self.assertIn(path.read_text().strip(), script, path.name)
         for path in files + ["/assets/geist-latin.woff2"]:
             self.assertEqual(200, self.client.get(path).status_code, path)
         for path in ("/assets/../web.py", "/assets/..%2f..%2fconfig.py", "/assets/nothing.js"):

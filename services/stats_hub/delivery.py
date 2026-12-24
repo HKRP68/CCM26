@@ -20,9 +20,14 @@ from services import rich_message as R
 logger = logging.getLogger(__name__)
 _ABOUT = ContextVar("stats_picture_about", default=None)
 ATTACHMENT = "stats_board"
+#: A picture ready within this many seconds goes out with the answer. A slower
+#: one is added when it is done, so nobody waits for the drawing.
+PATIENCE = 0.6
 #: Refusals that no other version of the message would cure.
 FINAL = ("not modified", "message to edit not found", "message to be replied not found", "chat not found",
          "can't be edited", "not enough rights", "blocked by the user")
+_later = set()  # pictures still being drawn
+_edits = OrderedDict()  # message -> how often it changed, so a late picture never overwrites a newer answer
 _held = OrderedDict()  # picture digest -> the copy Telegram already has
 
 
@@ -56,6 +61,14 @@ def _blocks_of(data):
     return [R.paragraph(line) for line in lines if line]
 
 
+def _changed(chat, message):
+    key = (chat, message)
+    _edits[key] = _edits.pop(key, 0) + 1
+    while len(_edits) > 500:
+        _edits.popitem(last=False)
+    return _edits[key]
+
+
 def _remember(digest, result):
     for block in ((result.get("rich_message") or {}).get("blocks") or ()) if isinstance(result, dict) else ():
         if block.get("type") == "photo":
@@ -73,19 +86,46 @@ class HubBot(ExtBot):
 
     async def _post(self, endpoint, data=None, **options):
         about = _ABOUT.get()
+        if data and "message_id" in data and endpoint.startswith(("edit", "delete")):
+            _changed(data["chat_id"], data["message_id"])
         if about is None or endpoint not in ("sendRichMessage", "sendMessage", "editMessageText") or not data:
             return await super()._post(endpoint, data, **options)
-        painted = None
-        try:
-            painted = await self._paint(data, *about[:2])
-        except Exception:
-            logger.exception("a stats picture could not be drawn")
-        if painted is None:
+        drawing = asyncio.ensure_future(self._drawn(data, *about[:2]))
+        done, _waiting = await asyncio.wait({drawing}, timeout=PATIENCE)
+        if done and drawing.result() is None:
             return await super()._post(endpoint, data, **options)
-        picture, blocks = painted
         if about[2] is not None:
             rows = getattr(data.get("reply_markup"), "inline_keyboard", ())
             data = {**data, "reply_markup": InlineKeyboardMarkup([*rows, [about[2]]])}
+        if done:
+            return await self._with_picture(endpoint, data, options, *drawing.result())
+        result = await super()._post(endpoint, data, **options)
+        if isinstance(result, dict) and result.get("message_id"):
+            chat, message = result["chat"]["id"], result["message_id"]
+            task = asyncio.ensure_future(self._add_picture(drawing, data, chat, message, _changed(chat, message)))
+            _later.add(task)
+            task.add_done_callback(_later.discard)
+        return result
+
+    async def _drawn(self, data, tournament_id, drawn):
+        try:
+            return await self._paint(data, tournament_id, drawn)
+        except Exception:
+            logger.exception("a stats picture could not be drawn")
+            return None
+
+    async def _add_picture(self, drawing, data, chat, message, version):
+        """Put a slow picture on an answer that is already in the chat."""
+        painted = await drawing
+        if painted is None or _edits.get((chat, message)) != version:
+            return
+        body = {k: v for k, v in data.items() if k in ("reply_markup", "business_connection_id")}
+        try:
+            await self._with_picture("editMessageText", {**body, "chat_id": chat, "message_id": message}, {}, *painted, only=True)
+        except Exception as exc:
+            logger.warning("a stats picture was not added (%s)", type(exc).__name__)
+
+    async def _with_picture(self, endpoint, data, options, picture, blocks, only=False):
         digest = hashlib.sha256(picture).hexdigest()
         keep = {k: v for k, v in data.items() if k not in ("text", "parse_mode", "entities", "link_preview_options",
                                                            "disable_web_page_preview", "rich_message")}
@@ -104,7 +144,7 @@ class HubBot(ExtBot):
             else:
                 _remember(digest, result)
                 return result
-        return await super()._post(endpoint, data, **options)
+        return None if only else await super()._post(endpoint, data, **options)
 
     async def _paint(self, data, tournament_id, drawn):
         blocks = _blocks_of(data)

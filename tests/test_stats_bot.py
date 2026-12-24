@@ -137,6 +137,8 @@ class AnswerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_command_answers_with_a_button(self):
         for name, _what in H.BOT_COMMANDS:
+            if name == "download":  # answers with a file: test_stats_archive.py
+                continue
             self.sent.reset_mock()
             call = await self.ask("/" + name)
             self.assertIsNotNone(call, name)

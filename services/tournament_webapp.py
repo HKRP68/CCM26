@@ -190,9 +190,10 @@ def my_team_ids(session, tour, tg_id):
 # ──────────────────────────────────────────────────────────────────────
 
 def _table_rows(session, ranked_teams, mine, marks, spots):
-    from services.cl_tournament_view import team_form
+    from services.cl_tournament_view import team_forms
     from services import qualification
     rows = []
+    forms = team_forms(session, ranked_teams[0].tournament_id) if ranked_teams else {}
     for pos, tt in enumerate(ranked_teams, 1):
         rows.append({
             "pos": pos, "team_id": tt.id, "name": tt.name,
@@ -203,7 +204,7 @@ def _table_rows(session, ranked_teams, mine, marks, spots):
             "points": tt.points or 0, "nrr": tt._nrr,
             "points_adjust": tt.points_adjust or 0,
             "points_adjust_note": tt.points_adjust_note,
-            "form": list(reversed(team_form(session, tt.tournament_id, tt.id, limit=5))),
+            "form": list(reversed(forms.get(tt.id, ()))),
             "is_mine": tt.id in mine,
             "qual": getattr(marks.get(tt.id), "mark", None),
             "qual_note": (qualification.need_line(tt.name or "—", marks.get(tt.id), spots)

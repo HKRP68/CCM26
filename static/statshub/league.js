@@ -48,19 +48,20 @@
     const league = HQ.home.leagues.find((l) => l.key === route.scope), view = route.args[0] || "";
     if (!league) { const gone = new Error("gone"); gone.status = 404; throw gone; }
     const base = "/api/seasons/" + route.scope;
-    const [d, all] = await Promise.all([get("/api/seasons?scope=" + route.scope), get(base + "/players")]);
+    const [d, all, trades] = await Promise.all([get("/api/seasons?scope=" + route.scope), get(base + "/players"), !view && league.series && /^(all|\d+)$/.test(route.season) ? get(`${base}/${route.season}/trades`).catch(() => null) : null]);
     const at = route.season, one = at === "all" ? null : d.seasons.find((x) => x.ref === at);
     /* Never all-time figures under one season's address: either it is new and still being worked out, or it isn't there. */
     if (at !== "all" && !one) { const known = league.seasons.some((x) => x.ref === at), gone = new Error(known ? "This season was only just added. Try again in a minute." : "gone"); gone.status = known ? 503 : 404; throw gone; }
     /* The same league from every page: L("stats/r") keeps the season that is picked. */
     const L = (rest, season) => `/l/${route.scope}/${season || at}${rest ? "/" + rest : ""}`;
-    const ctx = { league: { label: d.label, series: d.series, seasons: d.seasons }, d, one, L, people: one ? season(all.players, one.ref) : all.players, bat: one ? one.min_bat : BAT, bowl: one ? one.min_bowl : BOWL };
-    const top = strip(ctx.league, at, (r) => L(route.args.map(encodeURIComponent).join("/"), r));
+    const ctx = { league: { key: route.scope, label: d.label, series: d.series, seasons: d.seasons }, d, one, L, trades: trades || { trades: [] }, people: one ? season(all.players, one.ref) : all.players, bat: one ? one.min_bat : BAT, bowl: one ? one.min_bowl : BOWL };
+    const top = strip(ctx.league, at, (r) => L(route.args.filter((x) => !x.startsWith("page.")).map(encodeURIComponent).join("/"), r));
     if (view === "stats") return [top, stats(ctx, route.args[1])];
     if (view === "players") return [top, players(ctx)];
-    if (view === "player") return player(ctx, all.players, route.args[1]);
+    if (view === "player") return player(ctx, all.players, route.args[1], base + "/" + at);
     if (view === "teams" && d.series) return [top, teams(ctx, await get(base + "/history"))];
     if (view === "captains" && d.series) return captains(ctx, await get(base + "/history"));
+    if (HQ.archive[view]) return [view !== "ground" && top, await HQ.archive[view](ctx, base + "/" + at, route.args.slice(1))];
     if (view === "seasons") return route.args[1] === "compare" ? compare(ctx) : list(ctx);
     return [top, one ? season1(ctx) : overview(ctx)];
   };
@@ -89,8 +90,9 @@
   function overview(ctx) {
     const { d, L } = ctx, got = d.seasons.filter(played), now = d.seasons.find((x) => x.live), won = d.seasons.filter((x) => x.champion);
     return [h("div", { class: "board league-head" }, h("h1", null, d.label), h("p", null, [plural(d.seasons.length, "season"), ctx.people.length && plural(ctx.people.length, "player"), now && `${label(now)} is being played`].filter(Boolean).join(", ")), now && now.t && link("/t/" + now.t, { class: "board-more" }, `Go to ${label(now)}`, icon("right"))),
-      got.length > 0 && numbers(ctx, got),
+      got.length > 0 && numbers(ctx, got), HQ.archive.doors(ctx),
       won.length > 0 && section("Champions", more(L("seasons"), "Every season"), h("div", { class: "list" }, won.slice(0, 6).map((x) => link(L("", x.ref), { class: "row" }, who(x.champion.team || x.champion.player, label(x) + (x.runner_up ? `, beat ${x.runner_up.team || x.runner_up.player}` : "")), icon("right"))))),
+      HQ.archive.latest(ctx, ctx.trades),
       d.titles.length > 0 && d.titles[0].n > ((d.titles[1] || { n: 1 }).n) && note(`${d.titles[0].team} have won it most: ${d.titles[0].n} titles.`),
       ctx.people.length > 0 ? boards(ctx) : empty("No figures yet", "They appear after the first match.")];
   }
@@ -103,8 +105,9 @@
     return [h("div", { class: "board league-head" }, h("p", null, `${ctx.d.label}${x.no ? "" : ", one tournament"}`), h("h1", null, label(x)),
         x.champion ? h("p", { class: "league-won" }, h("small", null, "Champions"), h("b", null, x.champion.team || x.champion.player)) : h("p", null, x.live ? "Being played now" : x.stage),
         x.t && link("/t/" + x.t, { class: "board-more" }, "Table, matches and scorecards", icon("right"))),
-      played(x) && numbers(ctx, [x]),
+      played(x) && numbers(ctx, [x]), HQ.archive.doors(ctx),
       prizes(x).length > 0 && section("Awards", null, h("div", { class: "panel" }, prizeList(x))),
+      HQ.archive.latest(ctx, ctx.trades),
       x.xi.length > 0 && section("Team of the season", null, h("p", { class: "note" }, x.xi.join(", "))),
       ctx.people.length > 0 ? boards(ctx) : empty(x.done ? "No player figures" : x.stage, x.done ? "This season was recorded by hand, so only its results are known." : x.stage === "Cancelled" ? "" : "Figures appear after the first match."),
       played(x) && !x.t && note("Its tournament was deleted with the stats kept, so there are totals but no scorecards.")];
@@ -138,7 +141,7 @@
   }
 
   /* One player: the league career, then each season. */
-  function player(ctx, everyone, id) {
+  async function player(ctx, everyone, id, api) {
     const p = everyone.find((x) => x.id === id);
     if (!p) return empty("Player not found", "They may have been renamed.", link(ctx.L("players"), { class: "btn" }, "All players"));
     const name = (x) => x.no ? "S" + x.no : x.name, latest = [...p.seasons].reverse().find((x) => x.t && x.key), place = (key) => { const at = ranked({ bat: BAT, bowl: BOWL }, METRIC[key], everyone).indexOf(p); return at >= 0 && at < 50 ? HQ.ordinal(at + 1) + " all time" : null; };
@@ -148,6 +151,7 @@
       tiles([["Runs", show(p.r), place("r")], ["Average", show(p.avg, "avg")], ["Strike rate", show(p.sr, "sr")], ["Wickets", show(p.w), place("w")], ["Economy", show(p.econ, "econ")], ["Matches", show(p.m)]]),
       p.bi > 0 && section("Batting", null, grid([season, ["M", (x) => show(x.m)], ["Runs", (x) => show(x.r)], ["HS", (x) => best(x, "hs")], ["Avg", (x) => show(x.avg, "avg")], ["SR", (x) => show(x.sr, "sr")], ["50", (x) => show(x.f50)], ["100", (x) => show(x.f100)], ["4s", (x) => show(x.s4)], ["6s", (x) => show(x.s6)]], lines)),
       p.wi > 0 && section("Bowling", null, grid([season, ["M", (x) => show(x.m)], ["Wkts", (x) => show(x.w)], ["Best", (x) => x.bf || HQ.DASH], ["Econ", (x) => show(x.econ, "econ")], ["Avg", (x) => show(x.bavg, "bavg")], ["SR", (x) => show(x.bsr, "bsr")], ["3w", (x) => show(x.w3)], ["5w", (x) => show(x.w5)]], lines)),
+      ctx.d.series && await HQ.archive.closer(ctx, api, p),
       section("Teams", null, h("p", { class: "note" }, p.seasons.slice().reverse().map((x) => `${name(x)}: ${x.team || "not recorded"}`).join(", "))),
       h("div", { class: "actions" }, latest && link(`/t/${latest.t}/p/${latest.key}`, { class: "btn soft" }, `Full page in ${name(latest)}`), link(ctx.L("players"), { class: "btn soft" }, "All players"))];
   }

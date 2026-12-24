@@ -715,5 +715,5 @@ def home(session):
     """The opening screen: what is on, what just happened, and the news."""
     from services.stats_hub import seasons
     tours = tournaments(session)
-    return dict(tournaments=tours, leagues=seasons.leagues(session, tours), live=live(session, [t["id"] for t in tours if t["status"] != "completed"]),
+    return dict(tournaments=tours, leagues=seasons.leagues(session, tours), live=dict(matches=live(session, [t["id"] for t in tours if t["status"] != "completed"])["matches"]),
                 news=news(session, 6), now=int(time.time()))
