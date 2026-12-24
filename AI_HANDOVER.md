@@ -8,11 +8,13 @@
 - Match summary, Super Over summary, and the previews on the tournament page.
 - Milestones in a match: 50, 100, 3 and 5 wickets, hat-trick, stands of 50 and 100, team 100, 150 and 200. The card replaces the configured GIF in these tournaments only. If it can't be drawn, the GIF goes out as before.
 - Tournament milestones after a match: 250 to 1,500 runs, 10 to 50 wickets, 25 to 100 sixes by a player; every 100 sixes and 5,000 runs by the whole tournament. At most 4 cards a match. Worked out from the stored match figures, so nothing new is saved.
-- The Match Approach board and the innings-break card. Redrawn on the owner's word ("not good graphics, need something minimal with uniqueness"): the season's 7 is the innings, one piece an over, brighter for more runs, pink for a wicket. Beside it only the score, one equation, who is in, who bowls and the last over; everything else is in the text that opens under the picture. The first, crowded version is gone (`git show 5eac723:services/s7/board.py`).
+- The Match Approach board and the innings-break card, now the third design. The owner turned down the first (too crowded; `git show 5eac723:services/s7/board.py`), then gave a written brief that replaced the second (the 7 as the innings; `git show ed6671d:services/s7/board.py`): winter broadcast look, frozen score in the middle, logos in glowing ice borders in the top corners, glass stat cards, snowflakes on the bar chart, frosted pitch. Each batter: name, overall, runs, balls, sixes, fours, strike rate. Each bowler: name, arm and style, overall, overs, maidens, runs, wickets, dots, economy.
+- The board is 2048 px wide. Telegram makes photos smaller itself, so real 4K would only be slower to send. Drawing takes about 0.17 s here and adds about 33 MB more at its peak than the league card.
 - Every Stats HQ picture, with all 15 teams in the points table.
 - The 15 franchises are recognised by full name and always wear the season's logos. Other teams keep the logo and colour set on the website.
 
 **Files**
+- `services/s7/winter.py`, `assets/cmu_s7/winter/` (new): the ice pieces the board pastes. `python3 -m tools.s7_winter_art` makes them again (20 s); run it after changing `winter.W`, `H` or `S`.
 - `services/s7/` (new): `brand` (colours, lettering, logos), `link` (which tournaments, sides, portraits), `summary`, `milestone`, `moments`, `season`, `board`, `table`, `preview`. `assets/cmu_s7/` (new). Bump `board.VERSION` when the board's drawing changes.
 - `tools/s7_samples.py` (new): `python3 -m tools.s7_samples OUT` draws samples.
 - `services/match_summary_card.py`, `card_identity.py` (`summary_visuals`), `ispl_card_image.py` (`jpeg_for`), `event_media_service.py` (`fire_event_media(picture=)`, `_send_drawn`), `tournament_match_delivery.py` ("extras" posts the tournament milestones).
@@ -22,7 +24,7 @@
 - `tests/test_s7_graphics.py` (new), `docs/stats-bot.md`.
 
 **Tests**
-- `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 43 passed. After the board was redrawn, the CIPL and ISPL card, `test_cipl_drama`, `test_cipl_no_rewind` and Captain Broadcast suites were run again: all pass.
+- `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 42 passed. After the board was redrawn, the CIPL and ISPL card, `test_cipl_drama`, `test_cipl_no_rewind` and Captain Broadcast suites were run again: all pass.
 - 167 related test files, each run by itself with its own SQLite file: the same failures as on the untouched code (checked in a `git worktree` of the commit before this work), nothing new. Already failing there: one test each in `test_card_identity`, `test_event_studio`, `test_live_event_gameplay_registration`, `test_admin_fixture_delete_and_reset`, `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_league_seasons`, `test_super_over_latency`, `test_tournament_injuries`, `test_webapp_tournament`; two in `test_tournament_studio`; four each in `test_league_seasons_command` and `test_super_over`.
 - Real stats bot commands (`/cttable`, `/leaders runs`, `/mvp`, `/form`, `/results`, `/ctfixtures` and others) through the test harness of `test_stats_commands.py`; the pictures were looked at, and so were all samples and the preview page.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.

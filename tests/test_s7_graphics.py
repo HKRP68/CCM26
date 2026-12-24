@@ -207,34 +207,59 @@ def test_every_board_of_a_match_survives_its_link_and_draws(on):
             view = decoded(url)
             assert view and view["m"] == "s7" and view["s"] == [state["total_runs"], state["total_wickets"]]
             if over in (0, 6, 19):
-                assert size(ispl_card_image.jpeg_for(url.rsplit("/", 1)[1][:-4]))[0] == 1280
+                assert size(ispl_card_image.jpeg_for(url.rsplit("/", 1)[1][:-4]))[0] == 2048
             bowl(state)
             if cm.is_innings_over(state):
                 break
         if innings == 1:
             token = board.break_url(state).rsplit("/", 1)[1][:-4]
             assert sum(r["r"] for r in ispl_card_image.decode(token)["rows"]) <= state["total_runs"]
-            assert size(ispl_card_image.jpeg_for(token))[0] == 1280
+            assert size(ispl_card_image.jpeg_for(token))[0] == 2048
             cm.end_first_innings(state)
 
 
-@pytest.mark.parametrize("overs", [1, 2, 5, 10, 20])
-def test_the_seven_has_one_piece_for_each_over(overs):
-    made = board.pieces(overs)
-    assert len(made) == overs
-    assert all(0 <= x <= board.W and 0 <= y < board.TALL - board.FOOT for piece in made for x, y in piece)
+def written(monkeypatch, view, draw=board.draw_live):
+    """Every word the board writes, in order."""
+    said = []
+    real = brand.fit
+    monkeypatch.setattr(brand, "fit", lambda text, *a, **k: said.append(str(text)) or real(text, *a, **k))
+    draw(view, brand.franchise(AKT), brand.franchise(KTK))
+    return said
 
 
-def test_a_bowled_over_lights_its_piece_and_a_wicket_turns_it_pink():
-    view = {**preview.board_view(), "or": [15, 0, 15], "ow": [0, 0, 1]}
-    a, b = brand.franchise(AKT), brand.franchise(KTK)
-    image = board.draw_live(view, a, b)
-    seen = []
-    for piece in board.pieces(20)[:4]:
-        middle = [sum(p[i] for p in piece) / 4 for i in (0, 1)]
-        seen.append({image.getpixel(tuple(round(m + (c - m) * .7) for m, c in zip(middle, corner))) for corner in piece})
-    assert brand.WHITE in seen[0] and board.RUNS[0] in seen[1] and brand.PINK in seen[2]
-    assert brand.PINK not in seen[0] and board.QUIET in seen[3]
+def test_a_batter_and_a_bowler_have_their_whole_line(monkeypatch):
+    view = preview.board_view()
+    said = written(monkeypatch, view)
+    at = said.index("SHREYAS IYER")
+    assert said[at:at + 7] == ["SHREYAS IYER", "88", "39", "28", "2", "3", "139.3"]     # overall, runs, balls, 6s, 4s, strike rate
+    at = said.index("TRENT BOULT")
+    assert said[at:at + 9] == ["TRENT BOULT", "Left-arm Fast", "89", "2", "0", "17", "2", "7", "8.5"]
+
+
+def test_bowling_attributes_come_from_the_player(on):
+    state = match()
+    bowl(state, 2)
+    state["current_bowler"] = next(p for p in state["bowl_xi"] if p["roster_id"] == state["bowl_xi"][-1]["roster_id"])
+    state["current_bowler"].update(bowl_hand="Left", bowl_style="Medium Pacer")
+    state["bowl_stats"].setdefault(str(state["current_bowler"]["roster_id"]), {})["maidens"] = 2
+    shown = decoded(board.picture_url(state, board.BAT))["bowl"][0]
+    assert shown["st"] == "Left-arm Medium Pacer" and shown["m"] == 2
+    state["current_bowler"].update(bowl_hand="", bowl_style="")
+    assert decoded(board.picture_url(state, board.BAT))["bowl"][0]["st"] == ""
+
+
+@pytest.mark.parametrize("changed", [
+    {"n": 1, "o": 1, "s": [0, 0], "c": None, "p": None, "par": None, "w": None, "bowl": [], "l": [], "or": [], "ow": [], "gor": None},
+    {"n": 20, "o": 20, "s": [312, 9], "or": [36] * 19, "ow": [3] * 19, "turn": None, "tag": "Last over"},
+    {"l": ["1", "WD", "4", "NB", "6", "2WD", "1", "W", "0", "NB+W", "LB", "6"], "pitch": "A pitch nobody has heard of"},
+])
+def test_unusual_matches_fit_on_the_card(changed):
+    from services.s7 import winter
+    view = {**preview.board_view(), **changed}
+    for people in (view["bat"], view["bat"][:1]):
+        image = board.draw_live({**view, "bat": people}, brand.side("Some Other XI", code="SOX"), brand.franchise(KTK))
+        assert image.width == winter.px(winter.W) and image.height <= winter.px(winter.H)
+        assert image.getpixel((image.width // 2, image.height - 3)) != (0, 0, 0)      # the ground reaches the foot
 
 
 def test_an_old_drawing_is_refused_so_the_text_card_is_used(on):

@@ -33,10 +33,11 @@ def summary_view(sides=(), tournament="CMU Season 7"):
 def board_view(sides=()):
     a, b = _sides(sides)
     player = lambda name, runs, balls, fours, sixes, rating: {"n": name, "r": runs, "b": balls, "4": fours, "6": sixes, "rt": rating}
-    bowler = lambda name, wickets, runs, balls, dots, rating: {"n": name, "w": wickets, "r": runs, "b": balls, "d": dots, "rt": rating}
+    bowler = lambda name, wickets, runs, balls, dots, rating, style: {
+        "n": name, "w": wickets, "r": runs, "b": balls, "d": dots, "rt": rating, "st": style, "m": 0}
     return {"i": 2, "t": "", "turn": board.BAT, "o": 15, "n": 20, "a": [b.code, b.name], "b": [a.code, a.name], "s": [128, 4], "tag": "",
             "bat": [player("Shreyas Iyer", 39, 28, 3, 2, 88), player("Andre Russell", 12, 6, 0, 1, 86)], "ps": [31, 17],
-            "bowl": [bowler("Trent Boult", 2, 17, 12, 7, 89), bowler("Yuzvendra Chahal", 1, 31, 24, 8, 87)], "now": True,
+            "bowl": [bowler("Trent Boult", 2, 17, 12, 7, 89, "Left-arm Fast"), bowler("Yuzvendra Chahal", 1, 31, 24, 8, 87, "Right-arm Leg Spin")], "now": True,
             "pitch": "Green", "x": 5, "l": ["1", "4", "0", "6", "W", "2"], "crr": "9.14", "w": 46, "p": None, "par": 171,
             "or": [7, 12, 5, 14, 9, 11, 6, 8, 10, 4, 12, 9, 8, 13], "ow": [0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
             "gor": [6, 9, 8, 11, 5, 13, 7, 9, 8, 10, 12, 6, 9, 11, 8, 12, 10, 14, 9, 9], "inn1": [186, 6, "20"],

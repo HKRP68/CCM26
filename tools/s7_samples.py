@@ -9,6 +9,10 @@ from services.s7 import board, brand, milestone, preview, summary
 from tools import cipl_card_samples as played
 
 
+HOW = {"Ravindra Jadeja": "Left-arm Orthodox", "Khaleel Ahmed": "Left-arm Fast", "Noor Ahmad": "Left-arm Wrist Spin", "Sam Curran": "Left-arm Medium",
+       "Nandre Burger": "Left-arm Fast", "Riyan Parag": "Right-arm Off Spin", "Sandeep Sharma": "Right-arm Medium"}
+
+
 def boards(seed=6, first="Kochi Tuskers Kerala", second="Atlético Kolkata Thunderbolts"):
     """The approach board through one match, played by the real engine."""
     names = {"CSK": first, "RR": second}
@@ -17,6 +21,7 @@ def boards(seed=6, first="Kochi Tuskers Kerala", second="Atlético Kolkata Thund
         sides = [brand.side(names[view[which][0]]) for which in "ab"]
         for which, who in zip("ab", sides):
             view[which] = [who.code, who.name]
+        view["bowl"] = [{**p, "st": HOW.get(p["n"], p["st"])} for p in view["bowl"]]
         return draw(view, *sides)
 
     def live(state, turn):
@@ -25,15 +30,16 @@ def boards(seed=6, first="Kochi Tuskers Kerala", second="Atlético Kolkata Thund
             played.pick_bowler(state)
         ahead = score_projection.project_first_innings(state) or {}
         played.random.setstate(held)
-        return dressed(league.live_view(state, turn, colours=("#000000",) * 2, win=score_projection.chase_win_chance(state),
-                                        projected=ahead.get("expected"), par=score_projection.pitch_par(state)), board.draw_live)
+        view = league.live_view(state, turn, colours=("#000000",) * 2, win=score_projection.chase_win_chance(state),
+                                projected=ahead.get("expected"), par=score_projection.pitch_par(state))
+        return dressed(board._attributes(state, view), board.draw_live)
     state = played.new_match(seed, "CSK", "RR", "Dusty")
     yield "4-approach-first-ball", live(state, league.BAT)
     played.play(state, 5)
     yield "4-approach-first-innings", live(state, league.BOWLER)
     played.play(state)
     yield "4-approach-innings-break", dressed(
-        {**league.innings_view(state, colours=("#000000",) * 2, title="End of the 1st innings"), "or": state["over_runs"], "ow": state["over_wkts"]}, board.draw_innings)
+        {**board._attributes(state, league.innings_view(state, colours=("#000000",) * 2, title="End of the 1st innings")), "or": state["over_runs"], "ow": state["over_wkts"]}, board.draw_innings)
     cm.end_first_innings(state)
     played.play(state, 14)
     if not cm.is_innings_over(state):
