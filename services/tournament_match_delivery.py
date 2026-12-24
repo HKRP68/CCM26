@@ -257,8 +257,15 @@ async def _deliver(context, job):
                 await coro
             except Exception:
                 logger.warning("Ancillary match delivery failed %s", mid, exc_info=True)
+        from services.s7 import award, season
+        try:
+            best = cp._cipl_potm_select(state, None if result["tie"] else result.get("winner"))
+        except Exception:
+            best = None
+            logger.warning("Player of the match unavailable %s", mid, exc_info=True)
+        # A Season 7 match shows its award and scorecards right under the summary.
+        awarded = await award.after_match(context.bot, chat_id, state, result, best)
         await optional(announce(context.bot, chat_id, mid))
-        from services.s7 import season
         await optional(season.announce(context.bot, chat_id, mid))
         await optional(send_post_match_coaching(context.bot, chat_id, state))
         await optional(cp._delete_prev_over(context, state))
@@ -280,8 +287,7 @@ async def _deliver(context, job):
         # POTM and channel graphics remain best effort; core files have
         # independent durable retries above.
         try:
-            best = cp._cipl_potm_select(state, None if result["tie"] else result.get("winner"))
-            if best:
+            if best and not awarded:
                 await optional(sd.send_potm_card(context.bot, chat_id,
                     player_id=best.get("player_id"), name=best.get("name"), team=best.get("team")))
         except Exception:

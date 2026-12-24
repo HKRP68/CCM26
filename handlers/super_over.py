@@ -2548,6 +2548,15 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
     # received its result, scorecards, rewards and analysis, and state is clean.
     if main_state.get("tournament_id"):
         try:
+            from copy import deepcopy
+            from handlers.cipl_play import _cipl_potm_select
+            from services.s7 import award
+            await award.after_match(context.bot, so["chat_id"], deepcopy(main_state), {
+                "tie": False, "winner": win["name"], "margin": margin, "margin_type": margin_type,
+                "margin_text": margin_text if decided_by in _COUNTBACK_TEXT else None}, _cipl_potm_select(main_state, win["name"]))
+        except Exception:
+            logger.exception("Super Over: award and scorecards failed (%s)", mid)
+        try:
             from services.s7 import season
             await season.announce(context.bot, so["chat_id"], mid)
         except Exception:

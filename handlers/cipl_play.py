@@ -7705,10 +7705,14 @@ async def _complete_match(context, mid, state, *, recovery=False):
     if state.get("summary_delivered"):
         try:
             from services import scorecard_delivery as _sd
+            from services.s7 import award as _s7_award
             award = state.get("_summary_potm") or {}
-            await _sd.send_potm_card(
-                context.bot, state["chat_id"], player_id=state.get("potm_player_id"),
-                name=award.get("name"), team=award.get("team"))
+            if not await _s7_award.after_match(
+                    context.bot, state["chat_id"], state, result,
+                    _cipl_potm_select(state, None if result["tie"] else result.get("winner"))):
+                await _sd.send_potm_card(
+                    context.bot, state["chat_id"], player_id=state.get("potm_player_id"),
+                    name=award.get("name"), team=award.get("team"))
         except Exception:
             logger.exception("cipl POTM card failed for match %s", mid)
 

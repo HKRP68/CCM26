@@ -1,3 +1,18 @@
+## 2026-12-24 — CMU Season 7 graphics, part 2: award, scorecards, match day, playoffs, two 7s, portraits (IN PROGRESS on the branch, not on `main`)
+
+**Asked for:** all six suggestions: Player of the Match card, batting and bowling scorecards, a match-day card before the toss (logos, positions, last five, head-to-head), playoff bracket and champions cards with a special card for the final, two 7s on the match summary, and player portraits. All in the frozen look of the board (section below), only for tournaments with the Season 7 design (`services/s7/link.py`).
+
+**Completed**
+1. Player of the Match: `services/s7/award.py`. In a Season 7 match it replaces the player's collectible card, also when "inline" is on in the settings; the "POTM card" switch still turns it off. If it fails, the old card is used as before.
+2. Batting and bowling scorecards: `services/s7/scorecard.py`. `scorecard_delivery.render_card` asks it first, so /lastscorecard and simulated matches use it too. Matches played with approaches never had these pictures: all four are now posted as one album after the match, and kept for /lastscorecard.
+- Both go out from `award.after_match`, called by `tournament_match_delivery.py` ("extras"), `handlers/cipl_play.py` and `handlers/super_over.py`.
+
+**Pending:** 3 match-day card, 4 bracket, final and champions, 5 two 7s on the summary (over-by-over runs must be added to the summary payload in `cipl_summary_payload`; old code for the 7: `git show ed6671d:services/s7/board.py`, `pieces`), 6 portraits (upload is on the website: Players > Edit).
+
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py tests/test_tournament_match_delivery.py`: 50 passed.
+
+**Exact next step:** item 3. Draw it in a new `services/s7/matchday.py`; post it from `handlers/challenge.py` where both teams are known (`_resolve_fixture_venue(draft)` call), in the background so the toss never waits.
+
 ## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
 
 **Asked for:** a CMU S7 graphics package: match summary, milestone, tournament milestone, Match Approach card (like ISPL and CIPL), points table and the rest of the tournament stats bot. The owner sent the season logo and a PDF with 15 team logos.

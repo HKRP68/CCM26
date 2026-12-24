@@ -385,3 +385,108 @@ def test_the_admin_can_choose_and_preview_it(world, monkeypatch):
     world.tour.kind = "letsplay"
     world.db.commit()
     assert client.get(f"{where}/summary-preview.png?variant=4").status_code == 404
+
+
+# ── The award and the scorecards ─────────────────────────────────────────
+
+def finished(**over):
+    from services import cipl_match as cm
+    state = match(**{**dict(match_id=482, chat_id=-5), **over})
+    bowl(state, 20)
+    cm.end_first_innings(state)
+    while not cm.is_innings_over(state):
+        bowl(state)
+    return state, cm.compute_result(state)
+
+
+def best_of(state, result):
+    from handlers.cipl_play import _cipl_potm_select
+    return _cipl_potm_select(state, result.get("winner"))
+
+
+def test_the_scorecards_carry_the_whole_innings(on):
+    from services.s7 import scorecard
+    state, _ = finished()
+    made = scorecard.cards(state)
+    assert [(c["innings"], c["card_type"]) for c in made] == [(1, "batting"), (1, "bowling"), (2, "batting"), (2, "bowling")]
+    totals = {1: (state["inn1_runs"], state["inn1_wickets"]), 2: (state["total_runs"], state["total_wickets"])}
+    for card in made:
+        data, (runs, wickets) = card["payload"], totals[card["innings"]]
+        if card["card_type"] == "batting":
+            assert (data["total_runs"], data["total_wickets"]) == (runs, wickets)
+            assert sum(p["runs"] for p in data["batsmen_rows"]) + data["extras_dict"]["total"] == runs
+            assert sum(p["status"] == "out" for p in data["batsmen_rows"]) == wickets == len(data["fall_of_wickets"])
+            assert [w for w, *_ in data["fall_of_wickets"]] == list(range(1, wickets + 1))
+            assert len(data["batsmen_rows"]) == 11
+        else:
+            assert (data["opp_score"], data["opp_wickets"]) == (runs, wickets) and sum(data["over_runs"]) == runs
+        view = scorecard.view_of(None, card["card_type"], data)
+        image = (scorecard.draw_batting if card["card_type"] == "batting" else scorecard.draw_bowling)(view)
+        assert image.width == 2048 and image.height <= board.I.px(board.I.H)
+
+
+@pytest.mark.parametrize("card_type", ["batting", "bowling"])
+def test_the_fullest_scorecard_fits_the_ground(card_type):
+    from services.s7 import scorecard, winter
+    bats = [dict(name="A" * 40, rating=99, runs=300, balls=120, fours=30, sixes=30, status="out", dismissal="c " + "B" * 60) for _ in range(11)]
+    bowls = [dict(name="A" * 40, rating=99, style="Left-arm Wrist Spin", overs="4", maidens=1, dots=20, runs_conceded=70, wickets=1, economy=17.5) for _ in range(11)]
+    view = scorecard.view_of(None, card_type, dict(
+        team_name="X", opponent_name="Y", total_runs=399, total_wickets=10, opp_score=399, opp_wickets=10, overs_str="19.5", opp_overs="19.5",
+        batsmen_rows=bats, bowlers_rows=bowls, fall_of_wickets=[[i, 30 * i, "19.5"] for i in range(1, 11)], over_runs=[20] * 20, over_wickets=[0] * 20, overs_total=20))
+    image = (scorecard.draw_batting if card_type == "batting" else scorecard.draw_bowling)(view)
+    assert image.height <= winter.px(winter.H)
+
+
+def test_a_stored_scorecard_is_redrawn_in_the_season_look_only_for_this_tournament(world):
+    from services import scorecard_delivery as sd
+    from services.s7 import scorecard
+    state, _ = finished(tournament_id=world.tour.id)
+    card = scorecard.cards(state)[0]
+    assert size(sd.render_card("batting", card["payload"]))[0] == 2048
+    world.tour.special_graphics_type = 3
+    world.db.commit()
+    link.forget()
+    assert size(sd.render_card("batting", card["payload"]), "PNG")[0] == 1600
+
+
+def test_the_award_shows_what_the_player_did(on, monkeypatch):
+    from services.s7 import award
+    state, result = finished()
+    best = best_of(state, result)
+    view = award.view_of(None, state, result, best)
+    assert view["name"] == best["name"] and view["who"].name == best["team"]
+    if view["bat"]:
+        assert (view["bat"]["r"], view["bat"]["b"]) == (best["bat"]["runs"], best["bat"]["balls"])
+    assert result["winner"].upper() in view["result"] or result["tie"]
+    assert award.draw(view).width == 2048
+    both = {**best, "bat": dict(runs=12, balls=9, out=True), "bowl": dict(balls=24, runs=19, wickets=4, dots=13)}
+    assert award.view_of(None, state, result, both)["lead"] == ("4/19", "IN 4 OVERS")
+    assert award.view_of(None, state, dict(tie=False, winner=KTK, margin_text="won on boundary count"), both)["result"].endswith("WON ON BOUNDARY COUNT")
+
+
+def test_after_a_match_the_award_and_an_album_reach_the_chat(world, monkeypatch):
+    from services import scorecard_delivery as sd
+    from services.s7 import award
+    state, result = finished(tournament_id=world.tour.id)
+    said, albums = [], []
+
+    async def send(bot, chat_id, photo, caption=None, **kw):
+        said.append((chat_id, size(photo().getvalue()), caption))
+        return object()
+
+    class Bot:
+        async def send_media_group(self, chat_id, media):
+            albums.append((chat_id, [m.caption for m in media]))
+            return [SimpleNamespace(photo=[SimpleNamespace(file_id=f"f{i}")]) for i, _ in enumerate(media)]
+    monkeypatch.setattr(sd, "send_photo_with_retry", send)
+    monkeypatch.setattr(sd, "_potm_card_enabled", lambda: True)
+    run = lambda: asyncio.run(award.after_match(Bot(), -5, state, result, best_of(state, result)))
+    assert run() and len(said) == 1 and best_of(state, result)["name"] in said[0][2]
+    assert albums[0][0] == -5 and len(albums[0][1]) == 4 and KTK in albums[0][1][0]
+    # Kept for /lastscorecard, with the pictures Telegram already has.
+    kept = sd.load_cards(482)
+    assert [c["file_id"] for c in kept] == ["f0", "f1", "f2", "f3"]
+    world.tour.special_graphics_type = 3
+    world.db.commit()
+    link.forget()
+    assert not run() and len(said) == len(albums) == 1
