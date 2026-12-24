@@ -117,7 +117,7 @@
       HQ.tid && link(T("guide"), { class: "tool", "aria-label": "Help" }, icon("help"))));
     const now = r.name === "home" ? "" : r.name in OWNER ? OWNER[r.name] : r.name;
     if (league) {
-      const at = r.args[0] === "player" ? "players" : r.args[0] === "captains" ? "teams" : r.args[0] || "", list = LEAGUE_TABS.filter(([k]) => league.series || k !== "teams");
+      const at = r.args[0] === "player" ? "players" : r.args[0] === "captains" || r.args[0] === "versus" ? "teams" : ["explore", "records", "grounds", "ground", "download"].includes(r.args[0]) ? "stats" : r.args[0] === "matches" || r.args[0] === "trades" ? "seasons" : r.args[0] || "", list = LEAGUE_TABS.filter(([k]) => league.series || k !== "teams");
       tabs.replaceChildren(...list.map(([key, text, ic]) => link(`/l/${r.scope}/${r.season}${key ? "/" + key : ""}`, { class: "tab" + (key === at ? " on" : ""), "aria-current": key === at ? "page" : null }, icon(ic), text)));
       tabs.style.gridTemplateColumns = `repeat(${list.length},1fr)`; tabs.hidden = false;
       return;

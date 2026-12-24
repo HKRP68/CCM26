@@ -254,3 +254,11 @@ code{font:500 14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:var(--pa
 .league-player{display:flex;align-items:center;gap:14px;margin-bottom:16px}.league-player h1{line-height:1.05}
 .season-head{display:flex;align-items:center;gap:12px;min-height:62px;padding:10px 0}.season-head .who{flex:1;min-width:0}.season-head .who b{font:700 21px/1.1 var(--big)}.season-head small{display:block;color:var(--ink-2)}.season-head>.icon{width:18px;color:var(--ink-3)}
 .season.open .prizes{margin:4px 0 0}.panel>.prizes{margin:0}.tool.first{margin-left:-10px}
+/* Ways into a league's archive */
+.doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.doors a{display:block;background:var(--panel);border-radius:var(--r);padding:12px 14px;min-height:56px}
+.doors b,.doors small{display:block}.doors small{color:var(--ink-2);margin-top:2px}
+@media(min-width:700px){.doors{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(hover:hover){.doors a:hover{background:var(--panel-2)}}
+.old .m-side{grid-template-columns:minmax(0,1fr) auto}.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.pager .btn[aria-disabled=true]{visibility:hidden}

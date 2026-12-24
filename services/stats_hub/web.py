@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "static" / "statshub"
 #: The app's scripts, sent as one file in this order.
-SCRIPTS = ("core", "charts", "pages", "stats", "league", "detail", "app")
+SCRIPTS = ("core", "charts", "pages", "stats", "archive", "league", "detail", "app")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 CSP = ("default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -198,7 +198,7 @@ def create_app(token=None, health=None, bot=None):
         return dict(service="stats-hq", **state), 200 if state["ready"] else 503
 
     # ── Figures ──────────────────────────────────────────────────────
-    from services.stats_hub import media, records, seasons, views
+    from services.stats_hub import archive, media, records, seasons, views
 
     @app.get("/api/home")
     def home():
@@ -231,6 +231,24 @@ def create_app(token=None, health=None, bot=None):
     @app.get("/api/seasons/<scope>/history")
     def season_history(scope):
         return answer(lambda s: seasons.history(s, scope[:20]))
+
+    @app.get("/api/seasons/<scope>/<ref>/<kind>")
+    def league(scope, ref, kind):
+        given, where = request.args, (scope[:20], ref[:20])
+        views_of = dict(
+            matches=lambda s: archive.matches(s, *where), explore=lambda s: archive.explore(s, *where, given), records=lambda s: archive.record_book(s, *where, given),
+            grounds=lambda s: archive.ground(s, *where, given["name"]) if given.get("name") else archive.grounds(s, *where),
+            person=lambda s: archive.person(s, *where, given.get("name", "")), versus=lambda s: archive.versus(s, *where, given), trades=lambda s: archive.trades(s, *where))
+        return answer(views_of.get(kind, lambda _s: None))
+
+    @app.get("/download/<scope>/<ref>.<kind>")
+    def download(scope, ref, kind):
+        found = database(lambda s: archive.download(s, scope[:20], ref[:20], kind, request.args.get("layout", "totals")))
+        if found is None:
+            return reply(dict(error="not_found", message="That file isn't available."), 404)
+        # Telegram saves a file only if its own web page may read it too.
+        return Response(found[0], mimetype=archive.KINDS[kind], headers={"Content-Disposition": f'attachment; filename="{found[1]}"', "Access-Control-Allow-Origin": "https://web.telegram.org",
+                                                                          "Cache-Control": "private, max-age=60"})
 
     @app.get("/api/me")
     def me():

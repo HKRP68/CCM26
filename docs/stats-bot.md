@@ -38,12 +38,29 @@ If a picture takes longer than about half a second to draw, the bot sends the te
 | `/phases` | Best in the powerplay, middle and death overs |
 | `/scout 88` | Best players rated 88 or lower |
 | `/alltime` | Records across every season. `/alltime sixes` gives one list |
+| `/grounds` | Scoring at each ground. `/grounds Eden` shows one ground and who does well there |
+| `/trades` | Trades between teams |
+| `/download` | Every player's figures as an Excel file. `/download csv` gives CSV, `/download S5` one season |
 | `/media` | Scorecards, player cards, channel posts and news |
 | `/tournaments` | Pick the tournament this chat talks about |
 | `/rules` | Points, tie-breaks, playoffs and squad rules |
 | `/help` | The list above, with examples |
 
 Add a season to look back: `/table S5`, or a tournament number: `/statstour #12`.
+
+### From the `/cricinfo` website
+
+Open a league in the Mini App to find these on its first page. Each works for all seasons or one:
+
+- **Matches**: every result and fixture, by team
+- **Stats explorer**: runs and wickets by team, opponent, ground, pitch, stage or player
+- **Record book**: every list with full rankings, from most runs to fastest fifty partnership; tap a record to open its match
+- **Head to head**: two teams or two players, with their direct duels
+- **Grounds**: scoring at each ground and on each pitch, and the best players there
+- **Download**: Excel or CSV
+- A player's league page has their last matches and figures by opponent, ground, pitch and phase
+
+Draft and cancelled seasons are left out here, also from the files.
 
 ### The main bot's tournament commands
 

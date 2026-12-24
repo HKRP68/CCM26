@@ -1,3 +1,29 @@
+## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".
+
+**Completed**
+- League pages (`/l/<scope>/<ref>/...`): `matches`, `explore`, `records`, `versus`, `grounds`, `ground/<name>`, `trades`, `download`. A league player's page has last matches, form, splits and phases. Choices are in the address as `name.value`.
+- Excel and CSV: `/download/<scope>/<ref>.<xlsx|csv>`; `/download/t/<tournament id>.xlsx` for a tournament outside a league. In Telegram the file goes through `WebApp.downloadFile` (8.0 or newer), else the browser.
+- Chat commands `/grounds`, `/trades`, `/download`. The slash menu now has 98 of Telegram's 100 commands.
+- Already there before: live scores, news, tables, playoffs, squads, captains, season comparison.
+
+**Files**
+- `services/stats_hub/archive.py` (new): reads through the website's own `cricket_portal_*` and `league_records`, with `Shown` as the competition. It lists only public seasons and keeps parsed scorecards without their ball-by-ball rows.
+- Hooks for it in shared code, no change for other callers: `league_season_service.seasons` (`shown_seasons`), `cricket_portal_statistics._games` (`held_games`), `league_records.boards(source=)`, `cricket_portal_export._prepare_games` (skips prepared games).
+- `services/stats_hub/web.py`: `/api/seasons/<scope>/<ref>/<kind>`, `/download/...`.
+- `static/statshub/archive.js` (new), `league.js`, `app.js`, `stats.js`, `style.css`; `handlers/stats_bot.py`; `docs/stats-bot.md`.
+
+**Tests**
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_archive.py tests/test_stats_bot.py tests/test_stats_hub.py`: 46 passed. `test_stats_archive.py` checks that a draft season leaks nothing and that figures equal the website's.
+- `tests/test_cricket_portal_*.py`, `test_league_records.py`, `test_league_schedule.py`, `test_live_records.py`, `test_record_telemetry.py`, `test_league_history.py`: 139 passed, the same on `15ce2390`.
+- The wide run from the section below: the same 30 failures and 30 errors as the baseline, nothing new.
+- Browser: 23 new screens at 320 and 390 px, none broken or too wide.
+
+**Known limits:** saving a file inside Telegram was not tried on a real phone. A season kept only as totals has no matches, grounds or splits. Not tried against the live database.
+
+**Exact next step:** the owner merges and Render redeploys. Then check `/download` in Telegram and the Download page inside the Mini App. Offer once to finish the stopped work (section below).
+
 ## 2026-12-24 — Stats HQ: speed (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "New stats bot is too slow (both Mini App and command mode)", and "take features from current /cricinfo (main bot) into the new stats bot". Speed is done; the `/cricinfo` features are next.
@@ -29,7 +55,7 @@
 
 **Stopped by the owner:** moving the tournament commands off the main bot. Unfinished, only in a local git stash. Ask before continuing.
 
-**Exact next step:** add to Stats HQ what `/cricinfo` has and it lacks: Excel/CSV downloads, ground pages, the stats explorer over a whole competition, head-to-head across seasons, trade stories. The sources are `services/cricket_portal_*.py`.
+**Exact next step:** done, see the section above.
 
 ## 2026-12-24 — CIPL picture scoreboard connected to league matches (COMPLETE on the branch, not on `main`; switch is OFF)
 

@@ -32,6 +32,9 @@ def _match_key(game):
 
 def _games(session, series, season=None):
     """Read linked seasons, enriching pitch/format only from recorded sources."""
+    held = getattr(series, 'held_games', None)
+    if held is not None:  # Stats HQ keeps them between questions
+        return held(session, season)
     from models import Match, PitchMatchStat, TournamentMatch
     from services import league_records as R, league_season_service as LS
     selected = [season] if season is not None else LS.seasons(session, series)

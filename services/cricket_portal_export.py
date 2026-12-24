@@ -83,6 +83,8 @@ FIELDING = ('catches', 'keeper_catches', 'stumpings', 'direct_runouts',
 def _prepare_games(games):
     """Enrich missing dot figures only when the saved deliveries are complete."""
     for game in games:
+        if game.get('_prepared'):
+            continue
         game['lines'] = [dict(line) for line in game.get('lines', [])]
         counts = Counter((S._norm(l.get('name')), S._norm(l.get('team_name'))) for l in game['lines'])
         game['_name_counts'] = counts

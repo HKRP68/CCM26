@@ -164,20 +164,21 @@ def game_order(game):
     return (game.get('season_no') or 0, game.get('date') or '9999', game.get('fixture_id') or 0)
 
 
-def boards(session, series, season=None, *, stage=None, team=None, exclude_match=None, live=None, through=None):
+def boards(session, series, season=None, *, stage=None, team=None, exclude_match=None, live=None, through=None, source=None):
     """All holders are ranked by exact metric; display order never breaks a tie.
 
     Event-only boards stay empty for imported aggregate-only archives. Live is
     one provisional match evidence dict, replacing its completed copy if any.
     """
     from services import league_season_service as LS
+    read = source or evidence  # another reader of the same finished matches
     selected = [season] if season is not None else LS.seasons(session, series)
     if through is not None:
         selected = [s for s in selected if s.season_no <= through['season_no']]
     cfg = config(session, season or selected[-1]) if selected else None
     games, players = [], {}
     for s in selected:
-        games.extend(evidence(session, s))
+        games.extend(read(session, s))
     if through is not None:
         games = [g for g in games if game_order(g) <= game_order(through)]
     games = [g for g in games if exclude_match is None or g['match_id'] != exclude_match]
@@ -234,7 +235,7 @@ def boards(session, series, season=None, *, stage=None, team=None, exclude_match
     for s in selected:
         if through is not None and s.season_no > through['season_no']:
             continue
-        if evidence(session, s) or stage:
+        if read(session, s) or stage:
             continue
         # Filter the raw rows by team before grouping: the grouped label may
         # join several team names ("A / B"), which would match neither filter.
