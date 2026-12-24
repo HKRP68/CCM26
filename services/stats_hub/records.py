@@ -5,15 +5,12 @@ scorecard. A tournament deleted with its stats kept (``StatsSeason``) still
 counts here, labelled by its saved name.
 """
 from collections import defaultdict
-import threading
-import time
 
-from services.stats_hub import book as B
+from services.stats_hub import book as B, dbcache
 from services.stats_hub.book import norm, num, rate
 
-_LOCK = threading.Lock()
-_CACHE = {}
 TTL = 60
+_KEPT = dbcache.Kept(40)
 
 SUMMED = ("matches", "bat_innings", "bat_runs", "bat_balls", "bat_fours", "bat_sixes", "bat_outs",
           "fifties", "hundreds", "ducks", "three_fers", "five_fers", "hattricks", "potm",
@@ -156,21 +153,11 @@ def _cached(session, key, build, ttl=TTL):
     """Figures may be a little old, but never from something hidden since: the
     website is another process, so its changes are looked up, not signalled."""
     key = (str(session.get_bind().url), _shown_now(session), *key)
-    with _LOCK:
-        held = _CACHE.get(key)
-    if held and time.monotonic() - held[0] < ttl:
-        return held[1]
-    value = build()
-    with _LOCK:
-        _CACHE[key] = (time.monotonic(), value)
-        while len(_CACHE) > 40:
-            _CACHE.pop(next(iter(_CACHE)))
-    return value
+    return _KEPT.get(key, build, seconds=600, alone=ttl)
 
 
 def clear():
-    with _LOCK:
-        _CACHE.clear()
+    _KEPT.clear()
 
 
 BOARDS = (

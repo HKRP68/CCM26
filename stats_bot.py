@@ -106,6 +106,16 @@ def read_only(factory):
     return factory
 
 
+def remember_reads(database):
+    """Keep what was read until it changes; the database is far from the app."""
+    if database.engine.dialect.name != "postgresql":
+        return None  # only PostgreSQL says which tables were written to
+    from services.stats_hub import book, dbcache
+    memory = dbcache.install(database.engine, database.SessionLocal)
+    book.SIGNATURE_TTL = 0  # looking a result up costs nothing now
+    return memory.start()
+
+
 class _RedactingFormatter(logging.Formatter):
     def __init__(self, settings: Settings):
         super().__init__("%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -204,6 +214,18 @@ def _warm_pictures():
         logger.warning("Uploaded artwork could not be copied (%s). Pictures may be plain.", type(exc).__name__)
 
 
+def _get_ready(app, memory):
+    """Read the main pages before the first visitor, then keep the open ones fresh."""
+    if memory is not None:
+        try:
+            app.warm()
+            logger.info("Main pages ready.")
+        except Exception as exc:
+            logger.warning("The main pages could not be prepared (%s).", type(exc).__name__)
+        memory.listeners.append(app.warm)
+    _warm_pictures()
+
+
 def main() -> int:
     from dotenv import load_dotenv
     load_dotenv(os.getenv("STATS_ENV_FILE", ".env"))
@@ -218,11 +240,13 @@ def main() -> int:
     try:
         import database
         read_only(database.SessionLocal)
+        memory = remember_reads(database)
         application = build_application(settings, health)
         from services.stats_hub.web import Server, create_app
-        server = Server(create_app(settings.token, health.snapshot, lambda: application.bot_data.get("stats_bot_link")), settings.port).start()
+        app = create_app(settings.token, health.snapshot, lambda: application.bot_data.get("stats_bot_link"))
+        server = Server(app, settings.port).start()
         health.stage = "telegram"
-        threading.Thread(target=_warm_pictures, name="stats-hq-artwork", daemon=True).start()
+        threading.Thread(target=_get_ready, args=(app, memory), name="stats-hq-ready", daemon=True).start()
         if not settings.site:
             logger.warning("STATS_WEBAPP_URL is not set, so answers have no Mini App button.")
         logger.info("Stats HQ is starting on port %s.", settings.port)

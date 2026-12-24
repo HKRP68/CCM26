@@ -320,14 +320,23 @@ def team_form(session, tournament_id, team_id, limit=5):
             .order_by(TournamentMatch.round_no.desc(),
                       TournamentMatch.match_no.desc(),
                       TournamentMatch.id.desc()).limit(int(limit)).all())
-    out = []
-    for fx in rows:
-        if fx.winner_team_id == int(team_id):
-            out.append("W")
-        elif fx.winner_team_id:
-            out.append("L")
-        else:
-            out.append("T")
+    return [_letter(fx, int(team_id)) for fx in rows]
+
+
+def _letter(fx, team_id):
+    return "W" if fx.winner_team_id == team_id else "L" if fx.winner_team_id else "T"
+
+
+def team_forms(session, tournament_id, limit=5):
+    """``team_form`` for every team at once: ``{team id: ['W', 'L', …]}``."""
+    F, out = TournamentMatch, {}
+    for fx in (session.query(F.team1_id, F.team2_id, F.winner_team_id)
+               .filter_by(tournament_id=int(tournament_id), status="completed")
+               .order_by(F.round_no.desc(), F.match_no.desc(), F.id.desc())):
+        for team_id in {fx.team1_id, fx.team2_id} - {None}:
+            letters = out.setdefault(team_id, [])
+            if len(letters) < limit:
+                letters.append(_letter(fx, team_id))
     return out
 
 

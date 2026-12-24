@@ -14,6 +14,12 @@ Deploy the main bot first if its database is behind the code: Stats HQ expects t
 
 On Render's free plan a service sleeps after 15 minutes without web visits, and a sleeping bot doesn't answer. Keep it awake with an uptime monitor on `https://….onrender.com/livez`, or use a paid plan.
 
+### Speed
+
+Stats HQ keeps what it has read in memory. Every four seconds, while someone is using it, it asks the database which tables changed, and reads only those again. So a new result shows within a few seconds (occasionally about ten), and screens that didn't change cost nothing. The first visit after a start or a sleep still has to read everything once: allow a few seconds, more on Render's free plan, which has very little processor time. The log says `Main pages ready.` when that is done.
+
+If a picture takes longer than about half a second to draw, the bot sends the text at once and adds the picture to the same message.
+
 6. Optional: set `STATS_MAIN_BOT_USERNAME` (without the @). When someone asks this bot to play a match or run a draft, its answer then has a button to the main bot.
 
 ## Commands

@@ -252,9 +252,9 @@ class Cast:
     """
 
     def __init__(self, session, tournament_id):
-        from models import Tournament, TournamentTeam
+        from models import ChallengeTeam, Tournament, TournamentTeam
         from services.card_identity import team_colour
-        from services.stats_hub import book as B
+        from services.stats_hub import book as B, dbcache
         self.made = time.monotonic()
         tours = B.visible_query(session)
         if tournament_id:
@@ -262,8 +262,11 @@ class Cast:
         tours = tours.order_by(Tournament.id.desc()).limit(6).all()
         self.key, self.theme = _look_for(session, tours[0] if tournament_id and tours else None)
         self.teams, self.logos, self.faces = {}, {}, {}
+        every = session.query(TournamentTeam).filter(TournamentTeam.tournament_id.in_([t.id for t in tours])).order_by(TournamentTeam.id).all() if tours else []
+        linked = [t.challenge_team_id for t in every if t.challenge_team_id]
+        dbcache.keep(session, *tours, *every, *(session.query(ChallengeTeam).filter(ChallengeTeam.id.in_(linked)) if linked else ()))
         for tour in tours:
-            for team in session.query(TournamentTeam).filter_by(tournament_id=tour.id):
+            for team in [t for t in every if t.tournament_id == tour.id]:
                 entry = (team.id, team.name, team.short_name or B.short_name(team.name),
                          team_colour(session, tournament_team_id=team.id, tournament_id=tour.id, team_name=team.name))
                 for name in {norm(team.name), norm(entry[2])}:
@@ -272,6 +275,9 @@ class Cast:
             for player in B.read(session, tours[0]).players.values():
                 if player.get("face"):
                     self.faces.setdefault(norm(player["name"]), player["pid"])
+
+        # The same names, colours and faces draw the same picture; a new crest shows within half an hour.
+        self.mark = repr((self.teams, self.faces, int(self.made // 1800)))
 
     def team(self, *texts):
         """The team these words are about, if they name one."""
@@ -568,7 +574,7 @@ def picture(session, blocks, tournament_id=None):
     # One at a time: two at once on a small server only makes both late.
     with _lock:
         cast = _cast(session, tournament_id)
-        key = hashlib.sha256(json.dumps([repr(board), tournament_id, cast.key, cast.theme, cast.made]).encode()).hexdigest()
+        key = hashlib.sha256(json.dumps([repr(board), tournament_id, cast.key, cast.theme, cast.mark]).encode()).hexdigest()
         if key not in _done:
             _done[key] = paint(session, board, cast)
             while len(_done) > KEPT:

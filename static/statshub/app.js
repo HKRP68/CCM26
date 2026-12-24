@@ -9,7 +9,7 @@
   const OWNER = { m: "matches", p: "stats", team: "table", guide: "" };
   const hash = location.hash, launch = new URLSearchParams(hash.slice(1));
   HQ.initData = launch.get("tgWebAppData") || "";
-  let home = null, depth = 0, turn = 0, timer = 0;
+  let home = null, depth = 0, turn = 0, timer = 0, touched = false, redraw = 0, early = 0, gone = false;
 
   /* ── Addresses ─────────────────────────────────────────────────── */
   function read(path) {
@@ -44,14 +44,16 @@
 
   /* ── Drawing a screen ──────────────────────────────────────────── */
   const waiting = () => h("div", { "aria-label": "Loading", role: "status" }, h("div", { class: "sk tall" }), h("div", { class: "sk" }), h("div", { class: "sk" }));
+  /* quiet: true asks for everything again; "soft" draws what has already arrived. */
   async function render(path, y, quiet) {
     const mark = ++turn, route = read(path || "");
+    if (!quiet) { HQ.used.clear(); touched = false; }
     HQ.charts.hideTip();
     let slow = 0;
     try {
       if (!home) { slow = setTimeout(() => main.replaceChildren(waiting()), 80); home = await get("/api/home"); }
       /* The league screens follow the website: a league added while the app is open must open too. */
-      else if (!route.name || route.name === "league") { if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160); home = await get("/api/home").catch(() => home); }
+      else if (!route.name || route.name === "league") { if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160); home = await get("/api/home", quiet === true).catch(() => home); }
       /* Someone may have moved on while that was loading; what follows is shared by every screen. */
       if (mark !== turn) return clearTimeout(slow);
       if (!route.name && home.leagues.some((l) => l.series)) route.name = "hub", route.path = "/";
@@ -64,15 +66,16 @@
       if (route.name === "article") route.tid = HQ.tid || (home.tournaments[0] || {}).id;
       HQ.home = home; HQ.tid = route.tid; HQ.route = route;
       if (!slow && !quiet && y !== "stay") slow = setTimeout(() => mark === turn && main.replaceChildren(waiting()), 160);
-      const ov = route.tid ? await get("/api/t/" + route.tid, quiet) : null;
+      const ov = route.tid ? await get("/api/t/" + route.tid, quiet === true) : null;
       if (mark !== turn) return clearTimeout(slow);
       if (ov) { HQ.teams = Object.fromEntries(ov.teams.map((t) => [t.id, t])); if (route.name !== "article") store.set("t", route.tid); }
       frame(ov);
-      HQ.refresh = !!quiet;
+      HQ.refresh = quiet === true;
       const body = await pages[route.name](route, ov);
       HQ.refresh = false;
       clearTimeout(slow);
       if (mark !== turn) return;
+      if (quiet === "soft" && touched) return schedule();
       const page = h("div", { class: "page" }, body), keep = scrollY;
       main.replaceChildren(page);
       const title = main.querySelector("h1");
@@ -81,17 +84,28 @@
       if (!quiet && y !== "stay" && depth) main.focus({ preventScroll: true });
     } catch (error) {
       clearTimeout(slow); HQ.refresh = false;
-      if (mark !== turn || quiet) return;
+      if (mark !== turn || (quiet && error.status !== 404)) return;
       if (!error.message) throw error;
       if (!error.status && !/connection/.test(error.message)) console.error(error);
       frame(null);
-      const gone = error.status === 404;
-      main.replaceChildren(empty(gone ? "Page not found" : "Something went wrong", gone ? "This tournament, player or match isn't available any more." : error.status || /connection/.test(error.message) ? error.message : "This page couldn't be drawn. Try again.",
-        h("div", { class: "actions", style: { "justify-content": "center" } }, gone ? h("a", { class: "btn", href: "/", onclick: (e) => { e.preventDefault(); store.set("t", ""); HQ.go("/"); } }, "Go to the start") : h("button", { type: "button", class: "btn", onclick: () => { turn++; render(path, y); } }, "Try again"))));
+      const missing = error.status === 404;
+      main.replaceChildren(empty(missing ? "Page not found" : "Something went wrong", missing ? "This tournament, player or match isn't available any more." : error.status || /connection/.test(error.message) ? error.message : "This page couldn't be drawn. Try again.",
+        h("div", { class: "actions", style: { "justify-content": "center" } }, missing ? h("a", { class: "btn", href: "/", onclick: (e) => { e.preventDefault(); store.set("t", ""); HQ.go("/"); } }, "Go to the start") : h("button", { type: "button", class: "btn", onclick: () => { turn++; render(path, y); } }, "Try again"))));
     }
     back();
     schedule();
+    /* The next thing most people open, fetched while they read this one. */
+    if (HQ.tid && early !== HQ.tid) { early = HQ.tid; (window.requestIdleCallback || setTimeout)(() => HQ.ahead(T("stats"))); }
   }
+  /* Newer figures arrived for something on screen. Nothing jumps if it is in use. */
+  HQ.changed = (path, data) => {
+    if (data && path === "/api/home") home = data;
+    if (!HQ.used.has(path)) return;
+    clearTimeout(redraw);
+    gone = gone || !data; /* a page taken away wins over other news arriving with it */
+    redraw = setTimeout(() => { const away = gone; gone = false; if (away) render(HQ.route.path, 0); else if (!touched && !sheet.firstChild) render(HQ.route.path, 0, "soft"); }, 60);
+  };
+  for (const kind of ["click", "input"]) main.addEventListener(kind, (e) => { if (!e.target.closest("a[data-go]")) touched = true; });
 
   function frame(ov) {
     const r = HQ.route, t = ov && ov.tournament, league = r.name === "league" && home && home.leagues.find((l) => l.key === r.scope), hub = home && home.leagues.some((l) => l.series), many = home && (home.tournaments.length > 1 || hub);

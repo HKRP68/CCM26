@@ -64,10 +64,15 @@ def pick_xi(session, tournament_id):
     floor = max(1, int(most * 0.4 + 0.5))
     pool = [r for r in rows if r.matches >= floor] or rows
     pool.sort(key=lambda r: (r.points, r.awards, r.wins), reverse=True)
+    from models import Player
+    ids = {int(r.player_id) for r in pool if getattr(r, "player_id", None)}
+    # Held while the picks are made, so each look-up below finds its player here.
+    known = session.query(Player).filter(Player.id.in_(ids)).all() if ids and session is not None else []
     cands = [SimpleNamespace(row=r, player=_player_for(session, r), role=None,
                              captain=False) for r in pool]
     for c in cands:
         c.role = _role(c.player, c.row)
+    del known
     picked, taken = [], set()
     for role, n in SHAPE:
         for c in cands:

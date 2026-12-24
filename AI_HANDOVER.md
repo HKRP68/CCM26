@@ -1,3 +1,36 @@
+## 2026-12-24 — Stats HQ: speed (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "New stats bot is too slow (both Mini App and command mode)", and "take features from current /cricinfo (main bot) into the new stats bot". Speed is done; the `/cricinfo` features are next.
+
+**Cause:** the database is about 100 ms away and each screen asked it 20 to 125 questions, every time.
+
+**Completed**
+- `services/stats_hub/dbcache.py` (new): answers to plain SELECTs are kept in memory until the write counts (`pg_stat_user_tables`) of their tables change. One look-up every 4 s while in use, none after 90 s without a reader. Changed answers are read again in the background. Anything else than a SELECT gets a real transaction, and that session then reads from it. `Kept` does the same for worked-out results. PostgreSQL only.
+- Ready-to-send API answers are kept too, the main pages are prepared at the start, and the scripts go out as one compressed file (`/assets/all.js`).
+- The Mini App shows what it has at once (also from the last visit, in `localStorage`) and redraws quietly if newer figures arrive, never over a filter in use.
+- The bot sends the text first when a picture takes over 0.6 s, then edits the picture in, unless the message changed meanwhile.
+- Fewer repeated look-ups in the shared helpers.
+
+**Measured** with 100 ms added to every database trip (not on Render): home 4.4 s, then 2.1 s every time -> 4.2 s once, then 1 ms. Tournament page 5.4/2.7 s -> 2.7 s/1 ms. `/table` 10.7/3.5 s -> 3.3 s/18 ms. `/tteam` 14.3/12.4 s -> 2.0/0.35 s.
+
+**Files**
+- `services/stats_hub/dbcache.py`, `tests/test_stats_speed.py` (new). `stats_bot.py`: `remember_reads`, `_get_ready`.
+- `services/stats_hub/web.py` (kept answers, `app.warm`, `all.js`), `delivery.py` (`PATIENCE`, late pictures), `records.py`, `book.py`, `graphics.py`, `media.py`, `views.py`.
+- `services/cl_tournament_view.py` (`team_forms`), `services/tournament_webapp.py`, `services/team_of_tournament.py`: one query instead of one per team or player. The main bot uses these too; results are the same.
+- `static/statshub/core.js`, `app.js`, `index.html`. A new script must be added to `web.SCRIPTS`.
+
+**Tests**
+- `python -m pytest -q --asyncio-mode=auto tests/test_stats_speed.py tests/test_stats_hub.py tests/test_stats_commands.py tests/test_stats_bot.py`: all pass.
+- About 1,800 related tests against a baseline taken on `15ce2390`: the same 30 failures before and after (among them `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_webapp_tournament::test_live_payload_renders_in_miniapp`), and the same 30 errors, all `test_t20_championship.py` in a combined run.
+- Browser: 67 pages at 320 px, the click-through, a changed name and a hidden tournament, against a local PostgreSQL 16.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known limits:** not tried against the live database, real Telegram or on Render. The first visit after a sleep is still slow on the free plan.
+
+**Stopped by the owner:** moving the tournament commands off the main bot. Unfinished, only in a local git stash. Ask before continuing.
+
+**Exact next step:** add to Stats HQ what `/cricinfo` has and it lacks: Excel/CSV downloads, ground pages, the stats explorer over a whole competition, head-to-head across seasons, trade stories. The sources are `services/cricket_portal_*.py`.
+
 ## 2026-12-24 — CIPL picture scoreboard connected to league matches (COMPLETE on the branch, not on `main`; switch is OFF)
 
 **Asked for:** a picture scoreboard on CIPL's over-by-over card, as ISPL and 3TC have, but dark, without commentary, and unique. The owner saw the "ground" samples and said "yes, connect it to cipl": league matches up to 20 overs first, tried in one test group.

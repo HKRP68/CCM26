@@ -260,10 +260,11 @@ def board(session, tournament_id, name):
 
 
 def gallery(session, tour):
-    from models import MatchScorecardImage as I, TournamentChannelPost as C
+    from models import MatchScorecardImage as I, TournamentChannelPost as C, TournamentTeam
     from services import team_of_tournament as TT
-    from services.stats_hub import views
+    from services.stats_hub import dbcache, views
     book = B.read(session, tour)
+    dbcache.keep(session, *session.query(TournamentTeam).filter_by(tournament_id=tour.id))
     played = [m for m in reversed(book.matches) if m.match_id]
     cards = {}
     if played:
