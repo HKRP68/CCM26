@@ -5,60 +5,59 @@ import html
 import io
 import logging
 
-from PIL import ImageDraw
-
-from services.s7 import brand as B, frozen as K, link, winter as I
+from services.s7 import brand as B, flat as F, link
 
 logger = logging.getLogger(__name__)
 MOST_ROUNDS, MOST_IN_ROUND = 4, 8       # a larger bracket keeps the plain picture
-CARD, HEAD = 186, 262                   # a match with its label; the space above the bracket
+CARD, HEAD, W = 186, 262, F.W          # a match with its label; the space above the bracket
 
 
 # ── The bracket ──────────────────────────────────────────────────────
 
 def _line(image, points, lit, loser=False):
-    points = [(I.px(x), I.px(y)) for x, y in points]
-    d = ImageDraw.Draw(image)
-    if loser:
-        d.line(points, fill=(74, 108, 176), width=I.px(2.5), joint="curve")
-        return
-    if lit:
-        d.line(points, fill=(18, 92, 196), width=I.px(11), joint="curve")
-    d.line(points, fill=(150, 236, 255) if lit else (64, 110, 190), width=I.px(4.5), joint="curve")
+    """One way through the bracket: white once somebody has gone along it."""
+    fill, thick = ((60, 84, 140), 2) if loser else (B.WHITE, 6) if lit else ((36, 78, 160), 5)
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        (x0, x1), (y0, y1) = sorted((x0, x1)), sorted((y0, y1))
+        half = thick / 2
+        B.shape(image, [(x0 - half, y0 - half), (x1 + half, y0 - half), (x1 + half, y1 + half), (x0 - half, y1 + half)], fill)
 
 
 def _match(image, x, y, wide, m):
-    """One match: its name, then both sides on glass. ``y`` is the top of the label."""
-    I.lean(image, x + 8, y + 28, m["label"], "figure", 33, K.AQUA, width=wide - 10)
-    top = y + 40
-    I.glass(image, (x, top, x + wide, top + CARD - 40), rime=False, corner=16)
-    I.shape(image, [(x + 14, top + 73), (x + wide - 14, top + 73), (x + wide - 14, top + 74.6), (x + 14, top + 74.6)], (150, 205, 250), 90)
+    """One match: its name, then both sides on plates, the winner on white. ``y`` is the top of the label."""
+    B.lean(image, x + 18, y + 30, m["label"], "name", 34, B.STRIP, width=wide - 24)
     for slot, (who, words, score, won) in enumerate(m["sides"]):
-        base = top + 53 + 73 * slot
+        top, slip = y + 40 + 73 * slot, 14
+        B.bar(image, x, top, x + wide - slip, top + 67, B.FROST if won else F.PLATE, slip=slip)
         if who is None:
-            I.flake(image, x + 40, base - 15, 14)
-            I.write(image, x + 74, base - 2, words, "text", 34, K.LOW, width=wide - 92)
+            B.bar(image, x, top, x + 10, top + 67, (60, 84, 140), slip=slip)
+            B.write(image, x + 32, top + 45, words, "text", 34, B.SOFT, width=wide - 60)
             continue
-        lost = m["done"] and not won
-        if won:
-            I.shape(image, [(x + 9, base - 40), (x + 17, base - 40), (x + 13, base + 8), (x + 5, base + 8)], K.AQUA)
-        B.crest(image, who, tuple(I.px(v) for v in (x + 18, base - 46, x + 82, base + 14)))
-        used = I.write(image, x + wide - 16, base, score, "figure", 40, K.LOW if lost else B.WHITE, anchor="rs") if score else 0
-        I.write(image, x + 94, base, who.code, "figure", 42, K.LOW if lost else B.WHITE, width=wide - 94 - used - 26)
+        ink = B.NAVY if won else (122, 146, 190) if m["done"] else B.WHITE
+        B.bar(image, x, top, x + 10, top + 67, B.bright(who.colour, 90), slip=slip)
+        name, size = (x + 108, 42) if wide > 320 else (x + 80, 35)     # four rounds leave less room
+        B.crest(image, who, (int(x + 22), top + 4, int(name - 8), top + 63))
+        used = B.lean(image, x + wide - 24, top + 49, score, "figure", size, ink, anchor="r") if score else 0
+        B.lean(image, name, top + 50, who.code, "figure", size + 2, ink, width=x + wide - 24 - used - 12 - name, floor=.45)
 
 
 def draw(view):
     rounds, lines, champion = view["rounds"], view["lines"], view["champion"]
     n, tallest = len(rounds), max(map(len, rounds))
     gap, step = (64, CARD + 44) if n < 4 else (40, CARD + 30)
-    wide = min(380, (I.W - 2 * K.SIDE - gap * (n - 1)) / n)
-    left = (I.W - wide * n - gap * (n - 1)) / 2
-    room = max(tallest * step, 780 if champion else 640)
-    height = min(I.H, HEAD + room + 60)
-    image = I.ground(height)
-    I.lean(image, 46, 104, "PLAYOFFS", "figure", 96, B.WHITE)
-    I.lean(image, 34, 158, view["title"], "name", 46, K.AQUA, width=620)
-    B.mark(image, I.px(I.W - 40), I.px(32), I.px(132), anchor="r")
+    side = F.EDGE - 4
+    wide = min(380, (W - 2 * side - gap * (n - 1)) / n)
+    left = (W - wide * n - gap * (n - 1)) / 2
+    room = max(tallest * step, 790 if champion else 640)
+    height = HEAD + room + 40
+    image = F.ground(height)
+    # The heading, on ice cut at the mark's angle.
+    B.shape(image, [(0, 0), (840, 0), (800, 170), (0, 170)], B.coat(champion, 840, 170, 31) if champion else B.ice(840, 170, (B.SKY, B.BLUE, (0, 66, 170), (4, 30, 110)), cell=120, seed=11))
+    B.bar(image, 800, 0, 810, 170, B.WHITE, slip=40)
+    ink = B.on(champion.colour) if champion else B.WHITE
+    B.lean(image, 44, 98, "PLAYOFFS", "figure", 96, ink)
+    B.lean(image, 32, 148, view["title"], "name", 44, ink, width=700)
+    B.mark(image, W - 60, 18, 134, anchor="r")
     at = {}
     for c, column in enumerate(rounds):
         x, tall = left + c * (wide + gap), room / len(column)
@@ -68,13 +67,13 @@ def draw(view):
                 # The final hangs under the cup and, once won, above its winner.
                 middle = HEAD + (room * .5 if champion else room * .58)
             at[m["id"]] = (x, middle - CARD / 2, c)
-    lane = HEAD - 26
+    lane = HEAD - 40
     for source, target, slot, lit, loser in sorted(lines, key=lambda each: not each[4]):
         if source not in at or target not in at:
             continue
         (sx, sy, sc), (tx, ty, tc) = at[source], at[target]
-        x1, y1, y2 = sx + wide, sy + 40 + 73, ty + 40 + 36 + 73 * slot
-        half = x1 + gap / 2 + (-6 if loser else 6)
+        x1, y1, y2 = sx + wide, sy + 40 + 70, ty + 40 + 33 + 73 * slot
+        half = x1 + gap / 2 + (-8 if loser else 6)
         if tc - sc > 1:             # over the round it skips
             far = tx - gap / 2
             _line(image, [(x1, y1), (half, y1), (half, lane), (far, lane), (far, y2), (tx, y2)], lit, loser)
@@ -87,10 +86,12 @@ def draw(view):
     if len(last) == 1 and last[0]["final"]:
         x, y, _ = at[last[0]["id"]]
         middle = x + wide / 2
-        I.thing(image, "trophy", middle, max(y - 262, 172 if n > 1 else 150), 262)
+        F.cup(image, middle, max(y - 244, 184), 236)
         if champion:
-            I.stage(image, (middle - 130, y + CARD + 34, middle + 130, y + CARD + 244), champion)
-            I.lean(image, middle, y + CARD + 296, "CHAMPIONS", "figure", 56, K.AQUA, anchor="m", width=wide)
+            top = y + CARD + 26
+            B.bar(image, x, top, x + wide - 34, top + 232, B.coat(champion, int(wide), 232, 21), slip=34)
+            B.crest(image, champion, (int(x + 40), int(top + 12), int(x + wide - 40), int(top + 220)))
+            B.strip(image, x - 13, top + 232, x + wide - 47, top + 296, "CHAMPIONS", size=52)
     return image
 
 
@@ -150,36 +151,46 @@ def bracket(session, tour):
 # ── The champions ────────────────────────────────────────────────────
 
 def _tile(image, x0, x1, y, title, name, value):
-    I.glass(image, (x0, y, x1, y + 168))
-    middle, room = (x0 + x1) / 2, x1 - x0 - 36
-    I.lean(image, middle, y + 46, title, "figure", 36, K.AQUA, anchor="m", width=room)
-    I.lean(image, middle, y + 104, value, "figure", 62, B.WHITE, anchor="m", width=room)
-    I.write(image, middle, y + 148, name, "text", 34, K.SHARP, anchor="ms", width=room)
+    """What the champions did, on a leaning plate."""
+    slip = 34
+    B.bar(image, x0, y, x1 - slip, y + 160, F.PLATE, slip=slip)
+    B.bar(image, x0, y, x0 + 12, y + 160, B.STRIP, slip=slip)
+    middle, room = (x0 + x1) / 2 + 6, x1 - x0 - 84
+    B.lean(image, middle + 10, y + 44, title, "name", 36, B.STRIP, anchor="m", width=room)
+    B.lean(image, middle, y + 102, value, "figure", 60, B.WHITE, anchor="m", width=room)
+    B.lean(image, middle - 8, y + 144, name, "name", 36, B.SOFT, anchor="m", width=room)
 
 
 def draw_champions(view):
     who = view["who"]
-    image = I.ground(1500)
-    B.mark(image, I.px(K.MIDDLE), I.px(24), I.px(104), anchor="m")
-    I.thing(image, "champions", K.MIDDLE, 108, 245)
-    I.stage(image, (56, 372, 770, 872), who)
-    I.thing(image, "trophy", 1016, 336, 566)
+    stage, slip = 620, 150
+    image = F.ground(stage + 170 + 12 + 160 + 12 + 96 + F.TURN)
+    # Their own ice on the left, the cup on the right.
+    B.shape(image, [(0, 0), (870, 0), (870 - slip, stage), (0, stage)], B.coat(who, 870, stage, 31))
+    B.bar(image, 870 - slip, 0, 884 - slip, stage, B.WHITE, slip=slip)
+    B.crest(image, who, (40, 30, 740, stage - 40))
+    B.mark(image, W - 28, 18, 112, anchor="r")
+    F.cup(image, 1036, 146, 452)
+    # The word, across both.
+    y = stage
+    B.shape(image, [(0, y), (W, y), (W, y + 170), (0, y + 170)], B.NAVY)
+    B.shape(image, [(0, y + 6), (W, y - 26), (W, y + 2)], B.PINK)
     town, name = who.lines
+    B.lean(image, 40, y + 142, "CHAMPIONS", "figure", 150, B.WHITE, width=650, texture=B.ice(700, 200, F.WHITE_ICE, cell=80, seed=4))
     if town:
-        I.lean(image, K.MIDDLE + 10, 938, town, "name", 56, K.AQUA, anchor="m", width=1100)
-    I.lean(image, K.MIDDLE, 1034, name, "figure", 116, B.WHITE, anchor="m", width=1160)
-    y = 1070
-    tiles, wide = view["tiles"], (I.W - 2 * K.SIDE - K.GAP * (len(view["tiles"]) - 1)) / len(view["tiles"])
+        B.lean(image, W - 26, y + 68, town, "name", 46, B.STRIP, anchor="r", width=500)
+    B.lean(image, W - 40, y + 138, name, "figure", 80, B.WHITE, anchor="r", width=500, floor=.4)
+    y += 170 + 12
+    tiles = view["tiles"]
+    wide = (W - 24) / len(tiles)
     for i, tile in enumerate(tiles):
-        x = K.SIDE + i * (wide + K.GAP)
-        _tile(image, x, x + wide, y, *tile)
-    y += 168 + K.GAP
+        _tile(image, 12 + i * wide, 12 + (i + 1) * wide + 16, y, *tile)
+    y += 160 + 12
     a, b = view["final"]
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 96))
-    I.row(image, K.MIDDLE, y + 67, [("THE FINAL", "figure", 38, K.AQUA), (a[0], "name", 46, K.SHARP), (a[1], "figure", 60, B.WHITE), ("V", "name", 40, K.LOW),
-                                    (b[0], "name", 46, K.SHARP), (b[1], "figure", 60, B.WHITE)], gap=20, anchor="m")
-    y += 96 + K.GAP
-    K._foot(image, y, view["result"], who)
+    B.shape(image, [(0, y), (W, y), (W, y + 96), (0, y + 96)], B.ice(W, 96, (B.PALE, B.WHITE, B.FROST, B.PALE), cell=130, seed=12))
+    B.row(image, W / 2, y + 66, [("THE FINAL ", "name", 42, B.BLUE), (a[0], "figure", 46, B.NAVY), (a[1], "figure", 60, B.NAVY), (" V ", "name", 42, B.BLUE),
+                                 (b[0], "figure", 46, B.NAVY), (b[1], "figure", 60, B.NAVY)], gap=14, anchor="m", slant=True)
+    F.banner(image, y + 96, view["result"], who, marks=False)
     return image
 
 

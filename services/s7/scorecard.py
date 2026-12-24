@@ -1,4 +1,4 @@
-"""The batting and bowling scorecards of a Season 7 match, in the frozen look.
+"""The batting and bowling scorecards of a Season 7 match, in the season's flat ice.
 
 They are drawn from the payload every match keeps for its scorecards
 (``services/scorecard_delivery.py``), so /lastscorecard redraws them too.
@@ -9,94 +9,68 @@ import html
 import io
 import logging
 
-from services.cipl_card_image import _overs as overs_of
-from services.s7 import board, brand as B, frozen as K, link, winter as I
+from services.s7 import board, brand as B, flat as F, link
 
 logger = logging.getLogger(__name__)
-START, FOOT = 506, 40
+EDGE, WICKETS, WAITING = F.EDGE, 118, 50
 
 
 # ── What both cards share ────────────────────────────────────────────
 
 def _head(image, view):
-    """Both logos, the frozen score, and what the two sides were doing."""
-    I.frame(image, 34, 34, view["who"])
-    I.frame(image, I.W - 334, 34, view["other"], mirror=True)
-    B.mark(image, I.px(K.MIDDLE), I.px(26), I.px(104), anchor="m")
-    words = []
-    for word, value in (("OVERS", view["overs"]), ("EXTRAS", view["extras"])):
-        if value:
-            words += [(word, "name", 40, K.AQUA), (value, "figure", 48, B.WHITE)]
+    a, b = view["who"], view["other"]
+    middle = [("OVERS", "name", 36, B.STRIP), (view["overs"] or "0", "figure", 42, B.WHITE)]
     if view["out"]:
-        words.append(("ALL OUT", "name", 40, K.WARM))
-    if words:
-        I.row(image, K.MIDDLE, 184, words, anchor="m")
-    I.figures(image, K.MIDDLE, 460, view["score"], .92, room=640)
-    for x, who, doing in ((184, view["who"], view["does"][0]), (I.W - 184, view["other"], view["does"][1])):
-        I.lean(image, x, 330, who.code, "figure", 62, B.WHITE, anchor="m", width=240)
-        I.lean(image, x, 374, doing, "name", 38, K.AQUA, anchor="m", width=250)
-        if doing == view["side"]:
-            I.shape(image, [(x - 62, 390), (x + 70, 390), (x + 66, 398), (x - 66, 398)], K.AQUA)
+        middle.append(("ALL OUT", "figure", 36, B.PINK))
+    says = [[(who.code, "figure", 44, B.WHITE), (doing, "name", 38, B.STRIP)] for who, doing in zip((a, b), view["does"])]
+    F.header(image, a, b, view["score"], middle, says)
 
 
 def _wickets_tall(view):
-    rows = -(-len(view["fow"]) // 5)
-    return 66 + 48 * rows + 14 if rows else 0
+    return 62 + 50 * -(-len(view["fow"]) // 5) + 10 if view["fow"] else 0
 
 
 def _wickets(image, y, view):
     """The score at each wicket, five to a line."""
-    tall = _wickets_tall(view)
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + tall))
-    I.lean(image, K.SIDE + 30, y + 46, "FALL OF WICKETS", "figure", 38, K.AQUA)
-    step = (K.RIGHT - K.SIDE - 60) / 5
+    B.shape(image, [(0, y), (F.W, y), (F.W, y + _wickets_tall(view)), (0, y + _wickets_tall(view))], B.DEEP)
+    B.lean(image, EDGE + 10, y + 42, "FALL OF WICKETS", "name", 36, B.STRIP)
+    step = (F.W - 2 * EDGE - 20) / 5
     for i, (runs, when) in enumerate(view["fow"]):
-        x, base = K.SIDE + 34 + (i % 5) * step, y + 100 + 48 * (i // 5)
-        I.flake(image, x + 10, base - 14, 10)
-        x += 32
-        x += I.write(image, x, base, f"{runs}/{i + 1}", "figure", 42, B.WHITE) + 10
-        I.write(image, x, base, when, "text", 32, K.SHARP)
+        x, base = EDGE + 12 + (i % 5) * step, y + 98 + 50 * (i // 5)
+        B.shape(image, [(x + 9, base - 24), (x + 18, base - 15), (x + 9, base - 6), (x, base - 15)], B.RED)
+        x += 30
+        x += B.lean(image, x, base, f"{runs}/{i + 1}", "figure", 42, B.WHITE) + 12
+        B.write(image, x, base, when, "text", 32, B.SOFT)
+
+
+def _rate(view):
+    """Runs an over, from the score and the overs as they are written."""
+    whole, _, part = str(view["overs"] or "0").partition(".")
+    try:
+        balls = int(whole or 0) * 6 + int(part or 0)
+        return f"{int(view['score'].split('/')[0]) * 6 / balls:.2f}" if balls else "–"
+    except ValueError:
+        return "–"
 
 
 # ── Batting ──────────────────────────────────────────────────────────
 
-LINE = 84
-
-
 def draw_batting(view):
     people, waiting = view["batters"], view["waiting"]
     rated = any(p["rt"] for p in people)
-    table = 66 + LINE * len(people) + 8 + (56 if waiting else 0)
-    height = START + table + K.GAP + (_wickets_tall(view) + K.GAP if view["fow"] else 0) + FOOT - K.GAP
-    image = I.ground(max(height, 900))
+    image = F.ground(F.HEAD + F.TITLE + F.LINE * len(people) + (WAITING if waiting else 0) + 10 + _wickets_tall(view) + F.TURN)
     _head(image, view)
-    I.glass(image, (K.SIDE, START, K.RIGHT, START + table))
-    K._columns(image, START + 46, "BATTING", (((K.CHIP + 28, "OVR"),) if rated else ()) + K.BAT_AT)
+    y = F.titles(image, F.HEAD, "BATTING", F.BAT_AT, rated)
     best = max((p["r"] for p in people), default=0)
-    for i, p in enumerate(people):
-        base = START + 66 + LINE * i + 42
-        K._divide(image, base - 44)
-        lit = p["r"] == best and best > 0
-        if lit:
-            I.shape(image, [(K.SIDE + 24, base - 32), (K.SIDE + 34, base - 32), (K.SIDE + 24, base + 32), (K.SIDE + 14, base + 32)], K.AQUA)
-        room = K.ROOM if rated else K.ROOM + 90
-        I.write(image, K.NAME, base, p["n"].upper(), "name", 47, B.WHITE, width=room)
-        I.write(image, K.NAME, base + 31, p["how"], "text", 29, K.AQUA if p["no"] else K.SHARP, width=room)
-        base += 14
-        if rated:
-            K._rating(image, K.CHIP, base, p["rt"])
-        rate = f"{p['r'] * 100 / p['b']:.1f}" if p["b"] else "–"
-        for n, ((x, _), value) in enumerate(zip(K.BAT_AT, (p["r"], p["b"], p["6"], p["4"], rate))):
-            I.write(image, x, base + (3 if n == 0 else 0), value, "figure", 58 if n == 0 else 44, B.WHITE if n == 0 else K.SHARP, anchor="rs")
-            if n == 0 and p["no"]:
-                I.write(image, x + 3, base + 3, "*", "figure", 50, K.AQUA)
+    for p in people:
+        y = F.batter(image, y, p, view["who"], lit=p["r"] == best > 0, how=p["how"])
     if waiting:
-        base = START + table - 24
-        K._divide(image, base - 40)
-        used = I.lean(image, K.SIDE + 30, base, "DID NOT BAT", "name", 34, K.LOW)
-        I.write(image, K.SIDE + 48 + used, base, ", ".join(waiting), "text", 32, K.SHARP, width=K.RIGHT - K.SIDE - used - 84, floor=.8)
+        used = B.lean(image, EDGE + 10, y + 32, "DID NOT BAT", "name", 32, B.STRIP)
+        B.write(image, EDGE + 28 + used, y + 31, ", ".join(waiting), "text", 30, B.SOFT, width=F.W - 2 * EDGE - used - 40, floor=.8)
+        y += WAITING
     if view["fow"]:
-        _wickets(image, START + table + K.GAP, view)
+        _wickets(image, y + 10, view)
+    F.totals(image, image.height - F.TURN, (("EXTRAS", view["extras"] or "0"), ("RUN RATE", _rate(view))), view["score"])
     return image
 
 
@@ -104,35 +78,17 @@ def draw_batting(view):
 
 def draw_bowling(view):
     people = view["bowlers"]
-    rated, styled = any(p["rt"] for p in people), any(p["st"] for p in people)
-    line = 100 if styled else 78
-    table = 66 + line * len(people) + 6
-    chart = 252 if view["or"] else 0
-    height = START + table + K.GAP + (chart + K.GAP if chart else 0) + FOOT - K.GAP
-    if height > I.H and chart:              # a long attack leaves no room for the chart
-        height, chart = height - chart - K.GAP, 0
-    image = I.ground(max(height, 900))
+    rated = any(p["rt"] for p in people)
+    image = F.ground(F.HEAD + F.TITLE + F.LINE * len(people) + 10 + (F.OVERS if view["or"] else 0) + F.TURN)
     _head(image, view)
-    I.glass(image, (K.SIDE, START, K.RIGHT, START + table))
-    K._columns(image, START + 46, "BOWLING", (((K.CHIP + 28, "OVR"),) if rated else ()) + K.BOWL_AT)
+    y = F.titles(image, F.HEAD, "BOWLING", F.BOWL_AT, rated)
     best = max(((p["w"], -p["r"]) for p in people), default=(0, 0))
-    for i, p in enumerate(people):
-        base = START + 66 + line * i + (46 if styled else 54)
-        K._divide(image, base - (48 if styled else 56))
-        if (p["w"], -p["r"]) == best and best[0]:
-            I.shape(image, [(K.SIDE + 26, base - 36), (K.SIDE + 36, base - 36), (K.SIDE + 24, base + (38 if styled else 4)), (K.SIDE + 14, base + (38 if styled else 4))], K.AQUA)
-        room = K.ROOM if rated else K.ROOM + 90
-        I.write(image, K.NAME, base, p["n"].upper(), "name", 52, B.WHITE, width=room)
-        if styled:
-            I.write(image, K.NAME, base + 36, p["st"] or "Bowler", "text", 31, K.AQUA, width=room)
-            base += 16
-        if rated:
-            K._rating(image, K.CHIP, base, p["rt"])
-        for n, ((x, _), value) in enumerate(zip(K.BOWL_AT, (p["o"], p["m"], p["r"], p["w"], p["d"], p["e"]))):
-            I.write(image, x, base + (3 if n == 3 else 0), value, "figure", 60 if n == 3 else 46, B.WHITE if n == 3 else K.SHARP, anchor="rs")
-    y = START + table + K.GAP
-    if chart:
-        K._overs(image, {"or": view["or"], "ow": view["ow"], "n": max(view["n"], len(view["or"]))}, None, None, y)
+    styled = any(p["st"] for p in people)
+    for p in people:
+        y = F.bowler(image, y, p if styled else {**p, "st": None}, view["who"], lit=(p["w"], -p["r"]) == best and best[0] > 0)
+    if view["or"]:
+        F.over_bars(image, {"a": [view["other"].code], "or": view["or"], "ow": view["ow"], "n": max(view["n"], len(view["or"]))}, view["other"], view["who"], y + 10)
+    F.totals(image, image.height - F.TURN, ((f"{view['other'].code} RUN RATE", _rate(view)),), view["score"])
     return image
 
 
@@ -225,7 +181,7 @@ def cards(state):
         for p in inn["bowl_xi"]:
             line = league._bowler(inn, p)
             if line["b"]:
-                attack.append(dict(name=line["n"], rating=line["rt"], style=styles.get(line["n"], {}).get("st", ""), overs=overs_of(line["b"]),
+                attack.append(dict(name=line["n"], rating=line["rt"], style=styles.get(line["n"], {}).get("st", ""), overs=F.overs_of(line["b"]),
                                    maidens=styles.get(line["n"], {}).get("m", 0), dots=line["d"], runs_conceded=line["r"], wickets=line["w"],
                                    economy=round(line["r"] * 6 / line["b"], 2), strike_rate=round(line["b"] / line["w"], 1) if line["w"] else None))
         bat, bowl = str(inn["bat_team_name"]), str(inn["bowl_team_name"])

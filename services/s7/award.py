@@ -6,54 +6,63 @@ import io
 import logging
 
 from services import cipl_card_image as league
-from services.s7 import board, brand as B, frozen as K, link, winter as I
+from services.s7 import board, brand as B, flat as F, link
 
 logger = logging.getLogger(__name__)
-TALL = 1240
+STAGE, FACTS = 560, 146
 
 
-def _facts(image, y, title, cells):
-    """One glass line of figures, each over its own word."""
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 134))
-    I.lean(image, K.SIDE + 34, y + 82, title, "figure", 46, K.AQUA)
-    left = K.SIDE + 250
-    step = (K.RIGHT - 24 - left) / len(cells)
+def _facts(image, y, who, title, cells):
+    """One leaning plate of figures, each over its own word."""
+    B.bar(image, F.EDGE - 4, y + 10, F.W - 40, y + FACTS - 6, F.PLATE, slip=30)
+    B.bar(image, F.EDGE - 4, y + 10, F.EDGE + 244, y + FACTS - 6, B.FROST, slip=30)
+    B.bar(image, F.EDGE - 4, y + 10, F.EDGE + 10, y + FACTS - 6, B.bright(who.colour, 90), slip=30)
+    B.lean(image, F.EDGE + 142, y + 92, title, "figure", 50, B.NAVY, anchor="m", width=190)
+    left = F.EDGE + 270
+    step = (F.W - 40 - left) / len(cells)
     for i, (word, value) in enumerate(cells):
         x = left + step * (i + .5)
-        I.write(image, x, y + 72, value, "figure", 62, B.WHITE, anchor="ms", width=step - 10)
-        I.write(image, x, y + 112, word, "text", 31, K.SHARP, anchor="ms", width=step - 6)
+        B.lean(image, x + 8, y + 80, value, "figure", 66, B.WHITE, anchor="m", width=step - 14)
+        B.lean(image, x, y + 122, word, "name", 32, B.STRIP, anchor="m", width=step - 10)
 
 
 def draw(view):
     who, bat, bowl = view["who"], view["bat"], view["bowl"]
-    rows = [r for r in (bat, bowl) if r]
-    height = TALL - (0 if len(rows) == 2 else 152)
-    image = I.ground(height)
-    B.mark(image, I.px(I.W - 40), I.px(30), I.px(118), anchor="r")
-    I.lean(image, 42, 92, "PLAYER OF", "figure", 72, B.WHITE)
-    I.lean(image, 28, 154, "THE MATCH", "figure", 72, K.AQUA)
-    I.stage(image, (30, 190, 600, 740), who, view.get("face"))
-    # Beside it: the name, then what they are remembered for in frozen figures.
-    middle, room = 930, 600
+    height = STAGE + 10 + FACTS * sum(1 for r in (bat, bowl) if r) + 6 + F.TURN + 62
+    image = F.ground(height)
+    # The player's side: their team's ice, cut at the mark's angle.
+    slip = 130
+    B.shape(image, [(0, 0), (640, 0), (640 - slip, STAGE), (0, STAGE)], B.coat(who, 640, STAGE, 31))
+    B.bar(image, 640 - slip, 0, 652 - slip, STAGE, B.WHITE, slip=slip)
+    B.shape(image, [(566, STAGE - 84), (F.W, STAGE - 152), (F.W, STAGE - 134)], B.PINK)
+    if view.get("face") is not None:
+        B.place(image, view["face"], (10, 30, 560, STAGE), foot=True)
+        B.crest(image, who, (14, 14, 164, 144))
+    else:
+        B.crest(image, who, (34, 50, 540, STAGE - 50))
+    B.mark(image, F.W - 30, 20, 108, anchor="r")
+    B.lean(image, 684, 76, "PLAYER OF", "figure", 62, B.WHITE)
+    B.lean(image, 672, 130, "THE MATCH", "figure", 62, B.STRIP)
+    middle, room = 930, 590
     first, _, last = view["name"].upper().rpartition(" ")
     if first:
-        I.lean(image, middle, 252, first, "name", 58, K.AQUA, anchor="m", width=room)
-    I.lean(image, middle, 338, last, "figure", 100, B.WHITE, anchor="m", width=room, floor=.45)
+        B.lean(image, middle + 14, 196, first, "name", 50, B.STRIP, anchor="m", width=room)
+    B.lean(image, middle, 272, last, "figure", 88, B.WHITE, anchor="m", width=room, floor=.45)
     lead = view["lead"]
-    I.figures(image, middle, 610, lead[0], room=580)
-    I.lean(image, middle, 684, lead[1], "name", 54, B.WHITE, anchor="m", width=room)
-    I.lean(image, middle, 734, view["for"], "name", 40, K.AQUA, anchor="m", width=room)
-    y = 772
+    B.lean(image, middle - 20, 440, lead[0], "figure", 200, B.WHITE, anchor="m", width=560, texture=B.ice(560, 260, F.WHITE_ICE, cell=80, seed=4))
+    B.shape(image, [(556, STAGE - 74), (F.W, STAGE - 74), (F.W, STAGE), (538, STAGE)], B.NAVY)
+    B.row(image, 912, STAGE - 22, [(lead[1], "figure", 46, B.WHITE), (view["for"], "name", 40, B.STRIP)], anchor="m", gap=18, slant=True)
+    y = STAGE + 4
     if bat:
         rate = f"{bat['r'] * 100 / bat['b']:.1f}" if bat["b"] else "–"
-        _facts(image, y, "BATTING", [("RUNS", f"{bat['r']}{'*' if bat['no'] else ''}"), ("BALLS", bat["b"]), ("SIXES", bat["6"]), ("FOURS", bat["4"]), ("STRIKE RATE", rate)])
-        y += 134 + K.GAP
+        _facts(image, y, who, "BATTING", [("RUNS", f"{bat['r']}{'*' if bat['no'] else ''}"), ("BALLS", bat["b"]), ("SIXES", bat["6"]), ("FOURS", bat["4"]), ("STRIKE RATE", rate)])
+        y += FACTS
     if bowl:
         rate = f"{bowl['r'] * 6 / bowl['b']:.1f}" if bowl["b"] else "–"
-        _facts(image, y, "BOWLING", [("WICKETS", bowl["w"]), ("RUNS", bowl["r"]), ("OVERS", league._overs(bowl["b"])), ("DOTS", bowl["d"]), ("ECONOMY", rate)])
-        y += 134 + K.GAP
-    K._foot(image, y, view["result"], view["won"])
-    I.write(image, K.MIDDLE, y + 134, view["where"], "text", 32, K.SHARP, anchor="ms", width=I.W - 90)
+        _facts(image, y, who, "BOWLING", [("WICKETS", bowl["w"]), ("RUNS", bowl["r"]), ("OVERS", league._overs(bowl["b"])), ("DOTS", bowl["d"]), ("ECONOMY", rate)])
+        y += FACTS
+    F.banner(image, y + 12, view["result"], view["won"], marks=False)
+    F.white(image, height - 62, 62, view["where"])
     return image
 
 

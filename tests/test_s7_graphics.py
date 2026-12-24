@@ -10,7 +10,7 @@ from PIL import Image
 from telegram.error import TimedOut
 
 from services import event_media_service as ems, ispl_card_image, match_summary_card
-from services.s7 import board, brand, link, milestone, moments, preview, season, summary, table, winter
+from services.s7 import board, brand, link, milestone, moments, preview, season, summary, table
 from services.stats_hub import boards, graphics
 from tests._stats_hub_world import make_session, seed
 from tests.test_cipl_card_image import bowl, build, decoded
@@ -96,7 +96,7 @@ def test_the_tournament_summary_is_the_season_seven_card(monkeypatch):
     seen = []
     real = summary.generate
     monkeypatch.setattr(summary, "generate", lambda data: seen.append(data) or real(data))
-    assert size(summary_png())[0] == 2048 and len(seen) == 1
+    assert size(summary_png())[0] == board.W and len(seen) == 1
     view = summary.from_payload(None, seen[0])
     assert [side["who"].name for side in view["innings"]] == [KTK, "Mumbai Marathas"]
     assert view["innings"][0]["batters"][0]["name"] == "Shimron Hetmyer"
@@ -118,7 +118,7 @@ def test_each_seven_is_cut_into_the_overs_of_its_innings(on):
         assert max(middles) == middles[-1]                     # it ends at the foot
     # Older matches, The Hundred and Super Overs have no overs kept.
     for extra in (dict(over_by_over=None), dict(over_by_over=None, is_hundred=True, overs_total=100), dict(overs_total=1, over_by_over={"inn1": [[14], [1]], "inn2": [[], []]})):
-        assert summary.draw(summary.from_payload(None, {**data, **extra})).width == 2048
+        assert summary.draw(summary.from_payload(None, {**data, **extra})).width == board.W
 
 
 def test_a_summary_that_fails_becomes_the_broadcast_card(monkeypatch):
@@ -396,7 +396,7 @@ def test_the_admin_can_choose_and_preview_it(world, monkeypatch):
     world.db.expire_all()
     assert link.enabled(world.tour)
     picture = client.get(f"{where}/summary-preview.png?variant=4")
-    assert picture.status_code == 200 and size(picture.data)[0] == 2048
+    assert picture.status_code == 200 and size(picture.data)[0] == board.W
     monkeypatch.setattr(link, "stars_without_photo", lambda *a, **k: [dict(id=41, name="Star Batter", team=KTK, why="612 runs")])
     page = client.get(where).get_data(as_text=True)
     assert "/players/41/edit" in page and "Star Batter" in page
@@ -442,19 +442,19 @@ def test_the_scorecards_carry_the_whole_innings(on):
             assert (data["opp_score"], data["opp_wickets"]) == (runs, wickets) and sum(data["over_runs"]) == runs
         view = scorecard.view_of(None, card["card_type"], data)
         image = (scorecard.draw_batting if card["card_type"] == "batting" else scorecard.draw_bowling)(view)
-        assert image.width == 2048 and image.height <= winter.px(winter.H)
+        assert image.width == board.W and image.height < 2500
 
 
 @pytest.mark.parametrize("card_type", ["batting", "bowling"])
 def test_the_fullest_scorecard_fits_the_ground(card_type):
-    from services.s7 import scorecard, winter
+    from services.s7 import scorecard
     bats = [dict(name="A" * 40, rating=99, runs=300, balls=120, fours=30, sixes=30, status="out", dismissal="c " + "B" * 60) for _ in range(11)]
     bowls = [dict(name="A" * 40, rating=99, style="Left-arm Wrist Spin", overs="4", maidens=1, dots=20, runs_conceded=70, wickets=1, economy=17.5) for _ in range(11)]
     view = scorecard.view_of(None, card_type, dict(
         team_name="X", opponent_name="Y", total_runs=399, total_wickets=10, opp_score=399, opp_wickets=10, overs_str="19.5", opp_overs="19.5",
         batsmen_rows=bats, bowlers_rows=bowls, fall_of_wickets=[[i, 30 * i, "19.5"] for i in range(1, 11)], over_runs=[20] * 20, over_wickets=[0] * 20, overs_total=20))
     image = (scorecard.draw_batting if card_type == "batting" else scorecard.draw_bowling)(view)
-    assert image.height <= winter.px(winter.H)
+    assert image.height < 2500
 
 
 def test_a_stored_scorecard_is_redrawn_in_the_season_look_only_for_this_tournament(world):
@@ -462,7 +462,7 @@ def test_a_stored_scorecard_is_redrawn_in_the_season_look_only_for_this_tourname
     from services.s7 import scorecard
     state, _ = finished(tournament_id=world.tour.id)
     card = scorecard.cards(state)[0]
-    assert size(sd.render_card("batting", card["payload"]))[0] == 2048
+    assert size(sd.render_card("batting", card["payload"]))[0] == board.W
     world.tour.special_graphics_type = 3
     world.db.commit()
     link.forget()
@@ -478,7 +478,7 @@ def test_the_award_shows_what_the_player_did(on, monkeypatch):
     if view["bat"]:
         assert (view["bat"]["r"], view["bat"]["b"]) == (best["bat"]["runs"], best["bat"]["balls"])
     assert result["winner"].upper() in view["result"] or result["tie"]
-    assert award.draw(view).width == 2048
+    assert award.draw(view).width == board.W
     both = {**best, "bat": dict(runs=12, balls=9, out=True), "bowl": dict(balls=24, runs=19, wickets=4, dots=13)}
     assert award.view_of(None, state, result, both)["lead"] == ("4/19", "IN 4 OVERS")
     assert award.view_of(None, state, dict(tie=False, winner=KTK, margin_text="won on boundary count"), both)["result"].endswith("WON ON BOUNDARY COUNT")
@@ -534,7 +534,7 @@ def test_the_match_day_card_agrees_with_the_table_and_the_results(world):
     met = world.db.query(TournamentMatch).filter_by(tournament_id=world.tour.id, team1_id=a.id, team2_id=b.id, status="completed").all()
     assert sum(view["met"]) == len(met) == 1 and view["met"][0] == sum(m.winner_team_id == a.id for m in met)
     assert view["title"] == ("MATCH DAY", "ROUND 4") and not view["final"] and view["right"][0] == "MATCH 7"
-    assert "Flat pitch" in view["foot"] and matchday.draw(view).width == 2048
+    assert "Flat pitch" in view["foot"] and matchday.draw(view).width == board.W
     assert matchday.view_of(world.db, world.tour, a.name, "Nobody") is None
 
 
@@ -545,7 +545,7 @@ def test_the_final_has_its_own_card(world):
     world.db.add(TournamentMatch(tournament_id=world.tour.id, team1_id=a.id, team2_id=b.id, status="scheduled", stage="final", round_no=2, match_no=10))
     world.db.commit()
     view = matchday.view_of(world.db, world.tour, a.name, b.name)
-    assert view["final"] and "FINAL" in matchday.caption(view) and matchday.draw(view).width == 2048
+    assert view["final"] and "FINAL" in matchday.caption(view) and matchday.draw(view).width == board.W
 
 
 def test_the_match_day_card_never_holds_up_the_toss(world, monkeypatch):
@@ -603,7 +603,7 @@ def test_the_bracket_fills_in(knockout):
     assert [len(column) for column in view["rounds"]] == [2, 1] and view["champion"] is None
     assert all(who is None for who, *_ in view["rounds"][1][0]["sides"]) and not any(lit for *_, lit, _ in view["lines"])
     assert sorted(slot for _, _, slot, _, _ in view["lines"]) == [0, 1]
-    assert size(bracket_image.render(knockout.db, knockout.tour))[0] == 2048
+    assert size(bracket_image.render(knockout.db, knockout.tour))[0] == board.W
     knockout.play("semifinal")
     view = playoffs.view_of(knockout.db, knockout.tour)
     winners = [who.name for match in view["rounds"][0] for who, _, _, won in match["sides"] if won]
@@ -611,7 +611,7 @@ def test_the_bracket_fills_in(knockout):
     assert playoffs.champions(knockout.db, knockout.tour) is None
     knockout.play("final")
     view = playoffs.view_of(knockout.db, knockout.tour)
-    assert view["champion"].name in winners and size(bracket_image.render(knockout.db, knockout.tour))[0] == 2048
+    assert view["champion"].name in winners and size(bracket_image.render(knockout.db, knockout.tour))[0] == board.W
 
 
 def test_a_simulated_match_keeps_its_overs():
@@ -654,7 +654,7 @@ def test_the_champions_card_tells_their_season(knockout, monkeypatch):
     most = max(p.bat_runs for p in knockout.db.query(TournamentPlayerStats).filter_by(tournament_id=knockout.tour.id, team_name=team.name))
     assert ("MOST RUNS", f"{most} RUNS") in [(title, value) for title, _, value in view["tiles"]]
     posts = {p.kind: p for p in watch.tick(knockout.db, knockout.tour)}
-    assert team.name in posts["champions"].text and size(posts["champions"].photo)[0] == 2048 and posts["bracket"].photo
+    assert team.name in posts["champions"].text and size(posts["champions"].photo)[0] == board.W and posts["bracket"].photo
     # A final played in the chat posts its card there instead.
     final = knockout.db.query(TournamentMatch).filter_by(tournament_id=knockout.tour.id, stage="final").one()
     final.match_id, final.is_simulated = knockout.db.query(TournamentMatch).filter(TournamentMatch.match_id.isnot(None)).first().match_id, False

@@ -9,144 +9,136 @@ import html
 import io
 import logging
 
-from services.s7 import brand as B, frozen as K, link, winter as I
+from services.s7 import brand as B, flat as F, link
 from services.s7.season import ordinal
 
 logger = logging.getLogger(__name__)
 FORM = 5
 PATIENCE = 4            # seconds
-LEFT, RIGHT = 306, I.W - 306        # the middle of each side
-WON, LOST, LEVEL = (92, 226, 170), (255, 110, 140), (150, 184, 222)
+W, ROW = F.W, 142
+LEFT, RIGHT = 268, W - 268          # the middle of each side's figures
 
 
 # ── Drawing ──────────────────────────────────────────────────────────
 
-def _names(image, y, a, b):
-    for x, who in ((LEFT, a), (RIGHT, b)):
+def _head(image, a, b, tall, slip):
+    """Both sides in their own ice, the night between them for the middle."""
+    inner = 484
+    B.shape(image, [(0, 0), (inner, 0), (inner - slip, tall), (0, tall)], B.coat(a, inner, tall, 51))
+    B.shape(image, [(W - inner + slip, 0), (W, 0), (W, tall), (W - inner, tall)], B.coat(b, inner, tall, 53, turn=-1))
+    plate = 134
+    part = slip * plate / tall
+    B.shape(image, [(0, tall - plate), (inner - slip + part, tall - plate), (inner - slip, tall), (0, tall)], B.NAVY, 226)
+    B.shape(image, [(W - inner + part, tall - plate), (W, tall - plate), (W, tall), (W - inner, tall)], B.NAVY, 226)
+    B.bar(image, inner - slip, 0, inner - slip + 10, tall, B.WHITE, slip=slip)
+    B.bar(image, W - inner - 10, 0, W - inner, tall, B.WHITE, slip=slip)
+    B.crest(image, a, (22, 24, inner - slip - 4, tall - plate - 14))
+    B.crest(image, b, (W - inner + slip + 4, 24, W - 22, tall - plate - 14))
+    for who, x, anchor in ((a, 26, "l"), (b, W - 26, "r")):
         town, name = who.lines
         if town:
-            I.lean(image, x + 8, y, town, "name", 42, K.AQUA, anchor="m", width=520)
-        I.lean(image, x, y + 62, name, "figure", 70, B.WHITE, anchor="m", width=540, floor=.45)
+            B.lean(image, x + (11 if anchor == "l" else 0), tall - 81, town, "name", 42, B.STRIP, anchor=anchor, width=inner - slip - 38)
+        B.lean(image, x, tall - 24, name, "figure", 66, B.WHITE, anchor=anchor, width=inner - slip - 38, floor=.4)
 
 
-def _label(image, y, text):
-    I.lean(image, K.MIDDLE, y, text, "figure", 38, K.AQUA, anchor="m", width=300)
+def _row(image, y, a, b, words, under=""):
+    """A leaning plate: each side's figure at its end, what they are in the middle."""
+    B.bar(image, F.EDGE - 4, y + 5, W - 46, y + ROW - 5, F.PLATE, slip=30)
+    B.bar(image, F.EDGE - 4, y + 5, F.EDGE + 10, y + ROW - 5, B.bright(a.colour, 90), slip=30)
+    B.bar(image, W - 60, y + 5, W - 46, y + ROW - 5, B.bright(b.colour, 90), slip=30)
+    B.bar(image, W / 2 - 154, y + 5, W / 2 + 124, y + ROW - 5, B.FROST, slip=30)
+    B.lean(image, W / 2, y + (72 if under else 87), words, "figure", 44, B.NAVY, anchor="m", width=236)
+    if under:
+        B.lean(image, W / 2 - 8, y + 112, under, "name", 32, B.BLUE, anchor="m", width=230)
+    return y + ROW
+
+
+def _table(image, y, a, b, rows):
+    """Two league positions with their figures."""
+    for x, row in ((LEFT, rows[0]), (RIGHT, rows[1])):
+        if not row:
+            B.lean(image, x, y + 88, "–", "figure", 60, B.DIM, anchor="m")
+            continue
+        number, tail = row["place"][:-2], row["place"][-2:]
+        at = x - (B.font("figure", 92).getlength(number) + B.font("figure", 42).getlength(tail) + 8) / 2
+        at += B.lean(image, at, y + 84, number, "figure", 92, B.WHITE) + 8
+        B.lean(image, at + 6, y + 50, tail, "figure", 42, B.STRIP)
+        B.write(image, x, y + 121, row["line"], "text", 29, B.SOFT, anchor="ms", width=404)
 
 
 def _form(image, x, y, letters):
-    """The last results as ice cubes, the newest last."""
+    """The last results as chips, the newest last."""
     if not letters:
-        I.lean(image, x, y + 46, "FIRST MATCH", "name", 40, K.LOW, anchor="m")
+        B.lean(image, x, y + 85, "FIRST MATCH", "name", 42, B.DIM, anchor="m")
         return
-    step = 74
-    at = x - step * len(letters) / 2
+    step = 80
+    at = x - step * len(letters) / 2 - 8
     for letter in letters:
-        fill = {"W": WON, "L": LOST}.get(letter, LEVEL)
-        cube = [(at + 14, y), (at + step - 2, y), (at + step - 14, y + 66), (at + 2, y + 66)]
-        I.shape(image, cube, B.mix(fill, B.WHITE, .5))
-        I.shape(image, [(cx + dx, cy + dy) for (cx, cy), (dx, dy) in zip(cube, ((2, 3), (-3, 3), (-3, -3), (3, -3)))], fill)
-        I.shape(image, [(at + 16, y + 3), (at + step * .55, y + 3), (at + step * .4, y + 28), (at + 11, y + 28)], B.WHITE, 60)
-        I.lean(image, at + step / 2, y + 51, letter, "figure", 50, B.NAVY, anchor="m")
+        fill = {"W": B.GREEN, "L": B.RED}.get(letter, (150, 176, 214))
+        B.bar(image, at, y + 33, at + step - 10, y + 109, B.NAVY, slip=16)
+        B.bar(image, at + 4, y + 37, at + step - 14, y + 105, fill, slip=14)
+        B.lean(image, at + step / 2 + 3, y + 90, letter, "figure", 54, B.NAVY, anchor="m")
         at += step
 
 
-def _table(image, y, a, b):
-    """Two league positions with their figures."""
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 158))
-    _label(image, y + 74, "IN THE")
-    _label(image, y + 112, "TABLE")
-    for x, row in ((LEFT, a), (RIGHT, b)):
-        if not row:
-            I.lean(image, x, y + 98, "–", "figure", 60, K.LOW, anchor="m")
-            continue
-        words = row["place"]
-        number, tail = words[:-2], words[-2:]
-        whole = I.wide(number, "figure", 104) + I.wide(tail, "figure", 46) + 6
-        at = x - whole / 2
-        at += I.lean(image, at, y + 94, number, "figure", 104, B.WHITE) + 6
-        I.lean(image, at + 6, y + 52, tail, "figure", 46, K.AQUA)
-        I.write(image, x, y + 136, row["line"], "text", 34, K.SHARP, anchor="ms", width=420)
-
-
-def _met(image, y, view, a, b):
-    """Head to head: the wins of each, and one bar of ice shared between them."""
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 134))
-    first, second, level = view["met"]
-    _label(image, y + 56, "HEAD TO HEAD")
-    said = f"{level} UNDECIDED" if level else f"{first + second} PLAYED" if first + second else "FIRST MEETING"
-    I.lean(image, K.MIDDLE, y + 100, said, "name", 36, K.SHARP, anchor="m", width=280)
+def _met(image, y, a, b, met):
+    """Head to head: the wins of each; the longer bar is the side that wins more."""
+    first, second, _ = met
     if not first + second:
         for x in (LEFT, RIGHT):
-            I.flake(image, x, y + 67, 26)
+            B.snowflake(image, x, y + ROW / 2, 28, B.SKY)
         return
-    x0, x1 = K.SIDE + 40, K.RIGHT - 40
-    for value, x, anchor, who, inner in ((first, x0, "l", a, 470), (second, x1, "r", b, I.W - 470)):
-        used = I.lean(image, x, y + 93, str(value), "figure", 96, B.WHITE, anchor=anchor)
-        start = x + used + 34 if anchor == "l" else x - used - 34
-        # The longer bar is the side that wins more.
+    for value, x, anchor, who, inner in ((first, 66, "l", a, 456), (second, W - 76, "r", b, W - 436)):
+        used = B.lean(image, x, y + 104, str(value), "figure", 96, B.WHITE, anchor=anchor)
+        start = x + used + 26 if anchor == "l" else x - used - 34
         long = abs(inner - start) * value / max(first, second)
         if value:
-            lit = B.bright(who.colour, 90)
-            ice = (B.mix(lit, B.WHITE, .7), lit, B.mix(lit, B.NAVY, .3))
-            I.block(image, start if anchor == "l" else start - long, y + 48, start + long if anchor == "l" else start, y + 90, ice)
+            x0, x1 = (start, start + long) if anchor == "l" else (start - long, start)
+            B.bar(image, x0, y + 52, x1, y + 92, B.bright(who.colour, 90), slip=12)
 
 
-def _foot(image, y, words):
-    I.write(image, K.MIDDLE, y, words, "text", 36, K.SHARP, anchor="ms", width=I.W - 90)
+def _body(image, y, view, a, b):
+    first, second, level = view["met"]
+    said = f"{level} UNDECIDED" if level else f"{first + second} PLAYED" if first + second else "FIRST MEETING"
+    top, y = y, _row(image, y, a, b, "TABLE", "POSITION")
+    _table(image, top, a, b, view["rows"])
+    top, y = y, _row(image, y, a, b, "LAST FIVE", "NEWEST ON THE RIGHT")
+    for x, letters in ((LEFT, view["form"][0]), (RIGHT, view["form"][1])):
+        _form(image, x, top, letters)
+    top, y = y, _row(image, y, a, b, "HEAD TO HEAD", said)
+    _met(image, top, a, b, view["met"])
+    F.white(image, y + 8, 66, view["foot"])
 
 
 def draw(view):
     if view["final"]:
         return draw_final(view)
     a, b = B.apart(view["a"], view["b"])
-    image = I.ground(1216)
-    B.mark(image, I.px(K.MIDDLE), I.px(26), I.px(118), anchor="m")
-    I.lean(image, 44, 86, view["title"][0], "figure", 64, B.WHITE, width=400)
-    I.lean(image, 32, 136, view["title"][1], "name", 42, K.AQUA, width=400)
-    I.lean(image, I.W - 32, 86, view["right"][0], "figure", 64, B.WHITE, anchor="r", width=400)
-    I.lean(image, I.W - 44, 136, view["right"][1], "name", 42, K.AQUA, anchor="r", width=400)
-    I.stage(image, (52, 178, 560, 552), a)
-    I.stage(image, (I.W - 560, 178, I.W - 52, 552), b)
-    I.thing(image, "versus", K.MIDDLE + 4, 268, 200)
-    _names(image, 616, a, b)
-    _table(image, 712, *view["rows"])
-    y = 712 + 158 + K.GAP
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 110))
-    _label(image, y + 56, "LAST FIVE")
-    I.write(image, K.MIDDLE, y + 90, "newest on the right", "text", 30, K.SHARP, anchor="ms")
-    for x, letters in ((LEFT, view["form"][0]), (RIGHT, view["form"][1])):
-        _form(image, x, y + 22, letters)
-    _met(image, y + 110 + K.GAP, view, a, b)
-    _foot(image, 1188, view["foot"])
+    tall = 470
+    image = F.ground(tall + 10 + 3 * ROW + 74)
+    _head(image, a, b, tall, 96)
+    middle = W / 2
+    B.mark(image, middle + 38, 16, 92, anchor="m")
+    B.lean(image, middle + 18, 178, view["title"][0], "figure", 62, B.WHITE, anchor="m", width=290)
+    B.lean(image, middle + 10, 220, view["title"][1], "name", 40, B.STRIP, anchor="m", width=290)
+    B.lean(image, middle - 14, 388, "V", "figure", 190, B.WHITE, anchor="m", texture=B.ice(200, 240, F.WHITE_ICE, cell=60, seed=4))
+    B.row(image, middle - 36, 444, [(view["right"][0], "figure", 38, B.WHITE), (view["right"][1], "name", 36, B.STRIP)], anchor="m", slant=True)
+    _body(image, tall + 6, view, a, b)
     return image
 
 
 def draw_final(view):
     """The final: the cup between the last two sides."""
     a, b = B.apart(view["a"], view["b"])
-    image = I.ground(1330)
-    I.thing(image, "final", K.MIDDLE, 16, 232)
-    B.mark(image, I.px(40), I.px(58), I.px(112))
-    I.lean(image, I.W - 40, 104, view["right"][0], "figure", 58, B.WHITE, anchor="r", width=300)
-    I.lean(image, I.W - 52, 152, view["right"][1], "name", 42, K.AQUA, anchor="r", width=300)
-    I.stage(image, (40, 268, 452, 640), a)
-    I.stage(image, (I.W - 452, 268, I.W - 40, 640), b)
-    for x, who in ((246, a), (I.W - 246, b)):
-        town, name = who.lines
-        if town:
-            I.lean(image, x + 8, 704, town, "name", 42, K.AQUA, anchor="m", width=400)
-        I.lean(image, x, 768, name, "figure", 66, B.WHITE, anchor="m", width=430, floor=.4)
-    I.thing(image, "trophy", K.MIDDLE, 226, 520)
-    I.lean(image, K.MIDDLE, 790, "ONE MATCH FOR THE CUP", "name", 40, K.AQUA, anchor="m", width=340)
-    _table(image, 822, *view["rows"])
-    y = 822 + 158 + K.GAP
-    I.glass(image, (K.SIDE, y, K.RIGHT, y + 110))
-    _label(image, y + 56, "LAST FIVE")
-    I.write(image, K.MIDDLE, y + 90, "newest on the right", "text", 30, K.SHARP, anchor="ms")
-    for x, letters in ((LEFT, view["form"][0]), (RIGHT, view["form"][1])):
-        _form(image, x, y + 22, letters)
-    _met(image, y + 110 + K.GAP, view, a, b)
-    _foot(image, 1302, view["foot"])
+    tall, bar = 590, 82
+    image = F.ground(tall + bar + 10 + 3 * ROW + 74)
+    _head(image, a, b, tall, 96)
+    middle = W / 2
+    B.mark(image, middle + 40, 14, 86, anchor="m")
+    B.lean(image, middle + 22, 218, "FINAL", "figure", 142, B.WHITE, anchor="m", width=330, texture=B.ice(330, 190, F.WHITE_ICE, cell=70, seed=4))
+    F.cup(image, middle, 246, 324)
+    B.strip(image, -40, tall, W + 40, tall + bar, "  ·  ".join(("ONE MATCH FOR THE CUP", *view["right"])), size=52)
+    _body(image, tall + bar + 6, view, a, b)
     return image
 
 
