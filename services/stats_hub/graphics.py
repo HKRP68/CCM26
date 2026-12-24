@@ -1,7 +1,8 @@
 """Draws a board in the main bot's match graphics.
 
-There are four looks. A tournament with its own special graphics gets those
-(Spacial, Spacial Type 2 or Captain Broadcast); every other answer follows the
+There are five looks. A tournament with its own special graphics gets those
+(Spacial, Spacial Type 2, Captain Broadcast or Season 7, which
+``services/s7/table.py`` paints); every other answer follows the
 scorecard theme chosen on the website, Diwali and Christmas editions included.
 
 Pillow only: the server this runs on has a fraction of a processor, so nothing
@@ -261,6 +262,7 @@ class Cast:
             tours = tours.filter(Tournament.id == tournament_id)
         tours = tours.order_by(Tournament.id.desc()).limit(6).all()
         self.key, self.theme = _look_for(session, tours[0] if tournament_id and tours else None)
+        self.tour = tours[0].name if tournament_id and tours else ""
         self.teams, self.logos, self.faces = {}, {}, {}
         every = session.query(TournamentTeam).filter(TournamentTeam.tournament_id.in_([t.id for t in tours])).order_by(TournamentTeam.id).all() if tours else []
         linked = [t.challenge_team_id for t in every if t.challenge_team_id]
@@ -297,6 +299,9 @@ def _look_for(session, tour):
     if tour is not None and tour.special_graphics_enabled:
         if enabled(tour):
             return "captain", None
+        from services.s7.link import enabled as season7
+        if season7(tour):
+            return "s7", None
         if tour.special_graphics_type in (1, 2):
             return ("spacial", "type2")[tour.special_graphics_type - 1], None
     theme = normalize_theme(get_scorecard_theme(session))
@@ -488,6 +493,9 @@ def _paint_section(image, session, cast, look, section, y):
 
 def paint(session, board, cast):
     """The finished picture as JPEG bytes."""
+    if cast.key == "s7":
+        from services.s7.table import paint as season7
+        return season7(session, board, cast)
     look = LOOKS[cast.key]
     if look.key == "theme":
         from dataclasses import replace
@@ -574,6 +582,8 @@ def picture(session, blocks, tournament_id=None):
     # One at a time: two at once on a small server only makes both late.
     with _lock:
         cast = _cast(session, tournament_id)
+        if cast.key == "s7":
+            board = boards.read(blocks, table_rows=16)  # the season has 15 teams
         key = hashlib.sha256(json.dumps([repr(board), tournament_id, cast.key, cast.theme, cast.mark]).encode()).hexdigest()
         if key not in _done:
             _done[key] = paint(session, board, cast)

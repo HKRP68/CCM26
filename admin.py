@@ -18623,8 +18623,10 @@ def admin_tournament_detail(tournament_id):
                 elif action == "save_graphics":
                     from services import captain_broadcast_branding as broadcast
 
+                    from services.s7 import link as season7
+
                     choice = request.form.get("special_graphics_enabled")
-                    if choice not in ("0", "1", "2", str(broadcast.VARIANT)):
+                    if choice not in ("0", "1", "2", str(broadcast.VARIANT), str(season7.VARIANT)):
                         raise ValueError("Choose standard or special tournament graphics.")
                     season = request.form.get("season_number")
                     if season is not None:
@@ -18637,6 +18639,9 @@ def admin_tournament_detail(tournament_id):
                     variant = int(choice) if enabled else 1
                     if variant == broadcast.VARIANT and not broadcast.eligible(t):
                         raise ValueError("Captain Broadcast is available for Challenge League tournaments.")
+                    if variant == season7.VARIANT and not season7.eligible(t):
+                        raise ValueError("CMU Season 7 is available for Challenge League tournaments.")
+                    season7.forget(t.id)
                     if (bool(t.special_graphics_enabled) != enabled or
                             (enabled and t.special_graphics_type != variant)):
                         from services.scorecard_delivery import invalidate_tournament_summary_cache
@@ -19682,6 +19687,17 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
                 logger.exception("Captain Broadcast PNG preview failed for tournament %s", tour.id)
                 abort(503)
             return Response(png, mimetype="image/png", headers={"Cache-Control": "no-store"})
+        from services.s7 import link as season7
+        if variant == season7.VARIANT:
+            from services.s7 import preview
+
+            if not season7.eligible(tour):
+                abort(404)
+            sides = [season7.side(db, team.name, code=team.short_name, tournament_team_id=team.id, tournament_id=tour.id)
+                     for team in teams]
+            if as_html:
+                return Response(preview.page(sides, tour.name), mimetype="text/html", headers={"Cache-Control": "no-store"})
+            return Response(preview.summary_png(sides, tour.name), mimetype="image/png", headers={"Cache-Control": "no-store"})
         variant = 2 if variant == 2 else 1
         payload = preview_payload(teams, tournament_name=tour.name,
                                   season_number=tour.season_number, variant=variant)

@@ -102,7 +102,7 @@
   const elements = [[frame, "src"], [html, "href"], [png, "href"]];
 
   function updateMatch({reload = true} = {}) {
-    const variant = ["2", "3"].includes(design.value) ? design.value : "1";
+    const variant = ["2", "3", "4"].includes(design.value) ? design.value : "1";
     if (controls) controls.hidden = variant !== "3";
     const teams = controls?.querySelectorAll('select[name^="team"]');
     const invalid = variant === "3" && teams?.[0].value && teams[0].value === teams[1].value;
@@ -112,7 +112,7 @@
       return;
     }
     html.hidden = png.hidden = false;
-    frame.style.aspectRatio = variant === "2" ? "3/2" : "16/9";
+    frame.style.aspectRatio = ["2", "4"].includes(variant) ? "3/2" : "16/9";
     for (const [element, attr] of elements) {
       if (element === frame && !reload) continue;
       const url = new URL(element.getAttribute(attr), location.href);

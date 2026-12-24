@@ -643,6 +643,11 @@ def summary_visuals(session, *, inn1_team=None, inn2_team=None,
         visuals["special_graphics_type"] = 2 if getattr(tour, "special_graphics_type", 1) == 2 else 1
         if broadcast.enabled(tour):
             visuals["special_graphics_type"] = broadcast.VARIANT
+        from services.s7 import brand, link as season7
+        if season7.enabled(tour):
+            visuals["special_graphics_type"] = season7.VARIANT
+            face = season7.portrait(session, name=potm_name, player_id=potm_player_id)
+            visuals["potm_photo_png"] = brand.png(face) if face is not None else None
         visuals["tournament_name"] = getattr(tour, "name", None)
     if potm_card:
         visuals["potm_card_png"] = potm_card_png(session, player_id=potm_player_id,

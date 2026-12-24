@@ -523,6 +523,9 @@ def jpeg_for(token):
     if view.get("m") == "cipl":         # nor do the league matches
         from services import cipl_card_image
         return cipl_card_image.jpeg(view)
+    if view.get("m") == "s7":           # nor Season 7 tournaments
+        from services.s7 import board
+        return board.jpeg(view)
     return jpeg(view) if view.get("v") == VERSION else None
 
 

@@ -333,7 +333,7 @@ def _on_cooldown(ctx, chat_id, event_key):
 
 
 async def fire_event_media(context, chat_id, event_key, fields=None,
-                           cooldown=True):
+                           cooldown=True, picture=None):
     """Send the configured celebration for ``event_key`` to the chat.
 
     A row may carry media, a caption, or both:
@@ -345,6 +345,8 @@ async def fire_event_media(context, chat_id, event_key, fields=None,
     ``fields`` fills the caption's placeholders (see CAPTION_FIELDS).
     ``cooldown=False`` is for milestones, which are rare and must not be
     swallowed by the anti-spam window meant for 6-6-6 overs.
+    ``picture`` is a blocking function giving a drawn card's bytes, or None. The
+    card is shown in place of the configured clip; without one the clip is sent.
 
     Silent on any error — never break the match flow. Returns True when
     something was sent, so a caller with its own built-in message can fall
@@ -392,6 +394,9 @@ async def fire_event_media(context, chat_id, event_key, fields=None,
         return True
 
     blocks = milestone_blocks(event_key, fields, caption) if caption else None
+
+    if picture is not None and await _send_drawn(context, chat_id, event_key, picture, caption, blocks):
+        return True
 
     # A caption with no media is still worth sending.
     if not source:
@@ -452,6 +457,35 @@ async def fire_event_media(context, chat_id, event_key, fields=None,
             return True
     except Exception:
         logger.exception(f"send_{kind} failed for event {event_key}")
+
+
+async def _send_drawn(context, chat_id, event_key, picture, caption, blocks):
+    """Send a card drawn for this moment. False means the usual message is still due."""
+    import asyncio
+    from io import BytesIO
+    from telegram.error import TimedOut
+    try:
+        data = await asyncio.to_thread(picture)
+        if not data:
+            return False
+        # The card already says the figures, so only the wording goes with it.
+        if blocks:
+            from services import rich_media
+            if await rich_media.send(context.bot, chat_id, BytesIO(data), blocks[-1:], kind="photo"):
+                return True
+        fits = bool(caption) and utf16_length(caption) <= 1024
+        await context.bot.send_photo(chat_id=chat_id, photo=BytesIO(data),
+                                     **({"caption": caption, "parse_mode": "HTML"} if fits else {}))
+        if caption and not fits:
+            await send_html(context.bot, chat_id, caption)
+        return True
+    except TimedOut:
+        # It may have arrived; the same moment twice is worse than once.
+        logger.warning("drawn card for %s timed out", event_key)
+        return True
+    except Exception:
+        logger.exception("drawn card for %s failed", event_key)
+        return False
 
 
 def detect_media_dimensions(file_bytes, filename):

@@ -225,10 +225,11 @@ def _list(block, title=""):
     return _lines_section(raws, title)
 
 
-def _trim(section):
-    if section and section.kind == "rows" and len(section.rows) > MAX_ROWS:
-        section.more = len(section.rows) - MAX_ROWS
-        section.rows = section.rows[:MAX_ROWS]
+def _trim(section, table_rows=MAX_ROWS):
+    most = table_rows if section and "PTS" in section.heads else MAX_ROWS
+    if section and section.kind == "rows" and len(section.rows) > most:
+        section.more = len(section.rows) - most
+        section.rows = section.rows[:most]
     elif section and section.kind == "tiles":
         section.rows = section.rows[:MAX_TILES]
     return section
@@ -271,8 +272,12 @@ def _read(blocks, title="", folded=False):
     return sections, words
 
 
-def read(blocks):
-    """The board in these blocks, or ``None`` when there is nothing to draw."""
+def read(blocks, table_rows=MAX_ROWS):
+    """The board in these blocks, or ``None`` when there is nothing to draw.
+
+    ``table_rows`` is how many teams of a points table are shown.
+    """
+    trim = lambda section: _trim(section, table_rows)
     blocks = [b for b in blocks if b.get("type") not in ("footer", "buttons", "divider", "footnote")]
     # The first line or two name the card; they are never figures.
     lead = []
@@ -308,12 +313,12 @@ def read(blocks):
         folded = []
     for block in folded:
         name = clean(block.get("summary"))
-        if re.match(r"(Ranks|More)\b", name) or sum(_cost(_trim(s)) for s in sections) > 7:
+        if re.match(r"(Ranks|More)\b", name) or sum(_cost(trim(s)) for s in sections) > 7:
             continue
         inside, _words = _read(block.get("blocks") or (), folded=True)
         for n, section in enumerate(inside[:2]):
             section.title = section.title or name
-            if sum(_cost(s) for s in sections) + _cost(_trim(section)) <= 12:
+            if sum(_cost(s) for s in sections) + _cost(trim(section)) <= 12:
                 sections.append(section)
     # A fuller version of the same rows replaces the short one.
     for n, first in reversed(list(enumerate(sections))):
@@ -321,7 +326,7 @@ def read(blocks):
         if any(s.kind == "rows" and [r.name for r in s.rows] == same and not any(r.values or r.sub for r in first.rows) for s in sections[n + 1:]):
             sections.pop(n)
     board.sections, used = [], 0
-    for section in map(_trim, sections):
+    for section in map(trim, sections):
         if board.sections and used + _cost(section) > 17:
             break
         board.sections.append(section)

@@ -5294,8 +5294,11 @@ async def impact_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 _MILESTONE_TASKS = set()
 
 
-def _fire_milestones_async(context, chat_id, events):
-    """Post each milestone's configured message/image. Never raises."""
+def _fire_milestones_async(context, chat_id, events, tournament_id=None):
+    """Post each milestone's configured message/image. Never raises.
+
+    A tournament with the Season 7 design shows its own card instead of the clip.
+    """
     if not events:
         return None
 
@@ -5306,8 +5309,12 @@ def _fire_milestones_async(context, chat_id, events):
                 # cooldown off: milestones are rare, and the 8s anti-spam window
                 # exists for 6-6-6 overs. Two batters reaching fifty in the same
                 # over must both be announced.
+                card = {}
+                if tournament_id:
+                    from services.s7.moments import drawer
+                    card = {"picture": drawer(tournament_id, key, fields)}
                 await fire_event_media(context, chat_id, key, fields=fields,
-                                       cooldown=False)
+                                       cooldown=False, **card)
         except Exception:
             logger.exception("milestone media hook failed (non-fatal)")
 
@@ -5638,7 +5645,7 @@ async def _run_over(context, mid, state):
     milestone_events = []
     try:
         milestone_events = milestones.detect(state, before_milestones, summary)
-        _fire_milestones_async(context, state["chat_id"], milestone_events)
+        _fire_milestones_async(context, state["chat_id"], milestone_events, state.get("tournament_id"))
     except Exception:
         logger.exception("cipl milestone dispatch failed for match %s", mid)
 
@@ -6679,19 +6686,27 @@ def _threetc_picture_url(state):
 
 
 def _cipl_picture_url(state, turn=None):
-    """This over's league scoreboard, or None. ``turn`` is the pick being asked
-    (see services/cipl_card_image)."""
+    """This over's scoreboard, or None. ``turn`` is the pick being asked
+    (see services/cipl_card_image and services/s7/board)."""
+    return _cipl_board(state).picture_url(state, turn)
+
+
+def _cipl_board(state):
+    """What draws this match's boards: a tournament has its own."""
+    if state.get("tournament_id"):
+        from services.s7 import board
+        return board
     from services import cipl_card_image
-    return cipl_card_image.picture_url(state, turn)
+    return cipl_card_image
 
 
 async def _ready_cipl_picture(state):
     """Read the switch and the sides' colours before their scoreboard is built."""
-    from services import cipl_card_image
-    if not cipl_card_image.applies(state):
+    board = _cipl_board(state)
+    if not board.applies(state):
         return
     try:
-        await asyncio.wait_for(asyncio.to_thread(cipl_card_image.prepare, state), timeout=3)
+        await asyncio.wait_for(asyncio.to_thread(board.prepare, state), timeout=3)
     except Exception:
         # The switch stays as last read, and the colours too.
         logger.warning("cipl: team colours not read for match %s", state.get("match_id"), exc_info=True)
@@ -7031,9 +7046,8 @@ def innings_break_card(state, scorecard=None):
 
 async def _cipl_break_picture(state):
     """The innings that just ended as a picture block, or None."""
-    from services import cipl_card_image
     await _ready_cipl_picture(state)
-    url = cipl_card_image.break_url(state)
+    url = _cipl_board(state).break_url(state)
     if not url:
         return None
     from services.event_rich import photo

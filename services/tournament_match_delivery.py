@@ -258,6 +258,8 @@ async def _deliver(context, job):
             except Exception:
                 logger.warning("Ancillary match delivery failed %s", mid, exc_info=True)
         await optional(announce(context.bot, chat_id, mid))
+        from services.s7 import season
+        await optional(season.announce(context.bot, chat_id, mid))
         await optional(send_post_match_coaching(context.bot, chat_id, state))
         await optional(cp._delete_prev_over(context, state))
         if centre.eligible(state):

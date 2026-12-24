@@ -1412,6 +1412,14 @@ def generate_match_summary(*,
     if special_graphics:
         from services.captain_broadcast_branding import VARIANT as CAPTAIN_BROADCAST
         special_graphics = special_graphics_type != CAPTAIN_BROADCAST
+        from services.s7.link import VARIANT as SEASON7
+        if special_graphics_type == SEASON7:
+            try:
+                from services.s7.summary import generate
+                return generate(dict(locals()))
+            except Exception:
+                logger.exception("Season 7 summary failed; drawing the broadcast card")
+                special_graphics = False
     if street and not special_graphics:
         try:
             from services.ispl_summary_card import generate
