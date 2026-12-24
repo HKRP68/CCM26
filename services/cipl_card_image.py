@@ -266,11 +266,16 @@ def live_view(state, turn, *, colours, title="", win=None, projected=None, par=N
     chase = cm.chase(state)
     if chase:
         same = score_projection.compare_innings(state)
+        then = [same["inn1"]["runs"], same["inn1"]["wkts"]] if same else None
+        theirs = len(state.get("inn1_over_runs") or [])
+        if theirs and cm.balls_bowled(state) >= theirs * 6:
+            # Their innings was over by this stage, so they stood at their total.
+            then = [int(state["inn1_runs"]), int(state["inn1_wickets"])]
         view["gor"] = [int(x) for x in state.get("inn1_over_runs") or []]
         view["inn1"] = [int(state["inn1_runs"]), int(state["inn1_wickets"]), str(state["inn1_overs"])]
         view["c"] = {"need": int(chase["runs_required"]), "balls": int(chase["balls_remaining"]),
                      "rrr": f"{chase['rrr']:.2f}", "target": int(state["target"]),
-                     "then": [same["inn1"]["runs"], same["inn1"]["wkts"]] if same else None}
+                     "then": then}
     return view
 
 
@@ -286,9 +291,11 @@ def innings_view(state, *, colours, title=""):
         whole, _, part = when.partition(".")
         return int(whole) * 6 + int(part or 0)
     end, ins, rows, waiting = ball(overs), [0, 0], [], []
-    for player in order:
+    # Everyone below this place in the order went in, even if they faced nothing.
+    went_in = int(state.get("next_batsman_idx") or 0)
+    for place, player in enumerate(order):
         row = bats.get(str(player["roster_id"])) or {}
-        if not (row.get("balls") or row.get("out") or len(rows) < min(len(order), wickets + 2)):
+        if not (place < went_in or row.get("balls") or row.get("out")):
             waiting.append(_latin(player["name"]))
             continue
         # The next batter walks in when the first of the two in the middle goes.

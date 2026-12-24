@@ -133,6 +133,38 @@ def test_the_innings_card_adds_up():
     assert all(0 <= r["in"] <= r["to"] for r in view["rows"])
 
 
+def test_a_chase_past_an_all_out_innings_is_measured_against_its_total():
+    state = build()
+    bowl(state, 20)
+    cm.end_first_innings(state)
+    # All out 3 balls into the third over.
+    state.update(inn1_runs=21, inn1_wickets=10, inn1_overs="2.3", inn1_balls=15, inn1_over_runs=[8, 9, 4],
+                 target=400)
+    seen = []
+    for _ in range(4):
+        bowl(state)
+        seen.append(decoded(card.picture_url(state, card.BOWLER))["c"]["then"])
+    assert [runs for runs, _ in seen] == [8, 17, 21, 21] and seen[2][1] == 10
+
+
+def test_a_batter_never_needed_did_not_bat():
+    state = build()
+    bowl(state, 20)
+    # As the engine leaves a wicket off the last ball: nobody walks in.
+    order, bats = state["batting_order"], state["bat_stats"]
+    went_in = state["next_batsman_idx"]
+    assert went_in < len(order)
+    gone = order[state["striker_idx"]]
+    bats[str(gone["roster_id"])]["out"] = True
+    state["total_wickets"] += 1
+    state["fow"].append((state["total_runs"], state["total_wickets"], gone["name"], "20.0"))
+    view = decoded(card.break_url(state))
+    assert len(view["rows"]) == went_in and len(view["dnb"]) == len(order) - went_in
+    # One who came in and faced nothing still batted.
+    bats[str(order[went_in - 1]["roster_id"])].update(balls=0, runs=0, out=False)
+    assert len(decoded(card.break_url(state))["rows"]) == went_in
+
+
 @pytest.mark.parametrize("raw, shown", [("[1↔️]", "WD"), ("[5↔️]", "5WD"), ("[7 🅽🅱 ]", "7NB"), ("4", "4"),
                                         ("[1↔️]+W", "WD+W"), ("W", "W"), ("LB", "LB")])
 def test_balls_are_written_without_emoji(raw, shown):

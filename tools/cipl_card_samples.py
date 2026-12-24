@@ -80,7 +80,8 @@ def samples(seed):
     yield "3-innings-card", card.render_innings(card.innings_view(state, colours=colours(state), title="1st innings"))
     cm.end_first_innings(state)
     play(state, 14)
-    yield "4-chase", live(state, card.BAT)
+    if not cm.is_innings_over(state):
+        yield "4-chase", live(state, card.BAT)
     play(state, 19)
     if not cm.is_innings_over(state):
         yield "5-last-over", live(state, card.BOWLER)
