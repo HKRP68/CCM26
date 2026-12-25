@@ -4013,6 +4013,44 @@ def _rcl_stage(context, mid, stage):
     logger.debug("CIPL recovery match=%s stage=%s", mid, stage)
 
 
+def _save_settled_scorecard(mid, state, archive_loop):
+    """Write the final scorecard a settled match was interrupted before saving.
+
+    Only the scorecard: accounting already committed and must not run again.
+    Does nothing when the card exists. Blocking — call via asyncio.to_thread.
+    """
+    from services.match_webapp_service import save_final_scorecard
+    result = cipl_match.compute_result(state)
+    session = get_session()
+    try:
+        match = session.get(Match, mid)
+        text = None
+        if match and match.margin_type == "super over":
+            # The live state still reads as a tie; the row holds the decider.
+            winner = next((state.get(f"{side}_team_name") for side in ("bat", "bowl")
+                           if state.get(f"{side}_team_id") == match.winner_id), None)
+            text = f"{winner} won (Super Over)" if winner else None
+        elif result["tie"]:
+            text = "Match Tied"
+        else:
+            text = (f"{result['winner']} beat {result['loser']} by "
+                    f"{result['margin']} {result['margin_type']}")
+        try:
+            potm = _cipl_calc_potm(state, None if result["tie"] else result.get("winner"))
+        except Exception:
+            logger.exception("cipl archive POTM failed for match %s", mid)
+            potm = None
+        saved = save_final_scorecard(session, mid, result_text=text, potm=potm,
+                                     archive_loop=archive_loop, arena_state=copy.deepcopy(state))
+        session.commit()
+        return saved
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 async def _resume_finished_innings(context, mid, state, *, settled_status=None):
     """Resume a match whose innings is over but whose end handler didn't finish.
 
@@ -4041,6 +4079,15 @@ async def _resume_finished_innings(context, mid, state, *, settled_status=None):
                     f"Final innings saved, but official result is not verified. "
                     f"Ask a bot admin to use /recovermatch {mid}.")
                 return True  # preserve the only surviving final innings
+        elif status == "completed":
+            try:
+                saved = await asyncio.to_thread(
+                    _save_settled_scorecard, mid, state, asyncio.get_running_loop())
+            except Exception:
+                logger.exception("cipl resume: final scorecard of match %s not saved", mid)
+                saved = False
+            if not saved:
+                return False  # keep the only copy of the innings for the next try
         logger.info("cipl resume: match %s already %s — clearing stale state",
                     mid, status)
         try:

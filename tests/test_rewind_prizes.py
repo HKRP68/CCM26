@@ -112,3 +112,20 @@ async def test_prize_command(entrants):
     text = update.effective_message.reply_text.await_args.args[0]
     assert "Ultimate Legend Pack" in text and "Mixed Pack" in text
     assert H._callback("rw26:prizes:1001:0", 1001) == ("prizes", 0)
+
+
+def test_pending_prizes_are_not_called_awarded(entrants):
+    S.run(P.settle, CLOSE)
+    rows = S.run(P.board)[1]
+    page = V.prizes(1001, True, rows, CLOSE).html
+    assert "Open those using /openpack" in page and "Not awarded yet" in page
+    assert "/openpack" not in V.prizes(1001, True, rows[8:], CLOSE).html
+    assert "Not awarded yet" not in V.prizes(1001, True, rows[:8], CLOSE).html
+
+
+def test_a_turn_admitted_before_the_close_cannot_land_after_the_freeze(entrants):
+    late = G.END - timedelta(seconds=1)
+    view = S.run(S.start, 100, 100, 1, False, late)
+    S.run(P.settle, CLOSE)
+    with pytest.raises(G.RuleError, match="already changed"):
+        S.run(S.act, 100, 100, view["id"], view["revision"], "Drive", late)

@@ -61,9 +61,14 @@ def reset_user(session, user):
     from models import (
         ActivityLog, PendingUndo, Player, PlayerFormHistory, PlayerMarket,
         PlayerTrait, RankedRating, RosterOverflowClaim, Trade, TraitDaily,
-        TraitInventory, TraitMarket, UnopenedPack, UserAchievement,
+        TraitInventory, TraitMarket, UnopenedPack, User, UserAchievement,
         UserQuestProgress, UserRoster, UserStats,
     )
+
+    # Serialize with anything granting to this account: a pack added after the
+    # delete below but before needs_debut is visible would survive the reset.
+    user = (session.query(User).filter(User.id == user.id)
+            .populate_existing().with_for_update().one())
 
     uid = user.id
     before = {

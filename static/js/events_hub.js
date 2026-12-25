@@ -179,7 +179,7 @@ const EventHub = (() => {
     return {field, control};
   }
 
-  function assets(values) {
+  function assets(values = {}) {
     return Object.entries(values).filter(([, value]) => value)
       .map(([key, value]) => `${value.toLocaleString()} ${label(key)}`).join(' · ');
   }

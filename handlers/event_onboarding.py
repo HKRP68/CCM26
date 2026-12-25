@@ -1,7 +1,7 @@
 """Rich Telegram screens for Event Studio enrollment."""
 from services import event_rich as E, rich_message as R
 from services import event_studio_cricket as cricket, event_studio_objectives as goals
-from services import event_studio_rules as rules
+from services import event_studio_missions as missions, event_studio_rules as rules
 
 MODES = {
     "solo": ("Solo", "Manage a published franchise while AI manages the other teams."),
@@ -95,9 +95,9 @@ def welcome(event, config, key, *, lobby=False):
         first = next(iter(objectives), None)
         objective = (first.get("title") or goals.METRICS[first["metric"]]) if first else None
     else:
-        effective = rules.fixture_rules(config, fixture["key"]) if fixture else config
+        effective = rules.fixture_rules(config, fixture["key"], team=key) if fixture else config
         first = next(iter(effective["objectives"]), None)
-        objective = rules.OBJECTIVES[first["key"]][0] if first else None
+        objective = missions.title(first) if first else None
     blocks.append(E.label("First objective", objective or "Complete your first fixture"))
     if lobby:
         blocks.append(R.paragraph("Registration is open. Your fixture becomes playable at kickoff."))

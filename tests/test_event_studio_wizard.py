@@ -75,6 +75,22 @@ class StudioWizardScreenTests(unittest.TestCase):
         self.assertEqual(missing, [], f"settings still unreachable from the form: {missing}")
 
 
+    def test_a_quick_tour_sent_twice_opens_the_draft_already_saved(self):
+        from models_events import StudioEvent
+        teams = {"teams": [{"key": key, "name": key.upper(), "players": []} for key in ("mi", "csk")],
+                 "home_country": "", "min_overseas": 0, "max_overseas": 11}
+        with patch("services.event_studio.copied_teams", lambda db, league: teams):
+            url = "/events/studio/quick-tour"
+            snapshot = self.client.post(url, data={"action": "teams", "league": 1}).json["snapshot"]
+            form = {"action": "draft", "league": 1, "snapshot": snapshot, "name": "Tour", "mode": "single",
+                    "format": "T20", "difficulty": "easy", "order": ["mi", "csk"], "submission": "a" * 24}
+            first = self.client.post(url, data=form).json["url"]
+            self.assertEqual(self.client.post(url, data=form).json["url"], first)
+            # A change to the form, or a new page, is a new tour.
+            for change in ({"name": "Other"}, {"order": ["csk", "mi"]}, {"submission": "b" * 24}):
+                self.assertNotEqual(self.client.post(url, data={**form, **change}).json["url"], first)
+        self.assertEqual(self.db.query(StudioEvent).filter(StudioEvent.slug.like("tour-%")).count(), 4)
+
     def test_permanent_deletion_requires_admin_confirmation_and_current_impact(self):
         from models import AdminLog
         from models_events import StudioEvent
