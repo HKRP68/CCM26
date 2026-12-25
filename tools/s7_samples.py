@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from services import cipl_card_image as league, cipl_match as cm, score_projection
-from services.s7 import award, board, brand, matchday, milestone, playoffs, preview, scorecard, summary
+from services.s7 import award, board, brand, caps, matchday, milestone, playoffs, preview, scorecard, summary
 from tools import cipl_card_samples as played
 
 
@@ -73,6 +73,7 @@ def samples():
     yield "5-player-of-the-match", award.draw(preview.award_view())
     yield "6-match-day", matchday.draw(preview.matchday_view())
     yield "6-the-final", matchday.draw(preview.matchday_view(final=True))
+    yield "9-caps", caps.draw(preview.caps_view())
     yield "7-playoffs", playoffs.draw(preview.bracket_view())
     yield "7-champions", playoffs.draw_champions(preview.champions_view())
     yield from scorecards()

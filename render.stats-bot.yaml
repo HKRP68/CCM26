@@ -16,6 +16,9 @@ services:
         sync: false
       - key: DATABASE_URL
         sync: false
+      # Where it posts the points table and cap holders after each match. "off" stops it.
+      - key: STATS_POST_CHAT
+        value: "@CMUmedia"
       # Optional, see docs/stats-bot.md: the main bot's username without the @,
       # and "all" if this bot is in groups that don't have the main bot.
       - key: STATS_MAIN_BOT_USERNAME

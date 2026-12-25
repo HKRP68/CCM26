@@ -403,6 +403,9 @@ def _bracket_posts(session, tour, now, first_look):
     tour.bracket_posted_key = key
     if first_look or not tour.announce_chat_id:
         return []
+    from services.stats_hub.after_match import handled
+    if handled(session, tour.id):       # Stats HQ posts it, and the champions
+        return []
     png = bracket_image.render(session, tour)
     if not png:
         return []

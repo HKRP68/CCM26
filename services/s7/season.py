@@ -144,6 +144,11 @@ def _cards(match_id):
     from services.tg_storage_service import local_assets_only
     session = get_session()
     try:
+        from models import TournamentMatch
+        from services.stats_hub.after_match import handled
+        fixture = session.query(TournamentMatch.tournament_id).filter_by(match_id=match_id, status="completed").first()
+        if fixture is None or handled(session, fixture.tournament_id):      # Stats HQ posts them
+            return []
         tour, items = reached(session, match_id)
         with local_assets_only():
             return [(picture(session, tour, item), caption(tour, item)) for item in items]

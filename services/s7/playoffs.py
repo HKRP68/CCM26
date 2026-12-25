@@ -246,7 +246,8 @@ def _after(match_id):
     try:
         fixture = session.query(TournamentMatch).filter_by(match_id=match_id, status="completed", stage="final").first()
         tour = session.get(Tournament, fixture.tournament_id) if fixture is not None else None
-        return champions(session, tour) if tour is not None else None
+        from services.stats_hub.after_match import handled
+        return champions(session, tour) if tour is not None and not handled(session, tour.id) else None
     finally:
         session.close()
 

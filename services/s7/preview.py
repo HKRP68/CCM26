@@ -3,7 +3,7 @@
 import base64
 import html
 
-from services.s7 import award, board, brand as B, matchday, milestone, playoffs, summary
+from services.s7 import award, board, brand as B, caps, matchday, milestone, playoffs, summary
 
 
 def _sides(sides):
@@ -78,6 +78,16 @@ def award_view(sides=()):
     return view
 
 
+def caps_view(sides=(), tournament="CMU Season 7"):
+    a, b = _sides(sides)
+    c, d = (list(sides)[2:4] + [B.franchise("Bihar Babuaans"), B.franchise("Gujarati Sherrs")])[:2]
+    return dict(title="CAP HOLDERS", when="AFTER MATCH 24", where=B.latin(tournament), caps=[
+        dict(who=a, name="Sanju Samson", figure=412, unit="RUNS", line="9 INNINGS  ·  SR 158  ·  24 SIXES", face=None,
+             next=[("Phil Salt", b, 388), ("Abhishek Sharma", d, 371), ("Rajat Patidar", c, 340)]),
+        dict(who=c, name="Arshdeep Singh", figure=19, unit="WICKETS", line="34 OVERS  ·  ECON 7.41", face=None,
+             next=[("Varun Chakaravarthy", b, 17), ("Trent Boult", a, 16), ("Rashid Khan", d, 15)])])
+
+
 def cards(sides=(), tournament="CMU Season 7"):
     a, b = _sides(sides)
     yield "Match day", matchday.draw(matchday_view(sides, tournament))
@@ -90,6 +100,7 @@ def cards(sides=(), tournament="CMU Season 7"):
         tiles=[("INNINGS", 11), ("AVERAGE", "62.5"), ("STRIKE RATE", "158"), ("BEST", "104*")]))
     yield "Match Approach board", board.draw_live(board_view(sides), b, a)
     yield "Player of the Match", award.draw(award_view(sides))
+    yield "Orange and Purple Cap", caps.draw(caps_view(sides, tournament))
     yield "Playoffs", playoffs.draw(bracket_view(sides, tournament))
     yield "Champions", playoffs.draw_champions(champions_view(sides))
 

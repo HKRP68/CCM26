@@ -1,6 +1,6 @@
 # Stats HQ
 
-A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database and never writes to it.
+A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only thing it writes there is a note of each post it made after a match.
 
 ## Set it up
 
@@ -21,6 +21,23 @@ Stats HQ keeps what it has read in memory. Every four seconds, while someone is 
 If a picture takes longer than about half a second to draw, the bot sends the text at once and adds the picture to the same message.
 
 6. Optional: set `STATS_MAIN_BOT_USERNAME` (without the @). When someone asks this bot to play a match or run a draft, its answer then has a button to the main bot.
+
+## Posts after each match
+
+About half a minute after a tournament match ends, however its result was recorded, Stats HQ posts to **@CMUmedia**:
+
+- the points table;
+- the Orange Cap and Purple Cap holders, with the next three behind each;
+- in the playoffs, the bracket in place of the table;
+- in a CMU Season 7 tournament also season milestones (500 runs, 20 wickets, ...) and, after the final, the champions.
+
+To set it up, **add the Stats HQ bot to @CMUmedia as an admin that can post messages**. `STATS_POST_CHAT` changes the place: another `@channel`, a chat ID, several with commas, or `off`.
+
+- Every active tournament is included. Drafts and cancelled ones never are.
+- Several results at once, such as a simulated round, make one table and one caps post.
+- Nothing is posted twice, also not after a restart. A refused post is tried again for six hours. The tournament's page on the website lists each post under "Recent channel deliveries", with the reason if one failed.
+- A sleeping free service can't post. After it wakes it posts for matches of the last six hours.
+- The main bot stops posting the bracket, the milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ is off or its last post failed, the main bot posts them again.
 
 ## Commands
 

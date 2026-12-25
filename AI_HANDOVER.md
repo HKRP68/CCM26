@@ -1,3 +1,23 @@
+## 2026-12-25 — Stats HQ posts the table and the caps after each match (COMPLETE on the branch, not on `main`)
+
+**Asked for:** after each match the Stats HQ bot sends the points table and the current Orange and Purple Cap holders, the main bot is not disturbed, and most graphics that are not about a match come from Stats HQ. "CMUmedia" was taken as the channel @CMUmedia.
+
+**Completed**
+- `services/stats_hub/after_match.py` (new), a job in the Stats HQ process: every 20 s it looks for tournament matches completed in the last six hours, lets a result rest 25 s, then posts table (or, in the playoffs, the bracket) and caps; in Season 7 tournaments also season milestones and the champions. No code of the main bot calls it.
+- Each post is noted in `tournament_channel_posts` (`kind="stats_hq"`, `status` `hq_sending`/`hq_sent`/`hq_failed`, `event_key` `hq:...`). It is the only thing Stats HQ writes. The states are its own because the main bot's `tournament_channels.dispatch` picks up `pending` and old `sending` rows.
+- `after_match.handled(session, tournament_id)`: the main bot asks it before posting the bracket and champions (`tournament_watch._bracket_posts`), milestones (`s7/season._cards`) and champions (`s7/playoffs._after`), and leaves them out while Stats HQ is posting. If Stats HQ is off or failing, the main bot does them as before.
+- `services/s7/caps.py` (new): both cap holders on one card in the flat look. Other tournaments get the same list in their own Stats HQ look. The order is the one the season's awards use.
+
+**Still the main bot's:** everything about one match in its own chat (match day, approach board, milestones of the match, summary, Player of the Match, scorecards), round recaps, deadlines and the awards ceremony.
+
+**Files:** also `stats_bot.py` (`STATS_POST_CHAT`, default `@CMUmedia`, `off` stops it), `render.stats-bot.yaml`, `docs/stats-bot.md`, `services/s7/preview.py` and `tools/s7_samples.py` (the new card), `tests/test_stats_after_match.py` (new).
+
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_stats_after_match.py`: 13 passed. `test_s7_graphics` 57, `test_stats_bot` 16, `test_stats_commands` 38, `test_stats_hub` 18, `test_stats_speed` 13, `test_stats_archive` 12, `test_tournament_watch` 15, `test_tournament_channels` 20, `test_tournament_match_delivery` 2 and `test_bracket_image` 5 passed. `test_super_over` has the same 4 failures as before this work (baseline taken first). On a real PostgreSQL 16, with two copies running side by side and the memory filled before the match: each post once, with the new figures. With `SETTLE` at 5 s the table was an old one, because PostgreSQL reports writes late; keep it well over 10.
+
+**Known limits:** not tried in real Telegram or on Render. The bot must be an admin of the channel. A bracket changed by hand, without a new result, is posted with the next result.
+
+**Exact next step:** none asked for. The owner makes the Stats HQ bot an admin of @CMUmedia, merges, and both services redeploy.
+
 ## 2026-12-24 — CMU Season 7 graphics, part 2: award, scorecards, match day, playoffs, two 7s, portraits (COMPLETE on the branch, not on `main`)
 
 **Asked for:** all six suggestions: Player of the Match card, batting and bowling scorecards, a match-day card before the toss (logos, positions, last five, head-to-head), playoff bracket and champions cards with a special card for the final, two 7s on the match summary, and player portraits. All in the frozen look of the board (section below), only for tournaments with the Season 7 design (`services/s7/link.py`).
