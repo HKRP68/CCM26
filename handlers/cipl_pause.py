@@ -466,12 +466,11 @@ async def has_waiting(user, chat_id):
     if user is None:
         return False
     try:
-        rows = await asyncio.to_thread(svc.list_saved, user.id)
+        rows = await asyncio.to_thread(svc.list_saved, user.id, chat_id=chat_id)
     except Exception:
         logger.exception("could not list the saved matches of %s", user.id)
         return False
-    return any(r.get("chat_id") == chat_id and r.get("reason") != svc.REASON_FORFEIT
-               for r in rows)
+    return any(r.get("reason") != svc.REASON_FORFEIT for r in rows)
 
 
 async def continue_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -493,8 +492,9 @@ async def continue_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                  "— or /saved to pick one.", parse_mode="HTML")
             return
     else:
-        rows = await asyncio.to_thread(svc.list_saved, user.id)
-        here = [r for r in rows if r.get("chat_id") == chat.id]
+        rows, here = await asyncio.gather(
+            asyncio.to_thread(svc.list_saved, user.id),
+            asyncio.to_thread(svc.list_saved, user.id, chat_id=chat.id))
         pick = here if len(here) == 1 else (rows if len(rows) == 1 else None)
         if not pick:
             # No saved ordinary match to pick up. A Live Event fixture is never

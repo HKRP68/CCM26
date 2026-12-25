@@ -58,7 +58,7 @@ class Arena(pause.ISPL):
                          + innings["extras"], innings["runs"])
 
     async def test_both_innings_add_up_and_name_their_street_calls(self):
-        await self.begin()
+        await self.begin(seed=7)        # the same match every time: this one goes the distance
         await self.play_until(lambda s: s["innings"] == 1 and s["current_over"] > 8)
         now = self.payload()
         self.check_innings(now, 0, now["innings1Stats"])

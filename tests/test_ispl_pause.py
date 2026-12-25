@@ -39,7 +39,7 @@ class ISPL(tests.Paused):
         p.start()
         self.addCleanup(p.stop)
 
-    async def begin(self, over=1):
+    async def begin(self, over=1, seed=None):
         from database import get_session
         from models import Match, User
         from services import cipl_match
@@ -57,7 +57,7 @@ class ISPL(tests.Paused):
         state = cipl_match.build_cipl_state(
             match_id=self.mid, overs=10, bat_user_id=self.users[0], bowl_user_id=self.users[1],
             bat_user_tg=TG[0], bowl_user_tg=TG[1], bat_xi=xi, bowl_xi=other,
-            bat_team_name="Alpha", bowl_team_name="Beta", chat_id=CHAT, pitch_type="Hard",
+            bat_team_name="Alpha", bowl_team_name="Beta", chat_id=CHAT, pitch_type="Hard", rng_seed=seed,
             ispl=True, bat_bench=bench, bowl_bench=[dict(p, roster_id=p["roster_id"] + 100)
                                                     for p in bench])
         state["user_names"] = {str(TG[0]): "ana", str(TG[1]): "bo"}

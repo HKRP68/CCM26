@@ -19,6 +19,7 @@ from engine.delivery_extras import extra_marker
 from services import match_webapp_access as mwa
 from services import impact_player
 from services.match_outcome import (
+    TYPE_MTEST,
     mark_end, END_AUTO, END_COMPLETED, END_ENDED_BY_USER,
 )
 from services.match_state_store import (
@@ -718,6 +719,12 @@ def init_match_for_webapp(session, match_id, xi_overrides=None, challenge_rules=
     m = session.get(Match, match_id)
     if not m or not m.batting_first_id or not m.bowling_first_id:
         return False, "Match toss not completed."
+    # No live state also means saved with /pause, or over: starting those here
+    # would replay them from ball one. A Test is only ever played in the chat.
+    if m.match_type == TYPE_MTEST or m.status in (
+            "paused", "completed", "abandoned", "expired", "cancelled"):
+        return False, ("This match can't be started in the Mini App. If it is paused, "
+                       "send /continue in the chat.")
 
     bu = session.get(User, m.batting_first_id)
     bwu = session.get(User, m.bowling_first_id)

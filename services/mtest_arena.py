@@ -67,7 +67,7 @@ def build(state):
         venue=state.get("stadium"), status="completed" if done else "live",
         chat_id=state.get("chat_id"),
         teams=[_team(state, i) for i in (0, 1)], innings=innings,
-        now=None if done else _now(state), feed=_feed(state), days=_days(state),
+        now=None if done else _now(state), feed=_feed(state), days=S.days_played(state),
         result=_result(state) if done else None)
 
 
@@ -271,24 +271,6 @@ def _ball_item(e):
 
 # ── days and result ──────────────────────────────────────────────────
 
-def _days(state):
-    """Close of play each day, with whose session each was in a Classic."""
-    out = []
-    for d in state["days"]:
-        out.append({"day": d["day"], "score": f"{d['code']} {d['runs']}/{d['wickets']}",
-                    "note": d["situation"], "sessions": []})
-    if T.is_state(state):
-        for s in state["sessions"]:
-            day = next((d for d in out if d["day"] == s["day"]), None)
-            if day is None:
-                day = {"day": s["day"], "score": "", "note": "", "sessions": []}
-                out.append(day)
-            played, verdict = story.session_parts(state, s)
-            day["sessions"].append({"name": s["name"], "played": " · ".join(played),
-                                    "verdict": verdict, "winner": s["winner"]})
-    return out
-
-
 def _result(state):
     best = S.player_of_the_match(state)
     return {"text": state["result"]["text"], "winner": state["result"]["winner"],
@@ -339,8 +321,7 @@ def finished(session, match):
              "text": f"{w['name']} {_stored_out(i, w['name'])}"}
             for w in reversed(i["fow"]) if w["name"]]}
             for i in reversed(innings) if any(w["name"] for w in i["fow"])],
-        days=[{"day": n, "score": d["line"], "note": "", "sessions": []}
-              for n, d in enumerate(poster["days"], 1)],
+        days=[_stored_day(n, d, poster) for n, d in enumerate(poster["days"], 1)],
         result={"text": poster["result"], "winner": poster["winner"], "note": poster.get("note") or "",
                 "potm": {"name": poster["potm_name"], "side": poster["potm_side"],
                          "stats": poster["potm_stats"]} if poster.get("potm_name") else None})
@@ -358,6 +339,17 @@ def _stored_innings(n, inn, bat, bowl):
         "rate": bat.get("run_rate"), "batting": bat.get("batsmen_rows") or [],
         "bowling": bowl.get("bowlers_rows") or [],
         "extras": (bat.get("extras_dict") or {}).get("total"), "fow": fow, "stands": []}
+
+
+def _stored_day(n, day, poster):
+    """Older posters kept only who won each session."""
+    log = day.get("log")
+    if log is None:
+        log = [{"name": D.session_name(k, bool(poster.get("pink"))), "played": "",
+                "verdict": "Hardly any play" if won == "rain" else "Honours even" if won is None
+                else f"{poster['sides'][won]}'s session", "winner": None if won == "rain" else won}
+               for k, won in enumerate(day.get("sessions") or [])]
+    return {"day": n, "score": day["line"], "note": day.get("note") or "", "sessions": log}
 
 
 def _stored_out(inn, name):

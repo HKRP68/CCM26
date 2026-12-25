@@ -107,3 +107,30 @@ def test_nothing_can_be_played_settled_or_spied_on(api, path):
     with api.factory() as db:
         assert db.get(api.Match, api.mid).status == "active"
         assert db.query(api.MatchState).one().state_json == before
+
+
+@pytest.mark.parametrize("match_type, status", [
+    ("mtest", "paused"), ("mtest", "active"), ("mtest", "completed"),
+    ("letsplay", "paused"), ("letsplay", "completed"), ("letsplay", "abandoned")])
+def test_the_mini_app_cannot_start_a_saved_or_finished_match_over(api, match_type, status):
+    from models import Player, UserRoster
+    from services import match_webapp_access as access
+    access._store.cleanup_state(access._DummyCtx(), api.mid)      # what /pause leaves behind
+    with api.factory() as db:
+        for uid in api.ids:
+            for i in range(11):
+                player = Player(name=f"P{uid}-{i}", rating=80, category="All-rounder", country="India",
+                                bat_rating=80, bowl_rating=80, bowl_style="Fast",
+                                bowl_hand="Right", bat_hand="Right")
+                db.add(player)
+                db.flush()
+                db.add(UserRoster(user_id=uid, player_id=player.id, order_position=i + 1))
+        match = db.get(api.Match, api.mid)
+        match.match_type, match.status, match.overs = match_type, status, 5
+        match.batting_first_id, match.bowling_first_id = api.ids
+        db.commit()
+    reply = api.call("post", "/api/webapp/match/init", match_id=api.mid)
+    assert reply.status == 400 and "chat" in reply.text
+    assert access.get_state(api.mid) is None
+    with api.factory() as db:
+        assert db.get(api.Match, api.mid).status == status

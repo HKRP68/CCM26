@@ -188,6 +188,39 @@ class Continuing(Paused):
                                        args=[str(self.mid)] if args else ())
                 self.assertIn(f"Continue match #{self.mid}?", self.ctx.sent[-1].text)
 
+    async def test_resume_finds_it_behind_ten_newer_ones_elsewhere(self):
+        from datetime import datetime, timedelta
+        from database import get_session
+        from handlers import match
+        from models import SavedMatch
+        await self.begin()
+        await self.run_command(self.pause.pause_handler)
+        session = get_session()
+        for i in range(12):
+            session.add(SavedMatch(match_id=900000 + i, status="saved", reason="paused",
+                                   user1_tg=TG[0], user2_tg=TG[1], chat_id=CHAT - 1,
+                                   state_json="{}", next_action="X",
+                                   saved_at=datetime.utcnow() + timedelta(minutes=i + 1)))
+        session.commit()
+        session.close()
+        await self.run_command(match.resume_handler)
+        self.assertIn(f"Continue match #{self.mid}?", self.ctx.sent[-1].text)
+
+    async def test_a_match_paused_here_comes_before_a_live_event_elsewhere(self):
+        from handlers import event_studio, match
+        await self.begin()
+        await self.run_command(self.pause.pause_handler)
+
+        async def busy(update, context, action, *, auto=False):
+            return auto                 # this captain also has a Live Event fixture
+
+        with patch.object(event_studio, "handle_match_command", side_effect=busy) as asked:
+            await self.run_command(match.resume_handler)
+            self.assertIn(f"Continue match #{self.mid}?", self.ctx.sent[-1].text)
+            await self.press(f"svm_delok_{self.mid}", TG[1])
+            await self.run_command(match.resume_handler)
+            self.assertTrue(asked.await_args.kwargs["auto"], "with nothing saved it is their fixture")
+
     async def test_a_discarded_test_is_gone(self):
         await self.begin()
         await self.run_command(self.pause.pause_handler)

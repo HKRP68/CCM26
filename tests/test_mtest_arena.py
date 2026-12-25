@@ -110,7 +110,9 @@ class MiniPage(Reads, shared.Base):
         page = self.page()["testMatch"]
         self.assertEqual(page["result"]["winner"], 1)
         self.assertIsNone(page["result"]["potm"])
-        self.assertEqual(len(page["innings"]), 1)
+        innings, = page["innings"]
+        self.assertEqual(sum(r["runs"] for r in innings["batting"]) + innings["extras"], innings["runs"])
+        self.assertTrue(innings["bowling"])
 
     async def test_a_picked_plan_is_not_on_the_page(self):
         await self.begin(seed=3)
@@ -193,6 +195,20 @@ class ClassicButtons(Linked, five.FiveDay):
 
 
 class ClassicPage(Reads, five.FiveDay):
+    def forget_the_log(self):
+        """A poster stored before it kept what happened in each session."""
+        from database import get_session
+        from models import MatchScorecardImage
+        session = get_session()
+        row = session.query(MatchScorecardImage).filter_by(match_id=self.mid, card_type="summary").one()
+        payload = json.loads(row.payload_json)
+        for day in payload["days"]:
+            day.pop("log", None)
+            day.pop("note", None)
+        row.payload_json = json.dumps(payload)
+        session.commit()
+        session.close()
+
     async def test_spells_days_and_sky_and_the_page_afterwards(self):
         await self.begin(seed=5)
         rng, deepest = random.Random(5), 0
@@ -213,6 +229,7 @@ class ClassicPage(Reads, five.FiveDay):
                     self.assertTrue({"Sky", "Pitch", "Ball"} <= {k for k, _ in page["now"]["facts"]})
                     self.assertEqual(len([d for d in page["days"] if len(d["sessions"]) == 3]),
                                      deepest - 1)
+                    day_one = page["days"][0]["sessions"] if deepest > 1 else None
             spells = len(state.get("spells") or [])
             await self.step(rng)
             if self.state and len(self.state.get("spells") or []) > spells:
@@ -221,6 +238,15 @@ class ClassicPage(Reads, five.FiveDay):
                     self.assertEqual(top[0]["kind"], "spell")
         self.assertGreater(deepest, 1)
         page = self.check(self.page())
+        # Whose session each was, and what was scored, is still there.
+        first = page["days"][0]
+        self.assertEqual(first["sessions"], day_one)
+        self.assertEqual([s["name"] for s in day_one], ["Morning", "Afternoon", "Evening"])
+        self.assertTrue(first["note"])
+        self.forget_the_log()
+        page = self.check(self.page())
+        self.assertEqual([(s["name"], s["winner"]) for s in page["days"][0]["sessions"]],
+                         [(s["name"], s["winner"]) for s in day_one])
         self.assertEqual(page["label"], "Classic Test")
         self.assertTrue(page["result"]["text"])
         self.assertLessEqual(len(page["days"]), 5)

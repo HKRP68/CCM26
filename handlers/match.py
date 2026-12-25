@@ -4592,15 +4592,15 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 continue
 
     if not found_mid:
+        # Nothing live here: a match they paused in this chat.
+        if await cipl_pause.has_waiting(update.effective_user, cid):
+            await cipl_pause.continue_handler(update, context)
+            return
         # Last: the caller's own Live Event fixture, with no id typed. Every
         # in-chat lookup above has already come back empty, so this cannot take
         # a match the chat is actually watching.
         if handle_match_command is not None and await handle_match_command(
                 update, context, "recover", auto=True):
-            return
-        # Or a match they paused right here.
-        if await cipl_pause.has_waiting(update.effective_user, cid):
-            await cipl_pause.continue_handler(update, context)
             return
         await update.message.reply_text(
             "❌ No active match in this chat to resume.\n"

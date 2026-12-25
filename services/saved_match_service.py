@@ -289,8 +289,10 @@ def _stop_live_state(live):
         live.version = (live.version or 0) + 1
 
 
-def list_saved(tg_id, limit=10):
-    """Resumable matches ``tg_id`` is a captain in, newest first."""
+def list_saved(tg_id, limit=10, chat_id=None):
+    """Resumable matches ``tg_id`` is a captain in, newest first.
+
+    With ``chat_id``: every one saved in that chat, however old."""
     from sqlalchemy import and_, or_
     from models import Match, SavedMatch, User
     session = _session()
@@ -300,12 +302,13 @@ def list_saved(tg_id, limit=10):
                             .filter(or_(Match.user1_id == user, Match.user2_id == user)))
         rows = (session.query(SavedMatch)
                 .filter(SavedMatch.status == ST_SAVED,
+                        *([SavedMatch.chat_id == chat_id] if chat_id is not None else []),
                         or_(SavedMatch.user1_tg == tg_id,
                             SavedMatch.user2_tg == tg_id,
                             and_(SavedMatch.reason == REASON_FORFEIT,
                                  SavedMatch.match_id.in_(original_captain))))
                 .order_by(SavedMatch.saved_at.desc())
-                .limit(limit).all())
+                .limit(limit if chat_id is None else None).all())
         return [_row_dict(r) for r in rows]
     finally:
         session.close()

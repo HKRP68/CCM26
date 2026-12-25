@@ -189,6 +189,24 @@ def _sides(state):
             "crests": [t.get("challenge_team_id") for t in state["teams"]]}
 
 
+def days_played(state):
+    """Close of play each day, with whose session each was in a Classic."""
+    out = []
+    for d in state["days"]:
+        out.append({"day": d["day"], "score": f"{d['code']} {d['runs']}/{d['wickets']}",
+                    "note": d["situation"], "sessions": []})
+    if T.is_state(state):
+        for s in state["sessions"]:
+            day = next((d for d in out if d["day"] == s["day"]), None)
+            if day is None:
+                day = {"day": s["day"], "score": "", "note": "", "sessions": []}
+                out.append(day)
+            played, verdict = story.session_parts(state, s)
+            day["sessions"].append({"name": s["name"], "played": " · ".join(played),
+                                    "verdict": verdict, "winner": s["winner"]})
+    return out
+
+
 def summary_card(state, championship=None):
     """The poster's archived payload."""
     f, result, final = R.spec(state["fmt"]), state["result"], bool(state.get("mtc_final"))
@@ -212,7 +230,9 @@ def summary_card(state, championship=None):
     else:
         days.append({"line": verdict, "final": True})
     if fiveday:
+        played = {d["day"]: {"log": d["sessions"], "note": d["note"]} for d in days_played(state)}
         for number, day in enumerate(days, 1):
+            day.update(played.get(number, {}))
             day["sessions"] = ["rain" if s["washed"] else s["winner"]
                                for s in state["sessions"] if s["day"] == number]
     title = "Grand Final" if final else f["label"]
@@ -305,7 +325,7 @@ def stumps_payload(state, day):
 
 def final_cards(state, championship=None):
     """Every innings card, then the poster, which is always last."""
-    cards = [c for inn in state["archive"] for c in innings_cards(state, inn)]
+    cards = [c for inn in M.innings_played(state) for c in innings_cards(state, inn)]
     return cards + [summary_card(state, championship)]
 
 
