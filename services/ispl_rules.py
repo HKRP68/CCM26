@@ -667,6 +667,30 @@ def _innings_pairs(state):
     return out
 
 
+def street_calls(state):
+    """The street calls of each innings so far, for the Mini App's scorecard.
+
+    ``[{"tape": [3], "powerplay": 5 or None, "fifty50": {...} or None}]``, first
+    innings first; ``None`` for a match that isn't ISPL. ``fifty50`` names its
+    over, and once that over is bowled its runs and swing.
+    """
+    if not is_ispl(state):
+        return None
+    prefixes = ("inn1_", "") if state.get("innings", 1) >= 2 else ("",)
+    rows = []
+    for prefix in prefixes:
+        f50 = state.get(prefix + "fifty50") or {}
+        row = {"tape": [int(o) for o in state.get(prefix + "tape_overs") or ()],
+               "powerplay": state.get(prefix + "batting_pp"), "fifty50": None}
+        if f50.get("over"):
+            row["fifty50"] = {"over": f50["over"], "resolved": bool(f50.get("resolved"))}
+            if f50.get("resolved"):
+                row["fifty50"].update(runs=int(f50.get("over_runs") or 0),
+                                      swing=int(f50.get("adjustment") or 0))
+        rows.append(row)
+    return rows
+
+
 def street_chips(innings):
     """``[(kind, label, value)]`` for the match-summary card's chip strip.
 

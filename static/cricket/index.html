@@ -16,7 +16,8 @@
   <!-- Telegram Web App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <!-- Custom Styling -->
-  <link rel="stylesheet" href="style.css?v=official-events-1">
+  <link rel="stylesheet" href="style.css?v=ispl-tests-1">
+  <link rel="stylesheet" href="test-match.css?v=ispl-tests-1">
   <!-- CMU Animation Engine: broadcast overlays for confirmed match events.
        Presentation only — the arena renders every score, wicket and result
        exactly as before if these fail to load. -->
@@ -172,6 +173,9 @@
         </div>
       </div>
     </section>
+
+    <!-- TEST MATCH (read-only): test-match.js fills it -->
+    <section id="test-screen" class="screen"></section>
 
     <!-- MAIN GAMEPLAY SCREEN -->
     <section id="gameplay-screen" class="screen">
@@ -333,6 +337,7 @@
               <span class="th-num">B</span>
               <span class="th-num">4s</span>
               <span class="th-num">6s</span>
+              <span class="th-num hidden" id="th-nines">9s</span>
               <span class="th-num">SR</span>
             </div>
             <div class="tb-rows" id="scorecard-batting-rows">
@@ -342,6 +347,7 @@
 
           <div class="extras-row" id="scorecard-extras">Extras —</div>
 
+          <div class="extras-row hidden" id="scorecard-street"></div>
           <div class="extras-row hidden" id="arena-fall-of-wickets"></div>
           <div class="yet-to-bat-section">
             <span class="ytb-label">YET TO BAT:</span>
@@ -750,9 +756,10 @@
     <ol id="live-batting-order"></ol>
     <button type="button" id="save-live-order-btn" class="btn btn-primary btn-block btn-green" disabled>Save batting order</button>
   </dialog>
-  <script src="app.js?v=context-commentary-v2-2"></script>
+  <script src="test-match.js?v=ispl-tests-1"></script>
+  <script src="app.js?v=ispl-tests-1"></script>
   <script src="live-batting.js?v=official-events-1"></script>
-  <script src="approach.js?v=odi-v2-2"></script>
+  <script src="approach.js?v=ispl-tests-1"></script>
   <script src="odi-analytics.js?v=3"></script>
 </body>
 </html>

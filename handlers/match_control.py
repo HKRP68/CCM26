@@ -345,10 +345,15 @@ async def undoclear_handler(update, context):
             "↩️ Clear undone. Usage and the −5 Elo penalty remain. Use /resume to reopen match buttons.")
         for mid in mids:
             from handlers import cipl_play
-            from services.match_state_store import get_state
+            from services.match_state_store import get_match_lock, get_state
+            from services.saved_match_service import is_test
             state = get_state(context, mid)
             if cipl_play.is_cipl_state(state):
                 cipl_play._schedule_cipl_recovery(context, mid)
+            elif is_test(state):
+                from handlers import mtest_play
+                async with get_match_lock(mid):
+                    await mtest_play.reopen(context, mid, state, "↩️ <b>Match restored</b>")
             elif state:
                 _match()._schedule_recovery(context, mid, "undo clear")
     except control.ControlDenied as exc:
