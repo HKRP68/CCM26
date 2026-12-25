@@ -19,6 +19,7 @@ from engine.delivery_extras import extra_marker
 from services import match_webapp_access as mwa
 from services import impact_player
 from services.match_outcome import (
+    TYPE_MTEST,
     mark_end, END_AUTO, END_COMPLETED, END_ENDED_BY_USER,
 )
 from services.match_state_store import (
@@ -63,6 +64,7 @@ INNINGS_BREAK_SECONDS = 8
 VIEW_ONLY_MESSAGE = ("This match is played in the chat — the Mini App is "
                      "view-only here. A captain can type /playapp in the chat "
                      "to play it in the Mini App.")
+TEST_VIEW_ONLY_MESSAGE = "A Test is played with the chat buttons — the Mini App is view-only here."
 
 
 def is_approach_match(state):
@@ -74,6 +76,12 @@ def is_approach_match(state):
     shot flow in this module, so every ball-by-ball mutator below refuses them.
     """
     return bool(state) and state.get("mode") == "cipl_approach"
+
+
+def is_test_match(state):
+    """True for a CMU Test (/mtest, /test, /ctest). It is played in the chat and
+    settled by ``handlers.mtest_play``: the Mini App only ever reads it."""
+    return bool(state) and state.get("mode") == "mtest"
 
 
 def is_view_only_match(state):
@@ -90,7 +98,8 @@ def is_view_only_match(state):
     ``services.bot_bridge``), Impact Player included. Started for the chat, it
     is played with the chat buttons and the Mini App only spectates.
     """
-    return is_approach_match(state) and not is_app_played_match(state)
+    return is_test_match(state) or (is_approach_match(state)
+                                    and not is_app_played_match(state))
 
 
 # Keys of a live over-by-over state that carry a captain's plan: the pick made
@@ -710,6 +719,12 @@ def init_match_for_webapp(session, match_id, xi_overrides=None, challenge_rules=
     m = session.get(Match, match_id)
     if not m or not m.batting_first_id or not m.bowling_first_id:
         return False, "Match toss not completed."
+    # No live state also means saved with /pause, or over: starting those here
+    # would replay them from ball one. A Test is only ever played in the chat.
+    if m.match_type == TYPE_MTEST or m.status in (
+            "paused", "completed", "abandoned", "expired", "cancelled"):
+        return False, ("This match can't be started in the Mini App. If it is paused, "
+                       "send /continue in the chat.")
 
     bu = session.get(User, m.batting_first_id)
     bwu = session.get(User, m.bowling_first_id)
@@ -1068,7 +1083,7 @@ def build_snapshot(session, match_id, user_id, state_override=None):
     match from its persisted ``arena_state`` after the live state is cleaned up,
     so the Mini App can reopen finished matches instead of 404-ing."""
     state = state_override if state_override is not None else mwa.get_state(match_id)
-    if not state:
+    if not state or is_test_match(state):   # a Test has no snapshot: see mtest_arena
         return None
     next_action = mwa.get_next_action(match_id)
     ball_seq = mwa.get_ball_seq(match_id)
@@ -2952,7 +2967,7 @@ def get_scorecard_any(session, match_id, user_id):
     final = load_final_scorecard(session, match_id)
     if not final:
         state = mwa.get_state(match_id)
-        if state:
+        if state and not is_test_match(state):
             sc = build_scorecard(match_id, user_id)
             sc["completed"] = False
             return sc
@@ -3135,7 +3150,7 @@ def finalize_webapp_match(session, match_id):
     # live state happens to share the match_state store the read-only Mini App
     # polls, so the poll self-heal path could otherwise finalize+broadcast a
     # SECOND scorecard (with a divergent POTM). Never finalize them here.
-    if state and state.get("mode") == "cipl_approach":
+    if is_approach_match(state) or is_test_match(state):
         return None
     # Lock the match row before the status check. Finalization sets
     # status="completed" but only commits ~100 lines later, after stats, POTM,
@@ -3425,7 +3440,7 @@ def ensure_webapp_match_completed(session, match_id):
         return None
     # /cipl matches finalize in chat (see finalize_webapp_match) — never let the
     # Mini App poll self-heal complete/broadcast them and duplicate the scorecard.
-    if state.get("mode") == "cipl_approach":
+    if is_approach_match(state) or is_test_match(state):
         return None
 
     next_action = mwa.get_next_action(match_id)
@@ -3668,6 +3683,8 @@ def abandon_match(session, match_id, by_user_id, reason="abandoned",
         return False, "You're not in this match."
 
     state = mwa.get_state(match_id)
+    if is_test_match(state):                # conceding settles the championship too
+        return False, "Use /endmatch in the chat to concede a Test."
     saved = save_forfeit_snapshot(session, m, state)
     winner_id = m.user2_id if by_user_id == m.user1_id else m.user1_id
     if state:

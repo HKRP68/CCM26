@@ -312,7 +312,10 @@ def prizes(tg, frozen, rows, now):
     else:
         c.line("No eligible finishers yet.")
     if frozen:
-        c.line("✓ Awarded to pack inventory. Open using /openpack.")
+        if any(row[5] for row in rows):
+            c.line("✓ Awarded to pack inventory. Open those using /openpack.")
+        if any(not row[5] for row in rows):
+            c.line("(pending) Not awarded yet. The pack is added once it can be granted.")
     else:
         c.line("Final awards start after 00:05 IST on 1 January 2027.")
     return c.back(tg)

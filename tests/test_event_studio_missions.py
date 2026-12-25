@@ -119,3 +119,34 @@ class TestMissions(unittest.TestCase):
         self.assertTrue(all(x["met"] for x in missions.event_progress(c,"mi",[(game,result)])))
         self.assertEqual(len(missions.event_progress(c,"csk",[(game,result)])),1)
         self.assertEqual(missions.catalog(c)[0]["team_name"],"Mumbai")
+
+    def test_undefeated_waits_for_undecided_playoffs(self):
+        c = self.build([{"home":1,"away":2}], ["undefeated"])
+        won = SimpleNamespace(kind="completed",winner="mi",detail={})
+        league = (SimpleNamespace(home="mi",away="csk"),won)
+        def met(*rows):
+            return missions.event_progress(c,"mi",[league,*rows])[0]["met"]
+        self.assertTrue(met())
+        self.assertFalse(met((SimpleNamespace(home=None,away=None),None)))
+        self.assertTrue(met((SimpleNamespace(home="csk",away="rcb"),None)))
+        lost = SimpleNamespace(kind="completed",winner="csk",detail={})
+        self.assertFalse(met((SimpleNamespace(home="mi",away="csk"),lost)))
+
+    def test_personal_odi_campaign_records_a_ten_over_powerplay(self):
+        from services.record_telemetry import phase
+        def phases(**state):
+            return [phase({**state,"current_over":over}) for over in (6,7,10,11)]
+        odi = dict(official_event=True,ball_format="ODI",overs=50)
+        self.assertEqual(phases(**odi), ["powerplay"]*3 + ["middle"])
+        self.assertEqual(phases(official_event=True,ball_format="T20",overs=20), ["powerplay"] + ["middle"]*3)
+        # Ordinary matches keep the phases their stored records already use.
+        self.assertEqual(phases(ball_format="ODI",overs=50), ["powerplay"] + ["middle"]*3)
+
+    def test_welcome_names_the_enrolled_teams_own_goal(self):
+        from handlers.event_onboarding import welcome
+        c = self.build([{"home":1,"away":2,"objectives":{"home":["player_runs:Rohit Sharma:50","win","sixes:6"],
+                                                       "away":["wickets:4","win","sixes:6"]}}])
+        c["snapshot"] = {t["key"]:{"name":t["name"]} for t in TEAMS["teams"]}
+        event = SimpleNamespace(name="Tour")
+        self.assertIn("Runs by Rohit Sharma", str(welcome(event, c, "mi")))
+        self.assertNotIn("Rohit", str(welcome(event, c, "csk")))

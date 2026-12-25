@@ -121,14 +121,20 @@ def watch_list(session, series, season, *, state=None, limit=12):
 def player_profile(session,series,name):
     from services import league_records as R, league_season_service as LS
     wanted=R._name(name)
-    career=R.boards(session,series)
+    held={}
+    def read(db,season):
+        # The all-time boards and each season's use the same matches.
+        if season.id not in held:
+            held[season.id]=R.short_evidence(db,season)
+        return held[season.id]
+    career=R.boards(session,series,source=read)
     player=next((p for p in career['players'] if R._name(p['name'])==wanted),None)
     if player is None:
         return None
     breakdown=[];performances=[];awards=[];season_ids=[]
     for season in LS.seasons(session,series):
         season_ids.append(season.id)
-        data=R.boards(session,series,season)
+        data=R.boards(session,series,season,source=read)
         row=next((p for p in data['players'] if R._name(p['name'])==wanted),None)
         if row:
             breakdown.append(dict(season_id=season.id,title=LS.season_title(season),stats=row))

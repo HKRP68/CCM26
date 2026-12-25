@@ -32,13 +32,14 @@ _held = OrderedDict()  # picture digest -> the copy Telegram already has
 
 
 @contextmanager
-def pictures(tournament_id=None, *, drawn=None, button=None):
+def pictures(tournament_id=None, *, drawn=None, button=None, draw=True):
     """Draw the answers sent inside this block, in that tournament's look.
 
     ``drawn`` replaces the blocks the picture is made from; ``button`` goes
-    under every answer that gets one.
+    under every answer with figures. ``draw=False`` sends the figures at once
+    as they are, with no picture at all.
     """
-    token = _ABOUT.set((tournament_id, drawn, button))
+    token = _ABOUT.set((tournament_id, drawn, button, draw))
     try:
         yield
     finally:
@@ -59,6 +60,11 @@ def _blocks_of(data):
     else:
         lines = lines_from_html(body)
     return [R.paragraph(line) for line in lines if line]
+
+
+def _has_figures(data):
+    """An answer worth a button under it, not a hint or an error."""
+    return bool((data.get("rich_message") or {}).get("blocks")) or str(data.get("parse_mode") or "").upper() == "HTML"
 
 
 def _changed(chat, message):
@@ -90,13 +96,13 @@ class HubBot(ExtBot):
             _changed(data["chat_id"], data["message_id"])
         if about is None or endpoint not in ("sendRichMessage", "sendMessage", "editMessageText") or not data:
             return await super()._post(endpoint, data, **options)
+        if not about[3]:
+            return await super()._post(endpoint, self._with_button(data, about[2]) if _has_figures(data) else data, **options)
         drawing = asyncio.ensure_future(self._drawn(data, *about[:2]))
         done, _waiting = await asyncio.wait({drawing}, timeout=PATIENCE)
         if done and drawing.result() is None:
             return await super()._post(endpoint, data, **options)
-        if about[2] is not None:
-            rows = getattr(data.get("reply_markup"), "inline_keyboard", ())
-            data = {**data, "reply_markup": InlineKeyboardMarkup([*rows, [about[2]]])}
+        data = self._with_button(data, about[2])
         if done:
             return await self._with_picture(endpoint, data, options, *drawing.result())
         result = await super()._post(endpoint, data, **options)
@@ -106,6 +112,13 @@ class HubBot(ExtBot):
             _later.add(task)
             task.add_done_callback(_later.discard)
         return result
+
+    @staticmethod
+    def _with_button(data, button):
+        if button is None:
+            return data
+        rows = getattr(data.get("reply_markup"), "inline_keyboard", ())
+        return {**data, "reply_markup": InlineKeyboardMarkup([*rows, [button]])}
 
     async def _drawn(self, data, tournament_id, drawn):
         try:

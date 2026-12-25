@@ -178,7 +178,7 @@ function unlockAudio() {
 function soundKeyForCommentary(comm) {
   if (!comm) return null;
   if (comm.isWicket) return 'wicket';
-  if (comm.runs === 6) return 'six';
+  if (comm.runs === 6 || comm.runs === 9) return 'six';
   if (comm.runs === 4) return 'four';
   const text = String(comm.text || '').toLowerCase();
   if (comm.eventKey === 'no_ball' || text.includes('no ball')) return 'no_ball';
@@ -874,6 +874,14 @@ async function fetchState() {
 function applyMatchState(nextState, { force = false } = {}) {
   if (!nextState) return;
   if (matchState?.status === 'completed' && nextState.status !== 'completed') return;
+  // A Test has its own read-only page (test-match.js), captains and guests alike.
+  if (nextState.testMatch) {
+    matchState = nextState;
+    pollFailureCount = 0;
+    window.TestMatch.render(nextState);
+    if (nextState.status === 'completed') stopPolling();
+    return;
+  }
   if ((flowActionInFlight || autoplayInFlight) && !force) return;
   const currentRevision = Number(matchState?.ballSeq ?? -1);
   const nextRevision = Number(nextState.ballSeq ?? currentRevision);
@@ -1308,6 +1316,7 @@ function renderGameplayScreen() {
       matchState.ballFormat === 'ODI'
         ? 'ODI · ' + (matchState.totalOvers || 50) + ' overs per innings'
     : isHundredFormat() ? 'The Hundred'
+    : matchState.street ? 'ISPL · ' + (matchState.totalOvers || 10) + ' overs per innings'
     : matchState.totalOvers ? matchState.totalOvers + ' overs per innings' : 'Unavailable';
   document.getElementById('arena-pitch').textContent = matchState.pitch || 'Unavailable';
   document.getElementById('arena-venue-row').classList.toggle('hidden', !matchState.venue);
@@ -2510,8 +2519,9 @@ function renderCommentaryFeed() {
         outcomeText = runsVal.toString();
         outcomeClass = (runsVal === 4 ? 'outcome-four' :
                        (runsVal === 6 ? 'outcome-six' :
+                       (runsVal === 9 ? 'outcome-nine' :
                        (runsVal === 0 ? 'outcome-dot' :
-                       (runsVal >= 3 ? 'outcome-boundary' : 'outcome-normal'))));
+                       (runsVal >= 3 ? 'outcome-boundary' : 'outcome-normal')))));
       }
 
       item.innerHTML = `
@@ -2562,6 +2572,21 @@ function renderBowlingHeader() {
     const el = document.getElementById(`th-bowl-${i + 1}`);
     if (el) el.innerText = label;
   });
+}
+
+// ISPL: the innings' tape-ball overs, batting powerplay and 50-50 challenge.
+function renderStreetCalls(calls) {
+  const row = document.getElementById('scorecard-street');
+  const parts = [];
+  if (calls?.fifty50) {
+    const f = calls.fifty50;
+    parts.push(!f.resolved ? `50-50 in over ${f.over}`
+      : `50-50 in over ${f.over}: ${f.runs} runs, ${f.swing < 0 ? '−' : '+'}${Math.abs(f.swing)} to the total`);
+  }
+  if (calls?.tape?.length) parts.push(`Tape ball in over${calls.tape.length > 1 ? 's' : ''} ${calls.tape.join(' and ')}`);
+  if (calls?.powerplay) parts.push(`Batting powerplay in over ${calls.powerplay}`);
+  row.classList.toggle('hidden', !parts.length);
+  row.textContent = parts.join(' · ');
 }
 
 // Render Tab panels
@@ -2621,6 +2646,9 @@ function renderScorecardPanel() {
   document.getElementById('scorecard-batting-title').innerText = `${battingTitle} BATTING`;
   document.getElementById('scorecard-bowling-title').innerText = `${bowlingTitle} BOWLING`;
 
+  document.getElementById('th-nines').classList.toggle('hidden', !matchState.street);
+  renderStreetCalls(matchState.street?.[activeScorecardTab === 'innings1' ? 0 : 1]);
+
   // Render batting rows — always show striker/non-striker even with 0 balls
   let anyBatRow = false;
   activeTeam.xi.forEach((player) => {
@@ -2638,6 +2666,7 @@ function renderScorecardPanel() {
     const balls = pStat.balls || 0;
     const fours = pStat.fours || 0;
     const sixes = pStat.sixes || 0;
+    const nines = matchState.street ? `<span class="tb-num-val">${pStat.nines || 0}</span>` : '';
     const sr = balls > 0 ? ((runs / balls) * 100).toFixed(1) : '0.0';
 
     let statusText = '';
@@ -2667,6 +2696,7 @@ function renderScorecardPanel() {
       <span class="tb-num-val">${balls}</span>
       <span class="tb-num-val">${fours}</span>
       <span class="tb-num-val">${sixes}</span>
+      ${nines}
       <span class="tb-num-val">${sr}</span>
     `;
     container.appendChild(row);
@@ -3585,7 +3615,7 @@ function eventKeyForCommentary(comm) {
   if (text.includes('century') || text.includes('hundred')) return 'century';
   if (text.includes('fifty') || text.includes('half-century')) return 'fifty';
   if (comm.isWicket) return 'wicket';
-  if (comm.runs === 6) return 'six';
+  if (comm.runs === 6 || comm.runs === 9) return 'six';
   if (comm.runs === 4) return 'four';
   if (comm.runs === 0) return 'dot_ball';
   if (text.includes('no ball')) return 'no_ball';

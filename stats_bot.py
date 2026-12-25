@@ -102,6 +102,14 @@ def configure_environment(settings: Settings) -> None:
     os.environ.setdefault("DB_MAX_OVERFLOW", "4")
 
 
+def _only_a_season(row):
+    """A changed season, or a tournament whose list of linked seasons changed."""
+    from sqlalchemy import inspect
+    if row.__tablename__ == "tournaments":
+        return {a.key for a in inspect(row).attrs if a.history.has_changes()} <= {"linked_seasons_json"}
+    return row.__tablename__ == "league_seasons"
+
+
 def read_only(factory):
     """Make a session factory whose sessions can never save.
 
@@ -113,6 +121,14 @@ def read_only(factory):
     class ReadOnlySession(kind):
         def commit(self):
             self.flush()
+
+        def flush(self, objects=None):
+            # Bringing a season up to date only fills in fields the answer reads
+            # from the same objects. Sending that would lock the row until this
+            # session ends, with the main bot waiting to write it, and take every
+            # later question of the session past the memory.
+            if not all(map(_only_a_season, self.dirty)) or self.new or self.deleted:
+                super().flush(objects)
 
     factory.class_ = ReadOnlySession
     return factory
@@ -240,6 +256,12 @@ def _get_ready(app, memory):
         except Exception as exc:
             logger.warning("The main pages could not be prepared (%s).", type(exc).__name__)
         memory.listeners.append(app.warm)
+        try:
+            from handlers.stats_commands import warm
+            warm()
+            logger.info("Player and season figures ready.")
+        except Exception as exc:
+            logger.warning("Player and season figures could not be prepared (%s).", type(exc).__name__)
     _warm_pictures()
 
 

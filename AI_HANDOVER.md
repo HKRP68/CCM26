@@ -85,6 +85,138 @@ Also: the admin preview page shows nine cards at half size, and `python3 -m tool
 
 **Exact next step:** the owner merges and Render redeploys. Then choose the design on the Season 7 tournament's page, check the 15 team names match, and play one match in a test group.
 
+## 2026-12-25 — Fixes for review findings on the last 20 merged PRs (COMPLETE, merged with #691)
+
+**Asked for:** "Watch last 20 merged PRs and fix all the bugs they mentioned". Read: #665, #666, #669, #672-#688. Only #665, #666, #669, #684 and #685 have review findings; on the others the review bots did not run or found nothing.
+
+**Already fixed before this session:** all of #684 and #685 (the last two in #687), and from #666 the team-specific goals, mission rewards and first preview fix.
+
+**Completed**
+- #666 Quick Tour (`services/event_quick_tour.py`, `services/event_studio_admin.py`, `static/js/event_quick_tour.js`): fully dated schedules get their rounds by date; partly dated ones out of order are refused; a year-9999 date is an error message, not a 500; team order is only locked by JSON in JSON mode; the preview counts only lists; sending the same form twice opens the first draft (the slug comes from the form and a per-page token).
+- #666 missions (`event_studio_missions.py`, `event_studio_play.py`): `undefeated` waits until no playoff is undecided, and is paid when the playoffs go ahead without the team.
+- #666 `record_telemetry.phase`: personal campaigns (`official_event`) use the engine's phases, so an ODI powerplay is 10 overs. T20 death overs there are now the engine's 4, not 5. Matches in progress keep the phases already recorded.
+- #666 `handlers/event_onboarding.py` (welcome shows the team's own goal), `static/js/events_hub.js` (a mission without a reward no longer breaks the page).
+- #669 (`services/rewind/prizes.py`, `views.py`, `services/user_reset_service.py`, `docs/CMU_REWIND_2026.md`): the freeze closes unfinished games, so a late turn is either ranked or refused; packs and winners are locked while granting; Reset User locks the account first; pending prizes are no longer called awarded; the rule for winners banned after the freeze is documented.
+- #665 `handlers/cipl_play.py`: a settled match gets its missing final scorecard before its live state is cleared. If saving fails, the state is kept.
+
+**Not changed, on purpose**
+- #666: a ball picked before a fixture's hard end still counts if it finishes just after. Older behaviour, and fairer to the player.
+- #666: an older build cannot score new missions. Do not roll back while a mission campaign is live.
+- #669: `/notifications off` in the instant between the last check and the send. The check already runs right before sending.
+- #669: a restart between reserving and sending loses that one reminder. The reviewer called fixing it a poor tradeoff.
+
+**Tests**
+- 116 related files, one process each, 4 at a time (`python -m pytest -q --asyncio-mode=auto <file>`): the same 31 failures on `b357905` and on this branch; 2,558 passed before, 2,569 now (11 new tests). The new tests fail on the old code.
+- PostgreSQL 16, real concurrent transactions: late turn (two ways), reset against grant and pack rename against grant all go wrong on `b357905` and right here.
+- Browser: the Quick Tour form, old against new.
+- After merging `main` (#689, #690): 203 files, 4,786 passed; the 43 failures are the same ones plain `main` (`f4b8817a`) has.
+- Not run: the other test files, real Telegram, the live database.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known bugs:** the 31 failures above are older than this work (among them `test_innings_break_messages` 5, `test_approach_miniapp_play` 4, `test_match_summary_delivery` 4, `test_super_over` 4). They were not investigated.
+
+**Exact next step:** deploy before 00:05 IST on 1 January 2027, when the Rewind prizes freeze. Then go through the 31 older failures, starting with `tests/test_super_over.py`.
+## 2026-12-25 — Stats HQ: fast /statstour and /seasons, working Records buttons (COMPLETE, merged with #689)
+
+**Asked for:** `/statstour` and `/seasons` take too long; fix the root cause, and drop the stats card pictures if they are part of it. Then: "Clicking records in /seasons also didn't work".
+
+**Root causes**
+- `/seasons <player>` opened every scorecard (over 100 KB each) about five times per question: `player_profile` ran `boards` once per season plus once for all time, and `boards` read each season twice.
+- Opening `/seasons` read every scorecard to find two cap holders (`stat_leaders`).
+- `league_records.config()` loaded a deleted season's whole match archive (6.5 MB for 29 matches) to read two small settings, many times.
+- Stats HQ forgot everything after ten minutes, and one new result meant downloading all scorecards of the tournament again.
+- Drawing pictures: 0.1 to 0.4 s of processor time, so 1 to 4 s on Render's free plan (0.1 CPU).
+- Records: `ls_` buttons were split on `_` from the left, so `powerplay_runs`, `death_wkts` and the like were refused as "from an older card". The other categories were only slow. A failure after a tap said nothing.
+
+**Done**
+- `services/scorecard_lines.py` (new): each scorecard once, without deliveries, packed; also archives and fielding.
+- `league_records.short_evidence`, `boards` reads a season once, `player_profile` shares its matches.
+- `tournament_service.cap_holders`, `match_scorecards(short=True)`; `league_season_service.preload`; `player_stat_splits.live_matches(totals_only=)`, which also skips matches the player wasn't in.
+- `models.py`: `LeagueRecordConfig.archive_json` and `StatsSeason.player_match_stats_json` are `deferred`: loaded when used. No database change.
+- `handlers/tournament.py`: `/statstour` works in a thread (`_player_cards`), so it no longer blocks the bot.
+- `handlers/league_seasons.py`: button parsing, a message when a tap fails.
+- `services/stats_hub/dbcache.py`: long texts are fetched once per row version (`xmin`), kept up to 64 MB; answers are kept six hours instead of ten minutes, still only while their tables are unchanged.
+- `handlers/stats_commands.py`: `PLAIN` (no picture for these two), `warm()`; `stats_bot.py` calls it at the start; `services/stats_hub/delivery.py`: `pictures(draw=False)`.
+- The main bot uses the shared parts too, so its `/seasons` and `/statstour` get faster as well.
+
+**Measured** on 0.1 CPU with 100 ms per database trip, while another program writes every second:
+
+| | Before | Now |
+|---|---|---|
+| `/seasons` | 1.9 to 2.8 s | 0.01 s |
+| `/seasons <player>` | 9.4 to 13.7 s | 0.6 to 0.8 s |
+| `/statstour <player>` | 1.3 to 6.2 s | 0.7 s |
+| Records button | 4.4 to 5.0 s | 0.3 s |
+| Fielding button | 3.1 to 6.7 s | 0.4 s |
+
+Preparing at the start takes about 13 s there. Peak memory 170 MB of 512.
+
+**Tests**
+- 141 answers and buttons (players, filters, seasons, records, files) compared with `b3579055` on a PostgreSQL copy with one archived season: all identical, except that the broken buttons now work.
+- `pytest --asyncio-mode=auto`: `test_stats_speed.py` 29, `test_stats_bot/hub/archive.py` 46, `test_stats_commands.py` 38 passed.
+- Portal, league and record tests: 5 failed, 188 passed, the same five on `b3579055`. The wide run: the same 30 failures and 30 errors. 20 more files using the changed helpers: the same 9 failures.
+- Mini App browser checks: no failures.
+
+**After the review of #689**
+- `stats_bot.read_only`: bringing a season up to date (`sync_series`) no longer sends an UPDATE. It locked the row against the main bot until the answer was ready, and sent the rest of that session past the memory. `attached_tournament_ids` therefore also counts seasons linked in the session.
+- `dbcache._with_texts`: a row written between the two reads is read again whole, so a new scorecard never stands beside an old result.
+- `scorecard_lines`: damaged deliveries no longer hide the match's good lines.
+- `league_seasons`: a card closed during an edit is not sent again.
+- `tests/test_stats_commands.py`: the picture tests wait for the drawing. With four test runs at once it could take longer than the bot's 0.6 s, and one test failed.
+
+**Known limits:** not tried on the live database, on Render or in real Telegram. The first question about a filter like `| Death` still opens the player's own matches, about 1 s.
+
+**Merged with `main` at `253f84e9` (#690):** only this file conflicted, both notes kept. After it: Stats HQ tests 113 passed; portal, league and record tests 179 passed and the same 5 failures as before. `test_mtest_arena_api.py` passes alone (24) but has 18 failures when run after the other ISPL/Test files; `main` alone does exactly the same (checked in a worktree), so that is test pollution, not this work.
+
+**Exact next step:** #689 is merged; `cmu-stats-hq` redeploys. Wait for `Player and season figures ready.` in the log, then try `/seasons`, a player, and Records → Death overs. Still stopped, only with a yes: the main bot handoff (section below).
+
+## 2026-12-25 — ISPL and Tests: pause, resume, Impact and Mini App scorecards (COMPLETE on the branch, not on `main`)
+
+**Asked for:** `/rcl`, `/pause` and Resume must work in ISPL and in `/mtest`, `/test`, `/ctest`; Impact in ISPL only ("not in test"); both need the Mini App scorecard Lets Play and CIPL have.
+
+**Completed**
+- Tests can be paused and continued: `/pause`, `/saved`, `/continue`, the ✅ Ready card, `/clearmatches` (saved too) and `/undoclear`. Same rules and cost as other matches. The captain gets a full clock and an open draw offer lapses. Any group can host the rest.
+- The monthly Grand Final can't be paused: its deadline keeps running and an unplayed final goes to the table leader.
+- `/resume` with nothing live continues a match paused in this chat; `/resume <MatchId>` continues that saved match. This applies to all over-by-over matches.
+- `/impact` in a Test says Test cricket has no Impact Player. `/playapp` in a Test says it is played in the chat.
+
+- ISPL: `/rcl`, `/resume`, `/pause`, `/continue` and `/impact` already worked. `tests/test_ispl_pause.py` now proves it at each of its seven questions, 50-50, tape ball and batting powerplay included.
+- ISPL's Mini App scorecard: a 9s column, a chip and badge for nines, extras that include the 50-50 swing in both innings, and a line with the innings' 50-50, tape overs and batting powerplay. The first innings' extras of every over-by-over match used to read "unavailable" during the chase; fixed.
+
+- Tests have a Mini App scorecard: both sides' two innings, day and session, situation, win/draw/loss bar, the pair and bowlers, recent overs, conditions, days, full cards for each innings, commentary, squads, result and Player of the Match. Live it is read from the state; afterwards from the stored cards, so it also works for Tests finished before this change.
+- 📊 View Match is a button on the launch, resumed, Stumps/session and result messages, and sits in "⚙️ Manage match" on every prompt and over card.
+- The Mini App can only read a Test: every play, abandon, autoplay and settle route refuses it, and a captain's secret plan is never sent.
+- The last column of the ordinary scorecard was too narrow: "215.4" and "10.50" ran into the column before. Fixed for all formats.
+
+- After CodeRabbit's review of PR #690:
+  - `/api/webapp/match/init` could start a paused or finished match over from ball one, as a playable Mini App match. Lets Play had this on `main` already. `init_match_for_webapp` now refuses every Test and every paused, completed, abandoned, expired or cancelled match.
+  - A conceded Test keeps the batting and bowling cards of the innings it cut short.
+  - A finished Classic's page shows its sessions. The poster now stores them (`log`, `note` on each day); older posters show who won each.
+  - `/resume` and `/continue` find this chat's paused match behind ten newer ones elsewhere (`list_saved(chat_id=)`), and `/resume` looks for it before a Live Event fixture.
+  - The ISPL scorecard test plays a fixed match (`begin(seed=7)`).
+
+**Pending:** nothing.
+
+**Files**
+- `services/saved_match_service.py`: `is_test`, `is_saveable`, `participants`, `describe`, `clean_state` handle a Test (sides in `teams`, innings in `view`).
+- `handlers/cipl_pause.py`: `_playable`, `_captain_uid`, `is_waiting`, `has_waiting`; Tests hand over to `mtest_play.put_away` and `mtest_play.reopen`.
+- `handlers/mtest_play.py`, `handlers/fiveday_play.py` (`HELP_LINE`), `handlers/match.py` (`resume_handler`), `handlers/match_control.py`, `handlers/cipl_play.py` (`impact_handler`), help texts.
+- `services/ispl_rules.py` (`street_calls`), `services/crickidex_arena.py`, `services/cipl_match.py` (`inn1_extras` always kept), `static/cricket/app.js`, `approach.js`, `index.html`, `style.css`.
+- `services/mtest_arena.py` (new: the payload, `log_spell` for a Classic's commentary in `state["spells"]`), `static/cricket/test-match.js` and `test-match.css` (new: the page; `app.js` hands over when a payload has `testMatch`).
+- `services/match_webapp_service.py` (`is_test_match` and its guards), `admin.py` (poll, raw state, autoplay status), `services/mtest_scorecard.py` (`fow_names`), `handlers/mtest_play.py` (`view_row`).
+- `tests/test_mtest_pause.py`, `test_ispl_pause.py`, `test_ispl_arena.py`, `test_mtest_arena.py`, `test_mtest_arena_api.py` (new).
+
+**Tests** (each file alone, `python3 -m pytest -q --asyncio-mode=auto <file>`)
+- `test_mtest_arena` 8, `test_mtest_arena_api` 24, `test_mtest_pause` 18, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
+- Fail the same way in a clean checkout of `b357905`: `test_impact_player::test_persist_stats_lookup_includes_inactive_impact_player`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_tournament_injuries::...restores_the_bench_before_rendering_the_impact_button`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
+- All 612 test files, each run alone, after the review fixes: 78 tests fail, and the same 78 fail on a clean checkout of `main` (`b357905`). No new failures. `test_ai_captain_weighs_the_street_engine` can also fail by chance: 1 run in 24 on each side. The new checks fail without the fixes.
+- Browser (Chromium, 320 and 390 px, light and dark) with payloads from real matches: no page errors, nothing too wide.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known limits:** a Test's ball-by-ball commentary goes when its innings closes; the page then shows the wickets. Not tried in the live bot. Seen, not touched: on the ordinary arena's light theme the "Need … from …" bar is hard to read.
+
+**Exact next step:** the owner merges and Render redeploys, then tries 📊 View Match in a real `/mtest`.
+
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".

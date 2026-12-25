@@ -1123,6 +1123,53 @@ async def tournamentstats_callback(update: Update, context: ContextTypes.DEFAULT
         session.close()
 
 
+def _player_cards(tournament_id, search, filters, opponent, parts):
+    """``([(views, role)], error text or None)`` for /statstour, read in a worker."""
+    session = get_session()
+    cards = []
+    try:
+        tour = session.get(Tournament, tournament_id)
+        rows = (session.query(TournamentPlayerStats)
+                .filter(TournamentPlayerStats.tournament_id == tour.id,
+                        func.lower(TournamentPlayerStats.name).contains(search.lower(), autoescape=True))
+                .all())
+        if not rows:
+            return cards, f"❌ No tournament stats found for “{search}” in {tour.name}."
+        # Prefer an exact name match; a player may appear for more than one team.
+        exact = [r for r in rows if (r.name or "").strip().lower() == search.lower()]
+        rows = exact or rows
+        rows = sorted(rows, key=lambda r: (r.matches or 0, r.bat_runs or 0, r.bowl_wickets or 0), reverse=True)[:3]
+        roles = [_player_role(session, row) for row in rows]
+        rows = tournament_service.detailed_player_stats(session, tour.id, rows)
+        for row, role in zip(rows, roles):
+            try:
+                career = tournament_service.career_player_stats(session, tour, row)
+            except Exception:
+                logger.exception("/statstour career aggregate failed")
+                career = None
+            try:
+                evidence = splits.career_match_evidence(session, tour, row, filters=filters if opponent else None)
+                if opponent and splits.key(opponent) not in ("teams", "all", "all teams"):
+                    from services import franchise_rivalry
+                    key, _ = franchise_rivalry._resolve(franchise_rivalry._sources(session, tour), opponent)
+                    opponents, recent, missing, missing_seasons = evidence
+                    evidence = ([item for item in opponents if splits.key(item[0]) == key],
+                                [item for item in recent if splits.key(item[2]) == key],
+                                missing, missing_seasons)
+            except ValueError as exc:
+                return cards, str(exc)
+            except Exception:
+                logger.exception("statstour opponent evidence failed")
+                evidence = ([], [], 0, 0)
+            scope_note = ("Vs " + opponent + (" · " + " | ".join(parts) if parts else "")) if opponent else None
+            cards.append(({mode: _compact_pages(tour, row, career, role, mode, evidence,
+                                                opponent_only=opponent is not None, scope_note=scope_note)
+                           for mode in ("bat", "bowl", "both")}, role))
+        return cards, None
+    finally:
+        session.close()
+
+
 async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
                             league_id=None):
     """/statstour [#id] <player> [| filters] — a player's tournament stats."""
@@ -1216,50 +1263,14 @@ async def statstour_handler(update: Update, context: ContextTypes.DEFAULT_TYPE,
                 views, selected = result
                 await _send_stats_card(update, context, views, selected)
             return
-        rows = (session.query(TournamentPlayerStats)
-                .filter(TournamentPlayerStats.tournament_id == tour.id,
-                        func.lower(TournamentPlayerStats.name).contains(search.lower(), autoescape=True))
-                .all())
-        if not rows:
-            await update.message.reply_text(
-                f"❌ No tournament stats found for “{search}” in {tour.name}.")
-            return
-        # Prefer an exact name match; a player may appear for more than one team.
-        exact = [r for r in rows if (r.name or "").strip().lower() == search.lower()]
-        rows = exact or rows
-        rows = sorted(rows, key=lambda r: (r.matches or 0, r.bat_runs or 0, r.bowl_wickets or 0), reverse=True)[:3]
-        roles = [_player_role(session, row) for row in rows]
-        rows = tournament_service.detailed_player_stats(session, tour.id, rows)
-        careers = []
-        for r in rows:
-            try:
-                careers.append(tournament_service.career_player_stats(
-                    session, tour, r))
-            except Exception:
-                logger.exception("/statstour career aggregate failed")
-                careers.append(None)
-
-        for row, career, role in zip(rows, careers, roles):
-            try:
-                evidence = splits.career_match_evidence(session, tour, row, filters=filters if opponent else None)
-                if opponent and splits.key(opponent) not in ("teams", "all", "all teams"):
-                    from services import franchise_rivalry
-                    key, _ = franchise_rivalry._resolve(franchise_rivalry._sources(session, tour), opponent)
-                    opponents, recent, missing, missing_seasons = evidence
-                    evidence = ([item for item in opponents if splits.key(item[0]) == key],
-                                [item for item in recent if splits.key(item[2]) == key],
-                                missing, missing_seasons)
-            except ValueError as exc:
-                await update.message.reply_text(str(exc))
-                return
-            except Exception:
-                logger.exception("statstour opponent evidence failed")
-                evidence = ([], [], 0, 0)
-            scope_note = ("Vs " + opponent + (" · " + " | ".join(parts) if parts else "")) if opponent else None
-            views = {mode: _compact_pages(tour, row, career, role, mode, evidence,
-                                          opponent_only=opponent is not None, scope_note=scope_note)
-                     for mode in ("bat", "bowl", "both")}
+        tour_id = tour.id
+        session.close()
+        # In a worker, so one long answer never holds up everybody else's.
+        cards, error = await asyncio.to_thread(_player_cards, tour_id, search, filters, opponent, parts)
+        for views, role in cards:
             await _send_stats_card(update, context, views, view or _role_view(role))
+        if error:
+            await update.message.reply_text(error)
     except Exception:
         logger.exception("/statstour failed")
         await update.message.reply_text("⚠️ Could not load player tournament stats.")

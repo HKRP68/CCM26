@@ -98,6 +98,8 @@ MENU = (
     ("mtcstats", "Test Championship stats"), ("mtchonours", "Test Championship honours"), ("tourhelp", "Every tournament command"),
 )
 # Where "Open in Stats HQ" goes under a card, when a page matches it.
+#: Long, foldable answers people page through: sent as text at once, no picture.
+PLAIN = {"statstour", "seasons"}
 PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
          "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
 def slash_menu():
@@ -143,12 +145,16 @@ def _addressed(update, context):
     return context.application.bot_data.get("stats_all_commands") or _meant_for_me(update, context)
 
 
+def _name(path):
+    return re.split(r"[:_]", path.split(":")[1])[0]
+
+
 def _page(path):
     """The Mini App page for a handler in ``VIEWS``."""
-    return PAGES.get(re.split(r"[:_]", path.split(":")[1])[0], "")
+    return PAGES.get(_name(path), "")
 
 
-async def _run(handler, update, context, about, tournament_id=None, page=""):
+async def _run(handler, update, context, about, tournament_id=None, page="", draw=True):
     """Call a main bot handler with its tournament chosen and pictures on."""
     import asyncio
     from handlers.stats_bot import link_button
@@ -169,7 +175,7 @@ async def _run(handler, update, context, about, tournament_id=None, page=""):
     if chosen is None and page:
         about_id = await asyncio.to_thread(_pick, None, None, context.chat_data.get("tournament"))
     button = link_button(context, update.effective_chat, "Open in Stats HQ", f"/t/{about_id[0]}" + (f"/{page}" if page else "")) if about_id else None
-    with delivery.pictures(chosen[0] if chosen else None, button=button):
+    with delivery.pictures(chosen[0] if chosen else None, button=button, draw=draw):
         # Handlers for any tournament ask for the running Challenge League one,
         # so the choice answers under that name.
         with TS.viewing(chosen[0] if chosen else None, kind or TS.KIND_CHALLENGE):
@@ -181,6 +187,33 @@ async def _tell(update, text):
         await update.callback_query.answer(text[:190], show_alert=True)
     else:
         await update.effective_message.reply_text(text)
+
+
+def warm():
+    """Read what the long answers need, so the first person asking doesn't wait for it.
+
+    Every finished match is opened once here; after that a player's career and
+    the records only add figures up.
+    """
+    from database import get_session
+    from handlers import league_seasons, tournament
+    from models import TournamentPlayerStats
+    from services import league_season_service as LS, player_stat_splits as splits
+    chosen = _pick(None, None, None)
+    session = get_session()
+    try:
+        leagues = [series.id for series in LS.series_list(session, active_only=True)][:3]
+        star = (session.query(TournamentPlayerStats.name).filter_by(tournament_id=chosen[0])
+                .order_by(TournamentPlayerStats.bat_runs.desc()).limit(1).scalar()) if chosen else None
+    finally:
+        session.close()
+    if star:
+        tournament._player_cards(chosen[0], star, splits.parse_filters([]), None, [])
+        league_seasons._prepare_seasons(star, 0)
+    for number in leagues:
+        league_seasons._prepare_callback("o", number, "0", 0)
+        league_seasons._prepare_callback("r", number, "0-runs", 0)
+        league_seasons._prepare_callback("f", number, "0-hands", 0)
 
 
 def _command(path, about):
@@ -200,7 +233,7 @@ def _command(path, about):
             context.args = args[1:]  # these handlers take the tournament from ``viewing``
         if about == LETSPLAY and number is not None:
             context.chat_data["tournament"] = number  # its buttons don't carry the number
-        await _run(_load(path), update, context, about, number, _page(path))
+        await _run(_load(path), update, context, about, number, _page(path), _name(path) not in PLAIN)
     return handler
 
 
@@ -222,7 +255,7 @@ def _button(path, about):
         if data.startswith("ctd:") and ":tag:" in data:
             await _tell(update, "Calling players to a match works in the main bot.")
             return
-        await _run(_load(path), update, context, about, page=_page(path))
+        await _run(_load(path), update, context, about, page=_page(path), draw=_name(path) not in PLAIN)
     return handler
 
 
