@@ -1859,6 +1859,11 @@ body {
   font-size: 10px;
 }
 
+.ball-outcome-badge.outcome-nine {
+  background: #db2777;
+  color: #fff;
+  border-radius: 5px;
+}
 .ball-outcome-badge.outcome-six {
   background: var(--primary-accent);
   color: #1c1408;
@@ -1990,6 +1995,7 @@ body {
 .ball-chip.chip-run   { background: #4a7fb5; }
 .ball-chip.chip-four  { background: #27ae60; }
 .ball-chip.chip-six   { background: #a855f7; }
+.ball-chip.chip-nine  { background: #db2777; }
 .ball-chip.chip-wkt   { background: #ef4444; }
 .ball-chip.chip-extra { background: #e0a800; width: auto; padding: 0 8px; border-radius: 11px; }
 
@@ -3125,6 +3131,7 @@ table.so-card-table th { color: #ff8a8a; font-weight: 600; opacity: 0.85; }
 .ov-chip.ov-dot { color: var(--text-secondary); }
 .ov-chip.ov-four { background: rgba(var(--info-rgb), 0.22); border-color: var(--blue-accent); }
 .ov-chip.ov-six { background: rgba(var(--success-rgb), 0.24); border-color: var(--success-accent); }
+.ov-chip.ov-nine { background: #db2777; border-color: #db2777; color: #fff; }
 .ov-chip.ov-wkt { background: var(--danger-accent); border-color: var(--danger-accent); color: #fff; }
 .ov-chip.ov-extra { font-size: 11px; background: rgba(var(--gold-rgb), 0.18); width: auto; padding: 0 5px; white-space: nowrap; }
 .ov-chip.ov-empty {

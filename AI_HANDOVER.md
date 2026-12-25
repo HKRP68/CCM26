@@ -8,23 +8,25 @@
 - `/resume` with nothing live continues a match paused in this chat; `/resume <MatchId>` continues that saved match. This applies to all over-by-over matches.
 - `/impact` in a Test says Test cricket has no Impact Player. `/playapp` in a Test says it is played in the chat.
 
+- ISPL: `/rcl`, `/resume`, `/pause`, `/continue` and `/impact` already worked. `tests/test_ispl_pause.py` now proves it at each of its seven questions, 50-50, tape ball and batting powerplay included.
+- ISPL's Mini App scorecard: a 9s column, a chip and badge for nines, extras that include the 50-50 swing in both innings, and a line with the innings' 50-50, tape overs and batting powerplay. The first innings' extras of every over-by-over match used to read "unavailable" during the chase; fixed.
+
 **Pending**
-- ISPL: tests with the real commands at each of its extra questions.
-- ISPL's scorecard in the Mini App (nines, 50-50 extras).
 - The Test's Mini App scorecard and its 📊 View Match buttons.
 
 **Files**
 - `services/saved_match_service.py`: `is_test`, `is_saveable`, `participants`, `describe`, `clean_state` handle a Test (sides in `teams`, innings in `view`).
 - `handlers/cipl_pause.py`: `_playable`, `_captain_uid`, `is_waiting`, `has_waiting`; Tests hand over to `mtest_play.put_away` and `mtest_play.reopen`.
 - `handlers/mtest_play.py`, `handlers/fiveday_play.py` (`HELP_LINE`), `handlers/match.py` (`resume_handler`), `handlers/match_control.py`, `handlers/cipl_play.py` (`impact_handler`), help texts.
-- `tests/test_mtest_pause.py` (new).
+- `services/ispl_rules.py` (`street_calls`), `services/crickidex_arena.py`, `services/cipl_match.py` (`inn1_extras` always kept), `static/cricket/app.js`, `approach.js`, `index.html`, `style.css`.
+- `tests/test_mtest_pause.py`, `tests/test_ispl_pause.py`, `tests/test_ispl_arena.py` (new).
 
 **Tests** (each file alone, `python3 -m pytest -q --asyncio-mode=auto <file>`)
 - `test_mtest_pause` 16, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
 - Fail the same way in a clean checkout of `b357905`: `test_impact_player::test_persist_stats_lookup_includes_inactive_impact_player`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_tournament_injuries::...restores_the_bench_before_rendering_the_impact_button`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
 
-**Exact next step:** write `tests/test_ispl_pause.py`, driving `/rcl`, `/pause`, `/continue`, `/impact` at every ISPL question with the real store.
+**Exact next step:** `services/mtest_arena.py`: the payload `/api/match` sends for a Test, live from the state and afterwards from its stored `MatchScorecardImage` cards; then `static/cricket/test-match.js` to draw it.
 
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 
