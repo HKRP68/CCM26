@@ -1,3 +1,48 @@
+## 2026-12-25 — Stats HQ: fast /statstour and /seasons, working Records buttons (COMPLETE on the branch, not on `main`)
+
+**Asked for:** `/statstour` and `/seasons` take too long; fix the root cause, and drop the stats card pictures if they are part of it. Then: "Clicking records in /seasons also didn't work".
+
+**Root causes**
+- `/seasons <player>` opened every scorecard (over 100 KB each) about five times per question: `player_profile` ran `boards` once per season plus once for all time, and `boards` read each season twice.
+- Opening `/seasons` read every scorecard to find two cap holders (`stat_leaders`).
+- `league_records.config()` loaded a deleted season's whole match archive (6.5 MB for 29 matches) to read two small settings, many times.
+- Stats HQ forgot everything after ten minutes, and one new result meant downloading all scorecards of the tournament again.
+- Drawing pictures: 0.1 to 0.4 s of processor time, so 1 to 4 s on Render's free plan (0.1 CPU).
+- Records: `ls_` buttons were split on `_` from the left, so `powerplay_runs`, `death_wkts` and the like were refused as "from an older card". The other categories were only slow. A failure after a tap said nothing.
+
+**Done**
+- `services/scorecard_lines.py` (new): each scorecard once, without deliveries, packed; also archives and fielding.
+- `league_records.short_evidence`, `boards` reads a season once, `player_profile` shares its matches.
+- `tournament_service.cap_holders`, `match_scorecards(short=True)`; `league_season_service.preload`; `player_stat_splits.live_matches(totals_only=)`, which also skips matches the player wasn't in.
+- `models.py`: `LeagueRecordConfig.archive_json` and `StatsSeason.player_match_stats_json` are `deferred`: loaded when used. No database change.
+- `handlers/tournament.py`: `/statstour` works in a thread (`_player_cards`), so it no longer blocks the bot.
+- `handlers/league_seasons.py`: button parsing, a message when a tap fails.
+- `services/stats_hub/dbcache.py`: long texts are fetched once per row version (`xmin`), kept up to 64 MB; answers are kept six hours instead of ten minutes, still only while their tables are unchanged.
+- `handlers/stats_commands.py`: `PLAIN` (no picture for these two), `warm()`; `stats_bot.py` calls it at the start; `services/stats_hub/delivery.py`: `pictures(draw=False)`.
+- The main bot uses the shared parts too, so its `/seasons` and `/statstour` get faster as well.
+
+**Measured** on 0.1 CPU with 100 ms per database trip, while another program writes every second:
+
+| | Before | Now |
+|---|---|---|
+| `/seasons` | 1.9 to 2.8 s | 0.01 s |
+| `/seasons <player>` | 9.4 to 13.7 s | 0.6 to 0.8 s |
+| `/statstour <player>` | 1.3 to 6.2 s | 0.7 s |
+| Records button | 4.4 to 5.0 s | 0.3 s |
+| Fielding button | 3.1 to 6.7 s | 0.4 s |
+
+Preparing at the start takes about 13 s there. Peak memory 170 MB of 512.
+
+**Tests**
+- 141 answers and buttons (players, filters, seasons, records, files) compared with `b3579055` on a PostgreSQL copy with one archived season: all identical, except that the broken buttons now work.
+- `pytest --asyncio-mode=auto`: `test_stats_speed.py` 26, `test_stats_bot/hub/archive.py` 46, `test_stats_commands.py` 38 passed.
+- Portal, league and record tests: 5 failed, 188 passed, the same five on `b3579055`. The wide run: the same 30 failures and 30 errors. 20 more files using the changed helpers: the same 9 failures.
+- Mini App browser checks: no failures.
+
+**Known limits:** not tried on the live database, on Render or in real Telegram. The first question about a filter like `| Death` still opens the player's own matches, about 1 s.
+
+**Exact next step:** the owner merges and `cmu-stats-hq` redeploys. Wait for `Player and season figures ready.` in the log, then try `/seasons`, a player, and Records → Death overs. Still stopped, only with a yes: the main bot handoff (section below).
+
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".

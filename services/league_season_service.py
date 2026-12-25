@@ -179,6 +179,27 @@ def seasons(session, series):
             .order_by(LeagueSeason.season_no.asc()).all())
 
 
+def preload(session, series):
+    """Read what a competition's seasons link to in a few questions, not one per link.
+
+    The rows are held by the session, so ``session.get`` finds them from then on.
+    """
+    from models import LeagueRecordConfig
+    rows = seasons(session, series)
+    held = session.info.setdefault("league_seasons_held", [])
+    held.append(series)
+    held.extend(rows)
+    for model, field in ((Tournament, "tournament_id"), (ChallengeLeague, "league_id"),
+                         (StatsSeason, "stats_season_id"), (AuctionSeason, "auction_season_id")):
+        ids = sorted({int(getattr(row, field)) for row in rows if getattr(row, field)})
+        if ids:
+            held.extend(session.query(model).filter(model.id.in_(ids)).all())
+    if rows:
+        held.extend(session.query(LeagueRecordConfig).filter(
+            LeagueRecordConfig.season_id.in_([row.id for row in rows])).all())
+    return rows
+
+
 def get_season(session, series, season_id):
     try:
         season = session.get(LeagueSeason, int(season_id))
@@ -387,20 +408,18 @@ def _computed_honours(session, tour):
                                          "value": "second in the table"})
     if "orange_cap" not in out or "purple_cap" not in out:
         try:
-            lead = tournament_service.stat_leaders(session, tour.id, limit=1)
+            batter, bowler = tournament_service.cap_holders(session, tour.id)
         except Exception:
             logger.exception("league seasons: reading the leaders failed")
-            lead = {}
-        runs = lead.get("most_runs") or []
-        if runs and (runs[0].bat_runs or 0) > 0:
-            out.setdefault("orange_cap", {"team": runs[0].team_name,
-                                          "player": runs[0].name,
-                                          "value": f"{runs[0].bat_runs} runs"})
-        wkts = lead.get("most_wickets") or []
-        if wkts and (wkts[0].bowl_wickets or 0) > 0:
-            out.setdefault("purple_cap", {"team": wkts[0].team_name,
-                                          "player": wkts[0].name,
-                                          "value": f"{wkts[0].bowl_wickets} wkts"})
+            batter = bowler = None
+        if batter is not None and (batter.bat_runs or 0) > 0:
+            out.setdefault("orange_cap", {"team": batter.team_name,
+                                          "player": batter.name,
+                                          "value": f"{batter.bat_runs} runs"})
+        if bowler is not None and (bowler.bowl_wickets or 0) > 0:
+            out.setdefault("purple_cap", {"team": bowler.team_name,
+                                          "player": bowler.name,
+                                          "value": f"{bowler.bowl_wickets} wkts"})
     return out
 
 
@@ -1508,7 +1527,7 @@ def titles(session, series):
 def _archived_scorecards(session, season):
     from services import league_records
 
-    for match in league_records.evidence(session, season):
+    for match in league_records.short_evidence(session, season):
         yield match.get("match_id"), match.get("lines") or []
 
 

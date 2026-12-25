@@ -2409,15 +2409,17 @@ def _stat_rows(session, tournament_id):
         tournament_id=int(tournament_id)).all()
 
 
-def match_scorecards(session, tournament_id, *, stage_id=None):
+def match_scorecards(session, tournament_id, *, stage_id=None, short=False):
     """Yield ``(TournamentMatch, [line, ...])`` for every match with a scorecard.
 
     The match row comes with the lines because some boards need the *context* a
     bare line doesn't carry — who won, which side each player was on — and
     re-reading the match per line would be a query per player. A scorecard that
     won't parse, or that isn't a list of dicts, is skipped rather than allowed to
-    take a whole leaderboard down with it.
+    take a whole leaderboard down with it. ``short`` leaves the ball-by-ball rows
+    out, which is many times faster (see ``services.scorecard_lines``).
     """
+    from services import scorecard_lines
     tid = int(tournament_id)
     query = (session.query(TournamentMatch)
                .filter_by(tournament_id=tid)
@@ -2429,7 +2431,11 @@ def match_scorecards(session, tournament_id, *, stage_id=None):
         if not m.scorecard_json:
             continue
         try:
-            lines = json.loads(m.scorecard_json)
+            if short:
+                card = scorecard_lines.card(m.scorecard_json)
+                lines = card and card["lines"]
+            else:
+                lines = json.loads(m.scorecard_json)
         except Exception:
             logger.exception("Bad scorecard_json on tournament_match %s", m.id)
             continue
@@ -2450,7 +2456,7 @@ def _innings_lines(session, tournament_id, *, stage_id=None):
     per-innings Highest Score and Best Bowling Figures boards, which should rank
     individual performances rather than collapse each player to a single best.
     """
-    for _match, lines in match_scorecards(session, tournament_id, stage_id=stage_id):
+    for _match, lines in match_scorecards(session, tournament_id, stage_id=stage_id, short=True):
         yield from lines
 
 
@@ -2602,6 +2608,20 @@ def batting_average(row):
     return (row.bat_runs or 0) / outs
 
 
+def _most_runs(row):
+    return (row.bat_runs or 0, row.bat_sixes or 0)
+
+
+def _most_wickets(row):
+    return (row.bowl_wickets or 0, -(row.bowl_runs or 0))
+
+
+def cap_holders(session, tournament_id):
+    """``(top run scorer, top wicket taker)`` as in ``stat_leaders``, from one small question."""
+    rows = _stat_rows(session, tournament_id)
+    return max(rows, key=_most_runs, default=None), max(rows, key=_most_wickets, default=None)
+
+
 def stat_leaders(session, tournament_id, limit=10, *, stage_id=None):
     """Return a dict of leaderboard lists for the dashboard."""
     from services import tournament_mvp  # imported here: it imports this module
@@ -2640,8 +2660,8 @@ def stat_leaders(session, tournament_id, limit=10, *, stage_id=None):
                            key=lambda r: (r.hundreds, r.fifties), reverse=True)[:limit]
 
     return {
-        "most_runs": top(lambda r: (r.bat_runs or 0, r.bat_sixes or 0)),
-        "most_wickets": top(lambda r: (r.bowl_wickets or 0, -(r.bowl_runs or 0))),
+        "most_runs": top(_most_runs),
+        "most_wickets": top(_most_wickets),
         "most_sixes": top(lambda r: (r.bat_sixes or 0)),
         "most_fours": top(lambda r: (r.bat_fours or 0)),
         "most_fifties": most_fifties,

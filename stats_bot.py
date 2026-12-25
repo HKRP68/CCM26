@@ -223,6 +223,12 @@ def _get_ready(app, memory):
         except Exception as exc:
             logger.warning("The main pages could not be prepared (%s).", type(exc).__name__)
         memory.listeners.append(app.warm)
+        try:
+            from handlers.stats_commands import warm
+            warm()
+            logger.info("Player and season figures ready.")
+        except Exception as exc:
+            logger.warning("Player and season figures could not be prepared (%s).", type(exc).__name__)
     _warm_pictures()
 
 

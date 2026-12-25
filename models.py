@@ -6,7 +6,7 @@ from sqlalchemy import (
     JSON, LargeBinary, Text, UniqueConstraint, case, func, text
 )
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import deferred, relationship
 from config import LEGACY_TOURNAMENT_SEASON
 from database import Base
 from services.auction_roles import BATTING_ALIASES, BATTING_ROLE, canonical_role
@@ -3917,7 +3917,8 @@ class StatsSeason(Base):
     # Completed fixture evidence for franchise rivalries after team deletion.
     franchise_results_json = Column(Text, nullable=True)
     # Per-match results, pitches and verified delivery splits for player stats.
-    player_match_stats_json = Column(Text, nullable=True)
+    # A megabyte or more, so it is read only when somebody asks for it.
+    player_match_stats_json = deferred(Column(Text, nullable=True))
 
     players = relationship("StatsSeasonPlayer", back_populates="season",
                            cascade="all, delete-orphan")
@@ -6358,7 +6359,8 @@ class LeagueRecordConfig(Base):
     min_bat_balls = Column(Integer, nullable=False, default=100)
     min_bowl_balls = Column(Integer, nullable=False, default=60)
     alerts_enabled = Column(Boolean, nullable=False, default=True)
-    archive_json = Column(Text, nullable=True)
+    # Megabytes for a whole season, so it is read only when somebody asks for it.
+    archive_json = deferred(Column(Text, nullable=True))
     standings_json = Column(Text, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

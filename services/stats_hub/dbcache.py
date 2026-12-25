@@ -28,14 +28,20 @@ logger = logging.getLogger(__name__)
 
 CHECK_SECONDS = 4       # how often the write counts are looked up while in use
 IDLE_SECONDS = 90       # without a reader for this long, the lookups stop
-MAX_AGE = 600           # nothing is kept longer, whatever the counts say
+MAX_AGE = 6 * 3600      # nothing is kept longer, whatever the counts say
 # Written to all the time for reasons that rarely show in an answer.
 SOFT = {"users": 120}
 # Live scores: PostgreSQL may report a write a few seconds late.
 LIVE = {"match_state": 4}
-MAX_BYTES, MAX_ENTRY = 48 << 20, 16 << 20
+MAX_BYTES, MAX_ENTRY = 32 << 20, 16 << 20
 MAX_PICTURE = 256 << 10  # pictures have their own cache
 HOT_SECONDS, HOT_ENTRIES = 600, 300
+# Columns of a hundred kilobytes and more. An answer holds a marker in their
+# place, and the text is fetched once for each version of its row. One finished
+# match then costs one scorecard, not every scorecard of the tournament again.
+BIG = {"tournament_matches.scorecard_json": "id", "league_record_configs.archive_json": "season_id",
+       "stats_seasons.player_match_stats_json": "id"}
+MAX_TEXT = 64 << 20
 
 _VOLATILE = re.compile(r"\b((?:insert|update|delete)\b|now\(|current_timestamp|random\(|nextval|current_date|for share|set_config|version\(|pg_\w+|advisory\w*)", re.I)
 _SEEN = ContextVar("stats_tables_read", default=None)
@@ -60,6 +66,27 @@ def watching():
 def _plain(statement):
     head = statement.lstrip()[:6].upper()
     return head.startswith(("SELECT", "WITH")) and not _VOLATILE.search(statement)
+
+
+_BIG = re.compile(r"\b(" + "|".join(map(re.escape, BIG)) + r") AS (\w+)")
+_WHOLE = re.compile(r"\b(?:distinct|union|intersect|except|group by|\(\s*select)\b", re.I)
+
+
+@lru_cache(maxsize=4096)
+def _marked(statement):
+    """``(statement asking for markers, {column label: big column})``."""
+    if _WHOLE.search(statement):
+        return statement, {}
+    head, where, rest = statement.partition(" \nFROM ")
+    found = {label: column for column, label in _BIG.findall(head)}
+    if not where or not found:
+        return statement, {}
+
+    def marker(match):
+        column, label = match.groups()
+        table = column.split(".")[0]
+        return f"CASE WHEN {column} IS NULL THEN NULL ELSE {table}.{BIG[column]}::text || ':' || {table}.xmin::text END AS {label}"
+    return _BIG.sub(marker, head) + where + rest, found
 
 
 @lru_cache(maxsize=4096)
@@ -149,7 +176,7 @@ ACTIVE = None
 
 
 class _Answer:
-    __slots__ = ("rows", "description", "tables", "tag", "made", "used", "size", "ask")
+    __slots__ = ("rows", "description", "tables", "tag", "made", "used", "size", "ask", "big")
 
 
 class Memory:
@@ -159,6 +186,8 @@ class Memory:
         self.reads, self._ask_counts = reads, counts or self._postgres_counts
         self.lock, self.checking = threading.RLock(), threading.Lock()
         self.answers, self.size = OrderedDict(), 0
+        self.texts, self.text_size = OrderedDict(), 0
+        self.versions = reads.dialect.name == "postgresql"  # a row there tells which version it is
         self.tables, self.known, self.checked, self.read_at = {}, frozenset(), 0.0, 0.0
         self.trips = self.hits = 0
         self.awake, self.closed, self.thread = threading.Event(), False, None
@@ -185,6 +214,44 @@ class Memory:
                     raise
             finally:
                 held.close()
+
+    def _with_texts(self, held):
+        """The rows with the long texts where their markers are."""
+        if not held.big:
+            return held.rows
+        found, wanted = {}, {}
+        with self.lock:
+            for at, column in held.big.items():
+                for row in held.rows:
+                    if row[at] is None or (column, row[at]) in found:
+                        continue
+                    ident, _colon, version = row[at].partition(":")
+                    text = self.texts.get((column, ident))
+                    if text is not None and text[0] == version:
+                        self.texts.move_to_end((column, ident))
+                        found[column, row[at]] = text[1]
+                    else:
+                        wanted.setdefault(column, {})[ident] = row[at]
+        for column, idents in wanted.items():
+            table, key = column.split(".")[0], BIG[column]
+            rows, _what = self.fetch(f"SELECT {key}::text, xmin::text, {column} FROM {table} WHERE {key} = ANY(%s)", (([int(i) for i in idents],),))
+            with self.lock:
+                for ident, version, text in rows:
+                    # A row written since then has a newer text; its new write count comes with the next check.
+                    found[column, idents[ident]] = text
+                    old = self.texts.pop((column, ident), None)
+                    self.texts[column, ident] = (version, text)
+                    self.text_size += len(text or "") - (len(old[1] or "") if old else 0)
+                while self.text_size > MAX_TEXT and len(self.texts) > 1:
+                    self.text_size -= len(self.texts.popitem(last=False)[1][1] or "")
+        rows = []
+        for row in held.rows:
+            row = list(row)
+            for at, column in held.big.items():
+                if row[at] is not None:
+                    row[at] = found.get((column, row[at]))
+            rows.append(tuple(row))
+        return rows
 
     def _postgres_counts(self):
         rows, _what = self.fetch(COUNTS, ())
@@ -258,7 +325,9 @@ class Memory:
             tag = self.tag(tables)
         made = _Answer()
         made.tables, made.tag, made.made, made.ask = tables, tag, time.monotonic(), (statement, args)
-        made.rows, made.description = self.fetch(statement, args)
+        asked, big = _marked(statement) if self.versions else (statement, {})
+        made.rows, made.description = self.fetch(asked, args)
+        made.big = {at: big[column[0]] for at, column in enumerate(made.description) if column[0] in big} if big else None
         made.used = used or time.monotonic()
         made.size, pictures = _weigh(made.rows)
         if made.size <= MAX_ENTRY and pictures <= MAX_PICTURE:
@@ -338,7 +407,7 @@ class _Cursor:
         link = self.connection
         if link.real is None and _plain(statement):
             held = link.memory.read(statement, args)
-            self._rows, self._at, self._real = held.rows, 0, None
+            self._rows, self._at, self._real = link.memory._with_texts(held), 0, None
             self.description, self.rowcount = held.description, len(held.rows)
             return
         self._write().execute(statement, *args)

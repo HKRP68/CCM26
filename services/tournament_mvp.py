@@ -220,7 +220,7 @@ def mvp_rows(session, tournament_id, *, stage_id=None):
     agg = {}
     name_cache = {}
 
-    for match, lines in ts.match_scorecards(session, tournament_id, stage_id=stage_id):
+    for match, lines in ts.match_scorecards(session, tournament_id, stage_id=stage_id, short=True):
         side_of = _side_resolver(session, match, name_cache)
         scored = []
         for line in lines:

@@ -16,7 +16,9 @@ On Render's free plan a service sleeps after 15 minutes without web visits, and 
 
 ### Speed
 
-Stats HQ keeps what it has read in memory. Every four seconds, while someone is using it, it asks the database which tables changed, and reads only those again. So a new result shows within a few seconds (occasionally about ten), and screens that didn't change cost nothing. The first visit after a start or a sleep still has to read everything once: allow a few seconds, more on Render's free plan, which has very little processor time. The log says `Main pages ready.` when that is done.
+Stats HQ keeps what it has read in memory. Every four seconds, while someone is using it, it asks the database which tables changed, and reads only those again. So a new result shows within a few seconds (occasionally about ten), and screens that didn't change cost nothing. The first visit after a start or a sleep still has to read everything once: allow a few seconds, more on Render's free plan, which has very little processor time. The log says `Main pages ready.`, and then `Player and season figures ready.`, when that is done.
+
+A finished match is opened once. What is kept is its scorecard without the ball-by-ball rows, so `/seasons`, `/statstour` and the records only add figures up.
 
 If a picture takes longer than about half a second to draw, the bot sends the text at once and adds the picture to the same message.
 
@@ -79,7 +81,7 @@ Commands that play a match, run a draft or change a tournament stay in the main 
 
 ### Pictures
 
-Answers with figures come with a picture. It uses the tournament's own special graphics if it has them, and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
+Answers with figures come with a picture, except `/statstour` and `/seasons`, which are sent as text at once. It uses the tournament's own special graphics if it has them, and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
 
 ## The Mini App
 
