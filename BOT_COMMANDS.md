@@ -299,11 +299,11 @@ Use commas to compare values within a filter and pipes to combine filters. Both 
 | `/botmatch` | `/spectate` | Spectate a bot-versus-bot match |
 | `/pbo` | `/bowlout` | Start a standalone player bowl-out |
 | `/superover` | `/pso` | Unranked Super Over against a friend: tag/reply to invite, choose 3 batters and 1 bowler from your Playing XI. No ranked points, regular rewards or career stats. `/superover cancel` ends it without a fine |
-| `/impact` | `/ip` | Open the Impact Player picker mid-match (IPL rule: an overseas ✈️ sub only while your XI is under the overseas cap) |
+| `/impact` | `/ip` | Open the Impact Player picker mid-match (IPL rule: an overseas ✈️ sub only while your XI is under the overseas cap). ISPL has it too; Tests don't |
 | `/concussion` | `/medicalsub` | Reopen a tournament medical pause; choose one legal like-for-like reserve per team per match, separate from Impact Player |
-| `/resume` | `/r` | Resume your active match if the buttons disappear — works exactly like `/rcl` (incl. `/resume <MatchId>`) |
-| `/rcl` | `/resumecl` | Resume a stuck Challenge League, Lets Play, Live Event or 3-Team Cricket match. Use `/rcl <MatchId>` for a regular match or pass the Live Event match token. Regular matches have a five-second resume cooldown. |
-| `/pause` | `/pausematch` | Pause a live Challenge League / Lets Play match (tournament fixtures too) and save it exactly where it is — the chat is free and nobody is on the clock ⏸️ |
+| `/resume` | `/r` | Resume your active match if the buttons disappear — works exactly like `/rcl` (incl. `/resume <MatchId>`). If the match was paused, it continues it |
+| `/rcl` | `/resumecl` | Resume a stuck Challenge League, Lets Play, ISPL, Test, Live Event or 3-Team Cricket match. Use `/rcl <MatchId>` for a regular match or pass the Live Event match token. Regular matches have a five-second resume cooldown. |
+| `/pause` | `/pausematch` | Pause a live Challenge League, Lets Play, ISPL or Test match (tournament fixtures too, but not the Test Grand Final) and save it exactly where it is — the chat is free and nobody is on the clock ⏸️ |
 | `/continue` | `/unpause` | Carry on a saved match from the very ball it stopped on — `/continue <MatchId>`, in any group; the other captain taps ✅ Ready first (a bot match resumes at once) |
 | `/saved` | `/savedmatches` | Your paused, cleared, timed-out and forfeited matches. ODI Approach pauses after three unanswered inactivity warnings. Forfeits are marked admin restore only. |
 | `/restorematch #123` | — | Bot admins can continue a saved forfeit from its stopped position. Play resumes in the original chat or Mini App under a new unranked match ID. The original match holds the official result and any fines. |

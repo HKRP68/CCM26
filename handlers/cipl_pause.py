@@ -1,6 +1,7 @@
 """Pause, save and resume over-by-over matches; move them to the Mini App.
 
-Commands (Challenge League — tournament fixtures included — and Lets Play):
+Commands (Challenge League — tournament fixtures included — Lets Play, ISPL
+and, except for the last two, Tests):
 
 * ``/pause`` — a captain parks the live match in this chat. It is saved exactly
   as it stands (the score, the over in progress, whose pick it is) and the chat
@@ -55,6 +56,12 @@ def _is_admin(tg_id):
         return False
 
 
+def _tests():
+    # Also imports cipl_play.
+    from handlers import mtest_play
+    return mtest_play
+
+
 def _mention(tg_id, name):
     return f'<a href="tg://user?id={int(tg_id)}">{html.escape(str(name))}</a>'
 
@@ -64,7 +71,23 @@ def _name_for(state, tg_id):
     return names.get(str(tg_id)) or "Player"
 
 
+def _playable(state):
+    """A live match these commands know how to save."""
+    if svc.is_test(state):
+        return svc.is_saveable(state)
+    return _cp().is_cipl_state(state)
+
+
+def _captain_uid(state, tg_id):
+    """The DB user id of the side this Telegram user captains, or None."""
+    if svc.is_test(state):
+        return next((uid for uid, tg in svc.participants(state) if tg == tg_id), None)
+    return _cp()._user_id_for_tg(state, tg_id)
+
+
 def _captain_tgs(state):
+    if svc.is_test(state):
+        return {tg for _uid, tg in svc.participants(state)}
     return {t for t in (state.get("bat_user_tg"), state.get("bowl_user_tg"))
             if t is not None}
 
@@ -129,6 +152,11 @@ async def park_match(context, mid, state, reason, *, by_user_id=None,
         logger.exception("parking the Match row of %s failed; leaving it live", mid)
         return None
 
+    if svc.is_test(state):
+        await _tests().put_away(context, mid, state)
+        cleanup_state(context, mid)
+        release_match_lock(mid)
+        return row
     cp._cancel_timer(context, mid)
     try:
         await cp._clear_action_reminder(context, state)
@@ -245,8 +273,15 @@ def saves_on_timeout(state):
 # /pause
 # ════════════════════════════════════════════════════════════════════
 
+NO_LIVE_MATCH = ("❌ No live Challenge League, Lets Play, ISPL or Test match in this chat.\n"
+                 "Your saved matches: /saved")
+
+
 async def _find_live(context, update):
-    """(mid, state) of the match a command is about, or (None, reason)."""
+    """(mid, state) of the match a command is about, or (None, reason).
+
+    The state may be a Test's: see ``svc.is_test``.
+    """
     cp = _cp()
     chat = update.effective_chat
     args = list(getattr(context, "args", None) or [])
@@ -255,14 +290,20 @@ async def _find_live(context, update):
         if mid is None:
             return None, "ℹ️ Usage: the command alone, or with a match id."
         state = await cp._gs(context, mid)
-        if not cp.is_cipl_state(state):
-            return None, f"❌ Match #{mid} isn't a live Challenge League or Lets Play match."
+        if not _playable(state):
+            return None, (f"❌ Match #{mid} isn't a live Challenge League, Lets Play, "
+                          "ISPL or Test match.")
         return mid, state
     mid, state = await cp._find_cipl_match_in_chat(context, chat.id)
-    if mid is None:
-        return None, ("❌ No live Challenge League or Lets Play match in this chat.\n"
-                      "Your saved matches: /saved")
-    return mid, state
+    if mid is not None:
+        return mid, state
+    try:
+        mid = await _tests().match_in_chat(chat.id)
+        state = await cp._gs(context, mid) if mid is not None else None
+    except Exception:
+        logger.exception("could not look for a Test in chat %s", chat.id)
+        state = None
+    return (mid, state) if _playable(state) else (None, NO_LIVE_MATCH)
 
 
 async def _acquire(mid):
@@ -296,6 +337,10 @@ async def pause_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if state.get("chat_id") != update.effective_chat.id:
         await msg.reply_text("❌ Use /pause in the group where the match is running.")
         return
+    if state.get("mtc_final"):
+        # Its deadline keeps running, and an unplayed final goes to the leader.
+        await msg.reply_text("👑 The Grand Final can't be paused. Play it to the end!")
+        return
     if cp._super_over_active(context, mid):
         await msg.reply_text("🔥 A Super Over is on — it can't be paused. Finish it!")
         return
@@ -308,7 +353,7 @@ async def pause_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     action_id = None
     try:
         state = await cp._gs(context, mid)
-        if not cp.is_cipl_state(state):
+        if not _playable(state):
             await msg.reply_text("🏁 That match has already finished.")
             return
         if await cp._get_next_action(context, mid) == A_COMPLETED:
@@ -328,7 +373,7 @@ async def pause_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except control.ControlDenied as exc:
             await msg.reply_text(str(exc))
             return
-        by_uid = cp._user_id_for_tg(state, user.id)
+        by_uid = _captain_uid(state, user.id)
         row = await park_match(context, mid, state, svc.REASON_PAUSED,
                                by_user_id=by_uid, control_action_id=action_id)
     finally:
@@ -401,6 +446,32 @@ async def saved_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = await asyncio.to_thread(svc.list_saved, user.id)
     text, kb = _saved_list_view(rows)
     await msg.reply_text(text, parse_mode="HTML", reply_markup=kb)
+
+
+async def is_waiting(token):
+    """Is this typed match id a saved match, ready to continue?"""
+    mid = _cp()._parse_match_id(str(token))
+    if mid is None:
+        return False
+    try:
+        row = await asyncio.to_thread(svc.get_saved, mid)
+    except Exception:
+        logger.exception("could not look up saved match %s", mid)
+        return False
+    return bool(row and row.get("status") == svc.ST_SAVED)
+
+
+async def has_waiting(user, chat_id):
+    """Did this captain leave a match saved in this chat?"""
+    if user is None:
+        return False
+    try:
+        rows = await asyncio.to_thread(svc.list_saved, user.id)
+    except Exception:
+        logger.exception("could not list the saved matches of %s", user.id)
+        return False
+    return any(r.get("chat_id") == chat_id and r.get("reason") != svc.REASON_FORFEIT
+               for r in rows)
 
 
 async def continue_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -624,6 +695,9 @@ async def do_resume(context, mid, chat_id, by_tg=None):
         state = svc.clean_state(state)
         state["chat_id"] = chat_id
         state["is_private"] = chat_id > 0
+        test = svc.is_test(state)
+        if test and state.get("view"):      # the innings posts to the chat it knows
+            state["view"].update(chat_id=chat_id, is_private=chat_id > 0)
         state["prompt_delivered"] = False
         state["resumed_count"] = int(state.get("resumed_count") or 0) + 1
         next_action = (row or {}).get("next_action") or A_PICK_CIPL_BOWLER
@@ -649,6 +723,9 @@ async def do_resume(context, mid, chat_id, by_tg=None):
         context.bot_data.pop(f"{_REQ_PREFIX}{mid}", None)
         await asyncio.to_thread(svc.finish_claim, mid)
         state = await cp._gs(context, mid) or state
+        if test:
+            await _tests().reopen(context, mid, state)
+            return None
 
         # A fresh card for the chat: where the match stands and, in a Mini
         # App match, the button to play it.
@@ -796,7 +873,7 @@ async def saved_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         uid = None
         state = _saved_state(row)
         try:
-            uid = _cp()._user_id_for_tg(state, user.id)
+            uid = _captain_uid(state, user.id)
         except Exception:
             pass
         ok = await asyncio.to_thread(svc.discard, mid, uid)
@@ -830,6 +907,10 @@ async def _switch_mode(update, context, mode):
         if await handle_match_command(update, context, mode, auto=True):
             return
         await msg.reply_text(state, parse_mode="HTML")
+        return
+    if svc.is_test(state):
+        await msg.reply_text("🏏 A Test is played with the chat buttons. Tap 📊 View Match "
+                             "to follow the scorecard in the Mini App.")
         return
     if user.id not in _captain_tgs(state) and not _is_admin(user.id):
         await msg.reply_text("❌ Only the two captains in this match can move it.")

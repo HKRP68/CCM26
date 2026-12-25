@@ -105,7 +105,7 @@ async def announce(context, state):
               f"• Lead by {f['follow_on']} after the first innings and you may enforce the "
               "follow-on.",
               "• Out of time is a <b>draw</b>, whoever is ahead. Declare early enough to win.",
-              "", "/declare · close your innings   /rcl · bring back the buttons"]
+              "", shell.HELP_LINE]
     await shell._say(context, state, "\n".join(lines))
 
 

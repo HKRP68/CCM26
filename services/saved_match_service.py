@@ -1,7 +1,8 @@
 """Saved match positions for player continuation and admin restoration.
 
-A Challenge League / Lets Play match (``handlers.cipl_play``) lives in the
-``match_state`` table while it is being played. When it stops before a result
+A Challenge League / Lets Play / ISPL match (``handlers.cipl_play``) or a Test
+(``handlers.mtest_play``) lives in the ``match_state`` table while it is being
+played. When it stops before a result
 — ``/pause``, ``/clearmatches``, ``/removematch``, or a tournament match's idle
 timeout — this module keeps a copy in ``saved_matches`` so it can be continued:
 
@@ -53,6 +54,10 @@ ST_VOID = "void"              # can never be resumed (fixture played, tour over�
 TRANSIENT_KEYS = ("action_msg_id", "action_remind_msg_id", "over_msg_ids",
                   "pinned_msg_id", "prompt_delivered", "odi_idle_warning", "cipl_turn_id")
 
+# The same for a Test, plus its turn clock: a resumed captain gets a full one, and
+# a draw offered before the break has to be offered again.
+TEST_TRANSIENT_KEYS = TRANSIENT_KEYS + ("turn", "turn_at", "reminded", "unshown", "offer")
+
 # Match.status values a revived match must not be sitting in.
 _LIVE_STATUSES = ("pending", "accepted", "toss", "selecting", "playing",
                   "active", "in_progress")
@@ -63,6 +68,13 @@ def _session():
     return get_session()
 
 
+def is_test(state):
+    """A Test (/mtest, /test and their league twins) keeps its two sides in
+    ``teams`` and the innings being played in ``view``."""
+    from services.mtest_rules import MODE
+    return isinstance(state, dict) and state.get("mode") == MODE
+
+
 def is_saveable(state, next_action=None):
     """Can this state be saved and picked up again later?
 
@@ -70,6 +82,8 @@ def is_saveable(state, next_action=None):
     result already paid out means there is nothing left to resume.
     """
     from services.match_state_store import A_COMPLETED
+    if is_test(state):
+        return not state.get("result") and next_action != A_COMPLETED
     if not isinstance(state, dict) or state.get("mode") != "cipl_approach":
         return False
     if next_action == A_COMPLETED or state.get("result_finalized"):
@@ -83,6 +97,8 @@ def participants(state):
     In the first innings the batting side is the one that won or lost the toss;
     it doesn't matter which is which here, only that both are listed.
     """
+    if is_test(state):
+        return [(t["user_id"], t["user_tg"]) for t in state["teams"]]
     from services.match_handover import controller_uid
     return [(controller_uid(state, state.get(f"{side}_team_id")),
              state.get(f"{side}_user_tg")) for side in ("bat", "bowl")]
@@ -102,8 +118,11 @@ def describe(state):
     """One line naming the match and where it stands.
 
     ``RCB 87/3 (11.0 ov) vs CSK · 1st innings`` — or, in a chase,
-    ``CSK 120/4 (15.2 ov) vs RCB · need 41``.
+    ``CSK 120/4 (15.2 ov) vs RCB · need 41``. A Test gives every innings:
+    ``ALP 151 & 34/2 (6.0 ov) vs BET 120 · ALP lead by 65``.
     """
+    if is_test(state):
+        return _describe_test(state)
     try:
         from services import cipl_match as cm
         bat = str(state.get("bat_team_name") or "Batting side")
@@ -128,11 +147,29 @@ def describe(state):
                 f"{state.get('bowl_team_name', 'Team')}")
 
 
+def _describe_test(state):
+    from services import cipl_match as cm, mtest_match as M, mtest_scorecard
+    sides = []
+    for idx, team in enumerate(state["teams"]):
+        scores = [mtest_scorecard.score_text(i) for i in M.innings_played(state)
+                  if i["bat"] == idx]
+        view = state.get("view")
+        if view and M.batting_idx(state) == idx:
+            scores.append(f"{view['total_runs']}/{view['total_wickets']} "
+                          f"({cm.format_overs(view)} ov)")
+        sides.append(f"{team['name']} {' & '.join(scores)}".rstrip())
+    return f"{sides[0]} vs {sides[1]} · {M.situation(state)}"
+
+
 def clean_state(state):
     """A copy of ``state`` without the chat plumbing of the moment it stopped."""
-    out = dict(state)
-    for key in TRANSIENT_KEYS:
-        out.pop(key, None)
+    def without(source, keys):
+        return {k: v for k, v in source.items() if k not in keys}
+    if not is_test(state):
+        return without(state, TRANSIENT_KEYS)
+    out = without(state, TEST_TRANSIENT_KEYS)
+    if out.get("view"):         # its messages are tracked on the innings itself
+        out["view"] = without(out["view"], TRANSIENT_KEYS)
     return out
 
 

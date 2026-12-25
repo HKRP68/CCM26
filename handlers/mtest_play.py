@@ -53,6 +53,8 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+HELP_LINE = ("/declare · close your innings   /rcl · bring back the buttons\n"
+             "/pause · save it for later   /continue · pick it up again")
 #: Seconds until a question that never reached the chat is asked again.
 ASK_AGAIN = (3, 10, 30, 60)
 #: A result that did not save is tried again, waiting twice as long each time.
@@ -250,7 +252,7 @@ async def announce(context, state):
               "• Confidence, rhythm and stamina 🔋 move with every ball. Rest your quicks.",
               "• Falling short in the last innings loses. To save the match, tap "
               "<b>Play for the draw</b> in time and survive.",
-              "", "/declare · close your innings   /rcl · bring back the buttons"]
+              "", HELP_LINE]
     await _say(context, state, "\n".join(lines))
 
 
@@ -351,6 +353,30 @@ async def _lift_prompt(context, state):
         return
     tracked["action_msg_id"] = None
     tracked["over_msg_ids"] = [m for m in tracked.get("over_msg_ids") or [] if m != prompt]
+
+
+async def put_away(context, mid, state):
+    """Clear a paused match out of the chat: its clock, its buttons, its notices."""
+    _cancel_clock(context, mid)
+    context.bot_data.pop(f"mtx_confirm_{mid}", None)
+    tracked = _message_owner(state)
+    stale = [tracked.get("action_msg_id"), *(tracked.get("over_msg_ids") or [])]
+    for message_id in dict.fromkeys(m for m in stale if m):
+        try:
+            await context.bot.delete_message(state["chat_id"], message_id)
+        except Exception:
+            logger.debug("mtest: could not tidy a paused match", exc_info=True)
+
+
+async def reopen(context, mid, state, headline="▶️ <b>Match resumed</b>"):
+    """Say where a match stands and ask its question again. Call with the lock held."""
+    state.pop("turn", None)                         # nobody is late for a match just back
+    await _lift_prompt(context, state)
+    await _say(context, state, "\n".join([
+        f"{headline} · {R.spec(state['fmt'])['label']} #{mid}", "", scoreboard(state),
+        html.escape(M.situation(state)), "",
+        "<i>Need a break? /pause saves it again.</i>"]))
+    return await _restore(context, mid, state)
 
 
 async def _break(context, mid, state):
