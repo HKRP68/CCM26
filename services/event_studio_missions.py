@@ -216,11 +216,13 @@ def validate_events(config):
 def event_progress(config, team, rows):
     """rows: official (game, result) pairs in calendar order, including unplayed games."""
     personal = [(g,r) for g,r in rows if team in (g.home,g.away)]
+    # A playoff whose teams are not known yet may still become this team's match.
+    undecided = any(r is None and g.home is None for g,r in rows)
     # A missing/failed/forfeited fixture breaks a streak. AI-v-AI results are ignored.
     wins, scheduled, runs, wickets = set(), set(), Counter(), Counter()
     streak = best = centuries = sixes = perfect = team_runs = 0
     fifties = set()
-    undefeated = bool(personal)
+    undefeated = bool(personal) and not undecided
     for game, result in personal:
         opponent = game.away if game.home == team else game.home
         scheduled.add(opponent)

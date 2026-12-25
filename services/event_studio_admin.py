@@ -388,13 +388,24 @@ def install(app, login_required, csrf_exempt, webapp_auth):
                     event_goals = json.loads(form.get("event_missions") or "[]")
                 except (json.JSONDecodeError, RecursionError) as exc:
                     raise ValueError("Check the event missions JSON.") from exc
+                slug = "tour-" + token_hex(6)
+                if form.get("submission"):
+                    # The same form sent again means the first answer was lost: open that draft.
+                    sent = sorted((key, value) for key, value in form.items(multi=True) if key != "csrf_token")
+                    order = form.getlist("order")
+                    slug = "tour-" + studio.digest({"form": sent, "order": order, "actor": _actor()})[:20]
+                    saved = db.scalar(select(StudioEvent).filter_by(slug=slug))
+                    if saved is not None and saved.status != deletion.DELETED:
+                        return {"url": url_for("admin_event_studio_detail", event_id=saved.id, step="publish")}
+                    if saved is not None:
+                        slug = "tour-" + token_hex(6)
                 config = prepare(studio.defaults(), copied, form.getlist("order"), form.get("mode"),
                                  form.get("schedule", ""), form.get("format"), difficulty=form.get("difficulty"),
                                  cards=cards, event_goals=event_goals)
                 config = studio.generate(studio.normalize(config), "schedule")
                 if len(json.dumps(config)) > MAX_CONFIG:
                     raise ValueError("Tour exceeds the editor size limit. Try fewer matches.")
-                event = studio.create(db, form.get("name"), "tour-" + token_hex(6), _actor(), config)
+                event = studio.create(db, form.get("name"), slug, _actor(), config)
                 target = url_for("admin_event_studio_detail", event_id=event.id, step="publish")
                 db.commit()
                 return {"url": target}

@@ -1,3 +1,34 @@
+## 2026-12-25 — Fixes for review findings on the last 20 merged PRs (COMPLETE on the branch, not on `main`)
+
+**Asked for:** "Watch last 20 merged PRs and fix all the bugs they mentioned". Read: #665, #666, #669, #672-#688. Only #665, #666, #669, #684 and #685 have review findings; on the others the review bots did not run or found nothing.
+
+**Already fixed before this session:** all of #684 and #685 (the last two in #687), and from #666 the team-specific goals, mission rewards and first preview fix.
+
+**Completed**
+- #666 Quick Tour (`services/event_quick_tour.py`, `services/event_studio_admin.py`, `static/js/event_quick_tour.js`): fully dated schedules get their rounds by date; partly dated ones out of order are refused; a year-9999 date is an error message, not a 500; team order is only locked by JSON in JSON mode; the preview counts only lists; sending the same form twice opens the first draft (the slug comes from the form and a per-page token).
+- #666 missions (`event_studio_missions.py`, `event_studio_play.py`): `undefeated` waits until no playoff is undecided, and is paid when the playoffs go ahead without the team.
+- #666 `record_telemetry.phase`: personal campaigns (`official_event`) use the engine's phases, so an ODI powerplay is 10 overs. T20 death overs there are now the engine's 4, not 5. Matches in progress keep the phases already recorded.
+- #666 `handlers/event_onboarding.py` (welcome shows the team's own goal), `static/js/events_hub.js` (a mission without a reward no longer breaks the page).
+- #669 (`services/rewind/prizes.py`, `views.py`, `services/user_reset_service.py`, `docs/CMU_REWIND_2026.md`): the freeze closes unfinished games, so a late turn is either ranked or refused; packs and winners are locked while granting; Reset User locks the account first; pending prizes are no longer called awarded; the rule for winners banned after the freeze is documented.
+- #665 `handlers/cipl_play.py`: a settled match gets its missing final scorecard before its live state is cleared. If saving fails, the state is kept.
+
+**Not changed, on purpose**
+- #666: a ball picked before a fixture's hard end still counts if it finishes just after. Older behaviour, and fairer to the player.
+- #666: an older build cannot score new missions. Do not roll back while a mission campaign is live.
+- #669: `/notifications off` in the instant between the last check and the send. The check already runs right before sending.
+- #669: a restart between reserving and sending loses that one reminder. The reviewer called fixing it a poor tradeoff.
+
+**Tests**
+- 116 related files, one process each, 4 at a time (`python -m pytest -q --asyncio-mode=auto <file>`): the same 31 failures on `b357905` and on this branch; 2,558 passed before, 2,569 now (11 new tests). The new tests fail on the old code.
+- PostgreSQL 16, real concurrent transactions: late turn (two ways), reset against grant and pack rename against grant all go wrong on `b357905` and right here.
+- Browser: the Quick Tour form, old against new.
+- Not run: the other test files, real Telegram, the live database.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known bugs:** the 31 failures above are older than this work (among them `test_innings_break_messages` 5, `test_approach_miniapp_play` 4, `test_match_summary_delivery` 4, `test_super_over` 4). They were not investigated.
+
+**Exact next step:** the owner merges before 00:05 IST on 1 January 2027, when the Rewind prizes freeze. Then go through the 31 older failures, starting with `tests/test_super_over.py`.
+
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 
 **Asked for:** "take features from current /cricinfo (main bot) into the new stats bot".

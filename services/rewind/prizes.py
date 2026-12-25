@@ -67,6 +67,12 @@ def settle(db, now):
     db.execute(update(Settlement).where(Settlement.id == 1)
                .values(frozen_at=Settlement.frozen_at))
     if created:
+        # Close every unfinished game first. A turn already being saved either
+        # commits before this update returns and is ranked below, or loses its
+        # revision check and is refused; it can never land after the freeze.
+        db.execute(update(Game).where(Game.status != "done")
+                   .values(revision=Game.revision + 1)
+                   .execution_options(synchronize_session=False))
         for i, row in enumerate(standings(db), 1):
             db.add(Prize(rank=i, tg=row.tg, name=row.name, wins=row.wins,
                          target=row.target, pack_name=pack_name(i)))
@@ -76,7 +82,10 @@ def settle(db, now):
     if not pending:
         return []
     catalogue = {}
-    for p in pack_service.list_packs(db, only_active=True):
+    # Locked until commit, so a pack cannot be renamed, switched off or deleted
+    # between matching its name and granting it.
+    for p in db.scalars(select(Pack).where(Pack.is_active.is_(True)).order_by(Pack.id)
+                        .with_for_update(read=True)):
         catalogue.setdefault(p.name.strip().casefold(), []).append(p)
     paid = []
     for prize in pending:
@@ -88,8 +97,11 @@ def settle(db, now):
             continue
         account = db.scalar(select(User).where(User.telegram_id == prize.tg,
                                                User.is_banned.is_(False),
-                                               User.needs_debut.isnot(True)))
+                                               User.needs_debut.isnot(True))
+                            .with_for_update().execution_options(populate_existing=True))
         if not account:
+            # Banned or reset after the freeze: the prize waits for the captain
+            # to be unbanned or to /debut again. It never moves to another rank.
             continue
         inv = pack_service.grant_pack(db, account.id, choices[0].id, source="rewind_2026")
         db.flush()

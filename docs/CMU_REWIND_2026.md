@@ -90,7 +90,9 @@ failures wait for the next normal slot. No messages are sent after the event.
 The prize board requires **10/10 completed chapters**. Rank by most wins,
 then highest successfully chased Day 10 target (zero if unsuccessful),
 then earliest completion of all ten chapters. Telegram ID is the stable
-fallback for an exact tie. Banned/reset accounts are ineligible. The Hall
+fallback for an exact tie. Banned/reset accounts are ineligible. A winner
+banned or reset after the freeze keeps the rank; the pack stays pending until
+the ban is lifted or they /debut again, and is never passed on. The Hall
 of Memories stays inclusive; the prize board is separate.
 
 - 1–3: one Ultimate Legend Pack each
