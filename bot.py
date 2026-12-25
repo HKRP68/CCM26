@@ -578,7 +578,7 @@ BOT_MENU_COMMANDS = (
     ("sim", "Simulate a full match instantly"),
     ("endmatch", "Request to end your active match"),
     ("resume", "Resume your active match (same as /rcl) — /resume <MatchId> works too"),
-    ("rcl", "Resume a stuck Challenge League, Lets Play, Live Event or 3TC match"),
+    ("rcl", "Resume a stuck league, Lets Play, ISPL, Test, Live Event or 3TC match"),
     ("letsplay", "/lp: play a user with your own roster, 1-50 overs"),
     ("lpmulti", "Your roster vs a league team, captained by the AI or a friend"),
     ("cmulti", "Multi League: each side picks its own league and team"),

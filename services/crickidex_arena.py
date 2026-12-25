@@ -34,6 +34,7 @@ from services.match_webapp_service import (
 )
 from services.cipl_match import is_hundred as _is_hundred, balls_per_unit
 from services.perf_log import perf_span
+from services.match_outcome import TYPE_MTEST
 from services.bowling_service import get_shot_options
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,7 @@ def _merge_stats(state, innings_filter=None):
             "balls": bs.get("balls", 0),
             "fours": bs.get("fours", 0),
             "sixes": bs.get("sixes", 0),
+            **({"nines": bs["nines"]} if bs.get("nines") else {}),
             "isOut": bool(bs.get("out", False)),
             "retired": bool(bs.get("retired")),
             "hasBatted": bool(bs.get("batted") or bs.get("balls") or bs.get("out")),
@@ -490,6 +492,11 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         state, next_action, event_users, revision = event_checkpoint
     else:
         state = mwa.get_state(match_id)
+        from services import mtest_arena
+        if mtest_arena.is_test(state):
+            return mtest_arena.build(state)
+        if not state and match.match_type == TYPE_MTEST:
+            return mtest_arena.finished(session, match)
         if match.status == "completed":
             # A completed match can have its persisted scorecard but no live cache.
             try:
@@ -690,9 +697,10 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
     _TL_MAP = {
         "🟥": ("W", "wkt"), "↔️": ("wd", "extra"),
         "🄽🄱": ("nb", "extra"), "𓂾": ("lb", "extra"),
+        "🅽🅱": ("nb", "extra"), "🅻🅱": ("lb", "extra"),     # over-by-over matches
         "0️⃣": ("0", "dot"), "1️⃣": ("1", "run"), "2️⃣": ("2", "run"),
         "3️⃣": ("3", "run"), "4️⃣": ("4", "four"), "5️⃣": ("5", "run"),
-        "6️⃣": ("6", "six"),
+        "6️⃣": ("6", "six"), "9️⃣": ("9", "nine"),
     }
     from engine.delivery_extras import extra_kind
     timeline_chips = [
@@ -741,7 +749,10 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         else:
             i1_ov, i1_b = _parse_overs_str(state.get("inn1_overs"))
         extras_fields = ("inn1_wides", "inn1_noballs", "inn1_legbyes")
-        first_extras = sum(int(state[k] or 0) for k in extras_fields) if all(k in state for k in extras_fields) else None
+        # Over-by-over matches keep the total itself; ISPL's 50-50 swing is in it.
+        first_extras = state.get("inn1_extras")
+        if first_extras is None and all(k in state for k in extras_fields):
+            first_extras = sum(int(state[k] or 0) for k in extras_fields)
         innings_arr[0] = {
             "battingId": inn1_bat_tg, "bowlingId": inn1_bowl_tg,
             "runs": state.get("inn1_runs", 0), "wickets": state.get("inn1_wickets", 0),
@@ -768,7 +779,7 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
     lb_type = (last_ball_raw.get("type") or "").lower()
     lb_runs = last_ball_raw.get("runs", 0)
     is_wicket = lb_type == "wicket" or bool(last_ball_raw.get("how"))
-    is_boundary = lb_type in ("four", "six") or lb_runs in (4, 6)
+    is_boundary = lb_type in ("four", "six") or lb_runs in (4, 6, 9)
     last_ball = None
     commentary = []
     if last_ball_raw:
@@ -944,6 +955,9 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         my_role == "batting" and status != "completed"
         and (not is_approach_match(state) or state.get("play_mode") == "app")))
 
+    from services import ispl_rules
+    street_calls = ispl_rules.street_calls(state)       # ISPL only
+
     return {
         "id": str(match_id),
         "type": "pve" if state.get("is_vsbot") else "pvp",
@@ -957,6 +971,7 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         # standard over-based UI.
         "ballFormat": state.get("ball_format") or getattr(match, "ball_format", None) or "T20",
         "isHundred": is_hundred_match,
+        **({"street": street_calls} if street_calls else {}),
         "totalBalls": total_balls,
         "status": status,
         "tossWinnerId": toss_winner_tg,

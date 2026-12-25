@@ -4532,6 +4532,12 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if await handle_match_command(update, context, "recover"):
             return
 
+    # A paused match has no buttons to bring back: /resume <MatchId> continues it.
+    from handlers import cipl_pause
+    if getattr(context, "args", None) and await cipl_pause.is_waiting(context.args[0]):
+        await cipl_pause.continue_handler(update, context)
+        return
+
     try:
         from handlers import cipl_play
     except Exception:
@@ -4586,6 +4592,10 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 continue
 
     if not found_mid:
+        # Nothing live here: a match they paused in this chat.
+        if await cipl_pause.has_waiting(update.effective_user, cid):
+            await cipl_pause.continue_handler(update, context)
+            return
         # Last: the caller's own Live Event fixture, with no id typed. Every
         # in-chat lookup above has already come back empty, so this cannot take
         # a match the chat is actually watching.
@@ -4594,7 +4604,7 @@ async def resume_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         await update.message.reply_text(
             "❌ No active match in this chat to resume.\n"
-            "Paused or cleared a Challenge League / Lets Play match? "
+            "Paused or cleared a Challenge League, Lets Play, ISPL or Test match? "
             "/saved lists them — /continue picks one up.")
         return
 
