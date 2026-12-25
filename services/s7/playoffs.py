@@ -246,8 +246,9 @@ def _after(match_id):
     try:
         fixture = session.query(TournamentMatch).filter_by(match_id=match_id, status="completed", stage="final").first()
         tour = session.get(Tournament, fixture.tournament_id) if fixture is not None else None
-        from services.stats_hub.after_match import handled
-        return champions(session, tour) if tour is not None and not handled(session, tour.id) else None
+        from services.stats_hub.after_match import handled, mark_of
+        made = champions(session, tour) if tour is not None and not handled(session, tour.id) else None
+        return (tour.id, f"hq:champions:{mark_of(fixture)}", *made) if made else None
     finally:
         session.close()
 
@@ -257,4 +258,6 @@ async def announce(bot, chat_id, match_id):
     from services.scorecard_delivery import send_photo_with_retry
     made = await asyncio.to_thread(_after, match_id)
     if made:
-        await send_photo_with_retry(bot, chat_id, lambda: io.BytesIO(made[0]), caption=made[1])
+        from services.stats_hub.after_match import from_main_bot
+        tid, key, data, words = made
+        await from_main_bot(tid, key, chat_id, lambda: send_photo_with_retry(bot, chat_id, lambda: io.BytesIO(data), caption=words))

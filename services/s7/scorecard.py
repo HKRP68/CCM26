@@ -152,8 +152,8 @@ def _innings(state, first):
         return state
     from services import impact_player
     get = lambda key, default=None: state.get(f"inn1_{key}", default)
-    order = impact_player.rebuild_batting_order(get("bat_xi") or [], (state.get("impact_players") or {}).get("usage") or {}, get("bat_team_id"))
-    return {**state, "innings": 1, "batting_order": order, "bat_xi": get("bat_xi") or [], "bowl_xi": get("bowl_xi") or [],
+    order = get("batting_order") or impact_player.rebuild_batting_order(get("bat_xi") or [], (state.get("impact_players") or {}).get("usage") or {}, get("bat_team_id"))
+    return {**state, "innings": 1, "batting_order": order, "next_batsman_idx": get("next_batsman_idx"), "bat_xi": get("bat_xi") or [], "bowl_xi": get("bowl_xi") or [],
             "bat_stats": get("bat_stats") or {}, "bowl_stats": get("bowl_stats") or {}, "fow": get("fow") or [],
             "total_runs": get("runs", 0), "total_wickets": get("wickets", 0), "bat_team_name": get("bat_team"), "bowl_team_name": get("bowl_team"),
             "bat_team_id": get("bat_team_id"), "bowl_team_id": get("bowl_team_id"),
@@ -171,10 +171,10 @@ def cards(state):
         order = list(inn.get("batting_order") or [])
         order += [p for p in inn["bat_xi"] if p["roster_id"] not in {q["roster_id"] for q in order}
                   and (rows.get(str(p["roster_id"])) or {}).get("balls")]
-        people = []
-        for p in order:
+        people, entered = [], int(inn.get("next_batsman_idx") or 0)
+        for place, p in enumerate(order):
             row, line = rows.get(str(p["roster_id"])) or {}, league._batter(inn, p)
-            status = "out" if row.get("out") else "not_out" if row.get("balls") or row.get("batted") else "dnb"
+            status = "out" if row.get("out") else "not_out" if row.get("balls") or row.get("batted") or place < entered else "dnb"
             people.append(dict(name=line["n"], rating=line["rt"], runs=line["r"], balls=line["b"], fours=line["4"], sixes=line["6"], status=status,
                                strike_rate=round(line["r"] * 100 / line["b"], 1) if line["b"] else 0,
                                dismissal=(row.get("dismissal") or row.get("how_out") or "out") if status == "out" else "not out" if status == "not_out" else "did not bat"))

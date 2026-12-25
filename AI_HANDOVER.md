@@ -1,3 +1,19 @@
+## 2026-12-25 — PR #692: review findings fixed (COMPLETE on the branch, not on `main`)
+
+**Asked for:** watch the pull request and fix what reviewers find. Codex and CodeRabbit left 15 comments on d258a71 (13 different points). All were valid and all are fixed.
+
+- `services/stats_hub/after_match.py`: Stats HQ keeps one note per tournament (`event_key="hq:alive"`: `claimed_at` last heartbeat, every 2 min; `sent_at` last success; `last_error`; `caption` the places it posts to). `handled()` reads that instead of an old post, so the main bot takes over within 5 minutes of Stats HQ stopping. `from_main_bot()` notes the main bot's own bracket, milestones and champions in the same list (`kind="main_bot"`), so neither bot repeats the other in one chat. A post another copy is sending, or a tournament without a group, is looked at again. Captions over 1,024 characters lose whole lines.
+- `services/tournament_watch.py` (`Post.key`, bracket stays due until Stats HQ has really posted it), `handlers/tournament_admin.py`, `services/s7/season.py`, `playoffs.py`: use the above.
+- `services/event_media_service.py`, `rich_media.py` (`strict_transport`): a milestone card that may have arrived is not followed by a second one.
+- `services/milestones.py`, `s7/moments.py`, `s7/link.py`: portraits by player id; by name only if one player of that name has a photo.
+- `handlers/challenge.py`, `s7/matchday.py`: no match-day card after the match is called off (`draft["called_off"]`).
+- `services/cipl_match.py` (`inn1_batting_order`, `inn1_next_batsman_idx`), `s7/scorecard.py`: batters out or not out without facing a ball are on the card.
+- `services/scorecard_delivery.py`, `admin.py`: changing to or from Season 7 also redraws batting and bowling cards.
+
+**Tests:** `test_stats_after_match` 20 and `test_s7_graphics` 62 passed. 129 related files, each alone: 26 failures, the same tests fail on plain `main` (3b5eacc). PostgreSQL 16 with two copies: each post once, new figures. Not tried in real Telegram.
+
+**Exact next step:** answer new review comments on #692; then the owner merges and deploys.
+
 ## 2026-12-25 — Stats HQ posts the table and the caps after each match (COMPLETE on the branch, not on `main`)
 
 **Asked for:** after each match the Stats HQ bot sends the points table and the current Orange and Purple Cap holders, the main bot is not disturbed, and most graphics that are not about a match come from Stats HQ. "CMUmedia" is only a name (the owner confirmed), not a channel: never post to @CMUmedia. The posts go to each tournament's own group, `Tournament.announce_chat_id`.

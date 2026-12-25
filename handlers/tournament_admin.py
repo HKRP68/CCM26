@@ -1227,10 +1227,17 @@ async def tournament_watch_job(context):
     finally:
         session.close()
     bot = context.bot
-    for _tid, post in due:
+    for tid, post in due:
         if post.chat_id:
-            try:
+            async def send(post=post):
                 await _send_post(bot, post.chat_id, post)
+                return True
+            try:
+                if post.key:
+                    from services.stats_hub.after_match import from_main_bot
+                    await from_main_bot(tid, post.key, post.chat_id, send)
+                else:
+                    await send()
             except Exception:
                 logger.warning("tournament watch: group post to %s failed",
                                post.chat_id, exc_info=True)

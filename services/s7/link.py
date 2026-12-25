@@ -89,16 +89,21 @@ def side(session, name, *, code=None, colour=None, logo=None, **event):
 
 
 def portrait(session, *, name=None, player_id=None):
-    """A player's cut-out portrait, or None when they have none of their own."""
+    """A player's cut-out portrait, or None when they have none of their own.
+
+    Several players can share a name, so without an id a photo is only used
+    when just one of them has one.
+    """
     if session is None or not (name or player_id):
         return None
     try:
         from sqlalchemy import func
         from models import Player
-        from services.player_portrait_service import get_player_portrait
+        from services.player_portrait_service import get_player_portrait, has_player_portrait
         player = session.get(Player, player_id) if player_id else None
         if player is None and name:
-            player = session.query(Player).filter(func.lower(func.trim(Player.name)) == str(name).strip().lower()).first()
+            found = [p for p in session.query(Player).filter(func.lower(func.trim(Player.name)) == str(name).strip().lower()) if has_player_portrait(p)]
+            player = found[0] if len(found) == 1 else None
         # The stand-in portrait is left out: the team's logo says more.
         art = get_player_portrait(player, include_global=False) if player is not None else None
         if art is None:

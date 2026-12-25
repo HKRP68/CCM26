@@ -1,6 +1,6 @@
 # Stats HQ
 
-A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only thing it writes there is a note of each post it made after a match.
+A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only thing it writes there is a note of each post it made after a match, and every two minutes a note that it is running.
 
 ## Set it up
 
@@ -41,7 +41,7 @@ To set it up, **add the Stats HQ bot to that group** and let it send photos. The
 - Several results at once, such as a simulated round, make one table and one caps post.
 - Nothing is posted twice, also not after a restart. A refused post is tried again for six hours. The tournament's page on the website lists each post under "Recent channel deliveries", with the reason if one failed.
 - A sleeping free service can't post. After it wakes it posts for matches of the last six hours.
-- The main bot stops posting the bracket, the milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ is off or its last post failed, the main bot posts them again.
+- The main bot stops posting the bracket, the season milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ stops (it is noticed within five minutes), is switched off, or its last post failed, the main bot posts them again. Neither bot repeats what the other already posted in the same chat.
 
 ## Commands
 

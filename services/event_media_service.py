@@ -463,7 +463,7 @@ async def _send_drawn(context, chat_id, event_key, picture, caption, blocks):
     """Send a card drawn for this moment. False means the usual message is still due."""
     import asyncio
     from io import BytesIO
-    from telegram.error import TimedOut
+    from telegram.error import NetworkError, RetryAfter, TimedOut
     try:
         data = await asyncio.to_thread(picture)
         if not data:
@@ -471,15 +471,25 @@ async def _send_drawn(context, chat_id, event_key, picture, caption, blocks):
         # The card already says the figures, so only the wording goes with it.
         if blocks:
             from services import rich_media
-            if await rich_media.send(context.bot, chat_id, BytesIO(data), blocks[-1:], kind="photo"):
-                return True
+            try:
+                if await rich_media.send(context.bot, chat_id, BytesIO(data), blocks[-1:], kind="photo", strict_transport=True):
+                    return True
+            except RetryAfter:
+                pass                    # refused for now, so it did not arrive
+            except (asyncio.TimeoutError, NetworkError) as exc:
+                if type(exc.__cause__).__name__ not in ("ConnectError", "ConnectTimeout", "PoolTimeout"):
+                    logger.warning("drawn card for %s may have arrived (%s)", event_key, type(exc).__name__)
+                    return True         # the same moment twice is worse than once
         fits = bool(caption) and utf16_length(caption) <= 1024
         await context.bot.send_photo(chat_id=chat_id, photo=BytesIO(data),
                                      **({"caption": caption, "parse_mode": "HTML"} if fits else {}))
         if caption and not fits:
-            await send_html(context.bot, chat_id, caption)
+            try:
+                await send_html(context.bot, chat_id, caption)
+            except Exception:           # the card is there, and says the figures
+                logger.warning("the words under the %s card were lost", event_key, exc_info=True)
         return True
-    except TimedOut:
+    except (TimedOut, asyncio.TimeoutError):
         # It may have arrived; the same moment twice is worse than once.
         logger.warning("drawn card for %s timed out", event_key)
         return True

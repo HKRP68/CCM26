@@ -471,12 +471,13 @@ def _sort_key(card):
     return (innings_rank, type_rank)
 
 
-def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding_only=False):
+def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding_only=False, innings=False):
     """Redraw this tournament's summaries on replay after a design change.
 
     Only cached pixels change. Delivery history and the stored cricket payload
     stay intact. Fixture links include older matches lacking Match.tournament_id.
-    The caller commits this together with the tournament setting.
+    The caller commits this together with the tournament setting. ``innings``
+    takes the batting and bowling cards too, for a design that has its own.
     """
     from sqlalchemy import select
     from models import Match, MatchScorecardImage, TournamentMatch
@@ -485,7 +486,7 @@ def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding
             TournamentMatch.tournament_id == tournament_id,
             TournamentMatch.match_id.isnot(None)))
     query = session.query(MatchScorecardImage).filter(
-        MatchScorecardImage.card_type == CARD_SUMMARY,
+        MatchScorecardImage.card_type.in_(CARD_TYPES if innings else (CARD_SUMMARY,)),
         MatchScorecardImage.match_id.in_(match_ids),
         MatchScorecardImage.file_id.isnot(None),
     )

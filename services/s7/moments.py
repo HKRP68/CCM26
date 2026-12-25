@@ -20,7 +20,7 @@ def drawer(tournament_id, event, fields):
         try:
             with local_assets_only():
                 who = link.side(session, fields.get("team"), tournament_id=tournament_id)
-                face = link.portrait(session, name=fields.get("player")) if event in PERSONAL else None
+                face = link.portrait(session, player_id=fields.get("player_id"), name=fields.get("player")) if event in PERSONAL else None
         finally:
             session.close()
         return brand.jpeg(milestone.draw(milestone.moment(event, fields, who, face)))

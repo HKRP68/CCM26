@@ -1272,6 +1272,7 @@ async def challenge_deny_match_callback(update: Update, context: ContextTypes.DE
         await query.answer("Only the guest can deny this match.", show_alert=True)
         return
 
+    draft["called_off"] = True
     await _disarm_selection_timer(context, draft)
     _release_draft_chat_lock(context.bot_data, draft)
     context.bot_data.pop(_challenge_team_draft_key(draft_id), None)
@@ -3849,6 +3850,7 @@ async def _selection_reminder(ctx):
 
 async def _delete_setup_messages(context, draft):
     """Delete the draft's tracked setup messages so their buttons disappear."""
+    draft["called_off"] = True          # a match-day card still being drawn stays out
     chat_id = draft.get("chat_id")
     if chat_id is None:
         return

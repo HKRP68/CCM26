@@ -18654,7 +18654,7 @@ def admin_tournament_detail(tournament_id):
                     if (bool(t.special_graphics_enabled) != enabled or
                             (enabled and t.special_graphics_type != variant)):
                         from services.scorecard_delivery import invalidate_tournament_summary_cache
-                        invalidate_tournament_summary_cache(db, t.id)
+                        invalidate_tournament_summary_cache(db, t.id, innings=season7.enabled(t) or variant == season7.VARIANT)
                     t.special_graphics_enabled = enabled
                     t.special_graphics_type = variant
                     design = f"special type {variant}" if enabled else "standard"
@@ -19495,7 +19495,7 @@ def admin_tournament_detail(tournament_id):
                                prize_corrections=prize_corrections,
                                prize_redistributions=prize_redistributions,
                                tour_channels=_channels.channels(t),
-                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).order_by(TournamentChannelPost.id.desc()).limit(30).all(),
+                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),
                                season_links_auto=not _sa.linked_refs(t),

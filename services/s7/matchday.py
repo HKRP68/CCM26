@@ -229,12 +229,14 @@ async def announce(bot, draft):
     from services.scorecard_delivery import send_photo_with_retry
     try:
         made = await asyncio.to_thread(_made, draft)
-        if not made:
+        if not made or draft.get("called_off"):
             return None
         sent = await send_photo_with_retry(bot, draft.get("chat_id"), lambda: io.BytesIO(made[0]), caption=made[1])
         if sent is not None:
             # Swept away with the setup when the match is called off, kept when it starts.
             draft["matchday_msg_id"] = sent.message_id
+            if draft.get("called_off"):     # while it was on its way
+                await bot.delete_message(draft.get("chat_id"), sent.message_id)
         return sent
     except Exception:
         logger.exception("S7 match-day card failed for %s v %s", draft.get("host_team"), draft.get("target_team"))

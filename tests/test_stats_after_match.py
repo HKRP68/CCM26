@@ -178,6 +178,18 @@ def test_two_running_copies_share_the_work(world):
     assert claim() is None
 
 
+def test_a_copy_that_dies_while_sending_is_taken_over(world):
+    tag = A.mark_of(world.played[-1])
+    note = A._claim(world.engine, world.tour.id, f"hq:table:{tag}", CHAT)       # another copy has it
+    desk = world.desk()
+    world.look(desk)
+    assert [s.words for s in world.bot.sent if "Points table" in s.words] == []
+    world.db.query(Note).filter_by(id=note).update({"claimed_at": datetime.utcnow() - A.STUCK - timedelta(minutes=1)})
+    world.db.commit()
+    world.look(desk, 1000)
+    assert "Points table" in world.bot.sent[-1].words and len(world.bot.sent) == 2
+
+
 def test_the_main_bots_channel_sender_leaves_the_notes_alone(world):
     from services import tournament_channels
     world.look(world.desk())
@@ -215,11 +227,58 @@ def test_the_main_bot_stops_posting_what_stats_hq_posts(seven, monkeypatch):
     match = seven.played[-1].match_id
     assert season._cards(match)                     # Stats HQ is off: the main bot still does it
     seven.look(seven.desk())
-    assert season._cards(match) == []
-    # Weeks later, or without a fresh result, it is the main bot's again.
+    assert season._cards(match) is None
+    # Stopped or switched off, whatever it posted before: the main bot's again.
+    alive = seven.db.query(Note).filter_by(event_key=A.ALIVE)
+    alive.update({"claimed_at": datetime.utcnow() - A.LEASE - timedelta(seconds=1)})
+    seven.db.commit()
+    assert not A.handled(seven.db, seven.tour.id) and season._cards(match)
+    seven.look(seven.desk())
+    assert A.handled(seven.db, seven.tour.id)
+    # So it is without a fresh result.
     seven.played[-1].completed_at -= timedelta(days=1)
     seven.db.commit()
     assert not A.handled(seven.db, seven.tour.id)
+
+
+def test_a_new_place_has_to_be_proved_first(world):
+    world.tour.announce_chat_id = -77
+    world.db.commit()
+    desk = A.Desk(["group"], clock=lambda: world.clock.now)
+    world.look(desk)
+    assert A.handled(world.db, world.tour.id)
+    world.tour.announce_chat_id = -88
+    world.db.commit()
+    world.look(desk, A.BEAT)
+    assert not A.handled(world.db, world.tour.id)
+
+
+def test_what_the_main_bot_posted_is_not_posted_again(seven, monkeypatch):
+    from services import scorecard_delivery
+    monkeypatch.setitem(season.FIGURES, "bat_runs", ("RUNS", (50, 100, 150, 200), "MOST RUNS"))
+    monkeypatch.setattr(season, "SEASON_SIXES", 5)
+    match, taken = seven.played[-1].match_id, []
+
+    async def send(bot, chat_id, photo, caption=None, **kw):
+        taken.append(caption)
+        return works
+    monkeypatch.setattr(scorecard_delivery, "send_photo_with_retry", send)
+    works = None                                    # Telegram refused it: Stats HQ may do it
+    asyncio.run(season.announce(None, CHAT, match))
+    works = SimpleNamespace(message_id=5)
+    asyncio.run(season.announce(None, CHAT, match))
+    sent = len(taken)
+    asyncio.run(season.announce(None, CHAT, match))
+    assert sent >= 2 and len(taken) == sent         # and never a second time itself
+    seven.look(seven.desk())
+    assert [t.split("</b>")[0] for t in seven.bot.titles()] == ["📊 <b>Points table", "<b>Cap holders"]
+
+
+def test_a_long_album_caption_loses_whole_lines_only():
+    words = "\n".join(f"❄️ <b>{'A' * 60} &amp; Co</b> reaches <b>{n}</b> in {'T' * 200}." for n in range(4))
+    cut = A._fit(words)
+    assert words.startswith(cut) and cut.count("\n") == 2 and cut.count("<b>") == cut.count("</b>")
+    assert A._fit("short") == "short"
 
 
 def test_playoffs_bring_the_bracket_then_the_champions(seven):
@@ -251,8 +310,24 @@ def test_playoffs_bring_the_bracket_then_the_champions(seven):
     db.commit()
     seven.look(desk)
     assert [t.split("</b>")[0] for t in seven.bot.titles()] == ["🏆 <b>Playoffs", "<b>Cap holders"]
+    assert not tournament_watch._bracket_posts(db, tour, datetime.utcnow(), False)      # out, so done with
+    from services import bracket_image
+    assert tour.bracket_posted_key == bracket_image.state_key(db, tour.id)
+    db.commit()
     seven.bot.sent.clear()
     play("final")
+    assert not tournament_watch._bracket_posts(db, tour, datetime.utcnow(), False)
+    db.commit()
+    # Should Stats HQ stop now, both are still the main bot's to post.
+    beat = db.query(Note).filter_by(event_key=A.ALIVE).one()
+    was, beat.claimed_at = beat.claimed_at, datetime.utcnow() - A.LEASE * 2
+    db.commit()
+    left = tournament_watch._bracket_posts(db, tour, datetime.utcnow(), False)
+    assert [p.kind for p in left] == ["bracket", "champions"]
+    assert {p.key for p in left} <= {p.key for p in A.due(db, tour)}
+    db.rollback()
+    beat.claimed_at = was
+    db.commit()
     seven.look(desk)
     assert "Cap winners</b> after the final" in seven.bot.titles()[1] and "are the champions of" in seven.bot.titles()[2]
 
@@ -308,12 +383,15 @@ def test_the_points_table_shows_who_goes_through_and_the_match(world):
 def test_it_posts_in_the_tournaments_own_group(world):
     def desk(*chats):
         return A.Desk(chats, clock=lambda: world.clock.now)
-    world.look(desk("group"))
+    # The same place named twice gets it once.
+    here = desk("group", "-1001234567890")
+    here.chats = ("group",)
+    world.look(here)
     assert not world.bot.sent and not notes(world)      # no group yet
     world.tour.announce_chat_id = -1001234567890
     world.db.commit()
-    # The same place named twice gets it once.
-    world.look(desk("group", "-1001234567890"))
+    here.chats = ("group", "-1001234567890")
+    world.look(here, A.RETRY[0])                        # /tsetchat came after the result
     assert [(s.kind, s.chat) for s in world.bot.sent] == [("photo", -1001234567890), ("album", -1001234567890)]
     world.look(desk("group"))
     assert len(world.bot.sent) == 2

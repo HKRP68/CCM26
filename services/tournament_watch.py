@@ -48,6 +48,8 @@ class Post:
     dms: list = field(default_factory=list)
     dm_buttons: bool = False
     kind: str = ""
+    # Set on what Stats HQ may post as well: its name in the list both bots keep.
+    key: str = ""
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -400,16 +402,19 @@ def _bracket_posts(session, tour, now, first_look):
     key = bracket_image.state_key(session, tour.id)
     if not key or key == tour.bracket_posted_key:
         return []
+    if not first_look and tour.announce_chat_id:
+        from services.stats_hub.after_match import bracket_is_out, handled
+        if handled(session, tour.id):   # Stats HQ posts it, and the champions
+            if bracket_is_out(session, tour):
+                tour.bracket_posted_key = key
+            return []                   # not yet: look again, in case it can't
     tour.bracket_posted_key = key
     if first_look or not tour.announce_chat_id:
-        return []
-    from services.stats_hub.after_match import handled
-    if handled(session, tour.id):       # Stats HQ posts it, and the champions
         return []
     png = bracket_image.render(session, tour)
     if not png:
         return []
-    return [Post(chat_id=tour.announce_chat_id, kind="bracket", photo=png,
+    return [Post(chat_id=tour.announce_chat_id, kind="bracket", photo=png, key=f"hq:bracket:{key}",
                  text=f"🏆 <b>{escape(tour.name or 'Tournament')}</b> — the playoff "
                       f"bracket. Fixtures: {_fixtures_cmd(tour)}")] + _champions_post(session, tour)
 
@@ -420,6 +425,7 @@ def _champions_post(session, tour):
     A played final posts its own card in the chat it was played in.
     """
     from services.s7 import playoffs
+    from services.stats_hub.after_match import mark_of
     try:
         final = next((fx for fx in reversed(playoffs.finals(session, tour.id))), None)
         if final is None or (final.match_id and not final.is_simulated):
@@ -428,7 +434,8 @@ def _champions_post(session, tour):
     except Exception:
         logger.exception("champions card failed for tournament %s", tour.id)
         return []
-    return [Post(chat_id=tour.announce_chat_id, kind="champions", photo=made[0], text=made[1])] if made else []
+    return [Post(chat_id=tour.announce_chat_id, kind="champions", photo=made[0], text=made[1],
+                 key=f"hq:champions:{mark_of(final)}" if final.completed_at else "")] if made else []
 
 
 def _ceremony_posts(session, tour, now, first_look):

@@ -177,6 +177,60 @@ def test_a_timed_out_card_is_not_followed_by_a_second_message(monkeypatch):
     assert len(ctx.bot.calls) == 1
 
 
+def test_a_card_that_arrived_is_never_followed_by_the_clip(monkeypatch):
+    from telegram.error import NetworkError, RetryAfter
+    from services import rich_media
+    trouble = NetworkError("httpx.ReadError")
+
+    async def rich(*args, strict_transport=False, **kw):
+        assert strict_transport
+        raise trouble
+    monkeypatch.setattr(rich_media, "send", rich)
+    monkeypatch.setattr(ems, "milestone_blocks", lambda *a: [{"type": "paragraph"}])
+    ctx = _Ctx()
+    assert fire(monkeypatch, ctx, lambda: b"card", [_row(caption="Fifty")]) and not ctx.bot.calls
+    trouble = RetryAfter(1)                         # refused, so the plain photo goes
+    assert fire(monkeypatch, ctx, lambda: b"card", [_row(caption="Fifty")])
+    assert [name for name, _ in ctx.bot.calls] == ["send_photo"]
+    # The photo went, only its long words didn't.
+    ctx = _Ctx()
+    monkeypatch.setattr(ems, "milestone_blocks", lambda *a: None)
+
+    async def lost(*args, **kw):
+        raise RuntimeError
+    monkeypatch.setattr(ems, "send_html", lost)
+    assert fire(monkeypatch, ctx, lambda: b"card", [_row(caption="F" * 1100)])
+    assert [name for name, _ in ctx.bot.calls] == ["send_photo"]
+
+
+def test_a_shared_name_never_borrows_a_photo(world, monkeypatch):
+    from models import Player
+    from PIL import Image
+    from services import player_portrait_service as photos
+    rows = world.db.query(Player).limit(3).all()
+    for row in rows[:2]:
+        row.name = "Same Name"
+    world.db.commit()
+    have = {rows[1].id}
+    monkeypatch.setattr(photos, "get_player_portrait", lambda p, include_global=True: Image.new("RGBA", (40, 40), "red") if p.id in have else None)
+    assert link.portrait(world.db, name="same name") is not None        # one of the two has one
+    assert link.portrait(world.db, player_id=rows[0].id, name="Same Name") is None
+    have.add(rows[0].id)
+    assert link.portrait(world.db, name="Same Name") is None            # whose is it?
+    assert link.portrait(world.db, player_id=rows[0].id) is not None
+
+
+def test_milestones_say_which_player_it_was():
+    from services import cipl_match as cm, milestones
+    state = match(**dict(match_id=482, chat_id=-5))
+    for p in state["bat_xi"] + state["batting_order"]:
+        p["player_id"] = 1000 + p["roster_id"]
+    before, first = milestones.snapshot(state), state["batting_order"][0]
+    state["bat_stats"][str(first["roster_id"])]["runs"] = 51
+    (event, fields), = [e for e in milestones.detect(state, before) if e[0] == "fifty"]
+    assert fields["player_id"] == 1000 + first["roster_id"]
+
+
 def test_a_card_is_drawn_only_for_a_season_seven_tournament(world):
     fields = dict(FIELDS["fifty"], team="Mumbai Masters")
     assert moments.drawer(None, "fifty", fields) is None
@@ -567,6 +621,22 @@ def test_the_match_day_card_never_holds_up_the_toss(world, monkeypatch):
         await asyncio.gather(*matchday._running)
     asyncio.run(late())
     assert len(sent) == 2
+    # Called off while the card was on its way: it goes too. Before that: it never comes.
+    gone = []
+
+    async def delete(chat_id, message_id):
+        gone.append(message_id)
+
+    async def off(at):
+        bot = SimpleNamespace(delete_message=delete, send_message=None)
+        call = dict(draft)
+        await matchday.before_toss(SimpleNamespace(bot=bot), call)
+        await asyncio.sleep(at)
+        call["called_off"] = True
+        await asyncio.gather(*matchday._running)
+    asyncio.run(off(.1))
+    assert gone == [77] and len(sent) == 3
+    sent.pop()
     world.tour.special_graphics_type = 3
     world.db.commit()
     link.forget()
@@ -666,6 +736,42 @@ def test_the_champions_card_tells_their_season(knockout, monkeypatch):
 
 
 # ── Portraits still to upload ────────────────────────────────────────────
+
+def test_everyone_who_went_in_is_on_the_batting_card():
+    from services import cipl_match as cm
+    from services.s7 import scorecard
+    state = match(**dict(match_id=482, chat_id=-5))
+    gone, partner = state["batting_order"][0], state["batting_order"][1]
+    row = state["bat_stats"][str(gone["roster_id"])]
+    row.update(out=True, dismissal="run out", balls=0, runs=0)          # out without a ball, then an Impact Player took the place
+    state["bat_stats"][str(partner["roster_id"])].update(balls=0, runs=0)
+    state["next_batsman_idx"] = 3
+    names = [p["name"] for p in state["batting_order"]]
+    for p in state["bat_xi"]:
+        if p["roster_id"] == gone["roster_id"]:
+            p["active"] = False
+    cm.end_first_innings(state)
+    state["bat_stats"][str(state["batting_order"][0]["roster_id"])].update(balls=6, runs=30)
+    cards = [c["payload"]["batsmen_rows"] for c in scorecard.cards(state) if c["card_type"] == "batting"]
+    first, second = ({r["name"]: r["status"] for r in rows} for rows in cards)
+    assert list(first)[:3] == names[:3] and [first[n] for n in names[:4]] == ["out", "not_out", "not_out", "dnb"]
+    # The other opener stood at the far end of a chase won in one over.
+    assert list(second.values())[:3] == ["not_out", "not_out", "dnb"]
+
+
+def test_a_new_design_redraws_the_innings_cards_too(world):
+    from models import MatchScorecardImage as Card
+    from services import scorecard_delivery as sd
+    held = [Card(match_id=history(world)[0][-1], chat_id=-5, card_type=kind, innings=1, file_id="old", payload_json="{}", sort_order=n) for n, kind in enumerate(sd.CARD_TYPES)]
+    world.db.query(Card).delete()
+    world.db.add_all(held)
+    world.db.commit()
+    left = lambda: {k for k, in world.db.query(Card.card_type).filter(Card.file_id.isnot(None))}
+    sd.invalidate_tournament_summary_cache(world.db, world.tour.id)
+    assert left() == {"batting", "bowling"}
+    sd.invalidate_tournament_summary_cache(world.db, world.tour.id, innings=True)
+    assert left() == set()
+
 
 def test_the_admin_sees_which_stars_have_no_photo(world, on_disk_portrait):
     from models import Player, TournamentPlayerStats

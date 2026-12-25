@@ -140,18 +140,21 @@ def caption(tour, item):
 
 
 def _cards(match_id):
+    """``(tournament id, key, [(picture, caption)])``, or None when there is nothing for the main bot to post."""
     from database import get_session
     from services.tg_storage_service import local_assets_only
     session = get_session()
     try:
         from models import TournamentMatch
-        from services.stats_hub.after_match import handled
-        fixture = session.query(TournamentMatch.tournament_id).filter_by(match_id=match_id, status="completed").first()
+        from services.stats_hub.after_match import handled, mark_of
+        fixture = session.query(TournamentMatch).filter_by(match_id=match_id, status="completed").first()
         if fixture is None or handled(session, fixture.tournament_id):      # Stats HQ posts them
-            return []
+            return None
         tour, items = reached(session, match_id)
+        if not items:
+            return None
         with local_assets_only():
-            return [(picture(session, tour, item), caption(tour, item)) for item in items]
+            return tour.id, f"hq:milestones:{mark_of(fixture)}", [(picture(session, tour, item), caption(tour, item)) for item in items]
     finally:
         session.close()
 
@@ -161,5 +164,12 @@ async def announce(bot, chat_id, match_id):
     import asyncio
     from io import BytesIO
     from services.scorecard_delivery import send_photo_with_retry
-    for data, words in await asyncio.to_thread(_cards, match_id):
-        await send_photo_with_retry(bot, chat_id, lambda data=data: BytesIO(data), caption=words)
+    from services.stats_hub.after_match import from_main_bot
+    made = await asyncio.to_thread(_cards, match_id)
+    if not made:
+        return
+
+    async def send():
+        return [sent for data, words in made[2]
+                if (sent := await send_photo_with_retry(bot, chat_id, lambda data=data: BytesIO(data), caption=words))]
+    await from_main_bot(made[0], made[1], chat_id, send)
