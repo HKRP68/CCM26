@@ -35,13 +35,20 @@ Preparing at the start takes about 13 s there. Peak memory 170 MB of 512.
 
 **Tests**
 - 141 answers and buttons (players, filters, seasons, records, files) compared with `b3579055` on a PostgreSQL copy with one archived season: all identical, except that the broken buttons now work.
-- `pytest --asyncio-mode=auto`: `test_stats_speed.py` 26, `test_stats_bot/hub/archive.py` 46, `test_stats_commands.py` 38 passed.
+- `pytest --asyncio-mode=auto`: `test_stats_speed.py` 29, `test_stats_bot/hub/archive.py` 46, `test_stats_commands.py` 38 passed.
 - Portal, league and record tests: 5 failed, 188 passed, the same five on `b3579055`. The wide run: the same 30 failures and 30 errors. 20 more files using the changed helpers: the same 9 failures.
 - Mini App browser checks: no failures.
 
+**After the review of #689**
+- `stats_bot.read_only`: bringing a season up to date (`sync_series`) no longer sends an UPDATE. It locked the row against the main bot until the answer was ready, and sent the rest of that session past the memory. `attached_tournament_ids` therefore also counts seasons linked in the session.
+- `dbcache._with_texts`: a row written between the two reads is read again whole, so a new scorecard never stands beside an old result.
+- `scorecard_lines`: damaged deliveries no longer hide the match's good lines.
+- `league_seasons`: a card closed during an edit is not sent again.
+- `tests/test_stats_commands.py`: the picture tests wait for the drawing. With four test runs at once it could take longer than the bot's 0.6 s, and one test failed.
+
 **Known limits:** not tried on the live database, on Render or in real Telegram. The first question about a filter like `| Death` still opens the player's own matches, about 1 s.
 
-**Exact next step:** the owner merges and `cmu-stats-hq` redeploys. Wait for `Player and season figures ready.` in the log, then try `/seasons`, a player, and Records → Death overs. Still stopped, only with a yes: the main bot handoff (section below).
+**Exact next step:** pull request #689 is open and watched. The owner merges and `cmu-stats-hq` redeploys. Wait for `Player and season figures ready.` in the log, then try `/seasons`, a player, and Records → Death overs. Still stopped, only with a yes: the main bot handoff (section below).
 
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 

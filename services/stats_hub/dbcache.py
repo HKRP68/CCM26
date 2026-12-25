@@ -237,19 +237,27 @@ class Memory:
             rows, _what = self.fetch(f"SELECT {key}::text, xmin::text, {column} FROM {table} WHERE {key} = ANY(%s)", (([int(i) for i in idents],),))
             with self.lock:
                 for ident, version, text in rows:
-                    # A row written since then has a newer text; its new write count comes with the next check.
-                    found[column, idents[ident]] = text
+                    if idents[ident] == f"{ident}:{version}":
+                        found[column, idents[ident]] = text
                     old = self.texts.pop((column, ident), None)
                     self.texts[column, ident] = (version, text)
                     self.text_size += len(text or "") - (len(old[1] or "") if old else 0)
                 while self.text_size > MAX_TEXT and len(self.texts) > 1:
                     self.text_size -= len(self.texts.popitem(last=False)[1][1] or "")
+            if any((column, marker) not in found for marker in idents.values()):
+                # A row was written or deleted in between. Its other fields are the
+                # old ones, so ask for all of it at once, and afresh the next time.
+                statement, args = held.ask
+                with self.lock:
+                    if self.answers.get((statement, repr(args))) is held:
+                        self.size -= self.answers.pop((statement, repr(args))).size
+                return self.fetch(statement, args)[0]
         rows = []
         for row in held.rows:
             row = list(row)
             for at, column in held.big.items():
                 if row[at] is not None:
-                    row[at] = found.get((column, row[at]))
+                    row[at] = found[column, row[at]]
             rows.append(tuple(row))
         return rows
 

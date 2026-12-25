@@ -897,7 +897,9 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if response.get('media'):
                 from services.event_media_service import fire_record_media
                 await fire_record_media(context, query.message.chat_id, "record_holder", fields=response['media'])
-            if not await R.edit_rich(query, response['blocks'], response['text'], reply_markup=response['markup']) and message is not None:
+            drawn = await R.edit_rich(query, response['blocks'], response['text'], reply_markup=response['markup'])
+            # Close may have been tapped while the edit was on its way.
+            if not drawn and message is not None and card_id not in _CLOSED_CARDS:
                 await _send(update, response['blocks'], response['text'], response['markup'])
     except Exception:
         logger.exception("/seasons callback failed")

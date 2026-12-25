@@ -474,7 +474,10 @@ def attached_tournament_ids(session, *, except_season=None):
         LeagueSeason.tournament_id.isnot(None))
     if except_season is not None:
         q = q.filter(LeagueSeason.id != except_season.id)
-    return {int(row[0]) for row in q.all()}
+    # Stats HQ never sends its changes, so a season linked a moment ago is only here.
+    linked = {int(row.tournament_id) for row in session.dirty
+              if isinstance(row, LeagueSeason) and row.tournament_id and row is not except_season}
+    return linked | {int(row[0]) for row in q.all()}
 
 
 def sync_season(session, season):

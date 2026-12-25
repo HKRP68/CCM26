@@ -170,6 +170,27 @@ class LongTextTests(MemoryCase):
         self.assertEqual("[]", self.cards()[row.id])
         self.assertEqual([row.id], self.sent[-1])
 
+    def test_a_row_written_in_between_is_read_whole(self):
+        """Never a new scorecard beside the old result."""
+        row = self.session.query(models.TournamentMatch).first()
+        fetch = self.memory.fetch
+
+        def written_meanwhile(statement, args):
+            if "ANY(%s)" in statement:
+                row.result_text, row.scorecard_json = "Replayed", "[]"
+                self.session.commit()
+                self.version[row.id] = "8"
+            return fetch(statement, args)
+        self.memory.fetch = written_meanwhile
+        with self.factory() as db:
+            got = db.get(models.TournamentMatch, row.id)
+            self.assertEqual(("Replayed", "[]"), (got.result_text, got.scorecard_json))
+        self.memory.fetch = fetch
+        with self.factory() as db:  # the mixed answer wasn't kept
+            got = db.get(models.TournamentMatch, row.id)
+            self.assertEqual(("Replayed", "[]"), (got.result_text, got.scorecard_json))
+        self.assertEqual(self.memory.size, sum(a.size for a in self.memory.answers.values()))
+
     def test_a_small_budget_still_answers(self):
         with patch.object(dbcache, "MAX_TEXT", 1000):
             self.assertEqual({m.id: m.scorecard_json for m in self.session.query(models.TournamentMatch)}, self.cards())
@@ -178,6 +199,30 @@ class LongTextTests(MemoryCase):
     def test_only_simple_questions_are_marked(self):
         self.assertEqual({}, dbcache._marked("SELECT DISTINCT tournament_matches.scorecard_json AS a \nFROM tournament_matches")[1])
         self.assertEqual({}, dbcache._marked("SELECT tournament_matches.id AS a \nFROM tournament_matches \nWHERE tournament_matches.scorecard_json IS NOT NULL")[1])
+
+
+class SeasonTidyingTests(MemoryCase):
+    def test_bringing_a_season_up_to_date_writes_nothing(self):
+        from handlers import league_seasons
+        series = models.LeagueSeries(name="CMU Cup")
+        self.session.add(series)
+        self.session.flush()
+        league = self.session.get(models.Tournament, self.tour_id).league_id
+        # The second has no tournament yet, and must not be given the first one's.
+        self.session.add_all([models.LeagueSeason(series_id=series.id, season_no=n, league_id=league) for n in (1, 2)])
+        self.session.commit()
+        sent = []
+        event.listen(self.engine, "before_cursor_execute", lambda _c, _cur, statement, *_a: sent.append(statement))
+        with patch.object(league_seasons, "get_session", self.factory):
+            answer = league_seasons._prepare_seasons("", 1)
+        self.assertIn("S1 · In play", answer["text"])  # linked just now, for this answer only
+        self.assertEqual([], [s for s in sent if not s.lstrip().upper().startswith("SELECT")])
+        with self.factory() as db:
+            from services import league_season_service as LS
+            rows = LS.preload(db, db.query(models.LeagueSeries).one())
+            LS.sync_series(db, db.query(models.LeagueSeries).one())
+            self.assertEqual([self.tour_id, None], [row.tournament_id for row in rows])
+            self.assertIn("runs", LS.honours(rows[0])["orange_cap"]["value"])
 
 
 class WebTests(MemoryCase):
@@ -269,6 +314,17 @@ class PlainAnswerTests(BotCase):
         with patch("handlers.league_seasons._prepare_callback", side_effect=RuntimeError("no database")):
             self.assertIn("couldn't be loaded", self.words(await self.say(f"cb:ls_r_{self.series.id}_0-runs_9000")))
 
+    async def test_a_card_closed_meanwhile_is_not_sent_again(self):
+        from handlers import league_seasons
+
+        async def closed_during(*_a, **_k):
+            league_seasons._CLOSED_CARDS.add((9000, 1))
+            return False
+        self.addCleanup(league_seasons._CLOSED_CARDS.clear)
+        with patch("handlers.league_seasons.R.edit_rich", closed_during):
+            sent = await self.say(f"cb:ls_r_{self.series.id}_0-runs_9000")
+        self.assertEqual(["answerCallbackQuery"], [e for e, _d in sent])
+
     async def test_getting_ready_opens_the_matches(self):
         from handlers import stats_commands
         await asyncio.to_thread(stats_commands.warm)
@@ -303,6 +359,9 @@ class ShortScorecardTests(unittest.TestCase):
             scorecard_lines.card("not json")
         odd = scorecard_lines.card(json.dumps([1, dict(name="A", bowled=True, bowl_wickets=1, record_detail=dict(version=1, deliveries=["x", 3]))]))
         self.assertEqual(["A"], [line["name"] for line in odd["lines"]])
+        for deliveries in (1, "x", dict(a=1), [dict(innings=1, team=["odd"])]):
+            line = dict(name="A", batted=True, bat_runs=90, bowled=True, bowl_wickets=3, record_detail=dict(version=1, deliveries=deliveries))
+            self.assertEqual(90, scorecard_lines.card(json.dumps([line]))["lines"][0]["bat_runs"], deliveries)
 
 
 class LatePictureTests(BotCase):

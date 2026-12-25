@@ -79,7 +79,8 @@ def _card(raw):
     lines = [line for line in value if isinstance(line, dict)]
     detail = _detail(lines)
     balls = detail.get("deliveries") if isinstance(detail, dict) else None
-    first = {ball.get("team") for ball in balls or () if isinstance(ball, dict) and ball.get("innings") == 1}
+    first = {ball.get("team") for ball in (balls if isinstance(balls, list) else ())
+             if isinstance(ball, dict) and ball.get("innings") == 1 and isinstance(ball.get("team"), (str, type(None)))}
     try:
         analytics = _without_deliveries(analyse(detail, lines=lines))
     except (AttributeError, KeyError, TypeError, ValueError):
