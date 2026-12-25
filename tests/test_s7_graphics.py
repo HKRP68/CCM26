@@ -103,7 +103,7 @@ def test_the_tournament_summary_is_the_season_seven_card(monkeypatch):
     assert view["result"] == "MUMBAI MARATHAS WON BY 6 WICKETS" and view["star"]["name"] == "Ben Stokes"
 
 
-def test_each_seven_is_cut_into_the_overs_of_its_innings(on):
+def test_the_summary_has_the_runs_of_every_over(on):
     from handlers.cipl_play import cipl_summary_payload
     state, result = finished()
     data = cipl_summary_payload(state, result)
@@ -111,11 +111,6 @@ def test_each_seven_is_cut_into_the_overs_of_its_innings(on):
     for inn in view["innings"]:
         assert sum(inn["or"]) == inn["runs"] and sum(inn["ow"]) == inn["wickets"] and len(inn["or"]) <= view["length"] == 20
     assert view["won"].name == result["winner"]
-    for overs in (1, 2, 5, 20, 50):
-        cut = summary.pieces(overs)
-        assert len(cut) == overs
-        middles = [sum(y for _, y in piece) / 4 for piece in cut]
-        assert max(middles) == middles[-1]                     # it ends at the foot
     # Older matches, The Hundred and Super Overs have no overs kept.
     for extra in (dict(over_by_over=None), dict(over_by_over=None, is_hundred=True, overs_total=100), dict(overs_total=1, over_by_over={"inn1": [[14], [1]], "inn2": [[], []]})):
         assert summary.draw(summary.from_payload(None, {**data, **extra})).width == board.W

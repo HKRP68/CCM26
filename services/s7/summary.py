@@ -1,19 +1,10 @@
-"""The Season 7 match summary: both innings as the season's 7, side by side.
-
-Each 7 is cut into the overs of the innings, from the start of its bar to its
-foot. A brighter piece is a bigger over; a red diamond marks a wicket.
-"""
-
-from PIL import Image, ImageChops, ImageDraw
+"""The Season 7 match summary: both sides and their scores, the result, the best
+players of each side, the runs of each over and the Player of the Match."""
 
 from services.s7 import brand as B, flat as F
 
 W, HALF = F.W, F.W / 2
-TABLES, STAR = 956, 144
-SEVEN, TOP = 1.06, 166                  # its scale and where it starts
-BAR = ((95, 0), (470, 0)), ((38, 108), (255, 108))          # top edge, bottom edge
-LEG = ((470, 0), (235, 435)), ((255, 108), (80, 435))       # outer edge, inner edge
-BIG_OVER = 16                           # runs that make a piece fully bright
+HEAD, PLATE, STAR, CHART = 344, 118, 144, 196
 SHOWN = 3                               # batters and bowlers of each side
 
 
@@ -22,67 +13,37 @@ def _overs(value, hundred):
     return f"{value} BALLS" if hundred else f"{value} OVERS"
 
 
-# ── The 7 ────────────────────────────────────────────────────────────
+# ── The two sides ────────────────────────────────────────────────────
 
-def _point(edge, t, left):
-    (x0, y0), (x1, y1) = edge
-    return left + (x0 + (x1 - x0) * t - 38) * SEVEN, TOP + (y0 + (y1 - y0) * t) * SEVEN
+def _head(image, view, a, b):
+    """Each side in its own ice with its logo and score, the season between them."""
+    inner, slip = 548, 86
+    part = slip * PLATE / HEAD
+    B.shape(image, [(0, 0), (inner, 0), (inner - slip, HEAD), (0, HEAD)], B.coat(a["who"], inner, HEAD, 51))
+    B.shape(image, [(W - inner + slip, 0), (W, 0), (W, HEAD), (W - inner, HEAD)], B.coat(b["who"], inner, HEAD, 53, turn=-1))
+    B.shape(image, [(0, HEAD - PLATE), (inner - slip + part, HEAD - PLATE), (inner - slip, HEAD), (0, HEAD)], B.NAVY, 226)
+    B.shape(image, [(W - inner + part, HEAD - PLATE), (W, HEAD - PLATE), (W, HEAD), (W - inner, HEAD)], B.NAVY, 226)
+    B.bar(image, inner - slip, 0, inner - slip + 9, HEAD, B.WHITE, slip=slip)
+    B.bar(image, W - inner - 9, 0, W - inner, HEAD, B.WHITE, slip=slip)
+    for inn, box, score, x, anchor in ((a, (20, 18, 222, HEAD - PLATE - 16), 366, 26, "l"), (b, (W - 222, 18, W - 20, HEAD - PLATE - 16), W - 358, W - 26, "r")):
+        who = inn["who"]
+        B.crest(image, who, box)
+        B.lean(image, score, 158, f"{inn['runs']}/{inn['wickets']}", "figure", 116, B.on(who.colour), anchor="m", width=226)
+        town, name = who.lines
+        # Overs at the inner end of the plate, the name at the outer one.
+        said = inn["overs"] + (", ALL OUT" if inn["wickets"] >= 10 else "")
+        if anchor == "l":
+            B.lean(image, inner - slip - 8, HEAD - 74, said, "name", 36, B.STRIP, anchor="r", width=230)
+        else:
+            B.lean(image, W - inner + 34, HEAD - 74, said, "name", 36, B.STRIP, width=230)
+        if town:
+            B.lean(image, x + (10 if anchor == "l" else 0), HEAD - 74, town, "name", 36, B.WHITE, anchor=anchor, width=200)
+        B.lean(image, x, HEAD - 20, name, "figure", 58, B.WHITE, anchor=anchor, width=inner - slip - 44, floor=.4)
+    B.mark(image, HALF + 26, 24, 98, anchor="m")
+    B.lean(image, HALF + 6, 192, view["title"], "figure", 44, B.WHITE, anchor="m", width=214)
+    if view["number"]:
+        B.lean(image, HALF - 6, 242, f"MATCH {view['number']}", "name", 42, B.STRIP, anchor="m", width=220)
 
-
-def pieces(overs, left=0):
-    """The 7 as ``overs`` four-cornered pieces."""
-    across = max(1, round(overs * .4)) if overs > 1 else 0
-    out = []
-    for (one, two), count in ((BAR, across), (LEG, overs - across)):
-        gap = min(.008 if (one, two) == BAR else .005, .12 / max(1, count))
-        for i in range(count):
-            t0 = i / count + (gap if i or ((one, two) == LEG and across) else 0)
-            t1 = (i + 1) / count - (gap if i < count - 1 or (one, two) == BAR else 0)
-            out.append((_point(one, t0, left), _point(one, t1, left), _point(two, t1, left), _point(two, t0, left)))
-    return out
-
-
-def _outline(left):
-    return [_point(BAR[0], 0, left), _point(BAR[0], 1, left), _point(LEG[0], 1, left), _point(LEG[1], 1, left), _point(LEG[1], 0, left), _point(BAR[1], 0, left)]
-
-
-def _diamond(image, x, y, r=9):
-    B.shape(image, [(x, y - r), (x + r, y), (x, y + r), (x - r, y)], B.RED)
-
-
-def _seven(image, left, inn, overs):
-    """One innings. Without its overs the 7 is whole."""
-    outline = _outline(left)
-    colour = B.bright(inn["who"].colour, 74)
-    runs, wickets = inn["or"], inn["ow"]
-    if not runs:
-        B.shape(image, outline, B.ice(460, 462, (B.WHITE, B.mix(colour, B.WHITE, .5), colour, B.mix(colour, B.NAVY, .3)), cell=90, seed=9))
-        return
-    ramp = (B.mix(colour, B.NAVY, .62), B.mix(colour, B.NAVY, .18), B.mix(colour, B.WHITE, .32), (244, 252, 255))
-    # The same facets run through all the pieces, so they are one 7.
-    xs, ys = [int(x) for x, _ in outline], [int(y) for _, y in outline]
-    x0, y0, x1, y1 = min(xs), min(ys), max(xs) + 1, max(ys) + 1
-    marks = []
-    for i, piece in enumerate(pieces(max(overs, len(runs)), left)):
-        if i >= len(runs):
-            B.shape(image, piece, (18, 34, 92))
-            continue
-        lit = B._ramp(ramp, runs[i] / BIG_OVER)
-        B.shape(image, piece, lit)
-        if i < len(wickets) and wickets[i]:
-            marks.append((sum(c[0] for c in piece) / 4, sum(c[1] for c in piece) / 4, wickets[i]))
-    inside = Image.new("L", (x1 - x0, y1 - y0), 0)
-    ImageDraw.Draw(inside).polygon([(x - x0, y - y0) for x, y in outline], fill=255)
-    facets = B.ice(x1 - x0, y1 - y0, ((255,) * 3, (238,) * 3, (218,) * 3, (198,) * 3), cell=96, seed=9, rough=.5)
-    image.paste(ImageChops.multiply(image.crop((x0, y0, x1, y1)), facets), (x0, y0), inside)
-    for x, y, fell in marks:
-        for n in range(min(3, fell)):
-            at = x + (n - (min(3, fell) - 1) / 2) * 24
-            B.shape(image, [(at, y - 12), (at + 12, y), (at, y + 12), (at - 12, y)], B.NAVY)
-            _diamond(image, at, y)
-
-
-# ── The rest of a half ───────────────────────────────────────────────
 
 ROW = 58
 
@@ -109,20 +70,33 @@ def _people(image, x0, x1, y, title, rows, who):
             B.shape(image, [(left, base - 24), (left + 20, base - 24), (left + 10, base - 6)], B.BLUE if lit else B.STRIP)
 
 
-def _half(image, x0, x1, inn, their, overs):
-    who, middle = inn["who"], (x0 + x1) / 2
-    left = x0 + 26
-    _seven(image, left, inn, overs)
-    # The logo stands in the space beside the leg.
-    B.crest(image, who, (left + 318, TOP + 176, x1 - 4, TOP + 392))
-    B.lean(image, middle, 772, f"{inn['runs']}/{inn['wickets']}", "figure", 142, B.WHITE, anchor="m", width=x1 - x0 - 30)
-    B.row(image, middle - 16, 828, [(who.code, "figure", 50, B.WHITE), (inn["overs"], "name", 42, B.STRIP)] + ([("ALL OUT", "figure", 40, B.PINK)] if inn["wickets"] >= 10 else []), anchor="m", slant=True)
-    y = TABLES
-    if inn["batters"]:
-        _people(image, x0, x1, y, "BATTING", [(p["name"], f"{p['runs']}{'' if p.get('out', True) else '*'}", str(p["balls"]), p.get("impact"), p["star"]) for p in inn["batters"]], who)
-    y += 46 + ROW * SHOWN + 4
-    if their["bowlers"]:            # this side bowled in the other innings
-        _people(image, x0, x1, y, "BOWLING", [(p["name"], f"{p['wickets']}/{p['runs']}", str(p["overs"]).removesuffix(".0"), p.get("impact"), p["star"]) for p in their["bowlers"]], who)
+def _chart(image, y, a, b, length):
+    """Runs each over, the two sides next to each other. A diamond is a wicket."""
+    B.shape(image, [(0, y), (W, y), (W, y + CHART), (0, y + CHART)], B.NAVY)
+    x = 36 + B.lean(image, 36, y + 38, "RUNS EACH OVER", "name", 34, B.STRIP) + 34
+    colours = [B.bright(inn["who"].colour, 74) for inn in (a, b)]
+    for inn, colour in zip((a, b), colours):
+        B.bar(image, x, y + 15, x + 22, y + 37, colour, slip=5)
+        x += 36
+        x += B.write(image, x, y + 38, inn["who"].code, "text", 32, B.SOFT) + 26
+    B.shape(image, [(x + 9, y + 17), (x + 18, y + 26), (x + 9, y + 35), (x, y + 26)], B.RED)
+    B.write(image, x + 30, y + 38, "WICKET", "text", 32, B.SOFT)
+    n, base = max(length, len(a["or"]), len(b["or"])), y + 160
+    peak, step = max([12, *a["or"], *b["or"]]), (W - 60) / n
+    wide = min(step * .38, 60)
+    for i in range(n):
+        left = 30 + i * step + (step - 2 * wide - 3) / 2
+        for at, inn, colour in ((left, a, colours[0]), (left + wide + 3, b, colours[1])):
+            if i >= len(inn["or"]):
+                B.bar(image, at, base - 3, at + wide, base, (30, 48, 104), slip=0)
+                continue
+            tall = max(4, 78 * inn["or"][i] / peak)
+            B.bar(image, at, base - tall, at + wide, base, colour, slip=tall * .1)
+            for w in range(min(3, inn["ow"][i] if i < len(inn["ow"]) else 0)):
+                cx, cy = at + wide / 2 + tall * .1, base - tall - 10 - w * 15
+                B.shape(image, [(cx, cy - 8), (cx + 8, cy), (cx, cy + 8), (cx - 8, cy)], B.RED)
+        if (i + 1) % 5 == 0 or n <= 10:
+            B.write(image, 30 + (i + .5) * step, base + 28, i + 1, "text", 27, B.SOFT, anchor="ms")
 
 
 def _star(image, y, star):
@@ -143,26 +117,24 @@ def draw(view):
     """``view`` holds two innings and plain values; see ``from_payload``."""
     a, b = view["innings"]
     star = view["star"]
-    height = TABLES + 2 * (50 + ROW * SHOWN) + 14 + (STAR if star["name"] else 0) + 62
-    image = F.ground(height)
-    B.shape(image, [(0, 0), (478, 0), (446, 136), (0, 136)], B.DEEP)
-    B.shape(image, [(834, 0), (W, 0), (W, 136), (802, 136)], B.DEEP)
-    B.bar(image, 446, 0, 454, 136, B.WHITE, slip=32)
-    B.bar(image, 794, 0, 802, 136, B.WHITE, slip=32)
-    B.mark(image, W / 2, 14, 108, anchor="m")
-    B.lean(image, 34, 76, view["title"], "figure", 58, B.WHITE, width=390)
-    if view["note"]:
-        used = B.write(image, 28, 116, view["note"], "text", 30, B.SOFT, width=300)
-        _diamond(image, 28 + used + 30, 106)
-        B.write(image, 28 + used + 48, 116, "wicket", "text", 30, B.SOFT)
-    if view["number"]:
-        B.lean(image, W - 30, 88, f"MATCH {view['number']}", "figure", 58, B.WHITE, anchor="r", width=390)
-    _half(image, F.EDGE - 4, HALF - 12, a, b, view["length"])
-    _half(image, HALF + 8, W - 20, b, a, view["length"])
-    F.banner(image, 850, view["result"], view["won"], marks=False)
+    chart = CHART if a["or"] or b["or"] else 0
+    table = 46 + ROW * SHOWN
+    image = F.ground(HEAD + F.TURN + 2 * table + 20 + chart + (STAR if star["name"] else 0) + 62)
+    _head(image, view, a, b)
+    F.banner(image, HEAD, view["result"], view["won"], marks=False)
+    y = HEAD + F.TURN + 4
+    for (x0, x1), inn, their in (((20, HALF - 12), a, b), ((HALF + 8, W - 20), b, a)):
+        if inn["batters"]:
+            _people(image, x0, x1, y, "BATTING", [(p["name"], f"{p['runs']}{'' if p.get('out', True) else '*'}", str(p["balls"]), p.get("impact"), p["star"]) for p in inn["batters"]], inn["who"])
+        if their["bowlers"]:            # this side bowled in the other innings
+            _people(image, x0, x1, y + table + 4, "BOWLING", [(p["name"], f"{p['wickets']}/{p['runs']}", str(p["overs"]).removesuffix(".0"), p.get("impact"), p["star"]) for p in their["bowlers"]], inn["who"])
+    y += 2 * table + 16
+    if chart:
+        _chart(image, y, a, b, view["length"])
+        y += chart
     if star["name"]:
-        _star(image, height - 62 - STAR, star)
-    F.white(image, height - 62, 62, view["where"])
+        _star(image, y, star)
+    F.white(image, image.height - 62, 62, view["where"])
     return image
 
 
@@ -199,9 +171,7 @@ def from_payload(session, data):
     title = " ".join(filter(None, (B.latin(data.get("header_left")), B.latin(data.get("header_right"))))) or "Match summary"
     won = next((s for s, i in zip(sides, (1, 2)) if B._plain(winner) and B._plain(winner) in {
         B._plain(s.name), B._plain(data.get(f"inn{i}_team")), B._plain(data.get(f"inn{i}_brand_team"))}), None)
-    cuts = any(inn["or"] for inn in innings)
-    return {"won": won, "length": int(data.get("overs_total") or 20) if not hundred else 20, "note": "Brighter over = more runs" if cuts else "",
-            "title": title.upper(), "innings": innings, "result": (result or "Match complete").upper(),
+    return {"won": won, "length": int(data.get("overs_total") or 20) if not hundred else 20, "title": title.upper(), "innings": innings, "result": (result or "Match complete").upper(),
             "number": B.latin(data.get("match_no")), "where": "  ·  ".join(filter(None, where)).upper(),
             "star": {"name": star, "who": owner, "stats": B.latin(data.get("potm_stats")).replace(" · ", "  ·  "),
                      "face": link.picture(data.get("potm_photo_png"), 900)}}
