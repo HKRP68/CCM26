@@ -554,7 +554,7 @@ def _history_selector(session,series,query,parts,opener):
                 blocks,text=alltime_card(session,series,"runs")
                 return dict(blocks=blocks,text=text,markup=_alltime_keyboard(series,"runs",opener))
             from services import league_records as records
-            data=records.boards(session,series)
+            data=records.boards(session,series,source=records.short_evidence)
             board=next(b for b in data["boards"] if b["key"]=="runs")
             blocks,text=record_card(series,None,board,data["config"])
             return dict(blocks=blocks,text=text,markup=_records_keyboard(series,None,"runs",opener))
@@ -627,6 +627,7 @@ def _synced(session, series):
     history commands return earlier, so they must sync too or a newly attached
     tournament and refreshed honours would be missing from the card.
     """
+    LS.preload(session, series)
     if LS.sync_series(session, series):
         session.commit()
     return series
@@ -716,6 +717,7 @@ def _prepare_seasons(raw, opener):
             else:
                 return dict(text="🏆 Which competition?",
                             markup=_picker_keyboard(active, opener, export_records))
+        LS.preload(session, series)
         if LS.sync_series(session, series):
             session.commit()
             result = None  # The sync may have attached a new tournament.
@@ -796,6 +798,7 @@ def _prepare_callback(view, series_id, arg, opener):
         series = LS.get_series(session, series_id)
         if series is None:
             return dict(alert="That competition no longer exists.")
+        LS.preload(session, series)
         if view == "d":
             if arg == "latest":
                 seasons = LS.overview(session, series)
@@ -822,7 +825,7 @@ def _prepare_callback(view, series_id, arg, opener):
                 return dict(alert="That season is gone.")
             if category not in records.LABELS:
                 category = "runs"
-            data = records.boards(session, series, season)
+            data = records.boards(session, series, season, source=records.short_evidence)
             board = next(b for b in data['boards'] if b['key'] == category)
             blocks, text = record_card(series, season, board, data['config'])
             markup = _records_keyboard(series, season, category, opener)
@@ -854,7 +857,9 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if query is None:
         return
     try:
-        view, series_id, arg, opener = (query.data or "")[len(CB):].split("_", 3)
+        # The opener comes last, and a records key like "death_runs" has a "_" too.
+        view, series_id, rest = (query.data or "")[len(CB):].split("_", 2)
+        arg, opener = rest.rsplit("_", 1)
         series_id, opener = int(series_id), int(opener)
     except (ValueError, AttributeError):
         await query.answer("That button is from an older card.", show_alert=True)
@@ -892,6 +897,14 @@ async def seasons_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if response.get('media'):
                 from services.event_media_service import fire_record_media
                 await fire_record_media(context, query.message.chat_id, "record_holder", fields=response['media'])
-            await R.edit_rich(query, response['blocks'], response['text'], reply_markup=response['markup'])
+            drawn = await R.edit_rich(query, response['blocks'], response['text'], reply_markup=response['markup'])
+            # Close may have been tapped while the edit was on its way.
+            if not drawn and message is not None and card_id not in _CLOSED_CARDS:
+                await _send(update, response['blocks'], response['text'], response['markup'])
     except Exception:
         logger.exception("/seasons callback failed")
+        if message is not None:
+            try:
+                await message.reply_text("⚠️ That couldn't be loaded. Try the button again.")
+            except Exception:
+                logger.debug("/seasons failure notice not sent", exc_info=True)

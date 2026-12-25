@@ -84,13 +84,21 @@ def save_config(session, season, bat, bowl, alerts=True):
     return row
 
 
-def evidence(session, season):
+def short_evidence(session, season):
+    """``evidence`` without the ball-by-ball rows: what ``boards`` and profiles need."""
+    return evidence(session, season, short=True)
+
+
+def evidence(session, season, *, short=False):
     from models import TournamentMatch, TournamentTeam
-    from services import league_season_service as LS
+    from services import league_season_service as LS, scorecard_lines
     tour = LS.season_tournament(session, season)
     if tour is None:
         try:
-            data = json.loads(config(session, season).archive_json or "[]")
+            raw = config(session, season).archive_json or "[]"
+            if short:
+                return scorecard_lines.archive(raw)
+            data = json.loads(raw)
             return data if isinstance(data, list) else []
         except (ValueError, TypeError):
             return []
@@ -99,14 +107,19 @@ def evidence(session, season):
     for m in session.query(TournamentMatch).filter_by(tournament_id=tour.id, status="completed").order_by(TournamentMatch.completed_at, TournamentMatch.id):
         if m.is_simulated:
             continue
+        card = None
         try:
-            lines = json.loads(m.scorecard_json or "[]")
+            card = scorecard_lines.card(m.scorecard_json or "[]") if short else None
+            if card and card["analytics"] is not None:
+                lines = card["lines"]
+            else:
+                card, lines = None, json.loads(m.scorecard_json or "[]")
         except (ValueError, TypeError):
             lines = []
         lines = [x for x in lines if isinstance(x, dict)] if isinstance(lines, list) else []
         from services.record_telemetry import analyse
         detail = next((line.get('record_detail') for line in lines if line.get('record_detail')), None)
-        analytics = analyse(detail, lines=lines)
+        analytics = card["analytics"] if card else analyse(detail, lines=lines)
         result.append(dict(analytics=analytics,fixture_id=m.id, match_id=m.match_id, stage=m.stage,
                            season=LS.season_title(season), season_no=season.season_no, season_id=season.id,
                            venue=m.venue, date=m.completed_at.isoformat() if m.completed_at else None,
@@ -176,9 +189,10 @@ def boards(session, series, season=None, *, stage=None, team=None, exclude_match
     if through is not None:
         selected = [s for s in selected if s.season_no <= through['season_no']]
     cfg = config(session, season or selected[-1]) if selected else None
-    games, players = [], {}
+    games, players, found = [], {}, {}
     for s in selected:
-        games.extend(read(session, s))
+        found[s.id] = read(session, s)
+        games.extend(found[s.id])
     if through is not None:
         games = [g for g in games if game_order(g) <= game_order(through)]
     games = [g for g in games if exclude_match is None or g['match_id'] != exclude_match]
@@ -235,7 +249,7 @@ def boards(session, series, season=None, *, stage=None, team=None, exclude_match
     for s in selected:
         if through is not None and s.season_no > through['season_no']:
             continue
-        if read(session, s) or stage:
+        if found[s.id] or stage:
             continue
         # Filter the raw rows by team before grouping: the grouped label may
         # join several team names ("A / B"), which would match neither filter.
