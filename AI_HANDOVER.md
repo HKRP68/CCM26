@@ -23,7 +23,7 @@
   - `/resume` and `/continue` find this chat's paused match behind ten newer ones elsewhere (`list_saved(chat_id=)`), and `/resume` looks for it before a Live Event fixture.
   - The ISPL scorecard test plays a fixed match (`begin(seed=7)`).
 
-**Pending:** the run of the other 435 test files (see Tests).
+**Pending:** nothing.
 
 **Files**
 - `services/saved_match_service.py`: `is_test`, `is_saveable`, `participants`, `describe`, `clean_state` handle a Test (sides in `teams`, innings in `view`).
@@ -38,7 +38,7 @@
 - `test_mtest_arena` 8, `test_mtest_arena_api` 24, `test_mtest_pause` 18, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
 - Fail the same way in a clean checkout of `b357905`: `test_impact_player::test_persist_stats_lookup_includes_inactive_impact_player`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_tournament_injuries::...restores_the_bench_before_rendering_the_impact_button`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 - 177 of the repo's 612 test files (the ones around this change), each alone, against a clean checkout of `b357905`: the same 50 failures and errors. One more, `test_ispl_street_engine::test_ai_captain_weighs_the_street_engine`, fails by chance: 1 run in 24 on both.
-- After the review fixes: 163 of those files again, no new failure. The new checks fail without the fixes.
+- After the review fixes: 163 of those files again and the other 435, so every file has run. 45 tests fail among the 435, and the same 45 fail in a clean checkout of `b357905`. No new failure. The new checks fail without the fixes.
 - Browser (Chromium, 320 and 390 px, light and dark) with payloads from real matches: no page errors, nothing too wide.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
 
