@@ -113,6 +113,62 @@ def test_lower_order_wicket_calibration_is_pinned_and_preserves_rating_order():
     assert wicket(top_order, tuned) == wicket(top_order, restored)
 
 
+def test_warne_opening_survival_calibration_is_pinned():
+    """M#25719: a 55 BAT opener faced a lineup of elite bowlers."""
+    state = live(pitch="Flat")
+    prepare(state)
+    cfg = odi.settings(state)
+    assert cfg["batting_survival_model"] == 1
+    old = {key: value for key, value in cfg.items() if key != "batting_survival_model"}
+    ctx = replace(odi_approach.context(state), over=25, balls_bowled=150,
+                  wickets=2, runs=110, bat_rating=55, bowl_rating=98,
+                  batting_position=1, balls_faced=81, batter_runs=50)
+
+    def distribution(context, settings, bat):
+        base, _, meta = odi.baseline(context, settings)
+        return odi.approach_distribution(base, context, settings, bat, "mixed", meta=meta)
+
+    for bat in ("defensive", "rotate", "balanced", "aggressive", "ultra"):
+        legacy = distribution(ctx, old, bat)
+        revised = distribution(ctx, cfg, bat)
+        assert revised["Wicket"] > legacy["Wicket"]
+        assert odi.run_expectancy(revised) < odi.run_expectancy(legacy)
+        assert sum(revised.values()) == pytest.approx(1)
+        assert all(p > 0 and math.isfinite(p) for p in revised.values())
+        elite = replace(ctx, bat_rating=95)
+        assert distribution(elite, cfg, bat) == distribution(elite, old, bat)
+        assert revised["Wicket"] > distribution(elite, cfg, bat)["Wicket"]
+
+    assert distribution(ctx, old, "defensive") == distribution(
+        ctx, {**old, "batting_survival_model": 0}, "defensive")
+    restored = json.loads(json.dumps(state))
+    assert odi.settings(restored)["batting_survival_model"] == 1
+
+
+def test_weak_batter_settling_and_defensive_protection():
+    state = live(pitch="Even")
+    prepare(state)
+    cfg = odi.settings(state)
+    ctx = replace(odi_approach.context(state), over=20, balls_bowled=120,
+                  wickets=1, runs=100, bat_rating=55, bowl_rating=98,
+                  batting_position=1, balls_faced=60, batter_runs=40)
+
+    def wicket(context, settings, bat):
+        base, _, meta = odi.baseline(context, settings)
+        return odi.approach_distribution(base, context, settings, bat, "mixed", meta=meta)["Wicket"]
+
+    old = {**cfg, "batting_survival_model": 0}
+    assert (wicket(ctx, cfg, "defensive") / wicket(ctx, cfg, "balanced")
+            > wicket(ctx, old, "defensive") / wicket(ctx, old, "balanced"))
+    for position in (1, 5, 10):
+        for faced in (0, 60, 120):
+            context = replace(ctx, batting_position=position, balls_faced=faced)
+            assert wicket(context, cfg, "rotate") > wicket(
+                replace(context, bat_rating=95), cfg, "rotate")
+    free = replace(ctx, free_hit=True)
+    assert wicket(free, cfg, "balanced") < wicket(ctx, cfg, "balanced")
+
+
 class MatchRecovery(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()
