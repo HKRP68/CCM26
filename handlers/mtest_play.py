@@ -31,7 +31,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from handlers import cipl_play as cp
 from models import Match, User
-from services import (cipl_match as cm, cipl_picks, fiveday_match as T, mtest_forecast,
+from services import (cipl_match as cm, cipl_picks, fiveday_match as T, match_controls, mtest_forecast,
                       mtest_match as M, mtest_rules as R, mtest_scorecard, post_match,
                       rich_message, scorecard_delivery)
 from services import mtest_form as F
@@ -178,6 +178,12 @@ def _sync_view(state):
     return view
 
 
+def view_row(state):
+    """The "📊 View Match" button that opens this Test's scorecard in the Mini App,
+    as rows. Empty when the bot has no Mini App."""
+    return cp._miniapp_row({k: state.get(k) for k in ("match_id", "chat_id", "is_private")}) or []
+
+
 # ════════════════════════════════════════════════════════════════════
 # Launch
 # ════════════════════════════════════════════════════════════════════
@@ -253,7 +259,7 @@ async def announce(context, state):
               "• Falling short in the last innings loses. To save the match, tap "
               "<b>Play for the draw</b> in time and survive.",
               "", HELP_LINE]
-    await _say(context, state, "\n".join(lines))
+    await _say(context, state, "\n".join(lines), view_row(state))
 
 
 async def _say(context, state, text, rows=None, under=None, blocks=None):
@@ -325,6 +331,8 @@ async def _deliver(context, mid, state, text, rows, blocks, next_action):
     _start_turn(state, next_action)
     await cp._ss(context, mid, state, next_action=next_action)
     target = _message_owner(state)
+    # The scorecard goes in "Manage match", as in every other over-by-over match.
+    blocks, text = match_controls.attach(state, text, blocks, view_row(state))
     try:
         await cp._edit_action_message(context, target, text, rows, extras=False, blocks=blocks)
         shown = True
@@ -375,7 +383,7 @@ async def reopen(context, mid, state, headline="▶️ <b>Match resumed</b>"):
     await _say(context, state, "\n".join([
         f"{headline} · {R.spec(state['fmt'])['label']} #{mid}", "", scoreboard(state),
         html.escape(M.situation(state)), "",
-        "<i>Need a break? /pause saves it again.</i>"]))
+        "<i>Need a break? /pause saves it again.</i>"]), view_row(state))
     return await _restore(context, mid, state)
 
 
@@ -734,7 +742,7 @@ async def _post_over(context, state, view, summary, stumps):
             extra.append(f"🌙 <b>Stumps, day {day['day']}</b> · {html.escape(day['code'])} "
                          f"{day['runs']}/{day['wickets']} · {html.escape(day['situation'])}")
         text = re.sub(r"\n{3,}", "\n\n", text) + "\n\n" + "\n".join(extra)
-        await cp._post_tracked(context, view, text, legacy=True)
+        await cp._post_tracked(context, view, text, legacy=True, keyboard=view_row(state))
     except Exception:
         logger.exception("mtest: could not post the over card for match %s", state["match_id"])
 
@@ -787,7 +795,8 @@ async def _finish(context, mid, state, attempt=0):
             last = [c for c in innings if c["innings"] == len(state["archive"])]
             for card in last if state["result"]["kind"] != "forfeit" else []:
                 await _send_card(context, state, card)
-            await _say(context, state, result_card(state, settled["championship"]))
+            await _say(context, state, result_card(state, settled["championship"]),
+                       view_row(state))
             for card in poster:
                 await _send_card(context, state, card)
     finally:
@@ -926,7 +935,8 @@ async def _forfeit(context, mid, state, side, why, *, by_clock=False):
         return False
     try:
         await _lift_prompt(context, state)          # its buttons are dead now
-        await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}")
+        await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}",
+                   view_row(state))
     finally:
         _clear(context, mid)
     return True

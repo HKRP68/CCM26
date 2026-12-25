@@ -17,6 +17,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <!-- Custom Styling -->
   <link rel="stylesheet" href="style.css?v=ispl-tests-1">
+  <link rel="stylesheet" href="test-match.css?v=ispl-tests-1">
   <!-- CMU Animation Engine: broadcast overlays for confirmed match events.
        Presentation only — the arena renders every score, wicket and result
        exactly as before if these fail to load. -->
@@ -172,6 +173,9 @@
         </div>
       </div>
     </section>
+
+    <!-- TEST MATCH (read-only): test-match.js fills it -->
+    <section id="test-screen" class="screen"></section>
 
     <!-- MAIN GAMEPLAY SCREEN -->
     <section id="gameplay-screen" class="screen">
@@ -752,6 +756,7 @@
     <ol id="live-batting-order"></ol>
     <button type="button" id="save-live-order-btn" class="btn btn-primary btn-block btn-green" disabled>Save batting order</button>
   </dialog>
+  <script src="test-match.js?v=ispl-tests-1"></script>
   <script src="app.js?v=ispl-tests-1"></script>
   <script src="live-batting.js?v=official-events-1"></script>
   <script src="approach.js?v=ispl-tests-1"></script>

@@ -23,6 +23,8 @@ import html
 import io
 import logging
 
+from telegram import InlineKeyboardMarkup
+
 from handlers import cipl_play as cp
 from handlers import mtest_play as shell
 from services import cipl_match as cm
@@ -33,7 +35,7 @@ from services import fiveday_rules as D
 from services import fiveday_story as story
 from services import mtest_match as M
 from services import mtest_rules as R
-from services import mtest_scorecard, scorecard_delivery
+from services import mtest_arena, mtest_scorecard, scorecard_delivery
 from services.match_state_store import A_PICK_BAT_APPROACH, A_PICK_CIPL_BOWLER
 
 logger = logging.getLogger(__name__)
@@ -106,7 +108,7 @@ async def announce(context, state):
               "follow-on.",
               "• Out of time is a <b>draw</b>, whoever is ahead. Declare early enough to win.",
               "", shell.HELP_LINE]
-    await shell._say(context, state, "\n".join(lines))
+    await shell._say(context, state, "\n".join(lines), shell.view_row(state))
 
 
 def finish_line(state):
@@ -369,6 +371,10 @@ async def _after(context, mid, state, view, report):
     told = state.get("story", []) + [e for e in report["events"]
                                      if story.weight(e) >= HIGHLIGHT_FROM]
     state["story"] = [] if report["sessions"] else told
+    try:
+        mtest_arena.log_spell(state, view, report)
+    except Exception:                               # only the Mini App's commentary
+        logger.exception("test: could not log the spell of match %s", mid)
     # Saved before anything is told: a card that fails must never replay the spell.
     await cp._ss(context, mid, state, next_action=state["next_action"], force=done)
     spell, breaks = spell_card(state, view, report), break_cards(state, report, told)
@@ -418,16 +424,18 @@ def _board(state, day, told):
 async def _post_break(context, state, text, blocks, board):
     """A card that stays. ``board`` is its picture and caption; without one, or if
     it can't be drawn or sent, the words say it all."""
+    rows = shell.view_row(state)
     if board:
         payload, caption = board
         try:
             png = await asyncio.to_thread(mtest_scorecard.render_stumps, payload)
             if png and await scorecard_delivery.send_photo_with_retry(
-                    context.bot, state["chat_id"], lambda: io.BytesIO(png), caption=caption):
+                    context.bot, state["chat_id"], lambda: io.BytesIO(png), caption=caption,
+                    **({"reply_markup": InlineKeyboardMarkup(rows)} if rows else {})):
                 return
         except Exception:
             logger.exception("test: no picture at Stumps for match %s", state["match_id"])
-    await shell._say(context, state, text, blocks=blocks)
+    await shell._say(context, state, text, rows, blocks=blocks)
 
 
 def _highlights(events):

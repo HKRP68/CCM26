@@ -98,6 +98,7 @@ def innings_cards(state, inn):
     bat, bowl = state["teams"][inn["bat"]], state["teams"][inn["bowl"]]
     title = f"{R.spec(state['fmt'])['label']} · {_label(state, inn)}".upper()
     shared = {"fall_of_wickets": [(w, runs, over) for runs, w, _, over in inn["fow"]],
+              "fow_names": [name for _, _, name, _ in inn["fow"]],
               "is_first_innings": inn["bat"] == 0, "match_title": title,
               "stadium": state.get("stadium"), "match_no": state["match_id"],
               "place": _place(state), "final": bool(state.get("mtc_final")),

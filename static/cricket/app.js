@@ -874,6 +874,14 @@ async function fetchState() {
 function applyMatchState(nextState, { force = false } = {}) {
   if (!nextState) return;
   if (matchState?.status === 'completed' && nextState.status !== 'completed') return;
+  // A Test has its own read-only page (test-match.js), captains and guests alike.
+  if (nextState.testMatch) {
+    matchState = nextState;
+    pollFailureCount = 0;
+    window.TestMatch.render(nextState);
+    if (nextState.status === 'completed') stopPolling();
+    return;
+  }
   if ((flowActionInFlight || autoplayInFlight) && !force) return;
   const currentRevision = Number(matchState?.ballSeq ?? -1);
   const nextRevision = Number(nextState.ballSeq ?? currentRevision);

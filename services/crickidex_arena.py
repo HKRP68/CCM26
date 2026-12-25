@@ -34,6 +34,7 @@ from services.match_webapp_service import (
 )
 from services.cipl_match import is_hundred as _is_hundred, balls_per_unit
 from services.perf_log import perf_span
+from services.match_outcome import TYPE_MTEST
 from services.bowling_service import get_shot_options
 
 logger = logging.getLogger(__name__)
@@ -491,6 +492,11 @@ def _serialize_match_state_impl(session, match, viewer_user, *, event_checkpoint
         state, next_action, event_users, revision = event_checkpoint
     else:
         state = mwa.get_state(match_id)
+        from services import mtest_arena
+        if mtest_arena.is_test(state):
+            return mtest_arena.build(state)
+        if not state and match.match_type == TYPE_MTEST:
+            return mtest_arena.finished(session, match)
         if match.status == "completed":
             # A completed match can have its persisted scorecard but no live cache.
             try:
