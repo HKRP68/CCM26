@@ -29,7 +29,7 @@
 - `tests/test_mtest_pause.py`, `test_ispl_pause.py`, `test_ispl_arena.py`, `test_mtest_arena.py`, `test_mtest_arena_api.py` (new).
 
 **Tests** (each file alone, `python3 -m pytest -q --asyncio-mode=auto <file>`)
-- `test_mtest_arena` 7, `test_mtest_arena_api` 18, `test_mtest_pause` 16, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
+- `test_mtest_arena` 8, `test_mtest_arena_api` 18, `test_mtest_pause` 16, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
 - Fail the same way in a clean checkout of `b357905`: `test_impact_player::test_persist_stats_lookup_includes_inactive_impact_player`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_tournament_injuries::...restores_the_bench_before_rendering_the_impact_button`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
 

@@ -146,7 +146,7 @@ class MiniPage(Reads, shared.Base):
         self.assertEqual(self.page()["status"], "completed")
 
 
-class Buttons(shared.Base):
+class Linked:
     async def asyncSetUp(self):
         await super().asyncSetUp()
         from telegram import InlineKeyboardButton
@@ -159,6 +159,8 @@ class Buttons(shared.Base):
         rows = message.markup.inline_keyboard if message.markup else []
         return any(b.url and f"cricket_{self.mid}_{CHAT}" in b.url for r in rows for b in r)
 
+
+class MiniButtons(Linked, shared.Base):
     async def test_the_scorecard_is_a_tap_away_from_launch_to_result(self):
         await self.begin(seed=3)
         launch, prompt = self.ctx.sent[0], self.ctx.sent[-1]
@@ -167,6 +169,26 @@ class Buttons(shared.Base):
         self.assertIn(f"cricket_{self.mid}_{CHAT}", prompt.text)
         self.assertFalse(self.linked(prompt))                   # its buttons are for playing
         await self.play_until(lambda s: False)
+        self.assertTrue(self.linked(next(m for m in self.ctx.sent if "· Result" in (m.text or ""))))
+
+
+class ClassicButtons(Linked, five.FiveDay):
+    async def test_breaks_and_a_resumed_match_link_to_it_too(self):
+        await self.begin(seed=5)
+        self.assertTrue(self.linked(self.ctx.sent[0]))
+        with self.assertNoLogs("handlers", "ERROR"):
+            await self.play_until(lambda s: s["clock"]["day"] == 2)
+            for word in ("LUNCH", "TEA", "STUMPS"):
+                card = next(m for m in self.ctx.sent if word in (m.text or "").split("\n")[0])
+                self.assertTrue(self.linked(card), word)
+            # Stumps with its picture: the button goes under the photo.
+            self.render_stumps.return_value = b"png"
+            await self.play_until(lambda s: s["clock"]["day"] == 3)
+            markup = self.ctx.bot.send_photo.await_args.kwargs["reply_markup"]
+            self.assertIn(f"cricket_{self.mid}_{CHAT}", markup.inline_keyboard[0][0].url)
+            await self.play.reopen(self.ctx, self.mid, self.state)
+            self.assertTrue(self.linked(next(m for m in self.ctx.sent if "resumed" in (m.text or ""))))
+            await self.play_until(lambda s: False)
         self.assertTrue(self.linked(next(m for m in self.ctx.sent if "· Result" in (m.text or ""))))
 
 
