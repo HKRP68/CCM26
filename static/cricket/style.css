@@ -3310,6 +3310,8 @@ table.so-card-table th { color: #ff8a8a; font-weight: 600; opacity: 0.85; }
 #panel-scorecard .scorecard-table { border-bottom: 1px solid var(--card-border); border-radius: 10px; }
 #panel-scorecard .tb-row-name, #panel-scorecard .th-player { min-width: 0; overflow-wrap: anywhere; }
 #panel-scorecard .tb-num-val, #panel-scorecard .th-num { flex: 0 0 clamp(21px, 7vw, 36px); font-variant-numeric: tabular-nums; }
+/* Strike rate and economy need room for "215.4" and "10.50". */
+#panel-scorecard .tb-num-val:last-child, #panel-scorecard .th-num:last-child { flex-basis: 42px; }
 #panel-scorecard .extras-row { border: 0; padding-inline: 0; background: transparent; }
 
 /* CMU Elite broadcast surface */

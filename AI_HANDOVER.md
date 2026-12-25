@@ -11,22 +11,31 @@
 - ISPL: `/rcl`, `/resume`, `/pause`, `/continue` and `/impact` already worked. `tests/test_ispl_pause.py` now proves it at each of its seven questions, 50-50, tape ball and batting powerplay included.
 - ISPL's Mini App scorecard: a 9s column, a chip and badge for nines, extras that include the 50-50 swing in both innings, and a line with the innings' 50-50, tape overs and batting powerplay. The first innings' extras of every over-by-over match used to read "unavailable" during the chase; fixed.
 
+- Tests have a Mini App scorecard: both sides' two innings, day and session, situation, win/draw/loss bar, the pair and bowlers, recent overs, conditions, days, full cards for each innings, commentary, squads, result and Player of the Match. Live it is read from the state; afterwards from the stored cards, so it also works for Tests finished before this change.
+- 📊 View Match is a button on the launch, resumed, Stumps/session and result messages, and sits in "⚙️ Manage match" on every prompt and over card.
+- The Mini App can only read a Test: every play, abandon, autoplay and settle route refuses it, and a captain's secret plan is never sent.
+- The last column of the ordinary scorecard was too narrow: "215.4" and "10.50" ran into the column before. Fixed for all formats.
+
 **Pending**
-- The Test's Mini App scorecard and its 📊 View Match buttons.
+- The full comparison run (see Tests).
 
 **Files**
 - `services/saved_match_service.py`: `is_test`, `is_saveable`, `participants`, `describe`, `clean_state` handle a Test (sides in `teams`, innings in `view`).
 - `handlers/cipl_pause.py`: `_playable`, `_captain_uid`, `is_waiting`, `has_waiting`; Tests hand over to `mtest_play.put_away` and `mtest_play.reopen`.
 - `handlers/mtest_play.py`, `handlers/fiveday_play.py` (`HELP_LINE`), `handlers/match.py` (`resume_handler`), `handlers/match_control.py`, `handlers/cipl_play.py` (`impact_handler`), help texts.
 - `services/ispl_rules.py` (`street_calls`), `services/crickidex_arena.py`, `services/cipl_match.py` (`inn1_extras` always kept), `static/cricket/app.js`, `approach.js`, `index.html`, `style.css`.
-- `tests/test_mtest_pause.py`, `tests/test_ispl_pause.py`, `tests/test_ispl_arena.py` (new).
+- `services/mtest_arena.py` (new: the payload, `log_spell` for a Classic's commentary in `state["spells"]`), `static/cricket/test-match.js` and `test-match.css` (new: the page; `app.js` hands over when a payload has `testMatch`).
+- `services/match_webapp_service.py` (`is_test_match` and its guards), `admin.py` (poll, raw state, autoplay status), `services/mtest_scorecard.py` (`fow_names`), `handlers/mtest_play.py` (`view_row`).
+- `tests/test_mtest_pause.py`, `test_ispl_pause.py`, `test_ispl_arena.py`, `test_mtest_arena.py`, `test_mtest_arena_api.py` (new).
 
 **Tests** (each file alone, `python3 -m pytest -q --asyncio-mode=auto <file>`)
-- `test_mtest_pause` 16, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
+- `test_mtest_arena` 7, `test_mtest_arena_api` 18, `test_mtest_pause` 16, `test_saved_matches` 31, `test_mtest_play` 39, `test_fiveday_play` 48, `test_match_controls` 17, `test_impact_command` 16, `test_threetc_play` 69, `test_match_resolver` 54: all pass.
 - Fail the same way in a clean checkout of `b357905`: `test_impact_player::test_persist_stats_lookup_includes_inactive_impact_player`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_tournament_injuries::...restores_the_bench_before_rendering_the_impact_button`, `test_live_event_gameplay_registration::test_official_over_card_matches_ordinary_cipl_and_survives_innings_and_restart`.
 - Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
 
-**Exact next step:** `services/mtest_arena.py`: the payload `/api/match` sends for a Test, live from the state and afterwards from its stored `MatchScorecardImage` cards; then `static/cricket/test-match.js` to draw it.
+**Known limits:** a Test's ball-by-ball commentary goes when its innings closes; the page then shows the wickets. Not tried in the live bot. Seen, not touched: on the ordinary arena's light theme the "Need … from …" bar is hard to read.
+
+**Exact next step:** compare the full run with the baseline, then the owner merges and tries 📊 View Match in a real `/mtest`.
 
 ## 2026-12-24 — Stats HQ: the /cricinfo website's features (COMPLETE on the branch, not on `main`)
 

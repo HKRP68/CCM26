@@ -10266,8 +10266,11 @@ def match_rest_autoplay_status():
             data.get("matchId") or data.get("match_id"))
         if err:
             return err
-        from services.match_webapp_access import save_autoplay_users
+        from services.match_webapp_access import get_state, save_autoplay_users
+        from services.match_webapp_service import is_test_match
         from services.crickidex_arena import serialize_match_state
+        if is_test_match(get_state(match.id)):
+            return _match_rest_view_only_block(match.id)
         # Autoplay is a paid perk. Turning it ON is refused for free members
         # (turning it OFF always works, so a lapsed subscriber is never stuck
         # with the toggle on) — which makes reading `active` correctly matter:
