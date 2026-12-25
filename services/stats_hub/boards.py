@@ -30,6 +30,7 @@ class Section:
     rows: list = field(default_factory=list)   # Row, or (label, value, note)
     more: int = 0
     key: int = 0                  # which value is the one being ranked
+    through: int = 0              # a points table's line: how many go through
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Board:
     title: str = ""
     subtitle: str = ""
     context: list = field(default_factory=list)
+    match: str = ""               # the last match a points table counts
     sections: list = field(default_factory=list)
 
 

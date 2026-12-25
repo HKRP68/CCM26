@@ -26,8 +26,8 @@ If a picture takes longer than about half a second to draw, the bot sends the te
 
 About half a minute after a tournament match ends, however its result was recorded, Stats HQ posts to **@CMUmedia**:
 
-- the points table;
-- the Orange Cap and Purple Cap holders, with the next three behind each;
+- the points table, with a dashed line under the last team that qualifies and the match it counts up to;
+- an Orange Cap and a Purple Cap card in one message: the leader, four figures, and the next four;
 - in the playoffs, the bracket in place of the table;
 - in a CMU Season 7 tournament also season milestones (500 runs, 20 wickets, ...) and, after the final, the champions.
 

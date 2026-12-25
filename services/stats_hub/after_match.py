@@ -140,26 +140,31 @@ def _table(session, tour, fixture):
 
 
 def _caps(session, tour, fixture, over):
+    """One card for each cap, sent together."""
     from services.s7 import brand, caps, link
-    runs, wickets = caps.standing(session, tour.id)
-    if not runs or not wickets:
-        return None
-    said, title = [], "Cap winners" if over else "Cap holders"
-    for mark, name, rows, figure, unit in (("🟠", "Orange Cap", runs, "bat_runs", "run"), ("🟣", "Purple Cap", wickets, "bowl_wickets", "wicket")):
-        best = rows[0]
-        value = getattr(best, figure)
+    standing = caps.standing(session, tour.id)
+    said, drawn = [], []
+    for cap, mark, name, unit in (("orange", "🟠", "Orange Cap", "run"), ("purple", "🟣", "Purple Cap", "wicket")):
+        rows = standing.get(cap)
+        if not rows:
+            continue
+        figure, heads, others = caps.CAPS[cap][3], caps.CAPS[cap][5], caps.CAPS[cap][6]
+        best, value = rows[0], getattr(rows[0], figure)
         said.append(f"{mark} <b>{name}:</b> {escape(best.name or 'Player')}{f' ({escape(best.team_name)})' if best.team_name else ''}, {value} {unit}{'' if value == 1 else 's'}")
-    path = f"/t/{tour.id}/stats"
-    if link.enabled(tour):
-        drawn = brand.jpeg(caps.draw(caps.view_of(session, tour, when=_when(fixture), over=over)))
-    else:
-        from handlers.stats_bot import Card
-        from services.stats_hub import graphics
-        card = Card(f"{tour.name}: {title.lower()}", path)
-        for name, rows, figure, unit in (("Orange Cap", runs, "bat_runs", "RUNS"), ("Purple Cap", wickets, "bowl_wickets", "WICKETS")):
-            card.draw(["#", "PLAYER", "TEAM", unit], [[i, r.name, r.team_name or "", getattr(r, figure)] for i, r in enumerate(rows, 1)], name)
-        drawn = graphics.picture(session, card.picture(), tour.id)
-    return [drawn] if drawn else [], "\n".join([f"<b>{title}</b> {_when(fixture)}", "", *said, "", escape(tour.name)]), path
+        if link.enabled(tour):
+            drawn.append(brand.jpeg(caps.draw(caps.view_of(session, tour, cap, rows, when=_when(fixture)))))
+        else:
+            from handlers.stats_bot import Card
+            from services.stats_hub import graphics
+            card = Card(f"{tour.name}: {name}, {_when(fixture)}", "")
+            short = {"MATCHES": "M", "AVERAGE": "AVG", "STRIKE RATE": "SR", "ECONOMY": "ECON", "WICKETS": "WKTS"}
+            names = [short.get(h, h) for h in (heads[-1], *heads[:-1])]
+            card.draw(["#", "PLAYER", "TEAM", *names], [[i, r.name, r.team_name or "", getattr(r, figure), *others(r)] for i, r in enumerate(rows, 1)])
+            drawn.append(graphics.picture(session, card.picture(), tour.id))
+    if not said:
+        return None
+    title = "Cap winners" if over else "Cap holders"
+    return [d for d in drawn if d], "\n".join([f"<b>{title}</b> {_when(fixture)}", "", *said, "", escape(tour.name)]), f"/t/{tour.id}/stats"
 
 
 def _milestones(session, tour, fixture):

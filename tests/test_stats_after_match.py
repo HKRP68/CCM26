@@ -97,6 +97,7 @@ def test_the_table_and_the_caps_go_out_once(world):
     table, caps = world.bot.sent
     assert [s.chat for s in world.bot.sent] == [CHAT, CHAT] and (table.quiet, caps.quiet) == (False, True)
     assert "Points table" in table.words and "after Match 6" in table.words and "Result 6" in table.words
+    assert caps.kind == "album" and len(caps.sizes) == 2      # a card for each cap
     assert table.markup.inline_keyboard[0][0].url == f"https://t.me/HQBot?startapp=t{world.tour.id}-table"
     best = lambda figure, *order: world.db.query(TournamentPlayerStats).filter_by(tournament_id=world.tour.id).order_by(figure.desc(), *order).first()
     P = TournamentPlayerStats
@@ -113,8 +114,8 @@ def test_the_table_and_the_caps_go_out_once(world):
 def test_the_cap_holders_are_the_season_awards_order(world):
     from services import tournament_service
     from services.s7 import caps
-    lead = tournament_service.stat_leaders(world.db, world.tour.id, limit=4)
-    runs, wickets = caps.standing(world.db, world.tour.id)
+    lead = tournament_service.stat_leaders(world.db, world.tour.id, limit=5)
+    runs, wickets = caps.standing(world.db, world.tour.id).values()
     figures = lambda rows, *names: [tuple(getattr(r, n) for n in names) for r in rows]
     assert figures(runs, "bat_runs", "bat_sixes") == figures(lead["most_runs"], "bat_runs", "bat_sixes")
     assert figures(wickets, "bowl_wickets", "bowl_runs") == figures(lead["most_wickets"], "bowl_wickets", "bowl_runs")
@@ -205,7 +206,7 @@ def test_season_seven_wears_its_design_and_brings_its_milestones(seven, monkeypa
     seven.look(seven.desk())
     marks, table, caps = seven.bot.sent
     assert marks.kind == ("album" if len(marks.sizes) > 1 else "photo") and all(size == (1280, 720) for size in marks.sizes)
-    assert "Points table" in table.words and caps.sizes[0][0] == 1280 and "Cap holders" in caps.words
+    assert "Points table" in table.words and caps.sizes == [(1280, 1146)] * 2 and "Cap holders" in caps.words
 
 
 def test_the_main_bot_stops_posting_what_stats_hq_posts(seven, monkeypatch):
@@ -274,3 +275,31 @@ def test_the_bot_starts_looking_unless_switched_off():
                                                          bot_data=dict(stats_health=stats_bot.Health(), stats_post_chats=chats))))
         return started
     assert "after_match" in jobs((CHAT,)) and "after_match" not in jobs(())
+
+
+def test_before_the_first_wicket_there_is_only_one_cap(seven):
+    seven.db.query(TournamentPlayerStats).filter_by(tournament_id=seven.tour.id).update({"bowl_wickets": 0})
+    seven.db.commit()
+    pictures, words, _path = A._caps(seven.db, seven.tour, seven.played[-1], False)
+    assert len(pictures) == 1 and "Orange Cap" in words and "Purple" not in words
+
+
+def test_the_points_table_shows_who_goes_through_and_the_match(world):
+    from handlers.stats_bot import leaders_card, table_card
+    from services.stats_hub import boards
+
+    def read(card=table_card):
+        board = boards.read(card(world.db, world.tour).picture())
+        graphics._standings(world.db, world.tour.id, board, graphics.Cast(world.db, world.tour.id))
+        return board
+    board = read()
+    assert (board.sections[0].through, board.match) == (0, "6") and "After Match 6" in board.subtitle     # four teams, four places: no line
+    world.tour.knockout_type, world.tour.knockout_config_json = "top_n", '{"qualifiers": 2}'
+    assert read().sections[0].through == 2
+    # "Top two of each group" can't be read off one table of all the groups.
+    world.tour.knockout_type = "groups_top2_sf"
+    assert read().sections[0].through == 0
+    world.tour.knockout_type = None
+    assert read().sections[0].through == 0
+    other = read(leaders_card)
+    assert not other.match and not any(s.through for s in other.sections)

@@ -9,8 +9,8 @@ import re
 from services.s7 import brand as B
 from services.stats_hub import boards
 
-W, EDGE, HEAD, FOOT = 1280, 22, 200, 56
-HEADING, TILE = 58, 126
+W, EDGE, HEAD, FOOT = 1280, 22, 200, 70
+HEADING, TILE, LINE = 58, 126, 52
 MEDALS = {"1": (255, 206, 84), "2": (210, 222, 238), "3": (232, 160, 104)}
 
 
@@ -25,7 +25,7 @@ def _height(section):
     top = HEADING if section.title or any(section.heads) else 0
     if section.kind == "tiles":
         return top + -(-len(section.rows) // boards.across(section)) * TILE + 18
-    return top + len(section.rows) * _tall(section) + (40 if section.more else 0) + 18
+    return top + len(section.rows) * _tall(section) + (LINE if section.through else 0) + (40 if section.more else 0) + 18
 
 
 def _columns(section):
@@ -100,6 +100,16 @@ def _tiles(image, section, y):
             B.write(image, x + 26, top + 108, note, "text", 25, B.SOFT, width=room)
 
 
+def _line(image, y, through):
+    """The dashes under the last team that goes through."""
+    words = f"TOP {through} QUALIFY"
+    half = B.font("figure", 36).getlength(words) / 2 + 34
+    for x in range(EDGE + 4, W - EDGE - 50, 44):
+        if x + 32 < W / 2 - half or x > W / 2 + half:
+            B.bar(image, x, y - 4, x + 28, y + 4, B.PINK, slip=3)
+    B.lean(image, W / 2, y + 13, words, "figure", 36, B.PINK, anchor="m")
+
+
 def _rows(session, image, cast, section, y):
     from services.stats_hub import graphics
     from services.stats_hub.book import norm
@@ -111,7 +121,11 @@ def _rows(session, image, cast, section, y):
     first = section.rows[0].values
     medals = bool(first) and bool(re.match(r"[+-]?\d", first[section.key]))
     points = "PTS" in [h.upper() for h in heads]
+    start = y
     for n, row in enumerate(section.rows):
+        y = start + (LINE if section.through and n >= section.through else 0)
+        if section.through and n == section.through:
+            _line(image, start + n * tall - 3 + LINE // 2, section.through)
         top, bottom = y + n * tall, y + (n + 1) * tall - 6
         middle, high = (top + bottom) // 2, bottom - top
         lead = medals and row.rank == "1"
@@ -122,7 +136,7 @@ def _rows(session, image, cast, section, y):
         if ranked:
             place = row.rank or "–"
             fill = MEDALS.get(place) if medals and not points else None
-            B.bar(image, x, top, x + 66, bottom, fill or B.NAVY, slip=slip)
+            B.bar(image, x, top, x + 66, bottom, fill or (B.BLUE if n < section.through else B.NAVY), slip=slip)
             B.lean(image, x + 33 + slip / 2, middle + 15, place, "figure", 42, B.NAVY if fill else B.WHITE, anchor="m", width=52)
             x += 66
         pair = re.split(r"\s+vs?\s+", row.name) if re.search(r"\S\s+vs?\s", row.name) else None
@@ -199,6 +213,10 @@ def paint(session, board, cast):
         B.place(image, link.picture(face), (W - span + 50, 0, W - 10, HEAD - 14), foot=True)
     elif side:
         B.crest(image, side, (W - span + 46, 8, W - 12, HEAD - 20))
+    elif board.match:
+        # The last match this table counts.
+        B.lean(image, W - 106, 60, "AFTER MATCH", "name", 36, B.NAVY, anchor="m", width=160)
+        B.lean(image, W - 114, 162, board.match, "figure", 122, B.NAVY, anchor="m", width=170)
     else:
         B.snowflake(image, W - 104, 92, 62)
     title, parts = _titles(board, cast)
@@ -221,9 +239,7 @@ def paint(session, board, cast):
     for section in board.sections:
         (_tiles(image, section, y) if section.kind == "tiles" else _rows(session, image, cast, section, y))
         y += _height(section)
-    B.shape(image, [(0, height - FOOT + 8), (W, height - FOOT + 8), (W, height), (0, height)], B.NAVY)
-    B.ticks(image, 26, height - 38, 26)
-    B.lean(image, 76, height - 14, "CRICMASTER ULTRA  ·  STATS HQ", "name", 30, B.STRIP)
+    B.media_foot(image, height - FOOT + 4, FOOT - 4)
     return B.jpeg(image)
 
 

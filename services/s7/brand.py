@@ -362,6 +362,20 @@ def strip(image, x0, y0, x1, y1, text, *, size=None, fill=STRIP, ink=NAVY, ancho
     lean(image, x, (y0 + y1) / 2 + size * .35, text, "figure", size, ink, anchor=anchor, width=x1 - x0 - 2 * pad)
 
 
+def apart_enough(a, b):
+    """Whether one colour can be told from the other when laid on it."""
+    return sum(abs(x - y) for x, y in zip(a, b)) > 190
+
+
+def media_foot(image, y, tall):
+    """The closing band of everything Stats HQ sends."""
+    wide = image.width
+    shape(image, [(0, y), (wide, y), (wide, y + tall), (0, y + tall)], ice(wide, tall, (PALE, WHITE, FROST, PALE), cell=130, seed=12))
+    ticks(image, 28, y + tall * .28, tall * .44, BLUE)
+    row(image, 40 + tall * .62, y + tall * .7, [("CMU", "figure", round(tall * .6), NAVY), ("MEDIA", "figure", round(tall * .6), BLUE)], gap=10, slant=True)
+    lean(image, wide - 34, y + tall * .67, "OFFICIAL MEDIA PARTNER", "name", round(tall * .48), (66, 92, 138), anchor="r")
+
+
 def png(image):
     out = io.BytesIO()
     image.save(out, "PNG")

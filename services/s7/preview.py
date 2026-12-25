@@ -78,14 +78,16 @@ def award_view(sides=()):
     return view
 
 
-def caps_view(sides=(), tournament="CMU Season 7"):
+def caps_view(cap="orange", sides=(), tournament="CMU Season 7"):
     a, b = _sides(sides)
     c, d = (list(sides)[2:4] + [B.franchise("Bihar Babuaans"), B.franchise("Gujarati Sherrs")])[:2]
-    return dict(title="CAP HOLDERS", when="AFTER MATCH 24", where=B.latin(tournament), caps=[
-        dict(who=a, name="Sanju Samson", figure=412, unit="RUNS", line="9 INNINGS  ·  SR 158  ·  24 SIXES", face=None,
-             next=[("Phil Salt", b, 388), ("Abhishek Sharma", d, 371), ("Rajat Patidar", c, 340)]),
-        dict(who=c, name="Arshdeep Singh", figure=19, unit="WICKETS", line="34 OVERS  ·  ECON 7.41", face=None,
-             next=[("Varun Chakaravarthy", b, 17), ("Trent Boult", a, 16), ("Rashid Khan", d, 15)])])
+    title, what, colour, _, unit, heads, _ = caps.CAPS[cap]
+    people = {"orange": [("Sanju Samson", a, 412, 9, "104*", "58.9", "158.5"), ("Phil Salt", b, 388, 9, "91", "43.1", "171.2"), ("Abhishek Sharma", d, 371, 8, "101*", "53.0", "186.4"),
+                         ("Rajat Patidar", c, 340, 9, "78", "42.5", "149.8"), ("Shreyas Iyer", b, 322, 9, "84*", "46.0", "141.9")],
+              "purple": [("Arshdeep Singh", c, 19, 9, "4/14", "7.41", "13.3"), ("Varun Chakaravarthy", b, 17, 9, "5/19", "6.82", "14.4"), ("Trent Boult", a, 16, 8, "4/28", "7.90", "15.1"),
+                         ("Rashid Khan", d, 15, 9, "3/12", "6.55", "15.7"), ("Mitchell Starc", b, 14, 8, "4/33", "8.83", "18.9")]}[cap]
+    return dict(title=title, what=what, colour=colour, heads=heads, unit=unit, value=lambda p: p["figure"], face=None, where=f"{B.latin(tournament)}  ·  after Match 24".upper(),
+                rows=[dict(name=name, who=who, figure=figure, cells=cells) for name, who, figure, *cells in people])
 
 
 def cards(sides=(), tournament="CMU Season 7"):
@@ -100,7 +102,8 @@ def cards(sides=(), tournament="CMU Season 7"):
         tiles=[("INNINGS", 11), ("AVERAGE", "62.5"), ("STRIKE RATE", "158"), ("BEST", "104*")]))
     yield "Match Approach board", board.draw_live(board_view(sides), b, a)
     yield "Player of the Match", award.draw(award_view(sides))
-    yield "Orange and Purple Cap", caps.draw(caps_view(sides, tournament))
+    yield "Orange Cap", caps.draw(caps_view("orange", sides, tournament))
+    yield "Purple Cap", caps.draw(caps_view("purple", sides, tournament))
     yield "Playoffs", playoffs.draw(bracket_view(sides, tournament))
     yield "Champions", playoffs.draw_champions(champions_view(sides))
 

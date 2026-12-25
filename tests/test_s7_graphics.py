@@ -396,7 +396,7 @@ def test_the_admin_can_choose_and_preview_it(world, monkeypatch):
     page = client.get(where).get_data(as_text=True)
     assert "/players/41/edit" in page and "Star Batter" in page
     page = client.get(f"{where}/summary-preview.html?variant=4")
-    assert page.status_code == 200 and page.data.count(b"data:image/") == 10
+    assert page.status_code == 200 and page.data.count(b"data:image/") == 11
     world.tour.kind = "letsplay"
     world.db.commit()
     assert client.get(f"{where}/summary-preview.png?variant=4").status_code == 404
