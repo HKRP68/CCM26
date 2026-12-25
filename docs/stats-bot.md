@@ -24,14 +24,16 @@ If a picture takes longer than about half a second to draw, the bot sends the te
 
 ## Posts after each match
 
-About half a minute after a tournament match ends, however its result was recorded, Stats HQ posts to **@CMUmedia**:
+About half a minute after a tournament match ends, however its result was recorded, Stats HQ posts in **the tournament's own group**:
 
 - the points table, with a dashed line under the last team that qualifies and the match it counts up to;
 - an Orange Cap and a Purple Cap card in one message: the leader, four figures, and the next four;
 - in the playoffs, the bracket in place of the table;
 - in a CMU Season 7 tournament also season milestones (500 runs, 20 wickets, ...) and, after the final, the champions.
 
-To set it up, **add the Stats HQ bot to @CMUmedia as an admin that can post messages**. `STATS_POST_CHAT` changes the place: another `@channel`, a chat ID, several with commas, or `off`.
+To set it up, **add the Stats HQ bot to that group** and let it send photos. The group is the one where the main bot posts the tournament's news: where its first match was played, or where an admin sent `/tsetchat`. A tournament without a group gets no posts.
+
+`STATS_POST_CHAT` changes the place: `group` (the default), an `@channel` where the bot is an admin, a chat ID, several with commas, or `off`.
 
 - Every active tournament is included. Drafts and cancelled ones never are.
 - Several results at once, such as a simulated round, make one table and one caps post.

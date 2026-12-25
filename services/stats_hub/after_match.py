@@ -2,7 +2,8 @@
 
 The points table, who holds the Orange and the Purple Cap, and, when there are
 any, season milestones, the playoff bracket and the champions. They go to the
-media channel (``STATS_POST_CHAT``), so the main bot has nothing to draw or send.
+group the tournament's news goes to, or where ``STATS_POST_CHAT`` says, so the
+main bot has nothing to draw or send.
 
 Every way of recording a result ends in a completed ``TournamentMatch``, so a
 small question every few seconds finds them all and no other code has to call
@@ -25,6 +26,7 @@ from types import SimpleNamespace
 logger = logging.getLogger(__name__)
 
 KIND = "stats_hq"
+GROUP = "group"                     # stands for the tournament's own group
 SENDING, SENT, FAILED = "hq_sending", "hq_sent", "hq_failed"
 EVERY = 20                          # seconds between looks
 # A result rests this long. The match chat goes first, several at once make one post, and PostgreSQL,
@@ -275,7 +277,7 @@ class Desk:
         """Send what is still missing. True when nothing is left to try again."""
         import database
         engine, fine, first = database.engine, True, True
-        for chat in self.chats:
+        for chat in await asyncio.to_thread(self._places, tournament_id):
             for key in await asyncio.to_thread(self._keys, engine, tournament_id, chat):
                 try:
                     made = await asyncio.to_thread(self._make, tournament_id, key)
@@ -298,7 +300,7 @@ class Desk:
                 except Exception as exc:
                     if not _maybe_sent(exc):
                         error, fine = f"{type(exc).__name__}: {exc}", False
-                        logger.error("Could not post to %s (%s). This bot must be an admin there, with the right to post.", chat, error)
+                        logger.error("Could not post to %s (%s). This bot must be in that chat and allowed to send photos; in a channel it must be an admin.", chat, error)
                 await asyncio.to_thread(_finish, engine, note, made[1], [m.message_id for m in sent], error)
                 if error:
                     break  # the rest would fail the same way
@@ -320,6 +322,11 @@ class Desk:
         finally:
             session.rollback()
             session.close()
+
+    def _places(self, tournament_id):
+        """The chats for this tournament. None while it has no group yet."""
+        group = self._open(tournament_id, lambda session, tour: tour.announce_chat_id) if GROUP in self.chats else None
+        return list(dict.fromkeys(filter(None, (str(group or "") if chat == GROUP else chat for chat in self.chats))))
 
     def _keys(self, engine, tournament_id, chat):
         out = _posted(engine, tournament_id, chat)

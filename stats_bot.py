@@ -32,8 +32,9 @@ class Settings:
     post_chats: tuple = ()
 
 
-#: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise.
-POST_CHAT = "@CMUmedia"
+#: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise:
+#: the group the tournament's news goes to (its first match's group, or where /tsetchat was sent).
+POST_CHAT = "group"
 
 
 class Health:
@@ -82,8 +83,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         raise ValueError("STATS_GROUP_COMMANDS must be 'addressed' or 'all'.")
     chats = values.get("STATS_POST_CHAT", "").strip() or POST_CHAT
     chats = () if chats.lower() in ("off", "none", "no") else tuple(dict.fromkeys(filter(None, re.split(r"[\s,;]+", chats))))
-    if not all(re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in chats):
-        raise ValueError("STATS_POST_CHAT must be a channel like @CMUmedia, a chat ID like -1001234567890, or off.")
+    chats = tuple(POST_CHAT if chat.lower() == POST_CHAT else chat for chat in chats)
+    if not all(re.fullmatch(r"group|@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in chats):
+        raise ValueError("STATS_POST_CHAT must be group (each tournament's own group), a channel like @yourchannel, a chat ID like -1001234567890, or off.")
     return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats)
 
 
@@ -190,7 +192,7 @@ async def _post_init(application):
         from services.stats_hub.after_match import EVERY, Desk
         application.job_queue.run_repeating(Desk(data["stats_post_chats"]).look, interval=EVERY, first=10, name="after_match",
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
-        logger.info("After each tournament match, posting to %s.", ", ".join(data["stats_post_chats"]))
+        logger.info("After each tournament match, posting to %s.", ", ".join("the tournament's group" if c == POST_CHAT else c for c in data["stats_post_chats"]))
     data["stats_health"].ready = True
 
 

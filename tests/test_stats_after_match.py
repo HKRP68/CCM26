@@ -21,7 +21,7 @@ from models import Tournament, TournamentChannelPost as Note, TournamentMatch, T
 from services.s7 import season
 from services.stats_hub import after_match as A, book, graphics
 
-CHAT = "@CMUmedia"
+CHAT = "@a_channel"
 
 
 class Telegram:
@@ -260,9 +260,9 @@ def test_playoffs_bring_the_bracket_then_the_champions(seven):
 def test_where_it_posts():
     good = dict(STATS_BOT_TOKEN="123456:" + "a" * 35, DATABASE_URL="sqlite:///x.db")
     chats = lambda value: stats_bot.load_settings({**good, "STATS_POST_CHAT": value}).post_chats
-    assert chats("") == ("@CMUmedia",) and chats("off") == () and chats("@one_chat, -1001234567890") == ("@one_chat", "-1001234567890")
+    assert chats("") == chats("Group") == ("group",) and chats("off") == () and chats("@one_chat, -1001234567890") == ("@one_chat", "-1001234567890")
     with pytest.raises(ValueError):
-        chats("https://t.me/CMUmedia")
+        chats("https://t.me/a_channel")
 
 
 def test_the_bot_starts_looking_unless_switched_off():
@@ -303,3 +303,17 @@ def test_the_points_table_shows_who_goes_through_and_the_match(world):
     assert read().sections[0].through == 0
     other = read(leaders_card)
     assert not other.match and not any(s.through for s in other.sections)
+
+
+def test_it_posts_in_the_tournaments_own_group(world):
+    def desk(*chats):
+        return A.Desk(chats, clock=lambda: world.clock.now)
+    world.look(desk("group"))
+    assert not world.bot.sent and not notes(world)      # no group yet
+    world.tour.announce_chat_id = -1001234567890
+    world.db.commit()
+    # The same place named twice gets it once.
+    world.look(desk("group", "-1001234567890"))
+    assert [(s.kind, s.chat) for s in world.bot.sent] == [("photo", -1001234567890), ("album", -1001234567890)]
+    world.look(desk("group"))
+    assert len(world.bot.sent) == 2
