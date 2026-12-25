@@ -7,7 +7,9 @@ from datetime import datetime,timedelta
 
 from services import auction_service as A, franchise_draft as D, franchise_draft_rich as R,franchise_draft_admin as M
 
-ADMIN_ACTIONS={'prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
+from services import franchise_draft_retention as RET
+
+ADMIN_ACTIONS={'retention_bands','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
 
 
 def _admin(db,actor,trusted):
@@ -26,6 +28,8 @@ def _state(db,season,actor,manage):
                 current_team=current.name if current else None,
                 can_manage=manage,published=bool(season.published_at),fresh_squads=True)
     if manage:
+        opts=RET.options(db,season)
+        result.update(retention_bands=opts.get('retention_bands',[]),retention_tournament_id=opts.get('retention_tournament_id'),retention_open=opts.get('retention_open',False))
         result.update(rating_prices=D._loads(draft.rating_prices_json,{}),custom_prices=D._loads(draft.custom_prices_json,{}),
             minimums=A.role_minimums(season),maximums=A.role_maximums(season),rating_rules=A.rating_rules(season),
             order=[t.id for t in D._ordered_teams(db,season)],retention_max=D._loads(draft.settings_json,{}).get('retention_max',0),
@@ -88,6 +92,9 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
         result['team_id'] = team.id if team else None
     elif part in ('purses', 'rules'):
         _, text = (R.purses if part == 'purses' else R.rules)(db, season)
+    elif part=='retention':
+        result['retention_room']=RET.room(db,season,actor) if not trusted_admin else dict(open=False,bands=[],teams=[])
+        _,text=R.Card('🛡 Franchise Retention',season.name).text('Retain exact cards from your previous tournament squad.').pair()
     elif part=='me':
         own=next((t for t in teams if actor in D.owner_ids(t)),None)
         _,text=R.squad(db,season,own) if own else R.Card('💼 My Franchise').text('No owner or co-owner assignment for this season.').pair()
@@ -188,16 +195,19 @@ def perform(db,season,actor,data,*,trusted_admin=False):
         return dict(season_id=season.id,message='Draft created with empty squads. Previous-team players remain available in the catalogue.')
     if season is None or D.get_draft(db,season) is None:raise A.AuctionError('Select a Franchise Draft season.')
     if action=='draft_preview':
-        _admin(db,actor,trusted_admin)
         kind=data.get('operation')
-        if kind not in ADMIN_ACTIONS:raise A.AuctionError('Choose a draft management action.')
+        if kind not in RET.OWNER_ACTIONS:
+            _admin(db,actor,trusted_admin)
+            if kind not in ADMIN_ACTIONS:raise A.AuctionError('Choose a draft management action.')
         values=data.get('values')
         if not isinstance(values,dict):raise A.AuctionError('Enter the action settings.')
         row=M.prepare(db,season,actor,kind,values,str(data.get('reason','')),trusted_admin=trusted_admin)
         _,text=R.preview_action(db,season,row,full=True)
         return dict(confirmation=dict(type='admin',token=row.token,html=text))
     if action=='draft_answer':
-        _admin(db,actor,trusted_admin)
+        from models import FranchiseDraftAction
+        candidate=db.get(FranchiseDraftAction,str(data.get('token','')))
+        if candidate is None or candidate.kind not in RET.OWNER_ACTIONS:_admin(db,actor,trusted_admin)
         row=M.answer(db,season,actor,str(data.get('token','')),accept=boolean(data.get('accept'),'Confirmation'),trusted_admin=trusted_admin)
         return dict(message='Configuration applied and audited.' if row.status=='applied' else 'Configuration cancelled.')
     if trusted_admin:raise AccessError('Owner picks require the owner’s or co-owner’s verified Telegram sign-in.')

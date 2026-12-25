@@ -284,6 +284,26 @@ recorded in the existing draft audit history.
 
 ## Retained contracts and slots
 
+### Owner rating-band retention
+
+Import or continue from the previous Challenge League tournament (not a user-roster tournament). The tournament’s linked Challenge League squad is the authoritative roster; exact catalogue IDs and pool OVR snapshots are used rather than names. Existing historical roster rows are never modified.
+
+A Draft Admin sends the following (replace 34 with the actual prior tournament ID):
+
+```text
+/dretention tournament 34
+91-96 | 2 | 23cr
+86-90 | 2 | 17cr
+83-85 | 3 | 5cr
+```
+
+Preview and confirm. This opens owner retention and adds missing active, non-career cards in the configured rating bands from linked squads to the pool. Existing withdrawn cards stay withdrawn. Set ordinary draft prices and populate the rest of the draft pool before owners sign; the usual budget, role and availability constraints still apply. Owners can retain up to seven players under these example rules (maximum cost ₹95 Cr); no other ratings qualify. No overlapping bands are allowed. The admin can also use Draft Settings → Rating-band Owner Retention on the website.
+
+Owners and co-owners use `/dretain` to list their eligible cards, `/dretain #12` to preview a fixed-price retention, and `/dunretain #12` to preview a full refund. If managing multiple franchises, use `/dretain Team | #12` or `/dunretain Team | #12`. The website/Mini App **Retention** tab offers equivalent controls. The reviewer must be the same verified user who requested the preview; ownership, window, band, source, balance and revision are checked again on confirmation. Users cannot select prices, retain another team's cards, or exceed the per-band maximum. Admin explicit contract commands also honor configured fixed prices and band limits.
+
+`/dretention close` freezes owner submissions; `/dretention open` reopens them before launch. The draft's launch automatically locks owner retention. No automatic wall-clock deadline is configured in this version. All unretained queued cards remain available in the ordinary draft. Existing signed contracts must be refunded before changing the source or band limits. Old drafts using the numeric cap continue using the administrator-only workflow below.
+
+
 Retention defaults to zero. `/dretention 2` previews a cap of two retained
 contracts per team. Then `/dretain North | p123 | 10cr` previews keeping the
 exact previous-season player record. `p123` is catalogue player ID 123; `#123`

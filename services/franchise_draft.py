@@ -290,6 +290,8 @@ def configure_rounds(session, season, rounds, *, min_squad_size=None, by_tg_id=N
     minimum = _rounds(min_squad_size) if min_squad_size is not None else int(settings.get('min_squad_size', count))
     if minimum > count:
         raise AuctionError('Minimum squad size cannot exceed maximum squad size.')
+    if settings.get('retention_bands') and settings.get('retention_max',0)>count:
+        raise AuctionError('Reduce retention band limits before reducing the maximum squad size.')
     if season.league_id:
         raise AuctionError("Add rounds before publishing the squads.")
     if season.status == A.STATUS_COMPLETED:

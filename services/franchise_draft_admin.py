@@ -11,7 +11,7 @@ import re
 import secrets
 
 from models import AuctionLot,AuctionFranchise,Player,FranchiseDraftAction
-from services import auction_service as A,franchise_draft as D
+from services import auction_service as A,franchise_draft as D,franchise_draft_retention as RET
 
 
 def require_admin(db,actor,trusted_admin=False):
@@ -19,6 +19,13 @@ def require_admin(db,actor,trusted_admin=False):
         if not isinstance(actor,int) or isinstance(actor,bool) or actor>=0:
             raise A.AuctionError('Invalid website administrator session.')
     else:D.require_draft_admin(db,actor)
+
+
+def require_action(db,season,actor,kind,payload,trusted_admin=False):
+    if kind in RET.OWNER_ACTIONS:
+        RET.require_owner_action(db,season,actor,payload,trusted_admin)
+    else:
+        require_admin(db,actor,trusted_admin)
 
 
 def resume(db,season,actor,*,trusted_admin=False):
@@ -139,7 +146,9 @@ def select_players(db,raw):
 
 def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
     draft=D.get_draft(db,season)
-    require_admin(db,actor,trusted_admin)
+    require_action(db,season,actor,kind,payload,trusted_admin)
+    owner_action=kind in RET.OWNER_ACTIONS
+    if owner_action:kind=kind.removeprefix('owner_')
     from services.admin_ids import is_bot_admin
     global_admin=trusted_admin or is_bot_admin(actor)
     audit_actor=actor
@@ -277,7 +286,11 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
         elif kind=='cancel':
             if payload.get('name')!=season.name:raise A.AuctionError('Type the draft name to cancel it.')
             A.cancel(db,season,by_tg_id=actor)
+        elif kind=='retention_bands':
+            RET.configure(db,season,payload)
         elif kind=='retention':
+            if RET.options(db,season).get('retention_bands'):
+                raise A.AuctionError('Use rating-band retention settings rather than the legacy maximum.')
             if D.started(db,season):raise A.AuctionError('Configure retention before the draft starts.')
             cap=int(payload['maximum'])
             if not 0<=cap<=draft.rounds:raise A.AuctionError('Retention maximum must fit the squad limit.')
@@ -291,11 +304,14 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             team=db.get(AuctionFranchise,int(payload['team_id']))
             if team is None or team.season_id!=season.id:raise A.AuctionError('That team belongs to another season.')
             maximum=D._loads(draft.settings_json,{}).get('retention_max',0)
-            if team.retained_count>=maximum:raise A.AuctionError('Configure /dretention before keeping this contract.')
+            if maximum<=0:raise A.AuctionError('Configure /dretention before keeping this contract.')
+            if team.retained_count>=maximum:raise A.AuctionError('Retention limit reached for this franchise.')
             lot=D.find_player(db,season,payload['player'])
             holder=A.previous_squad_map(db,season).get(lot.player_id)
             if holder is None or holder.id!=team.id:raise A.AuctionError('This player was not held by this franchise in the previous season.')
-            price=D.parse_money(payload['price'])
+            fixed=RET.band_price(db,season,team,lot)
+            if owner_action and fixed is None:raise A.AuctionError('Configure retention rating bands first.')
+            price=fixed if fixed is not None else D.parse_money(payload['price'])
             minimum_price=D._validate_pick(db,season,team,lot,price)
             D._invariants(season,draft)
             season.min_base_price_lakh=minimum_price
@@ -348,7 +364,7 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
 
 
 def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
-    require_admin(db,actor,trusted_admin)
+    require_action(db,season,actor,kind,payload,trusted_admin)
     reason=str(reason).strip()
     if len(reason)>300:raise A.AuctionError('Use a correction reason of at most 300 characters.')
     if D.started(db,season) and kind not in ('start','pause','clock','autofill','finish','publish','continue','draftadmin_add','draftadmin_remove') and not reason:
@@ -411,9 +427,9 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
 
 def answer(db,season,actor,token,*,accept,trusted_admin=False):
     row=db.get(FranchiseDraftAction,token)
-    require_admin(db,actor,trusted_admin)
     if row is None or row.season_id!=season.id or row.actor_tg_id!=actor:
-        raise A.AuctionError('This configuration preview belongs to another administrator or season.')
+        raise A.AuctionError('This preview belongs to another user or season.')
+    require_action(db,season,actor,row.kind,D._loads(row.payload_json,{}),trusted_admin)
     if row.status!='pending' or datetime.utcnow()-row.created_at>timedelta(minutes=10):
         raise A.AuctionError('This configuration preview expired or was already answered.')
     if accept:
@@ -429,8 +445,9 @@ def answer(db,season,actor,token,*,accept,trusted_admin=False):
     if accept:
         perform(db,season,actor,row.kind,D._loads(row.payload_json,{}),row.reason or '',trusted_admin=trusted_admin)
         label='Website administrator' if trusted_admin else str(actor)
+        role='Franchise owner/co-owner' if row.kind in RET.OWNER_ACTIONS else 'Administrator'
         D._event(db,season,'fd_admin_action',f'🛡 <b>Draft {D._e(row.kind)} confirmed</b>\n'
-            f'Reason: {D._e(row.reason or "Setup configuration")}\nAdministrator: <code>{label}</code>',
+            f'Reason: {D._e(row.reason or "Setup configuration")}\n{role}: <code>{label}</code>',
             by_tg_id=actor,metadata={'action_token':token,'payload':D._loads(row.payload_json,{}),'preview':D._loads(row.preview_json,{})})
     db.flush()
     db.expire(row)
