@@ -74,6 +74,7 @@ function ballChipKind(mark) {
   if (m === 'W') return 'wkt';
   if (m === '4') return 'four';
   if (m === '6') return 'six';
+  if (m === '9') return 'nine';
   if (m === '0') return 'dot';
   if (isIllegalChip(m) || m === 'LB') return 'extra';
   return 'run';

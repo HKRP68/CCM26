@@ -9350,8 +9350,10 @@ def _match_rest_view_only_block(match_id):
     from services.match_webapp_access import get_state
     state = get_state(match_id)
     if is_view_only_match(state):
-        from services.match_webapp_service import VIEW_ONLY_MESSAGE
-        return ({"ok": False, "error": "view_only", "message": VIEW_ONLY_MESSAGE}, 400)
+        from services.match_webapp_service import (
+            TEST_VIEW_ONLY_MESSAGE, VIEW_ONLY_MESSAGE, is_test_match)
+        return ({"ok": False, "error": "view_only", "message": TEST_VIEW_ONLY_MESSAGE
+                 if is_test_match(state) else VIEW_ONLY_MESSAGE}, 400)
     if is_approach_match(state):
         return ({"ok": False, "error": "approach_match",
                  "message": "This match is played over by over — pick the "
@@ -9454,10 +9456,12 @@ def _match_rest_approach_action(db, match, user, state, data):
 def _match_rest_full_state(db, match_id, user_id):
     import copy as _copy
     from services.match_webapp_service import (
-        build_snapshot, role_for, load_final_scorecard, strip_hidden_plans,
+        build_snapshot, is_test_match, role_for, load_final_scorecard, strip_hidden_plans,
         A_COMPLETED)
     from services.match_webapp_access import get_state, get_next_action, get_ball_seq
     state = get_state(match_id)
+    if is_test_match(state):
+        return None                 # its raw state holds the captains' secret plans
     if not state:
         # Live state cleaned up — serve the persisted final board read-only so a
         # completed match stays viewable in the Mini App instead of 404-ing.
@@ -10262,8 +10266,11 @@ def match_rest_autoplay_status():
             data.get("matchId") or data.get("match_id"))
         if err:
             return err
-        from services.match_webapp_access import save_autoplay_users
+        from services.match_webapp_access import get_state, save_autoplay_users
+        from services.match_webapp_service import is_test_match
         from services.crickidex_arena import serialize_match_state
+        if is_test_match(get_state(match.id)):
+            return _match_rest_view_only_block(match.id)
         # Autoplay is a paid perk. Turning it ON is refused for free members
         # (turning it OFF always works, so a lapsed subscriber is never stuck
         # with the toggle on) — which makes reading `active` correctly matter:
@@ -10341,6 +10348,8 @@ def match_rest_poll():
         payload = serialize_match_state(db, match, viewer)
         if not payload:
             return {"error": "No active match found."}, 404
+        if payload.get("testMatch"):
+            return payload              # its page plays no event GIFs or sounds
         from services.event_media_service import get_miniapp_event_gifs
         payload["eventGifs"] = get_miniapp_event_gifs(db)
         from services.event_sound_service import get_miniapp_event_sounds

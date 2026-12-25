@@ -172,7 +172,7 @@ def report(session, tour, search, query, filters, opponent):
     unavailable_seasons = 0
     names = {}
     for kind, source, _ in sources:
-        matches = (splits.live_matches(session, source.id, phases=False, fielding=True, fielding_search=splits.key(search))
+        matches = (splits.live_matches(session, source.id, phases=False, fielding=True, fielding_only=True, fielding_search=splits.key(search))
                    if kind == "t" else splits.saved_matches(session, source, phases=False, fielding=True, fielding_search=splits.key(search)))
         if matches is None or not any("fielding_players" in match for match in matches):
             unavailable_seasons += 1

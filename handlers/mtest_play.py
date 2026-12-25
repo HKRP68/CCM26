@@ -31,7 +31,7 @@ from telegram.ext import ContextTypes
 from database import get_session
 from handlers import cipl_play as cp
 from models import Match, User
-from services import (cipl_match as cm, cipl_picks, fiveday_match as T, mtest_forecast,
+from services import (cipl_match as cm, cipl_picks, fiveday_match as T, match_controls, mtest_forecast,
                       mtest_match as M, mtest_rules as R, mtest_scorecard, post_match,
                       rich_message, scorecard_delivery)
 from services import mtest_form as F
@@ -53,6 +53,8 @@ FORFEIT_AFTER = 600
 #: The least a captain gets once a restarted bot picks the clock up again.
 RESTART_GRACE = 180
 CONFIRM_WINDOW = 20
+HELP_LINE = ("/declare · close your innings   /rcl · bring back the buttons\n"
+             "/pause · save it for later   /continue · pick it up again")
 #: Seconds until a question that never reached the chat is asked again.
 ASK_AGAIN = (3, 10, 30, 60)
 #: A result that did not save is tried again, waiting twice as long each time.
@@ -176,6 +178,12 @@ def _sync_view(state):
     return view
 
 
+def view_row(state):
+    """The "📊 View Match" button that opens this Test's scorecard in the Mini App,
+    as rows. Empty when the bot has no Mini App."""
+    return cp._miniapp_row({k: state.get(k) for k in ("match_id", "chat_id", "is_private")}) or []
+
+
 # ════════════════════════════════════════════════════════════════════
 # Launch
 # ════════════════════════════════════════════════════════════════════
@@ -250,8 +258,8 @@ async def announce(context, state):
               "• Confidence, rhythm and stamina 🔋 move with every ball. Rest your quicks.",
               "• Falling short in the last innings loses. To save the match, tap "
               "<b>Play for the draw</b> in time and survive.",
-              "", "/declare · close your innings   /rcl · bring back the buttons"]
-    await _say(context, state, "\n".join(lines))
+              "", HELP_LINE]
+    await _say(context, state, "\n".join(lines), view_row(state))
 
 
 async def _say(context, state, text, rows=None, under=None, blocks=None):
@@ -323,6 +331,8 @@ async def _deliver(context, mid, state, text, rows, blocks, next_action):
     _start_turn(state, next_action)
     await cp._ss(context, mid, state, next_action=next_action)
     target = _message_owner(state)
+    # The scorecard goes in "Manage match", as in every other over-by-over match.
+    blocks, text = match_controls.attach(state, text, blocks, view_row(state))
     try:
         await cp._edit_action_message(context, target, text, rows, extras=False, blocks=blocks)
         shown = True
@@ -351,6 +361,30 @@ async def _lift_prompt(context, state):
         return
     tracked["action_msg_id"] = None
     tracked["over_msg_ids"] = [m for m in tracked.get("over_msg_ids") or [] if m != prompt]
+
+
+async def put_away(context, mid, state):
+    """Clear a paused match out of the chat: its clock, its buttons, its notices."""
+    _cancel_clock(context, mid)
+    context.bot_data.pop(f"mtx_confirm_{mid}", None)
+    tracked = _message_owner(state)
+    stale = [tracked.get("action_msg_id"), *(tracked.get("over_msg_ids") or [])]
+    for message_id in dict.fromkeys(m for m in stale if m):
+        try:
+            await context.bot.delete_message(state["chat_id"], message_id)
+        except Exception:
+            logger.debug("mtest: could not tidy a paused match", exc_info=True)
+
+
+async def reopen(context, mid, state, headline="▶️ <b>Match resumed</b>"):
+    """Say where a match stands and ask its question again. Call with the lock held."""
+    state.pop("turn", None)                         # nobody is late for a match just back
+    await _lift_prompt(context, state)
+    await _say(context, state, "\n".join([
+        f"{headline} · {R.spec(state['fmt'])['label']} #{mid}", "", scoreboard(state),
+        html.escape(M.situation(state)), "",
+        "<i>Need a break? /pause saves it again.</i>"]), view_row(state))
+    return await _restore(context, mid, state)
 
 
 async def _break(context, mid, state):
@@ -708,7 +742,7 @@ async def _post_over(context, state, view, summary, stumps):
             extra.append(f"🌙 <b>Stumps, day {day['day']}</b> · {html.escape(day['code'])} "
                          f"{day['runs']}/{day['wickets']} · {html.escape(day['situation'])}")
         text = re.sub(r"\n{3,}", "\n\n", text) + "\n\n" + "\n".join(extra)
-        await cp._post_tracked(context, view, text, legacy=True)
+        await cp._post_tracked(context, view, text, legacy=True, keyboard=view_row(state))
     except Exception:
         logger.exception("mtest: could not post the over card for match %s", state["match_id"])
 
@@ -761,7 +795,8 @@ async def _finish(context, mid, state, attempt=0):
             last = [c for c in innings if c["innings"] == len(state["archive"])]
             for card in last if state["result"]["kind"] != "forfeit" else []:
                 await _send_card(context, state, card)
-            await _say(context, state, result_card(state, settled["championship"]))
+            await _say(context, state, result_card(state, settled["championship"]),
+                       view_row(state))
             for card in poster:
                 await _send_card(context, state, card)
     finally:
@@ -900,7 +935,8 @@ async def _forfeit(context, mid, state, side, why, *, by_clock=False):
         return False
     try:
         await _lift_prompt(context, state)          # its buttons are dead now
-        await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}")
+        await _say(context, state, f"{why}\n\n{result_card(ended, settled.get('championship'))}",
+                   view_row(state))
     finally:
         _clear(context, mid)
     return True

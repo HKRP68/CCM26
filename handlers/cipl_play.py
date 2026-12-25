@@ -4250,8 +4250,9 @@ async def rcl_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"one elsewhere. Resume it with {ids}", parse_mode="HTML")
                 return
             await update.message.reply_text(
-                "❌ No active Challenge League or Lets Play match in this chat "
-                "to resume.\nStart one with /cipl or /letsplay.\n\n" + RCL_USAGE,
+                "❌ No active Challenge League, Lets Play, ISPL or Test match in "
+                "this chat to resume.\nPaused one? /continue picks it up again.\n\n"
+                + RCL_USAGE,
                 parse_mode="HTML")
             return
 
@@ -5281,6 +5282,10 @@ async def cipl_impact_cancel_callback(update: Update, context: ContextTypes.DEFA
         pass
 
 
+NO_IMPACT_IN_TESTS = ("🏏 There is no Impact Player in Test cricket. The eleven you picked "
+                      "play the whole match.")
+
+
 async def impact_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """/impact — open the picker without a button.
 
@@ -5303,6 +5308,15 @@ async def impact_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     mid, state = await _find_cipl_match_in_chat(context, chat.id)
     if mid is None or not is_cipl_state(state):
         if await handle_match_command(update, context, "impact", auto=True):
+            return
+        from handlers import mtest_play
+        try:
+            in_test = await mtest_play.match_in_chat(chat.id) is not None
+        except Exception:
+            logger.exception("impact: Test lookup failed for chat %s", chat.id)
+            in_test = False
+        if in_test:
+            await msg.reply_text(NO_IMPACT_IN_TESTS)
             return
         await msg.reply_text("No live over-by-over match in this chat.")
         return
