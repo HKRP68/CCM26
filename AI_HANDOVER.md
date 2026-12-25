@@ -16,6 +16,8 @@
 
 **Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_stats_after_match.py`: 16 passed. `test_s7_graphics` 57, `test_stats_bot` 16, `test_stats_commands` 38, `test_stats_hub` 18, `test_stats_speed` 13, `test_stats_archive` 12, `test_tournament_watch` 15, `test_tournament_channels` 20, `test_tournament_match_delivery` 2 and `test_bracket_image` 5 passed. `test_super_over` has the same 4 failures as before this work (baseline taken first). On a real PostgreSQL 16, with two copies running side by side and the memory filled before the match: each post once, with the new figures. With `SETTLE` at 5 s the table was an old one, because PostgreSQL reports writes late; keep it well over 10.
 
+**`main` (3b5eacc, up to #691) is merged into this branch.** Conflicts were only in this file and `docs/stats-bot.md`. 89 related test files, each alone: 23 failures, the same 23 as on plain `main` (run in a `git worktree`). The PostgreSQL run was repeated with `main`'s new `dbcache`: new figures, each post once.
+
 **Known limits:** not tried in real Telegram or on Render. The Stats HQ bot must be in the group. A bracket changed by hand, without a new result, is posted with the next result.
 
 **Exact next step:** none asked for. The owner adds the Stats HQ bot to the tournament group, merges, and both services redeploy.
