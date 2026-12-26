@@ -272,3 +272,28 @@ code{font:500 14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:var(--pa
 .evidence-player input{width:18px;height:18px;flex-shrink:0;accent-color:var(--ink)}
 .evidence-summary{grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
 .evidence-report .grid th:first-child,.evidence-report .grid td{max-width:min(240px,45vw);white-space:normal;overflow-wrap:anywhere}
+
+/* Reports, Statsguru, What happens when */
+.cell-link{text-decoration:underline;text-decoration-color:var(--mute);text-underline-offset:3px}
+.game-id{color:var(--ink-3);margin-left:5px;font-weight:400}
+.back{margin-bottom:6px;color:var(--ink-2)}
+.report-groups{display:grid;gap:10px}.report-groups .panel+.panel{margin-top:0}
+.fold>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;cursor:pointer;list-style:none}
+.fold>summary::-webkit-details-marker{display:none}.fold>summary b{font:700 20px/1.1 var(--big)}
+.fold[open]>summary{margin-bottom:10px}.fold .list{background:var(--panel-2)}
+.tools-row{margin:14px 0}
+.report-groups+*,.search{margin-bottom:12px}
+@media(min-width:760px){.report-groups{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+.heat td.hot{background:color-mix(in srgb,var(--c1) var(--heat),var(--panel))}.heat td{text-align:center;min-width:42px;border:1px solid var(--panel)}
+.axis-name{font-size:13px;margin-bottom:4px}
+.guru-main{margin-top:14px}.add-filter{margin-bottom:0}.add-filter+.chips{margin-top:12px}
+.one-value{display:flex;gap:8px;align-items:end}.one-value .btn{flex:none}
+.panel .chip{background:var(--panel-2)}.asked{margin-top:12px}.pager-row{align-items:center}.btn:disabled{opacity:.45;cursor:default}
+.missing{background:var(--panel);border-radius:var(--r);padding:16px 14px;margin-top:0;max-width:none}
+.copy-id{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--board-line);font-size:14px;font-weight:500}
+.form-line{display:flex;align-items:center;gap:10px;margin-top:8px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:1px;background:var(--line);border-radius:var(--r);overflow:hidden;margin:0}
+.facts>div{background:var(--panel);padding:12px 14px}.facts dt{font-size:13px;color:var(--ink-2)}.facts dd{font:700 26px/1.1 var(--big);margin-top:2px}
+.match-id{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+.note+.filters,.note+.panel,h1+.panel{margin-top:14px}.guru-more{margin-top:0}
+.guru-main .btn{padding:0 12px;background:var(--panel-2);font-weight:400;justify-content:space-between}

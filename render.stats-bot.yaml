@@ -30,3 +30,6 @@ services:
         sync: false
       - key: STATS_GROUP_COMMANDS
         sync: false
+      # "on" keeps a free service from sleeping. It uses about 744 free hours a month.
+      - key: STATS_KEEP_AWAKE
+        sync: false

@@ -668,6 +668,8 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
             body = f"⚪ {a} vs {b}"
             if (getattr(fx, "venue", None) or "").strip():
                 body += f" · 🏟️ {escape(fx.venue)}"
+        if getattr(fx, "match_id", None):
+            body += f" · <code>Game #{fx.match_id}</code>"
         line = f"<code>{tag}</code> {body}"
         all_lines.append(line)
         lines_by_id[fx.id] = line

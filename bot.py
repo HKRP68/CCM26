@@ -569,10 +569,9 @@ BOT_MENU_COMMANDS = (
     ("gstats", "Global player stats — every owner, every match type 🌍"),
     ("owners", "See who owns a player in this group 👥"),
     ("statscl", "View any Challenge League player's stats"),
-    ("statstour", "View a player's active-tournament stats"),
-    ("tournamentstats", "Tournament stat leaderboards"),
-    ("fieldingstats", "Catching and dropped-catch leaderboards"),
-    ("tourevidence", "Impact, batting positions and qualification history"),
+    # /statstour, /tournamentstats and the other tournament stats are in the
+    # Stats HQ bot's menu. In a group, tapping a menu entry adds that bot's name
+    # to the command, so listing them here would send people to the wrong bot.
     ("cmuleaderboard", "View the leaderboard"),
     ("myprofile", "View your profile"),
     ("membership", "View your membership, perks and the plans 💳"),
@@ -1392,6 +1391,11 @@ def main():
         # callbacks off before any game gates or mutation handlers run.
         from services.auction_bot_handoff import register_main_auction_handoff
         register_main_auction_handoff(app)
+
+        # Tournament stats are answered by the Stats HQ bot. While it runs, the
+        # main bot stays quiet or links to it, and answers only if it can't.
+        from services.stats_hub.shared_commands import register_main_bot
+        register_main_bot(app)
 
         # ── Chat-tracker middleware (group=-40) ──
         async def _track_chat(update, context):

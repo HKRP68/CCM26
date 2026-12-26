@@ -240,9 +240,9 @@
   function fixture(f) {
     if (f.t1 && !("match_no" in f)) return f;
     const side = (t, label) => t && t.id ? t : { id: null, name: label || (t && t.name) || "To be decided", short: "TBD" };
-    return { id: f.id, no: f.match_no, round: f.round_no, stage: f.stage, stage_label: f.stage_label, status: f.status, date: f.completed_at,
+    return { id: f.id, match_id: f.match_id, no: f.match_no, round: f.round_no, stage: f.stage, stage_label: f.stage_label, status: f.status, date: f.completed_at,
       t1: side(f.t1 || f.team1, f.slot1_label), t2: side(f.t2 || f.team2, f.slot2_label), s1: parse(f.score1), s2: parse(f.score2), winner: f.winner_team_id,
-      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id };
+      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated };
   }
   function matchRow(raw, live) {
     const f = fixture(raw), running = live && live.find((m) => m.fixture === f.id);
@@ -253,7 +253,8 @@
       h("span", { class: "m-meta" }, h("span", null, f.stage === "league" ? `Match ${f.no}` : f.stage_label), running || f.status === "live" ? h("em", { class: "live" }, "Live") : null,
         h("span", { class: "m-where" }, f.venue)),
       line(f.t1, f.s1), line(f.t2, f.s2),
-      h("span", { class: "m-result" }, f.status === "completed" ? f.result || "Completed" : running ? chase(running) : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || "Not played yet"));
+      h("span", { class: "m-result" }, (running && running.id || f.match_id) ? h("span", { class: "fixture-game-id" }, `Game #${running && running.id || f.match_id} · `) : null,
+        f.status === "completed" ? f.result || "Completed" : running ? chase(running) : [f.pitch && `${f.pitch} pitch`, f.day].filter(Boolean).join(", ") || "Not played yet"));
   }
   const overs = (balls, per) => `${Math.floor((balls || 0) / (per || 6))}.${(balls || 0) % (per || 6)}`;
   const chase = (m) => m.target ? `${m.batting_team} need ${Math.max(0, m.target - m.runs)} from ${Math.max(0, m.overs * (m.balls_per_over || 6) - m.balls)} balls` : `Run rate ${m.run_rate == null ? DASH : m.run_rate.toFixed(2)}`;
@@ -263,7 +264,7 @@
     const now = { r: m.runs, w: m.wickets, o: overs(m.balls, m.balls_per_over) };
     const bats = (m.batting || []).filter((b) => !b.out).slice(0, 2);
     const last = (m.commentary || []).at(-1);
-    return h("div", { class: "board live-board" }, h("p", { class: "board-title" }, h("em", { class: "live" }, "Live"), " ", chase(m)), boardHead(),
+    return h("div", { class: "board live-board" }, h("p", { class: "board-title" }, h("em", { class: "live" }, "Live"), " ", m.id ? `Game #${m.id} · ` : "", chase(m)), boardHead(),
       m.innings > 1 ? [boardRow(team(m.bowling_team), first), boardRow(team(m.batting_team), now)] : [boardRow(team(m.batting_team), now), boardRow(team(m.bowling_team), null)],
       h("div", { class: "board-foot" }, bats.map((b) => h("span", null, b.name, " ", h("b", null, `${b.runs}`), ` (${b.balls})`))),
       last && h("p", { class: "board-ball" }, h("b", null, last.over), " ", last.text),

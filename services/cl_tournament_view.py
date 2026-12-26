@@ -230,6 +230,8 @@ def render_fixtures(session, tour, viewer_tg_id=None, limit=None):
                 body += f" · 🌱 {escape(pitch)}"
             if (fx.venue or "").strip():
                 body += f" · 🏟️ {escape(fx.venue)}"
+        if getattr(fx, "match_id", None):
+            body += f" · <code>Game #{fx.match_id}</code>"
         line = f"<code>{tag}</code> {body}"
         all_lines.append(line)
         lines_by_id[fx.id] = line
@@ -532,6 +534,8 @@ def render_team_schedule(session, tour, team, viewer_tg_id=None, limit=40):
                 body += f" · 🌱 {escape(pitch)}"
             if (fx.venue or "").strip():
                 body += f" · 🏟️ {escape(fx.venue)}"
+        if getattr(fx, "match_id", None):
+            body += f" · <code>Game #{fx.match_id}</code>"
         return f"<code>{tag}</code> {body}"
 
     fixtures, locked, _progress = league_schedule_service.split_open_round(
@@ -1083,6 +1087,8 @@ def render_studio(session, tour, view, *, position=None, round_no=None, team_id=
                 pitch = (fx.pitch_type or "").strip()
                 if pitch:
                     body += f" · 🌱 {escape(pitch)}"
+            if getattr(fx, "match_id", None):
+                body += f" · <code>Game #{fx.match_id}</code>"
             return f"<code>{tag}</code> {body}"
 
         for item in plans:
@@ -1154,7 +1160,8 @@ def render_studio(session, tour, view, *, position=None, round_no=None, team_id=
                 any_lock = any_lock or bool(glyph)
                 mark, versus = (f"{glyph} " if glyph else "⚪ "), f"{left} vs {right}"
             result = f" · {escape(fx.result_text)}" if fx.result_text else ""
-            out.append(f"{mark}#{fx.match_no} · R{fx.round_no} · {versus}{result}")
+            game = f" · <code>Game #{fx.match_id}</code>" if getattr(fx, "match_id", None) else ""
+            out.append(f"{mark}#{fx.match_no} · R{fx.round_no} · {versus}{result}{game}")
         if not count:
             if studio_stage_locked(stage):
                 out.append(f"{LOCK_STAGE} This stage is still to come — its fixtures "

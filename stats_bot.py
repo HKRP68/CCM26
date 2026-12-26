@@ -2,9 +2,10 @@
 
 Run ``python stats_bot.py`` with a new STATS_BOT_TOKEN and the main bot's
 DATABASE_URL. One process answers Telegram and serves the Mini App. It only
-reads: it creates no tables and runs no migrations, and the one thing it writes
-is a note of what it posted after a match (``services/stats_hub/after_match.py``)
-or during a franchise draft (``services/stats_hub/draft_posts.py``).
+reads: it creates no tables and runs no migrations, and the only things it writes
+are notes: what it posted after a match (``services/stats_hub/after_match.py``)
+or during a franchise draft (``services/stats_hub/draft_posts.py``), and which
+commands it answers (``services/stats_hub/shared_commands.py``).
 Importing this module does no database or network work.
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ import sys
 import threading
 import time
 from typing import Mapping
+import uuid
 from urllib.parse import urlsplit
 
 logger = logging.getLogger("stats_bot")
@@ -32,6 +34,7 @@ class Settings:
     all_commands: bool = False
     post_chats: tuple = ()
     draft_chats: tuple = ()
+    keep_awake: bool = False
 
 
 #: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise:
@@ -39,6 +42,13 @@ class Settings:
 POST_CHAT = "group"
 #: Where franchise draft graphics go, unless STATS_DRAFT_CHAT says otherwise: the official channel.
 DRAFT_CHAT = "@cricmasterultra"
+#: A question sent while we were down is still answered when it is no older than this.
+FRESH_SECONDS = 15 * 60
+STALE = "I was offline when you sent that. Please send it again."
+#: During a deploy the old and the new copy poll side by side for a while. Only a
+#: conflict that goes on for longer means the token really runs somewhere else.
+CONFLICT_PATIENCE, CONFLICT_GAP = 300, 90
+AWAKE_EVERY = 600
 
 
 class Health:
@@ -94,7 +104,10 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     drafts = () if drafts.lower() in ("off", "none", "no") else tuple(dict.fromkeys(filter(None, re.split(r"[\s,;]+", drafts))))
     if not all(re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in drafts):
         raise ValueError("STATS_DRAFT_CHAT must be a channel like @yourchannel, a chat ID like -1001234567890, or off.")
-    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats, draft_chats=drafts)
+    awake = values.get("STATS_KEEP_AWAKE", "").strip().lower()
+    if awake not in ("", "on", "off"):
+        raise ValueError("STATS_KEEP_AWAKE must be on or off.")
+    return Settings(keep_awake=awake == "on", token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats, draft_chats=drafts)
 
 
 def configure_environment(settings: Settings) -> None:
@@ -175,18 +188,94 @@ def configure_logging(settings: Settings) -> None:
 async def _error_handler(update, context):
     from telegram.error import Conflict
     if isinstance(context.error, Conflict):
-        logger.error("Another process is polling this bot's token. Run only one instance.")
-        health = context.application.bot_data.get("stats_health")
-        if health is not None:
-            health.ready, health.stage = False, "conflict"
-        context.application.stop_running()
+        _conflict(context.application)
         return
-    # Network errors can carry request addresses with the token in them.
-    logger.error("Update failed (%s).", type(context.error).__name__)
+    # Network errors can carry request addresses with the token in them. Where it went wrong can't.
+    trace = context.error.__traceback__
+    while trace is not None and trace.tb_next is not None:
+        trace = trace.tb_next
+    where = f" at {os.path.basename(trace.tb_frame.f_code.co_filename)}:{trace.tb_lineno}" if trace else ""
+    logger.error("Update failed (%s%s).", type(context.error).__name__, where)
+    await _apologise(update, context.error)
+
+
+async def _apologise(update, error):
+    """Nobody who asked something is left without a reply."""
+    from telegram import Update
+    from telegram.error import BadRequest, TelegramError
+    from handlers.stats_bot import SORRY
+    # When Telegram itself didn't take the answer, it may still have arrived, or nothing else would.
+    if not isinstance(update, Update) or isinstance(error, TelegramError) and not isinstance(error, BadRequest):
+        return
+    try:
+        if update.callback_query is not None:
+            await update.callback_query.answer(SORRY, show_alert=True)
+        elif update.effective_message is not None:
+            await update.effective_message.reply_text(SORRY)
+    except Exception as exc:
+        logger.warning("The apology was not sent (%s).", type(exc).__name__)
+
+
+def _conflict(application):
+    data, now = application.bot_data, time.monotonic()
+    first, last = data.get("stats_conflict") or (now, now)
+    if now - last > CONFLICT_GAP:
+        first = now
+    data["stats_conflict"] = (first, now)
+    health = data.get("stats_health")
+    if now - first < CONFLICT_PATIENCE:
+        logger.warning("Another copy of this bot is polling, as during a deploy. Trying again.")
+        return
+    logger.error("Another process is polling this bot's token. Run only one instance.")
+    if health is not None:
+        health.ready, health.stage = False, "conflict"
+    application.stop_running()
+
+
+async def _skip_stale(update, context):
+    """Messages wait at Telegram while we are down; hours later the answer is no use."""
+    from datetime import datetime, timezone
+    from telegram.ext import ApplicationHandlerStop
+    message = update.message
+    if message is None or (datetime.now(timezone.utc) - message.date).total_seconds() <= FRESH_SECONDS:
+        return
+    told = context.application.bot_data.setdefault("stats_told_stale", {})
+    now = time.monotonic()
+    if message.chat.type == "private" and now - told.get(message.chat_id, -FRESH_SECONDS) >= FRESH_SECONDS:
+        told[message.chat_id] = now  # once is enough for everything that waited
+        try:
+            await message.reply_text(STALE)
+        except Exception as exc:
+            logger.warning("A late message was not answered (%s).", type(exc).__name__)
+    raise ApplicationHandlerStop
 
 
 async def _heartbeat(context):
     context.application.bot_data["stats_health"].beat()
+
+
+async def _say_running(context):
+    """Tell the main bot that it can leave the stats commands to us."""
+    import asyncio
+    from services.stats_hub import shared_commands
+    data = context.application.bot_data
+    if not data["stats_health"].snapshot()["ready"]:
+        return
+    try:
+        await asyncio.to_thread(shared_commands.beat, *data["stats_who"])
+    except Exception as exc:
+        # Before the main bot's first start with this version the table isn't there.
+        logger.warning("The main bot could not be told that Stats HQ is running (%s).", type(exc).__name__)
+
+
+async def _stay_awake(context):
+    """A visit to our own public address, so a free host doesn't put us to sleep."""
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            await client.get(context.application.bot_data["stats_site"] + "/livez")
+    except Exception as exc:
+        logger.warning("The visit that keeps this service awake failed (%s).", type(exc).__name__)
 
 
 async def _sync_menu(context):
@@ -212,6 +301,13 @@ async def _post_init(application):
     data["stats_health"].beat()
     application.job_queue.run_repeating(_heartbeat, interval=10, first=1)
     application.job_queue.run_once(_sync_menu, 0, data=0)
+    from services.stats_hub.shared_commands import BEAT
+    data["stats_who"] = (uuid.uuid4().hex, me.id, me.username, bool(getattr(me, "can_read_all_group_messages", False)))
+    application.job_queue.run_repeating(_say_running, interval=BEAT, first=3)
+    if not data["stats_who"][3]:
+        logger.info("Group privacy is on: in groups where this bot isn't an admin it only sees commands that name it.")
+    if data.get("stats_keep_awake") and data.get("stats_site"):
+        application.job_queue.run_repeating(_stay_awake, interval=AWAKE_EVERY, first=AWAKE_EVERY)
     if data.get("stats_post_chats"):
         from services.stats_hub.after_match import EVERY, Desk
         application.job_queue.run_repeating(Desk(data["stats_post_chats"]).look, interval=EVERY, first=10, name="after_match",
@@ -228,6 +324,14 @@ async def _post_init(application):
 async def _post_stop(application):
     health = application.bot_data["stats_health"]
     health.ready, health.stage = False, "stopping"
+    who = application.bot_data.get("stats_who")
+    if who:
+        import asyncio
+        from services.stats_hub import shared_commands
+        try:
+            await asyncio.to_thread(shared_commands.rest, who[0])
+        except Exception as exc:
+            logger.warning("The main bot could not be told that Stats HQ stops (%s).", type(exc).__name__)
 
 
 def build_application(settings: Settings, health: Health | None = None):
@@ -238,7 +342,8 @@ def build_application(settings: Settings, health: Health | None = None):
     # The eight seconds the main bot allows a card is too short with a picture on it.
     from services import rich_message
     rich_message.NATIVE_TIMEOUT_SECONDS = 45.0
-    from telegram.ext import ApplicationBuilder
+    from telegram import Update
+    from telegram.ext import ApplicationBuilder, TypeHandler
     from telegram.request import HTTPXRequest
     from handlers.stats_bot import register
     from services.stats_hub.delivery import HubBot
@@ -246,7 +351,8 @@ def build_application(settings: Settings, health: Health | None = None):
                  get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
     application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
     application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,
-                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats, stats_draft_chats=settings.draft_chats)
+                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats, stats_draft_chats=settings.draft_chats, stats_keep_awake=settings.keep_awake)
+    application.add_handler(TypeHandler(Update, _skip_stale), group=-1)
     register(application)
     application.add_error_handler(_error_handler)
     return application
@@ -302,7 +408,8 @@ def main() -> int:
         if not settings.site:
             logger.warning("STATS_WEBAPP_URL is not set, so answers have no Mini App button.")
         logger.info("Stats HQ is starting on port %s.", settings.port)
-        application.run_polling(allowed_updates=["message", "callback_query"], drop_pending_updates=True, timeout=25)
+        # What was sent while this bot slept, restarted or was deployed is answered now, not thrown away.
+        application.run_polling(allowed_updates=["message", "callback_query"], drop_pending_updates=False, timeout=25, bootstrap_retries=5)
         return 0
     except Exception as exc:
         logger.error("Stats HQ could not start (%s). Check its token, database address and port.", type(exc).__name__)

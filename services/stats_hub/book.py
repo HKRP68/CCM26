@@ -15,9 +15,11 @@ from collections import OrderedDict, defaultdict
 import hashlib
 import json
 import logging
+import pickle
 import threading
 import time
 from types import SimpleNamespace
+import zlib
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +84,46 @@ def visible_query(session):
     return session.query(Tournament).filter(Tournament.status.in_(VISIBLE))
 
 
+# ── Recorded deliveries, kept small ──────────────────────────────────
+
+class Balls:
+    """A match's deliveries, packed until they are read.
+
+    Unpacked they take about forty times the room, and a small server has no
+    space for several seasons of that. The latest ``OPEN`` matches stay
+    unpacked, so the tournament people are looking at costs nothing extra.
+    They are for reading only: a change to one would be lost.
+    """
+    __slots__ = ("packed", "count")
+    OPEN = 100
+    _open, _lock = OrderedDict(), threading.Lock()
+
+    def __init__(self, rows):
+        self.count, self.packed = len(rows), zlib.compress(pickle.dumps(rows, 5), 1)
+
+    def rows(self):
+        with self._lock:
+            held = self._open.get(self)
+            if held is not None:
+                self._open.move_to_end(self)
+                return held
+        held = pickle.loads(zlib.decompress(self.packed))  # our own bytes, never anyone else's
+        with self._lock:
+            self._open[self] = held
+            while len(self._open) > self.OPEN:
+                self._open.popitem(last=False)
+        return held
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        return iter(self.rows())
+
+    def __getitem__(self, at):
+        return self.rows()[at]
+
+
 # ── Reading one match ────────────────────────────────────────────────
 
 def _lines(raw, match_id):
@@ -124,7 +166,7 @@ def _match(fx, teams):
         pitch=next((row["played_pitch"] for row in lines if row.get("played_pitch")), None) or fx.pitch_type,
         r1=fx.inn1_runs, w1=fx.inn1_wickets, b1=fx.inn1_balls,
         r2=fx.inn2_runs, w2=fx.inn2_wickets, b2=fx.inn2_balls,
-        simulated=bool(fx.is_simulated), lines=lines, balls=balls, names=names,
+        simulated=bool(fx.is_simulated), lines=lines, balls=Balls(balls) if balls else [], names=names,
         stands=[] if not balls else evidence.get("partnerships") or [],
         fielding=[] if not balls else evidence.get("fielding") or [],
         ball_format=(detail or {}).get("ball_format"), potm=potm, fixture=_plain(fx))
@@ -311,6 +353,10 @@ def build(session, tour):
         styles=defaultdict(lambda: defaultdict(lambda: [0, 0, 0, 0])))
     _logs(book)
     _ball_by_ball(book)
+    for match in matches:  # added up by now; ``match.balls`` keeps them, packed
+        for line in match.lines:
+            if isinstance(line.get("record_detail"), dict) and "deliveries" in line["record_detail"]:
+                line["record_detail"] = {k: v for k, v in line["record_detail"].items() if k != "deliveries"}
     return book
 
 
@@ -496,3 +542,5 @@ def clear():
     with _LOCK:
         _BOOKS.clear()
         _BUILDING.clear()
+    with Balls._lock:
+        Balls._open.clear()

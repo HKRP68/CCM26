@@ -50,6 +50,25 @@
   </form>
 </section>
 </section>
+<section class="studio-panel" data-studio-panel id="fair-play">
+<section class="card">
+  <h2>Fair Play Award</h2>
+  <p>Stats HQ adds up these points for each team from recorded match days and recorded exchanges between simulated players. It never guesses at misconduct. Until you approve the points, the table is shown as provisional and nobody is given the award.</p>
+  <p>Status: <strong>{{ "Approved" if fair_play.approved else "Provisional" }}</strong>{% if not fair_play.saved %} (suggested points, not saved yet){% endif %}</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="section" value="fair_play">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.75rem;">
+      {% for key, rule in fair_play_rules.items() %}
+      <label>{{ rule[1] }}<input name="{{ key }}" type="number" min="-1000" max="1000" step="1" required value="{{ fair_play.weights[key] }}"></label>
+      {% endfor %}
+      <label>Match days a team needs on record to be ranked<input name="days" type="number" min="1" max="365" step="1" required value="{{ fair_play.days }}"></label>
+    </div>
+    <p><label><input type="checkbox" name="approved"{% if fair_play.approved %} checked{% endif %}> I approve these points for the Fair Play Award</label></p>
+    <button class="btn btn-primary" type="submit">Save Fair Play points</button>
+  </form>
+</section>
+</section>
 <section class="studio-panel" data-studio-panel id="activity">
 {% if not activity and not report %}<section class="card"><h2>Action centre</h2><p>No activity report is available. Check the tournament intelligence configuration.</p><a href="#intelligence">Intelligence settings</a></section>{% endif %}
 {% if activity %}

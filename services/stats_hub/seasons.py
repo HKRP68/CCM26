@@ -229,20 +229,22 @@ FILTERS = dict(span=("this", "all"), result=("won", "lost"), side=("home", "away
                phase=("pp", "mid", "dth"), style=("Pace", "Spin"), last=("3", "5", "10"))
 
 
-def explore(session, tour, given):
-    """Every player's figures from only the matches and balls asked for."""
+def like(session, tour):
+    """This tournament and the others of its competition, newest first."""
     from models import Tournament
     from services.tournament_service import tournament_kind
+    series = records.series_for(session, tour.id)
+    if series:
+        return [m["tour"] for m in reversed(records.members(session, int(series[1:]))) if m["tour"]][:MAX_SEASONS]
+    rows = B.visible_query(session).order_by(Tournament.id.desc()).all()
+    return [t for t in rows if tournament_kind(t) == tournament_kind(tour) and (t.league_id == tour.league_id or t.id == tour.id)][:MAX_SEASONS]
+
+
+def explore(session, tour, given):
+    """Every player's figures from only the matches and balls asked for."""
     want = {k: given.get(k) for k, allowed in FILTERS.items() if given.get(k) in allowed}
     pitch, opponent = norm(given.get("pitch"))[:40], norm(given.get("opp"))[:80]
-    tours = [tour]
-    if want.get("span") == "all":
-        series = records.series_for(session, tour.id)
-        if series:
-            tours = [m["tour"] for m in reversed(records.members(session, int(series[1:]))) if m["tour"]][:MAX_SEASONS]
-        else:
-            rows = B.visible_query(session).order_by(Tournament.id.desc()).all()
-            tours = [t for t in rows if tournament_kind(t) == tournament_kind(tour) and (t.league_id == tour.league_id or t.id == tour.id)][:MAX_SEASONS]
+    tours = like(session, tour) if want.get("span") == "all" else [tour]
     found, used, recorded = {}, set(), set()
     pitches, teams = {}, {}
     for one in tours:  # newest first, so names and teams are the latest ones

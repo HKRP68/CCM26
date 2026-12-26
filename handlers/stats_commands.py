@@ -16,6 +16,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
 from services import tournament_service as TS
+from services.stats_hub import shared_commands as shared
 
 logger = logging.getLogger(__name__)
 ANY, LEAGUE, LETSPLAY, WITH_ID, FREE = "any", "challenge", "letsplay", "id", "free"
@@ -107,10 +108,13 @@ PAGES = {"tourevidence": "stats/evidence", "fieldingstats": "stats/evidence/fiel
 def slash_menu():
     """All the names this bot answers, for Telegram's "/" menu (at most 100)."""
     from handlers.stats_bot import BOT_COMMANDS
+    from handlers.stats_reports import COMMANDS
     listed = {name for name, _what in MENU}
     same = [(name, next(n for n in names.split() if n in listed)) for names, _path, _about in VIEWS for name in names.split() if name not in listed]
     same += [(name, target) for name, target in OWN.items()]
-    return [*BOT_COMMANDS[:-1], *MENU, *((name, f"Same as /{target}") for name, target in same), BOT_COMMANDS[-1], ("start", "Start the bot")]
+    main = [*BOT_COMMANDS[:-1], *COMMANDS, *MENU]
+    # Second names work whether or not they fit; only the menu has a limit.
+    return [*main, *((name, f"Same as /{target}") for name, target in same[:98 - len(main)]), BOT_COMMANDS[-1], ("start", "Start the bot")]
 
 
 MAIN_ONLY = ("Playing matches, drafts and admin tools run in the main bot, where the live match is. "
@@ -147,6 +151,20 @@ def _addressed(update, context):
     return context.application.bot_data.get("stats_all_commands") or _meant_for_me(update, context)
 
 
+async def _mine(update, context, shared_name):
+    """Whether to answer here. In a supergroup a stats name is ours unless the main bot was first."""
+    import asyncio
+    from handlers.stats_bot import _meant_for_me
+    if _meant_for_me(update, context):
+        return True
+    message = getattr(update, "message", None)
+    if shared_name and message is not None and update.effective_chat.type == "supergroup":
+        first = await asyncio.to_thread(shared.claim, update.effective_chat.id, message.message_id, "hq")
+        if first is not None:
+            return first
+    return bool(context.application.bot_data.get("stats_all_commands"))
+
+
 def _name(path):
     return re.split(r"[:_]", path.split(":")[1])[0]
 
@@ -156,7 +174,13 @@ def _page(path):
     return PAGES.get(_name(path), "")
 
 
-async def _run(handler, update, context, about, tournament_id=None, page="", draw=True):
+async def _run(*args, **named):
+    from handlers.stats_bot import patiently
+    async with patiently(args[1]):
+        await _run_now(*args, **named)
+
+
+async def _run_now(handler, update, context, about, tournament_id=None, page="", draw=True):
     """Call a main bot handler with its tournament chosen and pictures on."""
     import asyncio
     from handlers.stats_bot import link_button
@@ -218,9 +242,9 @@ def warm():
         league_seasons._prepare_callback("f", number, "0-hands", 0)
 
 
-def _command(path, about):
+def _command(path, about, shared_name=False):
     async def handler(update, context):
-        if update.effective_message is None or not _addressed(update, context):
+        if update.effective_message is None or not await _mine(update, context, shared_name):
             return
         args, number = list(context.args or []), None
         if about != FREE and args and re.fullmatch(r"#\d{1,9}", args[0]):
@@ -241,6 +265,10 @@ def _command(path, about):
             words = args[1:] if number else args
             if words and words[0].lower() in CATEGORIES:
                 page += "/" + words[0].lower()
+                if words[0].lower() == "investment" and len(words) > 1:
+                    from services.stats_hub.investment import SOURCES
+                    if words[1].lower() in SOURCES:
+                        page += "/" + words[1].lower()
         await _run(_load(path), update, context, about, number, page, _name(path) not in PLAIN)
     return handler
 
@@ -272,10 +300,11 @@ def _button(path, about):
 def main_bot_names():
     """Tournament commands that change something, so only the main bot has them."""
     from handlers.stats_bot import BOT_COMMANDS
+    from handlers.stats_reports import COMMANDS
     from handlers.tournament_help import all_commands
     # The rest are the main bot's match coordination commands.
     extra = "cltour cltours tdynamics tournamentonly touronly tready tbusy tavailable tchallenge tfans tagteam ctstrict tours mytours cmtours createtour livematch".split()
-    return (set(all_commands()) | set(extra)) - NAMES - {name for name, _what in BOT_COMMANDS}
+    return (set(all_commands()) | set(extra)) - NAMES - {name for name, _what in (*BOT_COMMANDS, *COMMANDS)}
 
 
 def _named(command):
@@ -305,12 +334,23 @@ def _named(command):
         session.close()
 
 
+async def ask(update, context, command, args):
+    """Answer a command that came with a link from the main bot."""
+    context.args = list(args)
+    for names, path, about in VIEWS:
+        if command in names.split():
+            return await _command(path, about)(update, context)
+    if command in OWN:
+        return await _own(OWN[command])(update, context)
+    if re.fullmatch(r"[a-z0-9_]{1,40}", command):
+        await _by_name(update, context, command, True)
+
+
 async def other(update, context):
     """Every command that isn't registered by name."""
-    import asyncio
     message = update.effective_message
     words = ((message.text or "") if message else "").split()
-    if not words or not _addressed(update, context):
+    if not words:
         return
     command, _at, bot = words[0][1:].lower().partition("@")
     if bot and bot != (context.bot.username or "").lower():
@@ -318,14 +358,31 @@ async def other(update, context):
     if not re.fullmatch(r"[a-z0-9_]{1,40}", command):
         return
     context.args = words[1:]
+    await _by_name(update, context, command, _addressed(update, context))
+
+
+async def _by_name(update, context, command, addressed):
+    """A name an admin chose, or one of the main bot's. Unaddressed, only a league's stats are ours."""
+    import asyncio
+    message = update.effective_message
+    if not addressed and update.effective_chat.type != "supergroup":
+        return
     if command in main_bot_names():
-        await point_to_main(update, context)
+        if addressed:
+            await point_to_main(update, context)
         return
     try:
         found = await asyncio.to_thread(_named, command)
     except Exception:
         logger.exception("command lookup failed")
+        if not addressed:
+            return
         await message.reply_text("That couldn't be loaded. Try again in a minute.")
+        return
+    if found and found[0] == "league" and found[2] in shared.VIEWS:
+        if not await _mine(update, context, True):
+            return
+    elif not addressed:
         return
     if found and found[0] == "league" and found[3]:
         from handlers.cl_tournament import show_tournament_view
@@ -348,7 +405,7 @@ async def other(update, context):
         await _run(show_cup, update, context, FREE)
     elif found:
         await point_to_main(update, context)
-    elif update.effective_chat.type == "private" or bot:
+    elif update.effective_chat.type == "private" or "@" in (message.text or "").split()[0]:
         await message.reply_text(f"I don't know /{command}. /help lists what I can show; matches and everything else are in the main bot.")
 
 
@@ -364,7 +421,11 @@ async def unknown_button(update, context):
 
 def register(application):
     for names, path, about in VIEWS:
-        application.add_handler(CommandHandler(names.split(), _command(path, about)))
+        ours = [name for name in names.split() if name in shared.COMMANDS]
+        rest = [name for name in names.split() if name not in shared.COMMANDS]
+        for group, shared_name in ((ours, True), (rest, False)):
+            if group:
+                application.add_handler(CommandHandler(group, _command(path, about, shared_name)))
     for name, target in OWN.items():
         application.add_handler(CommandHandler(name, _own(target)))
     for pattern, path, about in BUTTONS:

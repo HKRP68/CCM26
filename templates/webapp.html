@@ -10386,6 +10386,7 @@ function tnFixtureCard(fx) {
     : fx.is_next ? `<span class="tn-badge">NEXT</span>`
     : isMine ? `<span class="tn-badge">YOUR TEAM</span>` : '';
   const sub = [];
+  if (fx.match_id) sub.push('Game #' + escapeHtml(String(fx.match_id)));
   if (fx.day_night) sub.push((fx.day_night === 'Night' ? '🌙 ' : '☀️ ') + escapeHtml(fx.day_night));
   if (!done) {
     if (fx.venue) sub.push('📍 ' + escapeHtml(fx.venue));

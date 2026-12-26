@@ -343,7 +343,7 @@ def test_where_it_posts():
 def test_the_bot_starts_looking_unless_switched_off():
     def jobs(chats):
         async def me():
-            return SimpleNamespace(username="HQBot", has_main_web_app=False)
+            return SimpleNamespace(id=1, username="HQBot", has_main_web_app=False)
         started = []
         queue = SimpleNamespace(run_repeating=lambda job, name=None, **_: started.append(name), run_once=lambda *a, **k: None)
         asyncio.run(stats_bot._post_init(SimpleNamespace(bot=SimpleNamespace(get_me=me), job_queue=queue,

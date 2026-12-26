@@ -7,7 +7,7 @@ screen in the Mini App. Nothing here writes to the database. Run by
 import asyncio
 from html import escape
 import logging
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -20,15 +20,18 @@ logger = logging.getLogger(__name__)
 BOT_COMMANDS = [
     ("hub", "Open Stats HQ"), ("table", "Points table"), ("live", "Matches being played now"),
     ("fixtures", "Matches still to play"), ("results", "Latest results"), ("leaders", "Top players, or one stat"),
-    ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players side by side"),
+    ("player", "A player's stats"), ("team", "A team's season"), ("compare", "Two players, teams or managers side by side"),
     ("form", "Who is in form, last five matches"), ("poster", "The season on one picture"), ("alltime", "Records across every season"),
     ("phases", "Best in the powerplay, middle and death"), ("scout", "Best players under a rating"),
     ("grounds", "Scoring at each ground, or one ground"), ("trades", "Trades between teams"), ("download", "Every player's figures in Excel or CSV"),
     ("media", "Scorecards, cards and news"), ("tournaments", "Every tournament"), ("rules", "How this tournament works"),
     ("help", "What this bot can do")]
 SORRY = "The figures couldn't be loaded. Try again in a minute."
+WORKING = "Adding up the figures. This can take a minute when I have just started."
+TOO_LONG = "That is taking too long. I'm still working on it, so ask again in a minute."
+WORKING_AFTER, GIVE_UP_AFTER = 8, 120  # seconds
 NONE = "No tournament has started yet. Tables and stats appear here when one does."
-TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
+TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9_-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 
 # What people type after /leaders, and the stat it means.
@@ -144,11 +147,11 @@ def fixtures_card(session, tour, _arg=""):
     if not left:
         return card.text("Every scheduled match has a result.")
     card.draw(["#", "MATCH", "STATE"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", "Live now" if f["status"] == "live" else " · ".join(filter(None, [
-        f["stage_label"] if f["stage"] != "league" else None, f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch"])) or "To be played"] for n, f in enumerate(left[:10], 1)])
+        f["match_id"] and f"Game #{f['match_id']}", f["stage_label"] if f["stage"] != "league" else None, f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch"])) or "To be played"] for n, f in enumerate(left[:10], 1)])
     for f in left[:8]:
         where = ", ".join(filter(None, [f["venue"], f["pitch_type"] and f"{f['pitch_type']} pitch", f["day_night"]]))
         name = f"Match {f['match_no']}" if f["stage"] == "league" else f["stage_label"]
-        card.text(f"{name}{' (live now)' if f['status'] == 'live' else ''}: {_side(f, 1)} v {_side(f, 2)}" + (f"\n{where}" if where else ""))
+        card.text(f"{name}{', Game #' + str(f['match_id']) if f['match_id'] else ''}{' (live now)' if f['status'] == 'live' else ''}: {_side(f, 1)} v {_side(f, 2)}" + (f"\n{where}" if where else ""))
     if len(left) > 8:
         card.note = f"{len(left) - 8} more in the full list."
     return card
@@ -164,7 +167,7 @@ def results_card(session, tour, _arg=""):
     card.draw(["#", "MATCH", "RESULT"], [[f"M{f['match_no'] or n}", f"{_side(f, 1)} vs {_side(f, 2)}", " · ".join(filter(None, [
         f"{f['score1']} v {f['score2']}" if f["score1"] and f["score2"] else None, f["result_text"] or "Completed"]))] for n, f in enumerate(done[:8], 1)])
     for f in done[:6]:
-        card.text(f"{_side(f, 1)} {f['score1'] or ''}\n{_side(f, 2)} {f['score2'] or ''}\n{f['result_text'] or 'Completed'}")
+        card.text((f"Game #{f['match_id']}{' (simulated)' if f.get('simulated') else ''}\n" if f["match_id"] else "") + f"{_side(f, 1)} {f['score1'] or ''}\n{_side(f, 2)} {f['score2'] or ''}\n{f['result_text'] or 'Completed'}")
     return card
 
 
@@ -181,7 +184,7 @@ def live_card(session, tour, _arg=""):
         chase = (f"Need {max(0, m['target'] - m['runs'])} from {max(0, m['overs'] * per - m['balls'])} balls" if m["target"]
                  else f"Run rate {m['run_rate']:.2f}" if m["run_rate"] is not None else "")
         at = ", ".join(f"{b['name']} {b['runs']} ({b['balls']})" for b in m["batting"] if not b["out"])
-        card.text("\n".join(filter(None, [f"{m['batting_team']} {m['runs']}/{m['wickets']} ({m['balls'] // per}.{m['balls'] % per}) v {m['bowling_team']}", chase, at])))
+        card.text("\n".join(filter(None, [f"Game #{m['id']}" if m.get("id") else None, f"{m['batting_team']} {m['runs']}/{m['wickets']} ({m['balls'] // per}.{m['balls'] % per}) v {m['bowling_team']}", chase, at])))
     return card
 
 
@@ -383,6 +386,10 @@ def team_card(session, tour, text):
 
 def compare_card(session, tour, text):
     from services.stats_hub import book as B
+    from handlers.stats_reports import versus_card
+    others = versus_card(session, tour, text)  # two teams or two managers
+    if others is not None:
+        return others
     names = [n.strip() for n in re.split(r"\s+(?:v|vs|and)\.?\s+|\s*[,/|]\s*", text, maxsplit=1, flags=re.I) if n.strip()]
     card = Card("Compare two players", f"/t/{tour.id}/stats/compare", button="Pick two players")
     if len(names) < 2:
@@ -621,6 +628,51 @@ def _meant_for_me(update, context):
     return chat.type == "private" or (text and text[0].lower().endswith(f"@{(context.bot.username or '').lower()}"))
 
 
+async def _company(message, said):
+    """"typing…" while an answer is being made, and a word when it takes long."""
+    with suppress(Exception):  # a courtesy; the answer matters
+        await asyncio.sleep(1)
+        waited = 1
+        while waited < GIVE_UP_AFTER:
+            await message.reply_chat_action("typing")
+            await asyncio.sleep(4)
+            waited += 4
+            if waited > WORKING_AFTER and not said:
+                said.append(await message.reply_text(WORKING))
+
+
+@asynccontextmanager
+async def patiently(update):
+    """Whatever happens inside, the person asking isn't left without a word.
+
+    An error goes on to ``stats_bot._error_handler``, which answers it.
+    """
+    message = update.effective_message
+    if getattr(update, "callback_query", None) is not None or message is None:
+        yield
+        return
+    said = []
+    task = asyncio.create_task(_company(message, said))
+    late = False
+    try:
+        async with asyncio.timeout(GIVE_UP_AFTER) as limit:
+            yield
+    except TimeoutError:
+        if not limit.expired():
+            raise
+        late = True
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        for note in said:
+            with suppress(Exception):
+                await note.delete()
+    if late:
+        logger.warning("an answer took more than %s seconds", GIVE_UP_AFTER)
+        await message.reply_text(TOO_LONG)
+
+
 async def _send(update, context, card, rows=()):
     from services.stats_hub import delivery
     found, drawn = re.match(r"/t/(\d+)", card.path), card.picture()
@@ -629,6 +681,11 @@ async def _send(update, context, card, rows=()):
 
 
 async def _answer(update, context, build):
+    async with patiently(update):
+        await _answer_now(update, context, build)
+
+
+async def _answer_now(update, context, build):
     """Build a card off the event loop and send it, or say plainly what went wrong."""
     try:
         made = await _read(build)
@@ -727,6 +784,12 @@ async def pressed(update, context):
 async def start(update, context):
     if not _meant_for_me(update, context):
         return
+    from services.dm_only import parse_start_payload
+    asked, words = parse_start_payload((context.args or [""])[0], allowed=None)
+    if asked:  # the main bot sent them here with their question
+        from handlers.stats_commands import ask
+        await ask(update, context, asked.lower(), words)
+        return
     path = path_for((context.args or [""])[0])
     if path:
         await _answer(update, context, lambda session: (opened(session, path), ()))
@@ -804,8 +867,10 @@ async def help_command(update, context):
                 note="Add a season to look back, like /table S5. In a group, everyone sees the answer.")
     from handlers.stats_commands import MENU
     card.text("\n".join(f"/{name}: {what}" for name, what in BOT_COMMANDS if name != "help"))
+    from handlers.stats_reports import COMMANDS
+    card.text("Reports\n" + "\n".join(f"/{name}: {what}" for name, what in COMMANDS))
     card.text("Every tournament command from the main bot\n" + "\n".join(f"/{name}: {what}" for name, what in MENU))
-    card.text("Examples\n/player Kohli\n/statstour Kohli | Win | Powerplay\n/statstour Kohli | S5 vs S6\n/leaders sixes\n/alltime wickets\n/seasons Kohli")
+    card.text("Examples\n/player Kohli\n/statstour Kohli | Win | Powerplay\n/statstour Kohli | S5 vs S6\n/leaders sixes\n/alltime wickets\n/seasons Kohli\n/statsguru sixes powerplay\n/dependency Mumbai | chasing")
     await _send(update, context, card)
 
 
@@ -817,5 +882,6 @@ def register(application):
     for name in (*CARDS, "player"):
         application.add_handler(CommandHandler(name, _command(name)))
     application.add_handler(CallbackQueryHandler(pressed, pattern=r"^hq:[tpl]:\d+(:[a-z0-9_]+)?$"))
-    from handlers import stats_commands
+    from handlers import stats_commands, stats_reports
+    stats_reports.register(application)
     stats_commands.register(application)
