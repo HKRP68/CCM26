@@ -1,3 +1,36 @@
+## 2026-12-26 — Less waiting, channel graphics, retention places that move down (COMPLETE on the branch, not on `main`)
+
+**Asked for:** an "I'm done" button, a limit on skips, a shorter timer in later rounds; Stats HQ posts draft graphics (round summary, team summary, other important moments) in the main channel; a team without 93–96 retentions may keep an extra 90–92 player. One pull request with everything.
+
+**Completed:**
+1. *Less waiting* — `services/franchise_draft.py`: `leave_draft`/`return_to_draft`, `is_away`, `turn_seconds`, `round_timers`; undo covers leaving. Settings live in the draft's `settings_json` (`left`, `round_timers`, `away_after`). `/ddone`, admin action `teamdone`, more fields in the clock form, Draft Room cards. A returning team's missed turns go to the skipped-pick queue.
+2. *Channel graphics* — `services/stats_hub/draft_posts.py` (what is due, notes, sending) and `services/s7/draft.py` (drawings only, no database). `stats_bot.py`: `STATS_DRAFT_CHAT`, default `@cricmasterultra`, job `draft_posts` every 15 s. New table `franchise_draft_posts` (`models.FranchiseDraftPost`), created by `create_all` in the main site and the franchise bot, not by Stats HQ. Posts are derived from `auction_events` and the pick journal, so the draft bots do not call Stats HQ. Website switch per draft: admin action `channelgraphics` (`settings_json.channel_graphics`). `fd_rights_trade` events now carry `trade` in their details; older trades are not posted.
+3. *Retention places* — `services/franchise_draft_preseason.py`: `places(cfg, ratings)` is the one rule; `spare_top` in the preset, on unless switched off (admin action `retentionswap`). `static/js/draft_room.js` (`placesIn`) and `static/js/franchise_draft.js` (`roomIn`) repeat the sum; a test compares all three.
+
+Assets: `draft_room` `v=6`, `draft-controls-v7`. Docs: `docs/franchise-draft-preseason.md`, `docs/stats-bot.md`, blueprint and env example of Stats HQ.
+
+**Pending:** nothing asked for. Nothing was tried in real Telegram.
+
+**Tests:** new `tests/test_draft_less_waiting.py`, `tests/test_draft_channel_graphics.py` (10), `tests/test_draft_retention_swap.py` (5). Regression: 122 auction, draft, franchise, Mini App, Stats HQ and S7 files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: only the pre-existing failures below. Pictures looked at with a 15-team demo draft; pages looked at in Chromium at 360 and 900 px.
+
+**Known bugs (all pre-existing):** the three listed in the Draft Room section below, plus four in `tests/test_approach_miniapp_play.py` and `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate` and `test_webapp_tournament::…test_live_payload_renders_in_miniapp`, which fail the same in a clean `origin/main` worktree.
+
+**Exact next step:** owner merges; deploys the main site and the franchise bot first (new table), then the franchise website and Stats HQ; makes the Stats HQ bot an admin of the main channel. Before a test draft, switch Main Channel Graphics off for it.
+
+## 2026-12-26 — Full squads leave the draft visibly (COMPLETE on the branch, not on `main`)
+
+**Asked for:** a team that retained 5 and is full after round 15 of 20 must be out of the later rounds.
+
+**Completed:** the engine already passed over full squads (`_pass_full_teams`), but the lists still showed them. New `coming_turns` and `full_teams` in `services/franchise_draft.py`; used by `services/draft_room.py` (`upcoming`, now with the real next pick number) and `services/franchise_draft_rich.py` (`/dorder`, website order page). The signing message says "squad is complete". `static/js/draft_room.js`: "Your squad is complete" replaces the alerts hint and pick list (assets `v=4`). Docs: `docs/franchise-draft-preseason.md`. The branch was restarted from `main` after #695 was merged.
+
+**Pending:** ideas offered to the owner, none started: an "I'm done" button for teams above the minimum squad size, a limit on repeated skips, a shorter timer in later rounds.
+
+**Tests:** new `tests/test_draft_full_squads.py`: 3 passed (plays a whole 20-round draft). All `*draft*`/`*auction_webapp*`/`*preseason*` files, each alone with `python -m pytest --asyncio-mode=auto`: 36 files, one failure, `test_cdraft::test_the_backstop_still_frees_an_abandoned_lobby`. It fails the same on a clean `origin/main` worktree: it compares `monotonic()` with 0, so it needs a machine that has been up longer than `CHALLENGE_DRAFT_EXPIRE`.
+
+**Known bugs:** the three pre-existing failures listed in the Draft Room section below.
+
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot; then build whichever idea they choose.
+
 ## 2026-12-26 — S6 unsold players, closing time, turn alerts, pick list (COMPLETE on the branch, not on `main`)
 
 **Asked for:** add S6 unsold players from the main website; a closing time for Trade & Retain (set on the main website, countdown in the app, reminders to teams without a retention, automatic close); private turn alerts ("you're next", "your turn", "2 minutes left"); pick queue.

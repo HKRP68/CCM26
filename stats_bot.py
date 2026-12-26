@@ -3,7 +3,8 @@
 Run ``python stats_bot.py`` with a new STATS_BOT_TOKEN and the main bot's
 DATABASE_URL. One process answers Telegram and serves the Mini App. It only
 reads: it creates no tables and runs no migrations, and the one thing it writes
-is a note of what it posted after a match (``services/stats_hub/after_match.py``).
+is a note of what it posted after a match (``services/stats_hub/after_match.py``)
+or during a franchise draft (``services/stats_hub/draft_posts.py``).
 Importing this module does no database or network work.
 """
 from __future__ import annotations
@@ -30,11 +31,14 @@ class Settings:
     main_bot: str | None = None
     all_commands: bool = False
     post_chats: tuple = ()
+    draft_chats: tuple = ()
 
 
 #: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise:
 #: the group the tournament's news goes to (its first match's group, or where /tsetchat was sent).
 POST_CHAT = "group"
+#: Where franchise draft graphics go, unless STATS_DRAFT_CHAT says otherwise: the official channel.
+DRAFT_CHAT = "@cricmasterultra"
 
 
 class Health:
@@ -86,7 +90,11 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     chats = tuple(POST_CHAT if chat.lower() == POST_CHAT else chat for chat in chats)
     if not all(re.fullmatch(r"group|@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in chats):
         raise ValueError("STATS_POST_CHAT must be group (each tournament's own group), a channel like @yourchannel, a chat ID like -1001234567890, or off.")
-    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats)
+    drafts = values.get("STATS_DRAFT_CHAT", "").strip() or DRAFT_CHAT
+    drafts = () if drafts.lower() in ("off", "none", "no") else tuple(dict.fromkeys(filter(None, re.split(r"[\s,;]+", drafts))))
+    if not all(re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in drafts):
+        raise ValueError("STATS_DRAFT_CHAT must be a channel like @yourchannel, a chat ID like -1001234567890, or off.")
+    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats, draft_chats=drafts)
 
 
 def configure_environment(settings: Settings) -> None:
@@ -209,6 +217,11 @@ async def _post_init(application):
         application.job_queue.run_repeating(Desk(data["stats_post_chats"]).look, interval=EVERY, first=10, name="after_match",
                                             job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
         logger.info("After each tournament match, posting to %s.", ", ".join("the tournament's group" if c == POST_CHAT else c for c in data["stats_post_chats"]))
+    if data.get("stats_draft_chats"):
+        from services.stats_hub import draft_posts
+        application.job_queue.run_repeating(draft_posts.DraftDesk(data["stats_draft_chats"]).look, interval=draft_posts.EVERY, first=20, name="draft_posts",
+                                            job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
+        logger.info("Franchise draft graphics go to %s.", ", ".join(data["stats_draft_chats"]))
     data["stats_health"].ready = True
 
 
@@ -233,7 +246,7 @@ def build_application(settings: Settings, health: Health | None = None):
                  get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
     application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
     application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,
-                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats)
+                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats, stats_draft_chats=settings.draft_chats)
     register(application)
     application.add_error_handler(_error_handler)
     return application

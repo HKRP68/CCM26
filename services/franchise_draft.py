@@ -106,6 +106,60 @@ def timer_seconds(draft):
     return int(_loads(draft.settings_json, {}).get('pick_seconds', int(draft.pick_minutes or 0)*60))
 
 
+AWAY_AFTER, AWAY_SECONDS = 3, 60
+
+
+def round_timers(draft):
+    """``[[first round, seconds], ...]``: shorter turns in later rounds."""
+    rows = _loads(draft.settings_json, {}).get('round_timers') or []
+    return sorted([int(first), int(seconds)] for first, seconds in rows)
+
+
+def away_after(draft):
+    """Missed turns in a row before a team gets short turns; 0 turns it off."""
+    return int(_loads(draft.settings_json, {}).get('away_after', AWAY_AFTER))
+
+
+def missed_in_a_row(session, season, team):
+    """How many of this team's latest turns ended without its owner acting."""
+    rows = (session.query(FranchiseDraftTurn.kind, FranchiseDraftTurn.by_tg_id)
+            .filter_by(season_id=season.id, franchise_id=team.id)
+            .order_by(FranchiseDraftTurn.number.desc()).limit(20))
+    count = 0
+    for kind, by in rows:
+        if kind != 'timeout' and not (kind == 'pick' and by is None):
+            break
+        count += 1
+    return count
+
+
+def is_away(session, season, team):
+    """The bot picks for a team that keeps missing its turns.
+
+    Its owner still gets a short turn, and acting in it ends this.
+    """
+    draft = _draft(session, season)
+    limit = away_after(draft)
+    return bool(limit and timeout_policy_for(draft) in ('skip', 'auto')
+                and missed_in_a_row(session, season, team) >= limit)
+
+
+def turn_seconds(session, season):
+    """The full length of the current turn, 0 when the timer is off."""
+    draft = _draft(session, season)
+    seconds = timer_seconds(draft)
+    if not seconds:
+        return 0
+    info = turn_info(session, season)
+    round_no = int(draft.rounds) if info['catch_up'] or info['team'] is None else info['round_no']
+    for first, shorter in round_timers(draft):
+        if round_no >= first:
+            seconds = shorter
+    if info['team'] is not None and is_away(session, season, info['team']):
+        seconds = min(seconds, AWAY_SECONDS)
+    return seconds
+
+
 def timeout_policy_for(draft):
     options=_loads(draft.settings_json,{})
     policy=options.get('timeout_policy','skip')
@@ -596,17 +650,61 @@ def turn(session, season):
     return turn_info(session, season)['team']
 
 
+def left_ids(draft):
+    return set(_loads(draft.settings_json, {}).get('left', []))
+
+
+def _set_left(draft, ids):
+    options = _loads(draft.settings_json, {})
+    if set(options.get('left', [])) == set(ids):
+        return
+    options['left'] = sorted(ids)
+    draft.settings_json = _dump(options)
+
+
+def has_left(session, season, team):
+    """Its owner ended the draft early. Void if a correction leaves it short."""
+    return team.id in left_ids(_draft(session, season)) and not _required_slots(session, season, team)
+
+
+def is_drafting(session, season, team):
+    """Whether the franchise gets more turns: a free place, and it has not left."""
+    return int(team.squad_size or 0) < int(_draft(session, season).rounds) and not has_left(session, season, team)
+
+
+def coming_turns(session, season):
+    """``(schedule index, franchise)`` for every regular turn still to be played.
+
+    A turn needs a free squad place. A team that retained five players in a
+    twenty-round draft therefore leaves after round fifteen.
+    """
+    draft = _draft(session, season)
+    free = {team.id: int(draft.rounds) - int(team.squad_size or 0) if is_drafting(session, season, team) else 0
+            for team in _ordered_teams(session, season)}
+    rows = []
+    for index, team in enumerate(schedule(session, season)):
+        if index >= int(draft.cursor) and free[team.id] > 0:
+            free[team.id] -= 1
+            rows.append((index, team))
+    return rows
+
+
+def finished_teams(session, season):
+    """Franchises that get no further turns: a full squad, or they are done."""
+    return [team for team in _ordered_teams(session, season) if not is_drafting(session, season, team)]
+
+
 def next_up(session, season):
     """The franchise expected to pick after the current one, or None."""
     draft = _draft(session, season)
     grid, cursor = schedule(session, season), int(draft.cursor)
     queue = [session.get(AuctionFranchise, entry['franchise_id']) for entry in skipped_turns(session, season)]
     later = grid[cursor + 1:] + queue if cursor < len(grid) else queue[1:]
-    return next((team for team in later if team is not None and int(team.squad_size or 0) < int(draft.rounds)), None)
+    return next((team for team in later if team is not None and is_drafting(session, season, team)), None)
 
 
 def _turn_state(draft):
-    return dict(cursor=int(draft.cursor), skipped=_loads(draft.skipped_turns_json, []))
+    return dict(cursor=int(draft.cursor), skipped=_loads(draft.skipped_turns_json, []), left=sorted(left_ids(draft)))
 
 
 def _next_number(session, model, column, season):
@@ -629,7 +727,7 @@ def _start_clock(session, season, *, now=None, seconds=None):
     draft = _draft(session, season)
     now = now or datetime.utcnow()
     if season.status == A.STATUS_LIVE and timer_seconds(draft) and turn(session, season):
-        duration = timer_seconds(draft) if seconds is None else max(0, int(seconds))
+        duration = turn_seconds(session, season) if seconds is None else max(0, int(seconds))
         draft.pick_deadline_at = now + timedelta(seconds=duration)
     else:
         draft.pick_deadline_at = None
@@ -643,11 +741,15 @@ def _check_time(draft, now=None):
 
 def clock_text(session, season):
     draft = _draft(session, season)
-    seconds=timer_seconds(draft)
+    seconds=turn_seconds(session, season)
     if not seconds:
         return "⏱ Pick timer: off"
     duration=f'{seconds//60} minutes' if seconds%60==0 else f'{seconds} seconds'
-    text = f"⏱ <b>{duration}</b> per turn"
+    current = turn(session, season)
+    away = current is not None and is_away(session, season, current)
+    text = f"⏱ <b>{duration}</b> for this turn" if away or round_timers(draft) else f"⏱ <b>{duration}</b> per turn"
+    if away:
+        text = f"💤 {missed_in_a_row(session, season, current)} turns missed in a row. The bot picks when this short turn ends.\n" + text
     if draft.pick_deadline_at is not None:
         text += f" · deadline <b>{draft.pick_deadline_at:%d %b %H:%M:%S} UTC</b>"
     elif season.status == A.STATUS_PAUSED and draft.paused_seconds_left is not None:
@@ -661,8 +763,27 @@ def set_timer(session, season, minutes, *, by_tg_id=None, timeout_policy=None):
     return configure_clock(session, season, int(minutes)*60, by_tg_id=by_tg_id, timeout_policy=timeout_policy)
 
 
-def configure_clock(session, season, seconds, *, by_tg_id=None, timeout_policy=None, now=None):
-    """Change a running clock atomically; its current turn gets a full window."""
+def _checked_round_timers(rows, rounds, seconds):
+    clean = {}
+    for first, length in rows:
+        if isinstance(first, bool) or isinstance(length, bool) or not 2 <= int(first) <= rounds:
+            raise AuctionError(f'A later timer starts in round 2 to {rounds}.')
+        if not 10 <= int(length) <= 86400:
+            raise AuctionError('A later timer needs 10 to 86400 seconds.')
+        if int(first) in clean:
+            raise AuctionError(f'Round {int(first)} has two timers.')
+        clean[int(first)] = int(length)
+    if clean and not seconds:
+        raise AuctionError('Turn the pick timer on before setting shorter later rounds.')
+    return [list(row) for row in sorted(clean.items())]
+
+
+def configure_clock(session, season, seconds, *, by_tg_id=None, timeout_policy=None, now=None, later=(), away=None):
+    """Change a running clock atomically; its current turn gets a full window.
+
+    ``later`` is ``[(first round, seconds), ...]``. Left out, one time holds for
+    every round, so a plain ``/dtimer 5`` always does what it says.
+    """
     _manager(session, by_tg_id)
     if isinstance(seconds,bool) or not re.fullmatch(r'\d+',str(seconds).strip()) or not 0<=int(seconds)<=86400:
         raise AuctionError('Use 0–86400 whole seconds; 0 disables the timer.')
@@ -683,9 +804,14 @@ def configure_clock(session, season, seconds, *, by_tg_id=None, timeout_policy=N
     options.update(pick_seconds=seconds)
     options['timeout_policy']=timeout_policy or previous_policy
     if timeout_policy is not None:options['timeout_policy_explicit']=True
+    options['round_timers'] = _checked_round_timers(later, int(draft.rounds), seconds)
+    if away is not None:
+        if isinstance(away, bool) or not 0 <= int(away) <= 10:
+            raise AuctionError('Choose 0 to 10 missed turns; 0 never picks early for an absent team.')
+        options['away_after'] = int(away)
     draft.settings_json = _dump(options)
     _start_clock(session, season, now=now)
-    draft.paused_seconds_left = seconds if season.status == A.STATUS_PAUSED and seconds else None
+    draft.paused_seconds_left = turn_seconds(session, season) or None if season.status == A.STATUS_PAUSED else None
     _event(session, season, "fd_timer", "⏱ <b>Draft pick timer updated</b>\n" + clock_text(session, season)
            + ('\nThe current team receives the new full pick window.' if season.status==A.STATUS_LIVE else ''),
            by_tg_id=by_tg_id, metadata={'previous_seconds':previous,'seconds':seconds,
@@ -824,8 +950,13 @@ def resolve_timeout(session, season, *, now=None):
         from services import franchise_draft_queue as Q
         team = turn(session, season)
         lot, source = _first_legal(session, season, team, Q.ranked(session, season.id, team.id)), 'list'
-        if lot is None and policy == 'auto':
-            lot, source = _first_legal(session, season, team, sorted(_available(session, season), key=lambda p: (-p.rating, p.id))), True
+        away = is_away(session, season, team)
+        if lot is None and (policy == 'auto' or away):
+            lot, source = _first_legal(session, season, team, sorted(_available(session, season), key=lambda p: (-p.rating, p.id))), 'away' if away else True
+            if lot is None and away and not _required_slots(session, season, team):
+                # Nobody it can sign and nothing it still needs: waiting for it would never end.
+                _leave(session, season, team, now=now, why='No player left that they can sign.')
+                return None
         if lot is not None:
             try:
                 with session.begin_nested():
@@ -1365,16 +1496,91 @@ def confirm_pick(session, season, token, actor_tg_id, *, now=None, automatic=Fal
         f"<b>{_e(team.name)}</b> sign <b>{_e(signed.name)}</b>\n"
         f"{signed.rating} OVR · {_e(signed.category)} · {_money(season, signed.sold_price_lakh)}\n"
         f"💰 Purse left: <b>{_money(season, team.purse_remaining_lakh)}</b>\n"
-        f"👥 Squad: <b>{team.squad_size}/{draft.rounds}</b>\n\n" + next_team_html(session, season),
+        f"👥 Squad: <b>{team.squad_size}/{draft.rounds}</b>\n"
+        + (f"🏁 <b>{_e(team.name)}'s squad is complete.</b> No more turns for them.\n" if team.squad_size >= draft.rounds else '')
+        + "\n" + next_team_html(session, season),
         by_tg_id=None if automatic else actor_tg_id, lot=signed, franchise=team,
         metadata={'round_no': info['round_no'], 'catch_up': info['catch_up'], 'automatic': automatic,
                   'admin_override': bool(_admin_reason), 'reason': _admin_reason,
                   'batch_id': _bulk_action, 'silent': bool(_bulk_action)})
+    _announce_completion(session, season)
+    return signed
+
+
+def _announce_completion(session, season):
     if season.status == A.STATUS_COMPLETED:
         from services.franchise_draft_admin import validate_final
         validate_final(session, season)
         _event(session, season, 'fd_completed', '🏆 <b>Franchise Draft completed</b>\nAll squads validated. Review /dsquad, /dpurse and /dhistory, then /dpublish to continue the season.')
-    return signed
+
+
+def may_leave(session, season, team):
+    """Whether the squad already meets every minimum but still has places."""
+    return (season.status in (A.STATUS_LIVE, A.STATUS_PAUSED) and is_drafting(session, season, team)
+            and not _required_slots(session, season, team))
+
+
+def _leave(session, season, team, *, actor=None, now=None, why=''):
+    draft = _draft(session, season)
+    current = turn(session, season)
+    _record_turn(session, season, team, 'leave', _turn_state(draft), actor=actor, now=now)
+    _set_left(draft, left_ids(draft) | {team.id})
+    _pass_full_teams(session, season)
+    following = turn(session, season)
+    if following is None:
+        season.status = A.STATUS_COMPLETED
+    if following is None or following is not current:
+        paused = season.status == A.STATUS_PAUSED
+        _start_clock(session, season, now=now)
+        if paused:
+            draft.paused_seconds_left = turn_seconds(session, season) or None
+    _event(session, season, 'fd_left', f"🏁 <b>{_e(team.name)} are done</b>\n"
+           + (_e(why) + '\n' if why else '')
+           + f"Squad {team.squad_size}/{draft.rounds} · {_money(season, team.purse_remaining_lakh)} left. No more turns for them.\n\n"
+           + next_team_html(session, season), by_tg_id=actor, franchise=team, metadata={'reason': why})
+    _announce_completion(session, season)
+    return team
+
+
+def leave_draft(session, season, team, *, actor=None, now=None):
+    """A franchise that has everything it needs ends its draft early.
+
+    ``actor`` is an owner or co-owner; None is an authorised organiser.
+    """
+    draft = _claim(session, season)
+    session.refresh(team)
+    if actor is not None and actor not in owner_ids(team):
+        raise AuctionError('Only the owner or a co-owner can end their draft.')
+    if season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED) or season.published_at:
+        raise AuctionError('A franchise can finish early only during the draft.')
+    if not is_drafting(session, season, team):
+        raise AuctionError(f'{team.name} have already finished their draft.')
+    needed = _required_slots(session, season, team)
+    if needed:
+        raise AuctionError(f'{team.name} still need {needed} more {"player" if needed == 1 else "players"} to meet the squad rules.')
+    return _leave(session, season, team, actor=actor, now=now)
+
+
+def return_to_draft(session, season, team, *, actor=None, now=None):
+    """Undo ``leave_draft``. Turns missed meanwhile come after the last round."""
+    draft = _claim(session, season)
+    session.refresh(team)
+    if actor is not None and actor not in owner_ids(team):
+        raise AuctionError('Only the owner or a co-owner can return to the draft.')
+    if season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED) or season.published_at:
+        raise AuctionError('The draft is over. A team can return only while it is running.')
+    if not has_left(session, season, team):
+        raise AuctionError(f'{team.name} are still in the draft.')
+    _record_turn(session, season, team, 'return', _turn_state(draft), actor=actor, now=now)
+    _set_left(draft, left_ids(draft) - {team.id})
+    queue, places = skipped_turns(session, season), int(draft.rounds) - int(team.squad_size or 0)
+    planned = sum(row is team for _index, row in coming_turns(session, season))
+    for _ in range(places - planned - sum(entry['franchise_id'] == team.id for entry in queue)):
+        queue.append(dict(franchise_id=team.id, round_no=int(draft.rounds), retries=0))
+    draft.skipped_turns_json = _dump(queue)
+    _event(session, season, 'fd_returned', f"↩️ <b>{_e(team.name)} are back in the draft</b>\n"
+           "Turns they missed come after the last round.\n\n" + next_team_html(session, season), by_tg_id=actor, franchise=team)
+    return team
 
 
 def _pass_full_teams(session, season):
@@ -1383,11 +1589,11 @@ def _pass_full_teams(session, season):
     teams = _ordered_teams(session, season)
     while teams and draft.cursor < draft.rounds*len(teams):
         current = round_order(session, season, draft.cursor//len(teams)+1)[draft.cursor%len(teams)]
-        if current.squad_size < draft.rounds:
+        if is_drafting(session, season, current):
             break
         draft.cursor += 1
     queue = [entry for entry in skipped_turns(session, season)
-             if session.get(AuctionFranchise, entry['franchise_id']).squad_size < draft.rounds]
+             if is_drafting(session, season, session.get(AuctionFranchise, entry['franchise_id']))]
     draft.skipped_turns_json = _dump(queue)
 
 
@@ -1490,7 +1696,7 @@ def remove_team(session, season, franchise_id, *, reason='', by_tg_id=None, _aud
         draft.paused_seconds_left=old_paused
     else:
         _start_clock(session,season)
-        if season.status==A.STATUS_PAUSED:draft.paused_seconds_left=timer_seconds(draft) or None
+        if season.status==A.STATUS_PAUSED:draft.paused_seconds_left=turn_seconds(session, season) or None
     # A surviving team anchors the journal's non-null franchise foreign key.
     anchor=session.get(AuctionFranchise,remaining_ids[0])
     _record_turn(session,season,anchor,'remove',_turn_state(draft),actor=actor)
@@ -1505,6 +1711,9 @@ def remove_team(session, season, franchise_id, *, reason='', by_tg_id=None, _aud
     if season.status==A.STATUS_COMPLETED:
         _event(session,season,'fd_completed','🏆 <b>Franchise Draft completed</b>\nAll remaining franchise squads satisfy the final rules.')
     return released,shares
+
+
+UNDONE = {'finish': 'Optional draft places reopened', 'leave': 'Back in the draft', 'return': 'Out of the draft again'}
 
 
 def undo_last(session, season, *, by_tg_id=None):
@@ -1527,16 +1736,18 @@ def undo_last(session, season, *, by_tg_id=None):
         if history.kind=='remove':
             raise AuctionError('Team removal is an audit boundary. Undo may reverse picks or skips made after the removal, but cannot restore an old team field.')
         before = _loads(history.before_state_json, {})
-        if history.kind in ("skip", "timeout", "finish"):
+        if history.kind in ("skip", "timeout", "finish", "leave", "return"):
             team = session.get(AuctionFranchise, history.franchise_id)
             draft.cursor = before['cursor']
             draft.skipped_turns_json = _dump(before['skipped'])
+            _set_left(draft, before.get('left', []))
             draft.pick_deadline_at = None
-            draft.paused_seconds_left = timer_seconds(draft) or None
             season.status = A.STATUS_PAUSED
             session.delete(history)
-            _event(session, season, "fd_undo", f"↩️ <b>{'Optional draft places reopened' if history.kind == 'finish' else 'Last skipped turn restored'}</b>\n"
-                   f"{_e(team.name)} can pick when the draft resumes. No purse change.\n\n"
+            session.flush()
+            draft.paused_seconds_left = turn_seconds(session, season) or None
+            _event(session, season, "fd_undo", f"↩️ <b>{UNDONE.get(history.kind, 'Last skipped turn restored')}</b>\n"
+                   f"{_e(turn(session, season).name)} can pick when the draft resumes. No purse change.\n\n"
                    + next_team_html(session, season), by_tg_id=by_tg_id, franchise=team)
             return None
         pick = (session.query(FranchiseDraftPick)
@@ -1565,13 +1776,14 @@ def undo_last(session, season, *, by_tg_id=None):
     lot.sold_to_id = lot.sold_price_lakh = lot.sold_at = None
     draft.cursor = before['cursor']
     draft.skipped_turns_json = _dump(before['skipped'])
+    _set_left(draft, before.get('left', []))
     draft.pick_deadline_at = None
-    draft.paused_seconds_left = timer_seconds(draft) or None
     season.status = A.STATUS_PAUSED
     session.delete(pick)
     if history is not None:
         session.delete(history)
     session.flush()
+    draft.paused_seconds_left = turn_seconds(session, season) or None
     _event(session, season, "fd_undo", f"↩️ <b>Last draft pick undone</b>\n"
         f"{_e(lot.name)} returns to the pool. {_e(team.name)} receive {_money(season, pick.price_lakh)} back.\n"
         "The draft remains paused.\n\n" + next_team_html(session, season),

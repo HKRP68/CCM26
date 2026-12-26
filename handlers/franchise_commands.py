@@ -53,6 +53,7 @@ _DRAFT_HELP = {
     'dhelp': ('/dhelp', 'Read the complete franchise draft setup and picking guide.'),
     'dteam': ('/dteam Team name | owner ID | co-owner IDs', 'Manager: add a new franchise during draft setup, with its own purse and full pick allowance.'),
     'dskip': ('/dskip', 'Current team owner or co-owner: defer this pick to the catch-up round without spending purse.'),
+    'ddone': ('/ddone', 'Current owner or co-owner: end your draft early once your squad meets every minimum. /ddone back returns while the draft is running.'),
     'dskips': ('/dskips 1', 'View catch-up picks in the exact order teams skipped or timed out.'),
     'dtimer': ('/dtimer 10', 'Manager: change minutes per turn during setup, live or paused drafts. A live team receives a fresh countdown. 0 disables the timer; the timeout policy is preserved.'),
     'dadmin': ('/dadmin', 'Open the Draft Admin control panel and setup buttons.'),
@@ -87,7 +88,7 @@ def draft_commands_html():
         ('🛡 Appointments & help', ('dadmin','dadminadd','dadminremove','dadmins','draftcommands','dcommands','dcmds','dhelp')),
         ('🏗 Setup & teams', ('dnew','dsetup','dbind','dteam','dremoveteam','downer','dco','dpooladd','dpurse')),
         ('💰 Prices, order & squad rules', ('dprices','dcustom','dorder','drounds','daddrounds','drolemin','drolemax','dratingrule')),
-        ('⏱ Live draft & recovery', ('dcall','dcallteams','dtimer','dstart','dpause','draftpause','dresume','dpick','dskip','dapick','daskip','dautofill','autodraft','dfinish','dundo','dcancel','dpublish')),
+        ('⏱ Live draft & recovery', ('dcall','dcallteams','dtimer','dstart','dpause','draftpause','dresume','dpick','dskip','ddone','dapick','daskip','dautofill','autodraft','dfinish','dundo','dcancel','dpublish')),
         ('👀 Views', ('draftroom','droom','draft','dboard','dpool','dsquad','dskips','drules')),
         ('🛡 Draft 2.0 previews & contracts',('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams')),
     )

@@ -25,9 +25,15 @@ const former = id => D.players.filter(p => p.prev === id && p.status !== 'out').
 const live = () => D.season.status === 'live';
 const band = p => D.preseason.bands.find(b => b[0] <= p.rating && p.rating <= b[1]);
 const kept = (id, b) => D.players.filter(p => p.team === id && p.retained && (!b || b[0] <= p.rating && p.rating <= b[1])).length;
-const full = p => { const b = band(p); return !b || kept(p.prev, b) >= b[2]; };
+// Places in a rating group; the same sum as ``places`` in services/franchise_draft_preseason.py.
+// Every place left empty in the top group may hold one more player of the group below.
+const placesIn = (b, count) => { const [top, below] = D.preseason.bands;
+  if (!D.preseason.spare_top || !below || b !== top && b !== below) return b[2];
+  return b === below ? b[2] + Math.max(0, top[2] - count(top)) : b[2] - Math.min(b[2], Math.max(0, count(below) - below[2])); };
+const wide = ([lo, hi]) => lo ? `${lo}–${hi}` : `${hi} or lower`;
+const full = p => { const b = band(p), count = x => kept(p.prev, x); return !b || count(b) >= placesIn(b, count); };
 const planned = b => [...plan].map(player).filter(p => p && (!b || b[0] <= p.rating && p.rating <= b[1]));
-const roomFor = p => canKeep(p) && !plan.has(p.id) && kept(p.prev, band(p)) + planned(band(p)).length < band(p)[2];
+const roomFor = p => { const count = b => kept(p.prev, b) + planned(b).length; return canKeep(p) && !plan.has(p.id) && count(band(p)) < placesIn(band(p), count); };
 const canKeep = p => D.preseason.open && p.status === 'pool' && p.keep != null && !!team(p.prev)?.mine && !full(p);
 
 async function call(path, body) {
@@ -175,9 +181,11 @@ function home() {
   const next = me ? D.upcoming.findIndex(u => u.team === me.id) : -1;
   const top = Math.max(1, ...D.teams.map(x => x.opening));
   const bell = D.alerts && !D.alerts.on && !['completed','cancelled'].includes(D.season.status) ? `<section class="block bell"><div><h2>Get turn alerts</h2><p class="small muted">Open the draft bot and press Start once. It then tells you in private when you’re next, when it’s your turn and when 2 minutes are left.</p></div>${/^https:\/\/t\.me\//.test(D.alerts.link || '') ? `<button class="btn" data-do="bot">Open the bot</button>` : ''}</section>` : '';
-  return hero + bell
+  const done = me && ['live','paused'].includes(D.season.status) && me.done ? `<section class="block bell"><div><h2>${me.left ? 'Your draft is finished' : 'Your squad is complete'}</h2><p class="small muted">You have no more turns in this draft.</p></div>${me.left ? '<button class="btn" data-do="return">Come back</button>' : ''}</section>` : '';
+  const leave = me?.may_leave ? `<section class="block bell"><div><h2>Happy with your squad?</h2><p class="small muted">Your ${me.size} players meet every squad rule. You can stop here and skip the rest of your turns.</p></div><button class="btn" data-do="done">I’m done</button></section>` : '';
+  return hero + (done || bell) + leave
     + (queue ? `<section class="block"><div class="head-row"><h2>Coming up</h2><span class="muted small">${next > 0 ? next + (next === 1 ? ' turn' : ' turns') + ' until yours' : ''}${D.skipped ? ` · ${D.skipped} skipped` : ''}</span></div><ol class="queue">${queue}</ol></section>` : '')
-    + pickList()
+    + (done ? '' : pickList())
     + (stars.length ? `<section class="block"><div class="head-row"><h2>My shortlist</h2><button class="link" data-do="stars">See all ${stars.length}</button></div><ul class="rows">${stars.sort((a, b) => b.rating - a.rating).slice(0, 5).map(p => line(p)).join('')}</ul></section>` : '')
     + (D.picks.length ? `<section class="block"><h2>Latest signings</h2><ul class="rows">${D.picks.slice(-8).reverse().map(k => { const p = player(k.lot); return p ? line(p, 'Pick ' + k.no + ' · ' + (team(k.team)?.name || ''), money(k.price)) : ''; }).join('')}</ul></section>` : '')
     + `<section class="block"><div class="head-row"><h2>Purse left</h2><span class="small muted">${pool.length} players available</span></div><ul class="purses">${[...D.teams].sort((a, b) => b.purse - a.purse).map(x => `<li class="${x.mine ? 'mine' : ''}" ${tone(x)}><button data-do="team" data-id="${x.id}">${crest(x)}<b>${esc(x.name)}</b><span class="num">${money(x.purse)}</span><span class="bar"><i style="width:${Math.max(0, x.purse / top * 100)}%"></i></span></button></li>`).join('')}</ul></section>`;
@@ -254,7 +262,7 @@ function teamPage(t) {
   else if (view === 'squad') body = list.length ? `<section class="block"><div class="head-row"><h2>Strongest eleven</h2></div>${ground(list)}</section><section class="block stack"><h2>Squad balance</h2>${needs(list)}</section><section class="block"><h2>Signed players</h2><ul class="rows">${list.map(p => line(p, p.role + (p.retained ? ' · Retained' : ' · Drafted'))).join('')}</ul></section>`
     : `<section class="block">${ground([])}${blank('No signed players yet', pre.open ? 'Retained players appear here first.' : 'Signings appear here as the draft goes on.')}</section>`;
   else {
-    const bands = pre.enabled ? `<section class="block stack"><h2>Players kept</h2><ul class="need bands">${pre.bands.map(([lo, hi, max]) => { const n = kept(t.id, [lo, hi]); return `<li class="${n >= max ? 'full' : ''}"><b>${n}/${max}</b><span class="small">${lo ? lo + '–' + hi : hi + ' or lower'}</span>${hi <= 85 ? '<span class="small muted"> free</span>' : ''}</li>`; }).join('')}</ul></section>` : '';
+    const bands = pre.enabled ? `<section class="block stack"><h2>Players kept</h2><ul class="need bands">${pre.bands.map(b => { const [lo, hi] = b, n = kept(t.id, b), max = placesIn(b, x => kept(t.id, x)); return `<li class="${n >= max ? 'full' : ''}"><b>${n}/${max}</b><span class="small">${lo ? lo + '–' + hi : hi + ' or lower'}</span>${hi <= 85 ? '<span class="small muted"> free</span>' : ''}</li>`; }).join('')}</ul></section>` : '';
     const worth = prev.filter(p => p.status === 'pool').reduce((n, p) => n + (p.price || 0), 0);
     body = bands + `<section class="block"><div class="head-row"><h2>Previous squad</h2><span class="small muted">${prev.length} players · ${money(worth)}</span></div>${prev.length ? `<ul class="rows">${prev.map(p => line(p, p.status === 'signed' ? (p.retained && p.team === t.id ? 'Retained' : 'Signed by ' + (team(p.team)?.name || 'another team')) : p.role + (pre.open ? canKeep(p) ? ' · Keep or trade' : ' · Trade only' : ' · In the draft pool'), p.status === 'pool' ? money(p.price) + (p.keep === 0 && canKeep(p) ? '<small>free to keep</small>' : '') : price(p))).join('')}</ul>` : blank('No previous squad', 'No last-season players are linked to this franchise.')}</section>`;
   }
@@ -268,10 +276,10 @@ function keeper(t) {
   const limit = bands.reduce((n, b) => n + b[2], 0), places = Math.max(0, D.state.max_squad_size - t.size - chosen.length);
   const signed = D.players.filter(p => p.team === t.id && p.retained).sort((a, b) => b.rating - a.rating);
   const row = (p, button, note) => `<li class="keep-row"><button class="row r-${code(p.role)}" data-do="player" data-id="${p.id}">${face(p)}<span class="grow"><b>${esc(p.name)}</b><span class="small muted">${brief(p) || esc(p.role)}</span></span><span class="ovr">${p.rating}</span><span class="price">${note}</span></button>${button}</li>`;
-  const group = (b, i) => { const [lo, hi, max] = b, inBand = p => lo <= p.rating && p.rating <= hi, have = signed.filter(inBand), want = chosen.filter(inBand).sort((x, y) => y.rating - x.rating);
+  const group = (b, i) => { const [lo, hi] = b, max = placesIn(b, x => kept(t.id, x) + planned(x).length), inBand = p => lo <= p.rating && p.rating <= hi, have = signed.filter(inBand), want = chosen.filter(inBand).sort((x, y) => y.rating - x.rating);
     const left = former(t.id).filter(p => p.status === 'pool' && inBand(p) && !plan.has(p.id)), open = Math.max(0, max - have.length - want.length);
     if (!have.length && !want.length && !left.length) return `<section class="block keep none"><div class="head-row"><h3>${lo ? `Rated ${lo}–${hi}` : `Rated ${hi} or lower`}</h3><span class="small muted">Nobody in your previous squad</span></div></section>`;
-    return `<section class="block keep"><div class="head-row"><h2>${lo ? `Rated ${lo}–${hi}` : `Rated ${hi} or lower`}</h2><span class="small ${open ? 'muted' : 'done'}">${have.length + want.length} of ${max}${hi <= 85 ? ' · free' : ''}</span></div><ul class="rows">
+    return `<section class="block keep"><div class="head-row"><h2>${lo ? `Rated ${lo}–${hi}` : `Rated ${hi} or lower`}</h2><span class="small ${open ? 'muted' : 'done'}">${have.length + want.length} of ${max}${hi <= 85 ? ' · free' : ''}</span></div>${max > b[2] ? `<p class="small muted">Includes ${max - b[2]} unused ${wide(bands[0])} ${max - b[2] === 1 ? 'place' : 'places'}.</p>` : max < b[2] ? `<p class="small muted">${b[2] - max} ${b[2] - max === 1 ? 'place' : 'places'} used for an extra ${wide(bands[1])} player.</p>` : ''}<ul class="rows">
       ${have.map(p => row(p, `<button class="link warn" data-do="release" data-id="${p.id}" aria-label="Release ${esc(p.name)}">Release</button>`, p.paid ? money(p.paid) : 'Free')).join('')}
       ${want.map(p => row(p, `<button class="link" data-do="unplan" data-id="${p.id}" aria-label="Take ${esc(p.name)} out of the plan">Remove</button>`, p.keep ? money(p.keep) : 'Free')).join('')}
       ${open ? `<li>${left.length ? `<button class="slot-row" data-do="keep-from" data-band="${i}"><span class="num" aria-hidden="true">+</span><span><b>Choose ${open === 1 ? 'a player' : `up to ${open} players`}</b><span class="small muted">${left.length} in your previous squad</span></span></button>` : '<p class="small muted" style="padding:12px 0">Nobody left from your previous squad in this group.</p>'}</li>` : ''}</ul></section>`; };
@@ -279,7 +287,7 @@ function keeper(t) {
   return `${closeLine()}<div class="plan-sum"><dl class="facts"><div><dt>Retaining</dt><dd>${signed.length + chosen.length}/${limit}</dd></div><div><dt>Cost</dt><dd>${money(cost + signed.reduce((n, p) => n + (p.paid || 0), 0))}</dd></div><div><dt>Purse after</dt><dd class="${after < 0 ? 'short' : ''}">${money(after)}</dd></div></dl><div class="bar" ${tone(t)} role="img" aria-label="${money(after)} of ${money(t.opening)} left"><i style="width:${Math.max(0, Math.min(100, after / (t.opening || 1) * 100))}%"></i></div>
     <p class="small muted" style="margin-top:12px">${places ? `That leaves ${money(Math.floor(Math.max(0, after) / places))} for each of the other ${places} places in your squad.` : 'Your squad would be full.'}</p></div>
     ${bands.map(group).join('')}
-    <details class="block rules"><summary>Retention rules</summary><ul class="small"><li>Only players from your previous squad, including any you traded for.</li>${bands.map(([lo, hi, max]) => `<li>Rated ${lo ? lo + '–' + hi : hi + ' or lower'}: up to ${max}${hi <= 85 ? ', free of charge' : ', at the draft price'}.</li>`).join('')}<li>Retained players use your purse and a place in your squad.</li><li>You can release a retained player for a full refund until Trade &amp; Retain closes.</li></ul></details>
+    <details class="block rules"><summary>Retention rules</summary><ul class="small"><li>Only players from your previous squad, including any you traded for.</li>${bands.map(([lo, hi, max]) => `<li>Rated ${lo ? lo + '–' + hi : hi + ' or lower'}: up to ${max}${hi <= 85 ? ', free of charge' : ', at the draft price'}.</li>`).join('')}${D.preseason.spare_top && bands[1] ? `<li>Each ${wide(bands[0])} place you leave empty can be used for one more ${wide(bands[1])} player.</li>` : ''}<li>Retained players use your purse and a place in your squad.</li><li>You can release a retained player for a full refund until Trade &amp; Retain closes.</li></ul></details>
     ${chosen.length ? `<div class="plan-bar"><div><b class="num">${money(cost)}</b><span class="small">${chosen.length} ${chosen.length === 1 ? 'player' : 'players'} in your plan${waiting ? ` · ${waiting} waiting ${waiting === 1 ? 'trade offer' : 'trade offers'} will be withdrawn` : ''}</span></div><button class="btn main" data-do="keep-all" ${after < 0 ? 'disabled' : ''}>${after < 0 ? 'Over your purse' : 'Review and retain'}</button></div>` : ''}`;
 }
 function keepFrom(i) {
@@ -397,7 +405,7 @@ function openPlayer(id) {
   if (me && p.pid) act.push(`<button class="btn" data-do="star" data-id="${p.id}" ${pressed(starred(p))}>${starred(p) ? '★ Shortlisted' : '☆ Shortlist'}</button>`);
   if (me && p.status === 'pool') act.push(`<button class="btn" data-do="queue" data-id="${p.id}" ${pressed(D.queue.includes(p.id))}>${D.queue.includes(p.id) ? `No. ${picks().indexOf(p) + 1} on my pick list` : 'Add to pick list'}</button>`);
   act.push(`<button class="btn" data-do="compare" data-id="${p.id}">${compareId && compareId !== p.id && player(compareId) ? 'Compare with ' + esc(player(compareId).name.split(' ').pop()) : 'Compare'}</button>`);
-  const limit = D.preseason.open && team(p.prev)?.mine && p.status === 'pool' && full(p) ? `<p class="scale small" style="margin-bottom:12px">${band(p) ? `You already kept ${band(p)[2]} ${band(p)[2] === 1 ? 'player' : 'players'} in this rating group.` : `Players rated ${p.rating} cannot be retained.`} They can be traded or drafted.</p>` : '';
+  const limit = D.preseason.open && team(p.prev)?.mine && p.status === 'pool' && full(p) ? `<p class="scale small" style="margin-bottom:12px">${band(p) ? 'No place is left in this rating group.' : `Players rated ${p.rating} cannot be retained.`} They can be traded or drafted.</p>` : '';
   show(p.name, `<div class="profile">${face(p)}<div><p><span class="ovr r-${code(p.role)}">${p.rating}</span> <b>${esc(p.role)}</b></p><p class="small muted" style="margin-top:8px">${esc(p.country)} · ${esc(p.version)} · Pool #${p.id}</p><p class="small muted">${esc(p.hand)}-hand bat · ${esc(p.bowl_style)}</p><p class="small" style="margin-top:6px">${t ? (p.status === 'signed' ? (p.retained ? 'Retained by ' : 'Signed by ') : 'Previous squad: ') + esc(t.name) : 'New to the draft'}</p></div></div>${limit}<div class="btns">${act.join('')}</div>
   <section class="block">${meter('Batting', p.bat)}${meter('Bowling', p.bowl)}</section>
   ${seasonBlock(statsOf(p), p)}
@@ -434,7 +442,7 @@ async function act(body, after) {
   }
   hide(); after?.(); await load(true); toast(r.message || 'Saved.');
 }
-const ANSWER = {pick:'draft_pick_answer', skip:'draft_skip_answer', preseason:'draft_preseason_answer', plan:'draft_preseason_plan_answer'};
+const ANSWER = {pick:'draft_pick_answer', skip:'draft_skip_answer', done:'draft_done_answer', preseason:'draft_preseason_answer', plan:'draft_preseason_plan_answer'};
 const go = name => { tab = name; if (name !== 'teams') teamId = null; teamView = ''; hide(); draw(true); };
 const DO = {
   bot:() => tg?.openTelegramLink ? tg.openTelegramLink(D.alerts.link) : window.open(D.alerts.link, '_blank', 'noopener'),
@@ -446,6 +454,7 @@ const DO = {
   more:() => { more = !more; draw(); }, grow:() => { shown += 60; fill(); }, clear:() => { filters = {...FRESH}; shown = 40; draw(); },
   stars:() => { filters = {...FRESH, star:true}; go('players'); }, pickable:() => { filters = {...FRESH, afford:true}; go('players'); },
   pick:d => act({action:'draft_pick', player:'#' + d.id}), skip:() => act({action:'draft_skip'}),
+  done:() => act({action:'draft_done'}), return:() => act({action:'draft_return'}),
   retain:d => act({action:'draft_preseason_preview', operation:'retain', lot_id:d.id, team_id:player(d.id).prev}),
   release:d => act({action:'draft_preseason_preview', operation:'release', lot_id:d.id, team_id:player(d.id).team}),
   confirm:() => act({action:ANSWER[confirming.type], token:confirming.token, accept:true}),

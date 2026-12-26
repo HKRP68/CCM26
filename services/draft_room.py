@@ -52,10 +52,10 @@ def _former_holders(db, season, policy):
 def _upcoming(db, season, draft):
     if D.started(db, season) and season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED):
         return []
-    teams = D.schedule(db, season)
-    per_round = max(1, len(teams) // max(1, draft.rounds))
-    rows = [dict(no=index + 1, round=index // per_round + 1, team=team.id)
-            for index, team in list(enumerate(teams))[draft.cursor:draft.cursor + UPCOMING]]
+    per_round = max(1, len(D.schedule(db, season)) // max(1, draft.rounds))
+    number = D._next_number(db, FranchiseDraftPick, FranchiseDraftPick.overall_no, season)
+    rows = [dict(no=number + ahead, round=index // per_round + 1, team=team.id)
+            for ahead, (index, team) in enumerate(D.coming_turns(db, season)[:UPCOMING])]
     return rows
 
 
@@ -99,11 +99,14 @@ def snapshot(db, season, actor, *, manage=False):
         players.append(row)
 
     field = []
+    started = D.started(db, season)
     for team in teams:
         signed = squads[team.id]
         field.append(dict(id=team.id, name=team.name, short=team.short_name or '', **_look(team),
                           mine=team.id in own, owner=team.owner_name or '', purse=team.purse_remaining_lakh,
                           opening=team.purse_total_lakh, size=len(signed),
+                          done=started and not D.is_drafting(db, season, team), left=started and D.has_left(db, season, team),
+                          may_leave=team.id in own and D.may_leave(db, season, team),
                           retained=sum(lot.acquisition == A.ACQ_RETAINED for lot in signed)))
 
     picks = [dict(no=pick.overall_no, team=pick.franchise_id, lot=pick.lot_id, price=pick.price_lakh)
@@ -129,7 +132,7 @@ def snapshot(db, season, actor, *, manage=False):
                 skipped=len(D.skipped_turns(db, season)), upcoming=_upcoming(db, season, draft), starred=starred,
                 queue=[lot.id for lot in Q.ranked(db, season.id, own[0])] if own else [],
                 alerts=dict(on=alerts.reaches(db, actor), link=alerts.bot_link(season.id)) if own else None,
-                preseason=dict(enabled=bool(policy), open=window, bands=bands, offers=offers,
+                preseason=dict(enabled=bool(policy), open=window, bands=bands, spare_top=PS.swaps(policy), offers=offers,
                                closes_at=closing.isoformat() + 'Z' if closing else None))
 
 

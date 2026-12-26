@@ -31,7 +31,7 @@ BOT_COMMANDS = [BotCommand(*row) for row in [
     ('commands','Search every auction command and alias'),
     ('draft','Open the franchise season draft'),('dpick','Choose a player for your draft turn'),
     ('dhelp','Franchise draft setup and commands'),
-    ('dskip','Defer your current draft pick'),('dskips','View the skipped-pick queue'),
+    ('dskip','Defer your current draft pick'),('ddone','End your draft early with a complete squad'),('dskips','View the skipped-pick queue'),
     ('dadmin','Open the Draft Admin panel'),('draftcommands','Every draft command and example'),
     ('dadminadd','Appoint a Draft Admin (bot admins only)'),('dadmins','List Draft Admins'),
 ]]

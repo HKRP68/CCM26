@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 # The Draft Room plays the draft. Administration stays on the website, where
 # every change has its own preview and reason.
 ACTIONS = frozenset({'draft_pick', 'draft_pick_answer', 'draft_skip', 'draft_skip_answer',
+                     'draft_done', 'draft_done_answer', 'draft_return',
                      'draft_preseason_preview', 'draft_preseason_answer', 'draft_preseason_offer',
                      'draft_preseason_plan', 'draft_preseason_plan_answer', 'draft_preseason_trade_answer'})
 

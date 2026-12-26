@@ -45,17 +45,22 @@ def due(db, season, now):
     # Resuming or undoing calls the team again; nothing else repeats a turn.
     called = (db.query(AuctionEvent.id).filter(AuctionEvent.season_id == season.id,
               AuctionEvent.kind.in_(('fd_started', 'fd_resumed', 'fd_undo'))).order_by(AuctionEvent.id.desc()).limit(1).scalar() or 0)
-    turn = f'{called}:{D._next_number(db, FranchiseDraftTurn, FranchiseDraftTurn.number, season)}'
+    # A team ending its draft early is journalled too, but starts nobody's turn.
+    played = (db.query(FranchiseDraftTurn.number).filter(FranchiseDraftTurn.season_id == season.id,
+              FranchiseDraftTurn.kind.in_(('pick', 'skip', 'timeout'))).order_by(FranchiseDraftTurn.number.desc()).limit(1).scalar() or 0)
+    turn = f'{called}:{played}:{team.id}'
     info = D.turn_info(db, season)
     left = (draft.pick_deadline_at - now).total_seconds() if draft.pick_deadline_at else None
     rows = []
+    away = D.is_away(db, season, team)
     if left is None or left > 5:
         phase = 'Skipped-pick round' if info['catch_up'] else f'Round {info["round_no"]}'
         time = f'You have {_span(left)}.' if left is not None else 'There is no time limit.'
         rows.append(((f'turn:{turn}',) if left is None or left > LAST_CALL else (f'turn:{turn}', f'last:{turn}'), team,
                      f'🏏 <b>Your turn to pick</b>\n{escape(team.name)} · {phase} · {D._money(season, team.purse_remaining_lakh)} left\n\n'
-                     f'{time} Pick in the Draft Room, or send <code>/dpick Player Name</code> in the draft group.'))
-        if left is not None and left <= LAST_CALL and D.timer_seconds(draft) >= LAST_CALL_FROM:
+                     f'{time} Pick in the Draft Room, or send <code>/dpick Player Name</code> in the draft group.'
+                     + (' You missed your last turns, so this one is short and the bot picks when it ends. Pick now to get full turns back.' if away else '')))
+        if left is not None and left <= LAST_CALL and D.turn_seconds(db, season) >= LAST_CALL_FROM:
             policy = D.timeout_policy_for(draft)
             after = {'skip': 'your pick moves to the end of the draft', 'auto': 'the bot picks the best player you can afford'}.get(
                 policy, 'the draft pauses')
@@ -64,7 +69,7 @@ def due(db, season, now):
             rows.append(((f'last:{turn}',), team, f'⏳ <b>{_span(left)} left</b>\nPick for {escape(team.name)} now. When the time is up, {after}.'))
     following = D.next_up(db, season)
     if following is not None and following.id != team.id:
-        rows.append(((f'next:{turn}',), following,
+        rows.append(((f'next:{turn}:{following.id}',), following,
                      f'⏭ <b>You’re next</b>\n{escape(team.name)} are picking now, then it is {escape(following.name)}.'
                      + (f' It can take up to {_span(left)}.' if left and left > 5 else '')))
     return rows

@@ -43,6 +43,25 @@ To set it up, **add the Stats HQ bot to that group** and let it send photos. The
 - A sleeping free service can't post. After it wakes it posts for matches of the last six hours.
 - The main bot stops posting the bracket, the season milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ stops (it is noticed within five minutes), is switched off, or its last post failed, the main bot posts them again. Neither bot repeats what the other already posted in the same chat.
 
+## Franchise draft graphics
+
+During a franchise draft, Stats HQ posts pictures in the **main channel**:
+
+- each trade before the draft;
+- the players every team retained, when Trade & Retain closes;
+- the start, with the first-round order;
+- a summary after **every round**: who signed whom, prices, the purse left after each signing and the biggest buy;
+- a **squad card** when a team is finished: every player by role, rating, price, who was retained, and what is left;
+- the end: every squad with its average rating and spending, and the five biggest buys.
+
+To set it up, make the Stats HQ bot an **admin of the channel** with the right to post. The channel is `@cricmasterultra`. `STATS_DRAFT_CHAT` changes it: an `@channel`, a chat ID, several with commas, or `off`.
+
+- To keep a test draft out, open it on the website: **Draft Settings → Main Channel Graphics → Off**. A draft without a Telegram group is never posted.
+- A post waits 40 seconds, so a pick that is undone at once never appears. A round or squad corrected after it was posted is posted again.
+- Rounds filled by Auto Draft are left out; the squad cards, up to ten in one message, and the final card follow.
+- Nothing is posted twice. A refused post is tried again. News older than three hours, for example after a long sleep, is not posted.
+- Deploy the main site or the franchise bot first: they create the table where Stats HQ notes what it posted.
+
 ## Commands
 
 | Command | What it does |
