@@ -509,6 +509,65 @@ class ReviewedTests(PlatformCase):
             got = self.table("draft", "Best for their place in the draft", team=self.ids()["Delhi Dynamos"])["rows"]
             self.assertEqual({"Pick 4": "+2"}, {r[2]: r[-1] for r in got})
 
+    #: Always about the whole tournament, or told from the chosen team's side.
+    WHOLE = {("awards", "Given by the tournament"), ("champions", "Most titles"), ("champions", "Every award"), ("rivalries", "Longest hold over one opponent"),
+             ("lineups", "Chennai Chargers: positions"), ("franchises", "Where the money went")}
+
+    def test_choosing_a_team_only_narrows_a_report(self):
+        """A row about a team says the same with that team chosen, and no other team's row is there."""
+        from services.stats_hub import reports_awards, reports_people, reports_play, reports_teams
+        def about(row, columns, name):
+            at = next((i for i, h in enumerate(columns) if h == "Team"), None)
+            if at is not None:
+                return plain(row[at]) == name
+            at = next((i for i, h in enumerate(columns) if h in ("Player", "Batter", "Bowler", "Fielder")), None)
+            return None if at is None else str(plain(row[at])).startswith(name[:3].upper() + " ")
+        R.catalogue()
+        short, checked = R.top, 0
+        every = lambda rows, key, *, down=True, most=0: short(rows, key, down=down, most=10 ** 6)
+        with patch.object(R, "top", every), patch.object(reports_awards, "top", every), patch.object(reports_people, "top", every), patch.object(reports_play, "top", every), patch.object(reports_teams, "top", every):
+            for key in [r["key"] for s in R.catalogue() for r in s["reports"]]:
+                whole = [p for p in R.run(self.session, self.tour, key)["parts"] if p["type"] == "table" and (key, p["title"]) not in self.WHOLE]
+                for name, i in self.ids().items():
+                    parts = {p["title"]: p for p in R.run(self.session, self.tour, key, team=i)["parts"] if p["type"] == "table"}
+                    for part in whole:
+                        rows = [[plain(c) for c in r] for r in part["rows"] if about(r, part["columns"], name)]
+                        got = parts.get(part["title"], dict(rows=[], columns=[]))
+                        with self.subTest(report=key, table=part["title"], team=name):
+                            mine = [[plain(c) for c in r] for r in got["rows"]]
+                            self.assertEqual([], [r for r in rows if r not in mine])
+                            if key != "exchanges":  # each line there names both teams
+                                self.assertEqual([], [r for r in got["rows"] if about(r, got["columns"], name) is False])
+                        checked += bool(rows)
+        self.assertGreater(checked, 300)
+
+    def test_a_teams_share_counts_its_total_once(self):
+        runs, total = Counter(), Counter()
+        for n in USED:
+            for l in self.raw[n]:
+                runs[l["team_name"]] += l["bat_runs"] if l["batted"] else 0
+        for side in F.read(self.session, self.tour).sides:
+            total[side.team["name"]] += side.r
+        self.assertEqual({t: round(100 * runs[t] / total[t], 1) for t in total}, self.by("share", by="team", sort="share", dir="desc"))
+
+    def test_a_knockout_a_team_chased_in_is_shown(self):
+        final = next(s for s in F.read(self.session, self.tour).sides if F.KNOCKOUT(s.match.stage) and not s.first)
+        whole = self.table("playoffs", "Knockout matches")
+        self.assertTrue(whole["rows"])
+        for side in (final, final.other):
+            self.assertEqual(whole["rows"], self.table("playoffs", "Knockout matches", team=side.team["id"])["rows"])
+
+    def test_byes_are_not_the_bowlers(self):
+        def byes(lines):
+            last = [b for b in self.deliveries(lines) if b["innings"] == 2 and b["over"] == 20]
+            for b in last:
+                b.update(wicket=False, how=None, bowler_wicket=False, legal=True, faced=1, bat_runs=0, conceded=0, team_runs=4, extra_type="bye")
+            self.agree(lines)
+        facts = self.built(byes)
+        self.assertTrue(facts.balls)
+        rows = self.told(facts, "finalover", "Most final overs of a chase")["rows"]
+        self.assertEqual([[0, 0.0]], [[r[3], r[4]] for r in rows])
+
     def test_deliveries_are_kept_once_and_packed(self):
         book = B.build(self.session, self.tour)
         kept = [m for m in book.matches if m.balls]
@@ -549,6 +608,15 @@ class FairPlayTests(PlatformCase):
         self.assertEqual({"Delhi Dynamos": 51, "Mumbai Masters": 21}, {plain(r[0]): r[1] for r in table["rows"]})
         self.assertIn("Approved", table["note"])
         self.assertEqual("Delhi Dynamos", self.award())
+
+    def test_a_team_without_match_days_is_not_judged(self):
+        self.save(start=50, completed=1, missed=-30, excused=0, exchange=0, days=1, approved=True)
+        ids = {t["name"]: i for i, t in B.read(self.session, self.tour).teams.items()}
+        for name, points in (("Chennai Chargers", []), ("Mumbai Masters", [21])):
+            table = R.run(self.session, self.tour, "fairplay", team=ids[name])["parts"][0]
+            self.assertEqual(points, [r[1] for r in table["rows"]])
+            leaders = next(p for p in R.run(self.session, self.tour, "awards", team=ids[name])["parts"] if p["title"] == "Leaders for each award")["rows"]
+            self.assertEqual(name if points else "Not enough recorded yet", next(plain(r[1]) for r in leaders if r[0] == "Fair Play Award"))
 
     def test_settings_of_a_deleted_tournament_are_not_inherited(self):
         from datetime import datetime
