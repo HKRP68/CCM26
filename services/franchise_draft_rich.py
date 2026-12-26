@@ -324,6 +324,7 @@ def receipt(session,season,lot,team,*,phase=None):
     card.facts([('Signed for',R.bold(_money(season,lot.sold_price_lakh))),
                 ('Purse left',R.bold(_money(season,team.purse_remaining_lakh))),
                 ('Squad',f'{team.squad_size}/{config.rounds}')])
+    if team.squad_size>=config.rounds:card.text(['🏁 ',R.bold(f"{team.name}'s squad is complete."),' No more turns for them.'])
     card.append(next_turn(session,season))
     return card.pair()
 
@@ -448,9 +449,16 @@ def order(session,season,page=None):
     teams = D._ordered_teams(session,season)
     current = min(config.rounds,config.cursor//max(1,len(teams))+1) if page is None else max(1,min(config.rounds,int(page)))
     card = Card('🔄 Rotating draft order',f'{season.name} · {config.rounds} rounds')
+    full = D.full_teams(session,season)
+    coming = {index for index,_team in D.coming_turns(session,season)}
     for number in range(current,min(config.rounds,current+2)+1):
-        rows = [[str((number-1)*len(teams)+i),R.bold(t.name),R.code(f'#{t.id}')] for i,t in enumerate(D.round_order(session,season,number),1)]
-        if rows:card.table(['Pick','Franchise','Team ID'],rows,align_right=(0,),details=f'Round {number}',opened=number==current)
+        base = (number-1)*len(teams)
+        # Turns already played stay listed; a full squad has no turns left.
+        playing = [t for i,t in enumerate(D.round_order(session,season,number),base) if i in coming or (i<config.cursor and t not in full)]
+        rows = [[str(i),R.bold(t.name),R.code(f'#{t.id}')] for i,t in enumerate(playing,1)]
+        if rows:card.table(['Turn','Franchise','Team ID'],rows,align_right=(0,),details=f'Round {number}',opened=number==current)
+        elif teams:card.text(f'Round {number}: every squad is complete.')
+    if full:card.text('🏁 Squad complete, no more turns: '+', '.join(t.name for t in full))
     if not teams:card.text('No franchises yet. Add teams with /dteam before setting the order.')
     card.footer('Each new round moves the first team to the end. /dskips shows the catch-up queue.')
     return card.pair()

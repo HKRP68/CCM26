@@ -100,6 +100,13 @@ applies: skip, or the highest-rated eligible player. A draft set to pause on
 expiry never signs from the list. On their turn, the first affordable player on
 the list is also offered as one button.
 
+## Full squads
+
+A franchise with a full squad gets no further turns. With 20 rounds and five
+retained players it leaves after its fifteenth signing. The signing message
+says so, and **Coming up** and `/dorder` list only the franchises still picking.
+Undoing the signing brings the franchise back.
+
 ## Trading before the draft
 
 The window opens when a Draft Admin confirms **Trade & Retain → Prepare

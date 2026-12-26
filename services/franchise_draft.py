@@ -596,6 +596,28 @@ def turn(session, season):
     return turn_info(session, season)['team']
 
 
+def coming_turns(session, season):
+    """``(schedule index, franchise)`` for every regular turn still to be played.
+
+    A turn needs a free squad place. A team that retained five players in a
+    twenty-round draft therefore leaves after round fifteen.
+    """
+    draft = _draft(session, season)
+    free = {team.id: int(draft.rounds) - int(team.squad_size or 0) for team in _ordered_teams(session, season)}
+    rows = []
+    for index, team in enumerate(schedule(session, season)):
+        if index >= int(draft.cursor) and free[team.id] > 0:
+            free[team.id] -= 1
+            rows.append((index, team))
+    return rows
+
+
+def full_teams(session, season):
+    """Franchises with no squad place left: they get no further turns."""
+    rounds = int(_draft(session, season).rounds)
+    return [team for team in _ordered_teams(session, season) if int(team.squad_size or 0) >= rounds]
+
+
 def next_up(session, season):
     """The franchise expected to pick after the current one, or None."""
     draft = _draft(session, season)
@@ -1365,7 +1387,9 @@ def confirm_pick(session, season, token, actor_tg_id, *, now=None, automatic=Fal
         f"<b>{_e(team.name)}</b> sign <b>{_e(signed.name)}</b>\n"
         f"{signed.rating} OVR · {_e(signed.category)} · {_money(season, signed.sold_price_lakh)}\n"
         f"💰 Purse left: <b>{_money(season, team.purse_remaining_lakh)}</b>\n"
-        f"👥 Squad: <b>{team.squad_size}/{draft.rounds}</b>\n\n" + next_team_html(session, season),
+        f"👥 Squad: <b>{team.squad_size}/{draft.rounds}</b>\n"
+        + (f"🏁 <b>{_e(team.name)}'s squad is complete.</b> No more turns for them.\n" if team.squad_size >= draft.rounds else '')
+        + "\n" + next_team_html(session, season),
         by_tg_id=None if automatic else actor_tg_id, lot=signed, franchise=team,
         metadata={'round_no': info['round_no'], 'catch_up': info['catch_up'], 'automatic': automatic,
                   'admin_override': bool(_admin_reason), 'reason': _admin_reason,

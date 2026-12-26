@@ -52,10 +52,10 @@ def _former_holders(db, season, policy):
 def _upcoming(db, season, draft):
     if D.started(db, season) and season.status not in (A.STATUS_LIVE, A.STATUS_PAUSED):
         return []
-    teams = D.schedule(db, season)
-    per_round = max(1, len(teams) // max(1, draft.rounds))
-    rows = [dict(no=index + 1, round=index // per_round + 1, team=team.id)
-            for index, team in list(enumerate(teams))[draft.cursor:draft.cursor + UPCOMING]]
+    per_round = max(1, len(D.schedule(db, season)) // max(1, draft.rounds))
+    number = D._next_number(db, FranchiseDraftPick, FranchiseDraftPick.overall_no, season)
+    rows = [dict(no=number + ahead, round=index // per_round + 1, team=team.id)
+            for ahead, (index, team) in enumerate(D.coming_turns(db, season)[:UPCOMING])]
     return rows
 
 

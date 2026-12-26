@@ -1,3 +1,17 @@
+## 2026-12-26 — Full squads leave the draft visibly (COMPLETE on the branch, not on `main`)
+
+**Asked for:** a team that retained 5 and is full after round 15 of 20 must be out of the later rounds.
+
+**Completed:** the engine already passed over full squads (`_pass_full_teams`), but the lists still showed them. New `coming_turns` and `full_teams` in `services/franchise_draft.py`; used by `services/draft_room.py` (`upcoming`, now with the real next pick number) and `services/franchise_draft_rich.py` (`/dorder`, website order page). The signing message says "squad is complete". `static/js/draft_room.js`: "Your squad is complete" replaces the alerts hint and pick list (assets `v=4`). Docs: `docs/franchise-draft-preseason.md`. The branch was restarted from `main` after #695 was merged.
+
+**Pending:** ideas offered to the owner, none started: an "I'm done" button for teams above the minimum squad size, a limit on repeated skips, a shorter timer in later rounds.
+
+**Tests:** new `tests/test_draft_full_squads.py`: 3 passed (plays a whole 20-round draft). All `*draft*`/`*auction_webapp*`/`*preseason*` files, each alone with `python -m pytest --asyncio-mode=auto`: 36 files, one failure, `test_cdraft::test_the_backstop_still_frees_an_abandoned_lobby`. It fails the same on a clean `origin/main` worktree: it compares `monotonic()` with 0, so it needs a machine that has been up longer than `CHALLENGE_DRAFT_EXPIRE`.
+
+**Known bugs:** the three pre-existing failures listed in the Draft Room section below.
+
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot; then build whichever idea they choose.
+
 ## 2026-12-26 — S6 unsold players, closing time, turn alerts, pick list (COMPLETE on the branch, not on `main`)
 
 **Asked for:** add S6 unsold players from the main website; a closing time for Trade & Retain (set on the main website, countdown in the app, reminders to teams without a retention, automatic close); private turn alerts ("you're next", "your turn", "2 minutes left"); pick queue.

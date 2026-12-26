@@ -175,9 +175,10 @@ function home() {
   const next = me ? D.upcoming.findIndex(u => u.team === me.id) : -1;
   const top = Math.max(1, ...D.teams.map(x => x.opening));
   const bell = D.alerts && !D.alerts.on && !['completed','cancelled'].includes(D.season.status) ? `<section class="block bell"><div><h2>Get turn alerts</h2><p class="small muted">Open the draft bot and press Start once. It then tells you in private when you’re next, when it’s your turn and when 2 minutes are left.</p></div>${/^https:\/\/t\.me\//.test(D.alerts.link || '') ? `<button class="btn" data-do="bot">Open the bot</button>` : ''}</section>` : '';
-  return hero + bell
+  const done = me && ['live','paused'].includes(D.season.status) && me.size >= D.state.max_squad_size ? '<section class="block bell"><div><h2>Your squad is complete</h2><p class="small muted">You have no more turns in this draft.</p></div></section>' : '';
+  return hero + (done || bell)
     + (queue ? `<section class="block"><div class="head-row"><h2>Coming up</h2><span class="muted small">${next > 0 ? next + (next === 1 ? ' turn' : ' turns') + ' until yours' : ''}${D.skipped ? ` · ${D.skipped} skipped` : ''}</span></div><ol class="queue">${queue}</ol></section>` : '')
-    + pickList()
+    + (done ? '' : pickList())
     + (stars.length ? `<section class="block"><div class="head-row"><h2>My shortlist</h2><button class="link" data-do="stars">See all ${stars.length}</button></div><ul class="rows">${stars.sort((a, b) => b.rating - a.rating).slice(0, 5).map(p => line(p)).join('')}</ul></section>` : '')
     + (D.picks.length ? `<section class="block"><h2>Latest signings</h2><ul class="rows">${D.picks.slice(-8).reverse().map(k => { const p = player(k.lot); return p ? line(p, 'Pick ' + k.no + ' · ' + (team(k.team)?.name || ''), money(k.price)) : ''; }).join('')}</ul></section>` : '')
     + `<section class="block"><div class="head-row"><h2>Purse left</h2><span class="small muted">${pool.length} players available</span></div><ul class="purses">${[...D.teams].sort((a, b) => b.purse - a.purse).map(x => `<li class="${x.mine ? 'mine' : ''}" ${tone(x)}><button data-do="team" data-id="${x.id}">${crest(x)}<b>${esc(x.name)}</b><span class="num">${money(x.purse)}</span><span class="bar"><i style="width:${Math.max(0, x.purse / top * 100)}%"></i></span></button></li>`).join('')}</ul></section>`;
