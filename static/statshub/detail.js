@@ -94,7 +94,7 @@
   /* ── Match ─────────────────────────────────────────────────────── */
   pages.m = async (route, ov) => {
     const id = route.args[0], x = await get(api("match/" + id), HQ.refresh), m = HQ.fixture(x.head), view = route.args[1] || "", live = x.live && Object.assign({}, x.live, { fixture: +id });
-    const place = [m.stage === "league" ? `Match ${m.no}${m.round ? `, round ${m.round}` : ""}` : m.stage_label, m.venue, m.pitch && `${m.pitch} pitch`, m.day, when(m.date)].filter(Boolean).join(" · ");
+    const place = [m.stage === "league" ? `Match ${m.no}${m.round ? `, round ${m.round}` : ""}` : m.stage_label, m.match_id && `Game #${m.match_id}`, m.venue, m.pitch && `${m.pitch} pitch`, m.day, when(m.date)].filter(Boolean).join(" · ");
     if (m.status !== "completed") {
       const pick = (t) => ov.table.find((r) => r.team_id === t.id) || {}, a = pick(m.t1), b = pick(m.t2);
       return [h("div", { class: "live-slot", "data-m": id }, live ? HQ.liveBoard(live) : h("div", { class: "board" }, h("p", { class: "board-title" }, h("b", null, m.status === "live" ? "About to start" : "Not played yet")), HQ.boardHead(), HQ.boardRow(m.t1, null), HQ.boardRow(m.t2, null))),

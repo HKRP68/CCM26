@@ -1,3 +1,13 @@
+## 2026-12-26 — Actual gameplay IDs on tournament fixtures (implemented; development branch)
+
+**Asked for:** show the actual running Match ID (e.g. #124373) on the tournament fixture, and extend Stats HQ investment intelligence to both auctions and drafts.
+
+**Completed first step:** scheduled Challenge and Lets Play launches already bind the real Match.id into TournamentMatch.match_id in the same transaction. The missing public presentation is now implemented: `services/tournament_webapp.py` exposes match_id separately from fixture id and match_no; Stats HQ list/detail/live cards, main Mini App fixture cards, admin dashboard/schedule (including search), Challenge/Lets Play HTML and rich fixtures show Game #ID. Existing scorecard links still use fixture PK. A release/reset clears the ID as before; no invented IDs for unplayed/manual fixtures. A simulated replay retains its simulated result and original ID semantics until completed; this change does not add a separate replay-attempt field or alter launch/scoring.
+
+**Tests:** installed requirements via `python -m pip install --ignore-installed blinker -r requirements.txt pytest 'pytest-asyncio<1' socksio`. Baseline on main 2b3029b: `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/test_webapp_tournament.py tests/test_tournament_table_admin.py tests/test_lp_tournament.py tests/test_stats_hub.py tests/test_stats_hub_evidence.py tests/test_tournament_professionalism_rich.py --disable-warnings`: 124 passed, 1 pre-existing fail (WebappTournamentTests.test_live_payload_renders_in_miniapp; fake DOM lacks querySelector). Same plus `tests/test_stats_hub_fixture_id.py`: 126 passed and same identical failure. New tests exercise real reservation/launch binding, bot/web presentation, release, completed ID, and Node fixture card preserving fixture link. No production operations.
+
+**Next step:** build read-only investment report in Stats HQ with explicit linked auction/draft season, stable card/franchise identities, actual recorded prices, role/opportunity-aware value and no inferred price on transfers; add command + Mini App filters and regression tests.
+
 ## 2026-12-26 — Force start with countdown, `/dco` from any chat (pull request #700, open)
 
 **Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.

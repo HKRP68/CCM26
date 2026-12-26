@@ -219,6 +219,7 @@ def _fixture(fx, teams, next_id):
     t2 = teams.get(fx.team2_id)
     return {
         "id": fx.id, "match_no": fx.match_no, "round_no": fx.round_no,
+        "match_id": fx.match_id,
         "league_phase": fx.league_phase,
         "stage": fx.stage, "stage_label": STAGE_LABEL.get(fx.stage, (fx.stage or "").title()),
         "status": fx.status,
@@ -533,7 +534,7 @@ def fixture_scorecard(session, tour, fixture_id, user_id=None):
     t1 = teams.get(fx.team1_id)
     t2 = teams.get(fx.team2_id)
     head = {
-        "fixture_id": fx.id, "match_no": fx.match_no,
+        "fixture_id": fx.id, "match_no": fx.match_no, "match_id": fx.match_id,
         "stage_label": STAGE_LABEL.get(fx.stage, (fx.stage or "").title()),
         "team1": t1.name if t1 else (fx.slot1_label or "TBD"),
         "team2": t2.name if t2 else (fx.slot2_label or "TBD"),
