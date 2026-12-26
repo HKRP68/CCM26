@@ -328,6 +328,7 @@ _IDENTITY_KEYS = (set(_EVENT_KEYS) | set(_INNINGS_EVENT_KEYS)
                   | {"team_user_id", "inn1_user_id", "inn2_user_id",
                      "potm_player_id", "inn1_brand_team", "inn2_brand_team",
                      "fixture_id", "inn1_captain", "inn2_captain",
+                     "over_runs", "over_wickets", "overs_total",   # only the S7 cards draw these
                      "potm_roster_id", "broadcast_snapshot", "broadcast_tournament_id",
                      "broadcast_team_ids", "broadcast_match_id"})
 
@@ -392,6 +393,11 @@ def render_card(card_type, payload, *, capture_broadcast=False):
             from services.mtest_scorecard import is_test_card, render_innings
             if is_test_card(payload):
                 return render_innings(card_type, payload)
+            if payload.get("tournament_id"):
+                from services.s7 import scorecard as frozen
+                art = _visuals(lambda session: frozen.generate(session, card_type, payload))
+                if art:
+                    return art
             from services.scorecard_card import (generate_batting_scorecard,
                                                  generate_bowling_scorecard)
             generate = (generate_batting_scorecard if card_type == CARD_BATTING
@@ -465,12 +471,13 @@ def _sort_key(card):
     return (innings_rank, type_rank)
 
 
-def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding_only=False):
+def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding_only=False, innings=False):
     """Redraw this tournament's summaries on replay after a design change.
 
     Only cached pixels change. Delivery history and the stored cricket payload
     stay intact. Fixture links include older matches lacking Match.tournament_id.
-    The caller commits this together with the tournament setting.
+    The caller commits this together with the tournament setting. ``innings``
+    takes the batting and bowling cards too, for a design that has its own.
     """
     from sqlalchemy import select
     from models import Match, MatchScorecardImage, TournamentMatch
@@ -479,7 +486,7 @@ def invalidate_tournament_summary_cache(session, tournament_id, *, live_branding
             TournamentMatch.tournament_id == tournament_id,
             TournamentMatch.match_id.isnot(None)))
     query = session.query(MatchScorecardImage).filter(
-        MatchScorecardImage.card_type == CARD_SUMMARY,
+        MatchScorecardImage.card_type.in_(CARD_TYPES if innings else (CARD_SUMMARY,)),
         MatchScorecardImage.match_id.in_(match_ids),
         MatchScorecardImage.file_id.isnot(None),
     )

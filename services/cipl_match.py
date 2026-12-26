@@ -3921,6 +3921,9 @@ def end_first_innings(state):
     state["inn1_bowl_stats"] = state["bowl_stats"]
     state["inn1_bat_xi"] = state["bat_xi"]
     state["inn1_bowl_xi"] = state["bowl_xi"]
+    # Who batted, in order: the XI alone forgets a dismissed player whose place an Impact Player took.
+    state["inn1_batting_order"] = list(state.get("batting_order") or [])
+    state["inn1_next_batsman_idx"] = state.get("next_batsman_idx")
     state["inn1_fow"] = state["fow"]
     state["inn1_timeline"] = state["timeline"]
     state["inn1_over_runs"] = list(state.get("over_runs") or [])

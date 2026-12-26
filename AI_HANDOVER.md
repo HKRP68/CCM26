@@ -1,3 +1,108 @@
+## 2026-12-25 — PR #692: review findings fixed (COMPLETE on the branch, not on `main`)
+
+**Asked for:** watch the pull request and fix what reviewers find. Codex and CodeRabbit left 15 comments on d258a71 (13 different points). All were valid and all are fixed.
+
+- `services/stats_hub/after_match.py`: Stats HQ keeps one note per tournament (`event_key="hq:alive"`: `claimed_at` last heartbeat, every 2 min; `sent_at` last success; `last_error`; `caption` the places it posts to). `handled()` reads that instead of an old post, so the main bot takes over within 5 minutes of Stats HQ stopping. `from_main_bot()` notes the main bot's own bracket, milestones and champions in the same list (`kind="main_bot"`), so neither bot repeats the other in one chat. A post another copy is sending, or a tournament without a group, is looked at again. Captions over 1,024 characters lose whole lines.
+- `services/tournament_watch.py` (`Post.key`, bracket stays due until Stats HQ has really posted it), `handlers/tournament_admin.py`, `services/s7/season.py`, `playoffs.py`: use the above.
+- `services/event_media_service.py`, `rich_media.py` (`strict_transport`): a milestone card that may have arrived is not followed by a second one.
+- `services/milestones.py`, `s7/moments.py`, `s7/link.py`: portraits by player id; by name only if one player of that name has a photo.
+- `handlers/challenge.py`, `s7/matchday.py`: no match-day card after the match is called off (`draft["called_off"]`).
+- `services/cipl_match.py` (`inn1_batting_order`, `inn1_next_batsman_idx`), `s7/scorecard.py`: batters out or not out without facing a ball are on the card.
+- `services/scorecard_delivery.py`, `admin.py`: changing to or from Season 7 also redraws batting and bowling cards.
+
+**Tests:** `test_stats_after_match` 20 and `test_s7_graphics` 62 passed. 129 related files, each alone: 26 failures, the same tests fail on plain `main` (3b5eacc). PostgreSQL 16 with two copies: each post once, new figures. Not tried in real Telegram.
+
+**Exact next step:** answer new review comments on #692; then the owner merges and deploys.
+
+## 2026-12-25 — Stats HQ posts the table and the caps after each match (COMPLETE on the branch, not on `main`)
+
+**Asked for:** after each match the Stats HQ bot sends the points table and the current Orange and Purple Cap holders, the main bot is not disturbed, and most graphics that are not about a match come from Stats HQ. "CMUmedia" is only a name (the owner confirmed), not a channel: never post to @CMUmedia. The posts go to each tournament's own group, `Tournament.announce_chat_id`.
+
+**Completed**
+- `services/stats_hub/after_match.py` (new), a job in the Stats HQ process: every 20 s it looks for tournament matches completed in the last six hours, lets a result rest 25 s, then posts table (or, in the playoffs, the bracket) and caps; in Season 7 tournaments also season milestones and the champions. No code of the main bot calls it.
+- Each post is noted in `tournament_channel_posts` (`kind="stats_hq"`, `status` `hq_sending`/`hq_sent`/`hq_failed`, `event_key` `hq:...`). It is the only thing Stats HQ writes. The states are its own because the main bot's `tournament_channels.dispatch` picks up `pending` and old `sending` rows.
+- `after_match.handled(session, tournament_id)`: the main bot asks it before posting the bracket and champions (`tournament_watch._bracket_posts`), milestones (`s7/season._cards`) and champions (`s7/playoffs._after`), and leaves them out while Stats HQ is posting. If Stats HQ is off or failing, the main bot does them as before.
+- `services/s7/caps.py` (new): a card for each cap, sent as one album. The owner sent two samples (Golden Bat, Golden Bowl) and asked for them "in my ways", which replaced a first version with both caps on one card: title, leader with team and big figure, matches / best / average / strike rate (bowlers: economy, average), then numbers 2 to 5. Other tournaments get the same list in their own Stats HQ look. The order is the one the season's awards use.
+- Points table pictures, in every look and for `/table` and `/cttable` too: dashes with "TOP N QUALIFY" (`qualification.spots_for`; none without playoffs, or where so many of each group go through but the groups share a table) and "After Match N", the last league match finished. `graphics._standings` fills `Section.through` and `Board.match`.
+- Season 7 pictures from Stats HQ end in "CMU MEDIA / OFFICIAL MEDIA PARTNER" (`brand.media_foot`), after the samples.
+
+**Still the main bot's:** everything about one match in its own chat (match day, approach board, milestones of the match, summary, Player of the Match, scorecards), round recaps, deadlines and the awards ceremony.
+
+**Files:** also `stats_bot.py` (`STATS_POST_CHAT`, default `group` = the tournament's own group, resolved in `Desk._places`; `off` stops it), `render.stats-bot.yaml`, `docs/stats-bot.md`, `services/s7/preview.py` and `tools/s7_samples.py` (the new card), `tests/test_stats_after_match.py` (new).
+
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_stats_after_match.py`: 16 passed. `test_s7_graphics` 57, `test_stats_bot` 16, `test_stats_commands` 38, `test_stats_hub` 18, `test_stats_speed` 13, `test_stats_archive` 12, `test_tournament_watch` 15, `test_tournament_channels` 20, `test_tournament_match_delivery` 2 and `test_bracket_image` 5 passed. `test_super_over` has the same 4 failures as before this work (baseline taken first). On a real PostgreSQL 16, with two copies running side by side and the memory filled before the match: each post once, with the new figures. With `SETTLE` at 5 s the table was an old one, because PostgreSQL reports writes late; keep it well over 10.
+
+**`main` (3b5eacc, up to #691) is merged into this branch.** Conflicts were only in this file and `docs/stats-bot.md`. 89 related test files, each alone: 23 failures, the same 23 as on plain `main` (run in a `git worktree`). The PostgreSQL run was repeated with `main`'s new `dbcache`: new figures, each post once.
+
+**Known limits:** not tried in real Telegram or on Render. The Stats HQ bot must be in the group. A bracket changed by hand, without a new result, is posted with the next result.
+
+**Exact next step:** none asked for. The owner adds the Stats HQ bot to the tournament group, merges, and both services redeploy.
+
+## 2026-12-24 — CMU Season 7 graphics, part 2: award, scorecards, match day, playoffs, two 7s, portraits (COMPLETE on the branch, not on `main`)
+
+**Asked for:** all six suggestions: Player of the Match card, batting and bowling scorecards, a match-day card before the toss (logos, positions, last five, head-to-head), playoff bracket and champions cards with a special card for the final, two 7s on the match summary, and player portraits. All in the frozen look of the board (section below), only for tournaments with the Season 7 design (`services/s7/link.py`).
+
+**Completed**
+1. Player of the Match: `services/s7/award.py`. In a Season 7 match it replaces the player's collectible card, also when "inline" is on in the settings; the "POTM card" switch still turns it off. If it fails, the old card is used as before.
+2. Batting and bowling scorecards: `services/s7/scorecard.py`. `scorecard_delivery.render_card` asks it first, so /lastscorecard and simulated matches use it too. Matches played with approaches never had these pictures: all four are now posted as one album after the match, and kept for /lastscorecard.
+- Both go out from `award.after_match`, called by `tournament_match_delivery.py` ("extras"), `handlers/cipl_play.py` and `handlers/super_over.py`.
+3. Match-day card: `services/s7/matchday.py`, posted by `handlers/challenge.py` (`_after_pitch_selected`) above the toss. The toss waits at most 4 seconds for it. It is removed again if the match is called off (`draft["matchday_msg_id"]`). The final has its own drawing with a frozen cup.
+- New ice pieces from `tools/s7_winter_art.py` (`words`, `trophy`): `final`, `champions`, `versus`, `trophy.webp`. The existing pieces came out byte for byte the same.
+4. Bracket and champions: `services/s7/playoffs.py`. `bracket_image.render` asks it first (the group post after each result, `/tbracket`, stage posts); more than 4 rounds or 8 matches in a round keeps the plain picture. The champions card goes out in the chat where the final was played (`award.after_match`), or in the announcement group when the final was simulated or entered by hand (`tournament_watch._champions_post`). The award ceremony's own photos are unchanged.
+
+5. Match summary: `services/s7/summary.py` redrawn in the winter look with both innings as a 7 cut into their overs (brighter = more runs, snowflake = wicket). The overs travel in the summary payload as `over_by_over` (`cipl_summary_payload`, `tournament_simulation_cards.build`, an accepted keyword of `generate_match_summary`). Older matches, The Hundred and Super Overs have none and get a whole 7. It is now a JPEG, 2048 px wide.
+6. Portraits: the tournament page > Graphics lists the leading batters and bowlers without a photo, each linked to Players > Edit (`link.stars_without_photo`). The photos themselves are the owner's to upload.
+Also: the admin preview page shows nine cards at half size, and `python3 -m tools.s7_samples OUT` draws all of them.
+
+**Pending:** nothing asked for. Not tried in real Telegram, on Render or on the live database. The milestone cards and the Stats HQ boards still wear the first, flatter ice look.
+
+**Tests:** `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 57 passed. Wide run, 172 files, each alone with its own sqlite database: 155 pass. The other 17 have failures that are the same tests on `main` (b357905) and on 490a612, checked in a `git worktree`: `test_admin_fixture_delete_and_reset`, `test_card_identity`, `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_concussion_substitute`, `test_event_studio`, `test_league_seasons`, `test_league_seasons_command`, `test_live_event_gameplay_registration`, `test_match_summary_delivery`, `test_super_over`, `test_super_over_latency`, `test_t20_championship`, `test_tournament_injuries`, `test_tournament_studio`, `test_tournament_summary_card`, `test_webapp_tournament`.
+
+**Everything is flat now; the frozen winter look is gone.** The owner sent the first approach board (`git show 5eac723:services/s7/board.py`), said to stick to that look, and then asked for the other cards in it too. `services/s7/flat.py` holds what the cards share: the header with both sides in their own ice, the players' lines, the runs-each-over bars, the banner, the totals strip and the cup. On it: `board.py` (drawing version 4; batters name, overall, runs, balls, sixes, fours, strike rate; bowlers name, arm and style, overall, overs, maidens, runs, wickets, dots, economy), `scorecard.py`, `award.py`, `matchday.py`, `summary.py` (the two 7s are gone: the owner found them weird and too big; both sides now stand in the header with logo and score, and the overs are a bar chart, two bars an over) and `playoffs.py`. All are 1280 px wide JPEGs. Only the drawings changed: what is posted, when, and from which data is as described above. Removed, all added on this branch: `winter.py`, `frozen.py`, `tools/s7_winter_art.py`, `assets/cmu_s7/winter/` (last in e2e321e). Mentions of glass, ice figures and winter pieces above and below describe those earlier drawings.
+
+**Tests after this:** `test_s7_graphics.py` 57 passed; `test_cipl_card_image.py` with the ISPL card tests 83 passed; 37 files around the changed cards run each on its own: 33 pass, and `test_challenge_league_commands` (1), `test_match_summary_delivery` (4), `test_super_over` (4) and `test_tournament_summary_card` (2) fail in the same tests as on `main`. The 172-file run above was before this redraw.
+
+**Exact next step:** none asked for. The owner plays one test match in Telegram before the season; then merge to `main` when they say so.
+
+## 2026-12-24 — CMU Season 7 "The New Era" graphics (COMPLETE on the branch, not on `main`)
+
+**Asked for:** a CMU S7 graphics package: match summary, milestone, tournament milestone, Match Approach card (like ISPL and CIPL), points table and the rest of the tournament stats bot. The owner sent the season logo and a PDF with 15 team logos.
+
+**Switch:** tournament page on the website > Graphics > "CMU Season 7 — The New Era (all graphics)". It is `Tournament.special_graphics_type = 4`, for Challenge League tournaments only. Off everywhere until chosen. No database change.
+
+**Completed**
+- Match summary, Super Over summary, and the previews on the tournament page.
+- Milestones in a match: 50, 100, 3 and 5 wickets, hat-trick, stands of 50 and 100, team 100, 150 and 200. The card replaces the configured GIF in these tournaments only. If it can't be drawn, the GIF goes out as before.
+- Tournament milestones after a match: 250 to 1,500 runs, 10 to 50 wickets, 25 to 100 sixes by a player; every 100 sixes and 5,000 runs by the whole tournament. At most 4 cards a match. Worked out from the stored match figures, so nothing new is saved.
+- The Match Approach board and the innings-break card, then the third design (since replaced: see part 2). The owner had turned down the first (too crowded; `git show 5eac723:services/s7/board.py`), then gave a written brief that replaced the second (the 7 as the innings; `git show ed6671d:services/s7/board.py`): winter broadcast look, frozen score in the middle, logos in glowing ice borders in the top corners, glass stat cards, snowflakes on the bar chart, frosted pitch. Each batter: name, overall, runs, balls, sixes, fours, strike rate. Each bowler: name, arm and style, overall, overs, maidens, runs, wickets, dots, economy.
+- The board is 2048 px wide. Telegram makes photos smaller itself, so real 4K would only be slower to send. Drawing takes about 0.17 s here and adds about 33 MB more at its peak than the league card.
+- Every Stats HQ picture, with all 15 teams in the points table.
+- The 15 franchises are recognised by full name and always wear the season's logos. Other teams keep the logo and colour set on the website.
+
+**Files**
+- `services/s7/winter.py`, `assets/cmu_s7/winter/` (new): the ice pieces the board pastes. `python3 -m tools.s7_winter_art` makes them again (20 s); run it after changing `winter.W`, `H` or `S`.
+- `services/s7/` (new): `brand` (colours, lettering, logos), `link` (which tournaments, sides, portraits), `summary`, `milestone`, `moments`, `season`, `board`, `table`, `preview`. `assets/cmu_s7/` (new). Bump `board.VERSION` when the board's drawing changes.
+- `tools/s7_samples.py` (new): `python3 -m tools.s7_samples OUT` draws samples.
+- `services/match_summary_card.py`, `card_identity.py` (`summary_visuals`), `ispl_card_image.py` (`jpeg_for`), `event_media_service.py` (`fire_event_media(picture=)`, `_send_drawn`), `tournament_match_delivery.py` ("extras" posts the tournament milestones).
+- `services/stats_hub/graphics.py` (look "s7", `Cast.tour`), `boards.py` (`read(table_rows=)`).
+- `handlers/cipl_play.py` (`_cipl_board`, `_fire_milestones_async(tournament_id=)`), `handlers/super_over.py`.
+- `admin.py`, `templates/admin_tournament_detail.html`, `static/js/admin-captain-broadcast.js`: the choice and its preview.
+- `tests/test_s7_graphics.py` (new), `docs/stats-bot.md`.
+
+**Tests**
+- `python3 -m pytest -q --asyncio-mode=auto tests/test_s7_graphics.py`: 42 passed. After the board was redrawn, the CIPL and ISPL card, `test_cipl_drama`, `test_cipl_no_rewind` and Captain Broadcast suites were run again: all pass.
+- 167 related test files, each run by itself with its own SQLite file: the same failures as on the untouched code (checked in a `git worktree` of the commit before this work), nothing new. Already failing there: one test each in `test_card_identity`, `test_event_studio`, `test_live_event_gameplay_registration`, `test_admin_fixture_delete_and_reset`, `test_challenge_league_commands`, `test_cipl_death_benchmark`, `test_league_seasons`, `test_super_over_latency`, `test_tournament_injuries`, `test_webapp_tournament`; two in `test_tournament_studio`; four each in `test_league_seasons_command` and `test_super_over`.
+- Real stats bot commands (`/cttable`, `/leaders runs`, `/mvp`, `/form`, `/results`, `/ctfixtures` and others) through the test harness of `test_stats_commands.py`; the pictures were looked at, and so were all samples and the preview page.
+- Setup: `pip install -r requirements.txt --ignore-installed blinker`, `pip install "pytest-asyncio<1"`.
+
+**Known limits**
+- Not tried in real Telegram, on Render or against the live database.
+- The board is for tournament matches played in the chat, six-ball overs, up to 20 overs. ODI, The Hundred, Lets Play and Mini App matches keep their cards.
+- Batting and bowling innings scorecards and the Player of the Match artwork are unchanged.
+- A player shows on a card only with a portrait of their own; otherwise the team's logo is there.
+
+**Exact next step:** the owner merges and Render redeploys. Then choose the design on the Season 7 tournament's page, check the 15 team names match, and play one match in a test group.
+
 ## 2026-12-25 — Fixes for review findings on the last 20 merged PRs (COMPLETE, merged with #691)
 
 **Asked for:** "Watch last 20 merged PRs and fix all the bugs they mentioned". Read: #665, #666, #669, #672-#688. Only #665, #666, #669, #684 and #685 have review findings; on the others the review bots did not run or found nothing.

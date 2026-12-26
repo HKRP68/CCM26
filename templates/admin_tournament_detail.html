@@ -119,10 +119,11 @@
         <label for="special-graphics">Summary design</label>
         <select name="special_graphics_enabled" id="special-graphics">
           <option value="0" {{ 'selected' if not t.special_graphics_enabled else '' }}>Standard graphics</option>
-          <option value="1" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type not in (2, 3) else '' }}>Spacial · Special tournament graphics</option>
+          <option value="1" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type not in (2, 3, 4) else '' }}>Spacial · Special tournament graphics</option>
           <option value="2" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type == 2 else '' }}>Spacial Type 2 · Team colours</option>
           {% if not is_lp %}
           <option value="3" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type == 3 else '' }}>Captain Broadcast — S6</option>
+          <option value="4" {{ 'selected' if t.special_graphics_enabled and t.special_graphics_type == 4 else '' }}>CMU Season 7 — The New Era (all graphics)</option>
           {% endif %}
         </select>
       </div>
@@ -132,13 +133,23 @@
       </div>
       <div style="align-self:end;"><button class="btn btn-primary" type="submit">Save graphics</button></div>
     </form>
+    {% if s7_no_photo %}
+    <details id="s7-photos">
+      <summary style="cursor:pointer;">Star players without a photo ({{ s7_no_photo|length }})</summary>
+      <p style="color:var(--muted);font-size:.82rem;">Their milestone and Player of the Match cards show the team logo. Open a player and use “Upload Player Image”. A cut-out PNG or WebP with a transparent background looks best.</p>
+      <ul style="margin:0;padding-left:1.1rem;font-size:.88rem;line-height:1.8;">
+        {% for star in s7_no_photo %}<li><a href="{{ url_for('player_edit', player_id=star.id) }}" target="_blank" rel="noopener">{{ star.name }}</a> <span style="color:var(--muted);">{{ star.team }} · {{ star.why }}</span></li>{% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    <p style="color:var(--muted);font-size:.82rem;">CMU Season 7 changes every picture in this tournament: the match-day card, the Match Approach board, milestones, the match summary, Player of the Match, scorecards, the playoff bracket, the champions card and Stats HQ. The 15 season franchises get their Season 7 logos by team name; other teams keep the logo and colour set for them.</p>
     <p style="color:var(--muted);font-size:.82rem;">The season number applies to new matches. Replayed summaries use the match's original season number and the selected design. Team colours and crests come from the participating teams.</p>
     <details>
       <summary style="cursor:pointer;">Preview special graphics with your teams</summary>
       <p style="color:var(--muted);font-size:.82rem;">Sample scores and players; previewing does not change your tournament.</p>
       {% if t.special_graphics_type == 2 %}<p style="color:var(--muted);font-size:.82rem;">Double-click text in the Type 2 HTML preview to edit its sample values.</p>{% endif %}
       {% if not is_lp %}{% include "_captain_broadcast_preview.html" %}{% endif %}
-      <iframe id="tournament-summary-preview" sandbox="allow-scripts" src="{{ url_for('admin_tournament_summary_preview_html', tournament_id=t.id) }}" loading="lazy" title="Original CMU HTML summary with sample scores" style="width:100%;aspect-ratio:{{ '3/2' if t.special_graphics_type == 2 else '16/9' }};border:0;display:block;"></iframe>
+      <iframe id="tournament-summary-preview" sandbox="allow-scripts" src="{{ url_for('admin_tournament_summary_preview_html', tournament_id=t.id) }}" loading="lazy" title="Original CMU HTML summary with sample scores" style="width:100%;aspect-ratio:{{ '3/2' if t.special_graphics_type in (2, 4) else '16/9' }};border:0;display:block;"></iframe>
       <a id="tournament-summary-html" href="{{ url_for('admin_tournament_summary_preview_html', tournament_id=t.id) }}" target="_blank" rel="noopener">Open full HTML preview</a>
       · <a id="tournament-summary-png" href="{{ url_for('admin_tournament_summary_preview', tournament_id=t.id) }}" target="_blank" rel="noopener">Open PNG preview</a>
     </details>

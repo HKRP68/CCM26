@@ -1,6 +1,6 @@
 # Stats HQ
 
-A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database and never writes to it.
+A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only thing it writes there is a note of each post it made after a match, and every two minutes a note that it is running.
 
 ## Set it up
 
@@ -23,6 +23,25 @@ A finished match is opened once. What is kept is its scorecard without the ball-
 If a picture takes longer than about half a second to draw, the bot sends the text at once and adds the picture to the same message.
 
 6. Optional: set `STATS_MAIN_BOT_USERNAME` (without the @). When someone asks this bot to play a match or run a draft, its answer then has a button to the main bot.
+
+## Posts after each match
+
+About half a minute after a tournament match ends, however its result was recorded, Stats HQ posts in **the tournament's own group**:
+
+- the points table, with a dashed line under the last team that qualifies and the match it counts up to;
+- an Orange Cap and a Purple Cap card in one message: the leader, four figures, and the next four;
+- in the playoffs, the bracket in place of the table;
+- in a CMU Season 7 tournament also season milestones (500 runs, 20 wickets, ...) and, after the final, the champions.
+
+To set it up, **add the Stats HQ bot to that group** and let it send photos. The group is the one where the main bot posts the tournament's news: where its first match was played, or where an admin sent `/tsetchat`. A tournament without a group gets no posts.
+
+`STATS_POST_CHAT` changes the place: `group` (the default), an `@channel` where the bot is an admin, a chat ID, several with commas, or `off`.
+
+- Every active tournament is included. Drafts and cancelled ones never are.
+- Several results at once, such as a simulated round, make one table and one caps post.
+- Nothing is posted twice, also not after a restart. A refused post is tried again for six hours. The tournament's page on the website lists each post under "Recent channel deliveries", with the reason if one failed.
+- A sleeping free service can't post. After it wakes it posts for matches of the last six hours.
+- The main bot stops posting the bracket, the season milestones and the champions once Stats HQ has posted for that tournament. If Stats HQ stops (it is noticed within five minutes), is switched off, or its last post failed, the main bot posts them again. Neither bot repeats what the other already posted in the same chat.
 
 ## Commands
 
@@ -81,7 +100,7 @@ Commands that play a match, run a draft or change a tournament stay in the main 
 
 ### Pictures
 
-Answers with figures come with a picture, except `/statstour` and `/seasons`, which are sent as text at once. It uses the tournament's own special graphics if it has them, and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
+Answers with figures come with a picture, except `/statstour` and `/seasons`, which are sent as text at once. It uses the tournament's own special graphics if it has them (Spacial, Type 2, Captain Broadcast or CMU Season 7), and otherwise its scorecard theme. "Show as text" under the picture has the full table. If Telegram won't take the picture, the text answer is sent by itself.
 
 ## The Mini App
 

@@ -1,0 +1,17 @@
+{
+  "AKT": {"name": "Atlético Kolkata Thunderbolts", "primary": "#6d2be0", "deep": "#1d1045", "also": ["Kolkata Thunderbolts", "Atletico Kolkata"]},
+  "BBA": {"name": "Bihar Babuaans", "primary": "#dcf01a", "deep": "#121b27", "also": ["Bihar Babuans"]},
+  "DHB": {"name": "Dehradun Blaze", "primary": "#2ea6f4", "deep": "#0a2a45", "also": []},
+  "GJS": {"name": "Gujarati Sherrs", "primary": "#ff6a00", "deep": "#3a160b", "also": ["Gujarat Sherrs", "Gujarati Shers"]},
+  "GGL": {"name": "Guwahati Gladiators", "primary": "#1f8d63", "deep": "#04261b", "also": []},
+  "HYD": {"name": "Hastinapur Yodha", "primary": "#1d4f93", "deep": "#0b1a38", "also": ["Hastinapur Yodhas"]},
+  "HYL": {"name": "Hyderabad Lions", "primary": "#dca43f", "deep": "#0a1b3f", "also": []},
+  "LRJ": {"name": "Los Reyes Jaipur", "primary": "#ea4595", "deep": "#480a2d", "also": ["Los Reyes"], "lines": ["Jaipur", "Los Reyes"]},
+  "KTK": {"name": "Kochi Tuskers Kerala", "primary": "#26c3ae", "deep": "#07332e", "also": ["Kochi Tuskers"], "lines": ["Kochi", "Tuskers Kerala"]},
+  "LKN": {"name": "Lucknow Nawabs", "primary": "#b689e2", "deep": "#34103e", "also": []},
+  "ROB": {"name": "Rajasthan Obsidian", "primary": "#8d949e", "deep": "#15181c", "also": ["Rajasthan Obsidians"]},
+  "PRA": {"name": "Prayagraj Archers", "primary": "#1c5fc4", "deep": "#0b1d3a", "also": []},
+  "TRT": {"name": "Trichy Titans", "primary": "#c7692c", "deep": "#2b0f06", "also": []},
+  "VIM": {"name": "Vindhya Imperials", "primary": "#b8142f", "deep": "#3d0510", "also": []},
+  "TDR": {"name": "Tamil Nadu Dragons", "primary": "#e53a42", "deep": "#470a14", "also": ["Tamilnadu Dragons"]}
+}

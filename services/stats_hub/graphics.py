@@ -1,7 +1,8 @@
 """Draws a board in the main bot's match graphics.
 
-There are four looks. A tournament with its own special graphics gets those
-(Spacial, Spacial Type 2 or Captain Broadcast); every other answer follows the
+There are five looks. A tournament with its own special graphics gets those
+(Spacial, Spacial Type 2, Captain Broadcast or Season 7, which
+``services/s7/table.py`` paints); every other answer follows the
 scorecard theme chosen on the website, Diwali and Christmas editions included.
 
 Pillow only: the server this runs on has a fraction of a processor, so nothing
@@ -31,6 +32,7 @@ FONTS = ROOT / "assets" / "fonts"
 FACES = {"head": "ArchivoBlack-Regular.ttf", "body": "Montserrat-ExtraBold.ttf", "label": "BebasNeue-Regular.ttf"}
 FALLBACK = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 W, EDGE, ROW, HEAD = 1280, 36, 88, 216
+LINE = 44  # room for the line under the last team that goes through
 DOT = dict(green=(46, 204, 113), red=(235, 64, 72), amber=(255, 200, 50), orange=(255, 145, 40),
            white=(235, 238, 245), grey=(120, 126, 140))
 MEDAL = {"1": (255, 205, 74), "2": (206, 214, 226), "3": (222, 150, 92)}
@@ -261,6 +263,7 @@ class Cast:
             tours = tours.filter(Tournament.id == tournament_id)
         tours = tours.order_by(Tournament.id.desc()).limit(6).all()
         self.key, self.theme = _look_for(session, tours[0] if tournament_id and tours else None)
+        self.tour = tours[0].name if tournament_id and tours else ""
         self.teams, self.logos, self.faces = {}, {}, {}
         every = session.query(TournamentTeam).filter(TournamentTeam.tournament_id.in_([t.id for t in tours])).order_by(TournamentTeam.id).all() if tours else []
         linked = [t.challenge_team_id for t in every if t.challenge_team_id]
@@ -297,6 +300,9 @@ def _look_for(session, tour):
     if tour is not None and tour.special_graphics_enabled:
         if enabled(tour):
             return "captain", None
+        from services.s7.link import enabled as season7
+        if season7(tour):
+            return "s7", None
         if tour.special_graphics_type in (1, 2):
             return ("spacial", "type2")[tour.special_graphics_type - 1], None
     theme = normalize_theme(get_scorecard_theme(session))
@@ -383,7 +389,8 @@ def _columns(section):
 
 
 def _height(section):
-    top = 62 if section.title or any(section.heads) else 0
+    line = LINE if section.through else 0
+    top = line + 62 if section.title or any(section.heads) else line
     if section.kind == "tiles":
         return top + -(-len(section.rows) // boards.across(section)) * 132 + 18
     return top + len(section.rows) * _row_height(section) + (44 if section.more else 0) + 18
@@ -403,6 +410,16 @@ def _two_lines(text, face, size, width):
     while len(parts) > 1 and font.getlength(" · ".join(filter(None, (first, parts[0])))) <= width:
         first = " · ".join(filter(None, (first, parts.pop(0))))
     return [first, " · ".join(parts)] if first else [text]
+
+
+def _line(d, y, through, look):
+    """The dashes under the last team that goes through."""
+    words, font = f"TOP {through} QUALIFY", _font("label", 30, "TOP")
+    half, ink = font.getlength(words) / 2 + 24, look.muted if look.key != "theme" else (226, 232, 242)
+    for x in range(EDGE + 6, W - EDGE - 20, 34):
+        if x + 20 < W / 2 - half or x > W / 2 + half:
+            d.rectangle((x, y - 2, x + 20, y + 2), fill=look.edge)
+    _write(d, W / 2, y + 1, words, 30, ink, face="label", anchor="mm")
 
 
 def _paint_section(image, session, cast, look, section, y):
@@ -444,7 +461,11 @@ def _paint_section(image, session, cast, look, section, y):
     first, few = section.rows[0].values, len(section.rows) <= 7
     # Gold, silver and bronze are for a ranking, not for a numbered list.
     medals = bool(first) and bool(re.match(r"[+-]?\d", first[section.key]))
+    start = y
     for n, row in enumerate(section.rows):
+        y = start + (LINE if section.through and n >= section.through else 0)
+        if section.through and n == section.through:
+            _line(d, start + n * tall - 6 + LINE / 2 + 3, section.through, look)
         top, bottom, middle = y + n * tall, y + (n + 1) * tall - 6, y + n * tall + (tall - 6) // 2
         team = cast.team(row.name, row.sub)
         base = look.alt if n % 2 else look.row
@@ -488,6 +509,9 @@ def _paint_section(image, session, cast, look, section, y):
 
 def paint(session, board, cast):
     """The finished picture as JPEG bytes."""
+    if cast.key == "s7":
+        from services.s7.table import paint as season7
+        return season7(session, board, cast)
     look = LOOKS[cast.key]
     if look.key == "theme":
         from dataclasses import replace
@@ -566,6 +590,34 @@ def _cast(session, tournament_id):
     return found
 
 
+def _standings(session, tournament_id, board, cast):
+    """On a points table: where the line runs, and the last match it counts."""
+    tables = [s for s in board.sections if s.kind == "rows" and "PTS" in s.heads and all(cast.team(r.name) for r in s.rows)]
+    if not tournament_id or not tables:
+        return
+    from models import Tournament, TournamentMatch as M
+    from services import qualification, tournament_service as TS
+    from services.stats_hub.book import LEAGUE_STAGES
+    tour = session.get(Tournament, int(tournament_id))
+    if tour is None:
+        return
+    try:
+        spots = qualification.spots_for(tour)
+    except ValueError:                  # a setting nobody can read draws no line
+        spots = 0
+    # So many from each group can't be shown on one table of all of them.
+    if str(tour.knockout_type or "").startswith("groups") and not TS.uses_separate_group_tables(tour):
+        spots = 0
+    for section in tables:
+        section.through = spots if 0 < spots < len(section.rows) else 0
+    played = session.query(M).filter(M.tournament_id == tour.id, M.status == "completed", M.stage.in_(LEAGUE_STAGES))
+    last = played.order_by(M.completed_at.desc(), M.id.desc()).first()
+    if last is not None:
+        board.match = str(last.match_no or played.count())
+        if cast.key != "s7":
+            board.subtitle = " · ".join(filter(None, (board.subtitle, f"After Match {board.match}")))
+
+
 def picture(session, blocks, tournament_id=None):
     """JPEG bytes for these blocks, or ``None`` when they hold no figures."""
     board = boards.read(blocks)
@@ -574,6 +626,9 @@ def picture(session, blocks, tournament_id=None):
     # One at a time: two at once on a small server only makes both late.
     with _lock:
         cast = _cast(session, tournament_id)
+        if cast.key == "s7":
+            board = boards.read(blocks, table_rows=16)  # the season has 15 teams
+        _standings(session, tournament_id, board, cast)
         key = hashlib.sha256(json.dumps([repr(board), tournament_id, cast.key, cast.theme, cast.mark]).encode()).hexdigest()
         if key not in _done:
             _done[key] = paint(session, board, cast)
