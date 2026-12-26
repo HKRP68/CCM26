@@ -264,7 +264,7 @@ def test_countdown_follows_the_server_and_ends_on_pages_with_forms():
             # The server's clock is an hour behind this device.
             page.add_script_tag(content="""
                 const server=()=>Date.now()-3600000,ends=server()+300000;window.statusValue='setup';window.startsValue=new Date(ends).toISOString();
-                async function api(path,body){return {ok:true,data:{ok:true,now:new Date(server()).toISOString(),can_manage_draft:true,auctions:[],
+                async function api(path,body){if(body.action)return {ok:false,data:{message:'Choose other seconds.'}};return {ok:true,data:{ok:true,now:new Date(server()).toISOString(),can_manage_draft:true,auctions:[],
                     season:{id:7,name:'Draft seven',status:statusValue},teams:[{id:11,name:'North'}],
                     draft:{rounds:2,status:statusValue,starts_at:startsValue,revision:4,seconds:300},draft_html:'<b>Draft Board</b>',page:1,pages:1}};}
             """)
@@ -277,6 +277,14 @@ def test_countdown_follows_the_server_and_ends_on_pages_with_forms():
             clock=page.locator('[data-fd-form="clock"]')
             clock.locator('xpath=..').locator('summary').click()
             clock.locator('[name="seconds"]').fill('480')
+            # A refused preview and a moved countdown do not stop the page from looking.
+            clock.get_by_role('button',name='Preview change',exact=True).click()
+            page.get_by_text('Choose other seconds.').wait_for()
+            page.evaluate("startsValue=new Date(ends+600000).toISOString()")
+            page.clock.run_for(6000)
+            page.get_by_text('The countdown has changed. Press Refresh when you are done here.').wait_for()
+            page.clock.run_for(1000)
+            assert left.inner_text().startswith('14m')
             page.evaluate("statusValue='live';startsValue=null")
             page.clock.run_for(6000)
             page.get_by_text('The draft has started. Press Refresh when you are done here.').wait_for()
@@ -288,4 +296,29 @@ def test_countdown_follows_the_server_and_ends_on_pages_with_forms():
             page.evaluate("statusValue='live';startsValue=null")
             page.clock.run_for(6000)
             page.get_by_role('button',name='⏸ Pause Draft',exact=True).wait_for()
+        finally:browser.close()
+
+
+def test_choosing_between_versions_stays_open_on_the_board():
+    playwright=pytest.importorskip('playwright.sync_api')
+    executable=shutil.which('chromium') or shutil.which('google-chrome')
+    if not executable:pytest.skip('Chromium is required for this browser test')
+    with playwright.sync_playwright() as engine:
+        browser=engine.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+        try:
+            page=browser.new_page()
+            page.clock.install()
+            page.set_content('<main id="draft"></main>')
+            page.add_script_tag(content="""
+                async function api(path,body){return {ok:true,data:body.action?{selection:{html:'<b>Which one?</b>',players:[{id:5,name:'Joe Root',version:'Gold'}]}}:
+                    {ok:true,auctions:[],season:{id:7,name:'Draft seven',status:'live'},teams:[],page:1,pages:1,draft_html:'<b>Draft Board</b>',
+                     draft:{rounds:2,status:'live',revision:4,seconds:300,can_pick:true}}};}
+            """)
+            page.add_script_tag(path=str(Path(__file__).parents[1]/'static/js/franchise_draft.js'))
+            page.evaluate("FranchiseDraftApp.open('draft')")
+            page.get_by_role('button',name='⏭ Skip My Turn',exact=True).click()
+            choice=page.get_by_role('button',name='Joe Root · Gold',exact=True)
+            choice.wait_for()
+            page.clock.run_for(12000)
+            assert choice.is_visible()
         finally:browser.close()
