@@ -15,7 +15,7 @@ from services import auction_service as A,franchise_draft as D
 
 
 # These changes post their own message to the group; the audit entry stays quiet.
-OWN_NOTICE=('poolunsold','preseason_deadline')
+OWN_NOTICE=('poolunsold','preseason_deadline','teamdone','channelgraphics')
 
 
 def price_or_none(db,season,lot):
@@ -177,7 +177,7 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             D.confirm_pick(db,season,quote.token,audit_actor,_admin_reason=reason,_trusted_admin=trusted_admin)
         else:
             D._skip_locked(db,season,actor=audit_actor,admin_reason=reason)
-            if season.status==A.STATUS_PAUSED:draft.paused_seconds_left=D.timer_seconds(draft) or None
+            if season.status==A.STATUS_PAUSED:draft.paused_seconds_left=D.turn_seconds(db,season) or None
     elif kind in ('draftadmin_add','draftadmin_remove'):
         if not global_admin:raise A.AuctionError('Only Bot Owners, Bot Admins or website administrators can appoint Draft Admins.')
         from services.auction_webapp import integer
@@ -204,7 +204,26 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
     elif kind=='finish':D.finish(db,season,by_tg_id=actor)
     elif kind=='undo':D.undo_last(db,season,by_tg_id=actor)
     elif kind=='pause':D.pause(db,season,by_tg_id=actor)
-    elif kind=='clock':D.configure_clock(db,season,payload.get('seconds'),by_tg_id=actor,timeout_policy=payload.get('policy'))
+    elif kind=='clock':
+        from services.auction_webapp import integer
+        later=[]
+        for n in ('2','3'):
+            first,seconds=str(payload.get('round_'+n,'') or '').strip(),str(payload.get('seconds_'+n,'') or '').strip()
+            if bool(first)!=bool(seconds):raise A.AuctionError('For a later timer, enter both the round and the seconds.')
+            if first:later.append((integer(first,'Round',2,D.MAX_ROUNDS),integer(seconds,'Seconds',10,86400)))
+        away=str(payload.get('away_after','') if payload.get('away_after') is not None else '').strip()
+        D.configure_clock(db,season,payload.get('seconds'),by_tg_id=actor,timeout_policy=payload.get('policy'),later=later,
+                          away=integer(away,'Missed turns',0,10) if away else None)
+    elif kind=='channelgraphics':
+        D._claim(db,season)
+        options=D._loads(draft.settings_json,{})
+        options['channel_graphics']=payload.get('posting')!='off'
+        draft.settings_json=D._dump(options)
+    elif kind=='teamdone':
+        from services.auction_webapp import integer
+        team=db.get(AuctionFranchise,integer(payload.get('team_id'),'Franchise ID',1))
+        if team is None or team.season_id!=season.id:raise A.AuctionError('Choose a franchise from this draft.')
+        (D.return_to_draft if payload.get('operation')=='return' else D.leave_draft)(db,season,team)
     elif kind=='rules':
         from services.franchise_bot_settings import parse_value
         values={key:parse_value(field,payload[key]) if str(payload.get(key,'')).strip().casefold()!='clear' else ([] if key=='ratings' else {})
@@ -277,7 +296,7 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             if season.status!=A.STATUS_PAUSED or payload.get('operation')!='skip':
                 raise A.AuctionError('Pause first. Administrator resolution supports an explicitly approved skip.')
             D._skip_locked(db,season,actor=actor)
-            draft.paused_seconds_left=D.timer_seconds(draft) or None
+            draft.paused_seconds_left=D.turn_seconds(db,season) or None
         elif kind=='bind':
             from services.auction_webapp import integer
             A.bind_chat(db,season,integer(payload['chat_id'],'Telegram group ID',-(2**63),-1))
@@ -408,7 +427,7 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
     require_admin(db,actor,trusted_admin)
     reason=str(reason).strip()
     if len(reason)>300:raise A.AuctionError('Use a correction reason of at most 300 characters.')
-    if D.started(db,season) and kind not in ('start','pause','clock','autofill','finish','publish','continue','draftadmin_add','draftadmin_remove') and not reason:
+    if D.started(db,season) and kind not in ('start','pause','clock','teamdone','channelgraphics','autofill','finish','publish','continue','draftadmin_add','draftadmin_remove') and not reason:
         raise A.AuctionError('A live-season correction needs a reason. Pause first, then use /dcorrect kind | reason | value.')
     team_import=None
     if kind=='autofill':

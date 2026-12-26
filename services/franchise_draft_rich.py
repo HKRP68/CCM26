@@ -198,11 +198,17 @@ def _money(season,value):
     return D._money(season,int(value or 0))
 
 
+def span(seconds):
+    return f'{seconds//60} min' if seconds%60==0 else f'{seconds} sec'
+
+
 def _clock_rows(config,season):
     _,D=_services()
-    seconds=D.timer_seconds(config)
+    from sqlalchemy.orm import object_session
+    seconds=D.timer_seconds(config) and D.turn_seconds(object_session(config),season)
     rows = [('Pick time',f'{seconds//60} minutes' if seconds and seconds%60==0 else f'{seconds} seconds' if seconds else 'Timer off'),
             ('On timeout',D.timeout_policy_for(config))]
+    if D.round_timers(config):rows.insert(1,('Later rounds',', '.join(f'from {first}: {span(length)}' for first,length in D.round_timers(config))))
     if config.pick_deadline_at:
         deadline = config.pick_deadline_at
         deadline = (deadline.replace(tzinfo=timezone.utc) if deadline.tzinfo is None
@@ -334,7 +340,7 @@ def event_card(session,season,kind,text,*,lot=None,team=None,metadata=None):
     try:
         if kind == 'fd_picked' and lot is not None and team is not None:
             phase = 'Skipped-pick round' if metadata.get('catch_up') else f'Round {metadata.get("round_no", "")}'
-            if metadata.get('automatic'):phase+=' · Time ran out, signed from their pick list' if metadata['automatic']=='list' else ' · Automatic selection (approved timeout policy)'
+            if metadata.get('automatic'):phase+=' · Time ran out, signed from their pick list' if metadata['automatic']=='list' else ' · Owner away, picked automatically' if metadata['automatic']=='away' else ' · Automatic selection (approved timeout policy)'
             if metadata.get('admin_override'):phase+=' · Administrator signing: '+str(metadata.get('reason',''))
             return receipt(session,season,lot,team,phase=phase)
         if kind in ('fd_started','fd_resumed'):
@@ -449,7 +455,7 @@ def order(session,season,page=None):
     teams = D._ordered_teams(session,season)
     current = min(config.rounds,config.cursor//max(1,len(teams))+1) if page is None else max(1,min(config.rounds,int(page)))
     card = Card('🔄 Rotating draft order',f'{season.name} · {config.rounds} rounds')
-    full = D.full_teams(session,season)
+    full = D.finished_teams(session,season)
     coming = {index for index,_team in D.coming_turns(session,season)}
     for number in range(current,min(config.rounds,current+2)+1):
         base = (number-1)*len(teams)
@@ -458,7 +464,7 @@ def order(session,season,page=None):
         rows = [[str(i),R.bold(t.name),R.code(f'#{t.id}')] for i,t in enumerate(playing,1)]
         if rows:card.table(['Turn','Franchise','Team ID'],rows,align_right=(0,),details=f'Round {number}',opened=number==current)
         elif teams:card.text(f'Round {number}: every squad is complete.')
-    if full:card.text('🏁 Squad complete, no more turns: '+', '.join(t.name for t in full))
+    if full:card.text('🏁 Finished, no more turns: '+', '.join(t.name for t in full))
     if not teams:card.text('No franchises yet. Add teams with /dteam before setting the order.')
     card.footer('Each new round moves the first team to the end. /dskips shows the catch-up queue.')
     return card.pair()
@@ -606,6 +612,13 @@ def preview_action(session,season,action,*,full=False):
         seconds=options.get('pick_seconds')
         rows=[('Timeout handling',{'pause':'Pause and wait','admin':'Pause for administrator','skip':'Defer to catch-up queue','auto':'Highest-rated eligible, affordable player'}.get(options.get('timeout_policy'),'Pause and wait')),
               ('Maximum retained contracts',str(options.get('retention_max',0)))]
+        timers=options.get('round_timers')
+        if timers:rows.append(('Later rounds',', '.join(f'from round {first}: {span(length)}' for first,length in timers)))
+        away=options.get('away_after')
+        if away is not None:rows.append(('Absent team',f'Short turns after {away} missed in a row' if away else 'Always gets full turns'))
+        if 'channel_graphics' in options:rows.append(('Main channel graphics','On' if options['channel_graphics'] else 'Off'))
+        finished=[t['name'] for t in after['teams'] if t['id'] in options.get('left',[])]
+        if finished:rows.append(('Finished early',', '.join(finished)))
         if seconds is not None:rows.insert(0,('Pick time','Timer off' if not seconds else f'{seconds} seconds'))
         card.facts(rows)
     rows=[[t['name'],str(t['squad']),str(t['slots']),_money(season,t['purse'])] for t in after['teams']]

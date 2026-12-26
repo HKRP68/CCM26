@@ -51,14 +51,14 @@ def test_five_retained_players_mean_no_turns_after_round_fifteen(draft):
     while season.status == A.STATUS_LIVE:
         info = D.turn_info(db, season)
         turns.append((info['round_no'], info['team'].id))
-        if info['round_no'] == 15 and D.full_teams(db, season):
+        if info['round_no'] == 15 and D.finished_teams(db, season):
             assert D.next_up(db, season) is not five
         if info['round_no'] == 16:
             shown = room.snapshot(db, season, OWNER)
             assert five.id not in {row['team'] for row in shown['upcoming']}
             assert shown['upcoming'][0]['no'] == len(turns)        # the number the next signing really gets
             text = str(R.order(db, season)[1])
-            assert 'no more turns: Kept Five' in text and text.count('Kept Five') == 1 and 'Kept None' in text
+            assert 'Finished, no more turns: Kept Five' in text and text.count('Kept Five') == 1 and 'Kept None' in text
         pick(db, season)
     assert turns == [(i // 3 + 1, t.id) for i, t in planned]       # what was shown is what happened
     assert {t.squad_size for t in (five, other, third)} == {ROUNDS} and season.status == A.STATUS_COMPLETED
@@ -68,12 +68,12 @@ def test_five_retained_players_mean_no_turns_after_round_fifteen(draft):
 
 def test_undoing_the_last_pick_brings_the_team_back(draft):
     db, season, (five, _other, _third) = draft
-    while not D.full_teams(db, season):
+    while not D.finished_teams(db, season):
         pick(db, season)
-    assert D.full_teams(db, season) == [five]
+    assert D.finished_teams(db, season) == [five]
     D.pause(db, season)
     D.undo_last(db, season)
-    assert D.full_teams(db, season) == [] and D.coming_turns(db, season)[0][1] is five
+    assert D.finished_teams(db, season) == [] and D.coming_turns(db, season)[0][1] is five
 
 
 def test_a_skipped_turn_is_still_owed_and_the_team_leaves_when_full(draft):

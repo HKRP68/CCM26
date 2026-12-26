@@ -5,7 +5,7 @@ from datetime import datetime,timedelta
 
 from services import auction_service as A, franchise_draft as D, franchise_draft_rich as R,franchise_draft_admin as M
 
-ADMIN_ACTIONS={'preseason_setup','preseason_prices','preseason_close','preseason_deadline','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolunsold','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
+ADMIN_ACTIONS={'teamdone','channelgraphics','preseason_setup','preseason_prices','preseason_close','preseason_deadline','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolunsold','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
 
 
 def _admin(db,actor,trusted):
@@ -27,6 +27,7 @@ def _state(db,season,actor,manage):
         result.update(rating_prices=D._loads(draft.rating_prices_json,{}),custom_prices=D._loads(draft.custom_prices_json,{}),
             minimums=A.role_minimums(season),maximums=A.role_maximums(season),rating_rules=A.rating_rules(season),
             order=[t.id for t in D._ordered_teams(db,season)],retention_max=D._loads(draft.settings_json,{}).get('retention_max',0),
+            round_timers=D.round_timers(draft),away_after=D.away_after(draft),channel_graphics=D._loads(draft.settings_json,{}).get('channel_graphics',True),
             opening_purse=season.opening_purse_lakh,chat_id=str(season.chat_id or ''))
     if season.published_at:
         from services import league_season_service as LS
@@ -305,6 +306,26 @@ def perform(db,season,actor,data,*,trusted_admin=False):
         accept=boolean(data.get('accept'),'Confirmation');token=str(data.get('token',''))
         D.confirm_pick(db,season,token,actor) if accept else D.cancel_pick(db,season,token,actor)
         return dict(message='Signing confirmed. The next franchise will be announced in Telegram.' if accept else 'Selection cancelled; purse unchanged.')
+    if action in ('draft_done','draft_done_answer','draft_return'):
+        from models import FranchiseDraftAction
+        team=next((t for t in A.franchises(db,season.id) if actor in D.owner_ids(t)),None)
+        if team is None:raise AccessError('Only franchise owners and co-owners can do this.')
+        if action=='draft_return':
+            D.return_to_draft(db,season,team,actor=actor)
+            return dict(message='You are back in the draft.')
+        if action=='draft_done':
+            if not D.may_leave(db,season,team):raise A.AuctionError('Your squad does not meet the minimum squad rules yet.')
+            row=FranchiseDraftAction(token=secrets.token_hex(12),season_id=season.id,actor_tg_id=actor,revision=D.get_draft(db,season).revision,
+                kind='owner_done',payload_json='{}',preview_json='{}',status='pending')
+            db.add(row);db.flush()
+            return dict(confirmation=dict(type='done',token=row.token,html=f'<b>Finish your draft with {int(team.squad_size)} players?</b><br>You get no more turns. You can come back while the draft is running.'))
+        row=db.get(FranchiseDraftAction,str(data.get('token','')))
+        if row is None or row.kind!='owner_done' or row.season_id!=season.id or row.actor_tg_id!=actor or row.status!='pending' or datetime.utcnow()-row.created_at>timedelta(minutes=10):
+            raise A.AuctionError('This confirmation is expired or belongs to another owner.')
+        accept=boolean(data.get('accept'),'Confirmation')
+        row.status='applied' if accept else 'cancelled'
+        if accept:D.leave_draft(db,season,team,actor=actor)
+        return dict(message='Your draft is finished.' if accept else 'You are still in the draft.')
     if action in ('draft_skip','draft_skip_answer'):
         from models import FranchiseDraftAction
         draft=D.get_draft(db,season)

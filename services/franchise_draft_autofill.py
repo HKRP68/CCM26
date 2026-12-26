@@ -26,7 +26,7 @@ def _editable(db, season):
 def _pending(db, season, teams):
     """Expand the real pending regular/catch-up turns, allowing retained slots."""
     draft = D.get_draft(db,season)
-    left = {t.id:draft.rounds-int(t.squad_size or 0) for t in teams}
+    left = {t.id:draft.rounds-int(t.squad_size or 0) if D.is_drafting(db,season,t) else 0 for t in teams}
     turns = []
     grid = D.schedule(db,season)
     for position in range(int(draft.cursor),len(grid)):
@@ -78,7 +78,7 @@ def plan(db, season):
             raise A.AuctionError(f'Repair {team.name}’s squad count or duplicate player versions before auto drafting.')
         if A.ledger_total(db,team.id)!=int(team.purse_remaining_lakh or 0):
             raise A.AuctionError(f'Reconcile {team.name}’s purse with its ledger before auto drafting.')
-        states[team.id] = dict(name=team.name,slots=draft.rounds-len(signed),budget=int(team.purse_remaining_lakh or 0),
+        states[team.id] = dict(name=team.name,slots=draft.rounds-len(signed) if D.is_drafting(db,season,team) else 0,budget=int(team.purse_remaining_lakh or 0),
             roles=Counter(p.category for p in signed),ratings=[sum(p.rating<=r['max_rating'] for p in signed) for r in rules],names=names)
     cards = sorted(pool,key=lambda p:(-int(p.rating),prices[p.id],p.id))
     used = set()
@@ -222,7 +222,7 @@ def apply(db,season,actor,payload,reason='',*,trusted_admin=False):
         D.confirm_pick(db,season,quote.token,actor,now=now,_admin_reason=reason or 'Auto draft remaining slots',
                        _trusted_admin=trusted_admin,_bulk_action=payload['batch_id'])
     validate_final(db,season)
-    if any(t.squad_size!=draft.rounds for t in A.franchises(db,season.id)) or season.status!=A.STATUS_COMPLETED:
+    if any(D.is_drafting(db,season,t) for t in A.franchises(db,season.id)) or season.status!=A.STATUS_COMPLETED:
         raise A.AuctionError('The auto draft did not complete every squad. No part of this batch may be saved.')
     team_lines='\n'.join(f'{D._e(t.name)} · {t.squad_size}/{draft.rounds} · {D._money(season,t.purse_remaining_lakh)}'
                          for t in A.franchises(db,season.id)[:8])

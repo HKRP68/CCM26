@@ -99,11 +99,14 @@ def snapshot(db, season, actor, *, manage=False):
         players.append(row)
 
     field = []
+    started = D.started(db, season)
     for team in teams:
         signed = squads[team.id]
         field.append(dict(id=team.id, name=team.name, short=team.short_name or '', **_look(team),
                           mine=team.id in own, owner=team.owner_name or '', purse=team.purse_remaining_lakh,
                           opening=team.purse_total_lakh, size=len(signed),
+                          done=started and not D.is_drafting(db, season, team), left=started and D.has_left(db, season, team),
+                          may_leave=team.id in own and D.may_leave(db, season, team),
                           retained=sum(lot.acquisition == A.ACQ_RETAINED for lot in signed)))
 
     picks = [dict(no=pick.overall_no, team=pick.franchise_id, lot=pick.lot_id, price=pick.price_lakh)

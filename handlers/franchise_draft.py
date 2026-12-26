@@ -312,6 +312,18 @@ def execute(db, actor, chat_id, selected_sid, command, raw=''):
             raise A.AuctionError('Skip your turn publicly in the group bound to this draft.')
         team = D.skip_turn(db, season, actor)
         text = f'⏭ <b>{_e(team.name)} skip their turn.</b> Their pick joins the catch-up queue. No purse deducted.'
+    elif command == 'ddone':
+        team = next((t for t in A.franchises(db, season.id) if actor in D.owner_ids(t)), None)
+        if team is None:
+            raise A.AuctionError('Only franchise owners and co-owners can use /ddone.')
+        if raw.strip().casefold() == 'back':
+            D.return_to_draft(db, season, team, actor=actor)
+            text = f'↩️ <b>{_e(team.name)} are back in the draft.</b>'
+        elif raw.strip():
+            raise A.AuctionError('Use /ddone to finish your draft, or /ddone back to return.')
+        else:
+            D.leave_draft(db, season, team, actor=actor)
+            text = f'🏁 <b>{_e(team.name)} are done.</b> No more turns. Changed your mind? /ddone back'
     elif command == 'dpick':
         if chat_id >= 0 or season.chat_id != chat_id:
             raise A.AuctionError('Make picks publicly in the group bound to this draft.')

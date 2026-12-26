@@ -5168,6 +5168,22 @@ class FranchiseDraftQueue(Base):
     rank = Column(Integer, nullable=False)
 
 
+class FranchiseDraftPost(Base):
+    """One draft graphic Stats HQ sent to the main channel, so none goes out twice."""
+    __tablename__ = "franchise_draft_posts"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"), nullable=False)
+    event_key = Column(String(80), nullable=False)
+    chat_id = Column(String(80), nullable=False)
+    status = Column(String(12), nullable=False)          # sending | sent | failed
+    attempts = Column(Integer, nullable=False, default=1)
+    claimed_at = Column(DateTime, nullable=False)
+    sent_at = Column(DateTime, nullable=True)
+    last_error = Column(String(500), nullable=True)
+    message_id = Column(BigInteger, nullable=True)
+    __table_args__ = (Index("ix_franchise_draft_post", "season_id", "event_key", "chat_id", unique=True),)
+
+
 class FranchiseDraftAlert(Base):
     """One private alert that was sent, so a restart never repeats it."""
     __tablename__ = "franchise_draft_alerts"

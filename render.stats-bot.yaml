@@ -20,6 +20,10 @@ services:
       # each tournament's own group. "off" stops it.
       - key: STATS_POST_CHAT
         value: group
+      # Where it posts franchise draft graphics (rounds, squads, trades). The bot must be an
+      # admin of this channel. "off" stops it.
+      - key: STATS_DRAFT_CHAT
+        value: "@cricmasterultra"
       # Optional, see docs/stats-bot.md: the main bot's username without the @,
       # and "all" if this bot is in groups that don't have the main bot.
       - key: STATS_MAIN_BOT_USERNAME

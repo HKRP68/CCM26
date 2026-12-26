@@ -459,7 +459,8 @@ def answer_trade(db,season,actor,token,accept):
         # settings are authoritative for this draft only.
         _write(db,season,cfg)
         drop_impossible_offers(db,season,moved=(out.id,inc.id),keep=row.token)
-        D._event(db,season,'fd_rights_trade',f'🤝 {escape(ta.name)} and {escape(tb.name)} exchanged {escape(out.name)} ↔ {escape(inc.name)}.',by_tg_id=actor)
+        D._event(db,season,'fd_rights_trade',f'🤝 {escape(ta.name)} and {escape(tb.name)} exchanged {escape(out.name)} ↔ {escape(inc.name)}.',by_tg_id=actor,
+                 metadata={'trade':dict(a=ta.id,b=tb.id,out=out.id,incoming=inc.id)})
     else:
         by=ta if actor in D.owner_ids(ta) else tb
         D._event(db,season,'fd_rights_declined',f'❌ {escape(by.name)} {"withdrew" if by is ta else "declined"} the trade offer between {escape(ta.name)} and {escape(tb.name)}.',by_tg_id=actor,franchise=by)
