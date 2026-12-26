@@ -1,3 +1,17 @@
+## 2026-12-26 — Empty paid retention places move all the way down (COMPLETE on the branch, not on `main`)
+
+**Asked for:** 86–89 players may also use an unused 90–96 place, and "something better". The branch was restarted from `main` after #696 was merged.
+
+**Completed:** `services/franchise_draft_preseason.py` `places()`: the paid bands share places downwards (at most 2 for 93–96, 4 for 90–96, 6 for 86–96); the free place is separate. Same switch as before (`spare_top`, admin action `retentionswap`, now called "Empty retention places"). `static/js/draft_room.js`: `placesIn` repeats the sum, new `placeStrip` shows all seven places with the rating in each, on Retain and Previous squad; price moved under the name so names fit on small phones. `static/js/franchise_draft.js` `roomIn`; `static/css/draft_room.css`; assets `draft_room` `v=7`, `draft-controls-v8`. Docs: `docs/franchise-draft-preseason.md`.
+
+**Pending:** nothing. Not tried in real Telegram.
+
+**Tests:** `tests/test_draft_retention_swap.py`: 8 passed; it compares the rule with every squad of up to 3/5/7 players and with both pages. 50 draft, franchise and auction Mini App files, each alone: only the pre-existing `test_franchise_auction` and `test_franchise_command_migration` failures, plus `test_cdraft::…backstop…`, which needs a machine that has been up for ten minutes (see the full-squads section). Looked at in Chromium at 360, 320 and 900 px.
+
+**Known bugs:** the pre-existing failures listed in the next section.
+
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot.
+
 ## 2026-12-26 — Less waiting, channel graphics, retention places that move down (COMPLETE on the branch, not on `main`)
 
 **Asked for:** an "I'm done" button, a limit on skips, a shorter timer in later rounds; Stats HQ posts draft graphics (round summary, team summary, other important moments) in the main channel; a team without 93–96 retentions may keep an extra 90–92 player. One pull request with everything.
