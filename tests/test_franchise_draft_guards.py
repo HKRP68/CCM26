@@ -146,27 +146,32 @@ def test_ordinary_auction_can_open_a_player_and_keep_expansion_controls(room):
     assert lot.status == room.A.LOT_ON_BLOCK
 
 
-@pytest.mark.parametrize('status', ['setup', 'live', 'paused', 'completed'])
-def test_unpublished_draft_trades_cannot_move_players_or_money(room, status):
+def test_a_draft_that_has_not_started_has_no_signed_players_to_trade(room):
     from models import AuctionTrade
     from services import auction_trade_service as T
-    room.season.status = status
     room.db.commit()
     phase, reason = T.trade_phase(room.db, room.season)
-    assert phase is None and 'Publish' in reason
+    assert phase is None and 'not started' in reason
     trade = AuctionTrade(season_id=room.season.id, season=room.season,
                          team_a_id=room.team.id,
                          team_b_id=room.A.franchises(room.db, room.season.id)[1].id,
                          phase=T.PHASE_POST, status=T.STATUS_PENDING)
-    with pytest.raises(room.A.AuctionError, match='Publish'):
+    with pytest.raises(room.A.AuctionError, match='not started'):
         T.validate(room.db, trade, check_window=False)
-    with pytest.raises(room.A.AuctionError, match='Publish'):
+    with pytest.raises(room.A.AuctionError, match='not started'):
         T.validate(room.db, trade, agreed=True)
-    with pytest.raises(room.A.AuctionError, match='Publish'):
+    with pytest.raises(room.A.AuctionError, match='not started'):
         T.admin_trade(room.db, room.season, room.team,
                       room.A.franchises(room.db, room.season.id)[1],
                       [room.lot], [], by_web=True)
     assert room.db.query(AuctionTrade).count() == 0
+
+
+@pytest.mark.parametrize('status,phase', [('live', 'mid_auction'), ('paused', 'mid_auction'), ('completed', 'post_auction')])
+def test_a_started_draft_trades_like_an_auction(room, status, phase):
+    from services import auction_trade_service as T
+    room.season.status = status
+    assert T.trade_phase(room.db, room.season) == (phase, None)
 
 
 def test_published_draft_retains_normal_post_season_trade_window(room):

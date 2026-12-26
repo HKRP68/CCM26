@@ -1,7 +1,7 @@
 """``/atrade`` inside a Franchise Draft's Trade & Retain window.
 
 A draft has no signed squads before it starts, so the auction trade engine
-(``services/auction_trade_service.py``) does not apply. What owners swap here
+(``services/auction_trade_service.py``) takes over from the first turn. What owners swap here
 are unsigned previous-squad rights, one for one, with the draft price shown on
 both. ``services/franchise_draft_preseason.py`` owns every rule; this module
 only draws the picker and reads the buttons.
@@ -35,14 +35,16 @@ def _short(name, limit=17):
 
 
 def handles(db, season):
-    """A draft that has not published its squads trades here, not in the auction engine."""
-    return season is not None and not season.published_at and D.get_draft(db, season) is not None
+    """A draft that has not started trades here. From its first turn the signed
+    squads trade through the full engine: cash, several players, approval."""
+    return (season is not None and season.status == A.STATUS_SETUP and D.get_draft(db, season) is not None
+            and not D.started(db, season))
 
 
 def closed_reason(db, season):
     if D.started(db, season):
         return ('The draft has started, so previous-squad trades are over. '
-                'Signed squads can trade again once they are published.')
+                'Trade signed players with /atrade and the franchise.')
     if PS.settings(db, season) is None:
         return ('Trade & Retain has not been set up for this draft yet. A Draft Admin opens it in '
                 'Franchise Draft → Trade & Retain → Prepare performance-priced draft. '

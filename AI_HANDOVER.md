@@ -1,3 +1,19 @@
+## 2026-12-26 — Draft trades work like /atrade (IN PROGRESS on the branch)
+
+**Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.
+
+**Completed:** from a draft's first turn `/atrade` uses the auction trade engine (cash ±, up to 3 players a side, reject, counter, withdraw, trade block, rules, window, Draft Admin approval, veto, undo). Before the first turn the 1-for-1 previous-squad swap stays as it was. Draft Room server side (`services/draft_room_trades.py`).
+
+**Files:** `services/auction_trade_service.py` (draft phases, `drafting`, owners/Draft Admins, wording), `services/franchise_draft.py` (`check_trade`, `check_one_version`, `after_trade`, `_owe_turns`, `_follow`, `_after_undo`), `handlers/auction_trade.py`, `handlers/franchise_draft_trade.py` (`handles`: only before the start), `services/draft_room*.py`, `services/franchise_draft_delivery.py` (buttons under offers sent from the page), `services/auction_scheduler.py` (approval DMs reach Draft Admins).
+
+**Pending:** Draft Room Trade tab, docs, full regression.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 14 passed, `tests/test_draft_atrade_chat.py` 5 passed; the trade, Draft Room, guards and removal files pass.
+
+**Known bugs:** only the pre-existing failures listed in the sections below.
+
+**Exact next step:** `static/js/draft_room.js` `trade()`: when `D.trades` is set, draw the full trade page and post `trade_offer`, `trade_answer`, `trade_decide`, `trade_block`.
+
 ## 2026-12-26 — Advanced Stats in the dedicated Stats HQ bot and Mini App (implemented; PR #697)
 
 **Asked for:** put the newly recorded tournament statistics in the separate Stats HQ bot and its Mini App. Not a new bot/site: use the existing Stats HQ frontend and read-only database service.

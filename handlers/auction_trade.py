@@ -186,13 +186,26 @@ def card_for(session, season, trade):
 # Shared plumbing
 # ════════════════════════════════════════════════════════════════════
 
+async def _draft_admin(update):
+    """A draft's Draft Admins set its trade rules, like Auction Managers an auction's."""
+    uid = update.effective_user.id if update.effective_user else None
+
+    def read(session):
+        season = _read_season(session, update)
+        return season is not None and T.is_draft(season) and T.is_trade_manager(session, uid, season)
+    try:
+        return await run_session(get_session, read)
+    except Exception:
+        return False
+
+
 async def _run(update, work, *, admin=False, card=True):
     """Run ``work(session, season, user_id)``; commit; reply with what it says.
 
     Works in the auction's group and — for the person's own franchise — in a
     DM, like the read-only views: building an offer is homework.
     """
-    if admin and not await _require_admin(update):
+    if admin and not await _draft_admin(update) and not await _require_admin(update):
         return
     user = update.effective_user
     def transact():
@@ -237,7 +250,13 @@ def _paused_owner_franchise(session, season, tg_id, *, trade=None):
                  (team.owner_tg_id == tg_id or tg_id in A.co_owner_ids(team))), None)
 
 
-def _my_franchise(session, season, tg_id):
+def _my_franchise(session, season, tg_id, *, other=None):
+    if T.is_draft(season):
+        # Every owner and co-owner of a drafted squad trades for it.
+        mine = [f for f in A.franchises(session, season.id) if T.may_trade_for(season, f, tg_id)]
+        if not mine:
+            raise AuctionError("Only a franchise owner or co-owner can trade in this draft.")
+        return next((f for f in mine if other is None or f.id != other.id), mine[0])
     team = _paused_owner_franchise(session, season, tg_id)
     if team is not None:
         return team
@@ -249,9 +268,9 @@ def _my_franchise(session, season, tg_id):
     return team
 
 
-def _require_manager_id(session, tg_id):
-    if not T.is_trade_manager(session, tg_id):
-        raise AuctionError("Only Auction Managers can do that.")
+def _require_manager_id(session, season, tg_id):
+    if not T.is_trade_manager(session, tg_id, season):
+        raise AuctionError(f"Only {T._managers(season)} can do that.")
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -268,7 +287,7 @@ def _usage(session, season, mine):
              "side letting him go gets it back.", "",
              "Franchises: " + ", ".join(html.escape(f.name) for f in others),
              "", "📖 Full guide and every command: /atradehelp"]
-    return "\n".join(lines)
+    return T._words(season, "\n".join(lines))
 
 
 async def atrade_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -281,7 +300,8 @@ async def atrade_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             packet = (DT.picker(session, season, uid, _find_franchise(session, season, name))
                       if name else DT.overview(session, season, uid))
             return packet["text"], packet["markup"]
-        mine = _my_franchise(session, season, uid)
+        other = _find_franchise(session, season, name) if name else None
+        mine = _my_franchise(session, season, uid, other=other)
         if not name:
             live = T.live_trade_for(session, season, mine.id)
             if live is not None:
@@ -289,7 +309,6 @@ async def atrade_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return (T.render_offer(session, season, live),
                         keyboard_for(session, season, live, side))
             return _usage(session, season, mine)
-        other = _find_franchise(session, season, name)
         trade = T.open_trade(session, season, mine, other, by_tg_id=uid,
                              chat_id=chat.id if chat else None)
         return (T.render_offer(session, season, trade),
@@ -363,8 +382,8 @@ async def atradecancel_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         if trade is None:
             return "You have no open trade."
         if trade.status == T.STATUS_PENDING:
-            raise AuctionError("Both sides agreed this one — it is with the bot "
-                               "admin now. Ask them to veto it.")
+            raise AuctionError(T._words(season, "Both sides agreed this one — it is with the bot "
+                                        "admin now. Ask them to veto it."))
         if trade.team_b_id == mine.id and trade.status == T.STATUS_OFFERED:
             T.reject(session, trade, by_tg_id=uid)
             return f"❌ Trade #{trade.id} rejected."
@@ -380,6 +399,8 @@ async def atradeblock_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     def work(session, season, uid):
         if not raw:
             return T.render_block(session, season)
+        if DT.handles(session, season):
+            raise AuctionError("The trade block opens when the draft starts.")
         verb, _, rest = raw.partition(" ")
         verb = verb.lower()
         if verb not in ("add", "remove", "rm", "del"):
@@ -486,7 +507,7 @@ async def atradeapprove_handler(update: Update, context: ContextTypes.DEFAULT_TY
     raw = _arg_text(context)
 
     def work(session, season, uid):
-        _require_manager_id(session, uid)
+        _require_manager_id(session, season, uid)
         trade = _trade_arg(session, season, raw)
         if trade is None:
             pending = T.pending_trades(session, season)
@@ -507,7 +528,7 @@ async def atradeveto_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     raw = _arg_text(context)
 
     def work(session, season, uid):
-        _require_manager_id(session, uid)
+        _require_manager_id(session, season, uid)
         trade = _trade_arg(session, season, raw)
         if trade is None:
             raise AuctionError("Name the trade: /atradeveto <id> [reason].")
@@ -522,7 +543,7 @@ async def atradeundo_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
     raw = _arg_text(context)
 
     def work(session, season, uid):
-        _require_manager_id(session, uid)
+        _require_manager_id(session, season, uid)
         trade = _trade_arg(session, season, raw)
         if trade is None:
             raise AuctionError("Name the trade: /atradeundo <id> (see /atrades).")
@@ -569,7 +590,9 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             raise AuctionError("That trade no longer exists.")
         season = trade.season
         team = _paused_owner_franchise(session, season, uid, trade=trade)
-        if team is None:
+        if T.is_draft(season):
+            side = T.actor_side(session, trade, uid)
+        elif team is None:
             A.require_auction_manager(session, uid)
             side = T.actor_side(session, trade, uid)
         else:
@@ -603,7 +626,7 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     trade.chat_id = target
                     ping = (target, "SEND", None)
         elif action == "x":
-            if side != "a" and not T.is_trade_manager(session, uid):
+            if side != "a" and not T.is_trade_manager(session, uid, season):
                 raise AuctionError(NOT_IN_TRADE)
             T.cancel(session, trade, by_tg_id=uid)
             toast = "Called off"
@@ -612,7 +635,7 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 raise AuctionError(f"Only {T.team_on(session, trade, 'b').name} can answer this offer.")
             if action == "y":
                 T.accept(session, trade, by_tg_id=uid)
-                toast = ("Accepted — waiting for the bot admin"
+                toast = (T._words(season, "Accepted — waiting for the bot admin")
                          if trade.status == T.STATUS_PENDING else "Trade done!")
             elif action == "n":
                 T.reject(session, trade, by_tg_id=uid)
@@ -628,8 +651,8 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 trade = T.counter(session, trade, by_tg_id=uid)
                 toast = "Your counter-offer — tick, then send"
         elif action in ("ap", "ve"):
-            if not T.is_trade_manager(session, uid):
-                raise AuctionError(NOT_BOT_ADMIN)
+            if not T.is_trade_manager(session, uid, season):
+                raise AuctionError("Only a Draft Admin can approve trades." if T.is_draft(season) else NOT_BOT_ADMIN)
             if action == "ap":
                 T.approve(session, trade, by_tg_id=uid)
                 toast = "Approved"
@@ -664,7 +687,7 @@ async def trade_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"<b>{html.escape(team_b.name)}</b> — they answer on the "
                     f"card below." if same_chat else
                     T.render_offer(session, season, trade)
-                    + "\n\n📨 <i>Sent to the auction group.</i>")
+                    + f"\n\n📨 <i>Sent to the {'draft' if T.is_draft(season) else 'auction'} group.</i>")
             markup = None
         return text, markup, toast, ping
 

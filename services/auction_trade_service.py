@@ -45,6 +45,7 @@ from datetime import datetime, timedelta
 from html import escape
 
 from sqlalchemy import or_, case
+from sqlalchemy.orm import object_session
 
 from models import (
     AuctionFranchise, AuctionLedgerEntry, AuctionLot, AuctionTrade,
@@ -55,6 +56,9 @@ from services import rating_rules as RR
 from services.auction_service import AuctionError
 
 logger = logging.getLogger(__name__)
+
+DRAFT_NOT_STARTED = ("The draft has not started. Before it, previous-squad players are "
+                     "swapped one for one while Trade & Retain is open.")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -72,6 +76,7 @@ PHASE_LABEL = {
     PHASE_POST: "Post-auction",
     PHASE_MID_SEASON: "Mid-season",
 }
+DRAFT_PHASE_LABEL = {PHASE_MID_AUCTION: "Mid-draft", PHASE_POST: "Post-draft"}
 
 STATUS_BUILDING = "building"
 STATUS_OFFERED = "offered"
@@ -160,8 +165,65 @@ def _signed_money(season, lakh):
     return ("+" if lakh > 0 else "−") + _money(season, abs(lakh))
 
 
-def is_trade_manager(session, tg_id):
-    return is_bot_admin(tg_id) or A.is_auction_admin(session, tg_id)
+def is_draft(season):
+    """A season whose squads come from a Franchise Draft, not from bidding."""
+    return A.franchise_draft_config(object_session(season), season) is not None
+
+
+def drafting(season):
+    """A draft whose squads are not published yet. Its places and turns are the
+    draft engine's, so a trade has to leave them right (``D.after_trade``)."""
+    return not season.published_at and is_draft(season)
+
+
+def may_trade_for(season, team, tg_id):
+    """Owners and co-owners trade a drafted squad; an auction adds Team Managers."""
+    if is_draft(season):
+        from services.franchise_draft import owner_ids
+        return tg_id is not None and int(tg_id) > 0 and int(tg_id) in owner_ids(team)
+    return A.may_bid_for(team, tg_id)
+
+
+def phase_label(season, phase):
+    if is_draft(season) and phase in DRAFT_PHASE_LABEL:
+        return DRAFT_PHASE_LABEL[phase]
+    return PHASE_LABEL.get(phase, "Trade")
+
+
+# The cards were written for auctions, where a bot admin signs trades off.
+DRAFT_WORDS = (
+    ("Only the <b>bot owner / a bot admin</b> can approve, veto or undo a trade — not auction admins, not owners.",
+     "Only a <b>Draft Admin</b> can approve, veto or undo a trade — not owners."),
+    ("(a bot admin can", "(a Draft Admin can"), ("the <b>bot admin</b>", "a <b>Draft Admin</b>"),
+    ("the bot admin", "a Draft Admin"), ("The bot admin", "A Draft Admin"),
+    ("<b>Bot owner / bot admins</b>\n", ""), ("<b>Auction admins</b>", "<b>Draft Admins</b>"),
+    ("pays his auction price", "pays his contract price"), ("60 minutes (5 mid-auction)", "60 minutes"),
+    ("60 minutes, or 5 during the auction", "60 minutes"), ("this auction", "this draft"),
+    ("<code>pre</code> <code>mid</code>", "<code>mid</code>"), ("and after the auction,", "and after the draft,"),
+    ("before and during the auction,", "during the draft,"), ("at base price", "at the pool's prices"),
+    ("• <b>Can I trade the player on the block?</b> No — only signed players.\n", ""),
+)
+
+
+def _words(season, text):
+    if season is not None and is_draft(season):
+        for old, new in DRAFT_WORDS:
+            text = text.replace(old, new)
+    return text
+
+
+def is_trade_manager(session, tg_id, season=None):
+    """Who approves, vetoes and undoes. A draft's Draft Admins do too."""
+    if is_bot_admin(tg_id) or A.is_auction_admin(session, tg_id):
+        return True
+    if season is None or not is_draft(season):
+        return False
+    from services.franchise_draft import is_draft_admin
+    return is_draft_admin(session, tg_id)
+
+
+def _managers(season):
+    return "Draft Admins" if is_draft(season) else "Auction Managers"
 
 
 def is_bot_admin(tg_id):
@@ -235,7 +297,8 @@ def set_trade_rules(session, season, changes, *, by_tg_id=None):
                     raise AuctionError(f"{key} takes on or off.")
             value = bool(value)
             if (key == "require_approval" and by_tg_id is not None
-                    and value != rules[key] and not is_trade_manager(session, by_tg_id)):
+                    and value != rules[key]
+                    and not is_trade_manager(session, by_tg_id, season)):
                 raise AuctionError("Only Auction Managers can "
                                    "change whether trades need approval.")
         else:
@@ -279,8 +342,8 @@ def set_window(session, season, is_open, *, by_tg_id=None):
             tail = (f" {waiting} agreed trade{'s' if waiting != 1 else ''} "
                     f"still wait{'' if waiting != 1 else 's'} for the bot admin.")
     A.log_event(session, season, "trade_window",
-                "🔁 The trade window is now <b>"
-                + ("OPEN" if is_open else "CLOSED") + "</b>." + tail,
+                _words(season, "🔁 The trade window is now <b>"
+                       + ("OPEN" if is_open else "CLOSED") + "</b>." + tail),
                 by_tg_id=by_tg_id, by_admin=True)
     session.flush()
     return season
@@ -355,13 +418,13 @@ def trade_phase(session, season, now=None, *, ignore_deadline=False):
     and the end of the league still close it: those are not a line somebody
     drew, they are the season moving on.
     """
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
-        return None, "Publish the completed draft squads before trading. Draft turns and undo history must stay intact."
     now = now or datetime.utcnow()
     status = season.status
     if status == A.STATUS_CANCELLED:
         return None, "This auction was cancelled."
     if status == A.STATUS_SETUP:
+        if is_draft(season):
+            return None, DRAFT_NOT_STARTED
         return PHASE_PRE, None
     if status in (A.STATUS_LIVE, A.STATUS_PAUSED):
         return PHASE_MID_AUCTION, None
@@ -401,14 +464,14 @@ def require_window(session, season, now=None):
     if phase is None:
         raise AuctionError(reason or "No trade window is open.")
     if not trade_rules(season).get(phase, True):
-        raise AuctionError(f"{PHASE_LABEL[phase]} trades are switched off for "
-                           f"this auction.")
+        raise AuctionError(f"{phase_label(season, phase)} trades are switched off for "
+                           f"this {'draft' if is_draft(season) else 'auction'}.")
     return phase
 
 
 def window_line(session, season, now=None):
     """One line for every card: is it open, which window, until when."""
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
+    if drafting(season):
         # A draft trades previous-squad rights in its own window.
         from services import franchise_draft_preseason as PS
         if PS.active(session, season):
@@ -420,8 +483,8 @@ def window_line(session, season, now=None):
     if phase is None:
         return f"🔒 Trade window: closed — {reason}"
     if not trade_rules(season).get(phase, True):
-        return f"🔒 Trade window: {PHASE_LABEL[phase]} trades are switched off"
-    line = f"🔓 Trade window: <b>{PHASE_LABEL[phase]}</b> — open"
+        return f"🔒 Trade window: {phase_label(season, phase)} trades are switched off"
+    line = f"🔓 Trade window: <b>{phase_label(season, phase)}</b> — open"
     if phase == PHASE_MID_SEASON:
         bits = []
         if season.trade_deadline_at:
@@ -503,7 +566,7 @@ def actor_side(session, trade, tg_id):
     """Which side of this trade ``tg_id`` may act for, or ``None``."""
     for side in ("a", "b"):
         team = team_on(session, trade, side)
-        if team is not None and A.may_bid_for(team, tg_id):
+        if team is not None and may_trade_for(trade.season, team, tg_id):
             return side
     return None
 
@@ -824,8 +887,8 @@ def validate(session, trade, *, now=None, check_window=True, agreed=False):
     can still stop it. Every squad rule applies as ever.
     """
     season = trade.season
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
-        raise AuctionError("Publish the completed draft squads before trading.")
+    if season.status == A.STATUS_SETUP and is_draft(season):
+        raise AuctionError(DRAFT_NOT_STARTED)
     if agreed:
         phase, reason = trade_phase(session, season, now, ignore_deadline=True)
         if phase is None:
@@ -878,7 +941,7 @@ def validate(session, trade, *, now=None, check_window=True, agreed=False):
                 if team_trade_count(session, season, team.id, phase) >= limit:
                     raise AuctionError(
                         f"{team.name} has used all {limit} of its trades in "
-                        f"the {PHASE_LABEL[phase].lower()} window.")
+                        f"the {phase_label(season, phase).lower()} window.")
 
     if phase == PHASE_MID_AUCTION:
         _mid_auction_guard(session, season, trade, a_lots, b_lots)
@@ -892,6 +955,12 @@ def validate(session, trade, *, now=None, check_window=True, agreed=False):
                              delta)
         if problem:
             raise AuctionError(problem)
+    if is_draft(season):
+        from services import franchise_draft as D
+        for team, out_lots, in_lots in ((team_a, a_lots, b_lots), (team_b, b_lots, a_lots)):
+            D.check_one_version(session, team, out_lots, in_lots)
+        if drafting(season):
+            D.check_trade(session, season, ((team_a, a_lots, a_delta), (team_b, b_lots, b_delta)))
     return phase
 
 
@@ -899,15 +968,17 @@ def validate(session, trade, *, now=None, check_window=True, agreed=False):
 # Building and answering an offer
 # ──────────────────────────────────────────────────────────────────────
 
-def _expiry(phase, now):
-    seconds = (MID_AUCTION_EXPIRES_SECONDS if phase == PHASE_MID_AUCTION
+def _expiry(season, phase, now):
+    # Five minutes suits a bidding room. A draft runs for days, turn by turn.
+    seconds = (MID_AUCTION_EXPIRES_SECONDS
+               if phase == PHASE_MID_AUCTION and not is_draft(season)
                else TRADE_EXPIRES_SECONDS)
     return now + timedelta(seconds=seconds)
 
 
 def touch(trade, now=None):
     now = now or datetime.utcnow()
-    trade.expires_at = _expiry(trade.phase, now)
+    trade.expires_at = _expiry(trade.season, trade.phase, now)
     trade.updated_at = now
 
 
@@ -936,7 +1007,7 @@ def open_trade(session, season, team_a, team_b, *, by_tg_id=None,
                          team_b_id=team_b.id, lots_a_json="[]", lots_b_json="[]",
                          cash_lakh=0, phase=phase, status=STATUS_BUILDING,
                          opened_by_tg_id=by_tg_id, chat_id=chat_id,
-                         expires_at=_expiry(phase, now), created_at=now,
+                         expires_at=_expiry(season, phase, now), created_at=now,
                          updated_at=now)
     session.add(trade)
     session.flush()
@@ -1081,7 +1152,7 @@ def counter(session, trade, *, by_tg_id=None, now=None):
                        cash_lakh=-int(trade.cash_lakh or 0), phase=phase,
                        status=STATUS_BUILDING, parent_trade_id=trade.id,
                        opened_by_tg_id=by_tg_id, chat_id=trade.chat_id,
-                       expires_at=_expiry(phase, now), created_at=now,
+                       expires_at=_expiry(season, phase, now), created_at=now,
                        updated_at=now)
     session.add(new)
     session.flush()
@@ -1141,8 +1212,6 @@ def _move_money(session, season, team, delta, rows, *, trade, by_tg_id):
 def _apply(session, season, trade, team_a, team_b, a_lots, b_lots, cash, *,
            by_tg_id, label):
     """Move the players and the money for a trade (or its reversal)."""
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
-        raise AuctionError("Publish the completed draft squads before trading.")
     for lots, src, dst in ((a_lots, team_a, team_b), (b_lots, team_b, team_a)):
         if not lots:
             continue
@@ -1214,14 +1283,29 @@ def _apply(session, season, trade, team_a, team_b, a_lots, b_lots, cash, *,
     return a_delta, b_delta
 
 
+def _claim_squads(session, season, trade):
+    """Serialise with whatever else signs players: expansion picks or a draft's turns."""
+    if drafting(season):
+        from services import franchise_draft as D
+        status = trade.status
+        D._claim(session, season)
+        for row in (trade, team_on(session, trade, "a"), team_on(session, trade, "b"),
+                    *lots_for(session, trade, "a"), *lots_for(session, trade, "b")):
+            if row is not None:
+                session.refresh(row)
+        if trade.status != status:
+            raise AuctionError(f"Trade #{trade.id} has just been answered. See /atrades.")
+    elif season.status == A.STATUS_SETUP:
+        from services import auction_preseason as P
+        P.claim_turn(session, season)
+
+
 def execute(session, trade, *, by_tg_id=None, now=None, by_admin=False,
             check_window=True, agreed=False):
     """Do the trade. Returns it, completed."""
     now = now or datetime.utcnow()
     season = trade.season
-    if season.status == A.STATUS_SETUP:
-        from services import auction_preseason as P
-        P.claim_turn(session, season)
+    _claim_squads(session, season, trade)
     phase = validate(session, trade, now=now, check_window=check_window,
                      agreed=agreed)
     team_a = team_on(session, trade, "a")
@@ -1261,13 +1345,16 @@ def execute(session, trade, *, by_tg_id=None, now=None, by_admin=False,
                 trade_headline(session, season, trade),
                 franchise=team_a, by_tg_id=by_tg_id, by_admin=trade.by_admin,
                 detail={"trade_id": trade.id, "phase": trade.phase})
+    if drafting(season):
+        from services import franchise_draft as D
+        D.after_trade(session, season, trade, (team_a, team_b), by_tg_id=by_tg_id, now=now)
     return trade
 
 
 def approve(session, trade, *, by_tg_id=None, by_web=False, now=None):
     """An Auction Manager signs a pending trade off."""
-    if not by_web and not is_trade_manager(session, by_tg_id):
-        raise AuctionError("Only Auction Managers can approve trades.")
+    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
+        raise AuctionError("Only {} can approve trades.".format(_managers(trade.season)))
     if trade.status != STATUS_PENDING:
         raise AuctionError(f"Trade #{trade.id} is not waiting for approval — it "
                            f"is {STATUS_LABEL.get(trade.status, trade.status)}.")
@@ -1276,8 +1363,8 @@ def approve(session, trade, *, by_tg_id=None, by_web=False, now=None):
 
 
 def veto(session, trade, *, by_tg_id=None, by_web=False, reason=None):
-    if not by_web and not is_trade_manager(session, by_tg_id):
-        raise AuctionError("Only Auction Managers can veto trades.")
+    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
+        raise AuctionError("Only {} can veto trades.".format(_managers(trade.season)))
     if trade.status not in LIVE_STATUSES:
         raise AuctionError(f"Trade #{trade.id} is already "
                            f"{STATUS_LABEL.get(trade.status, trade.status)}.")
@@ -1296,17 +1383,17 @@ def reverse(session, trade, *, by_tg_id=None, by_web=False, now=None):
     Refused once any player in it has moved again (traded on, or the sale
     undone), because "put it back how it was" no longer has one meaning.
     """
-    if not by_web and not is_trade_manager(session, by_tg_id):
-        raise AuctionError("Only Auction Managers can undo a trade.")
+    if not by_web and not is_trade_manager(session, by_tg_id, trade.season):
+        raise AuctionError("Only {} can undo a trade.".format(_managers(trade.season)))
     if trade.status != STATUS_COMPLETED:
         raise AuctionError(f"Trade #{trade.id} is not a completed trade.")
     now = now or datetime.utcnow()
     season = trade.season
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
-        raise AuctionError("Publish the completed draft squads before trading.")
-    if season.status == A.STATUS_SETUP:
-        from services import auction_preseason as P
-        P.claim_turn(session, season)
+    _claim_squads(session, season, trade)
+    if season.status == A.STATUS_SETUP and is_draft(season):
+        raise AuctionError(DRAFT_NOT_STARTED)
+    if season.status == A.STATUS_CANCELLED and is_draft(season):
+        raise AuctionError("This draft was cancelled.")
     team_a = team_on(session, trade, "a")
     team_b = team_on(session, trade, "b")
     a_lots = lots_for(session, trade, "a")   # now on team B
@@ -1329,6 +1416,12 @@ def reverse(session, trade, *, by_tg_id=None, by_web=False, now=None):
         if int(team.purse_remaining_lakh or 0) - delta < 0:
             raise AuctionError(f"{team.name} has spent the money this trade "
                                f"gave it — it cannot be undone.")
+    if is_draft(season):
+        from services import franchise_draft as D
+        D.check_one_version(session, team_a, b_lots, a_lots)
+        D.check_one_version(session, team_b, a_lots, b_lots)
+        if drafting(season):
+            D.check_trade(session, season, ((team_b, a_lots, -b_delta), (team_a, b_lots, -a_delta)))
     # The reversal is the same trade with the sides swapped: B sends A's
     # players back, A sends B's back, and the cash returns.
     # The cash goes back the way it came: B (now the paying side) returns
@@ -1345,10 +1438,13 @@ def reverse(session, trade, *, by_tg_id=None, by_web=False, now=None):
              + [(lot, team_a, team_b) for lot in b_lots])
     sync_league(session, season, moves)
     A.log_event(session, season, "trade_reversed",
-                f"↩️ Trade #{trade.id} between <b>{_e(team_a.name)}</b> and "
-                f"<b>{_e(team_b.name)}</b> has been undone by the bot admin.",
+                _words(season, f"↩️ Trade #{trade.id} between <b>{_e(team_a.name)}</b> and "
+                f"<b>{_e(team_b.name)}</b> has been undone by the bot admin."),
                 by_tg_id=by_tg_id, by_admin=True,
                 detail={"trade_id": trade.id})
+    if drafting(season):
+        from services import franchise_draft as D
+        D.after_trade(session, season, trade, (team_a, team_b), by_tg_id=by_tg_id, now=now)
     return trade
 
 
@@ -1397,10 +1493,10 @@ def admin_trade(session, season, team_a, team_b, a_lots, b_lots, cash_lakh=0,
     Every squad rule still applies; the window does not, because the admin is
     the person who decides when the window is.
     """
-    if not by_web and not is_trade_manager(session, by_tg_id):
-        raise AuctionError("Only Auction Managers can force a trade.")
-    if not season.published_at and A.franchise_draft_config(session, season) is not None:
-        raise AuctionError("Publish the completed draft squads before trading.")
+    if not by_web and not is_trade_manager(session, by_tg_id, season):
+        raise AuctionError(f"Only {_managers(season)} can force a trade.")
+    if season.status == A.STATUS_SETUP and is_draft(season):
+        raise AuctionError(DRAFT_NOT_STARTED)
     now = now or datetime.utcnow()
     if team_a is None or team_b is None or team_a.id == team_b.id:
         raise AuctionError("Pick two different franchises.")
@@ -1653,7 +1749,7 @@ def render_offer(session, season, trade, *, viewer_side=None):
     b_lots = lots_for(session, trade, "b")
     title = "TRADE OFFER" if trade.status != STATUS_BUILDING else "TRADE BUILDER"
     lines = [f"🔁 <b>{title}</b> #{trade.id} · "
-             f"{PHASE_LABEL.get(trade.phase, 'Trade')} window"]
+             f"{phase_label(season, trade.phase)} window"]
     if trade.parent_trade_id:
         lines.append(f"<i>A counter-offer to trade #{trade.parent_trade_id}</i>")
     a_rows = [lot_line(season, lot) for lot in a_lots]
@@ -1685,7 +1781,7 @@ def render_offer(session, season, trade, *, viewer_side=None):
         left = int((trade.expires_at - datetime.utcnow()).total_seconds())
         if left > 0:
             lines.append(f"⌛ Expires in {max(1, left // 60)} min")
-    return "\n".join(lines)
+    return _words(season, "\n".join(lines))
 
 
 def trade_headline(session, season, trade):
@@ -1709,6 +1805,10 @@ def trade_headline(session, season, trade):
 
 def render_done(session, season, trade):
     """The full "TRADE COMPLETED" card the room is shown."""
+    return _words(season, _done(session, season, trade))
+
+
+def _done(session, season, trade):
     snap = {}
     try:
         snap = json.loads(trade.snapshot_json or "{}")
@@ -1733,7 +1833,7 @@ def render_done(session, season, trade):
     a_rows = [_snap_line(season, r) for r in snap.get("a", [])]
     b_rows = [_snap_line(season, r) for r in snap.get("b", [])]
     lines = [f"🔁 <b>TRADE COMPLETED</b> #{trade.id} · "
-             f"{PHASE_LABEL.get(trade.phase, 'Trade')} window"
+             f"{phase_label(season, trade.phase)} window"
              + (" · by the bot admin" if trade.by_admin else ""),
              "", _team_block(team_a, a_rows, b_rows), "",
              _team_block(team_b, b_rows, a_rows), ""]
@@ -1771,7 +1871,7 @@ def render_log(session, season, limit=10):
         lines.append("<i>No trades yet.</i>")
     for trade in done:
         lines.append(_log_line(session, season, trade))
-    return "\n".join(lines)
+    return _words(season, "\n".join(lines))
 
 
 def _log_line(session, season, trade):
@@ -1788,7 +1888,7 @@ def _log_line(session, season, trade):
     tail = f" + {_money(season, abs(cash))} cash" if cash else ""
     mark = " ↩️ undone" if trade.status == STATUS_REVERSED else ""
     when = trade.completed_at.strftime("%d %b") if trade.completed_at else ""
-    return (f"#{trade.id} {when} · {PHASE_LABEL.get(trade.phase, '')}: "
+    return (f"#{trade.id} {when} · {phase_label(season, trade.phase)}: "
             f"<b>{_e(a.name)}</b> 📤 {a_names} · 📥 {b_names} ⇄ "
             f"<b>{_e(b.name)}</b> 📤 {b_names} · 📥 {a_names}{tail}{mark}")
 
@@ -1814,6 +1914,7 @@ def render_block(session, season):
 
 def render_rules(session, season):
     rules = trade_rules(season)
+    draft = is_draft(season)
 
     def onoff(v):
         return "✅ on" if v else "❌ off"
@@ -1822,11 +1923,11 @@ def render_rules(session, season):
     lines = [
         "🔁 <b>Trade rules</b> — " + _e(season.name),
         window_line(session, season), "",
-        f"Pre-auction trades: {onoff(rules['pre_auction'])}",
-        f"Mid-auction trades: {onoff(rules['mid_auction'])}",
-        f"Post-auction trades: {onoff(rules['post_auction'])}",
+        *([] if draft else [f"Pre-auction trades: {onoff(rules['pre_auction'])}"]),
+        f"{phase_label(season, PHASE_MID_AUCTION)} trades: {onoff(rules['mid_auction'])}",
+        f"{phase_label(season, PHASE_POST)} trades: {onoff(rules['post_auction'])}",
         f"Mid-season trades: {onoff(rules['mid_season'])}",
-        f"Bot admin approval: {onoff(rules['require_approval'])}",
+        f"{'Draft Admin' if draft else 'Bot admin'} approval: {onoff(rules['require_approval'])}",
         f"Cash in trades: {onoff(rules['allow_cash'])}"
         + (f" (max {_money(season, cash_cap)})" if cash_cap else ""),
         f"Players per side: up to {rules['max_players_per_side']}",
@@ -1846,7 +1947,7 @@ def render_rules(session, season):
               "it back, and any cash moves on top. A player moves once per "
               "window, and the squad limit, overseas cap, role and rating "
               "rules all still apply."]
-    return "\n".join(lines)
+    return _words(season, "\n".join(lines))
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1970,6 +2071,7 @@ def render_help(session=None, season=None):
     cap = rules["max_trades_per_team"]
     cash_cap = rules["max_cash_lakh"]
     sym = (getattr(season, "currency_label", None) or "₹") if season else "₹"
+    draft = season is not None and is_draft(season)
 
     def money(lakh):
         return A.render_money(lakh, sym)
@@ -2004,6 +2106,14 @@ def render_help(session=None, season=None):
         "<b>Three shapes</b>: swap (players both ways) · all-cash (a player for "
         "his price) · player + cash (a swap with a fee on top).",
 
+        ("🪟 <b>3. The windows</b>\n"
+         "• <b>Before the draft</b> — one previous-squad player for one, no cash, while "
+         "Trade &amp; Retain is open. Everything else in this guide starts with the draft.\n"
+         f"• <b>Mid-draft</b> — any time from the first turn {'✅' if rules['mid_auction'] else '❌'}. "
+         "Places a trade opens get a turn; a squad it fills has none left.\n"
+         f"• <b>Post-draft</b> — until the season's first match {'✅' if rules['post_auction'] else '❌'}\n"
+         f"• <b>Mid-season</b> — until the trade deadline {'✅' if rules['mid_season'] else '❌'}. The playoffs "
+         "always close it, and a team in the middle of a match cannot trade.") if draft else
         "🪟 <b>3. The four windows</b>\n"
         f"• <b>Pre-auction</b> — retained, picked and unretained previous-squad players "
         f"{'✅' if rules['pre_auction'] else '❌'}. Unretained players transfer retention rights, "
@@ -2101,6 +2211,7 @@ def render_help(session=None, season=None):
 
     parts, current = [], ""
     for section in sections:
+        section = _words(season, section)
         chunk = section if not current else current + "\n\n" + section
         if len(chunk) > HELP_LIMIT and current:
             parts.append(current)
