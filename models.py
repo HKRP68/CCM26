@@ -6494,6 +6494,15 @@ class TournamentChannelPost(Base):
     __table_args__ = (UniqueConstraint('tournament_id', 'event_key', 'chat_id', name='uq_tournament_channel_event'),)
 
 
+class StatsHubNote(Base):
+    """What the main bot and Stats HQ tell each other: that Stats HQ is running,
+    and which of them answers a command (services/stats_hub/shared_commands.py)."""
+    __tablename__ = 'stats_hq_notes'
+    key = Column(String(80), primary_key=True)
+    value = Column(String(300), nullable=False)
+    at = Column(DateTime, nullable=False)
+
+
 class AuctionTarget(Base):
     """A franchise's private target/note on a player (Auction Intelligence —
     Strategy Room, flag ``strategy_room``).

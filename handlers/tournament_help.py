@@ -64,7 +64,7 @@ PLAYER_SECTIONS = (
         ("/lptteams", "", "Who is in the tournament"),
         ("/lptstats", "", "Leaderboards — runs, wickets, sixes, average, economy"),
     )),
-    ("📊 Stats", (
+    ("📊 Stats (answered by the Stats HQ bot)", (
         ("/tournamentstats", "", "Tournament stat leaderboards"),
         ("/tbracket", "/bracket", "The playoff bracket as a picture"),
         ("/tteam", "/tott",

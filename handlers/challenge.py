@@ -3090,6 +3090,9 @@ async def challenge_league_handler(update: Update, context: ContextTypes.DEFAULT
             league_id = view_league.id
             session.close()
             session = None
+            from services.stats_hub import shared_commands
+            if view in shared_commands.VIEWS and await shared_commands.leave_to_stats_hq(update, context):
+                return
             from handlers.cl_tournament import show_tournament_view
             await show_tournament_view(update, context, league_id, view)
             return

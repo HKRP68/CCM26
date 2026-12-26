@@ -1,6 +1,6 @@
 # Stats HQ
 
-A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only thing it writes there is a note of each post it made after a match, and every two minutes a note that it is running.
+A separate Telegram bot with its own Mini App for tournament tables, scorecards, stats, records and media. `python stats_bot.py` runs both in one process. It reads the main bot's database. The only things it writes there are notes: each post it made, that it is running, and which group commands it answered.
 
 ## Set it up
 
@@ -12,7 +12,20 @@ A separate Telegram bot with its own Mini App for tournament tables, scorecards,
 
 Deploy the main bot first if its database is behind the code: Stats HQ expects the tables the main bot has already created.
 
-On Render's free plan a service sleeps after 15 minutes without web visits, and a sleeping bot doesn't answer. Keep it awake with an uptime monitor on `https://….onrender.com/livez`, or use a paid plan.
+On Render's free plan a service sleeps after 15 minutes without web visits, and a sleeping bot doesn't answer. Use one of these:
+
+- a paid plan;
+- an uptime monitor on `https://….onrender.com/livez`;
+- `STATS_KEEP_AWAKE=on`: the bot visits its own address every ten minutes. It can't wake itself once it sleeps.
+
+The last two keep the service running all month, about 744 hours. Render's free plan has a monthly allowance shared by all free services in the workspace, so check it first if other free services run there too.
+
+### When it doesn't answer
+
+- Messages sent while it was down, restarting or being deployed are kept by Telegram and answered when it is back. After more than 15 minutes it asks for the question again.
+- An answer that takes long shows "typing…", then a short note. After two minutes it says so and stops waiting.
+- An error is always answered, and the log says where it happened: `Update failed (… at file.py:123)`.
+- "Another copy of this bot is polling" in the log is normal during a deploy. If it goes on for five minutes, the token is running somewhere else and the bot stops.
 
 ### Speed
 
@@ -115,7 +128,22 @@ These work here with the same words, filters and buttons, for the running tourna
 
 Commands that play a match, run a draft or change a tournament stay in the main bot. Asking for one here gives a link to it.
 
-**In groups**, a name both bots know answers here only when addressed: `/statstour@YourStatsBot`. That way nobody gets two answers. If the group doesn't have the main bot, set `STATS_GROUP_COMMANDS=all` and the plain names work.
+### Which bot answers
+
+Tournament stats are this bot's job: `/statstour`, `/tournamentstats`, `/fieldingstats`, `/tourevidence`, `/mvp`, `/tpotm`, `/teamtourstats`, `/tvs`, `/svs`, `/th2h`, `/frivalry`, `/seasons`, `/lptstats`, `/mtcstats`, their aliases, and each league's own stats, player and MVP commands.
+
+| Where someone asks | What happens |
+|---|---|
+| A group with both bots | Stats HQ answers, the main bot stays quiet |
+| A group where Stats HQ is missing or can't see plain commands | The main bot sends a button that opens the answer in Stats HQ |
+| The main bot's private chat | The same button |
+| Stats HQ is stopped, asleep or doesn't react within three seconds | The main bot answers itself |
+
+**Make Stats HQ an admin of each group** (no special rights needed). Otherwise Telegram's privacy mode hides plain commands from it. Turning privacy off in BotFather (**Bot Settings → Group Privacy**) works too, but then remove the bot from the group and add it again. The main bot notices a change within ten minutes.
+
+Tables, fixtures, squads, injuries and brackets stay in the main bot too, because captains need them to play. In a group with both bots, those names answer here only when addressed: `/cttable@YourStatsBot`. If a group doesn't have the main bot, set `STATS_GROUP_COMMANDS=all` and the plain names work.
+
+Deploy the main bot first: it creates the table the two bots use (`stats_hq_notes`). Until both run this version, the main bot answers as before.
 
 ### Pictures
 

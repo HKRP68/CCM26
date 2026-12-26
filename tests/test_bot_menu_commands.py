@@ -218,6 +218,9 @@ UNPUBLISHED_ON_PURPOSE = {
     # players. Both player scopes are at the ceiling; it is on /tourhelp's
     # 📊 Stats section and in the /commands catalogue.
     "seasons",
+    # Tournament stats belong to the Stats HQ bot, whose own menu lists them;
+    # the main bot only stands in (services/stats_hub/shared_commands.py).
+    "statstour", "tournamentstats", "fieldingstats", "tourevidence",
     # Player Draft trades — the precedent the auction followed.
     "dtrade", "dtrades", "dtradecancel",
     # Challenge League tournament views — /help, the hub's buttons, and

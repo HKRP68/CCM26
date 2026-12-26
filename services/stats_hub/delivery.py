@@ -12,7 +12,7 @@ import hashlib
 import logging
 
 from telegram import InlineKeyboardMarkup, InputFile
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import ExtBot
 
 from services import rich_message as R
@@ -26,6 +26,9 @@ PATIENCE = 0.6
 #: Refusals that no other version of the message would cure.
 FINAL = ("not modified", "message to edit not found", "message to be replied not found", "chat not found",
          "can't be edited", "not enough rights", "blocked by the user")
+#: Answers worth a second try when Telegram asks for a break or can't be reached.
+SENDS = {"sendMessage", "sendRichMessage", "editMessageText", "sendDocument", "sendPhoto", "sendMediaGroup"}
+LONGEST_BREAK = 30  # seconds
 _later = set()  # pictures still being drawn
 _edits = OrderedDict()  # message -> how often it changed, so a late picture never overwrites a newer answer
 _held = OrderedDict()  # picture digest -> the copy Telegram already has
@@ -93,25 +96,47 @@ def _remember(digest, result):
             return
 
 
+def _break(exc):
+    """Seconds until it is worth sending again, or None. Never for a message that may have arrived."""
+    if isinstance(exc, RetryAfter):
+        wait = exc.retry_after
+        wait = wait.total_seconds() if hasattr(wait, "total_seconds") else float(wait)
+        return wait + 0.5 if wait <= LONGEST_BREAK else None
+    unsent = type(exc.__cause__).__name__ in ("ConnectError", "ConnectTimeout", "PoolTimeout")
+    return 1 if isinstance(exc, NetworkError) and unsent else None
+
+
 class HubBot(ExtBot):
     """A normal bot whose stats answers carry a picture."""
+
+    async def _out(self, endpoint, data=None, **options):
+        """Send, and once more if the first try certainly didn't arrive."""
+        try:
+            return await super()._post(endpoint, data, **options)
+        except (RetryAfter, NetworkError) as exc:
+            wait = _break(exc) if endpoint in SENDS else None
+            if wait is None:
+                raise
+            logger.warning("%s is tried again in %.1f seconds (%s)", endpoint, wait, type(exc).__name__)
+        await asyncio.sleep(wait)
+        return await super()._post(endpoint, data, **options)
 
     async def _post(self, endpoint, data=None, **options):
         about = _ABOUT.get()
         if data and "message_id" in data and endpoint.startswith(("edit", "delete")):
             _changed(data["chat_id"], data["message_id"])
         if about is None or endpoint not in ("sendRichMessage", "sendMessage", "editMessageText") or not data:
-            return await super()._post(endpoint, data, **options)
+            return await self._out(endpoint, data, **options)
         if not about[3]:
-            return await super()._post(endpoint, self._with_button(data, about[2]) if _has_figures(data) else data, **options)
+            return await self._out(endpoint, self._with_button(data, about[2]) if _has_figures(data) else data, **options)
         drawing = asyncio.ensure_future(self._drawn(data, *about[:2]))
         done, _waiting = await asyncio.wait({drawing}, timeout=PATIENCE)
         if done and drawing.result() is None:
-            return await super()._post(endpoint, data, **options)
+            return await self._out(endpoint, data, **options)
         data = self._with_button(data, about[2])
         if done:
             return await self._with_picture(endpoint, data, options, *drawing.result())
-        result = await super()._post(endpoint, data, **options)
+        result = await self._out(endpoint, data, **options)
         if isinstance(result, dict) and result.get("message_id"):
             chat, message = result["chat"]["id"], result["message_id"]
             task = asyncio.ensure_future(self._add_picture(drawing, data, chat, message, _changed(chat, message)))
@@ -154,7 +179,7 @@ class HubBot(ExtBot):
             if media.startswith("attach:"):
                 body[ATTACHMENT] = InputFile(picture, filename="stats.jpg")
             try:
-                result = await super()._post(target, body, read_timeout=30, write_timeout=30)
+                result = await self._out(target, body, read_timeout=30, write_timeout=30)
             except BadRequest as exc:
                 if any(hint in str(exc).lower() for hint in FINAL):
                     raise
@@ -163,7 +188,7 @@ class HubBot(ExtBot):
             else:
                 _remember(digest, result)
                 return result
-        return None if only else await super()._post(endpoint, data, **options)
+        return None if only else await self._out(endpoint, data, **options)
 
     async def _paint(self, data, tournament_id, drawn):
         blocks = _blocks_of(data)

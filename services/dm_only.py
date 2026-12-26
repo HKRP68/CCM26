@@ -110,13 +110,16 @@ def build_start_payload(command: str, args=None) -> str:
     return full if len(full) <= START_PAYLOAD_LIMIT else base
 
 
-def parse_start_payload(payload: str):
-    """(command, args) from a ``cmd_…`` payload, or (None, []) if it isn't one."""
+def parse_start_payload(payload: str, allowed=DM_ONLY_COMMANDS):
+    """(command, args) from a ``cmd_…`` payload, or (None, []) if it isn't one.
+
+    ``allowed=None`` takes any command name; the caller then decides.
+    """
     if not payload or not payload.startswith(PAYLOAD_PREFIX):
         return None, []
     body = payload[len(PAYLOAD_PREFIX):]
     command, _, blob = body.partition(_ARGS_SEP)
-    if command not in DM_ONLY_COMMANDS:
+    if not command or allowed is not None and command not in allowed:
         return None, []
     return command, _decode_args(blob)
 

@@ -7,7 +7,7 @@ screen in the Mini App. Nothing here writes to the database. Run by
 import asyncio
 from html import escape
 import logging
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 import re
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -27,6 +27,9 @@ BOT_COMMANDS = [
     ("media", "Scorecards, cards and news"), ("tournaments", "Every tournament"), ("rules", "How this tournament works"),
     ("help", "What this bot can do")]
 SORRY = "The figures couldn't be loaded. Try again in a minute."
+WORKING = "Adding up the figures. This can take a minute when I have just started."
+TOO_LONG = "That is taking too long. I'm still working on it, so ask again in a minute."
+WORKING_AFTER, GIVE_UP_AFTER = 8, 120  # seconds
 NONE = "No tournament has started yet. Tables and stats appear here when one does."
 TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
@@ -621,6 +624,51 @@ def _meant_for_me(update, context):
     return chat.type == "private" or (text and text[0].lower().endswith(f"@{(context.bot.username or '').lower()}"))
 
 
+async def _company(message, said):
+    """"typing…" while an answer is being made, and a word when it takes long."""
+    with suppress(Exception):  # a courtesy; the answer matters
+        await asyncio.sleep(1)
+        waited = 1
+        while waited < GIVE_UP_AFTER:
+            await message.reply_chat_action("typing")
+            await asyncio.sleep(4)
+            waited += 4
+            if waited > WORKING_AFTER and not said:
+                said.append(await message.reply_text(WORKING))
+
+
+@asynccontextmanager
+async def patiently(update):
+    """Whatever happens inside, the person asking isn't left without a word.
+
+    An error goes on to ``stats_bot._error_handler``, which answers it.
+    """
+    message = update.effective_message
+    if getattr(update, "callback_query", None) is not None or message is None:
+        yield
+        return
+    said = []
+    task = asyncio.create_task(_company(message, said))
+    late = False
+    try:
+        async with asyncio.timeout(GIVE_UP_AFTER) as limit:
+            yield
+    except TimeoutError:
+        if not limit.expired():
+            raise
+        late = True
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        for note in said:
+            with suppress(Exception):
+                await note.delete()
+    if late:
+        logger.warning("an answer took more than %s seconds", GIVE_UP_AFTER)
+        await message.reply_text(TOO_LONG)
+
+
 async def _send(update, context, card, rows=()):
     from services.stats_hub import delivery
     found, drawn = re.match(r"/t/(\d+)", card.path), card.picture()
@@ -629,6 +677,11 @@ async def _send(update, context, card, rows=()):
 
 
 async def _answer(update, context, build):
+    async with patiently(update):
+        await _answer_now(update, context, build)
+
+
+async def _answer_now(update, context, build):
     """Build a card off the event loop and send it, or say plainly what went wrong."""
     try:
         made = await _read(build)
@@ -726,6 +779,12 @@ async def pressed(update, context):
 
 async def start(update, context):
     if not _meant_for_me(update, context):
+        return
+    from services.dm_only import parse_start_payload
+    asked, words = parse_start_payload((context.args or [""])[0], allowed=None)
+    if asked:  # the main bot sent them here with their question
+        from handlers.stats_commands import ask
+        await ask(update, context, asked.lower(), words)
         return
     path = path_for((context.args or [""])[0])
     if path:
