@@ -45,6 +45,7 @@ SERIOUS = (
     ("Clutch Player", "pressure", "Best win chance added with the bat", "Win % added", "Most win chance added with the bat under pressure"),
     ("Best Impact Player", "impactuse", "Most used", "Points each time", "Most MVP points each time used, from two uses"),
     ("Auction Buy of the Season", "value", "Best steals", "Value", "Best performance for the price among auction signings"),
+    ("Best Budget Player", "value", "Best from the cheapest third", "Points a match", "Most MVP points a match among the cheapest third of signings"),
     ("Draft Pick of the Season", "draft", "Best for their place in the draft", "Places gained", "Most places gained between pick order and points"),
     ("Best Low-Rated Player", "expected", "Best rated 85 or lower", "Points a match", "Most MVP points a match with a rating of 85 or lower"),
     ("Best Recruitment", "franchises", "Best recruitment", "Average value", "Best average value from signings"),
@@ -87,8 +88,8 @@ def _awards(c):
     add("Best All-Rounder", (who, None) if who else None, "Most MVP points a match, with at least 60 balls faced or 30 runs and 5 overs bowled or 3 wickets", f"{value} points a match" if who else None)
     who, value = _mvp(c, lambda ls, p: sum(l.r for l in ls if l.pos in (1, 2)))
     add("Best Opener", (who, None) if who else None, "Most runs batting first or second in the order", f"{value} runs" if who else None)
-    potm = answered(c, "", dict(by="player", sort="potm"))["rows"]
-    add("Most Player of the Match awards", ([potm[0][0]], None) if potm else None, "Player of the Match awards in innings batted", f"{potm[0][1]} awards" if potm else None)
+    potm = answered(c, "", dict(kind="field", by="player", sort="potm"))["rows"]
+    add("Most Player of the Match awards", ([potm[0][0]], None) if potm else None, "Player of the Match awards in finished matches", f"{potm[0][1]} award{'' if potm[0][1] == 1 else 's'}" if potm else None)
     from services.tournament_mvp import mvp_table
     if not c.many and not c.stage and c.team is None:
         best = mvp_table(c.session, c.tour.id, limit=1)
@@ -234,7 +235,7 @@ def _champions(c):
 
 
 asked("hall", "allplayers", "Player records", "Choose all seasons above for career figures. Players are matched by name across seasons.",
-      ("Most runs", dict(sort="r")), ("Most wickets", dict(kind="bowl", sort="w")), ("Highest scores", dict(view="innings", sort="r")), ("Best figures", dict(kind="bowl", view="innings", sort="w")), ("Most Player of the Match awards", dict(sort="potm")))
+      ("Most runs", dict(sort="r")), ("Most wickets", dict(kind="bowl", sort="w")), ("Highest scores", dict(view="innings", sort="r")), ("Best figures", dict(kind="bowl", view="innings", sort="w")), ("Most Player of the Match awards", dict(kind="field", sort="potm")))
 asked("hall", "allteams", "Team and manager records", "Choose all seasons above for the full history.",
       ("Best teams", dict(kind="team", sort="won", rows=40)), ("Team by season", dict(kind="team", by="team,season", sort="won", rows=60)), ("Most successful managers", dict(kind="team", by="manager", sort="won", rows=40)))
 

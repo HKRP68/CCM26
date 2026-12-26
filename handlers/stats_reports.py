@@ -375,7 +375,7 @@ def dependency_card(session, tour, text):
         found = whatif.report(session, tour, one["id"], asked)
     except guru.Wrong as exc:
         return card.text(str(exc))
-    card = Card(f"{found['team']}: what happens when", _token(f"/t/{tour.id}/stats/whatif/{one['id']}/" + "/".join(a.replace(":", "_") for a in asked)), button="Every match").text(f"{tour.name}\n" + "\n".join(found["conditions"]))
+    card = Card(f"{found['team']}: what happens when", _token(f"/t/{tour.id}/stats/whatif/{one['id']}/" + "/".join(a.replace(":", "_") for a in asked)), button="Every match").text(tour.name).text(" · ".join(found["conditions"]))
     _table(card, found["parts"][0])
     if found["parts"][1]["rows"]:
         _table(card, found["parts"][1])

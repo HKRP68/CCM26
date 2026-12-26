@@ -242,6 +242,13 @@ class ReportTests(PlatformCase):
         self.assertEqual(2, rows["@delhi_mgr"][2])
         self.assertEqual(2, dict(map(tuple, found["tiles"]))["Matches"])
 
+    def test_player_of_the_match_counts_for_someone_who_did_not_bat(self):
+        hero = next(l["match_potm"]["name"] for l in self.raw[3] if l.get("match_potm"))
+        self.assertNotIn(hero, {l["name"] for l in self.raw[3] if l["batted"]})
+        rows = R.run(self.session, self.tour, "awards")["parts"][1]["rows"]
+        self.assertEqual((hero, "1 award"), next((plain(r[1]), r[3]) for r in rows if r[0] == "Most Player of the Match awards"))
+        self.assertEqual({hero: 1}, self.by("potm", kind="field", sort="potm"))
+
     def test_a_win_chance_never_uses_the_result(self):
         """The first match has no earlier ones, so both sides start level whoever won."""
         from services.stats_hub import views

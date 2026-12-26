@@ -79,6 +79,9 @@ def seed(session):
         host = next(l["user_id"] for l in lines if l["team_name"] == name_of[game.team1_id])
         guest = next(l["user_id"] for l in lines if l["team_name"] == name_of[game.team2_id])
         enrich(lines, game.match_no, host, guest)
+        if game.match_no == 3:  # an award for somebody who never batted
+            hero = next(l for l in lines if l["bowled"] and not l["batted"])
+            lines[0]["match_potm"] = dict(name=hero["name"], team=hero["team_name"], team_name=hero["team_name"])
         lines[0]["played_pitch"] = "Flat" if game.match_no % 2 else "Green"
         game.scorecard_json = json.dumps(lines)
         if game.match_no % 2 == 0:

@@ -92,7 +92,7 @@ FIGURES = dict(
                      c4=("4s hit", 1, None), c6=("6s hit", 1, None), cb=("Boundaries hit", 1, None), ex=("Extras", 1, None), nil=("Wicketless", 1, None),
                      won=("Won", 1, None), potm=("POTM", 1, None), wpa=("Win % added", 1, None)),
     field=OrderedDict(m=("Mat", 0, None), dis=("Dismissals", 1, None), ct=("Catches", 1, None), st=("Stumpings", 1, None), ro=("Run-outs", 1, None), drop=("Drops", 1, None),
-                      cp=("Catch %", 1, "chances"), won=("Won", 1, None)),
+                      cp=("Catch %", 1, "chances"), won=("Won", 1, None), potm=("POTM", 1, None)),
     team=OrderedDict(m=("Mat", 0, None), won=("Won", 1, None), lost=("Lost", 1, None), tied=("Tied", 0, None), wp=("Win %", 1, "m"), hs=("Highest", 1, None), low=("Lowest", -1, None),
                      r=("Runs", 1, None), rr=("Run rate", 1, None), wl=("Wkts lost", 1, None), rc=("Conceded", 1, None), econ=("Rate against", -1, None), w=("Wkts taken", 1, None)))
 SHOWN = dict(bat=("m", "i", "r", "b", "hs", "avg", "sr", "s4", "s6", "f50", "f100"), bowl=("m", "i", "o", "w", "rc", "bf", "econ", "avg", "sr", "dotp"),
@@ -171,7 +171,7 @@ def seasons_of(session, tour, span):
 
 ZERO = dict(bat=dict(r=0, b=0, s4=0, s6=0, out=0, dots=0, seen=0, f30=0, f50=0, f100=0, dk=0, gdk=0, team=0, share=0, won=0, potm=0, wpa=0.0, known=0),
             bowl=dict(rc=0, b=0, w=0, dots=0, seen=0, mdn=0, w3=0, w5=0, c4=0, c6=0, ex=0, nil=0, won=0, potm=0, wpa=0.0, known=0),
-            field=dict(ct=0, st=0, ro=0, drop=0, caught=0, chances=0, won=0, known=0),
+            field=dict(ct=0, st=0, ro=0, drop=0, caught=0, chances=0, won=0, potm=0, known=0),
             team=dict(won=0, lost=0, tied=0, r=0, b=0, wl=0, rc=0, bb=0, w=0))
 
 
@@ -374,7 +374,8 @@ def _finish(kind, group, balls):
                          ("w3", 3 <= w < 5), ("w5", w >= 5), ("nil", w == 0)):
                 t[k] += v
             better, shown = (w, -rc, b), (w * 1000 - rc, f"{w}/{rc}")
-        elif kind == "field":
+        elif kind == "field":  # every appearance, batted or not
+            t["potm"] += bool(line.potm)
             for k, v in (("ct", line.ct), ("st", line.st), ("ro", line.ro)):
                 t[k] += v or 0
             if line.drops is not None:
@@ -416,7 +417,7 @@ def _finish(kind, group, balls):
                  ex=t["ex"] if seen else None, wpa=round(100 * t["wpa"], 1) if t["known"] else None)
     elif kind == "field":
         v.update(m=t["m"], ct=t["ct"], st=t["st"], ro=t["ro"], dis=t["ct"] + t["st"] + t["ro"], drop=t["drop"] if t["known"] else None, chances=t["chances"],
-                 cp=rate(t["caught"], t["chances"], 100, 1), won=t["won"])
+                 cp=rate(t["caught"], t["chances"], 100, 1), won=t["won"], potm=t["potm"])
     else:
         scores = t.get("scores") or []
         v.update({k: t[k] for k in ("m", "won", "lost", "tied", "r", "wl", "rc", "w")}, wp=rate(t["won"], t["m"], 100, 1), hs=max(scores, default=None), low=min(scores, default=None),

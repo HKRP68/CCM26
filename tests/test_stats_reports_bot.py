@@ -6,6 +6,7 @@ import _stats_hub_world as world
 import _stats_platform_world as platform
 from handlers import stats_bot as H, stats_commands as SC, stats_reports as SR
 from services.stats_hub import book as B, guru as G
+from test_stats_commands import GROUP, BotCase
 
 
 class ReportCommandTests(unittest.TestCase):
@@ -80,6 +81,29 @@ class ReportCommandTests(unittest.TestCase):
     def test_game_ids_on_the_match_cards(self):
         self.assertIn("Game #6", self.words(self.ask("results")))
         self.assertNotIn("Game #", self.words(self.ask("fixtures")))  # nothing has been created for it yet
+
+
+class RealApplicationTests(BotCase):
+    """Typed into the real application, with the read-only database session."""
+
+    async def test_every_report_command_answers(self):
+        for name, _what in SR.COMMANDS:
+            with self.subTest(name):
+                sent = await self.say(f"/{name}")
+                self.assertTrue(sent)
+                self.assertNotIn("couldn't be loaded", self.words(sent))
+
+    async def test_figures_come_with_a_picture(self):
+        for text in ("/battingstats", "/statsguru sixes powerplay", "/dependency Mumbai Masters | bats first", "/compare Mumbai Masters v Delhi Dynamos"):
+            with self.subTest(text):
+                sent = await self.say(text)
+                self.assertTrue(self.pictured(sent), self.words(sent)[:300])
+
+    async def test_names_shared_with_the_main_bot_are_left_to_it_in_a_group(self):
+        for name in sorted(SR.SHARED):
+            self.assertFalse(await self.say(f"/{name}", chat=GROUP), name)
+            self.assertTrue(await self.say(f"/{name}@HQBot", chat=GROUP), name)
+        self.assertTrue(await self.say("/battingstats", chat=GROUP))
 
 
 if __name__ == "__main__":

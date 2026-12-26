@@ -70,7 +70,7 @@
         const hits = d.sections.flatMap((x) => x.reports.filter((r) => (r.title + " " + x.title + " " + r.how).toLowerCase().includes(q)).map((r) => ({ ...r, in: x.title }))).sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q));
         return out.replaceChildren(hits.length ? list(hits) : empty("No report by that name", "Try a shorter word, or ask your own question in Statsguru."));
       }
-      out.replaceChildren(h("div", { class: "report-groups" }, d.sections.map((x) => h("details", { class: "panel fold" }, h("summary", null, h("b", null, x.title), h("small", { class: "muted" }, HQ.plural(x.reports.length, "report"))), list(x.reports)))));
+      out.replaceChildren(h("div", { class: "report-groups" }, d.sections.map((x) => h("details", { class: "panel fold", open: open[x.key], ontoggle: (e) => { open[x.key] = e.target.open; } }, h("summary", null, h("b", null, x.title), h("small", { class: "muted" }, HQ.plural(x.reports.length, "report"))), list(x.reports)))));
     };
     fold("");
     return [h("h1", null, "Reports"), h("nav", { class: "doors tools-row", "aria-label": "Tools" }, link(T("stats/guru"), null, h("b", null, "Statsguru"), h("small", null, "Ask your own question with filters")), link(T("stats/whatif"), null, h("b", null, "What happens when…"), h("small", null, "How a team does when something happens")), link(T("stats/versus"), null, h("b", null, "Compare any two"), h("small", null, "Players, teams or managers"))),

@@ -11,7 +11,7 @@ KINDS = dict(player=("Players", ("bat", "bowl", "field")), team=("Teams", ("team
 BETTER = dict(
     bat={"Runs": 1, "Best": 1, "Avg": 1, "SR": 1, "4s": 1, "6s": 1, "Boundaries": 1, "30+": 1, "50s": 1, "100s": 1, "Dot %": -1, "Ducks": -1, "Golden ducks": -1, "% of team runs": 1, "Won": 1, "POTM": 1, "Win % added": 1},
     bowl={"Wkts": 1, "Best": 1, "Econ": -1, "Avg": -1, "SR": -1, "Dots": 1, "Dot %": 1, "Maidens": 1, "3w": 1, "5w": 1, "Wicketless": -1, "Won": 1, "POTM": 1, "Win % added": 1},
-    field={"Dismissals": 1, "Catches": 1, "Stumpings": 1, "Run-outs": 1, "Drops": -1, "Catch %": 1, "Won": 1},
+    field={"Dismissals": 1, "Catches": 1, "Stumpings": 1, "Run-outs": 1, "Drops": -1, "Catch %": 1, "Won": 1, "POTM": 1},
     team={"Won": 1, "Lost": -1, "Win %": 1, "Highest": 1, "Lowest": 1, "Run rate": 1, "Rate against": -1, "Wkts lost": -1, "Wkts taken": 1, "Conceded": -1})
 
 

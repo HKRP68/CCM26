@@ -1,14 +1,24 @@
-## 2026-12-26 — Statistics platform for every tournament (IN PROGRESS on the branch)
+## 2026-12-26 — Statistics platform for every tournament (complete on the branch; pull request requested)
 
-The owner's 24-section brief was written for S7 and is to work for **all future tournaments**: nothing may name a season.
-Branch contains PR #701's branch (investment board, game IDs), merged in because this builds on it.
+**Asked for:** a 24-section brief written for S7, to work for **all future tournaments**. Nothing may name a season (a test checks). Stats commands stay in Stats HQ, not the main bot. No merge, deploy or production data change without the owner.
 
-Done: `services/stats_hub/chances.py` (win estimate), `facts.py` (Side/Line/Ball rows, kept with the Book),
-`guru.py` (Statsguru: filters, group by one or two things, floors, coverage notes, CSV rows), `investment.contracts/held/deals`
-(contract rows split out of the board, draft rounds from the turn journal), `seasons.like` (shared "all seasons" list).
+**Completed:** read `docs/stats-platform.md` first: pages, commands, rules, estimates, audit, roadmap, what isn't recorded. The branch also holds PR #701's branch (merged in, because this builds on it) and the "Stats HQ always replies" work below.
 
-Next: `services/stats_hub/reports.py` (named reports = saved questions), `whatif.py` (dependency analyser), web addresses,
-Mini App pages, Stats HQ commands, Fair Play rubric in the admin page, tests, `docs/stats-platform.md`, pull request (asked for).
+**Files:**
+- `services/stats_hub/`: `facts.py` (one row per team, player and ball, kept with the Book), `chances.py` (win estimate), `guru.py` (Statsguru), `reports.py` + `reports_play/teams/people/awards.py` (106 reports; `told` = own code, `asked` = saved questions), `whatif.py`, `versus.py` (comparison, manager page), `investment.py` split into `contracts/held/deals`, `seasons.like`, `web.py` (`/api/t/<id>/reports`, `/report/<key>`, `/guru`, `/guru/options`, `/whatif`, `/versus`, `/manager/<name>`, `/sheet/<id>/<name>.csv`), `views.py` (`chance` on a match, `slug` on a player).
+- `static/statshub/`: new `platform.js`; `charts.js` `lines`; `detail.js` game ID, win chance, links; `app.js` longer share links, `HQ.copy`.
+- `handlers/stats_reports.py` (18 commands), `stats_bot.py` (game IDs on fixtures, results, live; `/compare` for teams and managers), `stats_commands.py` (menu capped at Telegram's 100: some second names are no longer listed but still work).
+- `admin.py` + `templates/admin_tournament_intelligence.html` + studio nav: Fair Play points and approval, saved in the existing `TournamentIntelligenceSettings.options_json["fair_play"]`.
+- Tests: `tests/_stats_platform_world.py`, `test_stats_platform.py`, `test_stats_reports_bot.py`; changed `test_stats_bot.py` (menu), `test_tournament_intelligence.py` (Fair Play form).
+
+**Traps:** ids in saved deliveries are text; a Statsguru question in an address is `name_value_name_value` with letters and digits only (`pack` in `platform.js` and `stats_reports.py` must agree); `/stats` and `/records` belong to the main bot too, so Stats HQ answers them only in private or when addressed; Player of the Match totals must use the fielding figures, which count every appearance.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, each file on its own (needs `pytest-asyncio<1`). 127 related files: 2,748 passed, 20 failed; the same 20 fail on a clean worktree of `main`, so they are pre-existing. New: `test_stats_platform.py` (39), `test_stats_reports_bot.py` (10).
+Phone-size Chromium (360 and 390 px, light and dark): all 106 reports drawn, no script errors, nothing wider than the screen; Statsguru, conditions, comparison, copy ID and Back clicked through. Seed data only. **Not tried:** real Telegram, the production database, Render.
+
+**Known bugs:** none new known. Pre-existing failures are listed in the next section.
+
+**Exact next step:** owner reviews the pull request and tries it against real data. After merging deploy the main bot, then Stats HQ. Then, if wanted: a *Champion* figure in saved forecasts, fitness on the scorecard, questions in other languages through CMU GPT.
 
 ## 2026-12-26 — Stats HQ always replies, and tournament stats leave the main bot (on the branch, no pull request yet)
 
