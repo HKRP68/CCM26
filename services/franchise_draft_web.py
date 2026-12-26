@@ -208,7 +208,7 @@ def perform(db,season,actor,data,*,trusted_admin=False):
         row=M.answer(db,season,actor,str(data.get('token','')),accept=boolean(data.get('accept'),'Confirmation'),trusted_admin=trusted_admin)
         return dict(message='Configuration applied and audited.' if row.status=='applied' else 'Configuration cancelled.')
     if trusted_admin:raise AccessError('Owner picks require the owner’s or co-owner’s verified Telegram sign-in.')
-    if action in ('draft_preseason_preview','draft_preseason_answer','draft_preseason_offer','draft_preseason_trade_answer'):
+    if action in ('draft_preseason_preview','draft_preseason_answer','draft_preseason_plan','draft_preseason_plan_answer','draft_preseason_offer','draft_preseason_trade_answer'):
         from models import FranchiseDraftAction,AuctionLot
         from services import franchise_draft_preseason as PS
         from html import escape
@@ -228,6 +228,41 @@ def perform(db,season,actor,data,*,trusted_admin=False):
             label='Retention cost' if kind=='retain' else 'Refund'
             return dict(confirmation=dict(type='preseason',token=row.token,
                 html=f'<b>{escape(kind.title())} {escape(lot.name)}?</b><br>{escape(team.name)} · {label}: {D._money(season,price)}'))
+        if action=='draft_preseason_plan':
+            team_id=integer(data.get('team_id'),'Franchise ID',1)
+            chosen=data.get('lot_ids')
+            if not isinstance(chosen,list) or not 0<len(chosen)<=30:raise A.AuctionError('Choose the players to retain.')
+            chosen=[integer(value,'Pool ID',1) for value in chosen]
+            season_id=season.id
+            # A rehearsal: the real retentions run and are then rolled back, so
+            # the preview can never promise something the confirmation refuses.
+            team,signed=PS.keep_plan(db,season,actor,team_id,chosen)
+            quoted=[[lot.id,int(lot.sold_price_lakh or 0)] for lot in signed]
+            total=sum(price for _id,price in quoted)
+            lines=[f'{escape(lot.name)} · {lot.rating} · {D._money(season,price) if price else "Free"}' for lot,(_id,price) in zip(signed,quoted)]
+            text=(f'<b>Retain {len(lines)} {"player" if len(lines)==1 else "players"} for {D._money(season,total)}?</b><br>'+'<br>'.join(lines)
+                  +f'<br><br>{escape(team.name)} will have {D._money(season,team.purse_remaining_lakh)} and {int(team.squad_size)} signed.')
+            db.rollback()
+            season=db.get(type(season),season_id)
+            row=FranchiseDraftAction(token=secrets.token_hex(12),season_id=season_id,actor_tg_id=actor,
+                revision=D.get_draft(db,season).revision,kind='fd_owner_plan',status='pending',
+                payload_json=D._dump(dict(team_id=team_id,lots=quoted)),preview_json='{}')
+            db.add(row);db.flush()
+            return dict(confirmation=dict(type='plan',token=row.token,html=text))
+        if action=='draft_preseason_plan_answer':
+            row=db.get(FranchiseDraftAction,str(data.get('token','')))
+            if row is None or row.season_id!=season.id or row.actor_tg_id!=actor or row.kind!='fd_owner_plan' or row.status!='pending' or datetime.utcnow()-row.created_at>timedelta(minutes=10):
+                raise A.AuctionError('This retention plan is expired or belongs to another owner.')
+            if not boolean(data.get('accept'),'Confirmation'):
+                row.status='cancelled';db.flush();return dict(message='Nobody was retained; purse unchanged.')
+            if row.revision!=D.get_draft(db,season).revision:raise A.AuctionError('The draft changed. Review your plan again.')
+            D._claim(db,season)
+            payload=D._loads(row.payload_json,{})
+            _team,signed=PS.keep_plan(db,season,actor,payload['team_id'],[lot_id for lot_id,_price in payload['lots']])
+            if [[lot.id,int(lot.sold_price_lakh or 0)] for lot in signed]!=payload['lots']:
+                raise A.AuctionError('A contract price changed. Review your plan again.')
+            row.status='applied';db.flush()
+            return dict(message=f'{len(signed)} {"player" if len(signed)==1 else "players"} retained.')
         if action=='draft_preseason_answer':
             row=db.get(FranchiseDraftAction,str(data.get('token','')))
             if row is None or row.season_id!=season.id or row.actor_tg_id!=actor or row.kind not in ('fd_owner_retain','fd_owner_release') or row.status!='pending' or datetime.utcnow()-row.created_at>timedelta(minutes=10):

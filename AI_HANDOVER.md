@@ -1,3 +1,19 @@
+## 2026-12-26 — Draft Room: retention planner and league stats (COMPLETE on the branch, not on `main`)
+
+**Asked for:** owners retain from the Mini App under the rules, and league stats for a season and season by season.
+
+**Completed:**
+- `services/franchise_draft_preseason.py` `keep_plan()`: retains a list together through the existing `retain()`; one failure stops all. `services/franchise_draft_web.py`: `draft_preseason_plan` (rehearses the retentions, rolls back, stores the quote) and `draft_preseason_plan_answer` (same owner, 10 minutes, same draft revision, same prices). `services/draft_room_routes.py` allows both, serves `/api/draft-room/stats` and gzips large answers.
+- `services/draft_room_stats.py` (new): picks the draft's competition (auction link, then league, then the preset's recent tournament), packs `stats_hub.seasons.index` and `people`, and ties lots to players by name, then card id.
+- `static/js/draft_room.js`, `static/css/draft_room.css`, `templates/draft_room.html` (assets `v=2`): My team → Retain (opens first for owners while the window is open), Stats tab, season charts and table on a player's page, last season on pool cards, two new sorts, stats in Compare.
+- The branch was restarted from `main` after #694 was merged; the blueprint link commit was not in that merge and was carried over.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_room.py`: 17 passed (one drives the page in Chromium at 320 and 360 px). 92 auction, draft, franchise, Mini App and Stats HQ files, each alone: only the three failures below, identical to the earlier baseline. Not tried in real Telegram.
+
+**Known bugs:** the three pre-existing failures listed in the Draft Room section below. Two different players with one name share a line in the stats, as in Stats HQ.
+
+**Exact next step:** owner merges and deploys the main site and the franchise website. Trade & Retain must be prepared and open for the Retain view; seasons must be added under League Seasons for the Stats tab. Then try both in Telegram.
+
 ## 2026-12-26 — Draft Room link in the franchise bot blueprint (COMPLETE on the branch, not on `main`)
 
 **Completed:** `render.franchise-bot.yaml` now sets `FRANCHISE_MINIAPP_URL` to the main bot's Mini App with `startapp=franchisedraft` (names given by the owner; not opened in Telegram yet). It was blank, and a blueprint sync would have replaced a value set by hand in Render.

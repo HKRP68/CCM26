@@ -94,6 +94,18 @@ the clock and order, the whole pool with filters, every squad and purse, each
 team's previous squad with prices, a price breakdown, compare, a private
 shortlist, trades, retentions and picks. Administration stays on the website.
 
+**My team → Retain** plans retentions. Each rating group shows its places and
+the players from the previous squad that fit, with prices, last season's
+figures and the purse that is left. **Review and retain** checks the whole plan
+on the server and signs everybody together, or nobody if one rule fails. A
+retained player can be released for a full refund until the window closes.
+
+**Stats** shows the league that this draft belongs to: every season's champion
+and awards, and fourteen leader boards for one season or all of them, for
+everyone or only players still available. A player's page has each season's
+figures. The numbers are the ones Stats HQ shows. A season appears once it is
+added under League Seasons.
+
 It opens from the Mini App menu (**Franchise Draft Room**) and from the
 franchise website. For `/draftroom` and the draft menus, set
 `FRANCHISE_MINIAPP_URL` on the franchise bot to one of:

@@ -200,7 +200,88 @@ def test_the_main_site_serves_the_same_room():
     assert client.post('/api/draft-room', json={}).status_code == 401
 
 
-def test_phone_flow_filters_trades_and_escapes_names(room):
+@pytest.fixture
+def league(room):
+    """Two finished seasons of one competition, linked to this draft."""
+    from models import Tournament, TournamentPlayerStats as T
+    from services import league_season_service as LS
+    from services.stats_hub import records
+    records.clear()
+    db, series = room.db, LS.create_series(room.db, 'CMU Championship')
+    root = room.lots['Asha Root']
+    for number, champion, lines in ((5, 'Kochi Tuskers', [('Asha Root', root.player_id, 'Kochi Tuskers', 300, 200, 0)]),
+                                    (6, 'Prayagraj Archers', [('Asha Root', root.player_id + 5000, 'Prayagraj Archers', 400, 250, 0),
+                                                              ('Old <i>Hand</i>', None, 'Kochi Tuskers', 50, 60, 9)])):
+        tour = Tournament(name=f'CMU Season {number}', status='completed')
+        db.add(tour)
+        db.flush()
+        for name, player_id, squad, runs, balls, wickets in lines:
+            db.add(T(tournament_id=tour.id, user_id=1, name=name, team_name=squad, matches=8, bat_innings=8, bat_runs=runs, bat_balls=balls, bat_outs=5,
+                     highest_score=90, fifties=3, bowl_innings=8 if wickets else 0, bowl_balls=120 if wickets else 0, bowl_runs=150 if wickets else 0,
+                     bowl_wickets=wickets, best_bowl_wickets=min(3, wickets), best_bowl_runs=20 if wickets else -1))
+        db.flush()
+        LS.attach_season(db, series, season_no=number, tournament=tour, champion=champion)
+    db.commit()
+    yield series
+    records.clear()
+
+
+def test_stats_give_every_season_and_tie_players_to_the_pool(room, league):
+    status, data = room.post(path='/stats')
+    assert status == 200 and data['scope'] == f's{league.id}'
+    assert [(s['no'], s['champion']['team']) for s in data['seasons']] == [(6, 'Prayagraj Archers'), (5, 'Kochi Tuskers')]
+    lot = room.lots['Asha Root']
+    root = data['players'][data['lots'][str(lot.id)]]
+    runs = data['fields'].index('r')
+    # One cricketer with two card editions is one line, newest season first.
+    assert root['total'][runs] == 700
+    assert [(line[0], line[1], line[2 + runs]) for line in root['seasons']] == [('6', 'Prayagraj Archers', 400), ('5', 'Kochi Tuskers', 300)]
+    assert str(room.lots['Hal Jacks'].id) not in data['lots']
+
+
+def test_stats_are_for_people_in_the_draft_and_survive_an_empty_league(room):
+    from services.stats_hub import records
+    records.clear()
+    assert room.post(STRANGER, path='/stats')[0] == 403
+    status, data = room.post(path='/stats', scope='s999')
+    assert status == 200 and data['players'] == [] and data['lots'] == {}
+
+
+def plan(room, *names, user=OWNER, team=None):
+    return room.act(user, action='draft_preseason_plan', team_id=(team or room.one).id, lot_ids=[room.lots[name].id for name in names])
+
+
+def test_a_retention_plan_is_reviewed_and_applied_together(room):
+    status, data = plan(room, 'Ben Archer', 'Asha Root')
+    assert status == 200 and 'Retain 2 players for ₹20 Cr?' in data['confirmation']['html']
+    # The review is only a rehearsal.
+    assert (room.one.squad_size, room.one.purse_remaining_lakh, room.lots['Asha Root'].status) == (0, 10000, room.A.LOT_QUEUED)
+    answer = dict(action='draft_preseason_plan_answer', token=data['confirmation']['token'], accept=True)
+    assert room.act(OTHER, **answer)[0] == 400
+    assert room.act(**answer)[0] == 200
+    assert (room.one.squad_size, room.one.retained_count, room.one.purse_remaining_lakh) == (2, 2, 8000)
+    assert room.act(**answer)[0] == 400
+
+
+def test_a_plan_follows_the_rules_or_changes_nothing(room):
+    assert plan(room, 'Asha Root', user=OTHER)[0] == 400                    # not their team
+    assert plan(room, 'Dev Curran')[0] == 400                               # another team's right
+    status, data = plan(room, 'Asha Root', 'Ben Archer', 'Cara Buttler')    # two for one free place
+    assert status == 400 and 'band is full' in data['message']
+    for chosen in ([], None, ['x'], [1] * 31):
+        assert room.act(action='draft_preseason_plan', team_id=room.one.id, lot_ids=chosen)[0] == 400
+    stale = plan(room, 'Asha Root')[1]['confirmation']['token']
+    first = plan(room, 'Ben Archer')[1]['confirmation']['token']
+    assert room.act(action='draft_preseason_plan_answer', token=first, accept=True)[0] == 200
+    assert room.act(action='draft_preseason_plan_answer', token=stale, accept=True)[0] == 400
+    late = plan(room, 'Asha Root')[1]['confirmation']['token']
+    PS.close(room.db, room.season, actor=ADMIN)
+    room.db.commit()
+    assert room.act(action='draft_preseason_plan_answer', token=late, accept=True)[0] == 400
+    assert (room.one.squad_size, room.one.purse_remaining_lakh) == (1, 10000)
+
+
+def test_phone_flow_filters_trades_and_escapes_names(room, league):
     """The real page against the real API, on a phone-sized screen."""
     import shutil
     import threading
@@ -222,7 +303,9 @@ def test_phone_flow_filters_trades_and_escapes_names(room):
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.route('**/telegram-web-app.js', lambda route: route.fulfill(content_type='text/javascript', body=sdk))
             page.goto(f'http://127.0.0.1:{server.server_port}/draft-room')
-            # An owner lands on their previous squad while trades are open.
+            # An owner lands on the retention planner while the window is open.
+            page.get_by_role('heading', name='Rated 90–92').wait_for()
+            page.get_by_role('button', name='Previous squad', exact=True).click()
             page.get_by_role('heading', name='Previous squad').wait_for()
             assert page.locator('#view .rows .row').count() == 3
             page.locator('[data-tab=players]').click()
@@ -243,12 +326,34 @@ def test_phone_flow_filters_trades_and_escapes_names(room):
             page.locator('#sheet .row', has_text='Asha Root').click()
             page.get_by_role('button', name='Send offer').click()
             page.get_by_role('button', name='Withdraw offer').wait_for()
-            for tab in ('home', 'players', 'team', 'teams', 'trade'):
-                page.locator(f'[data-tab={tab}]').click()
-                assert page.evaluate('document.documentElement.scrollWidth') <= 360, tab
+            for width in (320, 360):
+                page.set_viewport_size({'width': width, 'height': 740})
+                for tab in ('home', 'players', 'team', 'teams', 'trade', 'stats'):
+                    page.locator(f'[data-tab={tab}]').click()
+                    assert page.evaluate('document.documentElement.scrollWidth') <= width, (tab, width)
+            # Season by season: the league's figures beside this draft's players.
+            page.get_by_role('button', name='Season 6', exact=True).click()
+            page.get_by_role('heading', name='Prayagraj Archers').wait_for()
+            assert page.locator('#ranks .row b').all_inner_texts() == ['Asha Root', 'Old <i>Hand</i>']
+            page.get_by_label('Which players').select_option('pool')
+            assert page.locator('#ranks .row b').all_inner_texts() == ['Asha Root']
+            page.locator('#ranks .row').click()
+            assert page.locator('.years tbody tr').count() == 2 and '700' in page.locator('.years tfoot').inner_text()
+            page.get_by_role('button', name='Close').click()
+            # A plan of two, reviewed and confirmed together.
+            page.locator('[data-tab=team]').click()
+            for name in ('Asha Root', 'Ben Archer'):
+                page.locator('.slot-row').first.click()
+                page.locator('#sheet .row', has_text=name).click()
+            page.get_by_role('button', name='Review and retain').click()
+            assert 'Retain 2 players for ₹20 Cr?' in page.locator('#sheet .html').inner_text()
+            page.get_by_role('button', name='Confirm').click()
+            page.get_by_role('button', name='Release Asha Root').wait_for()
             browser.close()
     finally:
         server.shutdown()
     assert errors == []
-    offers = room.post(OTHER)[1]['preseason']['offers']
-    assert [(o['out'], o['inc']) for o in offers] == [(room.lots['Asha Root'].id, room.lots['Dev Curran'].id)]
+    # Retaining the offered player withdrew the offer sent above.
+    assert room.post(OTHER)[1]['preseason']['offers'] == []
+    room.db.refresh(room.one)
+    assert (room.one.squad_size, room.one.retained_count, room.one.purse_remaining_lakh) == (2, 2, 8000)

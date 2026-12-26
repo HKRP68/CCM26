@@ -184,6 +184,25 @@ def retain(db,season,team,lot,*,actor):
     return signed
 
 
+def keep_plan(db,season,actor,team_id,lot_ids):
+    """Retain a whole plan together: every player signs, or none does.
+
+    Each signing runs the same checks as a single retention, in rating order,
+    so the purse, squad and band rules see the players before it.
+    """
+    from services import auction_service as A,franchise_draft as D
+    from models import AuctionLot
+    team=_team(db,season,actor,team_id)
+    lots=[_lot(db,season,_require(db,season),team,lot_id) for lot_id in dict.fromkeys(lot_ids)]
+    if not lots:raise A.AuctionError('Choose at least one player to retain.')
+    signed=[]
+    for lot in sorted(lots,key=lambda row:(-int(row.rating or 0),row.id)):
+        name=lot.name
+        try:signed.append(retain(db,season,team,db.get(AuctionLot,lot.id),actor=actor))
+        except A.AuctionError as exc:raise A.AuctionError(f'{name}: {exc}') from exc
+    return team,signed
+
+
 def release(db,season,team,lot,*,actor):
     from services import auction_service as A,franchise_draft as D
     _lot(db,season,_require(db,season),team,lot.id,retained=True)

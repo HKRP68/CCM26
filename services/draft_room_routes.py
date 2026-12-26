@@ -5,6 +5,7 @@ The dedicated franchise bot is a different bot, so a launch signed by either
 configured token is accepted. Bearer identities and roles are never read from
 the request; every action goes through the shared draft services.
 """
+import gzip
 import io
 import logging
 import os
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 # every change has its own preview and reason.
 ACTIONS = frozenset({'draft_pick', 'draft_pick_answer', 'draft_skip', 'draft_skip_answer',
                      'draft_preseason_preview', 'draft_preseason_answer', 'draft_preseason_offer',
-                     'draft_preseason_trade_answer'})
+                     'draft_preseason_plan', 'draft_preseason_plan_answer', 'draft_preseason_trade_answer'})
 
 
 def launch_user_id(init_data):
@@ -106,6 +107,13 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
         return dict(ok=True, seasons=seasons, now=now,
                     **room.snapshot(db, season, tg_id, manage=W.admin_for(db, tg_id, season)))
 
+    def stats(db, tg_id, data):
+        from services import draft_room_stats
+        season, _rows = W.resolve(db, tg_id, data.get('season_id'), check_member=member, acquisition_mode='draft')
+        if season is None:
+            raise A.AuctionError('Choose a draft first.')
+        return dict(ok=True, **draft_room_stats.table(db, season, str(data.get('scope') or '')[:20]))
+
     def act(db, tg_id, data):
         from services import draft_room as room
         from services.franchise_draft_web import perform
@@ -159,6 +167,11 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
         def endpoint():
             response = app.make_response(run(work))
             response.headers['Cache-Control'] = 'no-store'
+            # A few hundred players and all their seasons: a tenth of the size.
+            if len(response.get_data()) > 20_000 and 'gzip' in request.headers.get('Accept-Encoding', ''):
+                response.set_data(gzip.compress(response.get_data(), 5))
+                response.headers['Content-Encoding'] = 'gzip'
+                response.headers['Vary'] = 'Accept-Encoding'
             return response
         return csrf_exempt(endpoint)
 
@@ -196,4 +209,5 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
     app.add_url_rule('/draft-room', 'draft_room_page', page)
     app.add_url_rule('/draft-room/face/<int:player_id>', 'draft_room_face', face)
     app.add_url_rule('/api/draft-room', 'draft_room_read', api(read), methods=['POST'])
+    app.add_url_rule('/api/draft-room/stats', 'draft_room_stats', api(stats), methods=['POST'])
     app.add_url_rule('/api/draft-room/action', 'draft_room_action', api(act), methods=['POST'])
