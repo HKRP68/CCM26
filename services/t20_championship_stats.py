@@ -4,7 +4,8 @@ from collections import defaultdict
 
 from services import tournament_mvp as mvp
 from services.t20_championship import series_complete
-from services.tournament_service import _apply_line, _collect_player_lines, _legal_balls, player_identity
+from services.tournament_service import (_apply_line, _collect_player_lines, _hattricks_from_deliveries,
+                                         _legal_balls, _line_hattricks, player_identity)
 
 
 def capture(state, teams_by_user, winner_name, *, award_potm=True):
@@ -37,7 +38,10 @@ def capture(state, teams_by_user, winner_name, *, award_potm=True):
             fielding["runouts"] += 1
             for assist in set(ball.get("assists") or []) - {ball["fielder"]}:
                 fielders[ball.get("opponent"), assist]["runouts"] += 1
+    spells = _hattricks_from_deliveries(lines)
     for line in lines:
+        if line.get("bowled"):
+            line["hattricks"] = _line_hattricks(line, spells)
         # Delivery evidence is consumed above. The scorecard stores figures
         # rather than a copy of every ball in the archived match.
         line.pop("record_detail", None)
@@ -118,7 +122,8 @@ def aggregate(series_rows, *, team_id=None, series_id=None):
                 for acc in (totals[key], series_totals[key]):
                     acc["team_id"] = line["team_id"]
                     before_hs = (acc["highest_score"], acc["highest_score_not_out"])
-                    _apply_line(acc, line)
+                    # Three wickets without a record of the balls: not known, not nought.
+                    _apply_line(acc, line, _line_hattricks(line, {}) if line["bowled"] else 0)
                     _fold_extras(acc, line, before_hs)
                     # Everyone in the XI gets an appearance, even DNB.
                     acc["matches"] += int(not (line["batted"] or line["bowled"]))

@@ -22,6 +22,24 @@
 
 **Exact next step:** after the merge, deploy the main site, the franchise website, the franchise bot, the main bot and the Stats HQ bot together; no new tables. Possible follow-ups: owners managing their own co-owners; Stats channel posting in-draft trades.
 
+## 2026-12-26 — Four older faults: next season's settings, T20 stats, POTM totals, Super Over tests
+
+**Asked for:** fix all four in a pull request separate from #702 (Stats HQ). Pull request #703, branch `claude/season-settings-and-stats-fixes`, from `main`.
+
+**Completed**
+- **Next season's settings** (`services/league_season_service.py`): 13 `Tournament` columns were in neither list, so a new season silently started on defaults. Nine are rules and are copied. `season_number` is the season's own; `fixture_open_through`, `fixture_next_release_at` and `registration_closes_at` were last season's dates. `_next_season_settings` turns phased release into batches (without its first range a phased tournament can't be activated) and leaves the Season 7 design behind (its name is drawn into the cards). The admin's message says so. Tournaments that already exist are not changed.
+- **T20 Championship stats** (`services/t20_championship_stats.py`): `aggregate` called `_apply_line` without the hat-trick count and crashed once a match had a scorecard. Hat-tricks are now saved with each new scorecard; older ones with three or more wickets count as not known ("—").
+- **All-season Player of the Match count**: the three commits of PR #624, cherry-picked with their author. "5+" when an old season has no record.
+- **Super Over tests** (`tests/test_super_over.py`): the fake session lacked calls the code now makes, so each step failed quietly. The two tournament tests now use a real in-memory database and check the fixture, the table and the match. No fault was found in the Super Over code. Two other tests expected old commentary wording.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, one file at a time: `test_league_seasons.py` 29, `test_t20_championship.py` 34, `test_season_archive.py` 17, `test_super_over.py` 48, all passed. 165 related files, each alone: 3,501 passed, 26 failed; the same 26 fail on a clean worktree of `main` (among them `test_approach_miniapp_play`, `test_concussion_substitute`, `test_chase_model`, `test_player_gender`). Nine tests that failed on `main` now pass.
+
+**Known limits:** the draft page's *Continue season* button creates the tournament too, but doesn't show the message. Not tried in real Telegram or against the production database.
+
+**Known bugs (pre-existing):** see the regression line.
+
+**Exact next step:** the owner reviews and merges. Close #624 afterwards. For a tournament already created on default settings, check them by hand on its Manage page.
+
 ## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
 
 **Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.

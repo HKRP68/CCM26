@@ -440,6 +440,46 @@ class NextTournamentTests(LeagueCase):
         self.assertIn(season_archive.tour_ref(self.tour.id),
                       season_archive.linked_refs(tour))
 
+    def _next(self, activate=False, **last):
+        """Season two's tournament, after season one was run with ``last``."""
+        for field, value in last.items():
+            setattr(self.tour, field, value)
+        self.session.commit()
+        season, _league = self._publish_season_two()
+        tour, message = self.LS.create_season_tournament(self.session, season, activate=activate)
+        self.session.commit()
+        self.session.refresh(tour)
+        return tour, message
+
+    def test_every_later_setting_comes_along(self):
+        later = dict(special_graphics_enabled=True, special_graphics_type=2, workload_injuries_enabled=True,
+                     strict_daily_enabled=True, mid_match_injury_chance=12, dynamics_enabled=True,
+                     league_match_target=3.0, fixture_release_mode="scheduled", fixture_batch_hours=36)
+        tour, _message = self._next(**later)
+        self.assertEqual(later, {f: getattr(tour, f) for f in later})
+
+    def test_last_seasons_number_and_dates_do_not(self):
+        tour, _message = self._next(season_number=1, fixture_open_through=9, fixture_release_mode="scheduled",
+                                    fixture_next_release_at=NOW, registration_closes_at=NOW)
+        self.assertEqual((2, 0, None, None), (tour.season_number, tour.fixture_open_through,
+                                              tour.fixture_next_release_at, tour.registration_closes_at))
+
+    def test_phased_release_becomes_batches_and_can_start(self):
+        """Phased needs its own first rounds and deadline; without them it could not be activated."""
+        tour, message = self._next(activate=True, fixture_release_mode="phased", fixture_round_window=3,
+                                   fixture_initial_round_from=1, fixture_initial_round_to=2,
+                                   fixture_initial_deadline_at=NOW)
+        self.assertEqual(("batch", 3), (tour.fixture_release_mode, tour.fixture_round_window))
+        self.assertIsNone(tour.fixture_initial_round_to)
+        self.assertTrue(tour.is_active)
+        self.assertIn("first rounds and their deadline", message)
+
+    def test_a_design_named_after_its_season_stays_there(self):
+        from services.s7 import link as season7
+        tour, message = self._next(special_graphics_enabled=True, special_graphics_type=season7.VARIANT)
+        self.assertEqual((False, 1), (tour.special_graphics_enabled, tour.special_graphics_type))
+        self.assertIn("choose this season's design", message)
+
     def test_sync_picks_up_a_publish_made_elsewhere(self):
         A, LS = self.A, self.LS
         season, auction, _ = LS.start_mini_auction(

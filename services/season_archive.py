@@ -387,6 +387,90 @@ def _player_filter(model, row):
     return or_(model.player_id == pid, and_(model.player_id.is_(None), name))
 
 
+def _recover_saved_potm(session, saved, rows):
+    """Recover unknown archived awards from recorded matches, never guess."""
+    if not any(row.potm is None for row in rows):
+        return rows
+    from types import SimpleNamespace
+    from models import LeagueRecordConfig, LeagueSeason
+    from services.tournament_service import (_archive_player_key,
+                                             recover_detailed_player_stats)
+
+    evidence = (session.query(LeagueRecordConfig.archive_json)
+                .join(LeagueSeason, LeagueSeason.id == LeagueRecordConfig.season_id)
+                .filter(LeagueSeason.stats_season_id == saved.id,
+                        LeagueRecordConfig.archive_json.isnot(None))
+                .order_by(LeagueSeason.id).first())
+    if evidence:
+        try:
+            matches = json.loads(evidence[0])
+        except (TypeError, ValueError):
+            matches = []
+        if isinstance(matches, list):
+            scorecards = [(match.get("match_id"), match["lines"])
+                          for match in matches if isinstance(match, dict)
+                          and isinstance(match.get("lines"), list)
+                          and all(isinstance(line, dict) for line in match["lines"])]
+            if scorecards:
+                rows = recover_detailed_player_stats(
+                    session, rows, scorecards, archived=True)
+
+    # Standalone saved tournaments also keep compact per-match player figures.
+    # Only use a complete, unambiguous set that reconciles to the saved row.
+    if not any(row.potm is None for row in rows):
+        return rows
+    try:
+        matches = json.loads(saved.player_match_stats_json or "[]")
+    except (TypeError, ValueError):
+        return rows
+    if not isinstance(matches, list):
+        return rows
+    coverage = ("matches", "bat_innings", "bat_runs", "bat_balls", "bat_outs",
+                "bowl_innings", "bowl_wickets", "bowl_balls")
+
+    def identity(row):
+        return _archive_player_key({field: getattr(row, field)
+                                    for field in ("player_id", "name", "team_name")})
+
+    wanted = {identity(row) for row in rows if row.potm is None}
+    by_player = {key: [] for key in wanted}
+    ambiguous = set()
+    for match in matches:
+        if not isinstance(match, dict) or not isinstance(match.get("players"), list):
+            continue
+        seen = set()
+        for player in match["players"]:
+            if not isinstance(player, dict):
+                continue
+            full = player.get("full")
+            if not isinstance(full, dict):
+                continue
+            key = _archive_player_key(full)
+            if key not in wanted:
+                continue
+            if key in seen:
+                ambiguous.add(key)
+            seen.add(key)
+            by_player[key].append(full)
+    out = []
+    for row in rows:
+        key = identity(row)
+        figures = by_player.get(key, [])
+        if (row.potm is None and key not in ambiguous and figures
+                and sum(identity(other) == key for other in rows) == 1
+                and all(type(full.get("potm")) is int and full["potm"] in (0, 1)
+                        and all(type(full.get(field)) is int for field in coverage)
+                        for full in figures)
+                and all(sum(full[field] for full in figures) == getattr(row, field)
+                        for field in coverage)):
+            values = {field: getattr(row, field) for field in
+                      ("id", "season_id", "player_id", "name", "team_name", *STAT_FIELDS)}
+            values["potm"] = sum(full["potm"] for full in figures)
+            row = SimpleNamespace(**values)
+        out.append(row)
+    return out
+
+
 def stat_rows_for(session, tour, row):
     """``[(label, CareerStats)]`` — this player season by season, oldest first.
 
@@ -398,13 +482,15 @@ def stat_rows_for(session, tour, row):
 
     seasons = []   # (date, label, stats)
 
-    def _collect(label, date, rows, tournament_id=None):
+    def _collect(label, date, rows, tournament_id=None, saved=None):
         rows = list(rows)
         if not rows:
             return
         if tournament_id is not None:
             from services.tournament_service import detailed_player_stats
             rows = detailed_player_stats(session, tournament_id, rows)
+        elif saved is not None:
+            rows = _recover_saved_potm(session, saved, rows)
         stats = CareerStats(row.name)
         for r in rows:
             stats.add(r)
@@ -438,6 +524,6 @@ def stat_rows_for(session, tour, row):
             _collect(s.name, _saved_date(s),
                      session.query(StatsSeasonPlayer)
                      .filter(StatsSeasonPlayer.season_id == s.id,
-                             _player_filter(StatsSeasonPlayer, row)).all())
+                             _player_filter(StatsSeasonPlayer, row)).all(), saved=s)
     seasons.sort(key=lambda item: (item[0] or datetime.min, item[1]))
     return [(label, stats) for _date, label, stats in seasons]

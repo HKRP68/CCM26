@@ -1177,6 +1177,29 @@ def _play_one_match(db, championship):
     return series
 
 
+def test_hat_tricks_nobody_recorded_are_unknown_not_nought(competition):
+    """Four wickets on a scorecard that never said how: "—", and the rest still adds up."""
+    import json
+    from services import t20_championship_stats as stats
+
+    db, championship = competition
+    series = _play_one_match(db, championship)
+    fixture = series.fixtures[0]
+    card = json.loads(fixture.scorecard)
+    for line in card["players"]:
+        line.pop("hattricks", None)  # as every scorecard was before they were kept
+    fixture.scorecard = json.dumps(card)
+    figures = {row["name"]: row for row in stats.aggregate([series])}
+    assert figures["Abhishek Sharma"]["bowl_wickets"] == 4
+    assert figures["Abhishek Sharma"]["hattricks"] is None
+    assert figures["Mitchell Starc"]["hattricks"] == 0  # one wicket can't be a hat-trick
+    for line in card["players"]:
+        if line["name"] == "Abhishek Sharma":
+            line["hattricks"] = 1
+    fixture.scorecard = json.dumps(card)
+    assert {row["name"]: row for row in stats.aggregate([series])}["Abhishek Sharma"]["hattricks"] == 1
+
+
 def test_stats_commands_render_leaderboards_and_player_cards(competition, monkeypatch):
     import asyncio
     from contextlib import contextmanager
