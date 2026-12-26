@@ -1,3 +1,15 @@
+## 2026-12-26 — Statistics platform for every tournament (IN PROGRESS on the branch)
+
+The owner's 24-section brief was written for S7 and is to work for **all future tournaments**: nothing may name a season.
+Branch contains PR #701's branch (investment board, game IDs), merged in because this builds on it.
+
+Done: `services/stats_hub/chances.py` (win estimate), `facts.py` (Side/Line/Ball rows, kept with the Book),
+`guru.py` (Statsguru: filters, group by one or two things, floors, coverage notes, CSV rows), `investment.contracts/held/deals`
+(contract rows split out of the board, draft rounds from the turn journal), `seasons.like` (shared "all seasons" list).
+
+Next: `services/stats_hub/reports.py` (named reports = saved questions), `whatif.py` (dependency analyser), web addresses,
+Mini App pages, Stats HQ commands, Fair Play rubric in the admin page, tests, `docs/stats-platform.md`, pull request (asked for).
+
 ## 2026-12-26 — Stats HQ always replies, and tournament stats leave the main bot (on the branch, no pull request yet)
 
 **Asked for:** Stats HQ sometimes gives no reply to `/statstour`; the main bot should not answer tournament stats commands when Stats HQ exists.

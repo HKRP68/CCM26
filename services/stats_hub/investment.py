@@ -160,23 +160,41 @@ def _performance(session, tour):
     return acc, len(selected), total
 
 
-def report(session, tour, source="all"):
-    """Return public table data using the shared Advanced Stats response shape."""
+def _rounds(session, season, picks):
+    """The round each pick was made in, from the journal kept when it was made."""
+    from models import AuctionFranchise, FranchiseDraft, FranchiseDraftTurn
+    draft = session.get(FranchiseDraft, season.id)
+    seats = session.query(AuctionFranchise.id).filter_by(season_id=season.id).count()
+    if draft is None or not seats:
+        return {}
+    out = {}
+    for turn in session.query(FranchiseDraftTurn).filter_by(season_id=season.id, kind="pick"):
+        try:
+            before = json.loads(turn.before_state_json or "{}")
+            cursor, waiting = int(before["cursor"]), before.get("skipped") or []
+            # Once the ordinary turns are over, skipped ones are made up in order.
+            out[turn.pick_no] = (cursor // seats + 1 if cursor < int(draft.rounds) * seats else int(waiting[0]["round_no"]) if waiting else None)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    return {lot_id: out.get(pick.overall_no) for lot_id, pick in picks.items()}
+
+
+def contracts(session, tour):
+    """Every signed contract of the linked auction or draft, with what it returned.
+
+    ``None`` when no completed auction or draft is certainly this tournament's.
+    """
     from models import AuctionFranchise, AuctionLot, FranchiseDraftPick
-    from services.stats_hub.evidence import table
-    if source not in SOURCES:
-        raise ValueError("Choose all, auction, draft, retained or other.")
     season = _season(session, tour)
-    base = dict(category="investment", source=source, tables=[])
     if season is None:
-        return {**base, "note": "No unambiguous completed auction/draft is linked to this tournament. "
-                               "Link its League Season and published squads first. No prices are guessed."}
+        return None
     teams = {t.id: t for t in session.query(AuctionFranchise).filter_by(season_id=season.id)}
     lots = session.query(AuctionLot).filter_by(season_id=season.id, status="sold").all()
     lots = [lot for lot in lots if lot.sold_to_id in teams]
     picks = {p.lot_id: p for p in session.query(FranchiseDraftPick).filter_by(season_id=season.id).order_by(FranchiseDraftPick.id)}
     transferred = _trades(session, season, lots)
     names = _team_names(session, tour, teams)
+    rounds = _rounds(session, season, picks)
     figures, covered, total = _performance(session, tour)
     def key(lot):
         return (names.get(lot.sold_to_id), str(lot.player_id)) if lot.player_id is not None else None
@@ -184,8 +202,6 @@ def report(session, tour, source="all"):
     rows = []
     for lot in lots:
         channel, label = _channels(lot, picks)
-        if source != "all" and source != channel:
-            continue
         price = lot.sold_price_lakh
         if price is not None and price < 0:
             price = None
@@ -213,9 +229,50 @@ def report(session, tour, source="all"):
             if c["award_known"] == c["matches"] and c["potm"]:
                 ratios["potm"] = price / c["potm"]
         rows.append(dict(name=lot.name, role=lot.category, rating=lot.rating, team=teams[lot.sold_to_id].name,
+                         pid=lot.player_id, squad=names.get(lot.sold_to_id), round=rounds.get(lot.id) if pick else None,
+                         overall=pick.overall_no if pick else None, alone=k is None or multiplicity[k] == 1,
                          channel=channel, acquisition=label, price=price, stats=c, ratios=ratios,
                          notes="; ".join(flags) or "Recorded", moved=moved, mismatch=mismatch))
-    currency = (season.currency_label or "₹") + " lakh"
+    return dict(season=season.name, currency=(season.currency_label or "₹") + " lakh", rows=rows, covered=covered, total=total,
+                purses=[dict(name=t.name, total=t.purse_total_lakh, left=t.purse_remaining_lakh) for t in teams.values()])
+
+
+def held(session, tour):
+    """``contracts``, kept for a minute or until a table behind it changes."""
+    from services.stats_hub import records
+    return records._cached(session, ("contracts", tour.id), lambda: contracts(session, tour))
+
+
+def deals(session, tour):
+    """``{(team, card id): how that player joined}`` for filters on price and source."""
+    found = held(session, tour)
+    if found is None:
+        return {}
+    from services.stats_hub.guru import tier
+    # A traded player's price was agreed with another franchise, so it isn't used.
+    priced = sorted(r["price"] for r in found["rows"] if r["price"] is not None and not r["moved"] and not r["mismatch"])
+    bounds = (priced[len(priced) // 3], priced[2 * len(priced) // 3]) if len(priced) >= 6 else None
+    out = {}
+    for r in found["rows"]:
+        if r["pid"] is None or r["squad"] is None or not r["alone"]:
+            continue
+        price = None if r["moved"] or r["mismatch"] else r["price"]
+        label = "Trade" if r["moved"] else "Draft pick" if r["channel"] == "draft" else r["acquisition"]
+        out[r["squad"], r["pid"]] = dict(price=price, label=label, channel=r["channel"], round=r["round"], overall=r["overall"], tier=tier(price, bounds))
+    return out
+
+
+def report(session, tour, source="all"):
+    """Return public table data using the shared Advanced Stats response shape."""
+    from services.stats_hub.evidence import table
+    if source not in SOURCES:
+        raise ValueError("Choose all, auction, draft, retained or other.")
+    found = contracts(session, tour)
+    base = dict(category="investment", source=source, tables=[])
+    if found is None:
+        return {**base, "note": "No unambiguous completed auction/draft is linked to this tournament. "
+                               "Link its League Season and published squads first. No prices are guessed."}
+    rows, covered, total, currency = [r for r in found["rows"] if source in ("all", r["channel"])], found["covered"], found["total"], found["currency"]
     # Price is the original signed contract, not cash-adjusted trade cost.
     def values(r):
         c = r["stats"]
@@ -262,7 +319,7 @@ def report(session, tour, source="all"):
             "summary": {"Recorded signings": len(rows), "Known contract prices": sum(r["price"] is not None for r in rows),
                         "Players with linked appearances": sum(bool(r["stats"]) for r in rows),
                         "Transferred contracts": sum(r["moved"] for r in rows)},
-            "note": f"Source: {season.name}. All money figures are in {currency}. Actual sold contracts only; no unsold or pending rights. "
+            "note": f"Source: {found['season']}. All money figures are in {currency}. Actual sold contracts only; no unsold or pending rights. "
                     f"Value lists require {MIN_MATCHES}+ recorded appearances, {MIN_BAT_BALLS}+ batting balls for run value or "
                     f"{MIN_BOWL_BALLS}+ bowling balls for wicket value; POTM value requires complete award evidence. "
                     "Transferred or inconsistent contracts are excluded from value comparisons; trade cash is not allocated to individual players. "
