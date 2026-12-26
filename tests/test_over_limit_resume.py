@@ -122,9 +122,9 @@ class RunOverGuardTests(unittest.TestCase):
 class ResumeGuardTests(unittest.TestCase):
     """/rcl must never re-prompt a pick for an innings that is already over."""
 
-    def _resume(self, state, match_status="playing"):
+    def _resume(self, state, match_status="playing", card=True):
         calls = {"bowler": 0, "bowl_app": 0, "bat_app": 0,
-                 "break": 0, "complete": 0, "cleanup": 0, "messages": []}
+                 "break": 0, "complete": 0, "cleanup": 0, "card": 0, "messages": []}
 
         async def _gs(ctx, mid):
             return state
@@ -157,6 +157,11 @@ class ResumeGuardTests(unittest.TestCase):
 
         ctx.bot.send_message = _send
 
+        def _card(mid, s, loop):
+            self.assertEqual(calls["cleanup"], 0)   # written while the state exists
+            calls["card"] += 1
+            return card
+
         with mock.patch.object(cp, "_gs", _gs), \
                 mock.patch.object(cp, "_get_next_action", _next_action), \
                 mock.patch.object(cp, "_prompt_bowler", _prompt_bowler), \
@@ -165,6 +170,7 @@ class ResumeGuardTests(unittest.TestCase):
                 mock.patch.object(cp, "_innings_break", _brk), \
                 mock.patch.object(cp, "_complete_match", _cmp), \
                 mock.patch.object(cp, "_match_row_status", lambda mid: match_status), \
+                mock.patch.object(cp, "_save_settled_scorecard", _card), \
                 mock.patch.object(cp, "cleanup_state",
                                   lambda *a, **k: calls.__setitem__(
                                       "cleanup", calls["cleanup"] + 1)), \
@@ -208,8 +214,41 @@ class ResumeGuardTests(unittest.TestCase):
         self.assertTrue(calls["result"])
         # Never re-finalize: that would pay the match rewards a second time.
         self.assertEqual(calls["complete"], 0)
-        self.assertEqual(calls["cleanup"], 1)
+        self.assertEqual((calls["card"], calls["cleanup"]), (1, 1))
         self.assertTrue(any("already over" in m for m in calls["messages"]))
+
+    def test_a_settled_match_keeps_its_state_until_the_scorecard_is_saved(self):
+        s = _state()
+        s.update(innings=2, target=200, total_runs=150, current_over=21, current_ball=0)
+        calls = self._resume(s, match_status="completed", card=False)
+        self.assertFalse(calls["result"])
+        self.assertEqual((calls["card"], calls["cleanup"], calls["complete"]), (1, 0, 0))
+
+    def test_the_missing_scorecard_is_written_once_without_settling_again(self):
+        import json
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from database import Base
+        from models import Match, MatchScorecard
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        sessions = sessionmaker(bind=engine)
+        with sessions.begin() as db:
+            db.add(Match(id=1, user1_id=10, user2_id=20, status="completed", winner_id=10,
+                         margin_type="runs", margin_value=49, chat_id=-100))
+        s = _state()
+        s.update(innings=2, target=200, total_runs=150, current_over=21, current_ball=0)
+        with mock.patch.object(cp, "get_session", sessions), \
+                mock.patch("services.match_webapp_service._archive_text_scorecard"), \
+                mock.patch("services.match_recorder.capture_card"):
+            self.assertTrue(cp._save_settled_scorecard(1, s, None))
+            self.assertTrue(cp._save_settled_scorecard(1, s, None))
+        with sessions() as db:
+            row = db.query(MatchScorecard).one()
+            self.assertIn("by 49 runs", row.result_text)
+            self.assertTrue(json.loads(row.scorecard_json)["innings"])
+            self.assertEqual(db.get(Match, 1).winner_id, 10)
+        engine.dispose()
 
     def test_live_innings_still_resumes_its_outstanding_pick(self):
         s = _state()

@@ -162,8 +162,10 @@ PAGES = [
         "Each over needs a bowler, a bowling plan and a batting intent.\n\n"
         "<b>Useful commands</b>\n"
         "/rcl or /r — resume a stuck match\n"
-        "/pause · /saved · /continue — save and return later\n"
+        "/pause · /saved · /continue — save and return later, ISPL and Tests too\n"
         "/playapp · /playchat — switch where you play\n"
+        "📊 View Match under a match message — the live scorecard in the Mini App, "
+        "Tests and ISPL included\n"
         "/matchguide — full guide as a file\n\n"
         "Choose a topic below."
     )),

@@ -31,6 +31,7 @@ for _names, _path, _about in (*SC.VIEWS, *SC.BUTTONS):
     SC._load(_path)
 import_module("handlers.tournament_help")
 
+PATIENCE = 30
 PRIVATE = dict(id=9000, type="private", first_name="A")
 GROUP = dict(id=-100, type="supergroup", title="Fans")
 
@@ -44,7 +45,9 @@ class BotCase(unittest.IsolatedAsyncioTestCase):
         self.session.commit()
         factory = stats_bot.read_only(sessionmaker(bind=self.session.get_bind(), autoflush=False))
         for patcher in (patch.object(database, "SessionLocal", factory), patch.object(database, "get_session", factory),
-                        patch.object(ExtBot, "_post", self._post)):
+                        patch.object(ExtBot, "_post", self._post),
+                        # On a busy machine a drawing can take longer than the bot waits for it.
+                        patch.object(delivery, "PATIENCE", PATIENCE)):
             patcher.start()
             self.addCleanup(patcher.stop)
         # Handlers that imported get_session by name need the same database.

@@ -54,7 +54,11 @@ def _score(runs, wkts):
 
 
 def render(session, tour):
-    """PNG bytes of ``tour``'s bracket, or None when it has none."""
+    """``tour``'s bracket as PNG (JPEG in the Season 7 design), or None when it has none."""
+    from services.s7 import playoffs
+    drawn = playoffs.bracket(session, tour)
+    if drawn:
+        return drawn
     try:
         from PIL import ImageDraw
     except ImportError:

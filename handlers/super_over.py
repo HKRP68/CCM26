@@ -494,6 +494,9 @@ def _build_super_over_card(so):
         visuals = {}
         try:
             from services import card_identity
+            from services.s7 import link
+            tour_id = main_state.get("tournament_id")
+            season7 = {"tournament_id": tour_id} if link.uses(tour_id, read=True) else {}
             session = card_identity.open_session()
             try:
                 from services.tg_storage_service import local_assets_only
@@ -502,7 +505,7 @@ def _build_super_over_card(so):
                         session,
                         inn1_team=a.get("team"), inn2_team=b.get("team"),
                         inn1_user_id=a.get("team_uid"), inn2_user_id=b.get("team_uid"),
-                        include_style=False)
+                        include_style=False, **season7)
             finally:
                 session.close()
         except Exception:
@@ -2543,6 +2546,22 @@ async def _finalize(context, mid, winner_uid, loser_uid, decided_by="runs"):
 
     # Publish season records and channel copies only once the match chat has
     # received its result, scorecards, rewards and analysis, and state is clean.
+    if main_state.get("tournament_id"):
+        try:
+            from copy import deepcopy
+            from handlers.cipl_play import _cipl_potm_select
+            from services.s7 import award
+            await award.after_match(context.bot, so["chat_id"], deepcopy(main_state), {
+                "tie": False, "winner": win["name"], "margin": margin, "margin_type": margin_type,
+                "margin_text": margin_text if decided_by in _COUNTBACK_TEXT else None}, _cipl_potm_select(main_state, win["name"]))
+        except Exception:
+            logger.exception("Super Over: award and scorecards failed (%s)", mid)
+        try:
+            from services.s7 import season
+            await season.announce(context.bot, so["chat_id"], mid)
+        except Exception:
+            logger.exception("Super Over: tournament milestones failed (%s)", mid)
+
     from services import league_records
     await league_records.announce(context, so.get("main_state") or {}, final=True)
 

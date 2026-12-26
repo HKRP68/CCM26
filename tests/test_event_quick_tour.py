@@ -53,7 +53,8 @@ class QuickTourTests(unittest.TestCase):
         ])
         self.assertEqual(config["opens_at"], "2027-02-01T23:00")
         self.assertEqual(config["closes_at"], "2027-02-02T01:00")
-        first, second = schedule.generate(config)
+        second, first = schedule.generate(config)
+        self.assertEqual((second["key"], first["key"]), ("match-2", "match-1"))
         self.assertEqual(first["opens_at"], second["deadline"])
         self.assertEqual(first["deadline"], "2027-02-01T19:30:00+00:00")
         self.assertEqual((first["grace"], second["grace"]), (0, 0))
@@ -76,3 +77,17 @@ class QuickTourTests(unittest.TestCase):
             self.build([dict(home=1, away=2, start=match["start"])])
         with self.assertRaisesRegex(ValueError, "overlapping"):
             self.build([match, dict(match, away=3)])
+
+    def test_rounds_follow_the_dates_not_the_list(self):
+        late = dict(home=1, away=2, start="2027-02-02 10:00", end="2027-02-02 12:00")
+        early = dict(home=2, away=3, start="2027-02-01 10:00", end="2027-02-01 12:00")
+        rounds = {row["key"]: row["round"] for row in schedule.generate(self.build([late, early]))}
+        self.assertEqual(rounds, {"match-1": 2, "match-2": 1})
+        # An untimed match between them keeps the list order, so the dates must agree with it.
+        with self.assertRaisesRegex(ValueError, "order they are played"):
+            self.build([late, early, dict(home=1, away=3)])
+        self.build([early, late, dict(home=1, away=3)])
+
+    def test_a_date_outside_the_calendar_is_a_validation_error(self):
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            self.build([dict(home=1, away=2, start="9999-12-31T23:00Z", end="9999-12-31T23:01Z")])

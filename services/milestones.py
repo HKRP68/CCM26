@@ -55,14 +55,18 @@ def snapshot(state):
     }
 
 
-def _name_for(state, rid, *keys):
-    """Player name for a roster id, searched across the given XI list keys."""
+def _entry_for(state, rid, *keys):
+    """The player with a roster id, searched across the given XI list keys."""
     rid_s = str(rid)
     for key in keys:
         for p in (state.get(key) or []):
             if str((p or {}).get("roster_id")) == rid_s:
-                return p.get("name") or "Player"
-    return "Player"
+                return p
+    return {}
+
+
+def _name_for(state, rid, *keys):
+    return _entry_for(state, rid, *keys).get("name") or "Player"
 
 
 def _crossed(before, after, thresholds):
@@ -183,6 +187,7 @@ def detect(state, before, summary=None):
                 fields = dict(
                     common,
                     player=_name_for(state, rid, "batting_order", "bat_xi"),
+                    player_id=_entry_for(state, rid, "batting_order", "bat_xi").get("player_id"),
                     runs=runs, balls=_int(st.get("balls")),
                     fours=_int(st.get("fours")), sixes=_int(st.get("sixes")))
                 # A batter who was put down on the way: the score they were
@@ -197,15 +202,16 @@ def detect(state, before, summary=None):
             prev_wkts, prev_hat = before["bowl"].get(str(rid), (0, False))
             wickets = _int(st.get("wickets"))
             name = _name_for(state, rid, "bowl_xi")
+            pid = _entry_for(state, rid, "bowl_xi").get("player_id")
             if bool(st.get("hattrick")) and not prev_hat:
                 events.append(("hattrick", dict(
-                    dict(common, **_bowling_fields(st)), player=name, bowler=name,
+                    dict(common, **_bowling_fields(st)), player=name, player_id=pid, bowler=name,
                     wickets=wickets, figures=_figures(st),
                     team=opponent, manager=_manager(state, "bowl", opponent),
                     opponent=team, opponent_manager=_manager(state, "bat", team))))
             for _n, key in _crossed(prev_wkts, wickets, BOWL_MILESTONES):
                 events.append((key, dict(
-                    dict(common, **_bowling_fields(st)), player=name, bowler=name,
+                    dict(common, **_bowling_fields(st)), player=name, player_id=pid, bowler=name,
                     wickets=wickets, figures=_figures(st),
                     team=opponent, manager=_manager(state, "bowl", opponent),
                     opponent=team, opponent_manager=_manager(state, "bat", team))))

@@ -2,8 +2,9 @@
 
 Run ``python stats_bot.py`` with a new STATS_BOT_TOKEN and the main bot's
 DATABASE_URL. One process answers Telegram and serves the Mini App. It only
-reads: it creates no tables, runs no migrations and writes no rows. Importing
-this module does no database or network work.
+reads: it creates no tables and runs no migrations, and the one thing it writes
+is a note of what it posted after a match (``services/stats_hub/after_match.py``).
+Importing this module does no database or network work.
 """
 from __future__ import annotations
 
@@ -28,6 +29,12 @@ class Settings:
     port: int = 8080
     main_bot: str | None = None
     all_commands: bool = False
+    post_chats: tuple = ()
+
+
+#: Where the points table and the cap holders go after each match, unless STATS_POST_CHAT says otherwise:
+#: the group the tournament's news goes to (its first match's group, or where /tsetchat was sent).
+POST_CHAT = "group"
 
 
 class Health:
@@ -74,7 +81,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     group = values.get("STATS_GROUP_COMMANDS", "").strip().lower()
     if group not in ("", "addressed", "all"):
         raise ValueError("STATS_GROUP_COMMANDS must be 'addressed' or 'all'.")
-    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all")
+    chats = values.get("STATS_POST_CHAT", "").strip() or POST_CHAT
+    chats = () if chats.lower() in ("off", "none", "no") else tuple(dict.fromkeys(filter(None, re.split(r"[\s,;]+", chats))))
+    chats = tuple(POST_CHAT if chat.lower() == POST_CHAT else chat for chat in chats)
+    if not all(re.fullmatch(r"group|@[A-Za-z][A-Za-z0-9_]{3,31}|-\d{5,20}", chat) for chat in chats):
+        raise ValueError("STATS_POST_CHAT must be group (each tournament's own group), a channel like @yourchannel, a chat ID like -1001234567890, or off.")
+    return Settings(token=token, database_url=database_url, site=site or None, port=port, main_bot=main_bot or None, all_commands=group == "all", post_chats=chats)
 
 
 def configure_environment(settings: Settings) -> None:
@@ -90,6 +102,14 @@ def configure_environment(settings: Settings) -> None:
     os.environ.setdefault("DB_MAX_OVERFLOW", "4")
 
 
+def _only_a_season(row):
+    """A changed season, or a tournament whose list of linked seasons changed."""
+    from sqlalchemy import inspect
+    if row.__tablename__ == "tournaments":
+        return {a.key for a in inspect(row).attrs if a.history.has_changes()} <= {"linked_seasons_json"}
+    return row.__tablename__ == "league_seasons"
+
+
 def read_only(factory):
     """Make a session factory whose sessions can never save.
 
@@ -101,6 +121,14 @@ def read_only(factory):
     class ReadOnlySession(kind):
         def commit(self):
             self.flush()
+
+        def flush(self, objects=None):
+            # Bringing a season up to date only fills in fields the answer reads
+            # from the same objects. Sending that would lock the row until this
+            # session ends, with the main bot waiting to write it, and take every
+            # later question of the session past the memory.
+            if not all(map(_only_a_season, self.dirty)) or self.new or self.deleted:
+                super().flush(objects)
 
     factory.class_ = ReadOnlySession
     return factory
@@ -176,6 +204,11 @@ async def _post_init(application):
     data["stats_health"].beat()
     application.job_queue.run_repeating(_heartbeat, interval=10, first=1)
     application.job_queue.run_once(_sync_menu, 0, data=0)
+    if data.get("stats_post_chats"):
+        from services.stats_hub.after_match import EVERY, Desk
+        application.job_queue.run_repeating(Desk(data["stats_post_chats"]).look, interval=EVERY, first=10, name="after_match",
+                                            job_kwargs=dict(max_instances=1, coalesce=True, misfire_grace_time=60))
+        logger.info("After each tournament match, posting to %s.", ", ".join("the tournament's group" if c == POST_CHAT else c for c in data["stats_post_chats"]))
     data["stats_health"].ready = True
 
 
@@ -200,7 +233,7 @@ def build_application(settings: Settings, health: Health | None = None):
                  get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
     application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
     application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,
-                                stats_all_commands=settings.all_commands)
+                                stats_all_commands=settings.all_commands, stats_post_chats=settings.post_chats)
     register(application)
     application.add_error_handler(_error_handler)
     return application
@@ -223,6 +256,12 @@ def _get_ready(app, memory):
         except Exception as exc:
             logger.warning("The main pages could not be prepared (%s).", type(exc).__name__)
         memory.listeners.append(app.warm)
+        try:
+            from handlers.stats_commands import warm
+            warm()
+            logger.info("Player and season figures ready.")
+        except Exception as exc:
+            logger.warning("Player and season figures could not be prepared (%s).", type(exc).__name__)
     _warm_pictures()
 
 

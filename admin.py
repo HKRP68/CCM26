@@ -9350,8 +9350,10 @@ def _match_rest_view_only_block(match_id):
     from services.match_webapp_access import get_state
     state = get_state(match_id)
     if is_view_only_match(state):
-        from services.match_webapp_service import VIEW_ONLY_MESSAGE
-        return ({"ok": False, "error": "view_only", "message": VIEW_ONLY_MESSAGE}, 400)
+        from services.match_webapp_service import (
+            TEST_VIEW_ONLY_MESSAGE, VIEW_ONLY_MESSAGE, is_test_match)
+        return ({"ok": False, "error": "view_only", "message": TEST_VIEW_ONLY_MESSAGE
+                 if is_test_match(state) else VIEW_ONLY_MESSAGE}, 400)
     if is_approach_match(state):
         return ({"ok": False, "error": "approach_match",
                  "message": "This match is played over by over — pick the "
@@ -9454,10 +9456,12 @@ def _match_rest_approach_action(db, match, user, state, data):
 def _match_rest_full_state(db, match_id, user_id):
     import copy as _copy
     from services.match_webapp_service import (
-        build_snapshot, role_for, load_final_scorecard, strip_hidden_plans,
+        build_snapshot, is_test_match, role_for, load_final_scorecard, strip_hidden_plans,
         A_COMPLETED)
     from services.match_webapp_access import get_state, get_next_action, get_ball_seq
     state = get_state(match_id)
+    if is_test_match(state):
+        return None                 # its raw state holds the captains' secret plans
     if not state:
         # Live state cleaned up — serve the persisted final board read-only so a
         # completed match stays viewable in the Mini App instead of 404-ing.
@@ -10262,8 +10266,11 @@ def match_rest_autoplay_status():
             data.get("matchId") or data.get("match_id"))
         if err:
             return err
-        from services.match_webapp_access import save_autoplay_users
+        from services.match_webapp_access import get_state, save_autoplay_users
+        from services.match_webapp_service import is_test_match
         from services.crickidex_arena import serialize_match_state
+        if is_test_match(get_state(match.id)):
+            return _match_rest_view_only_block(match.id)
         # Autoplay is a paid perk. Turning it ON is refused for free members
         # (turning it OFF always works, so a lapsed subscriber is never stuck
         # with the toggle on) — which makes reading `active` correctly matter:
@@ -10341,6 +10348,8 @@ def match_rest_poll():
         payload = serialize_match_state(db, match, viewer)
         if not payload:
             return {"error": "No active match found."}, 404
+        if payload.get("testMatch"):
+            return payload              # its page plays no event GIFs or sounds
         from services.event_media_service import get_miniapp_event_gifs
         payload["eventGifs"] = get_miniapp_event_gifs(db)
         from services.event_sound_service import get_miniapp_event_sounds
@@ -18623,8 +18632,10 @@ def admin_tournament_detail(tournament_id):
                 elif action == "save_graphics":
                     from services import captain_broadcast_branding as broadcast
 
+                    from services.s7 import link as season7
+
                     choice = request.form.get("special_graphics_enabled")
-                    if choice not in ("0", "1", "2", str(broadcast.VARIANT)):
+                    if choice not in ("0", "1", "2", str(broadcast.VARIANT), str(season7.VARIANT)):
                         raise ValueError("Choose standard or special tournament graphics.")
                     season = request.form.get("season_number")
                     if season is not None:
@@ -18637,10 +18648,13 @@ def admin_tournament_detail(tournament_id):
                     variant = int(choice) if enabled else 1
                     if variant == broadcast.VARIANT and not broadcast.eligible(t):
                         raise ValueError("Captain Broadcast is available for Challenge League tournaments.")
+                    if variant == season7.VARIANT and not season7.eligible(t):
+                        raise ValueError("CMU Season 7 is available for Challenge League tournaments.")
+                    season7.forget(t.id)
                     if (bool(t.special_graphics_enabled) != enabled or
                             (enabled and t.special_graphics_type != variant)):
                         from services.scorecard_delivery import invalidate_tournament_summary_cache
-                        invalidate_tournament_summary_cache(db, t.id)
+                        invalidate_tournament_summary_cache(db, t.id, innings=season7.enabled(t) or variant == season7.VARIANT)
                     t.special_graphics_enabled = enabled
                     t.special_graphics_type = variant
                     design = f"special type {variant}" if enabled else "standard"
@@ -19452,7 +19466,9 @@ def admin_tournament_detail(tournament_id):
             strict_panel = strict_ui.panel_data(db, t, strict_view, request.args.get("strict_page", 0, type=int))
             strict_cases = [strict_ui.case_data(db, t, entry["day"], entry["team_id"])
                             for entry in strict_panel["entries"]]
+        from services.s7.link import stars_without_photo
         return render_template("admin_tournament_detail.html", t=t, teams=teams,
+                               s7_no_photo=stars_without_photo(db, t),
                                strict_panel=strict_panel, strict_cases=strict_cases,
                                dynamics_master=dynamics_master,
                                **stage_ui, can_set_stage_plan=can_set_stage_plan,
@@ -19479,7 +19495,7 @@ def admin_tournament_detail(tournament_id):
                                prize_corrections=prize_corrections,
                                prize_redistributions=prize_redistributions,
                                tour_channels=_channels.channels(t),
-                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).order_by(TournamentChannelPost.id.desc()).limit(30).all(),
+                               channel_posts=db.query(TournamentChannelPost).options(defer(TournamentChannelPost.photo), defer(TournamentChannelPost.extra_photo)).filter_by(tournament_id=t.id).filter(TournamentChannelPost.event_key != "hq:alive").order_by(TournamentChannelPost.id.desc()).limit(30).all(),
                                rating_rules=_ts_rr.rating_rules(t),
                                season_choices=_sa.season_choices(db, t),
                                season_links_auto=not _sa.linked_refs(t),
@@ -19682,6 +19698,17 @@ def admin_tournament_summary_preview(tournament_id, as_html=False):
                 logger.exception("Captain Broadcast PNG preview failed for tournament %s", tour.id)
                 abort(503)
             return Response(png, mimetype="image/png", headers={"Cache-Control": "no-store"})
+        from services.s7 import link as season7
+        if variant == season7.VARIANT:
+            from services.s7 import preview
+
+            if not season7.eligible(tour):
+                abort(404)
+            sides = [season7.side(db, team.name, code=team.short_name, tournament_team_id=team.id, tournament_id=tour.id)
+                     for team in teams]
+            if as_html:
+                return Response(preview.page(sides, tour.name), mimetype="text/html", headers={"Cache-Control": "no-store"})
+            return Response(preview.summary_picture(sides, tour.name), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
         variant = 2 if variant == 2 else 1
         payload = preview_payload(teams, tournament_name=tour.name,
                                   season_number=tour.season_number, variant=variant)

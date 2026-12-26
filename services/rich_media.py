@@ -28,8 +28,12 @@ async def send(
     kind="photo",
     reply_markup=None,
     reply_to_message_id=None,
+    strict_transport=False,
 ):
-    """Return None on native refusal so the caller can send one legacy card."""
+    """Return None on native refusal so the caller can send one legacy card.
+
+    With ``strict_transport`` a send that may have arrived raises instead.
+    """
     if not R.rich_text_enabled(bot) or not getattr(bot, "_post", None):
         return None
     uploads = {}
@@ -53,7 +57,7 @@ async def send(
         payload["reply_markup"] = reply_markup
     if reply_to_message_id is not None:
         payload["reply_parameters"] = {"message_id": reply_to_message_id}
-    result = await R._request_rich(bot, "sendRichMessage", payload, retry_html=False)
+    result = await R._request_rich(bot, "sendRichMessage", payload, retry_html=False, strict_transport=strict_transport)
     return Message.de_json(result, bot) if isinstance(result, dict) else None
 
 

@@ -144,7 +144,22 @@ def _fixtures(config, raw, cards=None):
                     config["fixture_overrides"][key] = {"objectives": _goals(values, config)}
         except ValueError as exc:
             raise ValueError(f"Schedule row {i}: {exc}") from exc
+    if all("opens_at" in row for row in fixtures):
+        # Rounds follow list order, and a team must finish its earlier round first.
+        fixtures.sort(key=lambda row: row["opens_at"])
     return fixtures
+
+
+def _check_order(rows, zone):
+    """A later round must not open first: its team could not start it in time."""
+    latest = {}
+    for row in sorted(rows, key=lambda row: row["round"]):
+        opens = schedule.utc_instant(row["opens_at"], zone)
+        for team in (row["home"], row["away"]):
+            if team in latest and opens < latest[team]:
+                raise ValueError(f"{row['key']}: list each team's matches in the order they are played, "
+                                 "or give every match a start and end.")
+            latest[team] = opens
 
 
 def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=None, cards=None, event_goals=None):
@@ -191,7 +206,10 @@ def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=Non
         last = max(schedule.utc_instant(row["deadline"], config["timezone"]) for row in timed)
         if last - first > timedelta(days=365):
             raise ValueError("Match windows must fit within 365 days.")
-        start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
+        try:
+            start = first.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).replace(tzinfo=None)
+        except OverflowError as exc:
+            raise ValueError("Schedule dates are out of range.") from exc
     if start is None:
         start = datetime.combine(datetime.now(zone).date() + timedelta(days=1), datetime.min.time()).replace(hour=9)
     config["opens_at"] = start.isoformat(timespec="minutes")
@@ -201,6 +219,7 @@ def prepare(config, copied, order, mode, raw, fmt, start=None, *, difficulty=Non
         rows = schedule.generate(config)
     except OverflowError as exc:
         raise ValueError("Schedule dates are out of range.") from exc
+    _check_order(rows, config["timezone"])
     end = max(schedule.utc_instant(row["deadline"], config["timezone"]) +
               timedelta(minutes=row["grace"]) for row in rows)
     config["closes_at"] = end.replace(tzinfo=ZoneInfo("UTC")).astimezone(zone).strftime("%Y-%m-%dT%H:%M")

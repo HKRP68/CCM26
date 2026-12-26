@@ -3905,8 +3905,7 @@ def end_first_innings(state):
         raise ValueError("Resolve the concussion substitute before the innings break.")
     state["inn1_runs"] = state["total_runs"]
     state["inn1_wickets"] = state["total_wickets"]
-    if odi_approach.is_odi(state) or state.get("official_event"):
-        state["inn1_extras"] = state["extras_total"]
+    state["inn1_extras"] = state["extras_total"]
     state["inn1_overs"] = format_overs(state)
     # The same figure as a ball count. ``inn1_overs`` is a display string
     # ("19.4") and The Hundred's is a ball count, so neither is arithmetic.
@@ -3922,6 +3921,9 @@ def end_first_innings(state):
     state["inn1_bowl_stats"] = state["bowl_stats"]
     state["inn1_bat_xi"] = state["bat_xi"]
     state["inn1_bowl_xi"] = state["bowl_xi"]
+    # Who batted, in order: the XI alone forgets a dismissed player whose place an Impact Player took.
+    state["inn1_batting_order"] = list(state.get("batting_order") or [])
+    state["inn1_next_batsman_idx"] = state.get("next_batsman_idx")
     state["inn1_fow"] = state["fow"]
     state["inn1_timeline"] = state["timeline"]
     state["inn1_over_runs"] = list(state.get("over_runs") or [])

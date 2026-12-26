@@ -581,11 +581,7 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
         reward_config = rules.fixture_rules(config, game.fixture_key)["rewards"]
         bundle = reward_config.get(game.tier, {}).get(source_outcome, {})
         _entitle(db, entry, game, game.fixture_key, bundle, expires, track_zero=config["kind"] != "live")
-    if config.get("event_missions"):
-        studio.lock(db, StudioEnrollment, entry.id)
-        for mission in missions.event_progress(config, entry.team_key, _game_rows(db, entry)):
-            if mission["met"] and mission.get("reward"):
-                _entitle(db, entry, game, "mission:" + mission["id"], mission["reward"], expires)
+    _mission_rewards(db, entry, game, config, expires)
     if config["milestones"]:
         studio.lock(db, StudioEnrollment, entry.id)
         earned_stars = _stars(db, entry, config)
@@ -593,6 +589,15 @@ def _finish(db, game, entry, config, kind, now, *, reason=None):
             if earned_stars >= row["stars"]:
                 _entitle(db, entry, game, f'milestone:{row["stars"]}', row.get(game.tier, {}), expires,
                          track_zero=True)
+
+
+def _mission_rewards(db, entry, game, config, expires):
+    if not config.get("event_missions"):
+        return
+    studio.lock(db, StudioEnrollment, entry.id)
+    for mission in missions.event_progress(config, entry.team_key, _game_rows(db, entry)):
+        if mission["met"] and mission.get("reward"):
+            _entitle(db, entry, game, "mission:" + mission["id"], mission["reward"], expires)
 
 
 def _entitle(db, entry, game, source, bundle, expires, *, track_zero=False):
@@ -926,6 +931,17 @@ def run_due(db, game_id, now, *, over_budget=8):
         game.due_at = game.deadline if entry.team_key in slots else game.opens_at
         if entry.team_key in slots:
             notices.enqueue(db, game, config, now)
+        else:
+            # Missing the playoffs can be what completes an undefeated campaign.
+            # The reward belongs to the last match the captain played, not this one.
+            db.flush()
+            played = db.scalar(select(StudioGame).where(
+                StudioGame.enrollment_id == entry.id, StudioGame.status == "completed",
+                (StudioGame.home == entry.team_key) | (StudioGame.away == entry.team_key))
+                .order_by(StudioGame.opens_at.desc(), StudioGame.id.desc()).limit(1))
+            if played is not None:
+                _mission_rewards(db, entry, played, config,
+                                 event.closes_at + timedelta(days=config["claim_days"]))
     if entry.team_key in (game.home, game.away):
         if _ladder(config) and _earlier_pending(db, entry, config, _fixture(config, game.fixture_key)):
             game.retry_at = now + timedelta(seconds=20)
