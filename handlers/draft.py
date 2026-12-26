@@ -994,12 +994,13 @@ async def dhome_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def _franchise_co(update, context):
-    """``/dco`` for the franchise draft: None when this chat has a draft of its own."""
+    """``/dco`` for the franchise draft: None when this chat's own draft is meant."""
     from services import franchise_draft_people as people
     from services.auction_service import AuctionError
     session = get_session()
     try:
-        if _load_for_chat(session, update) is not None or not people._drafts(session):
+        if (people.tournament_draft_here(session, update.effective_chat.id, _arg_text(context))
+                or not people._drafts(session)):
             return None
         if not people.first_to_answer(session, update.effective_chat, update.effective_message):
             return ""

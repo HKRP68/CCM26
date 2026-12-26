@@ -1,4 +1,4 @@
-## 2026-12-26 — Force start with countdown, `/dco` from any chat (DONE on the branch, no pull request yet)
+## 2026-12-26 — Force start with countdown, `/dco` from any chat (pull request #700, open)
 
 **Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.
 
@@ -8,17 +8,19 @@
 
 **Behaviour change:** `/dco Team | ids` now adds; it used to replace the list.
 
-**Pending:** a pull request, only if the user asks. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
+**Review round 1 (CodeRabbit, 10 comments; 9 fixed):** `/dco` in a group with an unfinished tournament draft belongs to that draft in both bots (`people.tournament_draft_here`); both bots share one claim per private call and give it back when it was not delivered or Telegram asks for a break (`launch.calls/_release`); last-minute call also with a 2-minute countdown; tapped names removed by position (`Seen.tapped`); two admins editing one team cannot overwrite each other (`update_team_roles(draft=)`); retention captions no longer list names; website countdown follows the server clock and ends on form pages too (`watch()` in `static/js/franchise_draft.js`, `now` in the payload). Not changed: a legacy `retained` note is not migrated (see the thread).
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 20 passed.
+**Pending:** the user merges #700. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
 
-**Regression:** 168 file runs, each file alone, in two parts (`f2`: auction/draft/franchise/webapp; `f3`: the rest plus every draft and Stats HQ file again after the last edit). Only the pre-existing failures below; `test_draft_channel_graphics::test_a_whole_draft_in_the_channel` was updated for the new team cards and passes.
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 25 passed; plus a browser test in `tests/test_franchise_draft_browser.py`.
+
+**Regression:** after the review fixes the 99 auction, draft, franchise and Mini App files ran again, plus the main bot draft and Stats HQ files: only the pre-existing failures below. Before that: 168 file runs, each file alone, in two parts (`f2`: auction/draft/franchise/webapp; `f3`: the rest plus every draft and Stats HQ file again after the last edit). Only the pre-existing failures below; `test_draft_channel_graphics::test_a_whole_draft_in_the_channel` was updated for the new team cards and passes.
 
 **Known limits:** in a basic group (not a supergroup) both bots answer `/dco`. A @username is only known if the person used the main bot or is seen in the message.
 
 **Known bugs (pre-existing):** four in `tests/test_approach_miniapp_play.py`, `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_franchise_auction::test_the_shared_helper_writes_exactly_what_admin_used_to`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_cdraft::test_the_backstop_still_frees_an_abandoned_lobby` (needs uptime > 600 s), three in `tests/test_trade_fee.py`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate`, `test_webapp_tournament::test_live_payload_renders_in_miniapp` (all confirmed earlier on a clean `main`).
 
-**Exact next step:** open the pull request when asked. Deploy the main site, the franchise website, the franchise bot, the main bot and the Stats HQ bot together; no new tables. Possible follow-ups: owners managing their own co-owners; Stats channel posting in-draft trades.
+**Exact next step:** after the merge, deploy the main site, the franchise website, the franchise bot, the main bot and the Stats HQ bot together; no new tables. Possible follow-ups: owners managing their own co-owners; Stats channel posting in-draft trades.
 
 ## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
 
@@ -34,7 +36,7 @@
 
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 15 passed (one is a phone browser test), `tests/test_draft_atrade_chat.py` 5 passed.
 
-**Regression:** 128 test files, each run alone. After the last edit (`_require_manager`) the 97 auction, draft, franchise and webapp files ran again: 2116 passed, 4 failed, all pre-existing.
+**Regression:** after the review fixes the 99 auction, draft, franchise and Mini App files ran again, plus the main bot draft and Stats HQ files: only the pre-existing failures below. Before that: 128 test files, each run alone. After the last edit (`_require_manager`) the 97 auction, draft, franchise and webapp files ran again: 2116 passed, 4 failed, all pre-existing.
 
 **Known bugs (pre-existing):** four in `tests/test_approach_miniapp_play.py`, `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_franchise_auction::test_the_shared_helper_writes_exactly_what_admin_used_to`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate`, `test_webapp_tournament::test_live_payload_renders_in_miniapp` (earlier baseline), and three in `tests/test_trade_fee.py` (`FakeUser` lacks `vice_captain_roster_id`; checked on a clean worktree of `main`).
 

@@ -241,9 +241,9 @@ def _kept_card(book, team):
     # Everybody on this card was kept, so nobody needs the tag.
     view = dict(who=who, seven=book.seven, under=f"{who.lines[0]}  ·  RETAINED PLAYERS".lstrip(" ·"), right=f"{len(kept)} KEPT", groups=_groups(kept, tag=False),
                 facts=[("RETAINED", len(kept), ""), ("SPENT", cr(spent) if spent else "FREE", ""), ("PURSE LEFT", cr(left), ""), ("PLACES TO FILL", places, "")])
+    # The names are on the card; a caption has a limit.
     words = [f"🔒 <b>{escape(team.name)}: retained players</b>", escape(book.season.name), "",
-             *(f"{escape(lot.name)} ({lot.rating}), {_money(int(lot.sold_price_lakh)) if lot.sold_price_lakh else 'free'}" for lot in kept),
-             "", f"{_money(left)} left for {_count(places, 'place')}"]
+             f"{_count(len(kept), 'player')} kept for {_money(spent) if spent else 'free'}. {_money(left)} left for {_count(places, 'place')}."]
     return _jpeg(cards.squad_card(view)), "\n".join(words)
 
 

@@ -24,6 +24,7 @@ LAST_CALL = timedelta(seconds=60)
 TAGGED_TOGETHER = 5             # teams per message, so that everybody named is notified
 MAIN_BOT_FIRST = timedelta(seconds=30)
 EVERY = 10                      # seconds between the main bot's looks
+_main_waits = None              # Telegram asked the main bot for a break until then
 
 
 # ── The countdown ────────────────────────────────────────────────────
@@ -102,7 +103,7 @@ def begin(session, season, minutes, *, by_tg_id=None, now=None, audit_actor=None
         return D.start(session, season, by_tg_id=by_tg_id, now=now, _audit_actor=actor)
     ends = (now + timedelta(minutes=minutes)).replace(microsecond=0)
     _store(session, season, dict(at=ends.isoformat(), since=now.isoformat(), minutes=minutes, by=actor,
-                                 told=minutes < 3))
+                                 told=minutes < 2))    # with one minute, the announcement is the last call
     session.flush()
     _announce(session, season, minutes, closing=closing, changed=bool(changed), by_tg_id=by_tg_id)
 
@@ -192,7 +193,11 @@ def _place(n):
 
 
 def calls(session, season, *, main, now=None):
-    """``[(claim key, delivered key, telegram id, text)]`` still to be sent by this bot."""
+    """``[(claim key, tried key, telegram id, text)]`` still to be sent by this bot.
+
+    Both bots share the claim, so a person is called once. A bot that could not
+    deliver notes that it has tried and gives the claim back to the other one.
+    """
     from models import FranchiseDraftAlert
     now, row = now or datetime.utcnow(), waiting(session, season)
     if row is None:
@@ -206,11 +211,11 @@ def calls(session, season, *, main, now=None):
     found, seen = [], set()
     for team in A.franchises(session, season.id):
         for tg_id in D.owner_ids(team):
-            done = f'go:{row["at"]}:{tg_id}'
-            claim = done + (':m' if main else ':f')
-            if tg_id > 0 and tg_id not in seen and not {done, claim} & known:
+            claim = f'go:{row["at"]}:{tg_id}'
+            tried = claim + (':m' if main else ':f')
+            if tg_id > 0 and tg_id not in seen and not {claim, tried} & known:
                 seen.add(tg_id)
-                found.append((claim, done, tg_id, _call_text(session, season, team, order.get(team.id), left)))
+                found.append((claim, tried, tg_id, _call_text(session, season, team, order.get(team.id), left)))
     return found
 
 
@@ -227,21 +232,32 @@ def _mark(session, season_id, key):
         return False
 
 
+def _release(session, season_id, key):
+    from models import FranchiseDraftAlert
+    session.query(FranchiseDraftAlert).filter_by(season_id=season_id, key=key).delete(synchronize_session=False)
+    session.commit()
+
+
 async def send_calls(bot, session, season, *, now=None):
     """The franchise bot's part: whoever the main bot did not reach."""
     from telegram.error import RetryAfter
     from services import franchise_draft_alerts as alerts
-    sent = 0
-    for claim, done, tg_id, text in calls(session, season, main=False, now=now):
+    now, sent = now or datetime.utcnow(), 0
+    if alerts._wait_until.get(season.id, now) > now:
+        return 0
+    for claim, tried, tg_id, text in calls(session, season, main=False, now=now):
         if not _mark(session, season.id, claim):
             continue
         try:
             reached = await alerts._try(bot.send_message(chat_id=tg_id, text=text, parse_mode='HTML', reply_markup=_buttons(season)))
-        except RetryAfter:
+        except RetryAfter as exc:
+            _release(session, season.id, claim)
+            alerts._wait_until[season.id] = alerts._pause(exc, now)
             break
-        if reached:
-            _mark(session, season.id, done)
-            sent += 1
+        if not reached:
+            _mark(session, season.id, tried)
+            _release(session, season.id, claim)
+        sent += bool(reached)
     return sent
 
 
@@ -258,7 +274,7 @@ def _buttons(season):
 # ── The main bot ─────────────────────────────────────────────────────
 
 def _main_plan(now):
-    """Everything the main bot should send now: ``(season id, claim, done, person, text, buttons)``.
+    """Everything the main bot should send now: ``(season id, claim, tried, person, text, buttons)``.
 
     Besides the call for the start, it passes on the private draft alerts of
     people who have not started the franchise bot.
@@ -291,11 +307,11 @@ def _main_plan(now):
     return plan
 
 
-def _main_mark(season_id, key):
+def _main_note(work, season_id, key):
     from database import get_session
     session = get_session()
     try:
-        return _mark(session, season_id, key)
+        return work(session, season_id, key)
     finally:
         session.close()
 
@@ -304,15 +320,24 @@ async def main_bot_job(context):
     """Runs in the main bot. Never raises: a private message is only a courtesy."""
     from telegram.error import RetryAfter
     from services import franchise_draft_alerts as alerts
+    global _main_waits
+    now = datetime.utcnow()
+    if _main_waits and _main_waits > now:
+        return
     try:
-        for season_id, claim, done, tg_id, text, markup in await asyncio.to_thread(_main_plan, datetime.utcnow()):
-            if not await asyncio.to_thread(_main_mark, season_id, claim):
+        for season_id, claim, tried, tg_id, text, markup in await asyncio.to_thread(_main_plan, now):
+            if not await asyncio.to_thread(_main_note, _mark, season_id, claim):
                 continue
             try:
                 reached = await alerts._try(context.bot.send_message(chat_id=tg_id, text=text, parse_mode='HTML', reply_markup=markup))
-            except RetryAfter:
+            except RetryAfter as exc:
+                await asyncio.to_thread(_main_note, _release, season_id, claim)
+                _main_waits = alerts._pause(exc, now)
                 break
-            if reached and done:
-                await asyncio.to_thread(_main_mark, season_id, done)
+            # A turn alert has no second sender, and after a timeout it may have
+            # arrived: it keeps its claim. A call goes to the other bot.
+            if not reached and tried:
+                await asyncio.to_thread(_main_note, _mark, season_id, tried)
+                await asyncio.to_thread(_main_note, _release, season_id, claim)
     except Exception as exc:
         logger.warning('draft messages from the main bot failed (%s)', type(exc).__name__)

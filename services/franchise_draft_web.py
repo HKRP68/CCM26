@@ -44,6 +44,7 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
     from services.auction_webapp import integer, telegram_link
     manage=trusted_admin or D.is_draft_admin(db,actor)
     result['can_manage_draft']=manage
+    result['now']=datetime.utcnow().isoformat()+'Z'
     from services.admin_ids import is_bot_admin
     result['can_manage_admins']=trusted_admin or is_bot_admin(actor)
     if result['can_manage_admins']:

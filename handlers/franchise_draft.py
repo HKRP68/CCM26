@@ -518,7 +518,11 @@ async def command_handler(update, context):
         if command in ('dco', 'downer'):
             from services import franchise_draft_people as P
             people = P.seen(update)
-            if not await run_session(get_session, lambda db: P.first_to_answer(db, update.effective_chat, update.effective_message)):
+            def mine(db):
+                if command == 'dco' and P.tournament_draft_here(db, chat_id, raw):
+                    return False  # The main bot runs that draft and answers.
+                return P.first_to_answer(db, update.effective_chat, update.effective_message)
+            if not await run_session(get_session, mine):
                 return
         packet = await run_session(get_session, apply_command, commit=True)
     except (A.AuctionError, W.AccessError) as exc:

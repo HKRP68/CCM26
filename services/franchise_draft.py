@@ -238,11 +238,11 @@ def remove_draft_admin(session, actor, *, by_tg_id=None):
     return row
 
 
-def update_team_roles(session, season, team, *, owner_tg_id=None, co_owners=None, by_tg_id=None, said=None):
+def update_team_roles(session, season, team, *, owner_tg_id=None, co_owners=None, by_tg_id=None, said=None, draft=None):
     """Who may act for a team. Rules, squads and turns stay as they are, so this
     works at any time, also while the draft is live."""
     _manager(session, by_tg_id)
-    _claim(session, season)
+    _claim(session, season, draft)
     if season.status == A.STATUS_CANCELLED:
         raise AuctionError("This draft was cancelled.")
     if team.season_id != season.id:

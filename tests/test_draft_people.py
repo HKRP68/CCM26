@@ -108,3 +108,50 @@ def test_the_main_bot_answers_too_but_only_one_bot_acts(people, monkeypatch):
     assert people.say('/dco Team Two @rahul_k', number=900) and people.say('/dco Team Two @rahul_k', number=900, handler=main.dco_handler) is None
     assert people.co(people.two).count(RAHUL) == 1
     assert 'Only Draft Admins' in people.say('/dco Team One @rahul_k', actor=OWNER, handler=main.dco_handler)
+
+
+def test_a_tapped_name_is_taken_from_where_it_stands(people):
+    from telegram import MessageEntity, User as Person
+    people.one.name = 'John XI'
+    people.db.commit()
+    for text in ('/dco John XI John', '/dco 🏏 John XI John'):
+        event = update(ADMIN, text)
+        prefix = text[:text.rindex('John')].encode('utf-16-le')
+        event.effective_message.entities = [MessageEntity('text_mention', len(prefix) // 2, 4, user=Person(884620, 'John', False))]
+        verb, words, who, _number = P.parse(people.db, text.split(None, 1)[1], P.seen(event))
+        assert (verb, words.removeprefix('🏏 '), who) == ('add', 'John XI', [(884620, 'John')])
+
+
+def test_in_a_tournament_draft_group_both_bots_mean_the_same_draft(people, monkeypatch):
+    from handlers import draft as main
+    from models import PlayerDraft
+    monkeypatch.setattr(main, 'get_session', people.sessions)
+    own = PlayerDraft(name='Cup draft', chat_id=ELSEWHERE, status='live')
+    people.db.add(own)
+    people.db.commit()
+    assert people.say('/dco Team One @meera') is None               # the main bot answers for its own draft
+    people.say('/dco Team One @meera', handler=main.dco_handler)
+    assert MEERA not in people.co()
+    assert 'can now pick' in people.say(f'/dco #{people.season.id} Team One @meera')       # unless the franchise draft is named
+    people.say('/dco remove @meera', chat=CHAT)
+    own.status = 'completed'
+    people.db.commit()
+    assert 'can now pick' in people.say('/dco Team One @meera', handler=main.dco_handler)
+
+
+def test_two_admins_at_once_never_undo_each_other(people, monkeypatch):
+    real = P._change
+
+    def overtaken(db, season, draft, *rest):
+        monkeypatch.setattr(P, '_change', real)
+        # Another admin finishes between reading the team and changing it.
+        other = people.sessions()
+        P.run(other, ADMIN, CHAT, None, 'dco', f'Team One | {RAHUL}')
+        other.commit()
+        other.close()
+        return real(db, season, draft, *rest)
+    monkeypatch.setattr(P, '_change', overtaken)
+    people.db.commit()
+    assert 'draft changed' in people.say(f'/dco Team One | {MEERA}')
+    people.say(f'/dco Team One | {MEERA}')
+    assert {RAHUL, MEERA} <= set(people.co())

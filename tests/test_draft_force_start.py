@@ -168,6 +168,41 @@ def test_the_main_bot_calls_first_and_the_franchise_bot_covers_the_rest(room, bo
     assert len(bots.main(everyone)) == 3                            # a new countdown calls again
 
 
+def test_a_call_is_never_lost_or_doubled_when_telegram_is_slow(room, bots, monkeypatch):  # noqa: F811
+    from telegram.error import RetryAfter, TimedOut
+    monkeypatch.setattr(L, '_main_waits', None)
+    L.begin(room.db, room.season, 5, by_tg_id=ADMIN)
+    room.db.commit()
+    busy = Bot(OWNER, OTHER, PARTNER)
+    busy.error = RetryAfter(20)
+    assert bots.main(busy) == [] and L._main_waits > datetime.utcnow()
+    busy.error = None
+    assert bots.main(busy) == []                                    # Telegram asked for a break
+    monkeypatch.setattr(L, '_main_waits', None)
+
+    class Slow(Bot):
+        """While this bot is busy with the first owner, the other bot takes over."""
+        async def send_message(self, chat_id, text, **kwargs):
+            if not self.sent and not self.error:
+                self.error = TimedOut()
+                others.append(await L.send_calls(second, room.db, room.season, now=datetime.utcnow() + timedelta(seconds=40)))
+            await super().send_message(chat_id, text, **kwargs)
+    second, others = Bot(OWNER, OTHER, PARTNER), []
+    assert bots.main(Slow(OWNER, OTHER, PARTNER)) == []
+    late = bots.franchise(second, 60)
+    assert others == [2] and sorted(who for who, _ in late) == sorted([OWNER, OTHER, PARTNER])
+    assert bots.main(busy) == [] and bots.franchise(second, 70) == []
+
+
+def test_the_last_minute_call_also_comes_in_a_two_minute_countdown(room):  # noqa: F811
+    L.begin(room.db, room.season, 2, by_tg_id=ADMIN)
+    room.db.commit()
+    tick(room, 30)
+    assert not said(room, 'fd_countdown_last')
+    tick(room, 65)
+    assert len(said(room, 'fd_countdown_last')) == 1
+
+
 def test_the_main_bot_passes_on_alerts_the_franchise_bot_cannot_deliver(room, bots):  # noqa: F811
     PS.close(room.db, room.season, actor=ADMIN)
     room.D.set_order(room.db, room.season, [room.one.id, room.two.id])

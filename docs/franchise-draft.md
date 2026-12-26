@@ -72,7 +72,8 @@ to the person's message, and work from any chat (the main bot answers `/dco`
 too), at any time, also while the draft is live. `/dco Team @user` **adds**;
 `/dco remove @user` takes out; `/dco Team | clear` empties; `/dco` lists every
 team. In a chat without its own draft the open one is used; with several open
-drafts add `#ID`. A username is known once its owner has used the main bot.
+drafts add `#ID`. In a group with an unfinished tournament draft of the main bot,
+`/dco` means that draft unless `#ID` is given. A username is known once its owner has used the main bot.
 
 Role, rating and purse edits require setup or pause. Role and
 rating commands replace their table; `clear` removes it. `/dpurse` without an

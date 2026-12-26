@@ -22,7 +22,7 @@ USAGE = ('Add: <code>/dco Team @user</code>\nRemove: <code>/dco remove @user</co
 class Seen:
     """People Telegram itself identified in the message."""
     replied: tuple = None                         # (id, name)
-    tapped: list = field(default_factory=list)    # (id, name, the words that were tapped)
+    tapped: list = field(default_factory=list)    # (id, name, the words that were tapped, how often they stand before that)
     handles: dict = field(default_factory=dict)   # username -> (id, name)
 
 
@@ -39,11 +39,16 @@ def seen(update):
     people = [getattr(update, 'effective_user', None), author]
     if author is not None and not getattr(author, 'is_bot', False):
         found.replied = (int(author.id), _called(author))
+    # Telegram counts UTF-16 units.
+    units = (getattr(message, 'text', None) or '').encode('utf-16-le')
     for entity in getattr(message, 'entities', None) or ():
         user = getattr(entity, 'user', None)
         if user is not None and not getattr(user, 'is_bot', False):
             people.append(user)
-            found.tapped.append((int(user.id), _called(user), message.parse_entity(entity)))
+            start, end = entity.offset * 2, (entity.offset + entity.length) * 2
+            words = ' '.join(units[start:end].decode('utf-16-le').split())
+            before = ' '.join(units[:start].decode('utf-16-le').split()[1:])       # without the command itself
+            found.tapped.append((int(user.id), _called(user), words, before.count(words) if words else 0))
     for user in people:
         if getattr(user, 'username', None) and not getattr(user, 'is_bot', False):
             found.handles[user.username.casefold()] = (int(user.id), _called(user))
@@ -90,10 +95,14 @@ def parse(db, raw, known):
     number = re.search(r'\s#(\d{1,9})(?=\s)', text)
     if number:
         text = text[:number.start()] + ' ' + text[number.end():]
-    for tg_id, name, words in known.tapped:
-        if words in text:
-            people.append((tg_id, name))
-            text = text.replace(words, ' ', 1)
+    if known.tapped:
+        text = ' ' + ' '.join(text.split()) + ' '
+    # The last one first, so that the earlier ones keep their place.
+    for tg_id, name, words, earlier in reversed(known.tapped):
+        places = [match.start() for match in re.finditer(re.escape(words), text)] if words else []
+        if earlier < len(places):
+            people.insert(0, (tg_id, name))
+            text = text[:places[earlier]] + ' ' + text[places[earlier] + len(words):]
     left, bar, right = text.partition('|')
     # After a bar every number is a person. Before it, or without one, a short number can be a team.
     digits = re.compile(r'(?<![\w@])\d{5,16}(?!\w)')
@@ -193,8 +202,15 @@ def run(db, actor, chat_id, selected, command, raw, known=None):
     D.require_draft_admin(db, actor)
     verb, words, people, number = parse(db, raw, known or Seen())
     season = find_season(db, chat_id, selected, number, words)
+    # The draft's revision first, then the teams: whoever changes a team after
+    # this makes the claim fail instead of being overwritten. The claim compares
+    # with this very row, so it is handed on (the session alone would drop it).
+    draft = D._draft(db, season)
+    db.refresh(draft)
+    for team in A.franchises(db, season.id):
+        db.refresh(team)
     if command == 'downer':
-        return season, _owner(db, season, actor, words, people)
+        return season, _owner(db, season, draft, actor, words, people)
     if not words and not people:
         if verb != ADD:
             raise A.AuctionError('Name the team, for example: /dco Team | clear' if verb == CLEAR else 'Say who to remove: /dco remove @user')
@@ -210,10 +226,10 @@ def run(db, actor, chat_id, selected, command, raw, known=None):
         raise A.AuctionError('Name the team too: /dco Team @user')
     if not people and verb != CLEAR:
         return season, f'🏷 <b>{escape(teams[0].name)}</b>\n{_roster(db, teams[0])}\n\n{USAGE}'
-    return season, '\n\n'.join(_change(db, season, team, verb, people, actor) for team in teams)
+    return season, '\n\n'.join(_change(db, season, draft, team, verb, people, actor) for team in teams)
 
 
-def _change(db, season, team, verb, people, actor):
+def _change(db, season, draft, team, verb, people, actor):
     before, notes = A.co_owner_ids(team), []
     if verb == CLEAR:
         after, moved = [], [(uid, None) for uid in before]
@@ -236,14 +252,14 @@ def _change(db, season, team, verb, people, actor):
     if moved:
         who = ', '.join(_tag(db, uid, name) for uid, name in moved)
         said = f'➕ {who} can now pick and trade for this team.' if verb == ADD else f'➖ {who} can no longer act for this team.'
-        D.update_team_roles(db, season, team, co_owners=after, by_tg_id=actor, said=said)
+        D.update_team_roles(db, season, team, co_owners=after, by_tg_id=actor, said=said, draft=draft)
         head = f'✅ <b>{escape(team.name)}</b>\n{said}'
     else:
         head = f'🏷 <b>{escape(team.name)}</b>\nNothing to change.'
     return '\n'.join([head, _roster(db, team), *notes, *_published(season)])
 
 
-def _owner(db, season, actor, words, people):
+def _owner(db, season, draft, actor, words, people):
     if not words or len(people) != 1:
         raise A.AuctionError('Name one team and one person: /downer Team @user')
     team, (uid, name) = find_team(db, season, words), people[0]
@@ -251,13 +267,26 @@ def _owner(db, season, actor, words, people):
     if uid == old:
         raise A.AuctionError(f'{name} already owns {team.name}.')
     D.update_team_roles(db, season, team, owner_tg_id=uid, co_owners=[i for i in A.co_owner_ids(team) if i != uid], by_tg_id=actor,
-                        said=f'👤 {_tag(db, uid, name)} is the new owner.')
+                        said=f'👤 {_tag(db, uid, name)} is the new owner.', draft=draft)
     keep = f'\nThe previous owner is out. To keep them as co-owner: <code>/dco {escape(team.name)} | {old}</code>' if old else ''
     return '\n'.join([f'✅ <b>{escape(team.name)}</b>', _roster(db, team) + keep, *_published(season)])
 
 
 def _published(season):
     return ['ℹ️ These squads are already published, so the tournament keeps its own owners.'] if season.published_at else []
+
+
+def tournament_draft_here(db, chat_id, raw):
+    """The main bot's own unfinished draft of this group, which then owns ``/dco``.
+
+    Both bots ask this, so they never change two different drafts. A group with
+    an open franchise draft, or a ``#number``, always means the franchise draft.
+    """
+    from services import draft_service as ds
+    draft = ds.draft_for_chat(db, chat_id)
+    if draft is None or draft.status in (ds.STATUS_COMPLETED, ds.STATUS_CANCELLED) or re.search(r'(^|\s)#\d', raw or ''):
+        return None
+    return None if any(s.chat_id == chat_id and s.status in OPEN for s in _drafts(db)) else draft
 
 
 def first_to_answer(db, chat, message):
