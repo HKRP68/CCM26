@@ -86,6 +86,8 @@ def _readiness(db,season):
     draft=D.get_draft(db,season)
     errors=[]
     teams=A.franchises(db,season.id)
+    from services import franchise_draft_preseason as PS
+    if PS.active(db,season):errors.append('Close the trade and retention window first.')
     if not season.chat_id:errors.append('Bind a Telegram draft group.')
     if len(teams)<2 and not (draft.started_at and len(teams)==1):errors.append('Add at least two franchises.')
     for team in teams:
@@ -244,6 +246,8 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
                 setattr(team,key,value[:limit] or None)
         A.set_team_managers(db,team,ids(payload.get('managers')))
     elif kind=='removeteam':
+        from services import franchise_draft_preseason as PS
+        if PS.active(db,season):raise A.AuctionError('Close the trade and retention window before removing a franchise.')
         from services.auction_webapp import integer
         team=db.get(AuctionFranchise,integer(payload.get('team_id'),'Franchise ID',1))
         if team is None or team.season_id!=season.id:raise A.AuctionError('Choose a franchise from this draft.')
@@ -277,7 +281,18 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
         elif kind=='cancel':
             if payload.get('name')!=season.name:raise A.AuctionError('Type the draft name to cancel it.')
             A.cancel(db,season,by_tg_id=actor)
+        elif kind in ('preseason_setup','preseason_prices','preseason_close'):
+            from services import franchise_draft_preseason as PS
+            if kind=='preseason_setup':
+                try:
+                    recent=int(payload['recent_id']);overall=[int(x) for x in re.split(r'[,\s]+',payload['overall_ids'].strip()) if x];extra=[int(x) for x in re.split(r'[,\s]+',str(payload.get('extra_ids','')).strip()) if x]
+                except (ValueError,TypeError,KeyError):raise A.AuctionError('Enter the previous tournament ID and historical completed tournament IDs.') from None
+                PS.configure(db,season,recent_id=recent,overall_ids=overall,extra_ids=extra,actor=audit_actor)
+            elif kind=='preseason_prices':PS.price_pool(db,season,actor=audit_actor)
+            else:PS.close(db,season,actor=audit_actor)
         elif kind=='retention':
+            from services import franchise_draft_preseason as PS
+            if PS.settings(db,season):raise A.AuctionError('This draft uses the preset rating-band retention policy.')
             if D.started(db,season):raise A.AuctionError('Configure retention before the draft starts.')
             cap=int(payload['maximum'])
             if not 0<=cap<=draft.rounds:raise A.AuctionError('Retention maximum must fit the squad limit.')
@@ -290,6 +305,13 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             if D.started(db,season):raise A.AuctionError('Retain contracts before starting the draft.')
             team=db.get(AuctionFranchise,int(payload['team_id']))
             if team is None or team.season_id!=season.id:raise A.AuctionError('That team belongs to another season.')
+            from services import franchise_draft_preseason as PS
+            if PS.settings(db,season):
+                lot=D.find_player(db,season,payload['player'])
+                price=PS.retention_quote(db,season,team,lot)
+                if D.parse_money(payload['price'])!=price:raise A.AuctionError('Use the exact performance retention quote.')
+                PS.retain(db,season,team,lot,actor=audit_actor)
+                db.flush();return
             maximum=D._loads(draft.settings_json,{}).get('retention_max',0)
             if team.retained_count>=maximum:raise A.AuctionError('Configure /dretention before keeping this contract.')
             lot=D.find_player(db,season,payload['player'])
@@ -312,6 +334,10 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             lot=D.find_player(db,season,payload['player'],available_only=False)
             if team is None or team.season_id!=season.id or lot.sold_to_id!=team.id or lot.acquisition!=A.ACQ_RETAINED:
                 raise A.AuctionError('Choose a contract retained by this franchise in this season.')
+            from services import franchise_draft_preseason as PS
+            if PS.settings(db,season):
+                PS.release(db,season,team,lot,actor=audit_actor)
+                db.flush();return
             refund=int(lot.sold_price_lakh)
             team.purse_remaining_lakh+=refund
             team.squad_size-=1;team.retained_count-=1
@@ -334,6 +360,10 @@ def perform(db,season,actor,kind,payload,reason,*,trusted_admin=False):
             if D.started(db,season) and not reason:raise A.AuctionError('Future availability changes require a reason while paused.')
             for identifier in re.split(r'[,\s]+',payload['text'].strip()):
                 lot=D.find_player(db,season,identifier)
+                from services import franchise_draft_preseason as PS
+                policy=PS.settings(db,season)
+                if policy and policy.get('open') and str(lot.player_id) in policy['rights']:
+                    raise A.AuctionError('A previous-squad right cannot be withdrawn while the retention window is open.')
                 lot.status=A.LOT_UNSOLD
         elif kind=='purse':
             from services import auction_management as M
@@ -386,7 +416,7 @@ def prepare(db,season,actor,kind,payload,reason='',*,trusted_admin=False):
         after=summary(db,season)
         prices=[]
         requested_ids=[]
-        if kind in ('prices','custom'):
+        if kind in ('prices','custom','preseason_setup','preseason_prices'):
             draft=D.get_draft(db,season)
             ratings=D._loads(draft.rating_prices_json,{})
             for lot in D._available(db,season):
@@ -428,6 +458,10 @@ def answer(db,season,actor,token,*,accept,trusted_admin=False):
     if changed!=1:raise A.AuctionError('This configuration preview was already answered.')
     if accept:
         perform(db,season,actor,row.kind,D._loads(row.payload_json,{}),row.reason or '',trusted_admin=trusted_admin)
+        if row.kind in ('preseason_setup','preseason_prices'):
+            expected={p['player_id']:p['price'] for p in D._loads(row.preview_json,{})['prices']}
+            actual={p.player_id:D.price_for(db,season,p) for p in D._available(db,season)}
+            if expected!=actual:raise A.AuctionError('The source pool or stats changed since preview. Generate a fresh preview.')
         label='Website administrator' if trusted_admin else str(actor)
         D._event(db,season,'fd_admin_action',f'🛡 <b>Draft {D._e(row.kind)} confirmed</b>\n'
             f'Reason: {D._e(row.reason or "Setup configuration")}\nAdministrator: <code>{label}</code>',

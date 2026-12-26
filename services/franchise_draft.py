@@ -926,6 +926,9 @@ def start(session, season, *, by_tg_id=None, now=None, resume_only=False, _audit
     draft = _claim(session, season, draft)
     if season.status not in allowed:
         raise AuctionError("The draft state changed. Open its latest board.")
+    from services import franchise_draft_preseason as PS
+    if PS.active(session,season):
+        raise AuctionError("Close the trade and retention window before starting the draft.")
     _invariants(season, draft)
     teams = _ordered_teams(session, season)
     if len(teams) < 2 and not (draft.started_at and len(teams)==1):

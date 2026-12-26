@@ -1,3 +1,15 @@
+## 2026-12-26 — S7 performance draft / one preseason window (DEVELOPMENT BRANCH; not deployed)
+
+**Completed:** opt-in performance pricing (retrieved November formula), previous-squad rights, 2/2/2 paid retention bands plus one free <=85 slot, owner-proposed and recipient-approved unsigned 1-for-1 rights swaps, close-window gate, audited confirmation flows, website/miniapp Trade & Retain screen. Prior auction and other draft modes remain unchanged. No catalogue modifications.
+
+**Modified files:** services/franchise_draft_pricing.py (pure role scoring and quote), services/franchise_draft_preseason.py (policy, rights, trade/retention, pricing snapshots), services/franchise_draft.py (launch guard), services/franchise_draft_admin.py (preview/apply, source guards), services/franchise_draft_web.py (authenticated owner/admin API), services/franchise_draft_rich.py (preview text), static/js/franchise_draft.js (workspace), tests/test_franchise_draft_pricing.py and tests/test_franchise_draft_preseason.py, docs/franchise-draft-preseason.md (operator instructions, IDs).
+
+**Neon review:** isolated branch cmu-s7-draft-review created from production; existing season 30 configured on that branch only (461 cards, 289 previous squad rights, 40 recommended additions, 15 untouched 120 Cr purses, 20 slots, S6 role minima and <=83 rule). Production season 30 still has 0 lots, config revision 3; no production writes. Original 421 S6 auction cards plus 40 exact active catalogue cards. A mock allocation of 15 squads of 20 satisfied role and low-rating minima and individual 120 Cr ceilings. No actual selections made.
+
+**Tests:** baseline on fetched unchanged source: python -m py_compile services/franchise_draft{,_admin,_web,_rich}.py and node --check static/js/franchise_draft.js passed. After: python -m unittest discover -s tests -p test_franchise_draft_pricing.py (6 passed); py_compile modified Python files and integration test, node --check modified JS passed. SQL seed transaction on isolated branch passed. Full pytest/SQLAlchemy integration and browser runtime tests could not run in this connector-only workspace (pytest and SQLAlchemy absent, direct GitHub clone blocked by TLS, partial source only). New integration tests are included for CI; no claim of full regression coverage.
+
+**Pending / exact next step:** review CI and run new integration tests plus existing franchise draft/site/auction tests in a full checkout; test the actual website on a review deployment. Owner approves merge/deploy. In production S7 workspace use Trade & Retain → Prepare performance-priced draft, recent tournament 18, main tournament IDs 8,10,13,15,16,18 and the 40 catalogue IDs in docs; confirm the preview; bind the correct Telegram group. Keep the preseason open until owners finish, close with explicit confirmation, then start. Never apply the review branch to production wholesale.
+
 ## 2026-12-25 — PR #692: review findings fixed (COMPLETE on the branch, not on `main`)
 
 **Asked for:** watch the pull request and fix what reviewers find. Codex and CodeRabbit left 15 comments on d258a71 (13 different points). All were valid and all are fixed.
