@@ -1,3 +1,13 @@
+## 2026-12-26 — S7 statistics evidence (in progress)
+
+**Completed:** named catch/drop leaderboards were already present on main. Added match-time card ratings and hands, first batting entry positions (no guessed partial-resume positions), legal delivery/over counters, actual recorded engine sledges, Impact Player usage, manager and venue context, saved toss, and POTM roster ID to the existing tournament scorecard evidence. No scoring/RNG changes.
+
+**Files:** `services/record_telemetry.py`, `services/live_batting.py`, `services/cipl_match.py`, `services/tournament_service.py`, new `services/tournament_stats_evidence.py`, `tests/test_tournament_stats_evidence.py`.
+
+**Baseline:** installed requirements with `python -m pip install --ignore-installed blinker -r requirements.txt pytest 'pytest-asyncio<1'`. Set `DATABASE_URL=sqlite:///:memory:`; ran each of `test_record_telemetry` (9), `test_cipl_drama` (37), `test_cipl_impact_player` (37), `test_statstour_fielding` (3), `test_qualification_forecast` (12), `test_qualification_race` (11), `test_tournament_rounds_and_sim` (58) with `python -m pytest -q --asyncio-mode=auto tests/<file>.py`, all passed. Post-change these telemetry/drama/impact/fielding/tournament suites passed; new evidence tests 4 passed after fixing current-innings attribution. No new known failures so far.
+
+**Pending / exact next step:** persist post-result qualification inputs, expose read-only evidence leaderboards in Stats HQ and test. Fair Play needs an agreed rule from documented infractions, not fictional punishments. Do not backfill unknown legacy evidence or change production DB.
+
 ## 2026-12-26 — Less waiting, channel graphics, retention places that move down (COMPLETE on the branch, not on `main`)
 
 **Asked for:** an "I'm done" button, a limit on skips, a shorter timer in later rounds; Stats HQ posts draft graphics (round summary, team summary, other important moments) in the main channel; a team without 93–96 retentions may keep an extra 90–92 player. One pull request with everything.

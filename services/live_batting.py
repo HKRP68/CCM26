@@ -122,6 +122,13 @@ def arrive(state, player):
     row = _row(state, player["roster_id"])
     row.pop("retired", None)
     row["batted"] = True
+    from services.record_telemetry import register_arrivals
+    # The first snapshot normally seeds both openers; an arrival before the
+    # first ball must also preserve the other selected crease player.
+    order = state.get("batting_order") or []
+    indices = sorted({i for i in (state.get("striker_idx"), state.get("non_striker_idx"))
+                      if isinstance(i, int) and 0 <= i < len(order)})
+    register_arrivals(state, [order[i] for i in indices] or [player])
 
 
 def _record(state, kind, text, **fields):
