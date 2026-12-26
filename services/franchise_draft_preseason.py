@@ -38,22 +38,28 @@ def closes_at(cfg):
 
 
 def swaps(cfg):
-    """Whether an unused place in the top rating band can go to the band below."""
+    """Whether an unused paid place can go to a lower-rated player."""
     return (cfg or {}).get('spare_top',True) is not False
+
+
+def paid_bands(cfg):
+    """The bands that share their places; the free one stands alone."""
+    return [band for band in cfg['bands'] if band[1]>85]
 
 
 def places(cfg,ratings):
     """How many players each band may hold, given the ``ratings`` already retained.
 
-    The top two bands share their places downwards: every 93–96 place a team
-    leaves empty may hold another 90–92 player, never the other way round.
+    Paid places only move down: an unused 93–96 place may hold a 90–92 or an
+    86–89 player, an unused 90–92 place an 86–89 player. So the players of a
+    band and all bands above it never outnumber the places of those bands.
     """
     limits=[band[2] for band in cfg['bands']]
-    if swaps(cfg) and len(limits)>1:
-        held=[sum(lo<=r<=hi for r in ratings) for lo,hi,_most in cfg['bands'][:2]]
-        top,below=limits[:2]
-        limits[0]=top-min(top,max(0,held[1]-below))
-        limits[1]=below+max(0,top-held[0])
+    paid=paid_bands(cfg)
+    if not swaps(cfg):return limits
+    held=[sum(lo<=r<=hi for r in ratings) for lo,hi,_most in paid]
+    for i in range(len(paid)):
+        limits[i]=max(0,min(sum(limit[2] for limit in paid[:j+1])-sum(held[:j+1])+held[i] for j in range(i,len(paid))))
     return limits
 
 
@@ -65,10 +71,10 @@ def set_swaps(db,season,on,*,actor=None):
     if D.started(db,season):raise A.AuctionError('The draft has started; retention rules cannot change.')
     cfg['spare_top']=bool(on)
     _write(db,season,cfg)
-    top,below=(f'{lo}–{hi}' for lo,hi,_most in cfg['bands'][:2])
     D._event(db,season,'fd_retention_rule','📌 <b>Retention rule changed</b>\n'
-        +(f'A team that does not use a {top} place can retain one more {below} player instead.' if on
-          else f'Unused {top} places can no longer be used for {below} players. Players already retained stay.'),by_tg_id=actor)
+        +('A team can use an empty higher place for a lower-rated player: '
+          +'; '.join(f'{lo}–{hi} for '+' or '.join(f'{a}–{b}' for a,b,_n in paid_bands(cfg)[i+1:]) for i,(lo,hi,_most) in enumerate(paid_bands(cfg)[:-1]))+'.' if on
+          else 'An empty place can no longer be used for a lower-rated player. Players already retained stay.'),by_tg_id=actor)
 
 
 def _write(db,season,cfg):
@@ -238,8 +244,7 @@ def retention_quote(db,season,team,lot):
     limit=places(cfg,ratings)[index]
     if len(ratings)>=sum(x[2] for x in cfg['bands']) or sum(band[0]<=r<=band[1] for r in ratings)>=limit:
         if limit<band[2]:
-            below=cfg['bands'][1]
-            raise A.AuctionError(f'A {band[0]}–{band[1]} place was used for an extra {below[0]}–{below[1]} player. Release one of those first.')
+            raise A.AuctionError(f'Places for {band[0]}–{band[1]} players are used by lower-rated players. Release one of those first.')
         raise A.AuctionError('This retention rating band is full.')
     return 0 if band[1]<=85 else D.price_for(db,season,lot)
 

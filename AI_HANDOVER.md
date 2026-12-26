@@ -8,6 +8,8 @@
 
 **Tests:** baseline on the prior PR branch: `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/test_stats_hub.py tests/test_stats_commands.py tests/test_stats_archive.py` — 69 passed (bare pytest script failed import discovery, use python -m pytest). After implementation, same plus `tests/test_stats_hub_evidence.py tests/test_tournament_stats_evidence.py tests/test_qualification_history.py tests/test_statstour_fielding.py --disable-warnings` — 84 passed; final focused new API, command links, and JS interaction suite — 7 passed. Node UI harness exercises all categories, rating, fixture/model controls, dependency selection and team change. `git diff --check` clean. Attempted Chromium/Playwright on 390px mobile viewport, but system executable symlink target /opt/codex/browsers/chromium is absent, so no real-browser visual/mobile or live Telegram test. Tests use synthetic SQLite evidence only.
 
+**Branch sync:** main advanced to 6b5b5b0 (#698, unrelated franchise draft). Merged it into the development branch, resolving only the handover prepend by retaining both sections. Post-sync focused evidence/command/JS and franchise retention tests: 15 passed.
+
 **Pending / next step:** review PR #697, then with owner approval merge and deploy main bot/site (normal schema initialization creates qualification snapshot table) before redeploying dedicated Stats HQ. Verify Stats → Advanced from a league and direct tournament, report-specific private/group deep links, mobile layout and new S7 evidence after a real match. Historical gaps, archive-only tournaments and Fair Play award rubric remain limitations of the previous evidence implementation. No production DB changes, merge or deployment performed.
 
 ## 2026-12-26 — S7 statistics evidence (COMPLETE on development branch; not deployed)
@@ -23,6 +25,20 @@
 **Pending / owner decision:** Fair Play is a documented verified-discipline board, not an automatic award; approve a rubric before declaring an official winner. S6 cannot recover unknown drop fielder, fights, or historic qualification estimates. Later-spell evidence for The Hundred is intentionally unavailable. Qualification history is attached to existing tournaments; archive/deletion integration is not included. No production changes were made.
 
 **Exact next step:** review and merge PR, deploy main bot/site (normal create_all creates the new table), then Stats HQ; test one S7 fixture and `/tourevidence coverage`, `/tourevidence qual` after the worker runs. See `docs/tournament-evidence.md`.
+
+## 2026-12-26 — Empty paid retention places move all the way down (COMPLETE on the branch, not on `main`)
+
+**Asked for:** 86–89 players may also use an unused 90–96 place, and "something better". The branch was restarted from `main` after #696 was merged.
+
+**Completed:** `services/franchise_draft_preseason.py` `places()`: the paid bands share places downwards (at most 2 for 93–96, 4 for 90–96, 6 for 86–96); the free place is separate. Same switch as before (`spare_top`, admin action `retentionswap`, now called "Empty retention places"). `static/js/draft_room.js`: `placesIn` repeats the sum, new `placeStrip` shows all seven places with the rating in each, on Retain and Previous squad; price moved under the name so names fit on small phones. `static/js/franchise_draft.js` `roomIn`; `static/css/draft_room.css`; assets `draft_room` `v=7`, `draft-controls-v8`. Docs: `docs/franchise-draft-preseason.md`.
+
+**Pending:** nothing. Not tried in real Telegram.
+
+**Tests:** `tests/test_draft_retention_swap.py`: 8 passed; it compares the rule with every squad of up to 3/5/7 players and with both pages. 50 draft, franchise and auction Mini App files, each alone: only the pre-existing `test_franchise_auction` and `test_franchise_command_migration` failures, plus `test_cdraft::…backstop…`, which needs a machine that has been up for ten minutes (see the full-squads section). Looked at in Chromium at 360, 320 and 900 px.
+
+**Known bugs:** the pre-existing failures listed in the next section.
+
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot.
 
 ## 2026-12-26 — Less waiting, channel graphics, retention places that move down (COMPLETE on the branch, not on `main`)
 

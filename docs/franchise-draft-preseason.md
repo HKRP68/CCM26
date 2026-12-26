@@ -33,12 +33,13 @@ their existing behavior.
 | 85 or lower | 1 | Free |
 | 97+ | 0 | Draft only |
 
-**Unused 93–96 places move down.** Each 93–96 place a team leaves empty can
-hold one more 90–92 player. One 94 allows three 90–92 players; no 93–96 player
-at all allows four. The two groups together never exceed four, and a place used
-this way is free again after releasing the extra player. Places never move up,
-and 86–89 and the free place are unchanged. **Trade & Retain → Unused 93–96
-places** on the website switches this off or on until the draft starts. It is on
+**Empty paid places move down.** A 93–96 place a team leaves empty can hold a
+90–92 or an 86–89 player, and an empty 90–92 place an 86–89 player. So a team
+always has six paid places: at most two of them for 93–96, at most four for
+90–96 together. One 94 and one 91 leave four places for 86–89. Places never move
+up, and the free place stays separate. Releasing a player frees the place again.
+The Draft Room shows every place with the player in it. **Trade & Retain → Empty
+retention places** on the website switches this off or on until the draft starts. It is on
 by default, also for a window that is already open.
 
 Owners/co-owners can choose an exact previous right, preview its price, retain,
