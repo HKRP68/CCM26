@@ -174,7 +174,10 @@ def summarize(cards, category, *, rating_limit=85):
                 if not lines_for_side or tid is None:
                     continue
                 has_evidence = True
-                add("manager", str(tg), manager.get("manager") or f"Manager #{tg}", matches=1,
+                label = str(manager.get("manager") or "").strip()
+                if not label or label.lstrip("@").isdigit():
+                    label = f"Unnamed manager ({manager.get('team') or 'Team'})"
+                add("manager", str(tg), label, matches=1,
                     wins=int(tid == match.winner_team_id),
                     runs=sum(int(line.get("bat_runs") or 0) for line in lines_for_side),
                     wickets=sum(int(line.get("bowl_wickets") or 0) for line in lines_for_side))

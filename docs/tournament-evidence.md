@@ -24,7 +24,27 @@ The private slash menu was already full.
 | `coverage` | How many eligible completed played matches have specific evidence. |
 
 The already existing `/fieldingstats` boards cover named catches, drops, catch
-percentage, luckiest batter/bowler and costliest drop. Those are not duplicated.
+percentage, luckiest batter/bowler and costliest drop. Stats HQ reuses those
+calculations rather than implementing a second fielding engine.
+
+## Dedicated Stats HQ Mini App
+
+Open a tournament or a league's selected season, then **Stats → Advanced**
+(league Stats has an **Advanced Stats** button). All 15 evidence categories
+above plus the existing fielding boards are available. The read-only
+`GET /api/t/<id>/evidence?category=...` uses the same evidence aggregators as
+the bot and only serves visible tournaments. The displayed season is the
+selected tournament, not an all-seasons aggregate. For deleted/archived
+tournaments without scorecards there is no Advanced Stats link.
+
+Use the report selector to change categories, select a maximum rating
+(1–100), view neutral/strength forecasts at a recorded fixture, or choose a
+team and up to 11 players and a runs threshold (0–999). Unknown data stays
+unknown; a did-not-bat never matches a dependency filter. Private account IDs
+and raw forecast inputs are not sent to browsers. If a manager's name was not
+recorded, the board identifies the manager as unnamed, not by Telegram ID.
+The dedicated bot's `/tourevidence` command links to the corresponding
+Mini App report. The main bot still records the evidence.
 
 ## Evidence storage
 

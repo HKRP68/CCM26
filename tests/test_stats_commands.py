@@ -155,6 +155,10 @@ class CommandTests(BotCase):
         sent = await self.say(f"/tourevidence #{self.tour_id} coverage")
         self.assertIn("Evidence:", self.words(sent))
         self.assertIn("Batting Positions", self.words(sent))
+        button = sent[-1][1]["reply_markup"].inline_keyboard[0][0]
+        self.assertIn(f"/t/{self.tour_id}/stats/evidence/coverage", button.web_app.url)
+        group = await self.say(f"/tourevidence@HQBot #{self.tour_id} overs", GROUP)
+        self.assertIn(f"t{self.tour_id}-stats-evidence-overs", group[-1][1]["reply_markup"].inline_keyboard[0][0].url)
         self.assertIn("qualification forecast", self.words(await self.say("/tourevidence")).lower())
 
     async def test_nothing_is_ever_saved(self):

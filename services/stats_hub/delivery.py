@@ -46,6 +46,12 @@ def pictures(tournament_id=None, *, drawn=None, button=None, draw=True):
         _ABOUT.reset(token)
 
 
+def current_button():
+    """Explicit Mini App link for plain-text handlers; absent in the main bot."""
+    about = _ABOUT.get()
+    return about[2] if about else None
+
+
 def _blocks_of(data):
     """The answer as blocks, whichever way the card was written."""
     rich = data.get("rich_message") or {}

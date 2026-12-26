@@ -7,7 +7,7 @@ from collections import Counter
 from database import get_session
 from services import qualification_history as Q, tournament_stats_evidence as E
 from services import tournament_service as TS
-from services.stats_hub import book
+from services.stats_hub import book, evidence
 
 logger = logging.getLogger(__name__)
 HELP = (
@@ -30,8 +30,7 @@ HELP = (
     "coverage — recorded vs unknown data\n\n"
     "Use /fieldingstats for catches, drops, catch rate and costliest drop."
 )
-BOARD = {"positions", "impact", "fights", "rating", "gender", "hands", "overs",
-         "firstball", "toss", "manager", "coverage"}
+BOARD = evidence.BOARD
 
 
 def _pick(session, selector):
@@ -45,19 +44,6 @@ def _pick(session, selector):
             f"#{t.id} {t.name}" for t in running))
     from models import Tournament
     return book.visible_query(session).order_by(Tournament.id.desc()).first()
-
-
-def _cards(session, tour, category):
-    from models import TournamentMatch
-    eligible = session.query(TournamentMatch.id, TournamentMatch.match_id).filter(
-        TournamentMatch.tournament_id == tour.id, TournamentMatch.status == "completed",
-        TournamentMatch.is_simulated.is_(False),
-        (TournamentMatch.result_type != "no_result") | TournamentMatch.result_type.is_(None)).all()
-    duplicates = Counter(m.match_id for m in eligible if m.match_id is not None)
-    ids = {m.id for m in eligible if m.match_id is None or duplicates[m.match_id] == 1}
-    full = category in ("coverage", "overs", "hands", "firstball")
-    return ((m, lines) for m, lines in TS.match_scorecards(session, tour.id, short=not full)
-            if m.id in ids and lines), len(eligible)
 
 
 def render_board(data, category, total):
@@ -139,7 +125,6 @@ def render_board(data, category, total):
 
 
 def _qual(session, tour, category, argument):
-    from models import TournamentQualificationSnapshot as Snapshot
     if category == "qualmin":
         model = argument or "neutral"
         if model not in ("neutral", "strength"):
@@ -154,12 +139,9 @@ def _qual(session, tour, category, argument):
             lines.append("No computed snapshots with a published receiving stage yet.")
         lines.append("Forecast estimates, not NRR probabilities; 0% sampled is not proof of elimination.")
         return "\n".join(lines)
-    query = session.query(Snapshot).filter_by(tournament_id=tour.id)
-    if argument:
-        if not argument.isdigit():
-            raise ValueError("Supply the numeric tournament fixture ID.")
-        query = query.filter_by(fixture_id=int(argument))
-    snap = query.order_by(Snapshot.id.desc()).first()
+    if argument and not argument.isdigit():
+        raise ValueError("Supply the numeric tournament fixture ID.")
+    snap = evidence.qualification_snapshot(session, tour, int(argument) if argument else None)
     if not snap:
         return "No captured forecast for this fixture/tournament. Historic odds are not invented."
     if snap.computed_at is None:
@@ -178,24 +160,12 @@ def _qual(session, tour, category, argument):
 
 
 def _fairplay(session, tour):
-    from models import TournamentStrictDay, TournamentTeam
-    rows = session.query(TournamentStrictDay).filter_by(tournament_id=tour.id).all()
+    rows = evidence.fairplay_rows(session, tour)
     if not rows:
         return "No recorded daily discipline obligations. No automatic Fair Play award can be inferred."
-    by_team = {}
-    for row in rows:
-        counts = by_team.setdefault(row.team_id, Counter())
-        if row.status == "missed" and row.decided_at is not None:
-            counts["confirmed"] += 1
-        elif row.status in ("excused", "completed"):
-            counts[row.status] += 1
-        else:
-            counts["other"] += 1
-        counts["recorded"] += 1
-    teams = {t.id: t.name for t in session.query(TournamentTeam).filter_by(tournament_id=tour.id)}
     lines = ["Fair Play · Verified daily discipline", "Confirmed breaches / recorded days; unresolved days not counted as breaches."]
-    for tid, c in sorted(by_team.items(), key=lambda item: (item[1]["confirmed"], teams.get(item[0], ""))):
-        lines.append(f"{teams.get(tid, 'Team')} — {c['confirmed']}/{c['recorded']} · completed {c['completed']} · excused {c['excused']} · other {c['other']}")
+    for team, c in rows:
+        lines.append(f"{team} — {c['confirmed']}/{c['recorded']} · completed {c['completed']} · excused {c['excused']} · other {c['other']}")
     lines.append("Not an automatic award: a fair-play scoring policy and administrator approval are required.")
     return "\n".join(lines)
 
@@ -210,7 +180,7 @@ def report(selector, category, argument):
             return title + _qual(session, tour, category, argument)
         if category == "fairplay":
             return title + _fairplay(session, tour)
-        cards, total = _cards(session, tour, category)
+        cards, total = evidence.cards(session, tour, category)
         if category == "dependency":
             parts = [p.strip() for p in argument.split("|")]
             if len(parts) != 3 or not parts[2].isdigit():
@@ -240,6 +210,10 @@ def report(selector, category, argument):
 
 
 async def tourevidence_handler(update, context):
+    from services.stats_hub.delivery import current_button
+    from telegram import InlineKeyboardMarkup
+    button = current_button()
+    markup = InlineKeyboardMarkup([[button]]) if button else None
     args = list(context.args or [])
     selector = None
     if args and args[0].startswith("#"):
@@ -249,7 +223,7 @@ async def tourevidence_handler(update, context):
             return
         selector = int(raw)
     if not args:
-        await update.effective_message.reply_text(HELP)
+        await update.effective_message.reply_text(HELP, reply_markup=markup)
         return
     try:
         text = await asyncio.to_thread(report, selector, args[0].lower(), " ".join(args[1:]))
@@ -266,4 +240,4 @@ async def tourevidence_handler(update, context):
             chunk = ""
         chunk += line + "\n"
     if chunk:
-        await update.effective_message.reply_text(chunk)
+        await update.effective_message.reply_text(chunk, reply_markup=markup)

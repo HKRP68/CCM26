@@ -4,7 +4,7 @@
   const { h, icon, show, signed, plural, when, link, T, crest, avatar, section, more, empty, note, segments, choice, select, person, grid, asTable, get, pages, best } = HQ;
   const C = HQ.charts;
   const api = (rest) => `/api/t/${HQ.tid}/${rest}`;
-  const VIEWS = [["", "Leaders"], ["seasons", "All seasons"], ["players", "All players"], ["compare", "Compare"], ["filter", "Filters"], ["teams", "Teams"], ["records", "Records"], ["grounds", "Grounds"], ["lab", "Lab"]];
+  const VIEWS = [["", "Leaders"], ["evidence", "Advanced"], ["seasons", "All seasons"], ["players", "All players"], ["compare", "Compare"], ["filter", "Filters"], ["teams", "Teams"], ["records", "Records"], ["grounds", "Grounds"], ["lab", "Lab"]];
   const bar = (key) => segments(VIEWS.map(([k, t]) => [T("stats" + (k ? "/" + k : "")), t, k]), key, "Stats views");
 
   /* Who is ranked for a stat: the same limits as the bot's own lists. */
@@ -42,6 +42,7 @@
 
   pages.stats = async (route, ov) => {
     const [view, a, b] = route.args;
+    if (view === "evidence") return [bar("evidence"), await HQ.evidence(route, ov)];
     if (view === "teams") return [bar("teams"), teams(ov)];
     if (view === "grounds") return [bar("grounds"), grounds(ov)];
     if (view === "records") return records(route);

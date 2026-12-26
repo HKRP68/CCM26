@@ -102,7 +102,7 @@ MENU = (
 # Where "Open in Stats HQ" goes under a card, when a page matches it.
 #: Long, foldable answers people page through: sent as text at once, no picture.
 PLAIN = {"statstour", "seasons", "tourevidence"}
-PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
+PAGES = {"tourevidence": "stats/evidence", "fieldingstats": "stats/evidence/fielding", "statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
          "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
 def slash_menu():
     """All the names this bot answers, for Telegram's "/" menu (at most 100)."""
@@ -235,7 +235,13 @@ def _command(path, about):
             context.args = args[1:]  # these handlers take the tournament from ``viewing``
         if about == LETSPLAY and number is not None:
             context.chat_data["tournament"] = number  # its buttons don't carry the number
-        await _run(_load(path), update, context, about, number, _page(path), _name(path) not in PLAIN)
+        page = _page(path)
+        if _name(path) == "tourevidence":
+            from services.stats_hub.evidence import CATEGORIES
+            words = args[1:] if number else args
+            if words and words[0].lower() in CATEGORIES:
+                page += "/" + words[0].lower()
+        await _run(_load(path), update, context, about, number, page, _name(path) not in PLAIN)
     return handler
 
 

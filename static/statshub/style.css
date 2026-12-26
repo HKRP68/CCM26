@@ -262,3 +262,13 @@ code{font:500 14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:var(--pa
 @media(hover:hover){.doors a:hover{background:var(--panel-2)}}
 .old .m-side{grid-template-columns:minmax(0,1fr) auto}.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
 .pager .btn[aria-disabled=true]{visibility:hidden}
+
+/* Advanced evidence reports */
+.evidence-coverage{margin:12px 0 16px}.evidence-coverage .block-head{margin:0 0 8px}
+.evidence-coverage progress{width:100%;height:8px;accent-color:var(--ink);display:block;margin-bottom:8px}
+.evidence-entry{margin:0 0 14px}.evidence-form{margin:12px 0}
+.evidence-players{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;max-height:300px;overflow:auto}
+.evidence-player{display:flex;align-items:center;gap:8px;min-height:44px;background:var(--panel-2);border-radius:8px;padding:8px;overflow-wrap:anywhere}
+.evidence-player input{width:18px;height:18px;flex-shrink:0;accent-color:var(--ink)}
+.evidence-summary{grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
+.evidence-report .grid th:first-child,.evidence-report .grid td{max-width:min(240px,45vw);white-space:normal;overflow-wrap:anywhere}
