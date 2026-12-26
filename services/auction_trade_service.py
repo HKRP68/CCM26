@@ -408,6 +408,12 @@ def require_window(session, season, now=None):
 
 def window_line(session, season, now=None):
     """One line for every card: is it open, which window, until when."""
+    if not season.published_at and A.franchise_draft_config(session, season) is not None:
+        # A draft trades previous-squad rights in its own window.
+        from services import franchise_draft_preseason as PS
+        if PS.active(session, season):
+            return ("🔓 Trade window: <b>Trade &amp; Retain</b> is open. Use "
+                    "/atrade &lt;franchise&gt; to swap previous-squad players.")
     if not trades_switched_on(season):
         return "🔒 Trade window: closed"
     phase, reason = trade_phase(session, season, now)

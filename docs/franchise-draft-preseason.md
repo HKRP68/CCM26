@@ -66,6 +66,42 @@ reprice a signed retained contract. Use performance reprice after adding
 players, or the pre-existing rating/custom price controls to make deliberate
 admin corrections. The 12 Special Star IDs above all exist in the catalogue; other proposed additions are excluded.
 
+## Trading before the draft
+
+The window opens when a Draft Admin confirms **Trade & Retain → Prepare
+performance-priced draft**, and ends when the admin closes it.
+`/atradewindow` belongs to auctions and does not change it.
+
+* Telegram: `/atrade <team>` (part of the name is enough) opens a picker of both
+  previous squads with ratings and prices. `/atrade` alone shows your previous
+  squad. `/atrades` lists waiting offers, `/atradecancel` withdraws yours.
+* Draft Room: **Trade** tab, or **Ask for in a trade** on any player.
+
+Only owners and co-owners trade. It is one player for one player; the draft
+price stays with each player and no trade cash moves. The offer is posted in
+the draft group with Accept and Decline buttons that only the other side can
+use, and it expires after two days. When a player is traded or retained, every
+other waiting offer for that player is withdrawn.
+
+**The franchise bot must be an admin of the draft group.** Otherwise Telegram
+does not pass it every plain command, and `/atrade` looks unanswered. Without
+admin rights use `/atrade@BotName Team`. The bot says this once in the group.
+
+## Draft Room Mini App
+
+`/draft-room` is served by the main site and the franchise website. It shows
+the clock and order, the whole pool with filters, every squad and purse, each
+team's previous squad with prices, a price breakdown, compare, a private
+shortlist, trades, retentions and picks. Administration stays on the website.
+
+It opens from the Mini App menu (**Franchise Draft Room**) and from the
+franchise website. For `/draftroom` and the draft menus, set
+`FRANCHISE_MINIAPP_URL` on the franchise bot to one of:
+
+* `https://t.me/<main bot>/<app>?startapp=franchisedraft`: no other setting.
+* `https://<site>/draft-room`: also set `FRANCHISE_BOT_TOKEN` on that site's
+  service, because Telegram signs the launch with the franchise bot's token.
+
 ## Review and deployment
 
 The production Neon S7 draft was not modified. A separate Neon review branch

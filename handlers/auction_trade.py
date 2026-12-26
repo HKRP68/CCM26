@@ -52,6 +52,7 @@ from database import get_session
 from services import auction_service as A
 from services import auction_trade_service as T
 from services.auction_service import AuctionError
+from handlers import franchise_draft_trade as DT
 from handlers.auction import (
     _arg_text, _find_franchise, _read_season, _reply,
     _require_admin,
@@ -276,6 +277,10 @@ async def atrade_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
 
     def work(session, season, uid):
+        if DT.handles(session, season):
+            packet = (DT.picker(session, season, uid, _find_franchise(session, season, name))
+                      if name else DT.overview(session, season, uid))
+            return packet["text"], packet["markup"]
         mine = _my_franchise(session, season, uid)
         if not name:
             live = T.live_trade_for(session, season, mine.id)
@@ -320,7 +325,9 @@ async def atradehelp_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def atrades_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atrades</code> — every trade, and the offers still open."""
-    await _run(update, lambda s, season, uid: T.render_log(s, season, limit=15))
+    await _run(update, lambda s, season, uid: (
+        DT.log(s, season)["text"] if DT.handles(s, season)
+        else T.render_log(s, season, limit=15)))
 
 
 async def atradecash_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -349,6 +356,8 @@ async def atradecash_handler(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def atradecancel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """<code>/atradecancel</code> — call off your offer, or turn down one made to you."""
     def work(session, season, uid):
+        if DT.handles(session, season):
+            return DT.cancel(session, season, uid)["text"]
         mine = _my_franchise(session, season, uid)
         trade = T.live_trade_for(session, season, mine.id)
         if trade is None:

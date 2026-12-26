@@ -59,12 +59,16 @@ def performance(stats, role):
     return bowl if 'bowl' in role else bat
 
 
-def adjustment(stats, rating, role):
-    p = performance(stats, role)
-    confidence = min(1.0, max(0.0, (int(stats.get('matches',0) or 0)-3)/12))
+def swing(score, matches, rating):
+    """Lakh a performance score adds to or takes off the base price at full weight."""
+    confidence = min(1.0, max(0.0, (int(matches or 0)-3)/12))
     up, down = ((450,300) if rating>=93 else (400,250) if rating>=89
                 else (300,200) if rating>=85 else (200,150))
-    return confidence*(p-50)/50*(up if p>=50 else down)
+    return confidence*(score-50)/50*(up if score>=50 else down)
+
+
+def adjustment(stats, rating, role):
+    return swing(performance(stats, role), stats.get('matches',0), rating)
 
 
 def quote(rating, role, recent, overall):

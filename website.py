@@ -97,7 +97,8 @@ def create_app(test_config=None):
     def response_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        if request.path != "/draft-room":  # Telegram Web frames it; its CSP names who may.
+            response.headers["X-Frame-Options"] = "SAMEORIGIN"
         if request.path.startswith("/api/") or request.path in ("/", "/franchise", "/franchise/", "/healthz", "/healthz/", "/livez"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -223,6 +224,13 @@ def create_app(test_config=None):
 
     from services.auction_webapp_routes import register
     register(app, authenticate, lambda view: view, member_rpc)
+
+    def browser_identity():
+        profile = browser_user()
+        return profile["id"] if profile and check_csrf() else None
+
+    from services.draft_room_routes import register as register_draft_room
+    register_draft_room(app, lambda view: view, member_rpc, browser_identity=browser_identity)
 
     render_slots = threading.BoundedSemaphore(2)
 

@@ -618,6 +618,12 @@ An auction is a group event; these run in the chat the auction is bound to.
 | `/atraderules` · `/atradewindow` · `/atradedeadline` | — | Admin: the trade rules, the master switch, the mid-season deadline |
 | `/atradeapprove` · `/atradeveto` · `/atradeundo` | — | **Bot owner / bot admin only**: sign off, stop, or reverse a trade |
 
+**In a Franchise Draft**, before the draft starts, `/atrade <team>` swaps
+players from the previous squads, one for one, while Trade & Retain is open.
+Owners and co-owners use it; each button shows rating and price, and the other
+side answers with the buttons in the group. `/atrade` alone lists your previous
+squad with prices. `/draftroom` (`/droom`) opens the Draft Room Mini App.
+
 Before retention closes, `/atrade` also lists unretained players from the rest
 of each team's previous squad as **retention rights**. The buyer can retain
 them at the configured price and limits; trading rights itself is not a signing.

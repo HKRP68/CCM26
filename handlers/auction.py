@@ -745,6 +745,9 @@ def _find_franchise(session, season, name):
     if exact:
         return exact[0]
     hits = [f for f in field if (f.name or "").lower().startswith(wanted)]
+    if not hits and len(wanted) >= 3:
+        # "Archers" is how a room says "Prayagraj Archers".
+        hits = [f for f in field if wanted in (f.name or "").lower()]
     if len(hits) == 1:
         return hits[0]
     if len(hits) > 1:

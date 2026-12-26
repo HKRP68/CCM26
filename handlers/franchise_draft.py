@@ -239,6 +239,7 @@ def _render_view(db, season, actor, view, argument='0'):
 def execute(db, actor, chat_id, selected_sid, command, raw=''):
     """Run a command in one caller-owned transaction; return detached display data."""
     if command=='draftpause':command='dpause'
+    if command=='droom':command='draftroom'
     if command in ('dhelp','draftcommands','dcommands','dcmds'):
         return dict(text=_help(), markup=None, sid=selected_sid)
     if command == 'dadmin':
@@ -281,6 +282,12 @@ def execute(db, actor, chat_id, selected_sid, command, raw=''):
                 f'For a private setup, use <code>/dbind {season.id}</code> in the intended group.')
         return dict(text=text, markup=_keyboard(db, season, actor), sid=season.id)
     season = _resolve(db, actor, chat_id, selected_sid, require_draft=command != 'dsetup')
+    if command == 'draftroom':
+        from services.miniapp_buttons import draft_room_url
+        text = ('🏏 <b>Draft Room</b>\nPlayer pool with filters, every squad, your previous players with prices, trades and picks.'
+                if draft_room_url(season.id) else
+                '🏏 <b>Draft Room</b>\nThe Mini App address is missing. The bot owner sets <code>FRANCHISE_MINIAPP_URL</code> on this bot’s service.')
+        return dict(text=text, markup=None, sid=season.id, room=True)
     if command!='dsetup':
         from handlers.franchise_draft_v2 import route
         packet=route(db,season,actor,command,raw)
@@ -421,7 +428,19 @@ def execute(db, actor, chat_id, selected_sid, command, raw=''):
     return dict(text=text, markup=_keyboard(db, season, actor), sid=season.id)
 
 
+def _with_room(packet, chat_id):
+    """Put the Draft Room on top of the draft menus. Confirmations stay bare."""
+    from services.miniapp_buttons import draft_room_button
+    rows = [list(row) for row in packet['markup'].inline_keyboard] if packet.get('markup') else []
+    menu = any((button.callback_data or '').startswith('fd_v_') for row in rows for button in row)
+    if not packet.get('sid') or not (menu or packet.get('room')):
+        return packet
+    room = draft_room_button(packet['sid'], is_private=chat_id > 0)
+    return dict(packet, markup=InlineKeyboardMarkup([[room]] + rows)) if room else packet
+
+
 async def _send(update, packet, *, edit=False):
+    packet = _with_room(packet, update.effective_chat.id)
     blocks = packet.get('blocks') or build_blocks(packet['text'])
     if update.effective_chat.id>0 and packet.get('markup'):
         rows=packet['markup'].inline_keyboard
@@ -503,6 +522,9 @@ async def command_handler(update, context):
 
 def execute_callback(db, actor, chat_id, selected_sid, data):
     from models import FranchiseDraftConfirmation
+    from handlers import franchise_draft_trade as DT
+    if data.startswith(DT.PREFIX):
+        return DT.callback(db,actor,chat_id,selected_sid,data)
     if data.startswith('fd_f_'):
         from datetime import datetime,timedelta
         from models import FranchiseDraftAction
