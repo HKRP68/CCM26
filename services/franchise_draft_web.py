@@ -7,7 +7,7 @@ from datetime import datetime,timedelta
 
 from services import auction_service as A, franchise_draft as D, franchise_draft_rich as R,franchise_draft_admin as M
 
-ADMIN_ACTIONS={'prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
+ADMIN_ACTIONS={'preseason_setup','preseason_prices','preseason_close','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
 
 
 def _admin(db,actor,trusted):
@@ -62,8 +62,15 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
     config = D.get_draft(db, season)
     teams = A.franchises(db, season.id)
     result['draft']=_state(db,season,actor,manage)
+    from services import franchise_draft_preseason as PS
+    policy=PS.settings(db,season)
+    result['draft']['preseason_enabled']=bool(policy)
+    result['draft']['preseason_open']=bool(policy and PS.active(db,season))
     pages = 1
-    if part == 'board':
+    if part=='preseason':
+        result['preseason']=PS.view(db,season,actor,manage)
+        _,text=R.Card('Trade & retention',season.name).text('Previous squad rights and retention quotes. Unsigned players enter the draft after closure.').pair()
+    elif part == 'board':
         _, text = R.board(db, season)
     elif part == 'pool':
         pages = max(1, (len(D._available(db, season)) + 11) // 12)
@@ -201,6 +208,52 @@ def perform(db,season,actor,data,*,trusted_admin=False):
         row=M.answer(db,season,actor,str(data.get('token','')),accept=boolean(data.get('accept'),'Confirmation'),trusted_admin=trusted_admin)
         return dict(message='Configuration applied and audited.' if row.status=='applied' else 'Configuration cancelled.')
     if trusted_admin:raise AccessError('Owner picks require the owner’s or co-owner’s verified Telegram sign-in.')
+    if action in ('draft_preseason_preview','draft_preseason_answer','draft_preseason_offer','draft_preseason_trade_answer'):
+        from models import FranchiseDraftAction,AuctionLot
+        from services import franchise_draft_preseason as PS
+        from html import escape
+        from services.auction_webapp import integer
+        cfg=PS._require(db,season)
+        if action=='draft_preseason_preview':
+            team=PS._team(db,season,actor,integer(data.get('team_id'),'Franchise ID',1))
+            kind=data.get('operation')
+            if kind not in ('retain','release'):raise A.AuctionError('Choose retain or release.')
+            lot=PS._lot(db,season,cfg,team,integer(data.get('lot_id'),'Pool ID',1),retained=kind=='release')
+            price=PS.retention_quote(db,season,team,lot) if kind=='retain' else int(lot.sold_price_lakh)
+            if kind=='retain':D._validate_pick(db,season,team,lot,price)
+            row=FranchiseDraftAction(token=secrets.token_hex(12),season_id=season.id,actor_tg_id=actor,
+                revision=D.get_draft(db,season).revision,kind='fd_owner_'+kind,status='pending',
+                payload_json=D._dump(dict(team_id=team.id,lot_id=lot.id,price=price)),preview_json='{}')
+            db.add(row);db.flush()
+            label='Retention cost' if kind=='retain' else 'Refund'
+            return dict(confirmation=dict(type='preseason',token=row.token,
+                html=f'<b>{escape(kind.title())} {escape(lot.name)}?</b><br>{escape(team.name)} · {label}: {D._money(season,price)}'))
+        if action=='draft_preseason_answer':
+            row=db.get(FranchiseDraftAction,str(data.get('token','')))
+            if row is None or row.season_id!=season.id or row.actor_tg_id!=actor or row.kind not in ('fd_owner_retain','fd_owner_release') or row.status!='pending' or datetime.utcnow()-row.created_at>timedelta(minutes=10):
+                raise A.AuctionError('This retention preview is expired or belongs to another owner.')
+            accept=boolean(data.get('accept'),'Confirmation')
+            if not accept:
+                row.status='cancelled';db.flush();return dict(message='Cancelled; purse unchanged.')
+            if row.revision!=D.get_draft(db,season).revision:raise A.AuctionError('The draft changed. Review a new quote.')
+            D._claim(db,season)
+            payload=D._loads(row.payload_json,{})
+            team=PS._team(db,season,actor,payload['team_id'])
+            release=row.kind=='fd_owner_release'
+            lot=PS._lot(db,season,PS._require(db,season),team,payload['lot_id'],retained=release)
+            price=int(lot.sold_price_lakh) if release else PS.retention_quote(db,season,team,lot)
+            if price!=payload['price']:raise A.AuctionError('The contract price changed. Review a fresh quote.')
+            if release:PS.release(db,season,team,lot,actor=actor)
+            else:PS.retain(db,season,team,lot,actor=actor)
+            row.status='applied';db.flush()
+            return dict(message='Retention updated. Purse and squad slots saved.')
+        D._claim(db,season)
+        if action=='draft_preseason_offer':
+            vals=[integer(data.get(k),k,1) for k in ('team_id','other_id','out_id','in_id')]
+            PS.offer(db,season,actor,*vals)
+            return dict(message='Trade offer sent to the receiving franchise. No rights or money have moved.')
+        PS.answer_trade(db,season,actor,str(data.get('token','')),boolean(data.get('accept'),'Trade decision'))
+        return dict(message='Trade decision recorded. Refresh to see the current rights.')
     if action=='draft_pick':
         query=str(data.get('player','')).strip()
         try:row=D.preview_pick(db,season,actor,query)
