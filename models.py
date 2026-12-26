@@ -3738,6 +3738,28 @@ class TournamentStageTransition(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
+class TournamentQualificationSnapshot(Base):
+    """As-observed post-result forecast inputs and asynchronously computed odds."""
+
+    __tablename__ = "tournament_qualification_snapshots"
+    __table_args__ = (
+        UniqueConstraint("tournament_id", "revision"),
+        Index("ix_tournament_qualification_pending", "computed_at", "id"),
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tournament_id = Column(Integer, ForeignKey("tournaments.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    # Retain as-observed evidence even when a result or stage is withdrawn.
+    stage_id = Column(Integer, nullable=True)
+    fixture_id = Column(Integer, nullable=False)
+    fixture_no = Column(Integer, nullable=True)
+    revision = Column(String(64), nullable=False)
+    captured_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    inputs_json = Column(Text, nullable=False)
+    forecast_json = Column(Text, nullable=True)
+    computed_at = Column(DateTime, nullable=True)
+
+
 class TournamentMatch(Base):
     """A recorded match played within a tournament."""
     __tablename__ = "tournament_matches"

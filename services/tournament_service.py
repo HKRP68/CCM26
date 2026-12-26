@@ -1685,6 +1685,9 @@ def record_manual_result(session, fixture_id, *,
     else:
         recompute_standings(session, tm.tournament_id)
 
+    from services.qualification_history import capture
+    capture(session, tour, tm)
+
     # Manual knockout results still need the bracket advanced (recompute_standings
     # ignores non-league stages, so the winner would otherwise never move on).
     try:
@@ -2111,6 +2114,10 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
                            toss_decision=original.toss_decision)
         context["team_by_user"] = {str(uid): team.id for uid, team in
                                    ((inn1_bat_uid, t_inn1), (inn2_bat_uid, t_inn2)) if team}
+        for line in lines:
+            team_id = context["team_by_user"].get(str(line.get("user_id")))
+            if team_id is not None:
+                line["team_id"] = team_id
         try:
             from handlers.cipl_play import _cipl_potm_select
             selected = _cipl_potm_select(state, win_team.name if win_team else None)
@@ -2219,6 +2226,9 @@ def record_tournament_match(session, state, winner_user_id=None, result_text=Non
                          defer_publications=defer_publications and not replacing_simulation)
     from services.competition_sources import capture_challenge
     capture_challenge(session, tour, tm, state)
+
+    from services.qualification_history import capture
+    capture(session, tour, tm)
 
     # ── Injuries ──
     # Count one match off everyone already sidelined, then roll for new knocks.

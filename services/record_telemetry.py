@@ -141,6 +141,23 @@ def capture(state, before, outcome, *, dismissed=None):
         # Carry the roster id too, so reconciliation can credit the out by id
         # even when two players share a display name.
         row['dismissed_rid'] = dismissed_rid
+    # Six-ball formats: a bowler's spell continues if they bowl again within
+    # their next ordinary bowling turn (two overs apart). A gap greater than
+    # two overs starts a new spell. Do not apply this to The Hundred's sets.
+    over = before.get("over")
+    if (state.get("record_evidence_version") == 1 and state.get("ball_format") != "The100"
+            and starts[str(before["innings"])]["complete"] and isinstance(over, int)):
+        by_innings = state.setdefault("record_bowling_spells", {}).setdefault(str(before["innings"]), {})
+        spell = by_innings.get(before["bid"])
+        if spell is None or over > spell["last_over"] + 2:
+            spell = {"number": 1 if spell is None else spell["number"] + 1,
+                     "last_over": over, "had_legal": False}
+            by_innings[before["bid"]] = spell
+        spell["last_over"] = over
+        row["bowling_spell"] = spell["number"]
+        row["spell_first_legal_ball"] = bool(row["legal"] and not spell["had_legal"])
+        if row["legal"]:
+            spell["had_legal"] = True
     stream.append(row)
 
 

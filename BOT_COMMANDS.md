@@ -243,6 +243,7 @@ All trait inventory commands answer in **DM**; `/traitlist` works anywhere.
 | `/tournamentstats` | — | Tournament stat leaderboards (top 25, ranks 11+ behind a tap), including current and all-season POTM |
 | `/tpotm [#ID] [all or player name]` | — | POTM leaders for current or selected season; all linked seasons with `all`; individual season breakdown by name |
 | `/fieldingstats` | — | Six fielding leaderboards: Golden Hands, Butter Fingers, Luckiest Batter, Unluckiest Bowler, Safe Hands and Costliest Drop. Current season default; `\| Career` or `\| S6` selects history. Owner-only navigation and Close. |
+| `/tourevidence [#ID] category` | — | Recorded batting positions, Impact Player, simulated fights, ratings, hands, overs, first balls, managers, toss, qualification history and fair-play evidence. See [the evidence guide](docs/tournament-evidence.md). |
 | `/cmuleaderboard` | `/leaderboard` `/lb` `/top` | The global leaderboard |
 | `/h2h` | `/headtohead` | Head-to-head record vs another player |
 | `/rank` | `/myrank` `/elo` | Your ranked rating, division and ladder position 📈 |

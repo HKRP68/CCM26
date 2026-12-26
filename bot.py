@@ -376,6 +376,8 @@ GROUP_ONLY_COMMANDS = frozenset({
     # this only keeps them out of the private slash menu, which is at Telegram's
     # 100-command ceiling.
     "lptour", "lpt",
+    # Tournament evidence is listed in groups; also works in DM and Stats HQ.
+    "tourevidence",
     # Tournament Draft. A draft IS a group event — every one of these handlers
     # refuses outside the chat the draft is bound to, so advertising them in a
     # DM would only promise an error. It also keeps them out of the private
@@ -570,6 +572,7 @@ BOT_MENU_COMMANDS = (
     ("statstour", "View a player's active-tournament stats"),
     ("tournamentstats", "Tournament stat leaderboards"),
     ("fieldingstats", "Catching and dropped-catch leaderboards"),
+    ("tourevidence", "Impact, batting positions and qualification history"),
     ("cmuleaderboard", "View the leaderboard"),
     ("myprofile", "View your profile"),
     ("membership", "View your membership, perks and the plans 💳"),
@@ -1807,6 +1810,8 @@ def main():
         app.add_handler(CommandHandler("tournamentstats", tournamentstats_handler))
         app.add_handler(CommandHandler("tpotm", tpotm_handler))
         app.add_handler(CommandHandler("fieldingstats", fieldingstats_handler))
+        from handlers.tournament_evidence import tourevidence_handler
+        app.add_handler(CommandHandler("tourevidence", tourevidence_handler))
         app.add_handler(CallbackQueryHandler(tournamentstats_callback, pattern=r"^tstat_"))
         # 🏟 League Seasons: every season of a competition, its champions and
         # its players' stats (services/league_season_service.py).
@@ -3039,6 +3044,13 @@ def main():
 
         from services.event_studio_worker import register as register_event_worker
         register_event_worker(app)
+
+        # Historical qualification estimates are computed off the match path,
+        # from the committed, immutable result-time inputs.
+        if app.job_queue:
+            from services.qualification_history import job as qualification_history_job
+            app.job_queue.run_repeating(qualification_history_job, interval=30, first=20,
+                                        name="qualification_history", job_kwargs={"max_instances": 1})
 
         # Durable record recaps and scorecard-correction edits.
         try:

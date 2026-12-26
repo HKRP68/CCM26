@@ -27,6 +27,7 @@ VIEWS = (
     ("tournamentstats", "tournament:tournamentstats_handler", ANY),
     ("tpotm", "tournament:tpotm_handler", ANY),
     ("fieldingstats", "tournament:fieldingstats_handler", ANY),
+    ("tourevidence", "tournament_evidence:tourevidence_handler", ANY),
     ("mvp tourmvp ctmvp", "tournament_mvp:mvp_handler", ANY),
     ("tteam tott teamoftournament", "tournament_admin:tteam_handler", ANY),
     ("tbracket bracket", "tournament_admin:tbracket_handler", ANY),
@@ -85,6 +86,7 @@ NAMES = frozenset(name for names, _path, _about in VIEWS for name in names.split
 # Every card once, under its best-known name; ``slash_menu`` adds the aliases.
 MENU = (
     ("statstour", "Any player's stats, with filters"), ("tournamentstats", "Every leaderboard"), ("fieldingstats", "Catches, drops and lives"),
+    ("tourevidence", "Match evidence and qualification history"),
     ("mvp", "Most valuable players"), ("tpotm", "Player of the Match awards"), ("seasons", "League Seasons: champions, awards, records"),
     ("tvs", "Batter v bowler"), ("svs", "Batter v bowler, all seasons"), ("frivalry", "Two teams across seasons"), ("th2h", "Captain v captain"),
     ("ctour", "Tournament front page"), ("cttable", "League points table"), ("ctfixtures", "This round's fixtures"),
@@ -99,7 +101,7 @@ MENU = (
 )
 # Where "Open in Stats HQ" goes under a card, when a page matches it.
 #: Long, foldable answers people page through: sent as text at once, no picture.
-PLAIN = {"statstour", "seasons"}
+PLAIN = {"statstour", "seasons", "tourevidence"}
 PAGES = {"statstour": "stats/filter", "tournamentstats": "stats", "seasons": "stats/seasons", "tnrr": "table", "cttable": "table", "lptable": "table",
          "ctfixtures": "matches", "lptfixtures": "matches", "ctteams": "stats/teams", "lptteams": "stats/teams", "tteam": "media/xi"}
 def slash_menu():
