@@ -118,6 +118,15 @@ publishing and shared database remain available. Website actions are announced
 by the dedicated bot's scheduler. Keep the dedicated service running for live
 auctions even when managing them from the website.
 
+## Draft Room Mini App and group admin
+
+Make this bot an **admin of the draft group**. A bot without admin rights does
+not receive every plain command, so `/atrade` or `/dpick` can go unanswered.
+
+`FRANCHISE_MINIAPP_URL` adds an **Open Draft Room** button to the draft menus
+and turns on `/draftroom`. See
+[the pre-draft guide](franchise-draft-preseason.md#draft-room-mini-app).
+
 ## Render deployment
 
 Deploy a **new service** from this repository with the **Python** runtime:

@@ -3044,6 +3044,7 @@
     <button type="button" onclick="openTournamentDirectory()">{{ icon('cup') }}<span>Tournament Centre</span>{{ icon('chevron') }}</button>
     <button type="button" onclick="navigate('leaderboard')">{{ icon('ranks') }}<span>Leaderboards</span>{{ icon('chevron') }}</button>
     <button type="button" onclick="navigate('season')">{{ icon('calendar') }}<span>Season</span>{{ icon('chevron') }}</button>
+    <button type="button" onclick="openDraftRoom()">{{ icon('cup') }}<span>Franchise Draft Room</span>{{ icon('chevron') }}</button>
     <button type="button" onclick="openFranchiseModes()">{{ icon('market') }}<span>Franchise Auction &amp; Draft</span>{{ icon('chevron') }}</button>
   </div>
 </section>
@@ -3857,6 +3858,10 @@ function openCommunityArena() {
   location.href = '/webapp/community' + fragment;
 }
 
+function openDraftRoom(season) {
+  const fragment = location.hash.startsWith('#tgWebApp') ? location.hash : '';
+  location.assign('/draft-room' + (season ? '?season=' + Number(season) : '') + fragment);
+}
 function openFranchiseModes(season) {
   const base = {{ franchise_website | tojson }};
   if (base) {
@@ -10772,7 +10777,9 @@ function handleHashDeepLink() {
   // activity back to a group; the tab name is everything before "_c<digits>".
   target = target.replace(/_c-?\d+$/, '');
   if (target === 'community') { openCommunityArena(); return; }
-  const franchise = target.match(/^(?:auction(?:_(\d+))?|franchisedraft)$/);
+  const draftRoom = target.match(/^(?:franchisedraft|draft(?:_(\d+))?)$/);
+  if (draftRoom) { openDraftRoom(draftRoom[1]); return; }
+  const franchise = target.match(/^auction(?:_(\d+))?$/);
   if (franchise) { openFranchiseModes(franchise[1]); return; }
   target = alias[target] || target;
   // CMU News / poll links from the channel: news_<id>, poll_<id>, news.

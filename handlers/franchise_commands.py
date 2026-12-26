@@ -12,6 +12,8 @@ from services.franchise_bot_registry import COMMANDS, NATIVE_COMMANDS
 PAGE_SIZE = 7
 SEARCH_KEY = 'franchise_command_search'
 _DRAFT_HELP = {
+    'draftroom':('/draftroom','Open the Draft Room Mini App: player pool with filters, all squads, your previous players with prices, trades and picks.'),
+    'droom':('/droom','Alias for /draftroom.'),
     'dautofill':('/dautofill','Draft Admin: preview filling every remaining slot for all franchises. Respects draft order, prices, purses, category/rating rules and player versions. One confirmation applies the complete plan atomically; nothing is signed if completion is impossible.'),
     'autodraft':('/autodraft','Alias for /dautofill. Review the complete allocation and final purses before confirming.'),
     'dremoveteam':('/dremoveteam Team One | Franchise withdrawn','Draft Admin: preview removal during setup, live or paused drafts. Releases its players and divides its remaining purse equally among surviving teams. Confirmed removals form an undo boundary.'),
@@ -86,7 +88,7 @@ def draft_commands_html():
         ('🏗 Setup & teams', ('dnew','dsetup','dbind','dteam','dremoveteam','downer','dco','dpooladd','dpurse')),
         ('💰 Prices, order & squad rules', ('dprices','dcustom','dorder','drounds','daddrounds','drolemin','drolemax','dratingrule')),
         ('⏱ Live draft & recovery', ('dcall','dcallteams','dtimer','dstart','dpause','draftpause','dresume','dpick','dskip','dapick','daskip','dautofill','autodraft','dfinish','dundo','dcancel','dpublish')),
-        ('👀 Views', ('draft','dboard','dpool','dsquad','dskips','drules')),
+        ('👀 Views', ('draftroom','droom','draft','dboard','dpool','dsquad','dskips','drules')),
         ('🛡 Draft 2.0 previews & contracts',('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams')),
     )
     lines=['🏏 <b>All Franchise Draft Commands</b>',

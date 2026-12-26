@@ -138,4 +138,7 @@ def public_keyboard(season):
         [('💰 Team Purses','purses'),('👥 Franchise Squads','teams')],
         [('📋 Full Order','order'),('📜 History','history')],
         [('💼 My Franchise','me'),('↻ Refresh','board')])]
-    return InlineKeyboardMarkup([[InlineKeyboardButton(label,callback_data=f'fd_b_{season.id}_{view}') for label,view in row] for row in rows])
+    from services.miniapp_buttons import draft_room_button
+    room=draft_room_button(season.id,is_private=False)
+    return InlineKeyboardMarkup(([[room]] if room else [])+
+        [[InlineKeyboardButton(label,callback_data=f'fd_b_{season.id}_{view}') for label,view in row] for row in rows])

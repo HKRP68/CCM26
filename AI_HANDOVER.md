@@ -1,3 +1,24 @@
+## 2026-12-26 — Draft Room Mini App and pre-draft `/atrade` (COMPLETE on the branch, not on `main`)
+
+**Asked for:** a Mini App for the franchise draft (player pool with filters, own team, other teams, previous squads with prices for trades, graphics), and a fix for `/atrade Prayagraj` giving no answer although the window is open. Trades are pre-draft, from the previous squads.
+
+**Cause:** `/atrade` only knew the auction trade engine. In a draft it told owners "Only Auction Managers can manage the auction" and never looked at Trade & Retain. Complete silence comes from Telegram: a bot that is not a group admin does not get every plain command, and the main bot stays silent for auction commands in groups on purpose.
+
+**Completed:**
+- `handlers/franchise_draft_trade.py` (new): `/atrade`, `/atrades`, `/atradecancel` in an unpublished draft: picker of both previous squads with prices, send, accept, decline. `handlers/auction_trade.py` routes there. `handlers/auction.py`: part of a team name (3+ letters) is enough.
+- `services/franchise_draft_preseason.py`: offers announced in the group, conflicting offers withdrawn, duplicates refused. `services/franchise_draft_delivery.py`: answer buttons on offers, one notice per season if the bot is not a group admin. `services/franchise_draft_pricing.py`: `swing()` split out of `adjustment()`, same numbers. `services/auction_trade_service.py`: `/atradewindow` names the draft window.
+- Draft Room: `services/draft_room.py` (one snapshot), `services/draft_room_routes.py` (page, API, portraits; launches signed by `BOT_TOKEN` or `FRANCHISE_BOT_TOKEN`, or the website session with CSRF), `templates/draft_room.html`, `static/js/draft_room.js`, `static/css/draft_room.css`, `static/images/draft_room/`, two subset fonts. Registered in `admin.py` and `website.py`.
+- Entry points: `templates/webapp.html` menu and deep links `franchisedraft` / `draft_<id>`, `static/js/franchise_draft.js`, `/draftroom` and menu buttons (`handlers/franchise_draft.py`, `franchise_draft_v2.py`, `services/miniapp_buttons.py`, `services/franchise_bot_registry.py`, `handlers/franchise_commands.py`) when `FRANCHISE_MINIAPP_URL` is set.
+- Docs, `BOT_COMMANDS.md`, `franchise-bot.env.example`, `render.franchise-bot.yaml`.
+
+**Not changed on purpose:** in ordinary auctions only Auction Managers can use `/atrade` unless the auction is paused (`tests/test_auction_permissions.py`).
+
+**Tests:** new `tests/test_draft_room.py` (13, one drives the page in Chromium) and `tests/test_franchise_draft_trade_chat.py` (11): all pass. 91 auction, draft, franchise and Mini App test files, each file alone, with `python -m pytest -q --asyncio-mode=auto <file>`: final run in progress; the run before the last page edits had the three failures below and no others. Not tried in real Telegram.
+
+**Known bugs (pre-existing, same on a clean checkout of a11018d):** `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command` (`abestXI` spelling), `test_franchise_auction::DetailsJsonContractTests::test_the_shared_helper_writes_exactly_what_admin_used_to` (`gender` key).
+
+**Exact next step:** owner merges and deploys all services, makes the franchise bot a group admin, sets `FRANCHISE_MINIAPP_URL`, runs Trade & Retain → Prepare performance-priced draft on the real S7 draft, then tries `/atrade Prayagraj` and `/draftroom` in the group.
+
 ## 2026-12-26 — S7 correction: contracted S6 squad pool only and 120 Cr calibration
 
 Owner requested 289 previous squad players plus the earlier approved 12 special stars, not 132 S6 unsold cards. Neon review only: moved those 132 non-rights old auction cards to existing unsold status, leaving 301 queued distinct names and card IDs, 289 rights, 12 stars, 15 untouched ₹120 Cr purses, zero signed cards. Original pricing made cheapest 300 cost ₹2,022 Cr vs ₹1,800 Cr total; theoretical max free savings ₹69.5 Cr still left an impossible draft. Recalibrated the lower base ladder (96 remains ₹23 Cr) and kept November performance formula exactly; total for all 301 now ₹1,636.5 Cr, revision 7. A mock balanced 15 x 20 assignment met role and <=83 requirements at ₹108–109.5 Cr per team without free discounts. Only one player spare, so budget/role guards matter. Production unchanged.

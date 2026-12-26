@@ -29534,6 +29534,15 @@ from services.auction_webapp_routes import register as _register_auction_webapp
 _register_auction_webapp(app, _webapp_auth, csrf_exempt, _tg_call)
 
 
+def _draft_room_dev_identity(raw):
+    value = raw[4:]
+    return int(value) if raw.startswith("DEV_") and value.isdigit() and webapp_test_mode() else None
+
+
+from services.draft_room_routes import register as _register_draft_room
+_register_draft_room(app, csrf_exempt, _tg_call, dev_identity=_draft_room_dev_identity)
+
+
 # CMU Community Arena — admin dashboard + Mini App API.
 try:
     from admin_community import register_community_admin as _register_community

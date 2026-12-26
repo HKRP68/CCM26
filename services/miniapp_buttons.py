@@ -99,6 +99,45 @@ def franchise_website_url(season):
         return None
 
 
+def draft_room_url(season_id=None):
+    """The Draft Room Mini App, from ``FRANCHISE_MINIAPP_URL``.
+
+    Either the page itself (``https://<site>/draft-room``) or a Telegram Mini
+    App link (``https://t.me/<bot>/<app>?startapp=franchisedraft``).
+    """
+    value = os.getenv("FRANCHISE_MINIAPP_URL", "").strip()
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                or any(char.isspace() for char in value)):
+            return None
+    except ValueError:
+        return None
+    if parts.hostname == "t.me":
+        return value
+    query = [(key, val) for key, val in parse_qsl(parts.query) if key != "season"]
+    if season_id:
+        query.append(("season", str(int(season_id))))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/draft-room", urlencode(query), ""))
+
+
+def draft_room_button(season_id=None, *, is_private):
+    """Open the Draft Room. Groups cannot hold a WebApp button, so a direct
+    page address becomes a link to the bot's private chat, which has one."""
+    url = draft_room_url(season_id)
+    if not url:
+        return None
+    label = "🏏 Open Draft Room"
+    if url.startswith("https://t.me/"):
+        return InlineKeyboardButton(label, url=url)
+    if is_private:
+        return InlineKeyboardButton(label, web_app=WebAppInfo(url=url))
+    username = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        return None
+    return InlineKeyboardButton(label, url=f"https://t.me/{username}?start=draft_{int(season_id or 0)}")
+
+
 def auction_button(season):
     website_url = franchise_website_url(season)
     if website_url:

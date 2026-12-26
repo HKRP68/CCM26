@@ -12,6 +12,7 @@ from services import franchise_draft_pricing as P
 
 BANDS = ((93,96,2),(90,92,2),(86,89,2),(0,85,1))
 KEY = 'preseason_v1'
+OFFER_DAYS = 2
 
 
 def settings(db, season):
@@ -173,6 +174,7 @@ def retain(db,season,team,lot,*,actor):
     minimum=D._validate_pick(db,season,team,lot,price)
     D._invariants(season,draft)
     season.min_base_price_lakh=minimum
+    drop_impossible_offers(db,season,moved=(lot.id,))
     signed=A._sign_before_auction(db,season,team,db.get(Player,lot.player_id),price,
         kind=A.ACQ_RETAINED,counter='retained_count',ledger_kind=A.LEDGER_RETENTION,
         verb='retain',note='Performance-priced draft retention',event_kind='fd_retained',
@@ -204,6 +206,69 @@ def close(db,season,*,actor):
     D._event(db,season,'fd_preseason_closed','Trade and retention closed. All unsigned players are available for the money-based draft.',by_tg_id=actor)
 
 
+def rights_lots(db,season,team_id=None):
+    """Previous-squad cards by their current right holder, best rated first."""
+    from services import auction_service as A
+    cfg=settings(db,season)
+    if not cfg:return []
+    rows=[(cfg['rights'].get(str(lot.player_id)),lot) for lot in A.lots(db,season.id)]
+    rows=[(holder,lot) for holder,lot in rows if holder is not None and (team_id is None or holder==team_id)]
+    return [lot for _,lot in sorted(rows,key=lambda row:(-int(row[1].rating or 0),row[1].name))]
+
+
+def tradeable(db,season,team_id):
+    """The rights this franchise can still exchange: not signed or withdrawn."""
+    from services import auction_service as A
+    return [lot for lot in rights_lots(db,season,team_id) if lot.status==A.LOT_QUEUED]
+
+
+def pending_offers(db,season):
+    """``[(row, payload)]`` for every unanswered, unexpired rights offer."""
+    from services import franchise_draft as D
+    from models import FranchiseDraftAction
+    fresh=datetime.utcnow()-timedelta(days=OFFER_DAYS)
+    rows=(db.query(FranchiseDraftAction).filter(FranchiseDraftAction.season_id==season.id,
+            FranchiseDraftAction.kind=='fd_rights_trade',FranchiseDraftAction.status=='pending',
+            FranchiseDraftAction.created_at>=fresh).order_by(FranchiseDraftAction.created_at,FranchiseDraftAction.token).all())
+    return [(row,D._loads(row.payload_json,{})) for row in rows]
+
+
+def drop_impossible_offers(db,season,*,moved,keep=None):
+    """Withdraw waiting offers for a card that was just retained or traded."""
+    moved=set(moved);dropped=0
+    for row,data in pending_offers(db,season):
+        if row.token!=keep and moved&{data.get('out'),data.get('incoming')}:
+            row.status='cancelled';dropped+=1
+    db.flush()
+    return dropped
+
+
+def owner_tags(db,team):
+    from services import auction_service as A, franchise_draft as D
+    owner=int(team.owner_tg_id or 0)
+    return ' '.join(A.person_tag(db,uid,(team.owner_name or team.name) if uid==owner else 'co-owner')
+                    for uid in D.owner_ids(team) if uid>0)
+
+
+def card_text(db,season,lot):
+    from services import franchise_draft as D
+    return f'<b>{escape(lot.name)}</b> · {lot.rating} OVR · {escape(lot.category)} · {D._money(season,D.price_for(db,season,lot))}'
+
+
+def offer_html(db,season,data):
+    """What moves, both prices and the difference. No trade cash is charged."""
+    from services import franchise_draft as D
+    from models import AuctionLot,AuctionFranchise
+    a,b=(db.get(AuctionFranchise,data[key]) for key in ('a','b'))
+    out,inc=(db.get(AuctionLot,data[key]) for key in ('out','incoming'))
+    if None in (a,b,out,inc):return 'One side of this offer is no longer in the draft.'
+    gap=D.price_for(db,season,inc)-D.price_for(db,season,out)
+    line=('Both players have the same price.' if not gap else
+          f'{escape((b if gap>0 else a).name)} give up the higher-priced player, by {D._money(season,abs(gap))}.')
+    return (f'📤 <b>{escape(a.name)}</b> send\n{card_text(db,season,out)}\n\n'
+            f'📥 <b>{escape(b.name)}</b> send\n{card_text(db,season,inc)}\n\n⚖️ {line}')
+
+
 def offer(db,season,actor,team_id,other_id,out_id,in_id):
     from services import auction_service as A,franchise_draft as D
     from models import FranchiseDraftAction,AuctionFranchise
@@ -213,11 +278,21 @@ def offer(db,season,actor,team_id,other_id,out_id,in_id):
     if other is None or other.season_id!=season.id or other.id==team.id:
         raise A.AuctionError('Choose another franchise in this draft.')
     outgoing=_lot(db,season,cfg,team,out_id);incoming=_lot(db,season,cfg,other,in_id)
+    for _row,data in pending_offers(db,season):
+        if {data['out'],data['incoming']}=={outgoing.id,incoming.id}:
+            raise A.AuctionError('This exact swap is already waiting for an answer.')
+    data=dict(a=team.id,b=other.id,out=outgoing.id,incoming=incoming.id)
     row=FranchiseDraftAction(token=secrets.token_hex(12),season_id=season.id,actor_tg_id=actor,
         revision=D.get_draft(db,season).revision,kind='fd_rights_trade',status='pending',
-        payload_json=D._dump(dict(a=team.id,b=other.id,out=outgoing.id,incoming=incoming.id)),
+        payload_json=D._dump(data),
         preview_json='{}',created_at=datetime.utcnow())
     db.add(row);db.flush()
+    # The durable event queue tells the other side in the draft group, whether
+    # the offer came from Telegram, the Draft Room or the website.
+    D._event(db,season,'fd_rights_offer',
+        f'🔁 <b>{escape(team.name)} offer {escape(other.name)} a trade</b>\n{owner_tags(db,other)}\n\n{offer_html(db,season,data)}\n\n'
+        f'<i>Only {escape(other.name)} can accept. Open for {OFFER_DAYS} days, or until Trade &amp; Retain closes.</i>',
+        by_tg_id=actor,franchise=team,metadata={'trade_token':row.token})
     return row
 
 
@@ -235,7 +310,7 @@ def answer_trade(db,season,actor,token,accept):
         _team(db,season,actor,data['b'])
         if actor==row.actor_tg_id:
             raise A.AuctionError('A different receiving owner/co-owner must approve the trade.')
-    if datetime.utcnow()-row.created_at>timedelta(days=2):
+    if datetime.utcnow()-row.created_at>timedelta(days=OFFER_DAYS):
         raise A.AuctionError('Trade expired; create a fresh offer.')
     ta=db.get(AuctionFranchise,data['a']);tb=db.get(AuctionFranchise,data['b'])
     if accept:
@@ -246,7 +321,11 @@ def answer_trade(db,season,actor,token,accept):
         # Preserve the original S6 holder in previous_franchise_id; rights in
         # settings are authoritative for this draft only.
         _write(db,season,cfg)
-        D._event(db,season,'fd_rights_trade',f'{escape(ta.name)} and {escape(tb.name)} exchanged {escape(out.name)} ↔ {escape(inc.name)}.',by_tg_id=actor)
+        drop_impossible_offers(db,season,moved=(out.id,inc.id),keep=row.token)
+        D._event(db,season,'fd_rights_trade',f'🤝 {escape(ta.name)} and {escape(tb.name)} exchanged {escape(out.name)} ↔ {escape(inc.name)}.',by_tg_id=actor)
+    else:
+        by=ta if actor in D.owner_ids(ta) else tb
+        D._event(db,season,'fd_rights_declined',f'❌ {escape(by.name)} {"withdrew" if by is ta else "declined"} the trade offer between {escape(ta.name)} and {escape(tb.name)}.',by_tg_id=actor,franchise=by)
     row.status='applied' if accept else 'cancelled'
     db.flush()
     return row
@@ -254,7 +333,6 @@ def answer_trade(db,season,actor,token,accept):
 
 def view(db,season,actor,manage=False):
     from services import auction_service as A,franchise_draft as D
-    from models import FranchiseDraftAction
     cfg=settings(db,season)
     if not cfg:return None
     teams=A.franchises(db,season.id)
@@ -270,9 +348,8 @@ def view(db,season,actor,manage=False):
         rows.append(row)
     offers=[]
     if cfg['open']:
-        for row in db.query(FranchiseDraftAction).filter_by(season_id=season.id,kind='fd_rights_trade',status='pending').all():
-            v=D._loads(row.payload_json,{})
-            if (v['a'] in own or v['b'] in own or manage) and datetime.utcnow()-row.created_at<=timedelta(days=2):
+        for row,v in pending_offers(db,season):
+            if v['a'] in own or v['b'] in own or manage:
                 offers.append(dict(token=row.token,**v,can_accept=v['b'] in own and actor!=row.actor_tg_id,
                                    can_cancel=v['a'] in own or v['b'] in own))
     available=D._available(db,season)

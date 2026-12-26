@@ -42,7 +42,13 @@ async def drain_events(bot, session, season, *, limit=5):
             blocks = detail.get('blocks') if isinstance(detail, dict) else None
             if not isinstance(blocks, list) or not blocks:
                 blocks = blocks_for_html(text)
-            sent = await S._send_rich(bot, season.chat_id, blocks, text,reply_markup=public_keyboard(season))
+            token = detail.get('trade_token') if isinstance(detail, dict) else None
+            if token:
+                from handlers.franchise_draft_trade import answer_keyboard
+                markup = answer_keyboard(token)
+            else:
+                markup = public_keyboard(season)
+            sent = await S._send_rich(bot, season.chat_id, blocks, text,reply_markup=markup)
             if sent is None:
                 break
             spoken += 1
@@ -88,9 +94,45 @@ async def refresh_board(bot, session, season, *, force=False):
     return season.board_message_id
 
 
+_hears_group = {}
+
+
+async def warn_if_deaf(bot, session, season):
+    """Say once per season that commands without @bot may never arrive.
+
+    With group privacy on, Telegram hands a plain ``/atrade`` to a bot that is
+    not an admin only if it was the last bot to speak. In a group shared with
+    the main bot that looks like a command nobody answers.
+    """
+    from models import AuctionEvent
+    from services import auction_service as A, franchise_draft as D
+
+    if (season.status not in (A.STATUS_SETUP, A.STATUS_LIVE, A.STATUS_PAUSED)
+            or season.chat_id in _hears_group):
+        return
+    try:
+        if getattr(bot, 'can_read_all_group_messages', None) is not False:
+            return
+        member = await bot.get_chat_member(season.chat_id, bot.id)
+    except Exception:
+        logger.debug('could not check the bot membership in the draft group', exc_info=True)
+        return
+    _hears_group[season.chat_id] = member.status == 'administrator'
+    if _hears_group[season.chat_id] or session.query(AuctionEvent.id).filter_by(
+            season_id=season.id, kind='fd_not_admin').first():
+        return
+    name = html.escape('@' + (bot.username or 'thisbot'))
+    D._event(session, season, 'fd_not_admin',
+             '⚠️ <b>Make this bot a group admin</b>\n'
+             'Telegram does not pass every command to a bot that is not an admin, so /atrade or /dpick can go '
+             f'unanswered here. Until then, add the bot name: <code>/atrade{name} Team</code>')
+    session.commit()
+
+
 async def tick(bot, session, season):
     """Drain every lifecycle state and bring the public board up to date."""
     from services import franchise_draft as D
+    await warn_if_deaf(bot, session, season)
     D.resolve_timeout(session, season)
     session.commit()
     cursor = int(season.announced_event_id or 0)

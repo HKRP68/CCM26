@@ -29,6 +29,9 @@ Telegram browser sessions do not confer password-admin access. Manager and
 franchise permissions are read from the database on each auction request, so
 removing a manager or owner takes effect without waiting for logout.
 
+The Draft Room at `/draft-room` uses the same sign-in. It also accepts Telegram
+Mini App launches signed by `BOT_TOKEN` or, when set, `FRANCHISE_BOT_TOKEN`.
+
 ## Render deployment
 
 The repository's default `Procfile` and `Dockerfile` continue to run `bot.py`.
