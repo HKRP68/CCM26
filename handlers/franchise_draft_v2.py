@@ -4,13 +4,13 @@ from telegram import InlineKeyboardButton,InlineKeyboardMarkup
 from services import auction_service as A,franchise_draft as D,franchise_draft_rich as R
 from services import franchise_draft_admin as M
 
-COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','dremoveteam','dautofill','autodraft')
+COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','dremoveteam','dautofill','autodraft','dforcestart','dforce')
 
 
 def action_packet(db,season,actor,kind,payload,reason=''):
     action=M.prepare(db,season,actor,kind,payload,reason)
     blocks,text=R.preview_action(db,season,action)
-    label={'adminpick':'✅ Confirm Signing','adminskip':'⏭ Confirm Team Skip','removeteam':'🚪 Confirm Team Removal','autofill':'🤖 Confirm Auto Draft'}.get(kind,'✅ Apply configuration')
+    label={'adminpick':'✅ Confirm Signing','adminskip':'⏭ Confirm Team Skip','removeteam':'🚪 Confirm Team Removal','autofill':'🤖 Confirm Auto Draft','forcestart':'⚡ Yes, start it'}.get(kind,'✅ Apply configuration')
     rows=[[
         InlineKeyboardButton(label,callback_data=f'fd_c_y_{action.token}'),
         InlineKeyboardButton('❌ Cancel',callback_data=f'fd_c_n_{action.token}')]]
@@ -19,8 +19,34 @@ def action_packet(db,season,actor,kind,payload,reason=''):
     return dict(text=text,blocks=blocks,markup=markup,sid=season.id)
 
 
+def force_start(db,season,actor,raw):
+    """/dforcestart: choose 5, 10 or now; stop a running countdown without asking."""
+    from handlers import franchise_draft as H
+    from services import franchise_draft_launch as L
+    D.require_draft_admin(db,actor)
+    raw=raw.strip().casefold()
+    if raw in ('cancel','stop'):
+        L.stop(db,season,by_tg_id=actor)
+        blocks,text=R.Card('✋ Countdown stopped',season.name).text('The draft does not start yet. Send /dforcestart when you are ready.').pair()
+        return dict(text=text,blocks=blocks,markup=H._keyboard(db,season,actor),sid=season.id)
+    if raw:return action_packet(db,season,actor,'forcestart',{'minutes':L.whole_minutes(raw)})
+    if D.started(db,season):raise A.AuctionError('This draft has already started.')
+    press=lambda label,arg:InlineKeyboardButton(label,callback_data=f'fd_a_{actor}_{season.id}_force{arg}')
+    rows=[[press(f'⏳ {n} minutes',n) for n in L.CHOICES],[press('⚡ Start now','now')]]
+    ends=L.starts_at(db,season)
+    card=R.Card('⚡ Force start',season.name)
+    if ends:
+        from services.franchise_draft_preseason import ist
+        card.text(f'The draft starts at {ist(ends)} IST. Choose again to change that.')
+        rows.append([press('✋ Stop the countdown','cancel')])
+    else:card.text('Closes Trade & Retain, tags every owner here, messages them in private, and starts the draft when the countdown ends. You confirm on the next screen.')
+    blocks,text=card.footer('Another time: /dforcestart 15').pair()
+    return dict(text=text,blocks=blocks,markup=InlineKeyboardMarkup(rows),sid=season.id)
+
+
 def route(db,season,actor,command,raw):
     from handlers import franchise_draft as H
+    if command in ('dforcestart','dforce'):return force_start(db,season,actor,raw)
     if command in ('dautofill','autodraft'):
         return action_packet(db,season,actor,'autofill',{},raw.strip())
     if command=='dremoveteam':

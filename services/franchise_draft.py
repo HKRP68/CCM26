@@ -238,11 +238,13 @@ def remove_draft_admin(session, actor, *, by_tg_id=None):
     return row
 
 
-def update_team_roles(session, season, team, *, owner_tg_id=None, co_owners=None, by_tg_id=None):
+def update_team_roles(session, season, team, *, owner_tg_id=None, co_owners=None, by_tg_id=None, said=None):
+    """Who may act for a team. Rules, squads and turns stay as they are, so this
+    works at any time, also while the draft is live."""
     _manager(session, by_tg_id)
-    draft = _editable(session, season)
-    draft = _claim(session, season, draft)
-    _editable(session, season)
+    _claim(session, season)
+    if season.status == A.STATUS_CANCELLED:
+        raise AuctionError("This draft was cancelled.")
     if team.season_id != season.id:
         raise AuctionError("That team belongs to another draft.")
     if owner_tg_id is not None:
@@ -255,7 +257,8 @@ def update_team_roles(session, season, team, *, owner_tg_id=None, co_owners=None
         if len(co_owners) > 30 or any(isinstance(i, bool) or not str(i).isdigit() or not 0 < int(i) < 10**16 for i in co_owners):
             raise AuctionError("Give up to 30 positive co-owner Telegram IDs, or clear.")
         A.set_co_owners(session, team, [int(i) for i in co_owners])
-    _event(session, season, 'fd_roles', f'🏷 <b>{_e(team.name)} ownership updated</b>\nExisting pick confirmations have expired.',
+    _event(session, season, 'fd_roles', f'🏷 <b>{_e(team.name)} ownership updated</b>\n'
+           + (said or 'Existing pick confirmations have expired.'),
            by_tg_id=by_tg_id, franchise=team)
     return team
 
@@ -935,6 +938,8 @@ def resolve_timeout(session, season, *, now=None):
     if season.status == A.STATUS_SETUP:
         from services import franchise_draft_preseason as PS
         PS.settle(session, season, now)
+        from services import franchise_draft_launch as L
+        L.settle(session, season, now)
         return None
     if (season.status == A.STATUS_LIVE and draft.pick_deadline_at is None
             and timer_seconds(draft) and turn(session, season) is not None):
@@ -1122,6 +1127,8 @@ def start(session, season, *, by_tg_id=None, now=None, resume_only=False, _audit
     resumed_expired = season.status==A.STATUS_PAUSED and timer_seconds(draft) and (
         (remaining is not None and remaining<=0) or
         (draft.pick_deadline_at is not None and draft.pick_deadline_at<=(now or datetime.utcnow())))
+    from services import franchise_draft_launch as L
+    L.drop(session, season)
     draft.started_at = draft.started_at or now or datetime.utcnow()
     season.status = A.STATUS_LIVE
     _pass_full_teams(session, season)

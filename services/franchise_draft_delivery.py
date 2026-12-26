@@ -154,7 +154,9 @@ async def tick(bot, session, season):
     session.commit()
     try:
         from services import franchise_draft_alerts as alerts
+        from services import franchise_draft_launch as L
         await alerts.send_due(bot, session, season)
+        await L.send_calls(bot, session, season)
         await alerts.check_reach(bot, session, season)
     except Exception as exc:
         # The group and the clock never wait for a private message.

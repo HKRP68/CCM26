@@ -5,7 +5,7 @@ from datetime import datetime,timedelta
 
 from services import auction_service as A, franchise_draft as D, franchise_draft_rich as R,franchise_draft_admin as M
 
-ADMIN_ACTIONS={'retentionswap','teamdone','channelgraphics','preseason_setup','preseason_prices','preseason_close','preseason_deadline','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolunsold','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
+ADMIN_ACTIONS={'forcestart','forcestop','retentionswap','teamdone','channelgraphics','preseason_setup','preseason_prices','preseason_close','preseason_deadline','prices','custom','rounds','order','rules','team','removeteam','bind','clock','opening','purse','pooladd','poolunsold','poolremove','csv','importteams','retention','retain','unretain','start','pause','finish','undo','resolve','publish','continue','cancel','draftadmin_add','draftadmin_remove','adminpick','adminskip','autofill'}
 
 
 def _admin(db,actor,trusted):
@@ -17,11 +17,14 @@ def _admin(db,actor,trusted):
 def _state(db,season,actor,manage):
     draft=D.get_draft(db,season)
     current=D.turn(db,season)
+    from services.franchise_draft_launch import starts_at
+    starting=starts_at(db,season)
     result=dict(revision=draft.revision,rounds=draft.rounds,min_squad_size=season.min_squad_size,max_squad_size=draft.rounds,started=D.started(db,season),
                 status=season.status,seconds=D.timer_seconds(draft),policy=D.timeout_policy_for(draft),
                 deadline=season and draft.pick_deadline_at.isoformat()+'Z' if draft.pick_deadline_at else None,
                 can_pick=bool(current and season.status==A.STATUS_LIVE and actor in D.owner_ids(current)),
                 current_team=current.name if current else None,
+                starts_at=starting.isoformat()+'Z' if starting else None,
                 can_manage=manage,published=bool(season.published_at),fresh_squads=True)
     if manage:
         result.update(rating_prices=D._loads(draft.rating_prices_json,{}),custom_prices=D._loads(draft.custom_prices_json,{}),

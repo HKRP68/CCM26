@@ -50,6 +50,7 @@ later. None of this replaces the per-pick authorisation — ``dr_pick_`` is stil
 re-checked against the team on the clock on every press.
 """
 
+import asyncio
 import html
 import logging
 
@@ -992,8 +993,44 @@ async def dhome_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _with_draft(update, work, admin=True)
 
 
+def _franchise_co(update, context):
+    """``/dco`` for the franchise draft: None when this chat has a draft of its own."""
+    from services import franchise_draft_people as people
+    from services.auction_service import AuctionError
+    session = get_session()
+    try:
+        if _load_for_chat(session, update) is not None or not people._drafts(session):
+            return None
+        if not people.first_to_answer(session, update.effective_chat, update.effective_message):
+            return ""
+        text = people.run(session, update.effective_user.id, update.effective_chat.id, None, "dco",
+                          _arg_text(context), people.seen(update))[1]
+        session.commit()
+        return text
+    except AuctionError as exc:
+        session.rollback()
+        return f"⚠️ {html.escape(str(exc))}"
+    except Exception:
+        session.rollback()
+        logger.exception("Franchise /dco failed")
+        return "⚠️ Something went wrong. Try again."
+    finally:
+        session.close()
+
+
 async def dco_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Add (or list) the co-owners allowed to pick for a team."""
+    """Add (or list) the co-owners allowed to pick for a team.
+
+    In a chat without a draft of this bot it changes the franchise draft, so an
+    admin can use it from any group or in private.
+    """
+    if update.effective_user is not None and update.effective_chat is not None:
+        text = await asyncio.to_thread(_franchise_co, update, context)
+        if text is not None:
+            if text:
+                await _reply(update, text)
+            return
+
     def work(session, draft):
         team_name, token = _split_pipes(_arg_text(context), 2)
         if not team_name:

@@ -273,6 +273,8 @@ def board(session,season):
     if PS.active(session,season):
         end=PS.closes_at(PS.settings(session,season))
         card.text('🔓 Trade & Retain is open'+(f' until {PS.ist(end)}.' if end else '.'))
+    from services.franchise_draft_launch import starts_at
+    if starts_at(session,season):card.text(['⏳ ',R.bold(f'The draft starts at {PS.ist(starts_at(session,season))} IST.')])
     rows = []
     # The pinned fallback must remain one message even with long names/IDs.
     base_size = len(card.pair()[1])+len(tail.pair()[1])+200
@@ -506,6 +508,17 @@ def _short_preview(session,season,action,data,card,full):
         card.text(f'{delta} {"player" if delta==1 else "players"} added after confirmation. No team gets a right to them.')
         card.facts([('Available players',f'{before["eligible"]} → {after["eligible"]}'),('Places still to fill',str(sum(t['slots'] for t in after['teams'])))])
         _joining(card,season,data,full)
+    elif action.kind=='forcestop':card.text('The draft does not start yet. Trade & Retain stays closed until you open it again.')
+    elif action.kind=='forcestart':
+        from services import franchise_draft_preseason as PS
+        minutes=int(json.loads(action.payload_json)['minutes'])
+        closing=PS.active(session,season)
+        empty=len(PS.without_retentions(session,season)) if closing else 0
+        if closing:card.text('Trade & Retain closes at once. Trade offers still waiting are cancelled, and players not retained go to the draft pool.')
+        if empty:card.text(f'{empty} {"team has" if empty==1 else "teams have"} not retained anyone yet.')
+        card.text(f'Every owner is tagged and messaged. The draft starts after {minutes} {"minute" if minutes==1 else "minutes"}.' if minutes else 'The draft starts immediately, without a countdown.')
+        card.facts([('Teams',str(len(after['teams']))),('Players in the pool',str(after['eligible'])),
+                    ('First to pick',(after['current'] or '—')[:45]),('Time per pick','No limit' if not after['timer_seconds'] else f'{after["timer_seconds"]} seconds')])
     else:
         from services import franchise_draft_preseason as PS
         policy=before['settings'].get(PS.KEY,{})
@@ -520,8 +533,8 @@ def _short_preview(session,season,action,data,card,full):
 def preview_action(session,season,action,*,full=False):
     data=json.loads(action.preview_json)
     before,after=data['before'],data['after']
-    title={'adminpick':'🛡 Confirm administrator signing','adminskip':'⏭ Confirm administrator skip','removeteam':'🚪 Confirm franchise removal','autofill':'🤖 Confirm Auto Draft · all remaining slots','poolunsold':'♻️ Add unsold players?','preseason_deadline':'⏰ Change the closing time?'}.get(action.kind,'🛡 Confirm draft configuration')
-    if action.kind in ('poolunsold','preseason_deadline'):return _short_preview(session,season,action,data,Card(title,season.name),full)
+    title={'adminpick':'🛡 Confirm administrator signing','adminskip':'⏭ Confirm administrator skip','removeteam':'🚪 Confirm franchise removal','autofill':'🤖 Confirm Auto Draft · all remaining slots','poolunsold':'♻️ Add unsold players?','preseason_deadline':'⏰ Change the closing time?','forcestart':'⚡ Force start the draft?','forcestop':'✋ Stop the countdown?'}.get(action.kind,'🛡 Confirm draft configuration')
+    if action.kind in ('poolunsold','preseason_deadline','forcestart','forcestop'):return _short_preview(session,season,action,data,Card(title,season.name),full)
     card=Card(title,f'{season.name} · {action.kind}')
     card.text('Nothing has been applied. This preview expires after ten minutes and checks your current role again.')
     card.facts([('Rounds',f'{before["rounds"]} → {after["rounds"]}'),
@@ -680,7 +693,7 @@ def readiness(session,season,check=None):
     card.facts([('Rounds',str(data['rounds'])),('Franchises',str(len(data['teams']))),('Available players',str(data['eligible']))])
     for error in data['errors'][:30]:card.text('• '+error)
     if data['ready']:card.text('Owners, prices, budgets, pool supply and category/rating requirements passed the pre-draft check.')
-    card.footer('/dstart opens a confirmation preview · /draftcommands lists setup controls')
+    card.footer('/dstart opens a confirmation preview · /dforcestart closes Trade & Retain and counts down · /draftcommands lists setup controls')
     return card.pair()
 
 

@@ -300,7 +300,7 @@ def release(db,season,team,lot,*,actor):
     D._event(db,season,'fd_unretained',f'{escape(team.name)} released {escape(lot.name)} · {D._money(season,amount)} refunded.',by_tg_id=actor,lot=lot,franchise=team)
 
 
-def close(db,season,*,actor,automatic=False):
+def close(db,season,*,actor,automatic=False,quiet=False):
     from services import auction_service as A,franchise_draft as D
     cfg=settings(db,season) if automatic else _require(db,season)
     cfg['open']=False
@@ -308,7 +308,7 @@ def close(db,season,*,actor,automatic=False):
     for row,_data in pending_offers(db,season):row.status='cancelled'
     D._event(db,season,'fd_preseason_closed','🔒 <b>Trade &amp; Retain is closed</b>\n'
         +('The closing time has passed. ' if automatic else '')
-        +'All unsigned players are now in the draft pool.',by_tg_id=actor)
+        +'All unsigned players are now in the draft pool.',by_tg_id=actor,metadata={'silent':True} if quiet else None)
 
 
 def ist(moment):
@@ -323,6 +323,8 @@ def set_deadline(db,season,moment,*,actor=None,now=None):
     cfg=settings(db,season)
     if not cfg:raise A.AuctionError('Prepare Trade & Retain first, then set its closing time.')
     if D.started(db,season):raise A.AuctionError('The draft has started, so Trade & Retain stays closed.')
+    from services.franchise_draft_launch import refuse_while_counting
+    refuse_while_counting(db,season)
     was_open=active(db,season)
     if moment is None:
         if not was_open:raise A.AuctionError('Trade & Retain is already closed. Choose a new closing time to open it again.')
