@@ -180,6 +180,7 @@ def ask(session, tour, question):
     q, kind = question, question["kind"]
     names = [*q["by"], *(n for n in q["want"] if n not in q["by"])]
     balls = any(DIMS[n][2] for n in names)
+    facing = kind == "bat" and any(n in ("bowler", "bowling") for n in names)
     trade = any(n in ("acquisition", "price", "round") for n in names) or "minprice" in q["limits"] or "maxprice" in q["limits"]
     tours = seasons_of(session, tour, q["span"])
     many, groups = len(tours) > 1, {}
@@ -189,7 +190,7 @@ def ask(session, tour, question):
         deals = _deals(session, one) if trade else {}
         eligible += data.total
         recorded += len(data.with_balls)
-        for side, line, ball_rows in _rows(data, kind, balls):
+        for side, line, ball_rows in _rows(data, kind, balls, facing):
             if q["sims"] and (q["sims"] == "sim") == side.real:
                 continue
             day = (side.match.date or "")[:10]
@@ -218,9 +219,9 @@ def ask(session, tour, question):
                     continue
                 # An award stands without fielding records; catches don't.
                 (unknown if kind == "field" and line.ct is None and q["sort"] != "potm" else used).add((one.id, side.match.id))
-                _put(groups, q, kind, one, side, line, ball, values, many, balls)
+                _put(groups, q, kind, one, side, line, ball, values, many, balls, facing)
     rows = [_finish(kind, g, balls) for g in groups.values()]
-    return _ranked(q, kind, rows, tour, dict(matches=eligible, used=len(used), unknown=len(unknown - used), partly=len(unknown & used), recorded=recorded, balls=balls, seasons=len(tours)))
+    return _ranked(q, kind, rows, tour, dict(matches=eligible, used=len(used), unknown=len(unknown - used), partly=len(unknown & used), recorded=recorded, balls=balls, facing=facing, seasons=len(tours)))
 
 
 _SLUGS = {}
@@ -235,8 +236,11 @@ def _slug(value):
     return found
 
 
-def _rows(data, kind, balls):
-    """``(side, player's line, the balls or [None])`` for one kind of figure."""
+def _rows(data, kind, balls, facing):
+    """``(side, player's line, the balls or [None])`` for one kind of figure.
+
+    ``facing``: the question is about who bowled, so only their own wickets count.
+    """
     if kind == "team":
         yield from ((side, None, (None,)) for side in data.sides)
     elif kind == "field":
@@ -249,7 +253,7 @@ def _rows(data, kind, balls):
             if line is not None:
                 yield line.side, line, (ball,)
             # Being run out at the other end is still a dismissal.
-            if kind == "bat" and ball.victim is not None and ball.victim is not line:
+            if kind == "bat" and not facing and ball.victim is not None and ball.victim is not line:
                 yield ball.victim.side, ball.victim, (_Out(ball),)
 
 
@@ -276,7 +280,7 @@ def _within(limits, line, deal):
     return True
 
 
-def _put(groups, q, kind, tour, side, line, ball, values, many, balls):
+def _put(groups, q, kind, tour, side, line, ball, values, many, balls, facing):
     shown = tuple(values[:len(q["by"])])
     who = shown
     if "player" in q["by"]:  # two people may share a name
@@ -319,7 +323,7 @@ def _put(groups, q, kind, tour, side, line, ball, values, many, balls):
         cell["s4"] += ball.runs == 4
         cell["s6"] += ball.runs == 6
         cell["dots"] += bool(ball.faced and not ball.runs)
-        cell["out"] += bool(ball.wicket and ball.victim is line)
+        cell["out"] += bool(ball.wicket and ball.victim is line and (ball.credited or not facing))
         if change is not None and (ball.victim if run_out else ball.bl) is line and (ball.wicket or ball.extra != "wide"):
             cell["wpa"] += change
     else:
@@ -530,6 +534,8 @@ def notes(answer):
         out.append(f"{answer['noughts']} more with 0 {'is' if answer['noughts'] == 1 else 'are'} not listed.")
     if c["balls"]:
         out.append(f"Needs ball-by-ball records, which {c['recorded']} of {c['matches']} finished matches have.")
+    if c["facing"]:
+        out.append("Only the bowler's own wickets count as dismissals here, not run-outs.")
     if c["unknown"]:
         out.append(f"{c['unknown']} {'match is' if c['unknown'] == 1 else 'matches are'} left out because this wasn't recorded for {'it' if c['unknown'] == 1 else 'them'}.")
     if c["partly"]:

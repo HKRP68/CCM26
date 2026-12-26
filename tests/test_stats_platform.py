@@ -310,16 +310,16 @@ class ReviewedTests(PlatformCase):
         from models import TournamentTeam
         return self.session.get(TournamentTeam, self.games[n].winner_team_id).name
 
-    def built(self, change):
+    def built(self, change, n=3, **saved):
         """The facts of one saved match after ``change(lines)``."""
         import copy
         from types import SimpleNamespace
-        lines = copy.deepcopy(self.raw[3])
+        lines = copy.deepcopy(self.raw[n])
         change(lines)
-        game = self.games[3]
+        game = self.games[n]
         teams = B.read(self.session, self.tour).teams
         fixture = SimpleNamespace(**{c.key: getattr(game, c.key) for c in game.__mapper__.column_attrs}, __mapper__=game.__mapper__)
-        fixture.scorecard_json = json.dumps(lines)
+        vars(fixture).update(saved, scorecard_json=json.dumps(lines))
         book = SimpleNamespace(**{**vars(B.read(self.session, self.tour)), "matches": [B._match(fixture, teams)]})
         return F.build(self.session, book)
 
@@ -349,6 +349,165 @@ class ReviewedTests(PlatformCase):
         self.assertEqual({None}, {l.dots for l in first.lines if l.batted} | {l.six for l in first.lines if l.batted} | {l.wdots for l in second.lines if l.bowled})
         self.assertTrue(all(l.dots is not None for l in second.lines if l.batted))
         self.assertTrue(all(l.wdots is not None for l in first.lines if l.bowled))
+
+    def told(self, facts, key, title, **given):
+        with patch.object(F, "read", return_value=facts):
+            return self.table(key, title, **given)
+
+    def deliveries(self, lines):
+        return next(l["record_detail"]["deliveries"] for l in lines if (l.get("record_detail") or {}).get("deliveries"))
+
+    def agree(self, lines):
+        """Make the scorecard say what its changed deliveries say; one that doesn't is refused."""
+        bat, bowl, out = defaultdict(Counter), defaultdict(Counter), set()
+        for b in self.deliveries(lines):
+            bat[b["batter"]].update(r=b["bat_runs"], b=b["faced"])
+            bowl[b["bowler"]].update(r=b["conceded"], b=int(b["legal"]), w=int(b["bowler_wicket"]))
+            if b["wicket"]:
+                out.add(b.get("dismissed_batter") or b["batter"])
+        for l in lines:
+            l.update(bat_runs=bat[l["name"]]["r"], bat_balls=bat[l["name"]]["b"], bat_out=l["name"] in out,
+                     bowl_runs=bowl[l["name"]]["r"], bowl_balls=bowl[l["name"]]["b"], bowl_wickets=bowl[l["name"]]["w"])
+
+    def ids(self):
+        return {t["name"]: i for i, t in B.read(self.session, self.tour).teams.items()}
+
+    def test_exchanges_are_found_whichever_side_batted_first(self):
+        for name, i in self.ids().items():
+            for span in ("this", "all"):
+                rows = self.table("exchanges", "By team", team=i, span=span)["rows"]
+                self.assertEqual([[name, 1]] if name in ("Mumbai Masters", "Delhi Dynamos") else [], rows)
+                self.assertEqual({name}, {r[1] for r in self.table("exchanges", "By player", team=i, span=span)["rows"]} or {name})
+
+    def test_a_chosen_team_keeps_its_rivalries(self):
+        whole = {frozenset((plain(r[0]), plain(r[1]))): r for r in self.table("rivalries", "Most played")["rows"]}
+        people = {frozenset((plain(r[0]), plain(r[1]))): r for r in self.table("managerrivals", "Most played")["rows"]}
+        self.assertTrue(whole and people)
+        for name, i in self.ids().items():
+            rows = self.table("rivalries", "Most played", team=i)["rows"]
+            self.assertEqual({k for k in whole if name in k}, {frozenset((plain(r[0]), plain(r[1]))) for r in rows})
+            for r in rows:
+                full = whole[frozenset((plain(r[0]), plain(r[1])))]
+                self.assertEqual(name, plain(r[0]))
+                self.assertEqual(full[2:6] if plain(full[0]) == name else [full[2], full[4], full[3], full[5]], r[2:6])
+        seen = set()
+        for i in self.ids().values():
+            seen |= {frozenset((plain(r[0]), plain(r[1]))) for r in self.table("managerrivals", "Most played", team=i)["rows"]}
+        self.assertEqual(set(people), seen)
+
+    def test_the_budget_award_is_for_every_kind_of_signing(self):
+        from services.stats_hub import reports_people as P
+        def signing(name, kind, price, each, gap):
+            return dict(kind=kind, fair=price, points=each * 4, matches=4, gap=gap, pricep=0 if price < 50 else 90, perfp=50, name=name, cell=name, team="Delhi Dynamos", rating=80, lines=[line], tour=self.tid, ratios={}, overall=None, round=None, channel="", moved=False, pid=1, alone=True, runs=0, wickets=0, potm=0)
+        line = F.read(self.session, self.tour).lines[0]
+        many = [signing(f"Draft {n}", "Draft pick", 10, 40 - n, 90 - n) for n in range(20)]
+        rows = many + [signing("Bought", "Auction", 20, 15, 12), signing("Costly", "Auction", 900, 5, -60)]
+        with patch.object(P, "money", return_value=(rows, "lakh", [])):
+            said = {r[0]: r for r in self.table("awards", "Leaders for each award")["rows"]}
+        self.assertEqual("Draft 0", plain(said["Best Budget Player"][1]))
+        self.assertIn("40", said["Best Budget Player"][3])
+        self.assertEqual(("Bought", "+12"), (plain(said["Auction Buy of the Season"][1]), said["Auction Buy of the Season"][3]))
+
+    def test_the_impact_award_looks_past_the_most_used(self):
+        """Fifteen players used more often don't hide the one who did best."""
+        from services.stats_hub import reports_awards as A
+        c = R.Ctx(self.session, self.tour)
+        side = c.sides[0]
+        line = lambda name, runs: F.Line(side=side, key=name, name=name, impact=True, batted=True, r=runs, b=20, s4=0, s6=0, w=0, rc=0, bb=0)
+        c.lines = [line(f"Often {n}", 5) for n in range(20) for _ in range(3)] + [line("Twice", 80)] * 2 + [line("Once", 150)]
+        self.assertEqual("Twice", plain(A.best_impact(c)[0]))
+
+    def test_every_kind_of_catch_counts_under_pressure(self):
+        names = {}
+        def caught(lines):
+            how = iter(("caught", "caught behind", "caught and bowled") * 20)
+            for b in self.deliveries(lines):
+                if b["wicket"] and b.get("bowler_wicket"):
+                    b["how"] = next(how)
+                    other = next(l for l in lines if l["team_name"] == b["opponent"])
+                    b.update(fielder=other["name"], fielder_rid=other["roster_id"])
+                    names[other["name"]] = names.get(other["name"], 0) + 1
+        facts = self.built(caught)
+        with patch("services.stats_hub.reports_play.CLOSE", 0):
+            rows = self.told(facts, "pressurefielding", "Catches under pressure")["rows"]
+        self.assertGreater(max(names.values()), 2)
+        self.assertEqual(names, {plain(r[0]): r[1] for r in rows})
+
+    def test_a_super_over_is_a_win_without_a_margin(self):
+        from services.stats_hub import reports_teams as T
+        game = self.games[3]
+        for winner in (game.team1_id, game.team2_id):
+            facts = self.built(lambda lines: None, winner_team_id=winner, result_type="win", inn2_runs=game.inn1_runs, inn2_wickets=5, result_text="Won in the Super Over")
+            won = next(s for s in facts.sides if s.res == "W")
+            self.assertEqual(("Super Over", None, None, None), T.margin(won))
+            self.assertTrue(T.close(won) and T.close(won.other))
+            for title in ("Biggest wins by runs", "Biggest wins by wickets", "Closest wins"):
+                self.assertEqual([], self.told(facts, "margins", title)["rows"])
+            for title in ("Highest successful chases", "Lowest totals defended"):
+                self.assertEqual([], self.told(facts, "totals", title)["rows"])
+            self.assertEqual([], self.told(facts, "finishers", "Most successful finishers")["rows"])
+            self.assertEqual([], self.told(facts, "finalover", "Fewest runs defended")["rows"])
+        facts = self.built(lambda lines: None, winner_team_id=game.team1_id, result_type="win", inn2_runs=game.inn1_runs, result_text="Decided by the admin")
+        self.assertEqual("Scores level", T.margin(next(s for s in facts.sides if s.res == "W"))[0])
+
+    def test_an_unseen_powerplay_is_unknown(self):
+        def late(lines):
+            d = next(l["record_detail"] for l in lines if (l.get("record_detail") or {}).get("deliveries"))
+            d["deliveries"] = [b for b in d["deliveries"] if b["innings"] == 2 or b["phase"] != "powerplay"]
+            d["innings_starts"]["1"]["complete"] = False
+        side = next(s for s in self.built(late).sides if s.first)
+        self.assertTrue(side.balls)
+        self.assertIsNone(X._check("early", None, 1, side, None))
+        whole = next(s for s in self.built(lambda lines: None).sides if s.first)
+        lost = sum(b["wicket"] for b in self.balls[3] if b["innings"] == 1 and b["phase"] == "powerplay")
+        self.assertIs(False, X._check("early", None, lost + 1, whole, None))
+        self.assertIs(True, X._check("early", None, lost, whole, None))
+
+    def test_final_over_economy_uses_the_balls_bowled(self):
+        def short(lines):
+            d = self.deliveries(lines)
+            last = [b for b in d if b["innings"] == 2 and b["over"] == 20]
+            keep = [b for b in d if not (b["innings"] == 2 and b["over"] == 20)]
+            ball = dict(last[0] if last else keep[-1], over=20, legal=True, wicket=False, bat_runs=4, team_runs=4, conceded=4, extra_type=None, how=None, bowler_wicket=False)
+            self.deliveries(lines)[:] = keep + [ball]
+            self.agree(lines)
+        facts = self.built(short)
+        self.assertEqual(20, facts.book.overs)
+        rows = self.told(facts, "finalover", "Most final overs of a chase")["rows"]
+        self.assertEqual([[1, 4, 24.0]], [[r[1], r[3], r[4]] for r in rows])
+
+    def test_a_run_out_is_not_the_bowlers_dismissal(self):
+        want, outs = Counter(), Counter()
+        def ran(lines):
+            for n, b in enumerate(x for x in self.deliveries(lines) if x["wicket"]):
+                if n % 2:
+                    b.update(how="run out", bowler_wicket=False)
+                    b.update(dismissed_batter=b.get("dismissed_batter") or b["batter"])
+                want[b["batter"], b["bowler"]] += bool(b.get("bowler_wicket"))
+                outs[b.get("dismissed_batter") or b["batter"]] += 1
+            self.agree(lines)
+        facts = self.built(ran)
+        self.assertTrue(facts.balls and sum(outs.values()) > sum(want.values()) > 0)
+        with patch.object(F, "read", return_value=facts):
+            pairs = self.guru(by="player,bowler", sort="out")
+            got = {tuple(r["names"]): r["value"]["out"] for r in pairs["all"] if r["value"]["out"]}
+            self.assertEqual({k: v for k, v in want.items() if v}, got)
+            self.assertIn("run-outs", " ".join(G.notes(pairs)))
+            for name, out in outs.items():
+                self.assertEqual(out, sum(r["value"]["out"] for r in self.guru(by="player,phase", player=G._slug(name), sort="r", dir="desc")["all"]))
+
+    def test_places_gained_are_counted_from_the_real_pick(self):
+        from services.stats_hub import reports_people as P
+        line = F.read(self.session, self.tour).lines[0]
+        def money(c):
+            rows = [dict(overall=n, round=1, matches=m, points=p, cell=f"Pick {n}", team=t, rating=80, tour=self.tid, lines=[line]) for n, m, p, t in
+                    ((1, 0, 0, "Delhi Dynamos"), (2, 3, 90, "Mumbai Masters"), (3, 3, 20, "Delhi Dynamos"), (4, 3, 50, "Delhi Dynamos"))]
+            return [r for r in rows if c.team is None or r["team"] == c.squad], "lakh", []
+        with patch.object(P, "money", money):
+            want = {"Pick 2": "+1", "Pick 4": "+2"}
+            self.assertEqual(want, {r[2]: r[-1] for r in self.table("draft", "Best for their place in the draft")["rows"]})
+            got = self.table("draft", "Best for their place in the draft", team=self.ids()["Delhi Dynamos"])["rows"]
+            self.assertEqual({"Pick 4": "+2"}, {r[2]: r[-1] for r in got})
 
     def test_deliveries_are_kept_once_and_packed(self):
         book = B.build(self.session, self.tour)

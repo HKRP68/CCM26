@@ -149,8 +149,11 @@ def _draft(c):
     heads = ["Round", "Pick", "Player", "Team", "Rating", "Matches", "Points"]
     row = lambda r: [r["round"], r["overall"], r["cell"], r["team"], r["rating"], r["matches"], round(r["points"])]
     played = sorted((r for r in picks if r["matches"]), key=lambda r: -r["points"])
-    by_pick = {id(r): i for i, r in enumerate(sorted(played, key=lambda r: (r["tour"], r["overall"])), 1)}
-    moved = [(r, by_pick[id(r)] - i) for i, r in enumerate(played, 1)] if len(c.tours) == 1 else []
+    # A place in the draft is among every team's picks, also when one team is chosen.
+    whole = c if c.team is None else type(c)(c.session, c.tour, c.span, c.stage)
+    order = sorted((r for r in money(whole)[0] or () if r["overall"] and r["matches"]), key=lambda r: -r["points"])
+    place = {r["overall"]: i for i, r in enumerate(order, 1)}
+    moved = [(r, r["overall"] - place[r["overall"]]) for r in played] if len(c.tours) == 1 else []
     return [table("Best pick in each round", heads, (row(max(v, key=lambda r: r["points"])) for _k, v in sorted(rounds.items())), "" if rounds else "The round of each pick was not recorded."),
             table("Best for their place in the draft", [*heads, "Places gained"], ([*row(r), f"{n:+d}"] for r, n in top([x for x in moved if x[1] > 0], lambda x: x[1]))),
             table("Early picks who returned least", [*heads, "Places lost"], ([*row(r), f"{n:+d}"] for r, n in top([x for x in moved if x[1] < 0], lambda x: x[1], down=False))),
@@ -402,11 +405,15 @@ def rubric(session, tour):
 
 
 def exchanges(c):
-    """Heated exchanges the match engine recorded, by team, player and match."""
-    teams, people, rows, covered = Counter(), Counter(), [], 0
+    """Heated exchanges the match engine recorded, by team, player and match.
+
+    With a team chosen, its matches are listed whole but only it is counted.
+    """
+    teams, people, rows, covered, seen = Counter(), Counter(), [], 0, set()
     for s in c.sides:
-        if not s.first or s.match.simulated:
+        if (s.book.id, s.match.id) in seen or s.match.simulated:
             continue
+        seen.add((s.book.id, s.match.id))
         context = next((l["match_evidence"] for l in s.match.lines if isinstance(l.get("match_evidence"), dict)), {})
         covered += bool(context.get("sledging_covered"))
         for e in context.get("sledges") or ():
@@ -414,7 +421,7 @@ def exchanges(c):
                 continue
             pair = ((e.get("batter"), e.get("batting_team")), (e.get("bowler"), e.get("bowling_team")))
             for who, side in pair:
-                if who and side:
+                if who and side and (c.team is None or norm(side) == norm(c.squad)):
                     teams[side] += 1
                     people[who, side] += 1
             rows.append([game(s), *(f"{who} ({side})" for who, side in pair)])

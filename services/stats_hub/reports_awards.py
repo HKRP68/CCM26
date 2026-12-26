@@ -1,7 +1,7 @@
 """Awards, head to head and the Hall of Fame."""
 from collections import Counter, defaultdict
 
-from services.stats_hub.book import num, rate
+from services.stats_hub.book import norm, num, rate
 from services.stats_hub.reports import CATALOGUE, ESTIMATE, RES, answered, asked, game, manager, mean, pct, player, score, table, team, told, top
 from services.stats_hub.reports_teams import close, managers, margin, record, selection, streaks, wl
 
@@ -36,6 +36,17 @@ def _mvp(c, want):
     return [player(best[0][0])] if best else None, best[0][1] if best else None
 
 
+def best_impact(c):
+    """``(player, points each time)`` among everyone who came on at least twice."""
+    from services.stats_hub.reports_people import points
+    held = defaultdict(list)
+    for l in c.lines:
+        if l.impact:
+            held[c.who(l)].append(l)
+    best = top([(ls[-1], round(mean(points(l) for l in ls), 1)) for ls in held.values() if len(ls) >= 2], lambda r: r[1], most=1)
+    return (player(best[0][0]), best[0][1]) if best else None
+
+
 SERIOUS = (
     ("Orange Cap", "runs", "Most runs", "Runs", "Most runs"), ("Purple Cap", "wickets", "Most wickets", "Wkts", "Most wickets"),
     ("Finisher of the Tournament", "finishers", "Most successful finishers", "Finished", "Most chases finished: at least six balls faced in the last five overs, and the team won"),
@@ -56,6 +67,7 @@ SERIOUS = (
 @told("awards", "awards", "Tournament awards", "The bots' official awards when the tournament has given them, then the leader for each other award from the reports on these pages. Until the final is played these are the leaders so far, not winners.")
 def _awards(c):
     from models import TournamentHonour
+    from services.stats_hub.reports_people import money
     from services.tournament_awards import AWARD_LABEL
     out = []
     for t in c.tours[:1] if not c.many else c.tours:
@@ -70,16 +82,14 @@ def _awards(c):
         rows.append([name, *(who[:1] if who else ["Not enough recorded yet"]), ", ".join(x["v"] if isinstance(x, dict) else x for x in who[1:]) if who and len(who) > 1 else None, value or figure, how])
     for name, key, heading, column, how in SERIOUS:
         if key == "impactuse":
-            part = next(p for p in CATALOGUE[key]["fn"](c) if p["title"] == heading)
-            good = top([r for r in part["rows"] if r[1] >= 2], lambda r: r[7], most=1)
-            add(name, ([good[0][0]], good[0][7]) if good else None, how, f"{good[0][7]} points each time" if good else None)
+            good = best_impact(c)
+            add(name, ([good[0]], good[1]) if good else None, how, f"{good[1]} points each time" if good else None)
         elif key == "batphases":
             part = answered(c, "", dict(by="player", phase="powerplay", sort="r"))
             add(name, ([part["rows"][0][0]], part["rows"][0][1]) if part["rows"] else None, how, f"{part['rows'][0][1]} runs" if part["rows"] else None)
-        elif key == "value":
-            part = next((p for p in CATALOGUE[key]["fn"](c) if p["title"] == heading), dict(rows=[]))
-            good = [r for r in part["rows"] if r[2] in ("Auction", "RTM", "Right to match")]
-            add(name, ([good[0][0]], good[0][7]) if good else None, how)
+        elif heading == "Best steals":  # among auction signings only, however far down the full list
+            good = top([r for r in money(c)[0] or () if r.get("gap", 0) > 0 and r["kind"] in ("Auction", "RTM", "Right to match")], lambda r: r["gap"], most=1)
+            add(name, ([good[0]["cell"]], f"{good[0]['gap']:+.0f}") if good else None, how)
         else:
             add(name, _first(c, key, heading, column), how)
     death = answered(c, "", dict(kind="bowl", by="player", phase="deathovers", sort="w"))["rows"]
@@ -156,19 +166,26 @@ def _fun(c):
 
 # ── Head to head ─────────────────────────────────────────────────────
 
-def _pairs(sides, key, cell):
-    """Every meeting of two teams or managers, told once from each pair."""
-    held = defaultdict(list)
-    for s in sides:
-        a, b = key(s), key(s.other)
-        if a and b and a < b:
-            held[a, b].append(s)
+def _pairs(c, key):
+    """Every meeting of two teams or managers, told once and always from the same one.
+
+    A chosen team's page holds only that team's side of a match, so a meeting
+    is known by its match, not by which side is here.
+    """
+    held, seen = defaultdict(list), set()
+    for s in c.ordered():
+        a, b, at = key(s), key(s.other), (s.book.id, s.match.id)
+        if not a or not b or a == b or at in seen:
+            continue
+        seen.add(at)
+        turned = (b, a) in held if c.team is not None else b < a
+        held[(b, a) if turned else (a, b)].append(s.other if turned else s)
     return held
 
 
 @told("rivals", "rivalries", "Team rivalries", "Every pair of teams that has met. Choose all seasons above for the full history.")
 def _rivalries(c):
-    held = _pairs(c.ordered(), lambda s: s.team["name"].casefold(), team)
+    held = _pairs(c, lambda s: norm(s.team["name"]))
     rows, one = [], []
     for ss in held.values():
         r, last = record(ss), ss[-5:]
@@ -191,7 +208,7 @@ def _rivalries(c):
 
 @told("rivals", "managerrivals", "Manager rivalries", "Every pair of managers who have played each other. A manager is the person who played the match.")
 def _manager_rivals(c):
-    held = _pairs(c.ordered(), lambda s: s.manager_key, None)
+    held = _pairs(c, lambda s: s.manager_key)
     rows, one = [], []
     for ss in held.values():
         r = record(ss)

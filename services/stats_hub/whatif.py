@@ -11,7 +11,7 @@ from services.stats_hub import facts as F
 from services.stats_hub.book import num, rate
 from services.stats_hub.guru import Wrong
 from services.stats_hub.reports import RES, game, rival, score, table
-from services.stats_hub.reports_teams import margin, phases
+from services.stats_hub.reports_teams import covered, margin, phases
 
 MOST = 8
 #: What can be asked: ``key: (label, what it needs)``.
@@ -78,7 +78,8 @@ def _check(kind, who, number, side, opener):
         opened = {l.key for l in side.lines if l.pos in (1, 2)}
         return None if opener is None or not opened else opener not in opened
     if kind == "early":
-        return phases(side)["pp"][1] >= number if side.balls else None
+        lost = phases(side)["pp"][1]
+        return True if side.balls and lost >= number else False if covered(side) else None
     if kind in ("total", "under", "concedes"):
         value = side.other.r if kind == "concedes" else side.r
         return None if value is None else value >= number if kind == "total" else value <= number

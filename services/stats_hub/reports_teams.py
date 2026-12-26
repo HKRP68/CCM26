@@ -11,10 +11,20 @@ def full(side):
     return num(side.book.overs) * (5 if side.match.ball_format == "The100" else 6)
 
 
+def level(side):
+    """The scores finished equal, so any winner came from a Super Over."""
+    return side.r is not None and side.r == side.other.r
+
+
 def margin(side):
-    """``(words, runs won by, wickets left, balls left)`` for the winner."""
+    """``(words, runs won by, wickets left, balls left)`` for the winner.
+
+    A win with the scores level has words but no margin.
+    """
     if side.res != "W" or side.r is None or side.other.r is None:
         return None
+    if level(side):
+        return "Super Over" if "super over" in str(side.match.result or "").lower() else "Scores level", None, None, None
     if side.first:
         won = side.r - side.other.r
         return f"{won} run{'' if won == 1 else 's'}", won, None, None
@@ -23,9 +33,9 @@ def margin(side):
 
 
 def close(side):
-    """A match decided by ten runs or fewer, or in the last over."""
+    """A match decided by ten runs or fewer, in the last over, or after the scores were level."""
     m = margin(side) or margin(side.other)
-    return bool(m) and (m[1] <= 10 if m[1] is not None else m[3] <= 6)
+    return bool(m) and (level(side) or (m[1] <= 10 if m[1] is not None else m[3] <= 6))
 
 
 def phases(side):
@@ -37,6 +47,14 @@ def phases(side):
             out[b.phase][1] += b.wicket
             out[b.phase][2] += b.legal
     return out
+
+
+def covered(side):
+    """The innings was recorded from its first ball, so nothing seen means nothing happened."""
+    balls = side.balls
+    if not balls or any(b.phase is None for b in balls):
+        return False
+    return balls[0].b0 is not None or (sum(b.total for b in balls), sum(bool(b.wicket) for b in balls), sum(b.legal for b in balls)) == (num(side.r), num(side.w), num(side.b))
 
 
 def record(sides):
@@ -61,8 +79,8 @@ def _totals(c):
     row = lambda s: [team(s), score(s), overs(num(s.b)), rival(s), game(s), RES.get(s.res)]
     made = [s for s in c.sides if s.r is not None]
     done = [s for s in made if s.w >= 10 or num(s.b) >= full(s) or (not s.first and s.res == "L")]
-    chased = [s for s in made if not s.first and s.res == "W"]
-    kept = [s for s in made if s.first and s.res == "W"]
+    chased = [s for s in made if not s.first and s.res == "W" and not level(s)]
+    kept = [s for s in made if s.first and s.res == "W" and not level(s)]
     return [table("Highest totals", heads, map(row, top(made, lambda s: (s.r, -num(s.b)), most=10))), table("Lowest five totals", heads, map(row, top(done, lambda s: (s.r, num(s.b)), down=False, most=5))),
             table("Highest successful chases", heads, map(row, top(chased, lambda s: s.r, most=10))), table("Lowest totals defended", heads, map(row, top(kept, lambda s: s.r, down=False, most=10)))]
 
@@ -74,7 +92,7 @@ def _margins(c):
     row = lambda x: [team(x[0]), x[1][0], rival(x[0]), game(x[0])]
     return [table("Biggest wins by runs", heads, map(row, top([x for x in won if x[1][1] is not None], lambda x: x[1][1], most=10))),
             table("Biggest wins by wickets", heads, map(row, top([x for x in won if x[1][2] is not None], lambda x: (x[1][2], x[1][3]), most=10))),
-            table("Closest wins", heads, map(row, top([x for x in won if close(x[0])], lambda x: x[1][1] if x[1][1] is not None else x[1][3], down=False, most=10)), "Won by ten runs or fewer, or in the last over.")]
+            table("Closest wins", heads, map(row, top([x for x in won if close(x[0]) and not level(x[0])], lambda x: x[1][1] if x[1][1] is not None else x[1][3], down=False, most=10)), "Won by ten runs or fewer, or in the last over.")]
 
 
 @told("teams", "teamphases", "Powerplay and death overs", "Each team's batting and bowling in the first six and last five overs, from matches recorded ball by ball.")

@@ -5,6 +5,7 @@ import statistics
 from services.stats_hub import guru as G
 from services.stats_hub.book import num, overs, rate
 from services.stats_hub.reports import (CLOSE, ESTIMATE, RES, ROWS, answered, asked, game, heat, mean, pct, player, rival, table, told, top)
+from services.stats_hub.reports_teams import level
 
 LATER = "Only matches recorded ball by ball can answer this."
 
@@ -84,7 +85,7 @@ def _first_six(c):
 def _finishers(c):
     held = defaultdict(list)
     for side in c.sides:
-        if side.first or side.res not in "WL":
+        if side.first or side.res not in "WL" or level(side):  # a Super Over: the chase itself was tied
             continue
         late = defaultdict(lambda: [0, 0])
         for b in side.balls:
@@ -253,15 +254,15 @@ def _final_over(c):
         over = num(side.book.overs)
         balls = [b for b in chase.balls if b.over == over and b.r0 is not None]
         if balls and balls[0].wl:
-            found.append((balls[0].wl, side.r + 1 - balls[0].r0, sum(b.total for b in balls), sum(b.credited for b in balls), side))
+            found.append((balls[0].wl, side.r + 1 - balls[0].r0, sum(b.total for b in balls), sum(b.credited for b in balls), side, sum(b.legal for b in balls)))
     heads = ["Bowler", "Needed", "Conceded", "Wickets", "Match", "Against", "Result"]
     row = lambda x: [player(x[0]), x[1], x[2], x[3], game(x[4]), rival(x[4]), RES.get(x[4].res)]
     held = defaultdict(list)
     for x in found:
         held[c.who(x[0])].append(x)
-    return [table("Fewest runs defended", heads, map(row, top([x for x in found if x[4].res == "W" and 0 < x[1] <= 36], lambda x: x[1], down=False)), "Only targets that six sixes could have reached."),
+    return [table("Fewest runs defended", heads, map(row, top([x for x in found if x[4].res == "W" and not level(x[4]) and 0 < x[1] <= 36], lambda x: x[1], down=False)), "Only targets that six sixes could have reached."),
             table("Most final overs of a chase", ["Bowler", "Final overs", "Matches won", "Runs conceded", "Economy"],
-                  top([[player(xs[-1][0]), len(xs), sum(x[4].res == "W" for x in xs), sum(x[2] for x in xs), round(sum(x[2] for x in xs) / len(xs), 2)] for xs in held.values()], lambda r: (r[2], r[1], -r[4]))),
+                  top([[player(xs[-1][0]), len(xs), sum(x[4].res == "W" for x in xs), sum(x[2] for x in xs), rate(sum(x[2] for x in xs), sum(x[5] for x in xs), 6)] for xs in held.values()], lambda r: (r[2], r[1], -(r[4] or 0)))),
             table("Final overs that were not enough", heads, map(row, top([x for x in found if x[4].res == "L" and x[1] > 0], lambda x: x[1])))]
 
 
@@ -271,7 +272,7 @@ def _low_targets(c):
     for side in c.sides:
         if side.first and side.par and side.r is not None:
             known += 1
-            if side.res == "W" and side.r < side.par:
+            if side.res == "W" and not level(side) and side.r < side.par:
                 for line in side.lines:
                     if line.bowled:
                         held[c.who(line)].append(line)
@@ -326,7 +327,7 @@ def _pressure_fielding(c):
     for b in c.bowled:
         if b.press is None or b.press < CLOSE:
             continue
-        for line, i in ((b.catcher if b.how == "Caught" else None, 0), (b.dropper, 1)):
+        for line, i in ((b.catcher if (b.how or "").startswith("Caught") else None, 0), (b.dropper, 1)):
             if line:
                 held[c.who(line)][i] += 1
                 last[c.who(line)] = line

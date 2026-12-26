@@ -47,7 +47,8 @@ Deliveries are kept packed in memory, and only the latest 100 matches read are u
 | --- | --- |
 | No result, abandoned, unplayed | Left out, and the page says how many matches are missing |
 | Two fixtures that name the same game | Left out, because either could be wrong |
-| Super over | Not part of anyone's figures |
+| Super over | Not part of anyone's figures. The winner is credited with the win, but it is not a chase, a defended total or a winning margin |
+| Run-outs | A dismissal in the batter's own figures, but not when they are measured against a bowler or type of bowling |
 | Simulated match | Counted for teams and players. Nobody is credited as its manager. Statsguru can leave these out or show only these |
 | Did not bat, absent, 0 | Three different things. No average without a dismissal |
 | Wides and no-balls | Runs to the bowler as scored; not a ball faced or a legal ball as the rules say |
