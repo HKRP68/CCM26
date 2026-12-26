@@ -1027,7 +1027,7 @@ def test_a_no_ball_reprieve_and_a_free_hit_never_cost_a_caught_wicket():
     _bowl_scripted(ctx, mid, BOWLED)
     inn = _get(ctx, mid)['inn']
     assert (inn['runs'], inn['wickets'], inn['legal'], inn['free_hit']) == (2, 0, 1, False)
-    assert any('FREE HIT' in (m.text or '') and 'no wicket' in (m.text or '') for m in ctx.bot.messages)
+    assert any('FREE HIT! No wicket.' in (m.text or '') for m in ctx.bot.messages)
 
 
 def test_no_ball_run_out_rotates_completed_runs_and_retains_the_free_hit():
@@ -1049,7 +1049,7 @@ def test_turning_point_recap_records_real_reprieves_and_no_ball_sixes():
     so = _get(ctx, mid)
     points = so_mod._turning_points(so)
     assert len(points) == 1 and points[0]['score'] == '7/0'
-    assert 'NO BALL AND SIX' in points[0]['text']
+    assert points[0]['text'].startswith('NO BALL!') and 'SIX off the bat!' in points[0]['text']
     summary = so_mod._super_over_summary(so, 'Team', 'won')
     assert summary['turningPoints'][0]['text'] == points[0]['text']
     assert 'rank' not in summary['turningPoints'][0]
@@ -1189,58 +1189,91 @@ def _tournament_tied_state(tournament_id=77, fixture_id=404):
     return state
 
 
-def _run_tournament_super_over(seed, record_result):
-    """Play a tied tournament match out and capture the recording call."""
+def _tournament_database():
+    """A real database holding one live tournament fixture, reserved by the match.
+
+    The finalize step reads and writes through half a dozen services, each
+    behind its own ``except``. A stand-in session breaks them quietly whenever
+    one asks a new question, so these tests give them a real one.
+    """
+    from datetime import datetime
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    import models as M
+    engine = create_engine("sqlite://", poolclass=StaticPool,
+                           connect_args={"check_same_thread": False})
+    M.Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False)
+    with Session() as db:
+        for uid, tg, name in ((HOST_UID, HOST_TG, "Host"), (GUEST_UID, GUEST_TG, "Guest")):
+            db.add(M.User(id=uid, telegram_id=tg, first_name=name))
+        for prefix, base in (("H", 100), ("G", 200)):
+            for p in _xi(prefix, base):
+                db.add(M.Player(id=p["player_id"], name=p["name"], rating=p["rating"], category="All Rounder",
+                                country="India", version="Base", bat_hand="Right", bowl_hand="Right",
+                                bowl_style=p["bowl_style"], bat_rating=p["bat_rating"],
+                                bowl_rating=p["bowl_rating"], is_active=True))
+        db.add(M.Match(id=9001, user1_id=HOST_UID, user2_id=GUEST_UID, status="in_progress",
+                       overs=20, chat_id=CHAT, created_at=datetime.utcnow()))
+        db.add(M.Tournament(id=77, name="Test Cup", kind="letsplay", status="active", is_active=True,
+                            overs=20, points_win=2, points_tie=1, points_loss=0,
+                            schedule_generated=True))
+        db.add(M.TournamentTeam(id=11, tournament_id=77, name="Host XI", owner_tg_id=HOST_TG))
+        db.add(M.TournamentTeam(id=22, tournament_id=77, name="Guest XI", owner_tg_id=GUEST_TG))
+        db.add(M.TournamentMatch(id=404, tournament_id=77, match_no=1, round_no=1, stage="league",
+                                 team1_id=11, team2_id=22, status="live", match_id=9001))
+        db.commit()
+    return Session
+
+
+def _run_tournament_super_over(seed, record=None):
+    """Play a tied tournament match out against a real database."""
+    from unittest.mock import patch
     import services.tournament_service as ts
-    import services.league_schedule_service as lss
 
     random.seed(seed)
     _patch_finalize(so_mod)
-    calls, released = [], []
-
-    def fake_record(session, state, winner_user_id=None, result_text=None):
-        calls.append({"state": state, "winner_user_id": winner_user_id,
-                      "result_text": result_text})
-        return record_result
-
-    saved_record, saved_release = (ts.record_tournament_match,
-                                   lss.release_fixture)
-    ts.record_tournament_match = fake_record
-    lss.release_fixture = lambda session, fixture_id, **kwargs: released.append(fixture_id)
-    try:
-        ctx = FakeContext()
-        state = _tournament_tied_state()
-        mid = state["match_id"]
-        asyncio.run(start_super_over(ctx, mid, state))
-        asyncio.run(_play_match(ctx, mid))
-    finally:
-        ts.record_tournament_match = saved_record
-        lss.release_fixture = saved_release
-    return calls, released
+    Session = _tournament_database()
+    ctx, state = FakeContext(), _tournament_tied_state()
+    record = record or ts.record_tournament_match
+    with patch.object(so_mod, "get_session", Session), patch.object(ts, "record_tournament_match", record):
+        assert asyncio.run(start_super_over(ctx, state["match_id"], state))
+        asyncio.run(_play_match(ctx, state["match_id"]))
+    return Session
 
 
 def test_super_over_records_the_tournament_result():
-    calls, released = _run_tournament_super_over(7, record_result=object())
-    assert len(calls) == 1, "the tournament result was never recorded"
-    recorded = calls[0]["state"]
-    # The live match state, not the scoreline dict: it is the only one that
-    # carries the tournament identity and the per-player stats.
-    assert recorded["tournament_id"] == 77
-    assert recorded["match_id"] == 9001
-    assert recorded["tournament_tteam_by_user"] == {HOST_UID: 11, GUEST_UID: 22}
-    # The Super Over winner overrides the tied scoreline.
-    assert calls[0]["winner_user_id"] in (HOST_UID, GUEST_UID)
-    assert "Super Over" in (calls[0]["result_text"] or "")
-    # Recording succeeded, so the fixture is filled, not handed back.
-    assert released == []
+    import models as M
+    for seed in (7, 11):
+        with _run_tournament_super_over(seed)() as db:
+            match, fixture = db.get(M.Match, 9001), db.get(M.TournamentMatch, 404)
+            assert (match.status, match.margin_type) == ("completed", "super over")
+            winner = {HOST_UID: 11, GUEST_UID: 22}[match.winner_id]
+            # The Super Over's winner has won the tied fixture...
+            assert (fixture.status, fixture.match_id, fixture.winner_team_id) == ("completed", 9001, winner)
+            assert "Super Over" in fixture.result_text
+            assert (fixture.inn1_runs, fixture.inn2_runs) == (150, 150)
+            # ...and the table shows a win and a defeat, not a tie.
+            table = {t.id: (t.played, t.won, t.lost, t.tied, t.points)
+                     for t in db.query(M.TournamentTeam)}
+            assert table == {winner: (1, 1, 0, 0, 2), 33 - winner: (1, 0, 1, 0, 0)}
+            assert db.query(M.TournamentMatch).count() == 1
 
 
 def test_a_super_over_that_records_nothing_frees_the_fixture():
-    # No open fixture (or a duplicate) → nothing is recorded. The fixture that
-    # match reserved must not be left showing as live for the rest of the season.
-    calls, released = _run_tournament_super_over(11, record_result=None)
-    assert len(calls) == 1
-    assert released == [404]
+    # Nothing recorded (a duplicate, say): the fixture that match reserved must
+    # not be left showing as live for the rest of the season.
+    import models as M
+    calls = []
+
+    def nothing(session, state, winner_user_id=None, result_text=None):
+        calls.append((state["tournament_id"], state["match_id"]))
+
+    with _run_tournament_super_over(11, record=nothing)() as db:
+        assert calls == [(77, 9001)]
+        fixture = db.get(M.TournamentMatch, 404)
+        assert (fixture.status, fixture.match_id, fixture.winner_team_id) == ("scheduled", None, None)
 
 
 def test_a_casual_tied_match_records_no_tournament_result():
