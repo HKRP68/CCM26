@@ -1,3 +1,23 @@
+## 2026-12-26 — Stats HQ always replies, and tournament stats leave the main bot (on the branch, no pull request yet)
+
+**Asked for:** Stats HQ sometimes gives no reply to `/statstour`; the main bot should not answer tournament stats commands when Stats HQ exists.
+
+**Why it was silent (from the code; the Render log was not available):** `drop_pending_updates=True` threw away everything sent while the bot slept, restarted or was deployed; `_error_handler` only logged; one polling `Conflict` (normal while a deploy overlaps) stopped the process; slow answers showed nothing.
+
+**Completed:**
+1. *Never silent* — `stats_bot.py`: pending messages are kept, older than 15 minutes get "send it again" (`_skip_stale`); `_apologise` answers every failed update; a conflict is tolerated for 5 minutes (`_conflict`); `STATS_KEEP_AWAKE=on` visits the own address every 10 minutes (off by default: it uses about 744 free Render hours a month). `handlers/stats_bot.py` `patiently`: typing, a note after 8 s, gives up after 120 s. `services/stats_hub/delivery.py` `HubBot._out`: one retry after a flood wait of up to 30 s or a failed connection, never for a message that may have arrived.
+2. *One bot answers* — new `services/stats_hub/shared_commands.py`: `COMMANDS`, `VIEWS` (a league's own stats/player/MVP commands), `claim` (first note of a supergroup message number answers it), `beat`/`running` (alive note, 3-minute lease), `leave_to_stats_hq` for the main bot. New table `stats_hq_notes` (`models.StatsHubNote`), created by the main bot. Main bot: guard in group -20 (`bot.py`) and a check in `handlers/challenge.py`. Stats HQ: `_mine`, `ask`, `_by_name` in `handlers/stats_commands.py`; `/start cmd_…` links in `handlers/stats_bot.py`.
+
+**Behaviour:** group with both bots: Stats HQ answers. Stats HQ missing or deaf (privacy mode, not an admin), or the main bot's private chat: main bot sends a link that opens the answer. Stats HQ down, or no reaction in 3 s: main bot answers in full. Tables, fixtures, squads, brackets, Test Championship tables and the `/thub` family stay in the main bot.
+
+**Other files:** `services/dm_only.py` (`parse_start_payload(allowed=)`), `handlers/tournament_help.py` (section title), four entries removed from the main bot's slash menu, `docs/stats-bot.md`, `BOT_COMMANDS.md`, `stats-bot.env.example`, `render.stats-bot.yaml`.
+
+**Tests:** new `tests/test_stats_two_bots.py` (18). `python -m pytest -q --asyncio-mode=auto tests/<file>.py`. Also run by hand: the real `stats_bot.main()` and a second process with the main bot's guard, on PostgreSQL 16 with a fake Telegram: one answer per message, waiting messages answered, main bot took over after Stats HQ stopped. Not tried in real Telegram.
+
+**Regression:** 238 test files that touch the bot, the league commands, Stats HQ or the schema, each run alone, four at a time. 26 tests fail; the same 26 fail on a clean worktree of `main` (2b3029b), so they are pre-existing: in `test_admin_fixture_delete_and_reset`, `test_auction_focus`, `test_bot_menu_commands`, `test_card_identity`, `test_challenge_league_commands`, `test_event_studio`, `test_franchise_auction`, `test_franchise_command_migration`, `test_league_seasons`, `test_league_seasons_command`, `test_live_event_gameplay_registration`, `test_night_outage_fixes`, `test_player_gender`, `test_t20_championship`, `test_tournament_injuries`, `test_webapp_tournament`. `test_league_commands_menu::test_live_seasons_fit_in_the_group_menu` failed before and passes now: the freed menu slots made room.
+
+**Exact next step:** pull request when the user asks. Deploy the main bot first (creates the table), then Stats HQ. Make Stats HQ an admin in each group. Decide on `STATS_KEEP_AWAKE`, an uptime monitor or a paid plan.
+
 ## 2026-12-26 — Force start with countdown, `/dco` from any chat (pull request #700, open)
 
 **Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.

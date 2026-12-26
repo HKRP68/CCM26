@@ -239,9 +239,10 @@ async def _skip_stale(update, context):
     message = update.message
     if message is None or (datetime.now(timezone.utc) - message.date).total_seconds() <= FRESH_SECONDS:
         return
-    told = context.application.bot_data.setdefault("stats_told_stale", set())
-    if message.chat.type == "private" and message.chat_id not in told:
-        told.add(message.chat_id)  # once is enough for everything that waited
+    told = context.application.bot_data.setdefault("stats_told_stale", {})
+    now = time.monotonic()
+    if message.chat.type == "private" and now - told.get(message.chat_id, -FRESH_SECONDS) >= FRESH_SECONDS:
+        told[message.chat_id] = now  # once is enough for everything that waited
         try:
             await message.reply_text(STALE)
         except Exception as exc:

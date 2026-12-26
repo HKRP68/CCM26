@@ -153,10 +153,12 @@ async def leave_to_stats_hq(update, context):
                 await asyncio.sleep(WAIT)
         if await asyncio.to_thread(claim, chat.id, message.message_id, "main") is False:
             return True
-    if hub is None or ours:
+    name = command_name(words[0])
+    # A link can't carry whose message "/th2h" was a reply to.
+    if hub is None or ours or name == "th2h" and getattr(message, "reply_to_message", None):
         return False
     try:
-        await _point(message, hub, command_name(words[0]), words[1:], presence)
+        await _point(message, hub, name, words[1:], presence)
     except Exception:
         logger.exception("the way to Stats HQ could not be sent")
         return False

@@ -114,6 +114,10 @@ class WhoAnswersTests(Case):
         private.effective_chat = SimpleNamespace(id=5, type="private")
         self.assertFalse(await self.main_answers(private, self.main_bot()))
         private.message.reply_text.assert_awaited_once()
+        # Who a reply was to can't travel in a link.
+        reply = self.group_message("/th2h", 9)
+        reply.message.reply_to_message = SimpleNamespace(message_id=8)
+        self.assertTrue(await self.main_answers(reply, self.main_bot("left")))
 
     async def test_a_link_that_cannot_be_sent_leaves_the_answer_to_the_main_bot(self):
         shared.beat(*HUB)
