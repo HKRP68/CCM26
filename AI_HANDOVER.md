@@ -13,7 +13,7 @@ Assets: `draft_room` `v=6`, `draft-controls-v7`. Docs: `docs/franchise-draft-pre
 
 **Tests:** new `tests/test_draft_less_waiting.py`, `tests/test_draft_channel_graphics.py` (10), `tests/test_draft_retention_swap.py` (5). Regression: 122 auction, draft, franchise, Mini App, Stats HQ and S7 files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: only the pre-existing failures below. Pictures looked at with a 15-team demo draft; pages looked at in Chromium at 360 and 900 px.
 
-**Known bugs (all pre-existing):** the three listed in the Draft Room section below, plus four in `tests/test_approach_miniapp_play.py` and `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, which fail the same in a clean `origin/main` worktree.
+**Known bugs (all pre-existing):** the three listed in the Draft Room section below, plus four in `tests/test_approach_miniapp_play.py` and `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate` and `test_webapp_tournament::…test_live_payload_renders_in_miniapp`, which fail the same in a clean `origin/main` worktree.
 
 **Exact next step:** owner merges; deploys the main site and the franchise bot first (new table), then the franchise website and Stats HQ; makes the Stats HQ bot an admin of the main channel. Before a test draft, switch Main Channel Graphics off for it.
 
