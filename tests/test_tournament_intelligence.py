@@ -290,6 +290,18 @@ def test_flask_auth_notes_admin_settings_and_safe_missing_views(competition, mon
         browser["admin"] = True
     page = client.get(f"/tournaments/{tid}/intelligence")
     assert page.status_code == 200 and b"Tournament Intelligence" in page.data
+    # The Fair Play Award: points are checked, other settings stay, and it is only approved on purpose.
+    assert b"Fair Play Award" in page.data and b"Provisional" in page.data
+    import re
+    csrf = re.search(rb'name="csrf_token" value="([^"]*)"', page.data)[1].decode()
+    form = dict(csrf_token=csrf, section="fair_play", start="100", completed="2", missed="-15", excused="0", exchange="0", days="3")
+    saved = lambda: json.loads(db.query(TournamentIntelligenceSettings).populate_existing().get(tid).options_json)
+    assert client.post(f"/tournaments/{tid}/intelligence", data={**form, "missed": "lots"}).status_code == 302
+    assert "fair_play" not in saved()
+    assert client.post(f"/tournaments/{tid}/intelligence", data=form).status_code == 302
+    assert saved()["franchise"] is True and saved()["fair_play"] == dict(start=100, completed=2, missed=-15, excused=0, exchange=0, days=3, approved=False)
+    client.post(f"/tournaments/{tid}/intelligence", data={**form, "approved": "on"})
+    assert saved()["fair_play"]["approved"] is True
     assert client.get(query_url).status_code == 405
 
 

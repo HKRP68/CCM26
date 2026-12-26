@@ -108,10 +108,13 @@ PAGES = {"tourevidence": "stats/evidence", "fieldingstats": "stats/evidence/fiel
 def slash_menu():
     """All the names this bot answers, for Telegram's "/" menu (at most 100)."""
     from handlers.stats_bot import BOT_COMMANDS
+    from handlers.stats_reports import COMMANDS
     listed = {name for name, _what in MENU}
     same = [(name, next(n for n in names.split() if n in listed)) for names, _path, _about in VIEWS for name in names.split() if name not in listed]
     same += [(name, target) for name, target in OWN.items()]
-    return [*BOT_COMMANDS[:-1], *MENU, *((name, f"Same as /{target}") for name, target in same), BOT_COMMANDS[-1], ("start", "Start the bot")]
+    main = [*BOT_COMMANDS[:-1], *COMMANDS, *MENU]
+    # Second names work whether or not they fit; only the menu has a limit.
+    return [*main, *((name, f"Same as /{target}") for name, target in same[:98 - len(main)]), BOT_COMMANDS[-1], ("start", "Start the bot")]
 
 
 MAIN_ONLY = ("Playing matches, drafts and admin tools run in the main bot, where the live match is. "
@@ -297,10 +300,11 @@ def _button(path, about):
 def main_bot_names():
     """Tournament commands that change something, so only the main bot has them."""
     from handlers.stats_bot import BOT_COMMANDS
+    from handlers.stats_reports import COMMANDS
     from handlers.tournament_help import all_commands
     # The rest are the main bot's match coordination commands.
     extra = "cltour cltours tdynamics tournamentonly touronly tready tbusy tavailable tchallenge tfans tagteam ctstrict tours mytours cmtours createtour livematch".split()
-    return (set(all_commands()) | set(extra)) - NAMES - {name for name, _what in BOT_COMMANDS}
+    return (set(all_commands()) | set(extra)) - NAMES - {name for name, _what in (*BOT_COMMANDS, *COMMANDS)}
 
 
 def _named(command):

@@ -97,7 +97,7 @@ def _awards(c):
     from services.stats_hub.reports_people import fairplay
     if not c.many:
         rules, fair, known = fairplay(c)
-        lead = top(fair, lambda r: r[1], most=1) if known and rules["approved"] else []
+        lead = top([r for r in fair if r[2] >= rules["days"]] if any(r[2] for r in fair) else fair, lambda r: r[1], most=1) if known and rules["approved"] else []
         rows.append(["Fair Play Award", lead[0][0] if lead else "Waiting for the administrator's approval" if known else "Not enough recorded yet", None, f"{lead[0][1]} points" if lead else None, "The tournament administrator's own scoring"])
     out.append(table("Leaders for each award", ["Award", "Leader", "Level with", "Figure", "How it is decided"], rows))
     return out

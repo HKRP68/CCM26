@@ -19564,6 +19564,34 @@ def admin_tournament_intelligence(tournament_id):
             abort(404)
         row = db.get(TournamentIntelligenceSettings, tournament_id)
         config = {**defaults, **intel.options(row, tour)}
+        from services.stats_hub.reports_people import RUBRIC, rubric
+        if request.method == "POST" and request.form.get("section") == "fair_play":
+            # The Fair Play Award's points, and the approval that makes it an award.
+            try:
+                points = {}
+                for key in RUBRIC:
+                    value = int(request.form.get(key, ""))
+                    if not -1000 <= value <= 1000:
+                        raise ValueError
+                    points[key] = value
+                points["days"] = int(request.form.get("days", ""))
+                if not 1 <= points["days"] <= 365:
+                    raise ValueError
+            except ValueError:
+                flash("Fair Play points are whole numbers from -1000 to 1000, and the match days needed from 1 to 365.", "error")
+                return redirect(url_for("admin_tournament_intelligence", tournament_id=tournament_id) + "#fair-play")
+            points["approved"] = "approved" in request.form
+            saved = {**intel.options(row, tour), "fair_play": points}
+            if row is None:
+                row = TournamentIntelligenceSettings(tournament_id=tournament_id)
+                db.add(row)
+            row.tournament_created_at = tour.created_at
+            row.options_json = json.dumps(saved, sort_keys=True)
+            log_admin(db, "tournament_fair_play", "tournament", tour.id, tour.name,
+                      detail=f"{'Approved' if points['approved'] else 'Not approved'}: " + ", ".join(f"{k} {v}" for k, v in points.items() if k != "approved"))
+            db.commit()
+            flash("Fair Play Award approved." if points["approved"] else "Fair Play points saved. The award stays provisional until you approve it.", "success")
+            return redirect(url_for("admin_tournament_intelligence", tournament_id=tournament_id) + "#fair-play")
         if request.method == "POST":
             try:
                 for key in intel.FEATURES:
@@ -19619,7 +19647,8 @@ def admin_tournament_intelligence(tournament_id):
                 "Content-Disposition": f"attachment; filename=tournament-{tournament_id}-activity.csv",
                 "Cache-Control": "no-store"})
         return render_template("admin_tournament_intelligence.html", tour=tour, config=config,
-                               features=intel.FEATURES, activity=activity, report=report)
+                               features=intel.FEATURES, activity=activity, report=report,
+                               fair_play=rubric(db, tour), fair_play_rules=RUBRIC)
     finally:
         db.close()
 

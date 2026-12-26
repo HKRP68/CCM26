@@ -71,17 +71,25 @@ class CommandNameTests(unittest.TestCase):
                 taken.update(re.findall(r"[\"']([a-z0-9_]+)[\"']", group))
         self.assertGreater(len(taken), 100)
         self.assertEqual(set(), ours & taken)
+        from handlers import stats_reports as SR
+        # /stats and /records are the main bot's too: here they answer only in private or when addressed.
+        self.assertEqual(SR.SHARED, {name for name, _what in SR.COMMANDS} & taken)
 
     def test_every_listed_command_is_registered(self):
         added = []
         H.register(SimpleNamespace(add_handler=added.append))
         names = {c for h in added for c in getattr(h, "commands", ())}
-        from handlers import stats_commands as SC
-        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | SC.NAMES, names)
+        from handlers import stats_commands as SC, stats_reports as SR
+        reports = {n for n, _w in SR.COMMANDS}
+        self.assertEqual({n for n, _w in H.BOT_COMMANDS} | {"start"} | SC.NAMES | reports, names)
+        self.assertFalse(reports & (SC.NAMES | {n for n, _w in H.BOT_COMMANDS}))
         self.assertLessEqual({n for n, _w in SC.MENU}, SC.NAMES)
         self.assertFalse(SC.NAMES & {n for n, _w in H.BOT_COMMANDS})
         menu = SC.slash_menu()
-        self.assertEqual(sorted(names), sorted(n for n, _w in menu))  # all of them, once each
+        listed = [n for n, _w in menu]
+        self.assertEqual(len(listed), len(set(listed)))
+        # Everything has a line of its own except some second names, which still work when typed.
+        self.assertLessEqual(names - set(listed), SC.NAMES - {n for n, _w in SC.MENU})
         self.assertLessEqual(len(menu), 100)  # Telegram's limit
         for name, what in menu:
             self.assertRegex(name, r"^[a-z0-9_]{1,32}$")

@@ -1,4 +1,4 @@
-# Tournament evidence — S7 onward
+# Tournament evidence
 
 `/tourevidence [#tournament_id] <category>` works in the main bot and in the
 read-only Stats HQ bot. Run it without a category for a guide. In the main

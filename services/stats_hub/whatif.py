@@ -125,7 +125,7 @@ def report(session, tour, team_id, asked):
         (no if False in found else unknown if None in found else yes).append(s)
     said = [_words(*w, names, opener) for w in wanted]
     heads = ["", "Matches", "Won", "Lost", "Tied", "Win %", "Average score", "Run rate"]
-    parts = [table("With and without", heads, [_summary("When it happens", yes), _summary("Every other match", no)]),
+    parts = [table("With and without", heads, [_summary("When it happens", yes), _summary("Every other match", no)], sort=5),
              table("Matches where it happened", ["Match", "Against", "Batted", "Scored", "Conceded", "Result", "By"],
                    ([game(s), rival(s), "First" if s.first else "Second", score(s), score(s.other), RES.get(s.res), (margin(s) or margin(s.other) or ("",))[0]] for s in yes))]
     notes = []

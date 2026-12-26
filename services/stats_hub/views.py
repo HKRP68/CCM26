@@ -504,7 +504,9 @@ def player(session, tour, key):
     styles = [dict(name=name, r=c[0], b=c[1], out=c[2], sr=rate(c[0], c[1], 100), avg=rate(c[0], c[2]),
                    dots=rate(c[3], c[1], 100, 1)) for name, c in sorted(book.styles.get(key, {}).items())]
     from services.stats_hub import records
+    from services.stats_hub.facts import slug
     return dict(
+        slug=slug(row["name"]),
         player=row, bat=[_log(i, "bat") for i in book.bat_log.get(key, ())],
         bowl=[_log(i, "bowl") for i in book.bowl_log.get(key, ())],
         exits=count(book.exits), takes=count(book.takes), styles=styles,

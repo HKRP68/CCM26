@@ -25,7 +25,7 @@
     else body = [
       boards.length > 0 && h("p", { class: "note", style: { margin: "0 0 18px" } }, `${HQ.ordinal(boards[0][0])} on the ${boards[0][1]}${boards[1] ? `, ${HQ.ordinal(boards[1][0])} on the ${boards[1][1]}` : ""}. `, p.potm ? `Player of the Match ${p.potm === 1 ? "once" : p.potm === 2 ? "twice" : p.potm + " times"}.` : ""),
       h("div", { class: "cols even" }, h("div", null, batted && (bowlFirst ? null : runs(x)), bowled && wickets(x), batted && bowlFirst && runs(x)), standing(p, d, metric)),
-      h("div", { class: "actions" }, link(T(`stats/compare/${key}`), { class: "btn soft" }, icon("swap"), "Compare"), share(T("p/" + key), `${p.name}: ${batted ? `${p.r} runs` : ""}${batted && p.w ? ", " : ""}${p.w ? `${p.w} wickets` : ""}`))];
+      h("div", { class: "actions" }, link(T(`stats/compare/${key}`), { class: "btn soft" }, icon("swap"), "Compare"), link(T("stats/guru/" + HQ.packQuestion({ kind: batted || !p.w ? "bat" : "bowl", player: x.slug, by: "opponent" })), { class: "btn soft" }, "Split these figures"), share(T("p/" + key), `${p.name}: ${batted ? `${p.r} runs` : ""}${batted && p.w ? ", " : ""}${p.w ? `${p.w} wickets` : ""}`))];
     return [hero, bar, body];
   };
   const runs = (x) => x.bat.length > 0 && section("Runs each innings", null, h("div", { class: "panel" }, C.innings(x.bat, "r", (r) => [`${r.r}${r.out ? "" : "*"} off ${r.b}`, [r.opp && `v ${r.opp.name}`, `${r.s4} fours, ${r.s6} sixes`].filter(Boolean)], { label: "Runs in each innings", floor: 30, text: (r) => r.r + (r.out ? "" : "*") })));
@@ -82,7 +82,7 @@
     return [hero, bar,
       row && row.qual_note && note(row.qual_note),
       h("div", { class: "cols even", style: { "margin-top": "18px" } }, h("div", null,
-        section("Form", null, h("div", { class: "list" }, x.results.slice(0, 5).map((f) => matchRow(f))), h("div", { class: "actions" }, link(T(`team/${id}/results`), { class: "btn soft" }, "All results"), share(T("team/" + id), t.name)))),
+        section("Form", null, h("div", { class: "list" }, x.results.slice(0, 5).map((f) => matchRow(f))), h("div", { class: "actions" }, link(T(`team/${id}/results`), { class: "btn soft" }, "All results"), link(T(`stats/whatif/${id}`), { class: "btn soft" }, "What happens when…"), share(T("team/" + id), t.name)))),
       h("div", null,
         section("Scoring", null, h("div", { class: "panel" }, pair([["average score", sc.avg], ["average against", sc.against], ["highest", sc.high], ["lowest", sc.low], ["won batting first", won(x.batting_first)], ["won chasing", won(x.chasing)]]))),
         phases.length > 0 && section("Runs an over", null, h("div", { class: "panel" }, C.legend([["Scored", 1], ["Conceded", 2]]), h("div", { class: "versus" }, phases.map((k) => HQ.vs(PHASE[k], x.phases.bat[k].rr, x.phases.bowl[k].rr, 0, "econ")))), note("From matches with a ball-by-ball record.")))),

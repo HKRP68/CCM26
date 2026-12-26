@@ -145,6 +145,8 @@ def parse(given):
     sort = get("sort", FIRST[kind])
     if sort not in figures:
         raise Wrong("That figure isn't one of these.")
+    if get("span", "this") not in ("this", "all"):
+        raise Wrong("Choose this tournament or all seasons.")
     number = lambda k, default, top: min(top, max(1, int(get(k)))) if get(k).isdigit() else default
     return dict(kind=kind, by=by, want=want, limits=limits, sort=sort, single=get("view") == "innings", span="all" if get("span") == "all" else "this",
                 way=get("dir") if get("dir") in ("asc", "desc") else None, page=number("page", 1, 10000), size=number("size", PAGE, MOST),
@@ -157,7 +159,9 @@ def _deals(session, tour):
 
 
 def seasons_of(session, tour, span):
-    if span != "all":
+    if span not in ("this", "all"):
+        raise Wrong("Choose this tournament or all seasons.")
+    if span == "this":
         return [tour]
     from services.stats_hub import seasons
     return seasons.like(session, tour)
@@ -450,14 +454,15 @@ def _ranked(q, kind, rows, tour, coverage):
         least["b"] = asked["minb"]
     floor = least.get(need, 0) if need else 0
     field = FIELD.get(q["sort"], q["sort"])
-    pool = []
+    pool, noughts = [], 0
     for row in rows:
         v = row["value"]
         if v.get(field) is None or v["m"] < asked.get("minm", 0) or ("minb" in asked and v.get("b", asked["minb"]) < asked["minb"]):
             continue
         if need and (v.get(need) or 0) < floor:
             continue
-        if not need and better > 0 and field not in ("wpa",) and not v[field] and q["way"] is None:
+        if not need and better > 0 and kind != "team" and field != "wpa" and not v[field] and q["way"] is None:
+            noughts += 1  # a "most" list stops where the noughts begin, and says so
             continue
         pool.append(row)
     down = q["way"] == "desc" or (q["way"] is None and better >= 0)
@@ -487,7 +492,7 @@ def _ranked(q, kind, rows, tour, coverage):
     start = (q["page"] - 1) * q["size"]
     need_note = f"Needs at least {floor} {WORDS[need]}." if need and floor > 1 else None
     return dict(kind=kind, by=[[n, DIMS[n][0]] for n in q["by"]], columns=[[c, FIGURES[kind][c][0]] for c in columns], sort=q["sort"], sorted_by=label, down=down,
-                rows=pool[start:start + q["size"]], total=len(pool), page=q["page"], size=q["size"], single=q["single"], coverage=coverage, floor=need_note, all=pool)
+                rows=pool[start:start + q["size"]], total=len(pool), page=q["page"], size=q["size"], single=q["single"], coverage=coverage, floor=need_note, noughts=noughts, all=pool)
 
 
 _ORDER = {name: i for i, name in enumerate([*PHASE.values(), *(b[2] for b in BRACKETS)])}
@@ -511,6 +516,8 @@ def notes(answer):
     c, out = answer["coverage"], []
     if answer["floor"]:
         out.append(answer["floor"])
+    if answer["noughts"]:
+        out.append(f"{answer['noughts']} more with 0 {'is' if answer['noughts'] == 1 else 'are'} not listed.")
     if c["balls"]:
         out.append(f"Needs ball-by-ball records, which {c['recorded']} of {c['matches']} finished matches have.")
     if c["unknown"]:

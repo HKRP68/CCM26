@@ -67,7 +67,7 @@
     const fold = (words) => {
       const q = words.trim().toLowerCase();
       if (q) {
-        const hits = d.sections.flatMap((x) => x.reports.filter((r) => (r.title + " " + x.title + " " + r.how).toLowerCase().includes(q)).map((r) => ({ ...r, in: x.title })));
+        const hits = d.sections.flatMap((x) => x.reports.filter((r) => (r.title + " " + x.title + " " + r.how).toLowerCase().includes(q)).map((r) => ({ ...r, in: x.title }))).sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q));
         return out.replaceChildren(hits.length ? list(hits) : empty("No report by that name", "Try a shorter word, or ask your own question in Statsguru."));
       }
       out.replaceChildren(h("div", { class: "report-groups" }, d.sections.map((x) => h("details", { class: "panel fold" }, h("summary", null, h("b", null, x.title), h("small", { class: "muted" }, HQ.plural(x.reports.length, "report"))), list(x.reports)))));
