@@ -1,6 +1,4 @@
 """Authenticated browser controls over the same draft engine and durable confirmations."""
-import os
-import re
 import json
 import secrets
 from datetime import datetime,timedelta
@@ -49,8 +47,8 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
     if manage:
         from services.franchise_team_import import sources
         result['sources']=sources(db,per_page=None)[0]
-    username = (os.getenv('FRANCHISE_AUCTION_BOT_USERNAME') or os.getenv('FRANCHISE_BOT_USERNAME') or '').strip().lstrip('@')
-    bot_url = f'https://t.me/{username}?start=draft_{season.id if season else 0}' if re.fullmatch(r'[A-Za-z0-9_]{5,32}', username) else None
+    from services import franchise_draft_alerts as alerts
+    bot_url = alerts.bot_link(season.id if season else 0)
     result.update(draft_bot_url=bot_url, draft_group_url=telegram_link(season)
                   if season and str(season.chat_id or '').startswith('-100') else None)
     if season is None:
@@ -106,6 +104,8 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
             result['readiness']=M.readiness(db,season)
             _,text=R.readiness(db,season,check=result['readiness'])
         else:_,text=R.Card('⚙️ Draft management',season.name).text('Configure and preview changes below. All signings and budgets use the existing CMU draft database.').pair()
+        if part in ('teams','readiness'):
+            result['no_alerts']=[t.name for t in alerts.unreachable_teams(db,season)]
         if part=='unsold':
             from services import franchise_draft_unsold as U
             result['unsold']=U.listing(db,season,integer(request['source_id'],'Season ID',1) if request.get('source_id') else None)

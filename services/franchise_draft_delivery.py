@@ -140,6 +140,14 @@ async def tick(bot, session, season):
     await refresh_board(bot, session, season,
                         force=int(season.announced_event_id or 0) != cursor)
     session.commit()
+    try:
+        from services import franchise_draft_alerts as alerts
+        await alerts.send_due(bot, session, season)
+        await alerts.check_reach(bot, session, season)
+    except Exception as exc:
+        # The group and the clock never wait for a private message.
+        session.rollback()
+        logger.warning('private draft alerts for #%s failed (%s)', season.id, type(exc).__name__)
 
 
 async def sweep(context, session):

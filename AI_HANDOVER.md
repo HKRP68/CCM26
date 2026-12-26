@@ -6,13 +6,15 @@
 1. S6 unsold: `services/franchise_draft_unsold.py` (new), admin action `poolunsold`, web part `unsold`, tab "Unsold From Last Season" in `static/js/franchise_draft.js`. `services/franchise_draft_preseason.py`: pricing split into `_quotes`, `price_cards`, `card_prices`, so cards added later (also through `pooladd`) get the performance price at once.
 2. Closing time: `closes_at` and `reminders` in the preset; `set_deadline`, `settle`, `without_retentions`; admin action `preseason_deadline` (IST). `D.resolve_timeout` settles it during setup, so the bot tick, the website and the Draft Room all close it. `D.next_up` (new) replaces the same sum in the board. Countdown in `static/js/draft_room.js` (assets `v=3`) and `static/js/franchise_draft.js` (`draft-controls-v6`).
 
-**Pending:** 3. private turn alerts, 4. pick queue.
+3. Private turn alerts: `services/franchise_draft_alerts.py` (new), called at the end of `services/franchise_draft_delivery.py::tick` and never able to stop it. New tables `franchise_draft_alerts` (one row per alert, claimed before sending) and `franchise_bot_reach` (who has started the bot; checked quietly with a "typing" action), created by `create_all`. Owners without the bot see a note in the Draft Room; the website lists the teams under Franchises & Owners and Readiness Check. `draft_room.version()` now also takes the person.
 
-**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
+**Pending:** 4. pick queue.
+
+**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
 
 **Known bugs:** the three pre-existing failures listed in the Draft Room section below.
 
-**Exact next step:** private alerts, sent from `services/franchise_draft_delivery.py::tick` after the group messages; one row per alert so none is repeated after a restart.
+**Exact next step:** pick queue: ranked list per franchise, edited in the Draft Room, used by `D.resolve_timeout` before the `skip`/`auto` policy.
 
 ## 2026-12-26 — Draft Room: retention planner and league stats (COMPLETE on the branch, not on `main`)
 

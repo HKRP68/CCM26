@@ -5159,6 +5159,25 @@ class FranchiseDraft(Base):
     settings_json = Column(Text, nullable=True)
 
 
+class FranchiseDraftAlert(Base):
+    """One private alert that was sent, so a restart never repeats it."""
+    __tablename__ = "franchise_draft_alerts"
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"), primary_key=True)
+    key = Column(String(60), primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class FranchiseBotReach(Base):
+    """Whether the franchise bot can message this person privately.
+
+    Telegram allows it only after the person has started the bot once.
+    """
+    __tablename__ = "franchise_bot_reach"
+    tg_id = Column(BigInteger, primary_key=True, autoincrement=False)
+    ok = Column(Boolean, default=False, nullable=False)
+    checked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class FranchiseDraftAction(Base):
     """Expiring, actor-bound administrator preview; applied once under the draft lock."""
     __tablename__ = "franchise_draft_actions"

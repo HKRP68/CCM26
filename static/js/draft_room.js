@@ -153,7 +153,8 @@ function home() {
   const queue = D.upcoming.map(u => { const x = team(u.team), head = u.round !== round ? `<li class="turn">Round<b class="num">${u.round}</b></li>` : ''; round = u.round; return head + `<li class="${x?.mine ? 'mine' : ''}">${crest(x)}<span>${x?.mine ? 'You' : 'Pick ' + u.no}</span></li>`; }).join('');
   const next = me ? D.upcoming.findIndex(u => u.team === me.id) : -1;
   const top = Math.max(1, ...D.teams.map(x => x.opening));
-  return hero
+  const bell = D.alerts && !D.alerts.on && !['completed','cancelled'].includes(D.season.status) ? `<section class="block bell"><div><h2>Get turn alerts</h2><p class="small muted">Open the draft bot and press Start once. It then tells you in private when you’re next, when it’s your turn and when 2 minutes are left.</p></div>${/^https:\/\/t\.me\//.test(D.alerts.link || '') ? `<button class="btn" data-do="bot">Open the bot</button>` : ''}</section>` : '';
+  return hero + bell
     + (queue ? `<section class="block"><div class="head-row"><h2>Coming up</h2><span class="muted small">${next > 0 ? next + (next === 1 ? ' turn' : ' turns') + ' until yours' : ''}${D.skipped ? ` · ${D.skipped} skipped` : ''}</span></div><ol class="queue">${queue}</ol></section>` : '')
     + (stars.length ? `<section class="block"><div class="head-row"><h2>My shortlist</h2><button class="link" data-do="stars">See all ${stars.length}</button></div><ul class="rows">${stars.sort((a, b) => b.rating - a.rating).slice(0, 5).map(p => line(p)).join('')}</ul></section>` : '')
     + (D.picks.length ? `<section class="block"><h2>Latest signings</h2><ul class="rows">${D.picks.slice(-8).reverse().map(k => { const p = player(k.lot); return p ? line(p, 'Pick ' + k.no + ' · ' + (team(k.team)?.name || ''), money(k.price)) : ''; }).join('')}</ul></section>` : '')
@@ -413,6 +414,7 @@ async function act(body, after) {
 const ANSWER = {pick:'draft_pick_answer', skip:'draft_skip_answer', preseason:'draft_preseason_answer', plan:'draft_preseason_plan_answer'};
 const go = name => { tab = name; if (name !== 'teams') teamId = null; teamView = ''; hide(); draw(true); };
 const DO = {
+  bot:() => tg?.openTelegramLink ? tg.openTelegramLink(D.alerts.link) : window.open(D.alerts.link, '_blank', 'noopener'),
   reload:() => load(true), close:() => confirming ? DO.refuse() : hide(),
   tab:d => go(d.tab), view:d => { teamView = d.view; draw(); },
   team:d => { teamId = Number(d.id); tab = 'teams'; teamView = ''; hide(); draw(true); }, 'all-teams':() => { teamId = null; draw(true); },

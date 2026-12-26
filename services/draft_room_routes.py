@@ -102,7 +102,7 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
         D.resolve_timeout(db, season)
         db.commit()
         now = W.stamp(datetime.utcnow())
-        if data.get('version') and data['version'] == room.version(db, season):
+        if data.get('version') and data['version'] == room.version(db, season, tg_id):
             return dict(ok=True, unchanged=True, now=now)
         return dict(ok=True, seasons=seasons, now=now,
                     **room.snapshot(db, season, tg_id, manage=W.admin_for(db, tg_id, season)))
