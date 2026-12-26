@@ -400,7 +400,7 @@
   <details>
     <summary>{{ row.name }} · {{ row.team_name }} · {{ row.matches }} matches · {{ row.bat_runs }} runs · {{ row.bowl_wickets }} wickets</summary>
     <p>Batting · Innings {{ row.bat_innings }} · Average {{ fig.average }} · Strike rate {{ fig.strike_rate }} · Highest {{ fig.highest }} · 50s {{ row.fifties }} · 100s {{ row.hundreds }} · Fours {{ row.bat_fours }} · Sixes {{ row.bat_sixes }}</p>
-    <p>Bowling · Economy {{ fig.economy }} · Average {{ fig.bowling_average }} · Strike rate {{ fig.bowling_strike_rate }} · Best {{ fig.best }} · 3-fers {{ row.three_fers }} · 5-fers {{ row.five_fers }} · Hat-tricks {{ row.hattricks }}</p>
+    <p>Bowling · Economy {{ fig.economy }} · Average {{ fig.bowling_average }} · Strike rate {{ fig.bowling_strike_rate }} · Best {{ fig.best }} · 3-fers {{ row.three_fers }} · 5-fers {{ row.five_fers }} · Hat-tricks {{ row.hattricks if row.hattricks is not none else "—" }}</p>
     <p>Fielding · Catches {{ row.catches }} · Dismissals {{ row.dismissals }}</p>
     <p>Awards · Player of the Match {{ row.potm }} · Player of the Series {{ row.pots }} · MVP points {{ "%.1f"|format(row.mvp) }}</p>
   </details>
