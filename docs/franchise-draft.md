@@ -35,7 +35,7 @@ name in `/dadminadd` is for the directory. `/dadmins` lists the appointments;
 buttons. Role changes are checked again on each command, button and form reply.
 A Draft Admin cannot pick or skip for a team unless they also own or co-own it.
 
-`/draftcommands` sends **all 63 draft commands and aliases together**, with
+`/draftcommands` sends **all 64 draft commands and aliases together**, with
 examples and role requirements. `/dcommands`, `/dcmds` and `/dhelp` open the
 same complete reference. Its button sends every section even when Telegram
 needs two messages. All draft commands are also registered in the slash-command
@@ -50,7 +50,7 @@ menu; `/commands draft` remains searchable.
 | Pool and fixed prices | `/dpooladd`, `/dprices`, `/dcustom` |
 | Order and rounds | `/dorder`, `/drounds`, `/daddrounds` |
 | Role and rating rules | `/drolemin`, `/drolemax`, `/dratingrule` |
-| Live draft | `/dtimer`, `/dstart`, `/dforcestart`, `/dpause`, `/dresume`, `/dpick`, `/dskip` |
+| Live draft | `/dtimer`, `/dstart`, `/dforcestart`, `/dretained`, `/dpause`, `/dresume`, `/dpick`, `/dskip` |
 | Recovery and completion | `/dundo`, `/dcancel`, `/dpublish` |
 | Public views | `/draft`, `/dboard`, `/dpool`, `/dsquad`, `/dskips`, `/drules` |
 

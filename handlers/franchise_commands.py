@@ -44,6 +44,7 @@ _DRAFT_HELP = {
     'daddrounds': ('/daddrounds 2', 'Manager: add more rounds before squads are published.'),
     'dstart': ('/dstart', 'Manager: validate setup and start the draft.'),
     'dforcestart': ('/dforcestart 5', 'Manager: close Trade & Retain, tag and message every owner, count down 1 to 60 minutes, then start. /dforcestart now skips the countdown; /dforcestart cancel stops it.'),
+    'dretained': ('/dretained now', 'Draft Admin: Stats HQ posts the retention graphics in the main channel, however long ago the window closed. /dretained alone shows whether they were posted, or why not.'),
     'dforce': ('/dforce', 'Alias for /dforcestart.'),
     'dpause': ('/dpause', 'Manager: pause the draft and lock picks.'),
     'dresume': ('/dresume', 'Manager: resume a paused draft immediately, without another confirmation. Existing validation and the saved clock still apply.'),
@@ -90,7 +91,7 @@ def draft_commands_html():
         ('🛡 Appointments & help', ('dadmin','dadminadd','dadminremove','dadmins','draftcommands','dcommands','dcmds','dhelp')),
         ('🏗 Setup & teams', ('dnew','dsetup','dbind','dteam','dremoveteam','downer','dco','dpooladd','dpurse')),
         ('💰 Prices, order & squad rules', ('dprices','dcustom','dorder','drounds','daddrounds','drolemin','drolemax','dratingrule')),
-        ('⏱ Live draft & recovery', ('dcall','dcallteams','dtimer','dstart','dforcestart','dforce','dpause','draftpause','dresume','dpick','dskip','ddone','dapick','daskip','dautofill','autodraft','dfinish','dundo','dcancel','dpublish')),
+        ('⏱ Live draft & recovery', ('dcall','dcallteams','dtimer','dstart','dforcestart','dforce','dretained','dpause','draftpause','dresume','dpick','dskip','ddone','dapick','daskip','dautofill','autodraft','dfinish','dundo','dcancel','dpublish')),
         ('👀 Views', ('draftroom','droom','draft','dboard','dpool','dsquad','dskips','drules')),
         ('🛡 Draft 2.0 previews & contracts',('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams')),
     )

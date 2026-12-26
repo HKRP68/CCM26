@@ -72,6 +72,9 @@ def payload(db, season, result, request,*,actor=None,trusted_admin=False):
     pages = 1
     if part=='preseason':
         result['preseason']=PS.view(db,season,actor,manage)
+        if manage:
+            from services import franchise_draft_graphics as G
+            result['preseason']['graphics']=G.status(db,season)
         _,text=R.Card('Trade & retention',season.name).text('Previous squad rights and retention quotes. Unsigned players enter the draft after closure.').pair()
     elif part == 'board':
         _, text = R.board(db, season)
@@ -202,6 +205,11 @@ def perform(db,season,actor,data,*,trusted_admin=False):
         if kind:I.apply(db,season,kind,source_id,actor=by)
         return dict(season_id=season.id,message='Draft created with empty squads. Previous-team players remain available in the catalogue.')
     if season is None or D.get_draft(db,season) is None:raise A.AuctionError('Select a Franchise Draft season.')
+    if action=='draft_retention_post':
+        _admin(db,actor,trusted_admin)
+        from services import franchise_draft_graphics as G
+        G.request(db,season,by_tg_id=actor)
+        return dict(message='Asked Stats HQ to post the retention graphics. Refresh this page in a minute to see the result.')
     if action=='draft_preview':
         _admin(db,actor,trusted_admin)
         kind=data.get('operation')

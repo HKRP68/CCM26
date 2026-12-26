@@ -1,4 +1,20 @@
-## 2026-12-26 — Force start with countdown, `/dco` from any chat (pull request #700, open)
+## 2026-12-26 — Retention graphics on request (DONE on the branch, no pull request yet)
+
+**Asked for:** Stats HQ did not post the retention graphics in the live channel; a way to force them. Cause in the live setup unknown: the user confirmed closed window, retentions, channel admin and the switch, not whether Stats HQ ran within three hours of the closing.
+
+**Completed:** website button (Trade & Retain → Retention graphics) and `/dretained now`; both show whether the pictures were posted, or why not. Pull request #700 (force start, `/dco`) is merged.
+
+**Files:** new `services/franchise_draft_graphics.py` (`status`, `request`: a silent `fd_graphics_requested` event); `services/stats_hub/draft_posts.py` (`retention_call`: closing, start or request, whichever is newest, each with its own keys; a request skips the 40 s wait); `services/stats_hub/after_match.py` (an upload that hit `WriteTimeout` counts as failed and is repeated; it used to be noted as sent); `stats_bot.py` (60 s for uploads); `services/franchise_draft_web.py` (`draft_retention_post`, `preseason.graphics`); `handlers/franchise_draft_v2.py`, `franchise_draft.py`, `franchise_commands.py`, `services/franchise_bot_registry.py` (`/dretained`); `static/js/franchise_draft.js`, templates (`draft-controls-v10`); docs.
+
+**Pending:** nothing asked. Not tried in real Telegram.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_retention_post.py` — 10 passed. 108 auction, draft, franchise, Mini App and Stats HQ files, each alone (`xargs -P 6`): five failures, all pre-existing. `test_challenge_league_commands::…test_picker_blocks_tick_the_rules_the_text_ticks` is new to the list; verified in a `git worktree` of `origin/main`. The website card was looked at in Chromium on a demo draft.
+
+**Known bugs (pre-existing):** see the list in the next section; unchanged.
+
+**Exact next step:** open a pull request if the user asks; then deploy the main site, franchise website, franchise bot and Stats HQ bot. No new tables.
+
+## 2026-12-26 — Force start with countdown, `/dco` from any chat (merged, pull request #700)
 
 **Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.
 
@@ -10,7 +26,7 @@
 
 **Review round 1 (CodeRabbit, 10 comments; 9 fixed):** `/dco` in a group with an unfinished tournament draft belongs to that draft in both bots (`people.tournament_draft_here`); both bots share one claim per private call and give it back when it was not delivered or Telegram asks for a break (`launch.calls/_release`); last-minute call also with a 2-minute countdown; tapped names removed by position (`Seen.tapped`); two admins editing one team cannot overwrite each other (`update_team_roles(draft=)`); retention captions no longer list names; website countdown follows the server clock and ends on form pages too (`watch()` in `static/js/franchise_draft.js`, `now` in the payload). Not changed: a legacy `retained` note is not migrated (see the thread).
 
-**Pending:** the user merges #700. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
+**Pending:** nothing. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
 
 **Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 26 passed; plus a browser test in `tests/test_franchise_draft_browser.py`.
 
@@ -22,7 +38,7 @@
 
 **Exact next step:** after the merge, deploy the main site, the franchise website, the franchise bot, the main bot and the Stats HQ bot together; no new tables. Possible follow-ups: owners managing their own co-owners; Stats channel posting in-draft trades.
 
-## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
+## 2026-12-26 — Draft trades work like /atrade (merged, pull request #699)
 
 **Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.
 

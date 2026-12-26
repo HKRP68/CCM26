@@ -4,7 +4,7 @@ from telegram import InlineKeyboardButton,InlineKeyboardMarkup
 from services import auction_service as A,franchise_draft as D,franchise_draft_rich as R
 from services import franchise_draft_admin as M
 
-COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','dremoveteam','dautofill','autodraft','dforcestart','dforce')
+COMMANDS=('dpreview','dsearch','dhistory','dclock','dcorrect','dpoolremove','dretention','dretain','dunretain','dimportteams','dapick','daskip','dremoveteam','dautofill','autodraft','dforcestart','dforce','dretained')
 
 
 def action_packet(db,season,actor,kind,payload,reason=''):
@@ -44,8 +44,22 @@ def force_start(db,season,actor,raw):
     return dict(text=text,blocks=blocks,markup=InlineKeyboardMarkup(rows),sid=season.id)
 
 
+def retention_graphics(db,season,actor,raw):
+    """/dretained: whether Stats HQ posted the retention graphics; ``now`` posts them."""
+    from services import franchise_draft_graphics as G
+    D.require_draft_admin(db,actor)
+    if raw.strip().casefold() in ('now','post','force'):G.request(db,season,by_tg_id=actor)
+    found=G.status(db,season)
+    press=lambda label,arg:InlineKeyboardButton(label,callback_data=f'fd_a_{actor}_{season.id}_retained{arg}')
+    rows=[[press('↻ Check again','')]]
+    if found['can_post'] and found['state']!='sending':rows.insert(0,[press('📣 Post them now','now')])
+    blocks,text=R.Card('📣 Retention graphics',season.name).text(found['text']).pair()
+    return dict(text=text,blocks=blocks,markup=InlineKeyboardMarkup(rows),sid=season.id)
+
+
 def route(db,season,actor,command,raw):
     from handlers import franchise_draft as H
+    if command=='dretained':return retention_graphics(db,season,actor,raw)
     if command in ('dforcestart','dforce'):return force_start(db,season,actor,raw)
     if command in ('dautofill','autodraft'):
         return action_packet(db,season,actor,'autofill',{},raw.strip())

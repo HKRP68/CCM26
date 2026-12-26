@@ -635,6 +635,8 @@ def execute_callback(db, actor, chat_id, selected_sid, data):
             return execute(db,actor,chat_id,season.id,'dstart')
         elif parts[4] == 'autofill':
             return execute(db,actor,chat_id,season.id,'dautofill')
+        elif parts[4].startswith('retained'):
+            return execute(db,actor,chat_id,season.id,'dretained',parts[4].removeprefix('retained'))
         elif parts[4].startswith('force'):
             return execute(db,actor,chat_id,season.id,'dforcestart',parts[4].removeprefix('force'))
         elif parts[4] == 'pause':

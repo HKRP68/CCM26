@@ -242,7 +242,7 @@ def build_application(settings: Settings, health: Health | None = None):
     from telegram.request import HTTPXRequest
     from handlers.stats_bot import register
     from services.stats_hub.delivery import HubBot
-    bot = HubBot(settings.token, request=HTTPXRequest(connection_pool_size=32, pool_timeout=30, connect_timeout=15, read_timeout=35, write_timeout=30),
+    bot = HubBot(settings.token, request=HTTPXRequest(connection_pool_size=32, pool_timeout=30, connect_timeout=15, read_timeout=35, write_timeout=30, media_write_timeout=60),
                  get_updates_request=HTTPXRequest(connection_pool_size=1, read_timeout=40, connect_timeout=15))
     application = ApplicationBuilder().bot(bot).concurrent_updates(8).post_init(_post_init).post_stop(_post_stop).build()
     application.bot_data.update(stats_site=settings.site, stats_health=health or Health(), stats_main_bot=settings.main_bot,

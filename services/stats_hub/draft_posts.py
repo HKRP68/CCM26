@@ -28,6 +28,7 @@ SETTLE = timedelta(seconds=40)
 WINDOW = timedelta(hours=3)         # after a sleep or a deploy, older news stays unposted
 ALBUM = 10
 SENDING, SENT, FAILED = "sending", "sent", "failed"
+ASKED = "fd_graphics_requested"     # an organiser wants the retention graphics now
 
 
 @dataclass
@@ -257,6 +258,28 @@ def _trade(book, trade):
     return _jpeg(cards.trade_card(view)), "\n".join(words)
 
 
+def retention_call(season, draft, events):
+    """``(event, key suffix)``: what calls for the retention graphics last, or ``(None, "")``.
+
+    That is the closing of the window, the start of the draft, or a request.
+    Every call has keys of its own, so each is posted once.
+    """
+    begun = next((event for event in events if event.kind == "fd_started"), None)
+    closings = [event for event in events if event.kind == "fd_preseason_closed"]
+    closed = closings[-1] if closings else None
+    asked = next((event for event in reversed(events) if event.kind == ASKED), None)
+    if asked is not None and (closed is None or asked.id > closed.id):
+        return asked, f":{asked.id}"
+    try:
+        window = season.status == "setup" and json.loads(draft.settings_json or "{}").get("preseason_v1", {}).get("open")
+    except ValueError:
+        window = False
+    if window:
+        return None, ""
+    # Opened and closed again: the channel gets the new state too.
+    return closed or begun, f":{closed.id}" if len(closings) > 1 else ""
+
+
 def due(book):
     """Everything this draft has called for so far, in the order it goes out."""
     A, D, posts = book.A, book.D, []
@@ -266,13 +289,10 @@ def due(book):
             if trade and {trade["a"], trade["b"]} <= set(book.by_id) and {trade["out"], trade["incoming"]} <= set(book.lots):
                 posts.append(Post(f"trade:{event.id}", event.created_at, lambda trade=trade: _trade(book, trade)))
     begun = next((event for event in book.events if event.kind == "fd_started"), None)
-    closings = [event for event in book.events if event.kind == "fd_preseason_closed"]
-    closed = closings[-1] if closings else None
-    # Opened and closed again: the channel gets the new state too.
-    again = f":{closed.id}" if len(closings) > 1 else ""
-    window = book.season.status == A.STATUS_SETUP and D._loads(book.draft.settings_json, {}).get("preseason_v1", {}).get("open")
-    if (begun or closed) and not window and any(map(book.kept, book.teams)):
-        at = (closed or begun).created_at
+    call, again = retention_call(book.season, book.draft, book.events)
+    if call and any(map(book.kept, book.teams)):
+        # A request is meant: nothing to wait for.
+        at = call.created_at - (SETTLE if call.kind == ASKED else timedelta(0))
         posts.append(Post(f"retained{again}", at, lambda: _retained(book)))
         posts += [Post(f"kept:{team.id}{again}", at, lambda team=team: _kept_card(book, team), album="kept") for team in book.teams if book.kept(team)]
     if begun is None:

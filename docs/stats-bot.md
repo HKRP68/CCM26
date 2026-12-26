@@ -60,6 +60,7 @@ To set it up, make the Stats HQ bot an **admin of the channel** with the right t
 - A post waits 40 seconds, so a pick that is undone at once never appears. A round or squad corrected after it was posted is posted again.
 - Rounds filled by Auto Draft are left out; the squad cards, up to ten in one message, and the final card follow.
 - Nothing is posted twice. A refused post is tried again. News older than three hours, for example after a long sleep, is not posted.
+- **Retention graphics on request:** Draft Admins press **Post them now** on the website (**Trade & Retain → Retention graphics**) or send `/dretained now`. That posts them again, also after the three hours and while the window is still open. The same card, or `/dretained`, says whether they were posted and, if not, why.
 - Deploy the main site or the franchise bot first: they create the table where Stats HQ notes what it posted.
 
 ## Commands

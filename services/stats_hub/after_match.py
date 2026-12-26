@@ -298,9 +298,12 @@ def due(session, tour, now=None):
 # ── Sending ──────────────────────────────────────────────────────────
 
 def _maybe_sent(exc):
-    """A slow answer to an upload usually means it arrived; posting again would double it."""
+    """A slow answer to an upload usually means it arrived; posting again would double it.
+
+    An upload that itself ran out of time never arrived whole.
+    """
     from telegram.error import TimedOut
-    return isinstance(exc, TimedOut) and type(exc.__cause__).__name__ not in ("ConnectTimeout", "PoolTimeout")
+    return isinstance(exc, TimedOut) and type(exc.__cause__).__name__ not in ("ConnectTimeout", "PoolTimeout", "WriteTimeout")
 
 
 def _fit(words, most=1024):
