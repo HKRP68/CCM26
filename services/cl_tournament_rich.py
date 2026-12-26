@@ -178,6 +178,8 @@ def _fixture_row(fx, names, mine_ids):
         state = ["⚪ ", "🌱 " + pitch if pitch else ("" if ground else "—")]
         if ground:
             state.append(f"  🏟️ {ground}")
+    if getattr(fx, "match_id", None):
+        state.extend([" · ", R.code(f"Game #{fx.match_id}")])
     row = [R.cell(R.code(_fixture_tag(fx)), align="center"),
            R.cell(versus), R.cell(state)]
     if mine_ids and mine_ids & {fx.team1_id, fx.team2_id}:

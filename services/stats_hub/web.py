@@ -301,9 +301,14 @@ def create_app(token=None, health=None, bot=None):
             players = [name.strip() for name in args.getlist("player")]
             if len(players) > 11 or any(not name or len(name) > 150 for name in players) or len({_key(n) for n in players}) != len(players):
                 raise ValueError("Choose up to 11 distinct players.")
+            source = args.get("source", "all")
+            if category == "investment":
+                from services.stats_hub.investment import SOURCES
+                if source not in SOURCES:
+                    raise ValueError("Choose all, auction, draft, retained or other.")
             return scoped(tid, lambda s, t: evidence.report(s, t, category, rating_limit=rating_limit,
                                                             model=model, fixture=fixture, team=team,
-                                                            players=players, threshold=threshold))
+                                                            players=players, threshold=threshold, source=source))
         except ValueError as exc:
             return reply(dict(error="invalid_filter", message=str(exc)), 400)
 

@@ -216,10 +216,10 @@
       {% for fx in fxs %}
       {% set t1 = tt_map.get(fx.team1_id) %}
       {% set t2 = tt_map.get(fx.team2_id) %}
-      <details class="studio-fixture" data-studio-fixture data-status="{{ 'locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}" data-search="{{ fx.match_no }} {{ t1.name if t1 else 'TBD' }} {{ t2.name if t2 else 'TBD' }}"><summary><span class="studio-match-number">#{{ fx.match_no }}</span><strong>{{ t1.name if t1 else 'TBD' }} vs {{ t2.name if t2 else 'TBD' }}</strong><span class="status-badge {{ fx.status }}">{{ 'Locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}</span><small>{{ fx.pitch_type or '—' }}</small></summary>
+      <details class="studio-fixture" data-studio-fixture data-status="{{ 'locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}" data-search="{{ fx.match_no }} {{ fx.match_id or '' }} {{ t1.name if t1 else 'TBD' }} {{ t2.name if t2 else 'TBD' }}"><summary><span class="studio-match-number">#{{ fx.match_no }}</span><strong>{{ t1.name if t1 else 'TBD' }} vs {{ t2.name if t2 else 'TBD' }}</strong><span class="status-badge {{ fx.status }}">{{ 'Locked' if summary.status == 'Locked' and fx.status == 'scheduled' else fx.status }}</span><small>{% if fx.match_id %}Game #{{ fx.match_id }} · {% endif %}{{ fx.pitch_type or '—' }}</small></summary>
 <div class="fixture-card {{ fx.status }} {{ 'locked' if summary.status == 'Locked' else '' }}">
         <div class="fixture-header">
-          <span class="round-badge">{% if fx.group_id and g_map.get(fx.group_id) %}{{ g_map[fx.group_id].name }}{% else %}Match {{ fx.match_no }}{% endif %}</span>
+          <span class="round-badge">{% if fx.group_id and g_map.get(fx.group_id) %}{{ g_map[fx.group_id].name }}{% else %}Match {{ fx.match_no }}{% endif %}{% if fx.match_id %} · Game #{{ fx.match_id }}{% endif %}</span>
           <span class="status-badge {{ fx.status }}">{{ fx.status }}{% if fx.pitch_type %} · 🌱 {{ fx.pitch_type }}{% endif %}{% if fx.venue %} · 🏟️ {{ fx.venue }}{% endif %}</span>
         </div>
         {% if fx.status != 'scheduled' %}
@@ -302,7 +302,7 @@
       {% set t2 = tt_map.get(fx.team2_id) %}
       <div class="fixture-card {{ fx.status }}">
         <div class="fixture-header">
-          <span class="round-badge" style="text-transform:capitalize;">{{ fx.stage|replace('_',' ') }}</span>
+          <span class="round-badge" style="text-transform:capitalize;">{{ fx.stage|replace('_',' ') }}{% if fx.match_id %} · Game #{{ fx.match_id }}{% endif %}</span>
           <span class="status-badge {{ fx.status }}">{{ fx.status }}</span>
         </div>
         <div class="teams-versus">

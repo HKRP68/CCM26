@@ -18,6 +18,22 @@
 
 **Exact next step:** pull request when the user asks. Deploy the main bot first (creates the table), then Stats HQ. Make Stats HQ an admin in each group. Decide on `STATS_KEEP_AWAKE`, an uptime monitor or a paid plan.
 
+## 2026-12-26 — Auction/draft investment and actual gameplay IDs (implemented; development branch)
+
+**Asked for:** show the actual running Match ID (e.g. #124373) on the tournament fixture, and extend Stats HQ investment intelligence to both auctions and drafts.
+
+**Completed first step:** scheduled Challenge and Lets Play launches already bind the real Match.id into TournamentMatch.match_id in the same transaction. The missing public presentation is now implemented: `services/tournament_webapp.py` exposes match_id separately from fixture id and match_no; Stats HQ list/detail/live cards, main Mini App fixture cards, admin dashboard/schedule (including search), Challenge/Lets Play HTML and rich fixtures show Game #ID. Existing scorecard links still use fixture PK. A release/reset clears the ID as before; no invented IDs for unplayed/manual fixtures. A simulated replay retains its simulated result and original ID semantics until completed; this change does not add a separate replay-attempt field or alter launch/scoring.
+
+**Tests:** installed requirements via `python -m pip install --ignore-installed blinker -r requirements.txt pytest 'pytest-asyncio<1' socksio`. Baseline on main 2b3029b: `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/test_webapp_tournament.py tests/test_tournament_table_admin.py tests/test_lp_tournament.py tests/test_stats_hub.py tests/test_stats_hub_evidence.py tests/test_tournament_professionalism_rich.py --disable-warnings`: 124 passed, 1 pre-existing fail (WebappTournamentTests.test_live_payload_renders_in_miniapp; fake DOM lacks querySelector). Same plus `tests/test_stats_hub_fixture_id.py`: 126 passed and same identical failure. New tests exercise real reservation/launch binding, bot/web presentation, release, completed ID, and Node fixture card preserving fixture link. No production operations.
+
+**Completed second step:** Stats HQ Stats → Advanced → Investment & player value and `/tourevidence [#ID] investment [all/auction/draft/retained/other]` read actual final sold contract prices for auctions/RTM, full and expansion drafts, retentions and other acquisitions. The explicit LeagueSeason link is preferred; only an unambiguous single published legacy source is accepted. Exact card + unique team match on eligible real completed scorecards. Best/highest cost per run, wicket and POTM; costly zero output; signings without linked appearances; franchise totals separated by source. Minimum 3 recorded appearances, 30 bat balls, 18 legal bowling balls; POTM requires complete recorded award coverage. Transferred/inconsistent contracts excluded from value ranks; price zero is distinct from unknown, sums are signed contracts, not net purse costs. No invented historical prices or trade cash allocation. Shared read-only backend for bot and Mini App, source-filter deep links and docs.
+
+**Files:** `services/stats_hub/investment.py`, `evidence.py`, `web.py`, `handlers/tournament_evidence.py`, `handlers/stats_commands.py`, `static/statshub/evidence.js`, docs and tests.
+
+**Final focused regression:** `DATABASE_URL=sqlite:///:memory: python -m pytest -q --asyncio-mode=auto tests/test_stats_hub_investment.py tests/test_stats_hub_evidence.py tests/test_stats_hub_fixture_id.py tests/test_stats_commands.py tests/test_stats_hub.py tests/test_stats_archive.py --disable-warnings --tb=short` — 81 passed. `git diff --check` clean. Synthetic SQLite and Node tests only; no live Telegram, production Neon or real browser verification. Existing fake DOM failure remains as described above.
+
+**Next step:** review development PR, then owner-approved merge/deploy main bot/site and dedicated Stats HQ; verify linked season contracts against real source records and a live scheduled fixture. No schema migration needed for these additions. No production changes.
+
 ## 2026-12-26 — Force start with countdown, `/dco` from any chat (pull request #700, open)
 
 **Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.

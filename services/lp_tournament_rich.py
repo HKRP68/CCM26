@@ -129,6 +129,8 @@ def fixtures_blocks(session, tour, viewer_tg_id=None, limit=None):
             state = ["⚪ ", R.italic("to play")]
             if (getattr(fx, "venue", None) or "").strip():
                 state.append(f"  🏟️ {fx.venue}")
+        if getattr(fx, "match_id", None):
+            state.extend([" · ", R.code(f"Game #{fx.match_id}")])
         return [R.cell(R.code(_tag(fx)), align="center"),
                 R.cell(versus), R.cell(state)]
 

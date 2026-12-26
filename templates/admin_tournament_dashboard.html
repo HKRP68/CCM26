@@ -80,7 +80,7 @@
   <div class="fixture-header">
     <span class="round-badge">
       {% if fx.stage and fx.stage not in ('league','group') %}{{ fx.stage|replace('_',' ')|title }}
-      {% else %}Match {{ fx.match_no or fx.id }}{% endif %}
+      {% else %}Match {{ fx.match_no or fx.id }}{% endif %}{% if fx.match_id %} · Game #{{ fx.match_id }}{% endif %}
     </span>
     <span class="status-badge {{ fx.status }}">
       {% if fx.status == 'completed' %}<i class="fas fa-check-circle"></i> Done

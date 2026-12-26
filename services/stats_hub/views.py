@@ -30,7 +30,7 @@ def _score(runs, wickets, balls):
 
 def _result(match):
     """One finished match as a row in a list."""
-    return dict(id=match.id, no=match.no, round=match.round, stage=match.stage, stage_label=stage(match.stage),
+    return dict(id=match.id, match_id=match.match_id, no=match.no, round=match.round, stage=match.stage, stage_label=stage(match.stage),
                 status="completed", date=match.date, t1=_side(match.t1), t2=_side(match.t2),
                 s1=_score(match.r1, match.w1, match.b1), s2=_score(match.r2, match.w2, match.b2),
                 winner=match.winner, kind=match.kind, result=match.result, venue=match.venue,
