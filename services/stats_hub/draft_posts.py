@@ -159,14 +159,19 @@ def _round(book, number, picks):
     return _jpeg(cards.round_card(view)), "\n".join(words)
 
 
+def _groups(squad, tag=True):
+    from services.auction_service import ACQ_RETAINED
+    return [(title, [dict(name=_named(lot), rating=lot.rating, price=cr(lot.sold_price_lakh) if lot.sold_price_lakh else "FREE",
+                          kept=tag and lot.acquisition == ACQ_RETAINED) for lot in squad if lot.category == role])
+            for title, role in (("Batters", "Batsman"), ("Wicket keepers", "Wicket Keeper"), ("All-rounders", "All-rounder"), ("Bowlers", "Bowler"))]
+
+
 def _squad(book, team):
     from services.s7 import draft as cards
     squad, kept = book.squad(team), book.kept(team)
     spent = sum(int(lot.sold_price_lakh or 0) for lot in squad)
     average = sum(lot.rating for lot in squad) / len(squad)
-    groups = [(title, [dict(name=_named(lot), rating=lot.rating, price=cr(lot.sold_price_lakh) if lot.sold_price_lakh else "FREE",
-                            kept=lot.acquisition == book.A.ACQ_RETAINED) for lot in squad if lot.category == role])
-              for title, role in (("Batters", "Batsman"), ("Wicket keepers", "Wicket Keeper"), ("All-rounders", "All-rounder"), ("Bowlers", "Bowler"))]
+    groups = _groups(squad)
     who, left = book.side(team), int(team.purse_remaining_lakh or 0)
     view = dict(who=who, seven=book.seven, under=f"{who.lines[0]}  ·  SQUAD COMPLETE".lstrip(" ·"), right=f"{len(squad)} PLAYERS", groups=groups,
                 facts=[("DRAFTED", len(squad) - len(kept), ""), ("RETAINED", len(kept), ""), ("SPENT", cr(spent), f"{cr(left)} left"), ("AVERAGE RATING", f"{average:.1f}", "")])
@@ -228,6 +233,20 @@ def _retained(book):
     return _jpeg(cards.retained_card(view)), "\n".join(words)
 
 
+def _kept_card(book, team):
+    from services.s7 import draft as cards
+    kept, who = sorted(book.kept(team), key=lambda lot: (-lot.rating, lot.name)), book.side(team)
+    spent, left = sum(int(lot.sold_price_lakh or 0) for lot in kept), int(team.purse_remaining_lakh or 0)
+    places = book.draft.rounds - len(book.squad(team))
+    # Everybody on this card was kept, so nobody needs the tag.
+    view = dict(who=who, seven=book.seven, under=f"{who.lines[0]}  ·  RETAINED PLAYERS".lstrip(" ·"), right=f"{len(kept)} KEPT", groups=_groups(kept, tag=False),
+                facts=[("RETAINED", len(kept), ""), ("SPENT", cr(spent) if spent else "FREE", ""), ("PURSE LEFT", cr(left), ""), ("PLACES TO FILL", places, "")])
+    words = [f"🔒 <b>{escape(team.name)}: retained players</b>", escape(book.season.name), "",
+             *(f"{escape(lot.name)} ({lot.rating}), {_money(int(lot.sold_price_lakh)) if lot.sold_price_lakh else 'free'}" for lot in kept),
+             "", f"{_money(left)} left for {_count(places, 'place')}"]
+    return _jpeg(cards.squad_card(view)), "\n".join(words)
+
+
 def _trade(book, trade):
     from services.s7 import draft as cards, link
     a, b, out, incoming = book.by_id[trade["a"]], book.by_id[trade["b"]], book.lots[trade["out"]], book.lots[trade["incoming"]]
@@ -247,10 +266,15 @@ def due(book):
             if trade and {trade["a"], trade["b"]} <= set(book.by_id) and {trade["out"], trade["incoming"]} <= set(book.lots):
                 posts.append(Post(f"trade:{event.id}", event.created_at, lambda trade=trade: _trade(book, trade)))
     begun = next((event for event in book.events if event.kind == "fd_started"), None)
-    closed = next((event for event in reversed(book.events) if event.kind == "fd_preseason_closed"), None)
+    closings = [event for event in book.events if event.kind == "fd_preseason_closed"]
+    closed = closings[-1] if closings else None
+    # Opened and closed again: the channel gets the new state too.
+    again = f":{closed.id}" if len(closings) > 1 else ""
     window = book.season.status == A.STATUS_SETUP and D._loads(book.draft.settings_json, {}).get("preseason_v1", {}).get("open")
     if (begun or closed) and not window and any(map(book.kept, book.teams)):
-        posts.append(Post("retained", (closed or begun).created_at, lambda: _retained(book)))
+        at = (closed or begun).created_at
+        posts.append(Post(f"retained{again}", at, lambda: _retained(book)))
+        posts += [Post(f"kept:{team.id}{again}", at, lambda team=team: _kept_card(book, team), album="kept") for team in book.teams if book.kept(team)]
     if begun is None:
         return posts
     posts.append(Post("start", begun.created_at, lambda: _start(book)))

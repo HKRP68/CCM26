@@ -1,3 +1,25 @@
+## 2026-12-26 — Force start with countdown, `/dco` from any chat (DONE on the branch, no pull request yet)
+
+**Asked for:** a button and command that closes Trade & Retain, counts down 5/10 minutes, tags every owner and messages them from the main bot, then starts the draft; Stats HQ posts retention graphics meanwhile; `/dco` works in any group and adds/removes by @username or ID.
+
+**Completed:** all of it, plus: `/dco` and `/downer` by reply or tapped name and while the draft is live; `/dco` in the main bot too; a second DM attempt by the franchise bot; turn alerts passed on by the main bot to people the franchise bot cannot reach; countdown in the Draft Room and on the website; per-team retention cards.
+
+**Files:** new `services/franchise_draft_launch.py` (countdown stored in `draft.settings_json['force_start']`, `begin/stop/settle`, private calls, `main_bot_job`), new `services/franchise_draft_people.py` (`/dco`, `/downer`: parsing, people, choice of draft, `first_to_answer` so only one bot acts in a supergroup). Hooks: `services/franchise_draft.py` (`resolve_timeout`, `start`, `update_team_roles` now allowed while live), `franchise_draft_preseason.py` (`close(quiet=)`, `set_deadline`), `franchise_draft_admin.py` (`forcestart`, `forcestop`, `ANY_REVISION`), `franchise_draft_rich.py` (preview, board line), `franchise_draft_web.py` (`starts_at`), `franchise_draft_delivery.py` (calls), `bot.py` (job `franchise_draft_calls`, every 10 s), `handlers/franchise_draft.py`, `franchise_draft_v2.py`, `franchise_commands.py`, `handlers/draft.py` (main bot `/dco`), `services/franchise_bot_registry.py`, `services/stats_hub/draft_posts.py` (`_kept_card`), `static/js/franchise_draft.js` (v9), `static/js/draft_room.js` (v=9).
+
+**Behaviour change:** `/dco Team | ids` now adds; it used to replace the list.
+
+**Pending:** a pull request, only if the user asks. Not tried in real Telegram. Website, Draft Room (320, 390 px) and one retention card were looked at in Chromium on a demo draft.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_force_start.py tests/test_draft_people.py` — 20 passed.
+
+**Regression:** 168 file runs, each file alone, in two parts (`f2`: auction/draft/franchise/webapp; `f3`: the rest plus every draft and Stats HQ file again after the last edit). Only the pre-existing failures below; `test_draft_channel_graphics::test_a_whole_draft_in_the_channel` was updated for the new team cards and passes.
+
+**Known limits:** in a basic group (not a supergroup) both bots answer `/dco`. A @username is only known if the person used the main bot or is seen in the message.
+
+**Known bugs (pre-existing):** four in `tests/test_approach_miniapp_play.py`, `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_bot_menu_commands::test_every_registered_command_is_published_somewhere`, `test_franchise_auction::test_the_shared_helper_writes_exactly_what_admin_used_to`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command`, `test_cdraft::test_the_backstop_still_frees_an_abandoned_lobby` (needs uptime > 600 s), three in `tests/test_trade_fee.py`, `test_stats_fairness::test_enabled_match_is_unaffected_by_the_gate`, `test_webapp_tournament::test_live_payload_renders_in_miniapp` (all confirmed earlier on a clean `main`).
+
+**Exact next step:** open the pull request when asked. Deploy the main site, the franchise website, the franchise bot, the main bot and the Stats HQ bot together; no new tables. Possible follow-ups: owners managing their own co-owners; Stats channel posting in-draft trades.
+
 ## 2026-12-26 — Draft trades work like /atrade (DONE on the branch, no pull request yet)
 
 **Asked for:** every trade other than the pre-draft swap works fully like `/atrade`: cash either way, more players per side, rejection.

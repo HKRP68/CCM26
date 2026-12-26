@@ -83,7 +83,7 @@ def test_a_whole_draft_in_the_channel(channel):
     assert channel.look() == [['Trade']]                          # retentions wait until the window closes
     start(channel)
     assert channel.look(20) == []                                 # time to undo a slip
-    assert channel.look() == [['Retained players'], ['The draft is on!']]
+    assert channel.look() == [['Retained players'], ['Kochi Tuskers: retained players'], ['The draft is on!']]
     channel.pick('Cara Buttler', OWNER)
     assert channel.look() == []
     channel.pick('Ben Archer', OTHER)

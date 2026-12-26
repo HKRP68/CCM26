@@ -90,6 +90,26 @@ moved, removed, or, before the draft starts, set again to reopen the window.
   and waiting trade offers are withdrawn. Owners cannot retain or trade after it
   even if the bot is restarting. **Preview close window** still closes it early.
 
+## Force start
+
+`/dforcestart 5` (alias `/dforce`; 1 to 60 minutes, or `now`), **⚡ Force start**
+under `/draft`, or the buttons on the main website. After the preview is confirmed:
+
+1. Trade & Retain closes and waiting trade offers are cancelled.
+2. The group is told the start time and the first three teams, and every owner
+   and co-owner is tagged. The **main bot** messages each of them in private; the
+   franchise bot tries 30 seconds later whoever was not reached.
+3. The Draft Room and the website count down. Stats HQ posts the retained
+   players and a card for each team that kept somebody.
+4. With one minute left the first team is tagged; then the draft starts by itself.
+
+A draft that fails the readiness check changes nothing and lists what is missing.
+Choosing again moves the time, `/dforcestart cancel` stops the countdown (the
+window stays closed; a new closing time opens it again), `/dstart` starts at once.
+
+The main bot also passes on the private turn alerts of owners who have not
+started the franchise bot.
+
 ## Adding last season's unsold players
 
 Main website: **Manage Draft → Unsold From Last Season**. It lists every active

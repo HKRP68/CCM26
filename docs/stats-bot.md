@@ -48,7 +48,7 @@ To set it up, **add the Stats HQ bot to that group** and let it send photos. The
 During a franchise draft, Stats HQ posts pictures in the **main channel**:
 
 - each trade before the draft;
-- the players every team retained, when Trade & Retain closes;
+- the players every team retained, when Trade & Retain closes, and a card for each team that kept somebody;
 - the start, with the first-round order;
 - a summary after **every round**: who signed whom, prices, the purse left after each signing and the biggest buy;
 - a **squad card** when a team is finished: every player by role, rating, price, who was retained, and what is left;

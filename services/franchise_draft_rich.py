@@ -510,8 +510,8 @@ def _short_preview(session,season,action,data,card,full):
         _joining(card,season,data,full)
     elif action.kind=='forcestop':card.text('The draft does not start yet. Trade & Retain stays closed until you open it again.')
     elif action.kind=='forcestart':
-        from services import franchise_draft_preseason as PS
-        minutes=int(json.loads(action.payload_json)['minutes'])
+        from services import franchise_draft_launch as L, franchise_draft_preseason as PS
+        minutes=L.whole_minutes(json.loads(action.payload_json)['minutes'])
         closing=PS.active(session,season)
         empty=len(PS.without_retentions(session,season)) if closing else 0
         if closing:card.text('Trade & Retain closes at once. Trade offers still waiting are cancelled, and players not retained go to the draft pool.')
