@@ -252,7 +252,7 @@ async def send_calls(bot, session, season, *, now=None):
             reached = await alerts._try(bot.send_message(chat_id=tg_id, text=text, parse_mode='HTML', reply_markup=_buttons(season)))
         except RetryAfter as exc:
             _release(session, season.id, claim)
-            alerts._wait_until[season.id] = alerts._pause(exc, now)
+            alerts._wait_until[season.id] = alerts._pause(exc, max(now, datetime.utcnow()))
             break
         if not reached:
             _mark(session, season.id, tried)
@@ -332,7 +332,7 @@ async def main_bot_job(context):
                 reached = await alerts._try(context.bot.send_message(chat_id=tg_id, text=text, parse_mode='HTML', reply_markup=markup))
             except RetryAfter as exc:
                 await asyncio.to_thread(_main_note, _release, season_id, claim)
-                _main_waits = alerts._pause(exc, now)
+                _main_waits = alerts._pause(exc, datetime.utcnow())
                 break
             # A turn alert has no second sender, and after a timeout it may have
             # arrived: it keeps its claim. A call goes to the other bot.
