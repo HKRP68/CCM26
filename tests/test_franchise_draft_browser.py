@@ -110,7 +110,8 @@ def test_draft_browser_navigation_pagination_and_stale_responses():
             page.add_script_tag(path=str(Path(__file__).parents[1]/'static/js/franchise_draft.js'))
             page.evaluate("FranchiseDraftApp.open('draft')")
             assert page.locator('[data-fd-season] option').all_text_contents()==['Draft seven · live']
-            assert page.locator('a').get_attribute('href').endswith('start=draft_7')
+            assert page.get_by_role('link',name='Telegram Draft Controls').get_attribute('href').endswith('start=draft_7')
+            assert page.get_by_role('link',name='🏏 Open Draft Room').get_attribute('href')=='/draft-room?season=7'
             page.get_by_role('button',name='🏏 Available Players',exact=True).click()
             page.get_by_role('button',name='Next →',exact=True).click()
             page.wait_for_function('calls.at(-1).body.page===2')

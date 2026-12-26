@@ -13,7 +13,7 @@
 
 **Not changed on purpose:** in ordinary auctions only Auction Managers can use `/atrade` unless the auction is paused (`tests/test_auction_permissions.py`).
 
-**Tests:** new `tests/test_draft_room.py` (13, one drives the page in Chromium) and `tests/test_franchise_draft_trade_chat.py` (11): all pass. 91 auction, draft, franchise and Mini App test files, each file alone, with `python -m pytest -q --asyncio-mode=auto <file>`: only the three failures below, the same as the baseline. Not tried in real Telegram.
+**Tests:** new `tests/test_draft_room.py` (13, one drives the page in Chromium) and `tests/test_franchise_draft_trade_chat.py` (11): all pass. 91 auction, draft, franchise and Mini App test files, each file alone, with `python -m pytest -q --asyncio-mode=auto <file>`: the three failures below, the same as the baseline, plus `test_franchise_draft_browser::test_draft_browser_navigation_pagination_and_stale_responses`, which expected one link on the page; it now names both links and passes. Not tried in real Telegram.
 
 **Known bugs (pre-existing, same on a clean checkout of a11018d):** `test_auction_focus::test_every_dedicated_auction_command_is_allowed`, `test_franchise_command_migration::test_actual_new_bot_preserves_all_historical_handlers_and_guides_every_command` (`abestXI` spelling), `test_franchise_auction::DetailsJsonContractTests::test_the_shared_helper_writes_exactly_what_admin_used_to` (`gender` key).
 
