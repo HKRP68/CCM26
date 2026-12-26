@@ -5159,6 +5159,15 @@ class FranchiseDraft(Base):
     settings_json = Column(Text, nullable=True)
 
 
+class FranchiseDraftQueue(Base):
+    """A franchise's private, ranked pick list: used when its time runs out."""
+    __tablename__ = "franchise_draft_queue"
+    season_id = Column(Integer, ForeignKey("auction_seasons.id", ondelete="CASCADE"), primary_key=True)
+    franchise_id = Column(Integer, ForeignKey("auction_franchises.id", ondelete="CASCADE"), primary_key=True)
+    lot_id = Column(Integer, ForeignKey("auction_lots.id", ondelete="CASCADE"), primary_key=True)
+    rank = Column(Integer, nullable=False)
+
+
 class FranchiseDraftAlert(Base):
     """One private alert that was sent, so a restart never repeats it."""
     __tablename__ = "franchise_draft_alerts"

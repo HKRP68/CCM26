@@ -122,6 +122,11 @@ def register(app, csrf_exempt, member_rpc, *, browser_identity=None, dev_identit
             raise A.AuctionError('Choose a draft first.')
         if data.get('action') == 'star':
             result = room.star(db, season, tg_id, W.integer(data.get('lot_id'), 'Player', 1), W.boolean(data.get('on'), 'Shortlist'))
+        elif data.get('action') == 'queue':
+            wanted = data.get('lot_ids')
+            if not isinstance(wanted, list):
+                raise A.AuctionError('Send the players of your pick list.')
+            result = room.queue(db, season, tg_id, [W.integer(value, 'Player', 1) for value in wanted[:200]])
         elif data.get('action') in ACTIONS:
             result = perform(db, season, tg_id, data)
         else:

@@ -769,8 +769,33 @@ def skip_turn(session, season, actor_tg_id, *, expected_revision=None, now=None)
     return _skip_locked(session, season, actor=actor_tg_id, now=now)
 
 
+def _first_legal(session, season, team, lots):
+    """The first of ``lots`` this team can sign now under every rule, or None."""
+    rounds=_draft(session, season).rounds
+    slots=rounds-team.squad_size-1
+    counts=A.role_counts(session,team.id)
+    minimums,maximums=A.role_minimums(season),A.role_maximums(season)
+    ratings=A.squad_ratings(session,team.id)
+    rules=A.rating_rules(season)
+    owned={p.name.strip().casefold() for p in A.squad(session,team.id)}
+    for lot in lots:
+        try:
+            price=price_for(session,season,lot)
+            if price>team.purse_remaining_lakh or lot.name.strip().casefold() in owned:continue
+            if counts.get(lot.category,0)+1>maximums.get(lot.category,rounds):continue
+            if sum(max(0,n-counts.get(role,0)-(lot.category==role)) for role,n in minimums.items())>slots:continue
+            if any(r['min_players']-sum(v<=r['max_rating'] for v in ratings)-(lot.rating<=r['max_rating'])>slots for r in rules):continue
+            _validate_pick(session, season, team, lot, price)
+        except AuctionError:
+            continue
+        return lot
+    return None
+
+
 def resolve_timeout(session, season, *, now=None):
-    """Skip one expired turn; the next team receives a fresh full window.
+    """End one expired turn; the next team receives a fresh full window.
+
+    The team's own pick list comes first, then the configured policy.
 
     Before the start, the same callers settle the Trade & Retain closing time.
     """
@@ -795,32 +820,23 @@ def resolve_timeout(session, season, *, now=None):
     if season.status != A.STATUS_LIVE or draft.pick_deadline_at is None or draft.pick_deadline_at > now:
         return None
     policy = timeout_policy_for(draft)
-    if policy == 'skip':
-        return _skip_locked(session, season, timeout=True, now=now)
-    if policy == 'auto':
-        team=turn(session,season)
-        slots=draft.rounds-team.squad_size-1
-        counts=A.role_counts(session,team.id)
-        minimums,maximums=A.role_minimums(season),A.role_maximums(season)
-        ratings=A.squad_ratings(session,team.id)
-        rules=A.rating_rules(season)
-        owned={p.name.strip().casefold() for p in A.squad(session,team.id)}
-        for lot in sorted(_available(session, season), key=lambda p: (-p.rating, p.id)):
+    if policy in ('skip', 'auto'):
+        from services import franchise_draft_queue as Q
+        team = turn(session, season)
+        lot, source = _first_legal(session, season, team, Q.ranked(session, season.id, team.id)), 'list'
+        if lot is None and policy == 'auto':
+            lot, source = _first_legal(session, season, team, sorted(_available(session, season), key=lambda p: (-p.rating, p.id))), True
+        if lot is not None:
             try:
-                price=price_for(session,season,lot)
-                if price>team.purse_remaining_lakh or lot.name.strip().casefold() in owned:continue
-                if counts.get(lot.category,0)+1>maximums.get(lot.category,draft.rounds):continue
-                if sum(max(0,n-counts.get(role,0)-(lot.category==role)) for role,n in minimums.items())>slots:continue
-                if any(r['min_players']-sum(v<=r['max_rating'] for v in ratings)-(lot.rating<=r['max_rating'])>slots for r in rules):continue
-                _validate_pick(session, season, team, lot, price)
+                with session.begin_nested():
+                    draft.pick_deadline_at = None
+                    actor = owner_ids(team)[0]
+                    quote = preview_pick(session, season, actor, '#'+str(lot.id), now=now)
+                    return confirm_pick(session, season, quote.token, actor, now=now, automatic=source)
             except AuctionError:
-                continue
-            draft.pick_deadline_at = None
-            actor = owner_ids(turn(session, season))[0]
-            quote = preview_pick(session, season, actor, '#'+str(lot.id), now=now)
-            return confirm_pick(session, season, quote.token, actor, now=now, automatic=True)
+                logger.warning('automatic pick for team #%s was refused; skipping the turn', team.id, exc_info=True)
         # An unavailable automatic pick must not stall the whole room.
-        return _skip_locked(session,season,timeout=True,now=now)
+        return _skip_locked(session, season, timeout=True, now=now)
     # Only an explicitly confirmed pause/admin policy stops the draft.
     pause(session, season, now=now)
     _event(session, season, 'fd_timeout_paused', '⏱ <b>Pick time expired — draft paused</b>\nNo legal automatic selection, or the configured policy requires intervention. No player or purse changed.')

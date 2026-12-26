@@ -162,3 +162,4 @@ input[type=search],.field input,.field select,.search select { min-height:46px; 
 .closes .num { font:900 24px/1 var(--head); color:var(--strip); margin-left:4px; } .closes.soon .num { color:var(--pink); } .closes .small { color:var(--soft); }
 .nudge { margin-top:8px; font-weight:600; color:var(--strip); }
 .bell { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:14px; border-radius:10px; background:var(--deep); } .bell>div { flex:1 1 220px; } .bell p { margin-top:4px; }
+.pick-row { gap:6px; } .pick-row .place { width:20px; flex:none; text-align:center; color:var(--dim); } .mini { width:38px; height:44px; flex:none; border-radius:8px; background:var(--panel); font-size:18px; } .mini:disabled { opacity:.3; }

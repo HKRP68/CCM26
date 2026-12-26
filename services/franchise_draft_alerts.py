@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
 from models import AuctionEvent, FranchiseBotReach, FranchiseDraftAlert, FranchiseDraftTurn
-from services import auction_service as A, franchise_draft as D, franchise_draft_preseason as PS
+from services import auction_service as A, franchise_draft as D, franchise_draft_preseason as PS, franchise_draft_queue as Q
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +56,11 @@ def due(db, season, now):
                      f'🏏 <b>Your turn to pick</b>\n{escape(team.name)} · {phase} · {D._money(season, team.purse_remaining_lakh)} left\n\n'
                      f'{time} Pick in the Draft Room, or send <code>/dpick Player Name</code> in the draft group.'))
         if left is not None and left <= LAST_CALL and D.timer_seconds(draft) >= LAST_CALL_FROM:
+            policy = D.timeout_policy_for(draft)
             after = {'skip': 'your pick moves to the end of the draft', 'auto': 'the bot picks the best player you can afford'}.get(
-                D.timeout_policy_for(draft), 'the draft pauses')
+                policy, 'the draft pauses')
+            if policy in ('skip', 'auto') and Q.ranked(db, season.id, team.id):
+                after = 'the bot signs the first player you can take from your pick list'
             rows.append(((f'last:{turn}',), team, f'⏳ <b>{_span(left)} left</b>\nPick for {escape(team.name)} now. When the time is up, {after}.'))
     following = D.next_up(db, season)
     if following is not None and following.id != team.id:

@@ -1,4 +1,4 @@
-## 2026-12-26 — S6 unsold players, closing time, turn alerts, pick queue (IN PROGRESS on the branch, not on `main`)
+## 2026-12-26 — S6 unsold players, closing time, turn alerts, pick list (COMPLETE on the branch, not on `main`)
 
 **Asked for:** add S6 unsold players from the main website; a closing time for Trade & Retain (set on the main website, countdown in the app, reminders to teams without a retention, automatic close); private turn alerts ("you're next", "your turn", "2 minutes left"); pick queue.
 
@@ -8,13 +8,13 @@
 
 3. Private turn alerts: `services/franchise_draft_alerts.py` (new), called at the end of `services/franchise_draft_delivery.py::tick` and never able to stop it. New tables `franchise_draft_alerts` (one row per alert, claimed before sending) and `franchise_bot_reach` (who has started the bot; checked quietly with a "typing" action), created by `create_all`. Owners without the bot see a note in the Draft Room; the website lists the teams under Franchises & Owners and Readiness Check. `draft_room.version()` now also takes the person.
 
-**Pending:** 4. pick queue.
+4. Pick list: table `franchise_draft_queue`, `services/franchise_draft_queue.py` (new). `D.resolve_timeout` signs the first legal listed player before the `skip`/`auto` policy; the legality loop moved to `_first_legal`; a refused automatic pick now skips instead of raising on every tick. Draft Room action `queue` (`services/draft_room.py`, `draft_room_routes.py`), "My pick list" on the Draft tab, one-tap pick on your turn.
 
-**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
+**Tests:** new `tests/test_draft_closing_and_unsold.py`: 14 passed; new `tests/test_draft_turn_alerts.py`: 9 passed; new `tests/test_draft_pick_list.py`: 8 passed. All 33 `*draft*`/`*auction_webapp*`/`*preseason*` test files, each alone with `python -m pytest -q --asyncio-mode=auto <file>`: all passed. Pages checked in Chromium (1200, 390, 320 px). Not tried in real Telegram.
 
 **Known bugs:** the three pre-existing failures listed in the Draft Room section below.
 
-**Exact next step:** pick queue: ranked list per franchise, edited in the Draft Room, used by `D.resolve_timeout` before the `skip`/`auto` policy.
+**Exact next step:** owner merges and deploys the main site, the franchise website and the franchise bot (the bot sends the reminders and alerts; three new tables are created at startup). Set `FRANCHISE_AUCTION_BOT_USERNAME` on the main site and the website. Then on the main site: add S6 unsold players, set the closing time, and check Readiness Check for owners who have not started the bot.
 
 ## 2026-12-26 — Draft Room: retention planner and league stats (COMPLETE on the branch, not on `main`)
 

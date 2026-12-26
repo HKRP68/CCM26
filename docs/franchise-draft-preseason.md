@@ -90,6 +90,16 @@ normal pool players: nobody holds a right to them and they cannot be retained.
 It works before the draft, with Trade & Retain open or closed, and during a
 paused draft with a change note.
 
+## Pick list
+
+Each franchise can rank up to 40 players in the Draft Room (**Add to pick list**
+on a player, then **Draft → My pick list**). Only its owner and co-owners see
+it. When their pick time runs out, the draft signs the first listed player they
+can still take under every normal rule. If there is none, the timeout setting
+applies: skip, or the highest-rated eligible player. A draft set to pause on
+expiry never signs from the list. On their turn, the first affordable player on
+the list is also offered as one button.
+
 ## Trading before the draft
 
 The window opens when a Draft Admin confirms **Trade & Retain → Prepare

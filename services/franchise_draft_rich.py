@@ -333,7 +333,7 @@ def event_card(session,season,kind,text,*,lot=None,team=None,metadata=None):
     try:
         if kind == 'fd_picked' and lot is not None and team is not None:
             phase = 'Skipped-pick round' if metadata.get('catch_up') else f'Round {metadata.get("round_no", "")}'
-            if metadata.get('automatic'):phase+=' · Automatic selection (approved timeout policy)'
+            if metadata.get('automatic'):phase+=' · Time ran out, signed from their pick list' if metadata['automatic']=='list' else ' · Automatic selection (approved timeout policy)'
             if metadata.get('admin_override'):phase+=' · Administrator signing: '+str(metadata.get('reason',''))
             return receipt(session,season,lot,team,phase=phase)
         if kind in ('fd_started','fd_resumed'):

@@ -11,6 +11,7 @@ const money = v => v == null ? 'No price' : '₹' + (Number(v) / 100).toLocaleSt
 const FRESH = {q:'', role:'', status:'pool', min:'', max:'', cost:'', prev:'', version:'', star:false, afford:false, sort:'rating'};
 let D = null, tab = 'home', filters = {...FRESH}, more = false, shown = 40, teamId = null, teamView = '', csrf = '';
 let deal = {mine:null, theirs:null, other:null}, compareId = null, sheet = null, confirming = null, busy = false, timer = null, reads = 0, skew = 0, focusBack = null;
+let queueState = '';
 let S = null, statsAt = 0, board = 'r', statSeason = '', statShow = 'all', statQ = '', ranks = 25, plan = new Set();
 let season = Number(new URLSearchParams(location.search).get('season') || (tg?.initDataUnsafe?.start_param || '').match(/^draft_(\d+)/)?.[1] || 0) || null;
 
@@ -52,6 +53,7 @@ async function load(force) {
   if (!r.ok) { if (!D || r.error === 'forbidden' || r.error === 'login') fail(r.message); return; }
   if (!r.season) { D = null; fail(r.message); return; }
   const first = !D || D.season.id !== r.season.id;
+  if (queueState) r.queue = D.queue; // A change of the pick list is still being saved.
   D = r; D.byId = new Map(D.players.map(p => [p.id, p])); season = D.season.id;
   if (first) { teamId = null; teamView = ''; plan.clear(); S = null; statSeason = ''; deal = {mine:null, theirs:null, other:null}; if (tab === 'home' && !live() && D.preseason.open && mine()) tab = 'team'; }
   for (const id of plan) if (!player(id) || !canKeep(player(id))) plan.delete(id);
@@ -141,12 +143,31 @@ function draw(top, quiet) {
 }
 const blank = (title, text, action = '') => `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${action ? '<p><br>' + action + '</p>' : ''}</div>`;
 
+/* ── Pick list: private, ranked, signed from when the time runs out ── */
+const picks = () => D.queue.map(player).filter(p => p && p.status === 'pool');
+const canPay = p => p.price != null && p.price <= (mine()?.purse ?? 0);
+async function saveQueue(ids) {
+  D.queue = ids; sheet?.(); draw(false, true);
+  if (queueState) { queueState = 'again'; return; }
+  let r;
+  do { queueState = 'saving'; r = await call('/api/draft-room/action', {action:'queue', lot_ids:D.queue}); } while (r.ok && queueState === 'again');
+  queueState = '';
+  if (!r.ok) { toast(r.message || 'Your pick list was not saved.', true); load(true); }
+}
+function pickList() {
+  if (!mine() || ['completed','cancelled'].includes(D.season.status)) return '';
+  const list = picks(), more = D.players.filter(p => p.status === 'pool' && starred(p) && !D.queue.includes(p.id)), st = D.state;
+  const use = !st.seconds ? 'There is no pick timer now, so nothing is signed from this list by itself.' : ['skip','auto'].includes(st.policy) ? 'If your time runs out, the bot signs the first player here you can still take. Only you see it.' : 'When time runs out in this draft it pauses, so nothing is signed from this list by itself.';
+  return `<section class="block"><div class="head-row"><h2>My pick list</h2>${more.length ? `<button class="link" data-do="queue-stars">Add my shortlist</button>` : ''}</div><p class="small muted" style="margin:4px 0 8px">${use}</p>
+    ${list.length ? `<ol class="rows">${list.map((p, i) => `<li class="keep-row pick-row"><span class="place num">${i + 1}</span><button class="row r-${code(p.role)}" data-do="player" data-id="${p.id}"><span class="ovr">${p.rating}</span><span class="grow"><b>${esc(p.name)}</b><span class="small muted">${code(p.role)} · ${money(p.price)}${canPay(p) ? '' : ' · more than your purse'}</span></span></button><button class="mini" data-do="queue-up" data-id="${p.id}" aria-label="Move ${esc(p.name)} up" ${i ? '' : 'disabled'}>↑</button><button class="mini" data-do="queue" data-id="${p.id}" aria-label="Remove ${esc(p.name)} from the pick list">×</button></li>`).join('')}</ol>` : '<p class="btns"><button class="btn" data-do="pickable">Choose players</button></p>'}</section>`;
+}
+
 /* ── Draft ── */
 function home() {
-  const t = team(D.clock_team), st = D.state, pre = D.preseason, me = mine(), s = left();
+  const t = team(D.clock_team), st = D.state, pre = D.preseason, me = mine(), s = left(), first = picks().find(canPay);
   let hero;
   if (pre.open) hero = `<div class="clock"><div class="clock-in">${crest(me || D.teams[0])}<div><p class="muted">Before the draft</p><h2>Trade &amp; Retain is open</h2>${pre.closes_at ? `<p>Closes in <span class="num time" data-closes>${closeText(toClose())}</span></p><p class="small">${esc(closeDay())}</p>` : '<p class="small">Swap or keep players from last season’s squads. The rest go into the draft.</p>'}${me && !me.retained ? '<p class="nudge">You have not retained anyone yet.</p>' : ''}</div></div>${me ? `<div class="btns"><button class="btn main" data-do="tab" data-tab="team">Choose who to retain</button><button class="btn" data-do="tab" data-tab="trade">Make a trade</button></div>` : ''}</div>`;
-  else if (['live','paused'].includes(D.season.status) && t) hero = `<div class="clock ${t.mine ? 'mine' : ''}" ${tone(t)}><div class="clock-in">${crest(t)}<div><p class="muted">${t.mine ? 'Your turn to pick' : live() ? 'On the clock' : 'Draft paused'}</p><h2>${esc(t.name)}</h2>${s == null ? '<p class="small muted">No time limit</p>' : `<span class="num time" data-clock>${mmss(s)}</span>`}</div></div>${st.can_pick ? `<div class="btns"><button class="btn main" data-do="pickable">Choose a player</button><button class="btn" data-do="skip">Skip turn</button></div>` : ''}</div>`;
+  else if (['live','paused'].includes(D.season.status) && t) hero = `<div class="clock ${t.mine ? 'mine' : ''}" ${tone(t)}><div class="clock-in">${crest(t)}<div><p class="muted">${t.mine ? 'Your turn to pick' : live() ? 'On the clock' : 'Draft paused'}</p><h2>${esc(t.name)}</h2>${s == null ? '<p class="small muted">No time limit</p>' : `<span class="num time" data-clock>${mmss(s)}</span>`}</div></div>${st.can_pick ? `<div class="btns">${first ? `<button class="btn main" data-do="pick" data-id="${first.id}">Pick ${esc(first.name)}</button>` : ''}<button class="btn ${first ? '' : 'main'}" data-do="pickable">${first ? 'Someone else' : 'Choose a player'}</button><button class="btn" data-do="skip">Skip turn</button></div>` : ''}</div>`;
   else hero = `<div class="clock"><div class="clock-in">${crest(me || D.teams[0])}<div><h2>${D.season.status === 'completed' ? 'The draft is finished' : 'The draft has not started'}</h2><p class="small muted">${D.season.status === 'completed' ? 'All final squads are in Teams.' : 'Study the pool and shortlist players now.'}</p></div></div></div>`;
   const pool = D.players.filter(p => p.status === 'pool'), stars = pool.filter(starred);
   let round = null;
@@ -156,6 +177,7 @@ function home() {
   const bell = D.alerts && !D.alerts.on && !['completed','cancelled'].includes(D.season.status) ? `<section class="block bell"><div><h2>Get turn alerts</h2><p class="small muted">Open the draft bot and press Start once. It then tells you in private when you’re next, when it’s your turn and when 2 minutes are left.</p></div>${/^https:\/\/t\.me\//.test(D.alerts.link || '') ? `<button class="btn" data-do="bot">Open the bot</button>` : ''}</section>` : '';
   return hero + bell
     + (queue ? `<section class="block"><div class="head-row"><h2>Coming up</h2><span class="muted small">${next > 0 ? next + (next === 1 ? ' turn' : ' turns') + ' until yours' : ''}${D.skipped ? ` · ${D.skipped} skipped` : ''}</span></div><ol class="queue">${queue}</ol></section>` : '')
+    + pickList()
     + (stars.length ? `<section class="block"><div class="head-row"><h2>My shortlist</h2><button class="link" data-do="stars">See all ${stars.length}</button></div><ul class="rows">${stars.sort((a, b) => b.rating - a.rating).slice(0, 5).map(p => line(p)).join('')}</ul></section>` : '')
     + (D.picks.length ? `<section class="block"><h2>Latest signings</h2><ul class="rows">${D.picks.slice(-8).reverse().map(k => { const p = player(k.lot); return p ? line(p, 'Pick ' + k.no + ' · ' + (team(k.team)?.name || ''), money(k.price)) : ''; }).join('')}</ul></section>` : '')
     + `<section class="block"><div class="head-row"><h2>Purse left</h2><span class="small muted">${pool.length} players available</span></div><ul class="purses">${[...D.teams].sort((a, b) => b.purse - a.purse).map(x => `<li class="${x.mine ? 'mine' : ''}" ${tone(x)}><button data-do="team" data-id="${x.id}">${crest(x)}<b>${esc(x.name)}</b><span class="num">${money(x.purse)}</span><span class="bar"><i style="width:${Math.max(0, x.purse / top * 100)}%"></i></span></button></li>`).join('')}</ul></section>`;
@@ -373,6 +395,7 @@ function openPlayer(id) {
   if (D.preseason.open && p.retained && team(p.team)?.mine) act.push(`<button class="btn warn" data-do="release" data-id="${p.id}">Release and refund</button>`);
   if (D.preseason.open && me && tradeable(p)) act.push(`<button class="btn" data-do="deal" data-id="${p.id}">${team(p.prev)?.mine ? 'Offer in a trade' : 'Ask for in a trade'}</button>`);
   if (me && p.pid) act.push(`<button class="btn" data-do="star" data-id="${p.id}" ${pressed(starred(p))}>${starred(p) ? '★ Shortlisted' : '☆ Shortlist'}</button>`);
+  if (me && p.status === 'pool') act.push(`<button class="btn" data-do="queue" data-id="${p.id}" ${pressed(D.queue.includes(p.id))}>${D.queue.includes(p.id) ? `No. ${picks().indexOf(p) + 1} on my pick list` : 'Add to pick list'}</button>`);
   act.push(`<button class="btn" data-do="compare" data-id="${p.id}">${compareId && compareId !== p.id && player(compareId) ? 'Compare with ' + esc(player(compareId).name.split(' ').pop()) : 'Compare'}</button>`);
   const limit = D.preseason.open && team(p.prev)?.mine && p.status === 'pool' && full(p) ? `<p class="scale small" style="margin-bottom:12px">${band(p) ? `You already kept ${band(p)[2]} ${band(p)[2] === 1 ? 'player' : 'players'} in this rating group.` : `Players rated ${p.rating} cannot be retained.`} They can be traded or drafted.</p>` : '';
   show(p.name, `<div class="profile">${face(p)}<div><p><span class="ovr r-${code(p.role)}">${p.rating}</span> <b>${esc(p.role)}</b></p><p class="small muted" style="margin-top:8px">${esc(p.country)} · ${esc(p.version)} · Pool #${p.id}</p><p class="small muted">${esc(p.hand)}-hand bat · ${esc(p.bowl_style)}</p><p class="small" style="margin-top:6px">${t ? (p.status === 'signed' ? (p.retained ? 'Retained by ' : 'Signed by ') : 'Previous squad: ') + esc(t.name) : 'New to the draft'}</p></div></div>${limit}<div class="btns">${act.join('')}</div>
@@ -430,6 +453,9 @@ const DO = {
   star:async d => { const p = player(d.id), on = !starred(p), again = sheet;
     D.starred = on ? [...D.starred, p.pid] : D.starred.filter(x => x !== p.pid); again?.(); draw(false, true);
     const r = await call('/api/draft-room/action', {action:'star', lot_id:p.id, on}); if (!r.ok) { toast(r.message, true); load(true); } },
+  queue:d => { const id = Number(d.id); saveQueue(D.queue.includes(id) ? D.queue.filter(x => x !== id) : [...picks().map(p => p.id), id].slice(0, 40)); },
+  'queue-up':d => { const ids = picks().map(p => p.id), i = ids.indexOf(Number(d.id)); if (i > 0) { ids.splice(i - 1, 2, ids[i], ids[i - 1]); saveQueue(ids); } },
+  'queue-stars':() => saveQueue([...picks(), ...D.players.filter(p => p.status === 'pool' && starred(p) && !D.queue.includes(p.id)).sort((a, b) => b.rating - a.rating)].map(p => p.id).slice(0, 40)),
   deal:d => { const p = player(d.id); if (team(p.prev)?.mine) deal.mine = p.id; else { deal.theirs = p.id; deal.other = p.prev; } go('trade'); },
   'trade-with':d => { deal.other = Number(d.id); deal.theirs = null; go('trade'); choose('theirs'); },
   choose:d => choose(d.side, d.from), 'choose-team':() => { deal.other = deal.theirs = null; choose('theirs'); },
