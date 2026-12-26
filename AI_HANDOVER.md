@@ -6,13 +6,15 @@
 
 **Files:** `services/auction_trade_service.py` (draft phases, `drafting`, owners/Draft Admins, wording), `services/franchise_draft.py` (`check_trade`, `check_one_version`, `after_trade`, `_owe_turns`, `_follow`, `_after_undo`), `handlers/auction_trade.py`, `handlers/franchise_draft_trade.py` (`handles`: only before the start), `services/draft_room*.py`, `services/franchise_draft_delivery.py` (buttons under offers sent from the page), `services/auction_scheduler.py` (approval DMs reach Draft Admins).
 
-**Pending:** Draft Room Trade tab, docs, full regression.
+**Also done:** the Draft Room Trade tab (`static/js/draft_room.js` `signedTrades`, `builder`, `sums`, `choosePack`; styles in `static/css/draft_room.css`; assets `v=8`), docs (`docs/franchise-draft.md` "Trading signed players"). Offer, counter, accept, approve looked at in Chromium at 320, 360 and 900 px against a live demo draft.
 
-**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 14 passed, `tests/test_draft_atrade_chat.py` 5 passed; the trade, Draft Room, guards and removal files pass.
+**Pending:** the full regression result; then a pull request, only if the user asks.
+
+**Tests:** `python -m pytest -q --asyncio-mode=auto tests/test_draft_signed_trades.py` 15 passed (one is a phone browser test), `tests/test_draft_atrade_chat.py` 5 passed.
 
 **Known bugs:** only the pre-existing failures listed in the sections below.
 
-**Exact next step:** `static/js/draft_room.js` `trade()`: when `D.trades` is set, draw the full trade page and post `trade_offer`, `trade_answer`, `trade_decide`, `trade_block`.
+**Exact next step:** run the whole test list against the baseline below, then ask whether to open the pull request.
 
 ## 2026-12-26 — Advanced Stats in the dedicated Stats HQ bot and Mini App (implemented; PR #697)
 

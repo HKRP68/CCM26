@@ -124,6 +124,13 @@ input[type=search],.field input,.field select,.search select { min-height:46px; 
 .offer { padding:14px; border-radius:10px; background:var(--deep); display:grid; gap:12px; } .offer.in { box-shadow:inset 4px 0 var(--pink); }
 .swap { display:grid; grid-template-columns:1fr 22px 1fr; align-items:start; gap:8px; } .swap>span { align-self:center; color:var(--strip); text-align:center; } .swap div { min-width:0; } .swap b { display:block; font:900 18px/1.1 var(--head); } .swap b { margin:4px 0; } .swap .small { display:block; }
 
+.slot.pack { min-height:128px; align-content:start; justify-items:start; text-align:left; gap:9px; } .pack .one { min-width:0; max-width:100%; } .pack .one>* { display:block; } .pack b { overflow-wrap:anywhere; } .pack .add { color:var(--strip); font-weight:600; } .pack:disabled { opacity:.5; }
+.swap div>span:not(:first-child) { display:block; margin-bottom:8px; } .sum.purse td { font-size:14px; } .sum.purse td:last-child { font-size:17px; color:var(--white); } .sum.purse .small { font:400 13px/1.3 var(--body); } .sum .bad { color:var(--red)!important; }
+.tick { flex:none; width:24px; height:24px; display:grid; place-items:center; border:2px solid var(--line); border-radius:6px; font-weight:700; line-height:1; } [aria-pressed=true]>.tick { background:var(--strip); border-color:var(--strip); color:var(--night); }
+.done-bar { position:sticky; bottom:0; padding:12px 0; background:var(--night); } .done-trade { display:flex; align-items:center; gap:12px; padding:12px 0; } .done-trade .grow { flex:1; min-width:0; } .undone { opacity:.65; }
+
+.sum.purse tr:last-child td:first-child { color:var(--white); } .offer .head-row .small { white-space:nowrap; } .offer .btns:empty { display:none; } #sheet .swap { margin:8px 0 10px; } #sheet .sum.purse { margin-top:10px; }
+
 /* retain */
 .places { list-style:none; margin:14px 0 0; padding:0; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:5px; } .places li { padding:7px 0 6px; border-radius:7px; background:var(--deep); border:1px solid var(--line); text-align:center; color:var(--dim); } .places b { display:block; font-size:22px; line-height:1.1; } .places span { font-size:11px; white-space:nowrap; }
 .places .kept { background:var(--panel); border-color:var(--green); } .places .plan { border:1px dashed var(--strip); } .places .kept b { color:var(--green); } .places .plan b { color:var(--strip); } .places .moved span { color:var(--pink); }

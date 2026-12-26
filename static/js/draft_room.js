@@ -10,6 +10,8 @@ const code = role => (ROLES.find(r => r[1] === role) || ROLES[0])[0];
 const money = v => v == null ? 'No price' : '₹' + (Number(v) / 100).toLocaleString('en-IN', {maximumFractionDigits:2}) + ' Cr';
 const FRESH = {q:'', role:'', status:'pool', min:'', max:'', cost:'', prev:'', version:'', star:false, afford:false, sort:'rating'};
 let D = null, tab = 'home', filters = {...FRESH}, more = false, shown = 40, teamId = null, teamView = '', csrf = '';
+const NO_OFFER = () => ({other:null, give:[], get:[], cash:'', pays:0, note:'', answer:null});
+let offer = NO_OFFER();
 let deal = {mine:null, theirs:null, other:null}, compareId = null, sheet = null, confirming = null, busy = false, timer = null, reads = 0, skew = 0, focusBack = null;
 let queueState = '';
 let S = null, statsAt = 0, board = 'r', statSeason = '', statShow = 'all', statQ = '', ranks = 25, plan = new Set();
@@ -67,9 +69,12 @@ async function load(force) {
   const first = !D || D.season.id !== r.season.id;
   if (queueState) r.queue = D.queue; // A change of the pick list is still being saved.
   D = r; D.byId = new Map(D.players.map(p => [p.id, p])); season = D.season.id;
-  if (first) { teamId = null; teamView = ''; plan.clear(); S = null; statSeason = ''; deal = {mine:null, theirs:null, other:null}; if (tab === 'home' && !live() && D.preseason.open && mine()) tab = 'team'; }
+  if (first) { teamId = null; teamView = ''; plan.clear(); S = null; statSeason = ''; deal = {mine:null, theirs:null, other:null}; offer = NO_OFFER(); if (tab === 'home' && !live() && D.preseason.open && mine()) tab = 'team'; }
   for (const id of plan) if (!player(id) || !canKeep(player(id))) plan.delete(id);
   if (!S) loadStats();
+  const mineNow = mine()?.id;
+  offer.give = offer.give.filter(id => player(id)?.team === mineNow && canMove(player(id))); offer.get = offer.get.filter(id => player(id)?.team === offer.other && canMove(player(id)));
+  if (offer.answer && !D.trades?.offers.some(o => o.id === offer.answer.id && o.version === offer.answer.version)) offer.answer = null;
   for (const side of ['mine','theirs']) if (deal[side] && !tradeable(player(deal[side]))) deal[side] = null;
   draw(false, !first);
 }
@@ -100,6 +105,8 @@ function brief(p) {
   const both = p.role === 'Bowler' ? [bowl, bat] : p.role === 'All-rounder' ? [bat, bowl] : [bat, f.sr && f.r ? 'SR ' + plain(f.sr, 0) : bowl];
   return `${esc(tagOf(latest()))}: ${both.filter(Boolean).join(' · ') || `${f.m} ${f.m === 1 ? 'match' : 'matches'}`}`;
 }
+// A signed player moves once in each window.
+const canMove = p => !!D.trades?.open && p?.status === 'signed' && !D.trades.moved.includes(p.id);
 const tradeable = p => !!p && p.status === 'pool' && p.prev != null;
 
 function fail(text) {
@@ -138,7 +145,7 @@ const closeLine = () => D.preseason.closes_at ? `<p class="closes ${toClose() < 
 
 /* ── frame ── */
 function draw(top, quiet) {
-  const pre = D.preseason, wait = pre.offers.filter(o => o.can_accept).length;
+  const pre = D.preseason, wait = pre.offers.filter(o => o.can_accept).length + (D.trades?.offers.filter(o => o.can_answer || o.can_approve).length || 0);
   const words = {setup:'Not started', live:'Live', paused:'Paused', completed:'Finished', cancelled:'Cancelled'};
   $('top').innerHTML = `<img src="/static/images/draft_room/season.webp" alt="CMU Season 7"><div>${D.seasons.length > 1 ? `<select aria-label="Draft season" data-in="season">${D.seasons.map(s => `<option value="${s.id}" ${s.id === season ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : `<h1>${esc(D.season.name)}</h1>`}</div><span class="state ${live() ? 'live' : pre.open ? 'open' : ''}">${pre.open ? 'Trades open' : esc(words[D.season.status] || D.season.status)}</span>`;
   const list = [['home','Draft'],['players','Players'],['team','My team'],['teams','Teams'],['trade','Trade'],['stats','Stats']];
@@ -306,14 +313,15 @@ function keepFrom(i) {
 function myTeam() { const t = mine(); return t ? teamPage(t) : blank('No franchise is linked to you', 'Owners and co-owners see their squad, purse and previous players here. Ask the organiser to add your Telegram account.', '<button class="btn" data-do="tab" data-tab="teams">See all teams</button>'); }
 function teams() {
   const t = team(teamId);
-  if (t) return `<div class="head-row"><button class="link" data-do="all-teams">← All teams</button>${D.preseason.open && mine() && !t.mine ? `<button class="btn" data-do="trade-with" data-id="${t.id}">Trade with them</button>` : ''}</div>${teamPage(t)}`;
+  if (t) return `<div class="head-row"><button class="link" data-do="all-teams">← All teams</button>${(D.preseason.open || D.trades?.open) && mine() && !t.mine ? `<button class="btn" data-do="trade-with" data-id="${t.id}">Trade with them</button>` : ''}</div>${teamPage(t)}`;
   return `<h2 style="margin:12px 0 6px">Teams</h2><ul class="rows">${D.teams.map(x => `<li><button class="row" data-do="team" data-id="${x.id}">${crest(x)}<span class="grow"><b>${esc(x.name)}</b><span class="small muted">${x.mine ? '<span class="star">Your team</span> · ' : ''}${x.size}/${D.state.max_squad_size} signed · ${x.retained} retained</span></span><span class="price">${money(x.purse)}<small>left</small></span></button></li>`).join('')}</ul>`;
 }
 
 /* ── Trade ── */
 function trade() {
   const pre = D.preseason, me = mine();
-  if (!pre.open) return blank('Trades are closed', !pre.enabled ? 'The organiser has not opened Trade & Retain for this draft.' : D.state.published ? 'Trade & Retain is over. Trades of signed players happen in the Telegram group.' : 'Trade & Retain is over. Unsigned players are in the draft pool.');
+  if (D.trades) return signedTrades();
+  if (!pre.open) return blank('Trades are closed', !pre.enabled ? 'The organiser has not opened Trade & Retain for this draft.' : 'Trade & Retain is over. Teams can trade the players they sign once the draft starts.');
   const offerCard = o => { const p = player(o.out), q = player(o.inc), a = team(o.a), b = team(o.b); if (!p || !q) return '';
     const flip = b?.mine, who = (x, t, word) => `<div><span class="small muted">${word || esc(t?.name) + ' give'}</span><b>${esc(x.name)}</b><span class="small">${x.rating} ${code(x.role)} · ${money(x.price)}</span>${word ? `<span class="small muted">${esc(t?.name)}</span>` : ''}</div>`;
     const give = flip ? who(q, b, 'You give') : who(p, a, a?.mine && 'You give'), get = flip ? who(p, a, 'You get') : who(q, b, a?.mine && 'You get');
@@ -328,6 +336,70 @@ function trade() {
     ${a && b ? `<p class="scale" style="margin-top:12px">${gap ? `You get the ${gap > 0 ? 'higher' : 'lower'}-priced player, by <b class="num">${money(Math.abs(gap))}</b>.` : 'Both players have the same price.'} Rating: ${a.rating} for ${b.rating}.</p>` : ''}
     <p class="btns" style="margin-top:12px"><button class="btn main" data-do="offer" ${a && b ? '' : 'disabled'}>Send offer</button></p></section>` + group('Waiting for an answer', sent);
 }
+
+/* Signed players, from the first turn on: several a side, cash either way, a Draft Admin's approval. */
+const lotsOf = ids => ids.map(player).filter(Boolean);
+const worth = ids => lotsOf(ids).reduce((sum, p) => sum + (p.paid || 0), 0);
+const lakhs = () => offer.pays ? offer.pays * Math.round((Number(offer.cash) || 0) * 100) : 0;
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v));
+// An offer as this person reads it: their own side first.
+function asMine(o) {
+  const flip = !!team(o.b)?.mine && !team(o.a)?.mine, me = team(flip ? o.b : o.a), them = team(flip ? o.a : o.b);
+  return {me, them, own:!!me?.mine, give:flip ? o.get : o.give, get:flip ? o.give : o.get, pay:flip ? -o.cash : o.cash};
+}
+const after = v => worth(v.give) - worth(v.get) - v.pay;
+const pack = (title, ids) => `<div><span class="small muted">${title}</span>${lotsOf(ids).map(p => `<b>${esc(p.name)}</b><span class="small">${p.rating} ${code(p.role)} · ${price(p)}</span>`).join('') || '<b>No player</b>'}</div>`;
+function terms(v) {
+  const cash = v.pay ? `<p class="small">${v.own ? (v.pay > 0 ? 'You pay' : 'They pay') : esc((v.pay > 0 ? v.me : v.them)?.name) + ' pay'} <b class="num">${money(Math.abs(v.pay))}</b> cash on top.</p>` : '';
+  const purse = (t, change, word) => `<tr><td>${word}</td><td>${money(t.purse)} → ${money(t.purse + change)}</td></tr>`;
+  return `<div class="swap">${pack(v.own ? 'You give' : esc(v.me?.name) + ' give', v.give)}<span aria-hidden="true">⇄</span>${pack(v.own ? 'You get' : esc(v.them?.name) + ' give', v.get)}</div>${cash}
+    <table class="sum purse">${purse(v.me, after(v), v.own ? 'Your purse' : esc(v.me.name))}${purse(v.them, -after(v), esc(v.them.name))}</table>`;
+}
+function signedTrades() {
+  const T = D.trades, me = mine();
+  const card = o => { const v = asMine(o); if (!v.me || !v.them) return '';
+    const b = (what, label, cls = '') => `<button class="btn ${cls}" data-do="${what}" data-id="${o.id}">${label}</button>`;
+    return `<li class="offer ${o.can_answer || o.can_approve ? 'in' : ''}"><div class="head-row"><h3>${v.own ? esc(v.them.name) : `${esc(v.me.name)} and ${esc(v.them.name)}`}</h3><span class="small muted">${o.counter ? 'Counter ' : ''}#${o.id}</span></div>${terms(v)}${o.note ? `<p class="small">“${esc(o.note)}”</p>` : ''}
+      <div class="btns">${o.can_answer ? b('t-accept', 'Accept', 'main') + b('t-counter', 'Counter') + b('t-reject', 'Reject', 'warn') : ''}${o.can_cancel ? b('t-cancel', 'Withdraw offer', 'warn') : ''}${o.can_approve ? b('t-approve', 'Approve', 'main') + b('t-veto', 'Veto', 'warn') : ''}</div>${o.status === 'pending_admin' && !o.can_approve ? '<p class="small muted">Both teams agreed. A Draft Admin decides next.</p>' : ''}</li>`; };
+  const group = (title, rows) => rows.length ? `<section class="block"><h2 style="margin-bottom:12px">${title}</h2><ul class="stack">${rows.map(card).join('')}</ul></section>` : '';
+  const agreed = T.offers.filter(o => o.status === 'pending_admin'), open = T.offers.filter(o => o.status !== 'pending_admin');
+  const block = T.block.map(x => [player(x.lot), x.note]).filter(([p]) => p);
+  const names = list => esc(list.join(', ') || 'no player');
+  const logRow = t => { const v = {a:team(t.a), b:team(t.b)}; if (!v.a || !v.b) return '';
+    return `<li class="done-trade ${t.undone ? 'undone' : ''}"><div class="grow"><b>${esc(v.a.name)}</b> <span class="small">gave ${names(t.give)}</span><br><b>${esc(v.b.name)}</b> <span class="small">gave ${names(t.get)}</span>${t.cash ? `<br><span class="small muted">${esc((t.cash > 0 ? v.a : v.b).name)} paid ${money(Math.abs(t.cash))} cash</span>` : ''}${t.undone ? '<br><span class="small muted">Undone</span>' : ''}</div>${t.can_undo ? `<button class="btn warn" data-do="t-undo" data-id="${t.id}">Undo</button>` : ''}</li>`; };
+  return (T.open ? '' : `<p class="scale" style="margin-top:14px">${esc(T.closed)}</p>`)
+    + group('For you to approve', agreed.filter(o => o.can_approve)) + group('Offers for you', open.filter(o => o.can_answer))
+    + (T.open && me ? builder(me) : '') + group('Waiting for an answer', open.filter(o => !o.can_answer)) + group('Waiting for approval', agreed.filter(o => !o.can_approve))
+    + `<section class="block"><h2>Trade block</h2>${block.length ? `<ul class="rows">${block.map(([p, note]) => line(p, [team(p.team)?.name, note].filter(Boolean).join(': '))).join('')}</ul>` : `<p class="muted" style="margin-top:8px">${me ? 'Nobody is listed. Open one of your players to put them up for offers.' : 'No team has put a player up for offers.'}</p>`}</section>`
+    + `<section class="block"><h2>Completed trades</h2>${T.log.length ? `<ul class="rows">${T.log.map(logRow).join('')}</ul>` : '<p class="muted" style="margin-top:8px">No trades yet.</p>'}</section>`;
+}
+function builder(me) {
+  const T = D.trades, them = team(offer.other);
+  const side = (key, title, ids) => `<button class="slot pack ${ids.length ? 'full' : ''}" data-do="t-choose" data-side="${key}" ${key === 'get' && !them ? 'disabled' : ''}><span class="small muted">${title}</span>${lotsOf(ids).map(p => `<span class="one"><b>${esc(p.name)}</b><span class="small">${p.rating} ${code(p.role)} · ${price(p)}</span></span>`).join('')}<span class="add">${ids.length ? 'Change' : '+ Choose players'}</span></button>`;
+  const pay = [[0, 'No cash'], [1, 'You pay'], [-1, 'They pay']];
+  return `<section class="block" id="build"><div class="head-row" style="margin-bottom:12px"><h2>${offer.answer ? `Counter trade #${offer.answer.id}` : 'New trade'}</h2>${offer.answer || offer.give.length || offer.get.length ? '<button class="link" data-do="t-clear">Clear</button>' : ''}</div>
+    <label class="field">Trade with<select data-in="t-other" ${offer.answer ? 'disabled' : ''}><option value="">Choose a team</option>${D.teams.filter(t => !t.mine).map(t => `<option value="${t.id}" ${t.id === offer.other ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+    <div class="deal" style="margin-top:12px">${side('give', 'You give', offer.give)}${side('get', 'You get', offer.get)}</div>
+    ${T.cash ? `<div class="seg" style="margin-top:12px" role="group" aria-label="Cash on top">${pay.map(([v, label]) => `<button data-do="t-pays" data-value="${v}" ${pressed(offer.pays === v)}>${label}</button>`).join('')}</div>${offer.pays ? `<label class="field" style="margin-top:10px">Cash in Cr${T.max_cash ? `, at most ${T.max_cash / 100}` : ''}<input type="number" inputmode="decimal" min="0" step="0.05" data-in="t-cash" value="${esc(offer.cash)}"></label>` : ''}` : ''}
+    <label class="field" style="margin-top:12px">Message, if you like<input data-in="t-note" maxlength="200" value="${esc(offer.note)}"></label>
+    <div id="t-sum">${sums(me, them)}</div></section>`;
+}
+function sums(me, them) {
+  if (!them || !(offer.give.length || offer.get.length)) return `<p class="small muted" style="margin-top:12px">Contract prices move with the players: you get back what you paid for a player you give, and pay the price of a player you get. A team may give nobody. Up to ${D.trades.players} players from each.</p><p class="btns" style="margin-top:12px"><button class="btn main" disabled>Send offer</button></p>`;
+  const change = after({give:offer.give, get:offer.get, pay:lakhs()}), size = offer.get.length - offer.give.length, max = D.state.max_squad_size;
+  const row = (t, move, places, word) => `<tr><td>${word}<br><span class="small muted">Squad ${t.size} → ${t.size + places} of ${max}</span></td><td class="${t.purse + move < 0 || t.size + places > max ? 'bad' : ''}">${money(t.purse + move)}<br><span class="small">${move ? signed(move) : 'No change'}</span></td></tr>`;
+  return `<table class="sum purse" style="margin-top:12px">${row(me, change, size, 'Your purse after')}${row(them, -change, -size, esc(them.name))}</table>
+    ${D.trades.approval ? '<p class="small muted" style="margin-top:8px">When they accept, a Draft Admin approves the trade.</p>' : ''}<p class="btns" style="margin-top:12px"><button class="btn main" data-do="t-send">${offer.answer ? 'Send counter-offer' : 'Send offer'}</button></p>`;
+}
+function choosePack(side) {
+  const t = side === 'give' ? mine() : team(offer.other), limit = D.trades.players, at = $('sheet').hidden ? 0 : document.querySelector('.sheet-card').scrollTop;
+  const list = squad(t.id), row = p => { const on = offer[side].includes(p.id), can = canMove(p);
+    return `<li><button class="row r-${code(p.role)}" data-do="t-take" data-side="${side}" data-id="${p.id}" ${pressed(on)} ${can ? '' : 'disabled'}><span class="tick" aria-hidden="true">${on ? '✓' : ''}</span>${face(p)}<span class="grow"><b>${esc(p.name)}</b><span class="small muted">${can ? esc(p.role) : 'Already traded in this window'}</span></span><span class="ovr">${p.rating}</span><span class="price">${price(p)}</span></button></li>`; };
+  show(side === 'give' ? 'You give' : `From ${t.name}`, list.length ? `<p class="small muted">Choose up to ${limit}. The price is what the player cost and moves with them.</p><ul class="rows">${list.map(row).join('')}</ul><p class="btns done-bar"><button class="btn main" data-do="close">Done${offer[side].length ? `, ${offer[side].length} chosen` : ''}</button></p>` : blank('No signed players', 'This squad is still empty.'));
+  document.querySelector('.sheet-card').scrollTop = at;
+}
+const theOffer = d => D.trades?.offers.find(o => o.id === Number(d.id));
+const asking = (title, text, action, d, label, cls = 'main', extra = '') => show(title, `${text}${extra}<div class="btns" style="margin-top:16px"><button class="btn ${cls}" data-do="${action}" data-id="${d.id}">${label}</button><button class="btn" data-do="close">Back</button></div>`);
 
 /* ── Stats ── */
 const BOARDS = [['r','Runs',f => f.r, f => `SR ${fixed(f.sr, 1)} · HS ${best(f)}`], ['w','Wickets',f => f.w, f => `Econ ${fixed(f.econ)} · best ${f.bf || '–'}`], ['s6','Sixes',f => f.s6, f => `${plain(f.s4)} fours`], ['s4','Fours',f => f.s4, f => `${plain(f.s6)} sixes`],
@@ -409,6 +481,8 @@ function openPlayer(id) {
   else if (canKeep(p)) act.push(`<button class="btn main" data-do="retain" data-id="${p.id}">${p.keep ? 'Retain for ' + money(p.keep) : 'Retain for free'}</button>`);
   if (D.preseason.open && p.retained && team(p.team)?.mine) act.push(`<button class="btn warn" data-do="release" data-id="${p.id}">Release and refund</button>`);
   if (D.preseason.open && me && tradeable(p)) act.push(`<button class="btn" data-do="deal" data-id="${p.id}">${team(p.prev)?.mine ? 'Offer in a trade' : 'Ask for in a trade'}</button>`);
+  if (me && canMove(p)) act.push(`<button class="btn" data-do="t-deal" data-id="${p.id}">${team(p.team)?.mine ? 'Offer in a trade' : 'Ask for in a trade'}</button>`);
+  if (D.trades && p.status === 'signed' && team(p.team)?.mine) { const up = D.trades.block.some(x => x.lot === p.id); act.push(`<button class="btn" data-do="t-block" data-id="${p.id}" data-on="${up ? '' : 1}">${up ? 'Take off the trade block' : 'Put on the trade block'}</button>`); }
   if (me && p.pid) act.push(`<button class="btn" data-do="star" data-id="${p.id}" ${pressed(starred(p))}>${starred(p) ? '★ Shortlisted' : '☆ Shortlist'}</button>`);
   if (me && p.status === 'pool') act.push(`<button class="btn" data-do="queue" data-id="${p.id}" ${pressed(D.queue.includes(p.id))}>${D.queue.includes(p.id) ? `No. ${picks().indexOf(p) + 1} on my pick list` : 'Add to pick list'}</button>`);
   act.push(`<button class="btn" data-do="compare" data-id="${p.id}">${compareId && compareId !== p.id && player(compareId) ? 'Compare with ' + esc(player(compareId).name.split(' ').pop()) : 'Compare'}</button>`);
@@ -473,7 +547,7 @@ const DO = {
   'queue-up':d => { const ids = picks().map(p => p.id), i = ids.indexOf(Number(d.id)); if (i > 0) { ids.splice(i - 1, 2, ids[i], ids[i - 1]); saveQueue(ids); } },
   'queue-stars':() => saveQueue([...picks(), ...D.players.filter(p => p.status === 'pool' && starred(p) && !D.queue.includes(p.id)).sort((a, b) => b.rating - a.rating)].map(p => p.id).slice(0, 40)),
   deal:d => { const p = player(d.id); if (team(p.prev)?.mine) deal.mine = p.id; else { deal.theirs = p.id; deal.other = p.prev; } go('trade'); },
-  'trade-with':d => { deal.other = Number(d.id); deal.theirs = null; go('trade'); choose('theirs'); },
+  'trade-with':d => { if (D.trades) { if (offer.other !== Number(d.id)) { offer = {...NO_OFFER(), give:offer.give, other:Number(d.id)}; } go('trade'); $('build')?.scrollIntoView(); return; } deal.other = Number(d.id); deal.theirs = null; go('trade'); choose('theirs'); },
   choose:d => choose(d.side, d.from), 'choose-team':() => { deal.other = deal.theirs = null; choose('theirs'); },
   take:d => { deal[d.side] = Number(d.id); hide(); draw(); },
   'keep-from':d => keepFrom(Number(d.band)),
@@ -483,14 +557,34 @@ const DO = {
   'stats-again':() => { loadStats(); draw(); }, 'stat-season':d => { statSeason = d.value; ranks = 25; draw(true); }, board:d => { const x = document.querySelectorAll('#view .chips')[1]?.scrollLeft; board = d.value; ranks = 25; draw(); const y = document.querySelectorAll('#view .chips')[1]; if (y) y.scrollLeft = x; },
   'more-ranks':() => { ranks += 50; rank(); }, who:d => openWho(Number(d.id)),
   offer:() => { const a = player(deal.mine), b = player(deal.theirs); act({action:'draft_preseason_offer', team_id:a.prev, other_id:b.prev, out_id:a.id, in_id:b.id}, () => { deal = {mine:null, theirs:null, other:null}; }); },
+  't-choose':d => choosePack(d.side), 't-clear':() => { offer = NO_OFFER(); draw(); },
+  't-take':d => { const id = Number(d.id), list = offer[d.side]; if (list.includes(id)) offer[d.side] = list.filter(x => x !== id); else if (list.length >= D.trades.players) { toast(`At most ${D.trades.players} players from each team.`, true); return; } else list.push(id); draw(); choosePack(d.side); },
+  't-pays':d => { offer.pays = Number(d.value); draw(); if (offer.pays) document.querySelector('[data-in=t-cash]')?.focus({preventScroll:true}); },
+  't-deal':d => { const p = player(d.id), own = team(p.team)?.mine, side = own ? 'give' : 'get'; if (offer.answer) offer = NO_OFFER();
+    if (!own && offer.other !== p.team) { offer.other = p.team; offer.get = []; }
+    if (!offer[side].includes(p.id)) offer[side] = [...offer[side], p.id].slice(-D.trades.players); go('trade'); $('build')?.scrollIntoView(); },
+  't-send':() => act({action:'trade_offer', team_id:mine().id, other_id:offer.other, give:offer.give, get:offer.get, cash_lakh:lakhs(), note:offer.note, trade_id:offer.answer?.id, version:offer.answer?.version}, () => { offer = NO_OFFER(); }),
+  't-counter':d => { const o = theOffer(d); if (!o) return; const v = asMine(o); offer = {other:v.them.id, give:[...v.give], get:[...v.get], cash:v.pay ? String(Math.abs(v.pay) / 100) : '', pays:Math.sign(v.pay), note:'', answer:{id:o.id, version:o.version}}; draw(); $('build')?.scrollIntoView(); },
+  't-accept':d => { const o = theOffer(d); if (o) asking('Accept this trade?', terms(asMine(o)), 't-yes', d, 'Accept trade'); },
+  't-reject':d => { const o = theOffer(d); if (o) asking('Reject this offer?', `<p>${esc(team(o.a)?.name)} are told, and nothing moves. You can also send a counter-offer.</p>`, 't-no', d, 'Reject offer', 'warn'); },
+  't-yes':d => { const o = theOffer(d); if (o) act({action:'trade_answer', trade_id:o.id, version:o.version, answer:'accept'}); },
+  't-no':d => { const o = theOffer(d); if (o) act({action:'trade_answer', trade_id:o.id, version:o.version, answer:'reject'}); },
+  't-cancel':d => { const o = theOffer(d); if (o) act({action:'trade_answer', trade_id:o.id, version:o.version, answer:'cancel'}); },
+  't-approve':d => { const o = theOffer(d); if (o) asking('Approve this trade?', terms(asMine(o)), 't-approved', d, 'Approve trade'); },
+  't-approved':d => { const o = theOffer(d); if (o) act({action:'trade_decide', trade_id:o.id, version:o.version, answer:'approve'}); },
+  't-veto':d => { if (theOffer(d)) asking('Veto this trade?', '', 't-vetoed', d, 'Veto trade', 'warn', '<label class="field">Reason, shown to both teams<input id="t-reason" maxlength="200"></label>'); },
+  't-vetoed':d => { const o = theOffer(d); if (o) act({action:'trade_decide', trade_id:o.id, version:o.version, answer:'veto', note:$('t-reason')?.value || ''}); },
+  't-undo':d => asking('Undo this trade?', '<p>Every player and all the money go back.</p>', 't-undone', d, 'Undo trade', 'warn'),
+  't-undone':d => { const t = D.trades.log.find(x => x.id === Number(d.id)); if (t) act({action:'trade_decide', trade_id:t.id, version:t.version, answer:'undo'}); },
+  't-block':d => act({action:'trade_block', lot_id:Number(d.id), on:!!d.on}),
   answer:d => { const o = D.preseason.offers.find(x => x.token === d.token); if (!o) return;
     if (!d.yes) return act({action:'draft_preseason_trade_answer', token:o.token, accept:false});
     show('Accept this trade?', `<p class="scale" style="margin:8px 0 16px">You give <b>${esc(player(o.inc)?.name)}</b> and get <b>${esc(player(o.out)?.name)}</b>. This cannot be undone.</p><div class="btns"><button class="btn main" data-do="agree" data-token="${esc(o.token)}">Accept trade</button><button class="btn" data-do="close">Back</button></div>`); },
   agree:d => act({action:'draft_preseason_trade_answer', token:d.token, accept:true}),
 };
 document.addEventListener('click', e => { const n = e.target.closest('[data-do]'); if (!n || n.disabled || (busy && n.dataset.do !== 'reload')) return; tg?.HapticFeedback?.selectionChanged?.(); DO[n.dataset.do]?.(n.dataset); });
-document.addEventListener('input', e => { if (e.target.dataset.in === 'stat-q') { statQ = e.target.value; ranks = 25; rank(); } else if (e.target.dataset.in === 'q') { filters.q = e.target.value; shown = 40; fill(); } else if (e.target.dataset.in === 'filter' && e.target.type === 'number') { filters[e.target.dataset.key] = e.target.value; shown = 40; fill(); } });
-document.addEventListener('change', e => { const n = e.target; if (n.dataset.in === 'season') { season = Number(n.value); D = null; tab = 'home'; filters = {...FRESH}; load(true); } else if (n.dataset.in === 'scope') { statSeason = ''; loadStats(n.value); draw(); } else if (n.dataset.in === 'stat-show') { statShow = n.value; ranks = 25; rank(); } else if (n.dataset.in === 'filter' && n.tagName === 'SELECT') { filters[n.dataset.key] = n.value; shown = 40; fill(); } });
+document.addEventListener('input', e => { if (e.target.dataset.in === 't-note') { offer.note = e.target.value; return; } if (e.target.dataset.in === 't-cash') { offer.cash = e.target.value; $('t-sum').innerHTML = sums(mine(), team(offer.other)); return; } if (e.target.dataset.in === 'stat-q') { statQ = e.target.value; ranks = 25; rank(); } else if (e.target.dataset.in === 'q') { filters.q = e.target.value; shown = 40; fill(); } else if (e.target.dataset.in === 'filter' && e.target.type === 'number') { filters[e.target.dataset.key] = e.target.value; shown = 40; fill(); } });
+document.addEventListener('change', e => { const n = e.target; if (n.dataset.in === 't-other') { offer = {...offer, other:Number(n.value) || null, get:[]}; n.blur(); draw(); } else if (n.dataset.in === 'season') { season = Number(n.value); D = null; tab = 'home'; filters = {...FRESH}; load(true); } else if (n.dataset.in === 'scope') { statSeason = ''; loadStats(n.value); draw(); } else if (n.dataset.in === 'stat-show') { statShow = n.value; ranks = 25; rank(); } else if (n.dataset.in === 'filter' && n.tagName === 'SELECT') { filters[n.dataset.key] = n.value; shown = 40; fill(); } });
 document.addEventListener('keydown', e => { if ($('sheet').hidden) return; if (e.key === 'Escape') DO.close();
   if (e.key === 'Tab') { const all = [...$('sheet').querySelectorAll('button:not(:disabled)')], a = all[0], z = all.at(-1); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } } });
 document.addEventListener('error', e => { const n = e.target; if (n.tagName !== 'IMG') return; if (n.dataset.fall) { const s = document.createElement('span'); s.textContent = n.dataset.fall.slice(0, 4); n.replaceWith(s); } else if ('gone' in n.dataset) n.remove(); }, true);

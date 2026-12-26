@@ -341,3 +341,55 @@ def test_a_closed_window_says_so_and_refuses(page):
     shown = page.trades(OWNER)
     assert not shown['open'] and 'closed' in shown['closed']
     assert page.act(OWNER, action='trade_offer', other_id=two.id, give=[A.squad(db, one.id)[0].id], get=[])[0] == 400
+
+
+def test_an_owner_builds_and_the_other_side_rejects_on_a_phone(page, site):  # noqa: F811
+    import json
+    import shutil
+    import threading
+    from pathlib import Path
+    from werkzeug.serving import make_server
+    playwright = pytest.importorskip('playwright.sync_api')
+    executable = next((path for path in ('/opt/pw-browsers/chromium', shutil.which('chromium'), shutil.which('google-chrome'))
+                       if path and Path(path).exists()), None)
+    if not executable:
+        pytest.skip('Chromium is required for this browser test')
+    server = make_server('127.0.0.1', 0, site.app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    errors, one = [], page.teams[0]
+    try:
+        with playwright.sync_playwright() as engine:
+            browser = engine.chromium.launch(executable_path=executable, headless=True, args=['--no-sandbox'])
+
+            def visit(user):
+                view = browser.new_page(viewport={'width': 320, 'height': 700})
+                sdk = ('window.Telegram={WebApp:{initData:%s,initDataUnsafe:{start_param:"draft_%d"},ready(){},expand(){}}}'
+                       % (json.dumps(launch(user)), page.season.id))
+                view.on('pageerror', lambda error: errors.append(str(error)))
+                view.route('**/telegram-web-app.js', lambda route: route.fulfill(content_type='text/javascript', body=sdk))
+                view.goto(f'http://127.0.0.1:{server.server_port}/draft-room')
+                view.locator('[data-tab=trade]').click()
+                return view
+            mine = visit(OWNER)
+            mine.get_by_label('Trade with').select_option(label='Prayagraj')
+            mine.locator('[data-side=give]').click()
+            for row in mine.locator('#sheet .row').all():
+                row.click()
+            mine.get_by_role('button', name='Done, 2 chosen').click()
+            mine.get_by_role('button', name='They pay').click()
+            mine.get_by_label('Cash in Cr').fill('1.5')
+            paid = sum(lot.sold_price_lakh for lot in A.squad(page.db, one.id)) + 150
+            assert f'+₹{paid / 100:g} Cr' in mine.locator('#t-sum').inner_text()
+            assert mine.evaluate('document.documentElement.scrollWidth') <= 320
+            mine.get_by_role('button', name='Send offer').click()
+            mine.get_by_role('button', name='Withdraw offer').wait_for()
+            theirs = visit(OTHER)
+            theirs.get_by_role('button', name='Counter').click()
+            assert theirs.get_by_label('Cash in Cr').input_value() == '1.5'
+            theirs.get_by_role('button', name='Reject').click()
+            theirs.get_by_role('button', name='Reject offer').click()
+            theirs.get_by_text('Offer rejected.').wait_for()
+            browser.close()
+    finally:
+        server.shutdown()
+    assert errors == [] and page.trades(OTHER)['offers'] == []
