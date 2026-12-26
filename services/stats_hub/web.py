@@ -361,6 +361,11 @@ def create_app(token=None, health=None, bot=None):
         args = request.args
         return questions(tid, lambda s, t: versus.report(s, t, args.get("what", "player"), args.get("a", "")[:60], args.get("b", "")[:60], args.get("span") or "this"))
 
+    @app.get("/api/t/<int:tid>/manager/<slug>")
+    def manager_page(tid, slug):
+        from services.stats_hub import versus
+        return questions(tid, lambda s, t: versus.manager(s, t, slug[:60], request.args.get("span") or "all"))
+
     @app.get("/api/t/<int:tid>/versus/options")
     def side_by_side_options(tid):
         from services.stats_hub import versus

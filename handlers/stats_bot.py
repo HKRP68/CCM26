@@ -31,7 +31,7 @@ WORKING = "Adding up the figures. This can take a minute when I have just starte
 TOO_LONG = "That is taking too long. I'm still working on it, so ask again in a minute."
 WORKING_AFTER, GIVE_UP_AFTER = 8, 120  # seconds
 NONE = "No tournament has started yet. Tables and stats appear here when one does."
-TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
+TOKEN = re.compile(r"t(\d{1,12})(?:-([A-Za-z0-9_-]{1,60}))?|news-(\d{1,12})|l-((?:[sl]\d{1,9}|challenge|letsplay)(?:-[A-Za-z0-9-]{1,50})?)")
 KEY = re.compile(r"[rpn][0-9a-f]{1,24}")
 
 # What people type after /leaders, and the stat it means.

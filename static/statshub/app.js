@@ -21,7 +21,8 @@
     return { name: Object.hasOwn(pages, name) ? name : "home", tid: +parts[1], args: parts.slice(3), path };
   }
   /* t12-p-r55 in a Telegram link is /t/12/p/r55 here. */
-  const fromToken = (token) => { const m = /^t(\d+)(?:-([A-Za-z0-9-]+))?$/.exec(token || ""); if (m) return `/t/${m[1]}${m[2] ? "/" + m[2].replace(/-/g, "/") : ""}`; const n = /^news-(\d+)$/.exec(token || ""), l = /^l-([a-z0-9A-Z-]+)$/.exec(token || ""); return n ? "/news/" + n[1] : l ? "/l/" + l[1].replace(/-/g, "/") : null; };
+  const fromToken = (token) => { const m = /^t(\d+)(?:-([A-Za-z0-9_-]+))?$/.exec(token || ""); if (m) return `/t/${m[1]}${m[2] ? "/" + m[2].replace(/-/g, "/") : ""}`; const n = /^news-(\d+)$/.exec(token || ""), l = /^l-([a-z0-9A-Z-]+)$/.exec(token || ""); return n ? "/news/" + n[1] : l ? "/l/" + l[1].replace(/-/g, "/") : null; };
+  /* Telegram passes on 64 characters at most; a longer question keeps its web address. */
   const toToken = (path) => path.replace(/^\/t\//, "t").replace(/^\//, "").replace(/\//g, "-");
   const query = new URLSearchParams(location.search);
   const first = () => query.get("p") || fromToken(launch.get("tgWebAppStartParam") || query.get("tgWebAppStartParam") || query.get("start"));
@@ -213,10 +214,17 @@
 
   /* ── Sharing ───────────────────────────────────────────────────── */
   HQ.share = async (path, text) => {
-    const bot = (home || {}).bot, url = bot && bot.name ? `https://t.me/${bot.name}?${bot.app ? "startapp" : "start"}=${toToken(path)}` : `${location.origin}/?p=${path}`;
+    const bot = (home || {}).bot, url = bot && bot.name && /^[A-Za-z0-9_-]{1,64}$/.test(toToken(path)) ? `https://t.me/${bot.name}?${bot.app ? "startapp" : "start"}=${toToken(path)}` : `${location.origin}/?p=${path}`;
     const tg = HQ.tg;
     if (tg && tg.openTelegramLink) return tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
     try { if (navigator.share) return await navigator.share({ url, text }); await navigator.clipboard.writeText(url); toast("Link copied"); } catch (e) { if (e.name !== "AbortError") toast("The link couldn't be copied"); }
+  };
+  HQ.copy = async (text, said) => {
+    try { await navigator.clipboard.writeText(text); return toast(said); } catch (e) { /* older phones: copy from a hidden field */ }
+    const field = h("textarea", { class: "sr", readonly: true }, text);
+    document.body.append(field); field.select();
+    const done = document.execCommand && document.execCommand("copy"); field.remove();
+    toast(done ? said : text);
   };
   function toast(text) { const box = h("div", { class: "tip", role: "status", style: { left: "50%", top: "auto", bottom: "90px", transform: "translateX(-50%)" } }, text); document.body.append(box); setTimeout(() => box.remove(), 2200); }
 

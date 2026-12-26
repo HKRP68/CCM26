@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 
 from services.stats_hub import facts as F
 from services.stats_hub.book import num, overs, rate
-from services.stats_hub.reports import ESTIMATE, RES, ROWS, asked, game, heat, mean, pct, player, rival, score, table, team, told, top
+from services.stats_hub.reports import ESTIMATE, RES, ROWS, asked, game, manager, heat, mean, pct, player, rival, score, table, team, told, top
 
 
 def full(side):
@@ -288,9 +288,9 @@ def _managers(c):
         r = record(sides)
         late = [s for s in sides if F.KNOCKOUT(s.match.stage)]
         tosses = [s for s in sides if s.toss is not None]
-        rows.append([sides[-1].manager, ", ".join(dict.fromkeys(s.team["name"] for s in reversed(sides))), len(sides), r["W"], r["L"], r["T"], rate(r["W"], len(sides), 100, 1),
+        rows.append([manager(sides[-1]), ", ".join(dict.fromkeys(s.team["name"] for s in reversed(sides))), len(sides), r["W"], r["L"], r["T"], rate(r["W"], len(sides), 100, 1),
                      sum(num(s.r) for s in sides), sum(num(s.other.w) for s in sides)])
-        more.append([sides[-1].manager, wl([s for s in sides if not s.first]), wl([s for s in sides if s.first]), wl(late), wl([s for s in sides if close(s)]),
+        more.append([manager(sides[-1]), wl([s for s in sides if not s.first]), wl([s for s in sides if s.first]), wl(late), wl([s for s in sides if close(s)]),
                      rate(sum(s.toss for s in tosses), len(tosses), 100, 1) if tosses else None, len(sides)])
     heads = ["Manager", "Teams", "Matches", "Won", "Lost", "Tied", "Win %", "Runs", "Wickets"]
     enough = [r for r in rows if r[2] >= 3]
@@ -304,12 +304,12 @@ def _managers(c):
 def _manager_games(c):
     sides = [s for s in c.sides if s.manager and s.r is not None and s.other.r is not None]
     heads = ["Manager", "Team", "Scored", "Conceded", "Against", "Match"]
-    row = lambda s: [s.manager, team(s), score(s), score(s.other), rival(s), game(s)]
+    row = lambda s: [manager(s), team(s), score(s), score(s.other), rival(s), game(s)]
     won = [s for s in sides if margin(s) and margin(s)[1] is not None]
     lost = [s for s in sides if margin(s.other) and margin(s.other)[1] is not None]
     known = [s for s in sides if s.res == "W" and s.low is not None]
     return [table("Biggest wins", heads, map(row, top(won, lambda s: margin(s)[1], most=10)), "Wins batting first, by runs."), table("Heaviest defeats", heads, map(row, top(lost, lambda s: margin(s.other)[1], most=10)), "Defeats while chasing, by runs."),
-            table("Unlikeliest wins", ["Manager", "Lowest chance", *heads[1:]], ([s.manager, pct(s.low), *row(s)[1:]] for s in top(known, lambda s: s.low, down=False, most=10)), ESTIMATE)]
+            table("Unlikeliest wins", ["Manager", "Lowest chance", *heads[1:]], ([manager(s), pct(s.low), *row(s)[1:]] for s in top(known, lambda s: s.low, down=False, most=10)), ESTIMATE)]
 
 
 @told("managers", "decisions", "Managers' decisions", WHO + " Impact Players, batting orders and bowlers used in the matches they managed.")
@@ -321,7 +321,7 @@ def _decisions(c):
         known = [s for s in sides if s.impact_known]
         used = [l for s in known for l in s.impact]
         bowlers = mean(sum(l.bowled for l in s.lines) for s in sides)
-        rows.append([sides[-1].manager, len(sides), len({s.match.id for s in known if s.impact}) if known else None, round(mean(points(l) for l in used), 1) if used else None,
+        rows.append([manager(sides[-1]), len(sides), len({s.match.id for s in known if s.impact}) if known else None, round(mean(points(l) for l in used), 1) if used else None,
                      rate(sum(s.res == "W" for s in known if s.impact), sum(bool(s.impact) for s in known), 100, 1) if used else None,
                      None if x["xi"] is None else round(x["xi"], 1), None if x["order"] is None else round(x["order"], 1), round(bowlers, 1)])
     heads = ["Manager", "Matches", "Impact Players used", "Points from each", "Win % when used", "Changes a match", "Order changes a match", "Bowlers a match"]

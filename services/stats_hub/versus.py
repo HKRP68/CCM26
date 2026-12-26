@@ -7,6 +7,13 @@ from services.stats_hub.reports_teams import margin
 
 KINDS = dict(player=("Players", ("bat", "bowl", "field")), team=("Teams", ("team", "bat", "bowl", "field")), manager=("Managers", ("team",)))
 
+#: Figures where one side is simply better, and which way. The rest is only shown.
+BETTER = dict(
+    bat={"Runs": 1, "Best": 1, "Avg": 1, "SR": 1, "4s": 1, "6s": 1, "Boundaries": 1, "30+": 1, "50s": 1, "100s": 1, "Dot %": -1, "Ducks": -1, "Golden ducks": -1, "% of team runs": 1, "Won": 1, "POTM": 1, "Win % added": 1},
+    bowl={"Wkts": 1, "Best": 1, "Econ": -1, "Avg": -1, "SR": -1, "Dots": 1, "Dot %": 1, "Maidens": 1, "3w": 1, "5w": 1, "Wicketless": -1, "Won": 1, "POTM": 1, "Win % added": 1},
+    field={"Dismissals": 1, "Catches": 1, "Stumpings": 1, "Run-outs": 1, "Drops": -1, "Catch %": 1, "Won": 1},
+    team={"Won": 1, "Lost": -1, "Win %": 1, "Highest": 1, "Lowest": 1, "Run rate": 1, "Rate against": -1, "Wkts lost": -1, "Wkts taken": 1, "Conceded": -1})
+
 
 def _figures(session, tour, what, slugs, span):
     out = []
@@ -30,8 +37,7 @@ def report(session, tour, what, a, b, span="this"):
     names = [next((n[i] for _t, n, _r, _k in figures if n[i]), None) for i in (0, 1)]
     if None in names:
         return None
-    better = {kind: {f[0]: f[1] for f in values.values()} for kind, values in G.FIGURES.items()}
-    parts = [table(title, ["", *names], rows, better=[better[kind].get(r[0], 0) for r in rows]) for title, _n, rows, kind in figures]
+    parts = [table(title, ["", *names], rows, better=[BETTER[kind].get(r[0], 0) for r in rows]) for title, _n, rows, kind in figures]
     data = [F.read(session, t) for t in G.seasons_of(session, tour, span)]
     if what == "player":
         for one, two in ((a, b), (b, a)):
@@ -74,3 +80,46 @@ def people(session, tour, span="this"):
             if s.manager:
                 out["manager"][G._slug(s.manager)] = s.manager
     return {k: sorted(v.items(), key=lambda kv: kv[1].casefold()) for k, v in out.items()}
+
+
+def manager(session, tour, slug, span="all"):
+    """One manager's page: only matches this person is recorded as having played."""
+    from services.stats_hub.reports import mean
+    if span not in ("this", "all"):
+        raise G.Wrong("Choose this tournament or all seasons.")
+    seasons = G.seasons_of(session, tour, span)
+    # A name can change hands between seasons; the person is followed, not the name.
+    here = [(t, F.read(session, t)) for t in seasons]
+    who = next((s.manager_key for t, d in sorted(here, key=lambda x: (x[0].id != tour.id, -x[0].id)) for s in d.sides if s.manager and G._slug(s.manager) == slug), None)
+    if who is None:
+        return None
+    mine = sorted((s for _t, d in here for s in d.sides if s.manager_key == who), key=lambda s: (s.match.date or "", s.match.id), reverse=True)
+    heads = ["Matches", "Won", "Lost", "Tied", "Win %"]
+
+    def split(title, first, name, cell=None):
+        groups = {}
+        for s in mine:
+            if name(s) is not None:
+                groups.setdefault(name(s), []).append(s)
+        rows = [[(cell or name)(ss[0]), *line(ss)] for ss in groups.values()]
+        return table(title, [first, *heads], sorted(rows, key=lambda r: (-r[1], -r[2])))
+
+    def line(ss):
+        r = Counter(s.res for s in ss)
+        return [len(ss), r["W"], r["L"], r["T"], round(100 * r["W"] / len(ss), 1)]
+    from services.stats_hub.reports import manager as person
+    recorded = {id(s.match) for _t, d in here for s in d.sides if s.manager}
+    total = sum(d.total for _t, d in here)
+    parts = [
+        split("By season", "Season", lambda s: s.book.name), split("By team", "Team", lambda s: s.team["name"], team),
+        split("Against each manager", "Manager", lambda s: s.other.manager_key, lambda s: person(s.other)),
+        split("Batting first and chasing", "", lambda s: "Batted first" if s.first else "Chased"),
+        split("Toss", "", lambda s: None if s.toss is None else "Won the toss" if s.toss else "Lost the toss"),
+        split("League and knockouts", "", lambda s: "Knockouts" if F.KNOCKOUT(s.match.stage) else "League stage"),
+        table("Matches", ["Match", "Team", "Score", "Against", "", "Result", "Won by"],
+              ([game(s), team(s), score(s), rival(s), score(s.other), RES.get(s.res), (margin(s) or margin(s.other) or ("",))[0]] for s in mine)),
+    ]
+    now = line(mine)
+    runs = [s.r for s in mine if s.r is not None]
+    return dict(name=mine[0].manager, slug=slug, span=span, parts=[p for p in parts if p["rows"]], tiles=[["Matches", now[0]], ["Won", now[1]], ["Win %", now[4]], ["Average score", round(mean(runs), 1) if runs else None], ["Highest score", max(runs, default=None)]],
+                form="".join(s.res for s in mine[:5]), notes=[f"Who played was recorded for {len(recorded)} of {total} finished matches. Matches a franchise owner did not play themselves are not counted for them."])

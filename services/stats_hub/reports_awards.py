@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 
 from services.stats_hub.book import num, rate
-from services.stats_hub.reports import CATALOGUE, ESTIMATE, RES, answered, asked, game, mean, pct, player, score, table, team, told, top
+from services.stats_hub.reports import CATALOGUE, ESTIMATE, RES, answered, asked, game, manager, mean, pct, player, score, table, team, told, top
 from services.stats_hub.reports_teams import close, managers, margin, record, selection, streaks, wl
 
 
@@ -74,7 +74,7 @@ def _awards(c):
             add(name, ([good[0][0]], good[0][7]) if good else None, how, f"{good[0][7]} points each time" if good else None)
         elif key == "batphases":
             part = answered(c, "", dict(by="player", phase="powerplay", sort="r"))
-            add(name, ([part["rows"][0][0]], part["rows"][0][3]) if part["rows"] else None, how, f"{part['rows'][0][3]} runs" if part["rows"] else None)
+            add(name, ([part["rows"][0][0]], part["rows"][0][1]) if part["rows"] else None, how, f"{part['rows'][0][1]} runs" if part["rows"] else None)
         elif key == "value":
             part = next((p for p in CATALOGUE[key]["fn"](c) if p["title"] == heading), dict(rows=[]))
             good = [r for r in part["rows"] if r[2] in ("Auction", "RTM", "Right to match")]
@@ -82,13 +82,13 @@ def _awards(c):
         else:
             add(name, _first(c, key, heading, column), how)
     death = answered(c, "", dict(kind="bowl", by="player", phase="deathovers", sort="w"))["rows"]
-    add("Death Bowler of the Tournament", ([death[0][0]], None) if death else None, "Most wickets in the last five overs", f"{death[0][4]} wickets" if death else None)
+    add("Death Bowler of the Tournament", ([death[0][0]], None) if death else None, "Most wickets in the last five overs", f"{death[0][1]} wickets" if death else None)
     who, value = _mvp(c, lambda ls, p: _both(ls, p))
     add("Best All-Rounder", (who, None) if who else None, "Most MVP points a match, with at least 60 balls faced or 30 runs and 5 overs bowled or 3 wickets", f"{value} points a match" if who else None)
     who, value = _mvp(c, lambda ls, p: sum(l.r for l in ls if l.pos in (1, 2)))
     add("Best Opener", (who, None) if who else None, "Most runs batting first or second in the order", f"{value} runs" if who else None)
     potm = answered(c, "", dict(by="player", sort="potm"))["rows"]
-    add("Most Player of the Match awards", ([potm[0][0]], None) if potm else None, "Player of the Match awards in innings batted", f"{potm[0][-1]} awards" if potm else None)
+    add("Most Player of the Match awards", ([potm[0][0]], None) if potm else None, "Player of the Match awards in innings batted", f"{potm[0][1]} awards" if potm else None)
     from services.tournament_mvp import mvp_table
     if not c.many and not c.stage and c.team is None:
         best = mvp_table(c.session, c.tour.id, limit=1)
@@ -194,11 +194,11 @@ def _manager_rivals(c):
     rows, one = [], []
     for ss in held.values():
         r = record(ss)
-        rows.append([ss[-1].manager, ss[-1].other.manager, len(ss), r["W"], r["L"], r["T"], "".join(s.res for s in ss[-5:])])
+        rows.append([manager(ss[-1]), manager(ss[-1].other), len(ss), r["W"], r["L"], r["T"], "".join(s.res for s in ss[-5:])])
         for group in (ss, [s.other for s in ss]):
             one += [(run, now) for run, now in streaks({0: group}, lambda s: s.res == "W")]
     return [table("Most played", ["Manager", "Opponent", "Matches", "Won", "Lost", "Tied", "Last five"], top(rows, lambda r: r[2], most=40)),
-            table("Longest hold over one opponent", ["Manager", "Opponent", "Wins in a row", "From", "To"], ([x[0][-1].manager, x[0][-1].other.manager, len(x[0]), game(x[0][0]), game(x[0][-1])] for x in top(one, lambda x: len(x[0]))))]
+            table("Longest hold over one opponent", ["Manager", "Opponent", "Wins in a row", "From", "To"], ([manager(x[0][-1]), manager(x[0][-1].other), len(x[0]), game(x[0][0]), game(x[0][-1])] for x in top(one, lambda x: len(x[0]))))]
 
 
 asked("rivals", "duels", "Batter against bowler", "From the ball-by-ball record. Compare any two players with the filters in Statsguru.",

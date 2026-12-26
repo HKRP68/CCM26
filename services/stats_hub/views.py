@@ -626,6 +626,19 @@ def _progress(match):
     return dict(unit=unit, innings=out) if out else None
 
 
+def _chance(session, tour, fixture_id):
+    """The estimated win chance of the side batting first, before the match and after each over."""
+    from services.stats_hub import facts
+    first = next((s for s in facts.read(session, tour).sides if s.match.id == fixture_id and s.first), None)
+    balls = [b for b in (first.balls + first.other.balls if first else ()) if b.p1 is not None and b.over is not None]
+    if not balls:
+        return None
+    ends = {}
+    for b in balls:
+        ends[b.innings, b.over] = 100 * (b.p1 if b.side is first else 1 - b.p1)
+    return dict(team=first.team["name"], other=first.opp["name"], points=[["Start", round(100 * balls[0].p0)], *([f"{'1st' if i == 1 else '2nd'} inns, over {o}", round(v)] for (i, o), v in ends.items())])
+
+
 def match(session, tour, fixture_id):
     from models import TournamentMatch
     from services import tournament_webapp as tw
@@ -663,7 +676,7 @@ def match(session, tour, fixture_id):
     from services.stats_hub import media
     return dict(head=_result(found), innings=innings, summary_only=bool(card.get("summary_only")),
                 potm=dict(name=found.potm.get("name"), team=found.potm.get("team")) if found.potm else None,
-                progress=_progress(found), phases=dict(
+                progress=_progress(found), chance=_chance(session, tour, found.id), phases=dict(
                     first=_phase_totals([found], lambda b: num(b.get("innings")) == 1),
                     second=_phase_totals([found], lambda b: num(b.get("innings")) == 2)),
                 cards=media.match_cards(session, found.match_id), live=None)

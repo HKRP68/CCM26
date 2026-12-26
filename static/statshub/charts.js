@@ -143,5 +143,19 @@
         track(H, w, rows.length, x(0), step, (i) => [`Round ${rows[i].round}`, [given.tell(rows[i])]], cross));
     });
   }
-  HQ.charts = { chart, worm, overBars, race, innings, scatter, line, legend, hideTip };
+  /* Several sides across matches or rounds. The one being followed stands out. */
+  function lines(part, chosen) {
+    const all = part.series.flatMap((x) => x.values).filter((v) => v != null), low = part.unit === "%" ? 0 : Math.min(0, ...all), high = part.unit === "%" ? 100 : Math.max(0, ...all), pad = part.unit === "%" ? 0 : (high - low || 1) * 0.06, count = part.x.length;
+    return chart(`${part.title}: ${part.series.map((x) => x.name).join(", ")}`, (w) => {
+      const H = 240, L = 40, B = 24, R = 14, lo = low - pad, hi = high + pad, x = (i) => L + 8 + (count > 1 ? (i * (w - L - R - 8)) / (count - 1) : 0), y = (v) => H - B - ((v - lo) / (hi - lo || 1)) * (H - B - 12), on = chosen();
+      const step = part.unit === "%" ? 25 : [0.1, 0.25, 0.5, 1, 2, 2.5, 5, 10, 25, 50, 100].find((q) => (hi - lo) / q <= 6) || (hi - lo) / 5, marks = [];
+      for (let v = Math.ceil(lo / step) * step; v <= hi + step * 0.001; v += step) marks.push(+v.toFixed(3));
+      const cross = s("line", { class: "cross", y1: 10, y2: H - B, visibility: "hidden" }), every = Math.ceil(count / Math.max(3, Math.floor(w / 56)));
+      const path = (values) => { let d = "", open = false; values.forEach((v, i) => { if (v == null) open = false; else { d += `${open ? "L" : "M"}${x(i)} ${y(v)}`; open = true; } }); return d; };
+      return svg(w, H, marks.map((v) => [s("line", { class: v ? "gridline" : "axis", x1: L, x2: w - R, y1: y(v), y2: y(v) }), text(L - 6, y(v) + 4, v + (part.unit || ""), "end")]), (part.short || part.x).map((name, i) => i % every === 0 ? text(x(i), H - 6, name, "middle") : null), cross,
+        part.series.slice().sort((a, b) => (a.name === on) - (b.name === on)).map((t) => [s("path", { class: `ln ${t.name === on ? part.colour ? "k" + part.colour : "k2" : "km"}`, d: path(t.values), "stroke-width": t.name === on ? 3 : 1.5 }), t.name === on && count <= 24 ? t.values.map((v, i) => v == null ? null : s("circle", { class: "g2 ring", cx: x(i), cy: y(v), r: 4 })) : null]),
+        track(H, w, count, x(0), count > 1 ? x(1) - x(0) : 1, (i) => [part.x[i], part.series.filter((t) => t.values[i] != null).sort((a, b) => b.values[i] - a.values[i]).slice(0, 10).map((t) => `${t.name === on ? "● " : ""}${t.name}: ${t.values[i]}${part.unit || ""}`)], cross));
+    });
+  }
+  HQ.charts = { chart, lines, worm, overBars, race, innings, scatter, line, legend, hideTip };
 })();

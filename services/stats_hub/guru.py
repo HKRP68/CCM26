@@ -298,6 +298,8 @@ def _put(groups, q, kind, tour, side, line, ball, values, many, balls):
                 group["links"][i] = dict(team=side.team["id"], t=tour.id)
             elif name == "opponent":
                 group["links"][i] = dict(team=side.opp["id"], t=tour.id)
+            elif name in ("manager", "rival") and shown[i]:
+                group["links"][i] = dict(u=_slug(shown[i]), t=tour.id)
     cell = group["units"].get(unit)
     if cell is None:
         cell = group["units"][unit] = dict(side=side, line=line, r=0, b=0, s4=0, s6=0, out=0, dots=0, w=0, rc=0, c4=0, c6=0, ex=0, wpa=0.0, est=False)
@@ -477,11 +479,11 @@ def _ranked(q, kind, rows, tour, coverage):
         if row["value"][field] != last:
             at, last = i, row["value"][field]
         row["rank"] = at
-    columns = list(dict.fromkeys([*SHOWN[kind], q["sort"]]))
+    columns = list(dict.fromkeys([q["sort"], *SHOWN[kind]]))  # what it is ranked by comes first
     if any(DIMS[n][2] for n in [*q["by"], *q["want"]]):
         columns = [c for c in columns if c not in ("dk", "gdk", "mdn", "f50", "f100") or c == q["sort"]]
     if q["single"]:
-        columns = [c for c in columns if c not in ("m", "i", "hs", "bf", "avg", "f50", "f100", "w3", "w5")]
+        columns = [c for c in columns if c == q["sort"] or c not in ("m", "i", "hs", "bf", "avg", "f50", "f100", "w3", "w5")]
     start = (q["page"] - 1) * q["size"]
     need_note = f"Needs at least {floor} {WORDS[need]}." if need and floor > 1 else None
     return dict(kind=kind, by=[[n, DIMS[n][0]] for n in q["by"]], columns=[[c, FIGURES[kind][c][0]] for c in columns], sort=q["sort"], sorted_by=label, down=down,

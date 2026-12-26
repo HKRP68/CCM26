@@ -242,7 +242,7 @@
     const side = (t, label) => t && t.id ? t : { id: null, name: label || (t && t.name) || "To be decided", short: "TBD" };
     return { id: f.id, match_id: f.match_id, no: f.match_no, round: f.round_no, stage: f.stage, stage_label: f.stage_label, status: f.status, date: f.completed_at,
       t1: side(f.t1 || f.team1, f.slot1_label), t2: side(f.t2 || f.team2, f.slot2_label), s1: parse(f.score1), s2: parse(f.score2), winner: f.winner_team_id,
-      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id };
+      result: f.result_text, venue: f.venue, pitch: f.pitch_type, day: f.day_night, home: f.home_team_id, simulated: f.simulated };
   }
   function matchRow(raw, live) {
     const f = fixture(raw), running = live && live.find((m) => m.fixture === f.id);

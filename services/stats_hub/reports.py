@@ -81,6 +81,11 @@ def team(side):
     return dict(v=side.team["name"], team=side.team["id"], t=side.book.id)
 
 
+def manager(side):
+    """The person who played this side; their page is found by the name shown."""
+    return dict(v=side.manager, u=F.slug(side.manager), t=side.book.id) if side.manager else None
+
+
 def rival(side):
     return dict(v=side.opp["name"], team=side.opp["id"], t=side.book.id)
 

@@ -104,21 +104,25 @@
     }
     const top = h("div", { class: "board" }, h("p", { class: "board-title" }, place), HQ.boardHead(), [[m.t1, m.s1], [m.t2, m.s2]].map(([t, s]) => HQ.boardRow(t, s, { won: m.winner === t.id, lost: m.winner && m.winner !== t.id })), h("p", { class: "board-ball" }, h("b", null, m.result)),
       x.potm && h("div", { class: "board-foot" }, h("span", null, "Player of the Match ", h("b", null, x.potm.name), x.potm.team ? `, ${x.potm.team}` : "")));
+    const ids = m.match_id && h("div", { class: "match-id" }, h("span", null, "Game ID ", h("b", null, m.match_id)), m.simulated && h("span", { class: "muted" }, "Simulated"),
+      h("button", { type: "button", class: "chip", onclick: () => HQ.copy(String(m.match_id), "Game ID copied") }, "Copy ID"), h("button", { type: "button", class: "chip", onclick: () => HQ.share(T("m/" + id), `Game #${m.match_id}: ${m.t1.name} v ${m.t2.name}`) }, "Share scorecard"));
     const prog = x.progress && x.progress.innings.filter((i) => i.overs.length), some = prog && prog.length;
     const bar = segments([[T(`m/${id}`), "Scorecard", ""], some && [T(`m/${id}/charts`), "Over by over", "charts"], some && [T(`m/${id}/stands`), "Partnerships", "stands"], x.cards.length > 0 && [T(`m/${id}/pictures`), "Pictures", "pictures"]].filter(Boolean), view, "Match views");
     const foot = h("div", { class: "actions" }, share(T("m/" + id), m.result || `${m.t1.name} v ${m.t2.name}`));
-    if (view === "pictures" && x.cards.length) return [top, bar, h("div", { class: "wall wide" }, x.cards.map((c) => h("button", { type: "button", class: "shot", onclick: () => HQ.view(c.url, c.label) }, picture(c.url, c.label), h("span", null, c.label))))];
+    if (view === "pictures" && x.cards.length) return [top, ids, bar, h("div", { class: "wall wide" }, x.cards.map((c) => h("button", { type: "button", class: "shot", onclick: () => HQ.view(c.url, c.label) }, picture(c.url, c.label), h("span", null, c.label))))];
     if (some) prog.forEach((i) => { const t = Object.values(HQ.teams).find((q) => q.name === i.team); i.short = t ? t.short : i.team; i.of = ov.tournament.overs; });
     if (view === "charts" && some) {
       const high = Math.max(...prog.flatMap((i) => i.overs.map((o) => o.r)), 6), key = C.legend(prog.map((i, n) => [i.team, n + 1]));
       const parts = Object.keys(PHASE).filter((k) => ["first", "second"].every((n) => x.phases[n] && x.phases[n][k] && x.phases[n][k].b));
-      return [top, bar, section("Run chase", null, h("div", { class: "panel" }, key, C.worm(prog, x.progress.unit)), note("A dot marks each over with a wicket.")),
+      const c = x.chance, odds = c && { title: "Win chance", colour: 1, unit: "%", x: c.points.map((p) => p[0]), short: c.points.map((p) => p[0].replace(/^(\d)\w+ inns, over /, "$1: ")), series: [{ name: c.team, values: c.points.map((p) => p[1]) }] };
+      return [top, ids, bar, section("Run chase", null, h("div", { class: "panel" }, key, C.worm(prog, x.progress.unit)), note("A dot marks each over with a wicket.")),
+        odds && section(`Win chance: ${c.team}`, null, h("div", { class: "panel" }, C.lines(odds, () => c.team), asTable([["After", (r) => r[0], "l"], [c.team, (r) => r[1] + "%"], [c.other, (r) => 100 - r[1] + "%"]], c.points)), note("An estimate from the score, wickets, balls left and earlier matches here. It was not shown during the match.")),
         section("Runs each over", null, h("div", { class: "cols even", style: { gap: "12px" } }, prog.map((i, n) => h("div", { class: "panel", style: { margin: 0 } }, h("h3", null, i.team), C.overBars(i, n + 1, high)))), note("Dots above a bar are wickets in that over.")),
         parts.length > 0 && section("Parts of the innings", null, h("div", { class: "panel" }, C.legend(prog.map((i, n) => [i.team, n + 1])), h("div", { class: "versus" }, parts.map((k) => HQ.vs(`${PHASE[k]}: runs an over`, x.phases.first[k].rr, x.phases.second[k].rr, 1, "econ"))))),
         asTable([["Over", (r) => r + 1], ...prog.map((i) => [i.short, (r) => i.overs[r] ? `${i.overs[r].t}/${i.overs[r].wt} (${i.overs[r].r})` : DASH])], Array.from({ length: Math.max(...prog.map((i) => i.overs.length)) }, (_, n) => n))];
     }
-    if (view === "stands" && some) return [top, bar, h("div", { class: "cols even" }, prog.map((i) => section(i.team, null, h("div", { class: "panel" }, stands(i)))))];
-    return [top, bar, x.innings.length ? h("div", { class: "cols even" }, x.innings.map((i) => innings(i, some ? prog.find((q) => q.number === i.number) : null))) : empty("No scorecard for this match", "Only the result was saved."), x.summary_only && note("Only a summary was saved for this match, so some players may be missing."), foot];
+    if (view === "stands" && some) return [top, ids, bar, h("div", { class: "cols even" }, prog.map((i) => section(i.team, null, h("div", { class: "panel" }, stands(i)))))];
+    return [top, ids, bar, x.innings.length ? h("div", { class: "cols even" }, x.innings.map((i) => innings(i, some ? prog.find((q) => q.number === i.number) : null))) : empty("No scorecard for this match", "Only the result was saved."), x.summary_only && note("Only a summary was saved for this match, so some players may be missing."), foot];
   };
   function innings(i, prog) {
     const name = (r) => r.key ? link(T("p/" + r.key), null, r.name) : r.name;
